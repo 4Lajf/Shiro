@@ -4,10 +4,15 @@ import { validateSeederScrapeReceipt } from '../common/modules/seasonal/grab/see
 export async function validateBenchmarkSeederTrace (trace, receipts, profileVersion) {
   const issues = []
   const requests = (trace?.requests || []).filter(row => row?.runtimeInput?.kind === 'seeder_scrape')
-  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13'].includes(profileVersion)) {
+  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14'].includes(profileVersion)) {
     return requests.length || receipts?.length ? ['seeder_trace_unsupported_profile'] : []
   }
   if (!Array.isArray(receipts)) return ['seeder_trace_receipts_invalid']
+  // v11 (answer-driven): one logical request may carry several attempts (scripts/strict-transport-v11.mjs).
+  const served = trace?.version === 'strict-autograb-transport-v11'
+  const attemptCountValid = row => served
+    ? Number.isSafeInteger(row?.attemptCount) && row.attemptCount >= 1 && row.attempts?.length === row.attemptCount
+    : row?.attemptCount === 1 && row?.attempts?.length === 1
   const runStart = Date.parse(trace?.startedAt)
   const runEnd = Date.parse(trace?.endedAt)
   let cursor = 0
@@ -39,8 +44,9 @@ export async function validateBenchmarkSeederTrace (trace, receipts, profileVers
           row.method !== 'GET' || row.runtimeInput.binding !== 'strict_cascade_run' ||
           row.runtimeInput.runId !== trace.runId || row.request?.payload?.inputKind !== 'seeder_scrape' ||
           row.request?.payload?.caller !== 'globalThis.fetch' || rowEnd < rowStart ||
-          row.attemptCount !== 1 || row.attempts?.length !== 1) issues.push('seeder_trace_request_binding')
-      const attempt = row.attempts?.[0]
+          !attemptCountValid(row)) issues.push('seeder_trace_request_binding')
+      // Transport v11 retries a scrape until served: its final attempt is the answer the receipt saw.
+      const attempt = served ? row.attempts?.at(-1) : row.attempts?.[0]
       if (!attempt || attempt.status !== row.status || attempt.sha256 !== row.sha256 ||
           attempt.byteLength !== row.byteLength) issues.push('seeder_trace_attempt_mismatch')
       if (batch.httpStatus !== null && batch.httpStatus !== row.status) issues.push('seeder_trace_status_mismatch')

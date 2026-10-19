@@ -485,7 +485,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // `autoGrabSize: ''` the band gate below is inert and every fetched byte count would be
   // read by nothing. Results are cached in `curatedSize.js`, so repeated polls of the same
   // show do not re-download the same `.torrent`.
-  if (settings.autoGrabSize) await hydrateCuratedUnknownSizes(pool)
+  // An answer-driven (strict benchmark) ledger lets its transport own the timeout (curatedSize.js).
+  if (settings.autoGrabSize) await hydrateCuratedUnknownSizes(pool, ...(ledger?.answerDriven === true ? [{ unbounded: true }] : []))
 
   /** @type {Array<{
    *   item: import('./types.js').NyaaItem,

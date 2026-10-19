@@ -301,7 +301,9 @@ await ok('the manual search modal never gets NyaaCacheV2 rows: it has no deletio
     { mergeAllQueries: false, seasonalSettings: {}, deadlineAt: Date.now() + 15_000 })
   assert.ok(autoRows.some(item => item.discoveredVia === 'nyaa_cache'))
   const source = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  assert.match(source, /nyaaCacheFallback: !modal,/, 'cascadeSearch turns the fallback off for the modal only')
+  // The app's AutoGrab keeps it; only the modal and the strict benchmark's answer-driven cascade turn it off.
+  assert.match(source, /nyaaCacheFallback: !modal && !answerDriven,/, 'cascadeSearch turns the fallback off for the modal (and the benchmark-only answer-driven run) only')
+  assert.match(source, /const answerDriven = !modal && opts\.answerDriven === true/, 'answer-driven is an explicit opt-in')
   // The per-show search wizard lists its rows as Nyaa results with no deletion check either.
   const wizard = readFileSync(new URL('../common/routes/seasonal/components/PerShowOverridesPanel.svelte', import.meta.url), 'utf8')
   assert.match(wizard, /SEASONAL\.searchNyaa\(q, \{ trustedOnly: false, cacheFallback: false \}\)/)

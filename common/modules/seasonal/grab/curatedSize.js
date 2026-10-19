@@ -291,7 +291,9 @@ function httpTorrentUrl (item) {
 /**
  * @param {string} url
  * @param {string} title row title, so a pack yields the named file's length
- * @param {{ fetch?: typeof fetch, timeoutMs?: number }} [opts]
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, unbounded?: boolean }} [opts]  `unbounded: true` (the
+ *   strict benchmark's answer-driven picker only) starts no timer: its transport times every attempt and
+ *   retries it until served, so a slow answer is used instead of being cached as a zero.
  * @returns {Promise<number>}
  */
 async function sizeFromTorrentUrl (url, title, opts = {}) {
@@ -317,7 +319,7 @@ async function sizeFromTorrentUrl (url, title, opts = {}) {
     return entry.parsedBytes
   }
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null
+  const timer = ctrl && opts.unbounded !== true ? setTimeout(() => ctrl.abort(), timeoutMs) : null
   let res
   try {
     // Keep the production request spelling untouched; only the cache receipt is canonical.
@@ -368,7 +370,7 @@ async function sizeFromTorrentUrl (url, title, opts = {}) {
  * Mutates items in place; returns the same array.
  *
  * @param {import('./types.js').NyaaItem[]} items
- * @param {{ fetch?: typeof fetch, timeoutMs?: number, concurrency?: number }} [opts]
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, concurrency?: number, unbounded?: boolean }} [opts]
  * @returns {Promise<import('./types.js').NyaaItem[]>}
  */
 export async function hydrateCuratedUnknownSizes (items, opts = {}) {

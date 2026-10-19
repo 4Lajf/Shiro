@@ -17,6 +17,18 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { sourceDeliveryHealth, tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
 import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
+import {
+  RUN_DEFERRED_SKIP_REASON,
+  STRICT_AUTOGRAB_TRANSPORT_V11,
+  STRICT_SOURCE_HEALTH_V3,
+  answerDrivenRowDeferred,
+  answerDrivenSearchCounted,
+  answerDrivenSearchFailureReason,
+  answerDrivenSearchRouteIssue,
+  answerDrivenTraceIssues,
+  outOfRunTransportIssues,
+  servedRequestIssue
+} from './strict-transport-v11.mjs'
 import { loadBenchmarkSubset, pathInsideDirectory } from './benchmark-scope.mjs'
 import { targetedScopeIssues, assertTargetedProbeIds, parseJsonBytes } from './benchmark-targeted-scope.mjs'
 import { streamedFileSeal } from './benchmark-streaming-io.mjs'
@@ -261,7 +273,12 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // pack tier and `pick.selectedFilesSize`, measured on the replayed file selection by the walk's own
   // `selectedFilesSizeVerdict` / `applySelectedFilesSize`, with a size-refused release left to the oversized fallback.
   all_content_verified_selection_v13: { version: 'verified-selection-v11', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
-    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true }
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true },
+  // v14: v13's walk recorded with transport v11 by an answer-driven cascade: no NyaaCacheV2 fallback, one
+  // retry-until-served policy for every request (the out-of-run ones saved as `transport.outOfRun`), no host
+  // deadline / budget / breaker, and a request that ran out of patience defers its row (scripts/strict-transport-v11.mjs).
+  all_content_verified_selection_v14: { version: 'verified-selection-v11', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -285,14 +302,16 @@ const V9_STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v9'
 /** Every profile up to v8 was recorded with transport v8, v9 with v9, v10 with v10. */
 const LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v8'
 const SUPPORTED_STRICT_TRANSPORT_VERSIONS = new Set([
-  LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION, V9_STRICT_AUTOGRAB_TRANSPORT_VERSION, STRICT_AUTOGRAB_TRANSPORT_VERSION
+  LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION, V9_STRICT_AUTOGRAB_TRANSPORT_VERSION, STRICT_AUTOGRAB_TRANSPORT_VERSION,
+  STRICT_AUTOGRAB_TRANSPORT_V11
 ])
 const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v9: V9_STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v10: STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v11: STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v12: STRICT_AUTOGRAB_TRANSPORT_VERSION,
-  all_content_verified_selection_v13: STRICT_AUTOGRAB_TRANSPORT_VERSION
+  all_content_verified_selection_v13: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+  all_content_verified_selection_v14: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -302,6 +321,14 @@ const transportVersionForProfile = profileVersion =>
  */
 const transportHasV9Routes = version =>
   version === V9_STRICT_AUTOGRAB_TRANSPORT_VERSION || version === STRICT_AUTOGRAB_TRANSPORT_VERSION
+/**
+ * Transport v11 (answer-driven) keeps v9's hosts and request set (nyaa.si, Anime Tosho NEW with its
+ * Torznab route, no `.org` archive, no Tokyo Toshokan) but none of its time- or history-driven rules:
+ * no NyaaCacheV2 fallback, no host deadline, no breaker. Every request carries the served policy.
+ */
+const transportIsAnswerDriven = version => version === STRICT_AUTOGRAB_TRANSPORT_V11
+/** v9's hosts and routes, with or without v9's fallback rules. */
+const transportHasV9Hosts = version => transportHasV9Routes(version) || transportIsAnswerDriven(version)
 /**
  * Search hosts removed from the app, with the transports that still asked them. A trace
  * recorded by one of those replays its requests and rows as recorded (and is named in the
@@ -352,8 +379,9 @@ const REMOVED_SEARCH_ROUTES = Object.freeze({
 /** Source-health rules per transport: v2 (transport v9 and v10) adds breaker skips and cache recoveries. */
 const LEGACY_STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v1'
 const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
-const sourceHealthVersionForTransport = version => transportHasV9Routes(version)
-  ? STRICT_SOURCE_HEALTH_VERSION : LEGACY_STRICT_SOURCE_HEALTH_VERSION
+const sourceHealthVersionForTransport = version => transportIsAnswerDriven(version)
+  ? STRICT_SOURCE_HEALTH_V3
+  : transportHasV9Routes(version) ? STRICT_SOURCE_HEALTH_VERSION : LEGACY_STRICT_SOURCE_HEALTH_VERSION
 const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const STRICT_CASCADE_PICKER = 'cascadeSearch+pickAcceptableRelease'
@@ -380,7 +408,7 @@ const STRICT_RUNTIME_CACHE_RECEIPT_VERSION = 'strict-runtime-cache-v3'
  */
 const SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v8'
 const LEGACY_SELECTED_TORRENT_METADATA_VERSION = 'selected-torrent-metadata-v7'
-const metadataVersionForTransport = version => transportHasV9Routes(version)
+const metadataVersionForTransport = version => transportHasV9Hosts(version)
   ? SELECTED_TORRENT_METADATA_VERSION : LEGACY_SELECTED_TORRENT_METADATA_VERSION
 const SELECTED_TORRENT_LOOKUP_EVIDENCE_VERSION = 'selected-torrent-metadata-lookup-evidence-v1'
 const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
@@ -2379,6 +2407,8 @@ function isSearchSourceRequest (request) {
 }
 
 function searchSourceFailureReason (request, requests = [], version = LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION) {
+  // v11: served, answered definitively, or a hole; no recovery and no breaker exist.
+  if (transportIsAnswerDriven(version)) return answerDrivenSearchFailureReason(request)
   const current = transportHasV9Routes(version)
   // Transport v9 (and v10): a breaker refusal left the source unasked, and a failed nyaa.si search its
   // NyaaCacheV2 fallback answered is a routing event, not a hole. Neither exists in v8.
@@ -2458,8 +2488,10 @@ function strictSearchSourceHealthReplay (trace) {
     if (!validShape) issues.push('seadex_source_validation_invalid')
   }
   const current = transportHasV9Routes(trace.version)
-  const requests = trace.requests.filter((request) => isSearchSourceRequest(request) &&
-    (!request?.skipped || (current && request.skipped === HOST_BREAKER_SKIP_REASON)))
+  const answerDriven = transportIsAnswerDriven(trace.version)
+  const requests = trace.requests.filter((request) => isSearchSourceRequest(request) && (answerDriven
+    ? answerDrivenSearchCounted(request)
+    : (!request?.skipped || (current && request.skipped === HOST_BREAKER_SKIP_REASON))))
   const failures = requests.flatMap((request) => {
     const reason = searchSourceFailureReason(request, trace.requests, trace.version)
     return reason == null
@@ -2503,6 +2535,7 @@ function nyaaSearchQueryKey (rawUrl) {
 function strictSearchRouteIssue (request, requests, version) {
   const method = String(request?.transportMethod || '')
   const payload = request?.request?.payload
+  if (transportIsAnswerDriven(version)) return answerDrivenRouteIssue(request)
   if (!transportHasV9Routes(version)) {
     return request?.recoveredBy != null || request?.skipped === HOST_BREAKER_SKIP_REASON ||
       ['torznab', 'nyaa_cache_fallback'].includes(payload?.route) ? 'transport_route_version_mismatch' : null
@@ -2561,6 +2594,18 @@ function strictSearchRouteIssue (request, requests, version) {
 }
 
 /**
+ * Transport v11's routes (`answerDrivenSearchRouteIssue`, scripts/strict-transport-v11.mjs), after
+ * the removed-host rule every transport shares.
+ * @param {any} request
+ * @returns {string | null}
+ */
+function answerDrivenRouteIssue (request) {
+  const removed = removedSearchHost(request)
+  if (removed && hostRemovedFromTransport(removed, STRICT_AUTOGRAB_TRANSPORT_V11)) return 'transport_removed_host_request'
+  return answerDrivenSearchRouteIssue(request)
+}
+
+/**
  * v9: a recorded Torznab request is the app's request for THIS target, not just a URL that
  * agrees with its own payload. The cascade asks `animetoshoTorznabRequest(target, ep)` with
  * the cascade episode (`preferredSearchEpisode`), so every Torznab payload (a breaker skip of
@@ -2572,7 +2617,7 @@ function strictSearchRouteIssue (request, requests, version) {
  * @returns {string[]}
  */
 function strictTorznabTargetIssues (trace, target) {
-  if (!isRecord(trace) || !transportHasV9Routes(trace.version) || !Array.isArray(trace.requests) || !isRecord(target)) return []
+  if (!isRecord(trace) || !transportHasV9Hosts(trace.version) || !Array.isArray(trace.requests) || !isRecord(target)) return []
   const expected = animetoshoTorznabRequest(target, preferredSearchEpisode(target) || target.nextEpisode)
   const issues = new Set()
   let hostRan = false
@@ -2676,6 +2721,20 @@ function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
     if (!request.skipped && (!String(request.url || '').trim() || (request.ok && (!isSha256(request.sha256) || !nonNegativeInteger(request.byteLength))))) {
       issues.push('transport_request_evidence_invalid')
       break
+    }
+    if (transportIsAnswerDriven(trace.version)) {
+      // v11: one retry-until-served chain per request, no host deadline, no cache route.
+      const routeIssue = strictSearchRouteIssue(request, trace.requests, trace.version)
+      if (routeIssue) {
+        issues.push(routeIssue)
+        break
+      }
+      const servedIssue = servedRequestIssue(request)
+      if (servedIssue) {
+        issues.push(servedIssue)
+        break
+      }
+      continue
     }
     const retryPolicy = request.retryPolicy
     if (!isRecord(retryPolicy)) {
@@ -2805,6 +2864,9 @@ function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
       break
     }
   }
+  if (transportIsAnswerDriven(trace.version)) {
+    issues.push(...answerDrivenTraceIssues(trace), ...outOfRunTransportIssues(trace.outOfRun, { cascadeRunId: trace.runId }))
+  }
   issues.push(...strictSearchSourceHealthReplay(trace).issues)
   return [...new Set(issues)]
 }
@@ -2845,7 +2907,9 @@ function strictRuntimeInputTraceIssues (trace) {
       issues.push('runtime_input_request_source_invalid')
       break
     }
-    if (request.transportMethod !== 'globalFetch' || request.skipped || request.method !== 'GET') {
+    // v11: a runtime input an earlier deferral left unsent is recorded as a `run_deferred` skip.
+    const deferredSkip = transportIsAnswerDriven(trace.version) && request.skipped === RUN_DEFERRED_SKIP_REASON
+    if (request.transportMethod !== 'globalFetch' || (request.skipped && !deferredSkip) || request.method !== 'GET') {
       issues.push('runtime_input_request_transport_invalid')
       break
     }
@@ -5566,16 +5630,26 @@ for (const entry of reportEntries) {
   if (legacyRemovedRoutes.asked) summary.diagnostics.legacyRemovedRouteIds.push(id)
   if (legacyRemovedRoutes.selected) summary.diagnostics.legacyRemovedRouteSelectionIds.push(id)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
+  // Transport v11: a request that ran out of patience (in the run or outside it) leaves the row
+  // undecided. It must be filed as a retryable source hole, never certified or counted as a miss.
+  const requestDeferred = transportIsAnswerDriven(row.strictReplay?.transport?.version) &&
+    answerDrivenRowDeferred(row.strictReplay.transport)
+  if (requestDeferred && !sourceFailureDeclared) {
+    summary.integrity.sourceHealthMismatchIds.push(id)
+    summary.integrity.strictReplayIssues[String(id)] = [
+      ...(summary.integrity.strictReplayIssues[String(id)] || []), 'transport_deferred_row_decided'
+    ]
+  }
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13'].includes(row.benchmarkPolicy?.profileVersion) &&
-    deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14'].includes(row.benchmarkPolicy?.profileVersion) &&
+    !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
@@ -5598,7 +5672,7 @@ for (const entry of reportEntries) {
     ]
   }
   if (!degradedDelivery && (sourceHealthReplay.verdict !== 'healthy' || sourceFailureDeclared || sourceHealthReplay.issues.length)) {
-    if (!deferredDelivery && !existenceDeferred && row.productionSelection?.deliverySelection?.attempts?.length) {
+    if (!deferredDelivery && !existenceDeferred && !requestDeferred && row.productionSelection?.deliverySelection?.attempts?.length) {
       summary.integrity.sourceHealthMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = [
         ...(summary.integrity.strictReplayIssues[String(id)] || []), 'delivery_attempts_after_unproven_source'
@@ -5618,7 +5692,7 @@ for (const entry of reportEntries) {
         ...(summary.integrity.strictReplayIssues[String(id)] || []), ...transportIssues, ...runtimeInputIssues
       ])]
     }
-    if ((sourceHealthReplay.verdict === 'unproven' || existenceDeferred) && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
+    if ((sourceHealthReplay.verdict === 'unproven' || existenceDeferred || requestDeferred) && sourceFailureDeclared && !sourceHealthReplay.issues.length &&
         !transportIssues.length && !runtimeInputIssues.length) {
       // A walk nyaa could not vouch for is its own retryable hole (`nyaa_existence_unconfirmed`),
       // not a search-source timeout: with healthy sources it is filed only there. When the
@@ -5628,7 +5702,7 @@ for (const entry of reportEntries) {
         summary.counts.nyaaExistenceUnconfirmed++
         summary.byRank[band].nyaaExistenceUnconfirmed++
       }
-      if (sourceHealthReplay.verdict === 'unproven') {
+      if (sourceHealthReplay.verdict === 'unproven' || (requestDeferred && !existenceDeferred)) {
         summary.integrity.unprovenSourceFailureIds.push(id)
         summary.counts.unprovenSourceFailures++
         summary.byRank[band].unprovenSourceFailures++

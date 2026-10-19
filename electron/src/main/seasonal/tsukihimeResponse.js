@@ -14,8 +14,11 @@ export function validTsukihimeRouteProof (proof, now = Date.now()) {
 }
 
 /** Keep the HTTP404 observation intact. Only a typed same-route control allows an explicit
- * absent-index result; a route typo, HTML404, malformed response or failed control throws. */
-export function createTsukihimeTextRequester ({ request, now = Date.now, onSemantic404 = () => {} }) {
+ * absent-index result; a route typo, HTML404, malformed response or failed control throws.
+ * `proofPerAnswer: true` (the strict benchmark's answer-driven transport only) keeps no proof
+ * and no failed-control cooldown: every semantic 404 asks its own control, so whether a control
+ * is sent never depends on when an earlier answer arrived. */
+export function createTsukihimeTextRequester ({ request, now = Date.now, onSemantic404 = () => {}, proofPerAnswer = false }) {
   const proofs = new Map()
   const failedControls = new Map()
   return async function fetchText (url, context = {}) {
@@ -23,12 +26,12 @@ export function createTsukihimeTextRequester ({ request, now = Date.now, onSeman
     const route = tsukihimeRoute(url)
     if (response.status >= 200 && response.status < 300) {
       const proof = { route, url, status: response.status, body: response.body, at: now() }
-      if (validTsukihimeRouteProof(proof, now())) proofs.set(route, proof)
+      if (!proofPerAnswer && validTsukihimeRouteProof(proof, now())) proofs.set(route, proof)
       return response.body
     }
     if (tsukihimeSemantic404(url, response.status, response.body, { route, valid: true })) {
-      let proof = proofs.get(route)
-      if (!validTsukihimeRouteProof(proof, now()) && now() >= (failedControls.get(route) || 0)) {
+      let proof = proofPerAnswer ? undefined : proofs.get(route)
+      if (!validTsukihimeRouteProof(proof, now()) && (proofPerAnswer || now() >= (failedControls.get(route) || 0))) {
         failedControls.set(route, now() + 60_000)
         try {
           const control = await request(CONTROL[route], { ...context, routeProofControl: true })

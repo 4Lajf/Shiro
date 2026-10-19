@@ -51,6 +51,23 @@ import {
   nyaaSearchRecovered,
   nyaaSearchWithCacheFallback
 } from '../../common/modules/seasonal/grab/nyaaCache.js'
+import {
+  CALLER_ABORT_TERMINAL,
+  CASCADE_ABORT_TERMINAL,
+  REQUEST_DEFERRED_REASON,
+  RUN_DEFERRED_SKIP_REASON,
+  SERVED_RETRY_POLICY_KIND,
+  STRICT_AUTOGRAB_TRANSPORT_V11,
+  STRICT_OUT_OF_RUN_TRANSPORT_VERSION,
+  STRICT_SOURCE_HEALTH_V3,
+  answerDrivenSearchCounted,
+  answerDrivenSearchFailureReason,
+  isServedRetryableError,
+  isServedRetryableStatus,
+  parseRetryAfterMs,
+  servedRetryDelay,
+  servedRetryPolicy
+} from '../../scripts/strict-transport-v11.mjs'
 
 /** Matches the Electron Nyaa client backstop. */
 export const STRICT_NYAA_MAX_URL = 1100
@@ -84,9 +101,17 @@ export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
 // 17-byte `</channel></rss>` body — parsed as a source failure that deferred entries forever.
 // Every other request is exactly v9's.
 export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
+// v11 (`deterministic: true`, what the certified benchmark runs): answer-driven. Every request
+// — the search hosts, SeaDex, relations, curated size, scrapes, and the out-of-run fetches
+// (ani.zip before the cascade, existence / metadata / scrapes after it) — goes through one
+// retry-until-served policy (`scripts/strict-transport-v11.mjs`). nyaa.si is never answered by
+// NyaaCacheV2, no host deadline cuts a request, the Anime Tosho breaker is off, the TsukiHime
+// route proof lives for one run, and a request that runs out of patience defers its row.
+export { STRICT_AUTOGRAB_TRANSPORT_V11 }
 // v2 (transport v9 and v10): a `host_breaker_open` skip is a failed source, and a failed nyaa.si
 // search its NyaaCacheV2 fallback answered inside the host deadline is not.
 export const STRICT_SOURCE_HEALTH_VERSION = 'strict-search-source-health-v2'
+export { STRICT_SOURCE_HEALTH_V3 }
 
 const USER_AGENT = 'Shiru-Seasonal-AutoGrab/0.1'
 const SECRET_KEY = /(?:api[-_]?key|token|secret|password|authorization|auth)/i
@@ -421,6 +446,20 @@ function searchSourceFailureReason (request, requests = []) {
  */
 export function strictSearchSourceHealth (trace) {
   const all = Array.isArray(trace?.requests) ? trace.requests : []
+  if (trace?.version === STRICT_AUTOGRAB_TRANSPORT_V11) {
+    const counted = all.filter((request) => isSearchSourceRequest(request) && answerDrivenSearchCounted(request))
+    const failures = counted.flatMap((request) => {
+      const reason = answerDrivenSearchFailureReason(request)
+      return reason == null ? [] : [{ requestId: Number(request?.id), host: String(request?.host || ''), reason }]
+    })
+    if (counted.length === 0) failures.push({ requestId: null, host: null, reason: 'no_search_source_requests' })
+    return {
+      version: STRICT_SOURCE_HEALTH_V3,
+      verdict: failures.length ? 'unproven' : 'healthy',
+      requestIds: counted.map((request) => Number(request.id)),
+      failures
+    }
+  }
   const requests = all.filter((request) => isSearchSourceRequest(request) &&
     (!request?.skipped || request.skipped === HOST_BREAKER_SKIP_REASON))
   const failures = requests.flatMap((request) => {
@@ -456,8 +495,14 @@ export function strictSearchSourceHealth (trace) {
  *   timeoutMs?: number,
  *   maxResponseBytes?: number,
  *   userAgent?: string,
- *   now?: () => number
- * }} [opts]
+ *   now?: () => number,
+ *   deterministic?: boolean,
+ *   servedRetryPolicy?: Record<string, number>,
+ *   sleepImpl?: (ms: number) => Promise<void>,
+ *   random?: () => number
+ * }} [opts]  `deterministic: true` records transport v11 (answer-driven, see the version
+ *   notes above); without it the transport is exactly v10. `servedRetryPolicy`, `sleepImpl`
+ *   and `random` are test seams for v11 (a certified trace must carry the default policy).
  */
 export function createStrictAutoGrabTransport (opts = {}) {
   // Capture both before `install()` wraps global fetch. Adapter calls deliberately keep this
@@ -475,9 +520,28 @@ export function createStrictAutoGrabTransport (opts = {}) {
   )
   const userAgent = String(opts.userAgent || USER_AGENT)
   const now = typeof opts.now === 'function' ? opts.now : Date.now
+  const deterministic = opts.deterministic === true
+  const servedPolicy = deterministic ? servedRetryPolicy(opts.servedRetryPolicy || {}) : null
+  const sleepImpl = typeof opts.sleepImpl === 'function' ? opts.sleepImpl : sleep
+  const random = typeof opts.random === 'function' ? opts.random : Math.random
+  const transportVersion = deterministic ? STRICT_AUTOGRAB_TRANSPORT_V11 : STRICT_AUTOGRAB_TRANSPORT_VERSION
   // The app's Anime Tosho host breakers (electron nyaa.js / animetosho.js): three consecutive
-  // failures skip that host for ten minutes. Process state, shared across target runs.
+  // failures skip that host for ten minutes. Process state, shared across target runs. Never
+  // consulted by v11: a breaker carries one row's failures into the next.
   const hostBreaker = createHostCircuitBreaker({ ...ANIMETOSHO_HOST_BREAKER, now })
+  // v11: requests made outside a cascade run (ani.zip before it, verification after it), until
+  // the probe takes them with `takeOutOfRunTrace()`.
+  let outOfRun = null
+  let lastClosedRunId = null
+  const resetOutOfRun = () => {
+    outOfRun = deterministic
+      ? { version: STRICT_OUT_OF_RUN_TRANSPORT_VERSION, retryPolicy: { ...servedPolicy }, requests: [], deferred: null }
+      : null
+    lastClosedRunId = null
+  }
+  resetOutOfRun()
+  /** v11: one TsukiHime route-proof requester per run, so no proof outlives its row. */
+  let runTsukihimeText = null
   /** @type {Map<string, any>} */
   const runs = new Map()
   /** @type {Map<string, Map<number, any>>} */
@@ -495,13 +559,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const id = String(meta?.runId || `strict-${now()}-${++nextRun}`)
     if (runs.has(id)) throw new Error(`strict_transport_duplicate_run_id:${id}`)
     const trace = {
-      version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+      version: transportVersion,
       runId: id,
       startedAt: new Date(now()).toISOString(),
       endedAt: null,
       meta: redactValue(meta),
-      requestDeadlineMs: timeoutMs,
+      // v11: the per-attempt timeout; no request carries a host deadline.
+      requestDeadlineMs: deterministic ? servedPolicy.attemptTimeoutMs : timeoutMs,
       maxResponseBytes,
+      ...(deterministic ? { retryPolicy: { ...servedPolicy }, deferred: null } : {}),
       requests: [],
       runtimeInputs: {
         version: STRICT_RUNTIME_INPUTS_VERSION,
@@ -514,6 +580,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     pendingByRun.set(id, new Map())
     activeRunId = id
     acceptingRequests = true
+    if (deterministic) runTsukihimeText = createRunTsukihimeText()
     return id
   }
 
@@ -550,6 +617,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
   /** @param {any} state @param {string} reason */
   function terminalAbortAttempt (state, reason) {
     const { record } = state
+    if (record.retryPolicy?.kind === SERVED_RETRY_POLICY_KIND) return servedTerminalAbortAttempt(state)
     const last = record.attempts.at(-1)
     // An active fetch has a real attempt to close.  Do not manufacture a second record
     // for it: the terminal result belongs to the request that was actually on the wire.
@@ -649,6 +717,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
     trace.sourceHealth = strictSearchSourceHealth(trace)
     if (!trace.endedAt) trace.endedAt = new Date(now()).toISOString()
     if (activeRunId === id) activeRunId = null
+    if (deterministic) {
+      lastClosedRunId = id
+      runTsukihimeText = null
+    }
     return cloneTrace(trace)
   }
 
@@ -874,6 +946,526 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  // —— v11: retry until served ——————————————————————————————————————————————————————
+
+  /** @param {number} number */
+  function servedAttempt (number) {
+    return {
+      attempt: number,
+      // Unbounded: patience, not a count, ends a request.
+      maxAttempts: null,
+      startedAt: new Date(now()).toISOString(),
+      finishedAt: null,
+      durationMs: null,
+      status: null,
+      byteLength: null,
+      sha256: null,
+      ok: false,
+      timeout: false,
+      error: null,
+      retryable: false,
+      retryDelayMs: null,
+      backoffMs: null,
+      retryAfterMs: null
+    }
+  }
+
+  /**
+   * `endRun` closing a served request: the live attempt is closed as aborted, or, when the
+   * close lands in a retry delay, one explicit terminal entry is appended (never a fake retry).
+   * @param {any} state
+   */
+  function servedTerminalAbortAttempt (state, reason = CASCADE_ABORT_TERMINAL) {
+    const { record } = state
+    const last = record.attempts.at(-1)
+    const finishedAt = new Date(now()).toISOString()
+    const timeout = reason === CASCADE_ABORT_TERMINAL
+    if (last && !last.finishedAt) {
+      Object.assign(last, { ok: false, timeout, error: reason, retryable: false,
+        retryDelayMs: null, backoffMs: null, retryAfterMs: null, finishedAt,
+        durationMs: Math.max(0, Math.round(now() - state.attemptStarted)) })
+      return last
+    }
+    if (last?.terminal) return last
+    // Nothing is live: the close landed before the first attempt or in a retry delay.
+    if (last && last.retryDelayMs == null && record.attempts.length) return last
+    const terminal = {
+      ...servedAttempt(record.attempts.length + 1),
+      terminal: reason,
+      startedAt: finishedAt,
+      finishedAt,
+      durationMs: 0,
+      timeout,
+      error: reason
+    }
+    record.attempts.push(terminal)
+    return terminal
+  }
+
+  function callerAbortError () {
+    return Object.assign(new Error(CALLER_ABORT_TERMINAL), { code: 'CALLER_ABORTED', servedRetryable: false })
+  }
+
+  /** @param {any} record */
+  function requestDeferredError (record) {
+    return Object.assign(new Error(`request_deferred:${REQUEST_DEFERRED_REASON}`), {
+      code: 'STRICT_REQUEST_DEFERRED', servedRetryable: false, requestId: record?.id ?? null
+    })
+  }
+
+  function runDeferredError () {
+    return Object.assign(new Error(`request_deferred:${RUN_DEFERRED_SKIP_REASON}`), {
+      code: 'STRICT_RUN_DEFERRED', servedRetryable: false
+    })
+  }
+
+  /** @param {any} log a run trace or the out-of-run log @param {any} record */
+  function markDeferred (log, record) {
+    if (!log.deferred) log.deferred = { requestId: record.id, host: record.host, reason: REQUEST_DEFERRED_REASON }
+  }
+
+  function newRequestState (record, runId) {
+    const started = now()
+    return { started, attemptStarted: started, record, runId, shutdown: new AbortController(),
+      attemptController: null, promise: null, sealed: false, settled: false }
+  }
+
+  /**
+   * One logical request under the served policy. `classify(response, bytes)` decides each
+   * answered attempt: `served` (a 2xx that parsed), `answer` (a definitive non-2xx the caller
+   * interprets), `fail` (a definitive answer the caller cannot use) or `retry` (with its error).
+   * Timeouts and network errors retry; a delay that would end past patience defers the request.
+   *
+   * Two things end a request early, each recorded explicitly: the run closing (`endRun`, the
+   * `cascade_deadline_aborted` terminal) and the caller's own abort signal (`caller_aborted`),
+   * as in v10. Answer-driven callers pass no timeout signal; a caller that keeps its own budget
+   * (a tracker scrape's) still owns it, and its receipt says so.
+   * @param {{
+   *   state: any,
+   *   doFetch: (signal: AbortSignal) => Promise<any>,
+   *   maxBytes: number,
+   *   evidenceFromClone: boolean,
+   *   classify: (response: any, bytes: Uint8Array) => { outcome: 'served'|'answer'|'fail'|'retry', error?: string|null, value?: any },
+   *   onDeferred: (record: any) => void,
+   *   callerSignal?: AbortSignal | null
+   * }} spec
+   * @returns {Promise<{ value: any, response: any, attempt: any }>}
+   */
+  async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null }) {
+    const { record } = state
+    const caller = callerSignal && typeof callerSignal.addEventListener === 'function' ? callerSignal : null
+    // A caller's own abort reaches it with its own reason, exactly as a v10 forwarded fetch
+    // rejects, so its receipts do not change; the record names it `caller_aborted`.
+    let callerAborted = false
+    const callerError = () => {
+      callerAborted = true
+      return caller?.reason instanceof Error ? caller.reason : callerAbortError()
+    }
+    const mirror = (attempt) => {
+      if (state.sealed) return
+      record.status = attempt.status
+      record.byteLength = attempt.byteLength
+      record.sha256 = attempt.sha256
+      record.ok = attempt.ok
+      record.timeout = attempt.timeout
+      record.error = attempt.error
+      record.attemptCount = record.attempts.length
+    }
+    const finish = (attempt) => {
+      if (state.sealed) return
+      mirror(attempt)
+      record.finishedAt = new Date(now()).toISOString()
+      record.durationMs = Math.max(0, Math.round(now() - state.started))
+    }
+    const loop = async () => {
+      for (let number = 1; ; number++) {
+        if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
+        if (caller?.aborted) throw callerError()
+        const attempt = servedAttempt(number)
+        record.attempts.push(attempt)
+        record.attemptCount = record.attempts.length
+        state.attemptStarted = now()
+        const controller = new AbortController()
+        state.attemptController = controller
+        const abortForShutdown = () => controller.abort(state.shutdown.signal.reason || cascadeDeadlineAbort())
+        const abortForCaller = () => controller.abort(caller?.reason instanceof Error ? caller.reason : callerAbortError())
+        state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
+        caller?.addEventListener('abort', abortForCaller, { once: true })
+        const timer = setTimeout(() => controller.abort(Object.assign(
+          new Error(`timeout:${servedPolicy.attemptTimeoutMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), servedPolicy.attemptTimeoutMs)
+        timer.unref?.()
+        let verdict = null
+        let response = null
+        let retryAfterMs = null
+        let thrown = null
+        try {
+          response = await abortable(Promise.resolve().then(() => doFetch(controller.signal)), controller.signal)
+          if (state.sealed) throw cascadeDeadlineAbort()
+          attempt.status = Number.isSafeInteger(Number(response?.status)) ? Number(response.status) : null
+          retryAfterMs = parseRetryAfterMs(response?.headers?.get?.('retry-after'), now())
+          const source = evidenceFromClone ? response?.clone?.() : response
+          if (!source) throw Object.assign(new Error('response_clone_unavailable'), { servedRetryable: false })
+          const bytes = await readBoundedResponseBytes(source, maxBytes, controller)
+          if (state.sealed) throw cascadeDeadlineAbort()
+          attempt.byteLength = bytes.byteLength
+          attempt.sha256 = sha256Bytes(bytes)
+          verdict = classify(response, bytes)
+        } catch (error) {
+          thrown = error
+        } finally {
+          clearTimeout(timer)
+          state.shutdown.signal.removeEventListener('abort', abortForShutdown)
+          caller?.removeEventListener('abort', abortForCaller)
+          if (state.attemptController === controller) state.attemptController = null
+          if (!state.sealed) {
+            attempt.finishedAt = new Date(now()).toISOString()
+            attempt.durationMs = Math.max(0, Math.round(now() - state.attemptStarted))
+          }
+        }
+        if (state.sealed) throw cascadeDeadlineAbort()
+        if (thrown) {
+          if (state.shutdown.signal.aborted) {
+            Object.assign(attempt, { ok: false, timeout: true, error: CASCADE_ABORT_TERMINAL, retryable: false })
+            finish(attempt)
+            throw cascadeDeadlineAbort()
+          }
+          if (caller?.aborted) {
+            Object.assign(attempt, { ok: false, timeout: false, error: CALLER_ABORT_TERMINAL, retryable: false })
+            finish(attempt)
+            throw callerError()
+          }
+          attempt.timeout = thrown?.code === 'ATTEMPT_TIMEOUT'
+          attempt.error = errorMessage(thrown)
+          if (!isServedRetryableError(thrown)) {
+            attempt.retryable = false
+            finish(attempt)
+            throw thrown
+          }
+          verdict = { outcome: 'retry', error: attempt.error }
+        }
+        if (verdict.outcome === 'served' || verdict.outcome === 'answer') {
+          attempt.ok = verdict.outcome === 'served'
+          attempt.error = attempt.ok ? null : String(verdict.error || `HTTP ${attempt.status ?? 0}`)
+          attempt.retryable = false
+          finish(attempt)
+          return { value: verdict.value, response, attempt }
+        }
+        if (verdict.outcome === 'fail') {
+          attempt.ok = false
+          attempt.error = String(verdict.error || `HTTP ${attempt.status ?? 0}`)
+          attempt.retryable = false
+          finish(attempt)
+          try { await response?.body?.cancel?.() } catch (_) {}
+          throw Object.assign(new Error(attempt.error), { servedRetryable: false })
+        }
+        // Not served yet.
+        attempt.ok = false
+        attempt.error = String(verdict.error || attempt.error || 'not_served')
+        attempt.retryable = true
+        try { if (evidenceFromClone) await response?.body?.cancel?.() } catch (_) {}
+        const delay = servedRetryDelay(servedPolicy, number, retryAfterMs, random)
+        attempt.backoffMs = delay.backoffMs
+        attempt.retryAfterMs = delay.retryAfterMs
+        const elapsedMs = Math.max(0, Math.round(now() - state.started))
+        if (elapsedMs + delay.delayMs > servedPolicy.patienceMs) {
+          // Out of patience: the row is deferred, never decided from this missing answer.
+          record.deferred = { reason: REQUEST_DEFERRED_REASON, patienceMs: servedPolicy.patienceMs, elapsedMs, nextDelayMs: delay.delayMs }
+          finish(attempt)
+          onDeferred(record)
+          throw requestDeferredError(record)
+        }
+        attempt.retryDelayMs = delay.delayMs
+        mirror(attempt)
+        const wake = caller ? AbortSignal.any([state.shutdown.signal, caller]) : state.shutdown.signal
+        try {
+          await abortable(Promise.resolve().then(() => sleepImpl(delay.delayMs)), wake)
+        } catch (error) {
+          if (!state.shutdown.signal.aborted && caller?.aborted) throw callerError()
+          throw error
+        }
+      }
+    }
+    try {
+      return await loop()
+    } catch (error) {
+      if (!record.finishedAt && !state.sealed) {
+        if (state.shutdown.signal.aborted || error?.code === 'CASCADE_DEADLINE_ABORTED') {
+          finish(servedTerminalAbortAttempt(state, CASCADE_ABORT_TERMINAL))
+        } else if (callerAborted) {
+          finish(servedTerminalAbortAttempt(state, CALLER_ABORT_TERMINAL))
+        } else {
+          const attempt = record.attempts.at(-1)
+          if (attempt) finish(attempt)
+        }
+      }
+      throw error
+    }
+  }
+
+  /** @param {any} options v11 requests carry no host deadline, whatever the caller passed. */
+  function withoutDeadline (options) {
+    if (!options || typeof options !== 'object') return {}
+    const { deadlineAt: _deadlineAt, ...rest } = options
+    return rest
+  }
+
+  /**
+   * v11's `getText`: one served GET whose 2xx body must pass `parse` (when given) to count as
+   * served. Resolves `{ text, record, parsed }`; a TsukiHime 404 (`allowHttp404`) resolves with
+   * its body for the route-proof requester to judge.
+   */
+  async function getTextServed ({ host, transportMethod, url, payload = {}, options = {}, allowHttp404 = false, parse = null }) {
+    const trace = activeTrace()
+    if (trace.deferred) {
+      recordSkipped(host, transportMethod, RUN_DEFERRED_SKIP_REASON, payload, url)
+      throw runDeferredError()
+    }
+    const record = {
+      id: trace.requests.length + 1,
+      host,
+      method: 'GET',
+      transportMethod,
+      url: redactUrl(url),
+      request: {
+        payload: redactValue(payload),
+        options: redactValue(withoutDeadline(options))
+      },
+      startedAt: new Date(now()).toISOString(),
+      finishedAt: null,
+      durationMs: null,
+      status: null,
+      byteLength: null,
+      sha256: null,
+      parsedItemCount: 0,
+      ok: false,
+      timeout: false,
+      error: null,
+      retryPolicy: { ...servedPolicy },
+      attemptCount: 0,
+      attempts: []
+    }
+    trace.requests.push(record)
+    const state = newRequestState(record, trace.runId)
+    state.promise = servedExchange({
+      state,
+      maxBytes: maxResponseBytes,
+      evidenceFromClone: false,
+      doFetch: (signal) => fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': userAgent,
+          Accept: 'application/json, application/rss+xml, application/xml, text/plain, */*'
+        },
+        signal
+      }),
+      classify: (response, bytes) => {
+        const status = Number(response?.status)
+        if (status >= 200 && status < 300) {
+          const text = new TextDecoder().decode(bytes)
+          if (typeof parse !== 'function') return { outcome: 'served', value: { text, parsed: undefined } }
+          try {
+            return { outcome: 'served', value: { text, parsed: parse(text, record) } }
+          } catch (error) {
+            return { outcome: 'retry', error: `parse:${errorMessage(error)}` }
+          }
+        }
+        if (isServedRetryableStatus(status)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
+        if (allowHttp404 && status === 404) return { outcome: 'answer', error: 'HTTP 404', value: { text: new TextDecoder().decode(bytes) } }
+        return { outcome: 'fail', error: `HTTP ${status || 0}` }
+      },
+      onDeferred: (deferredRecord) => markDeferred(trace, deferredRecord)
+    })
+    pendingByRun.get(trace.runId)?.set(record.id, state)
+    try {
+      const { value } = await state.promise
+      // A served parse may have left a `parse:` error from an earlier attempt on the record.
+      if (record.ok) record.error = null
+      return { text: value.text, record, parsed: value.parsed }
+    } finally {
+      state.settled = true
+      pendingByRun.get(trace.runId)?.delete(record.id)
+    }
+  }
+
+  /**
+   * v11: the TsukiHime requester of one run. It keeps no proof and no control cooldown
+   * (`proofPerAnswer`): every semantic 404 asks its own same-route control, so whether a
+   * control is sent depends on the answers alone, never on when an earlier one arrived.
+   */
+  function createRunTsukihimeText () {
+    return createTsukihimeTextRequester({ now, proofPerAnswer: true,
+      request: async (url, context) => {
+        const result = await getTextServed({ ...context, url, host: 'tsukihime', allowHttp404: true,
+          // A route-proof control is judged by the requester itself, never by the caller's parser.
+          parse: context.routeProofControl ? null : context.parse,
+          payload: { ...context.payload, ...(context.routeProofControl ? { routeProofControl: true } : {}) } })
+        return { status: result.record.status, body: result.text, record: result.record }
+      },
+      onSemantic404: (response, receipt) => { response.record.semanticNotFound = receipt }
+    })
+  }
+
+  /** Body checks that make a 2xx count as served for a cascade runtime input. */
+  function runtimeInputParseError (kind, rawUrl, bytes) {
+    if (kind === 'seadex_api') {
+      const validation = seadexSourceValidation(rawUrl, bytes)
+      return ['invalid_json', 'items_missing'].includes(validation.reason) ? `parse:${validation.reason}` : null
+    }
+    if (kind === 'seeder_scrape' || kind === 'curated_torrent_metadata') {
+      // A bencoded dictionary; a 200 challenge / maintenance page is not an answer.
+      return bytes.byteLength >= 2 && bytes[0] === 0x64 && bytes[bytes.byteLength - 1] === 0x65 ? null : 'parse:invalid_bencode'
+    }
+    if (kind === 'anime_relations') return bytes.byteLength > 0 ? null : 'parse:empty_body'
+    return null
+  }
+
+  /**
+   * v11's global-fetch tracer. Same record as v10, under the served policy: the caller gets
+   * the final attempt's own Response (status, headers, url and an unread body). The transport
+   * owns the per-attempt timeout; a caller's own abort signal still ends the request
+   * (`caller_aborted`), as in v10.
+   * @param {unknown} input @param {any} init
+   */
+  async function tracedGlobalFetchServed (input, init) {
+    if (!activeRunId) {
+      if (!acceptingRequests) throw cascadeDeadlineAbort()
+      return rawFetchImpl.call(globalThis, input, init)
+    }
+    const trace = activeTrace()
+    const rawUrl = globalFetchUrl(input)
+    const record = runtimeInputRecord(trace, input, init)
+    record.retryPolicy = { ...servedPolicy }
+    if (trace.deferred) {
+      Object.assign(record, { skipped: RUN_DEFERRED_SKIP_REASON, ok: true, startedAt: record.startedAt,
+        finishedAt: new Date(now()).toISOString(), durationMs: 0 })
+      throw runDeferredError()
+    }
+    const kind = record.runtimeInput.kind
+    const state = newRequestState(record, trace.runId)
+    state.promise = servedExchange({
+      state,
+      maxBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
+      evidenceFromClone: true,
+      callerSignal: init?.signal || (input && typeof input === 'object' ? input.signal : null),
+      doFetch: (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
+      classify: (response, bytes) => {
+        const status = Number(response?.status)
+        if (response?.ok) {
+          const parseError = runtimeInputParseError(kind, rawUrl, bytes)
+          if (parseError) return { outcome: 'retry', error: parseError }
+          if (kind === 'seadex_api') record.sourceValidation = seadexSourceValidation(rawUrl, bytes)
+          return { outcome: 'served', value: response }
+        }
+        if (isServedRetryableStatus(status)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
+        return { outcome: 'answer', error: `HTTP ${status || 0}`, value: response }
+      },
+      onDeferred: (deferredRecord) => markDeferred(trace, deferredRecord)
+    })
+    pendingByRun.get(trace.runId)?.set(record.id, state)
+    try {
+      return (await state.promise).value
+    } finally {
+      state.settled = true
+      pendingByRun.get(trace.runId)?.delete(record.id)
+    }
+  }
+
+  /** Body checks that make an out-of-run 2xx count as served (JSON APIs only; see below). */
+  function outOfRunParseError (rawUrl, bytes) {
+    let host = ''
+    let pathname = ''
+    try { ({ hostname: host, pathname } = new URL(rawUrl)) } catch (_) {}
+    host = host.toLowerCase()
+    const json = (host === 'api.ani.zip' && pathname === '/mappings') ||
+      (host === 'feed.animetosho.net' && pathname.startsWith('/json'))
+    if (json) {
+      try { JSON.parse(Buffer.from(bytes).toString('utf8')) } catch (_) { return 'parse:invalid_json' }
+      return null
+    }
+    if (runtimeInputKind(rawUrl, 'GET') === 'seeder_scrape') {
+      return bytes.byteLength >= 2 && bytes[0] === 0x64 && bytes[bytes.byteLength - 1] === 0x65 ? null : 'parse:invalid_bencode'
+    }
+    // A selected torrent's metadata mirrors are judged by the metadata resolver, which has
+    // other routes: a mirror serving a non-torrent body is that mirror's answer, not a hole.
+    return null
+  }
+
+  /**
+   * v11's explicit out-of-run GET (ani.zip before the cascade, existence / metadata / scrapes
+   * after it): the served policy, recorded in the out-of-run log the probe takes and saves.
+   * @param {unknown} input @param {any} init
+   */
+  async function fetchOutOfRunServed (input, init) {
+    if (activeRunId) throw new Error('strict_transport_post_cascade_fetch_during_active_run')
+    const method = globalFetchMethod(input, init)
+    if (method !== 'GET') throw new Error('strict_transport_post_cascade_fetch_get_required')
+    const log = outOfRun
+    const rawUrl = globalFetchUrl(input)
+    let host = 'out-of-run'
+    try { host = new URL(rawUrl).hostname.toLowerCase() || host } catch (_) {}
+    const record = {
+      id: log.requests.length + 1,
+      host,
+      method,
+      transportMethod: 'outOfRunFetch',
+      source: 'out_of_run',
+      cascadeRunId: lastClosedRunId,
+      url: redactUrl(rawUrl),
+      request: {
+        payload: { kind: runtimeInputKind(rawUrl, method) },
+        options: traceGlobalFetchOptions(input, init)
+      },
+      startedAt: new Date(now()).toISOString(),
+      finishedAt: null,
+      durationMs: null,
+      status: null,
+      byteLength: null,
+      sha256: null,
+      ok: false,
+      timeout: false,
+      error: null,
+      retryPolicy: { ...servedPolicy },
+      attemptCount: 0,
+      attempts: []
+    }
+    log.requests.push(record)
+    if (log.deferred) {
+      Object.assign(record, { skipped: RUN_DEFERRED_SKIP_REASON, ok: true, finishedAt: new Date(now()).toISOString(), durationMs: 0 })
+      throw runDeferredError()
+    }
+    const state = newRequestState(record, null)
+    state.promise = servedExchange({
+      state,
+      maxBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
+      evidenceFromClone: true,
+      callerSignal: init?.signal || (input && typeof input === 'object' ? input.signal : null),
+      doFetch: (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
+      classify: (response, bytes) => {
+        const status = Number(response?.status)
+        if (response?.ok) {
+          const parseError = outOfRunParseError(rawUrl, bytes)
+          return parseError ? { outcome: 'retry', error: parseError } : { outcome: 'served', value: response }
+        }
+        if (isServedRetryableStatus(status)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
+        // A nyaa view 404 is "deleted", a redirect is the host's own answer: the caller judges it.
+        return { outcome: 'answer', error: `HTTP ${status || 0}`, value: response }
+      },
+      onDeferred: (deferredRecord) => markDeferred(log, deferredRecord)
+    })
+    return (await state.promise).value
+  }
+
+  /**
+   * v11: hand over (and reset) the out-of-run log. The probe calls it before its ani.zip
+   * lookup to start a clean log and after its delivery walk to save it with the row.
+   */
+  function takeOutOfRunTrace () {
+    if (!deterministic) return null
+    const log = cloneTrace(outOfRun)
+    resetOutOfRun()
+    return log
+  }
+
   const tsukihimeText = createTsukihimeTextRequester({ now,
     request: async (url, context) => {
       const result = await getText({ ...context, url, host: 'tsukihime', allowHttp404: true,
@@ -883,7 +1475,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
     onSemantic404: (response, receipt) => { response.record.semanticNotFound = receipt }
   })
   async function getTsukihimeText (context) {
-    const text = await tsukihimeText(context.url, context)
+    // v11: the run's own requester (route proofs never outlive a row); `context.parse` is the
+    // caller's own parser, which a 2xx body must pass to count as served.
+    const requester = deterministic ? (runTsukihimeText || (runTsukihimeText = createRunTsukihimeText())) : tsukihimeText
+    const text = await requester(context.url, context)
     const record = activeTrace().requests.findLast(request => request.url === context.url && request.host === 'tsukihime')
     return { text, record }
   }
@@ -1073,6 +1668,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  /** v11 parse callbacks: record the parsed count of a served body. @param {any} record @param {any} parsed */
+  function countParsed (record, parsed) {
+    record.parsedItemCount = Array.isArray(parsed) ? parsed.length : 0
+    return parsed
+  }
+
   /** @param {any} record @param {() => any} parser */
   function parseWithTrace (record, parser) {
     try {
@@ -1086,7 +1687,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /** @param {string} host @param {string} transportMethod @param {string} reason @param {any} payload */
-  function recordSkipped (host, transportMethod, reason, payload = {}) {
+  function recordSkipped (host, transportMethod, reason, payload = {}, url = null) {
     if (!activeRunId && !acceptingRequests) return
     const trace = activeTrace()
     trace.requests.push({
@@ -1094,7 +1695,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       host,
       method: 'GET',
       transportMethod,
-      url: null,
+      // v11 names the request a deferred run did not send; v10 skips carry none.
+      url: deterministic && url ? redactUrl(url) : null,
       request: { payload: redactValue(payload), options: {} },
       startedAt: new Date(now()).toISOString(),
       finishedAt: new Date(now()).toISOString(),
@@ -1107,7 +1709,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       skipped: reason,
       timeout: false,
       error: null,
-      retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
+      retryPolicy: deterministic ? { ...servedPolicy } : { kind: 'no_retry', retries: 0, baseDelayMs: 0 },
       attemptCount: 0,
       attempts: []
     })
@@ -1124,6 +1726,23 @@ export function createStrictAutoGrabTransport (opts = {}) {
     if (url.length > STRICT_NYAA_MAX_URL) {
       recordSkipped(host, 'searchNyaa', `url_too_long:${url.length}>${STRICT_NYAA_MAX_URL}`, { query: q, options: searchOpts })
       return { ok: true, items: [] }
+    }
+    if (deterministic) {
+      // v11: nyaa.si answers, retried until served. NyaaCacheV2 is never asked, whatever the
+      // caller passed: a cache answer would make the pool depend on when nyaa.si failed.
+      try {
+        const { parsed } = await getTextServed({
+          host,
+          transportMethod: 'searchNyaa',
+          url,
+          payload: { query: q },
+          options: searchOpts,
+          parse: (text, record) => countParsed(record, parseNyaaRssXml(text, { host }))
+        })
+        return { ok: true, items: parsed }
+      } catch (error) {
+        return { ok: false, error: errorMessage(error), items: [] }
+      }
     }
     // Same routing as electron/src/main/seasonal/nyaa.js: nyaa.si answers; NyaaCacheV2 is
     // asked the identical query only when nyaa.si failed, and the failed record then names
@@ -1205,6 +1824,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
       order: 'desc',
       page
     })
+    if (deterministic) {
+      try {
+        const { parsed } = await getTextServed({
+          host,
+          transportMethod: 'searchNyaaTop',
+          url,
+          payload: { query: q },
+          options: searchOpts,
+          parse: (text, record) => countParsed(record, parseNyaaHtml(text, { host }))
+        })
+        return { ok: true, items: parsed }
+      } catch (error) {
+        return { ok: false, error: errorMessage(error), items: [] }
+      }
+    }
     try {
       // The app's seeder-sorted listing takes no host deadline (no fallback rides on it); the
       // cascade's shared tracker options may carry one, which is not part of this request.
@@ -1243,6 +1877,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @returns {Promise<{ items: T, record: any }>}
    */
   async function getFeed (url, payload, parse, searchOpts = {}, { retry = true, requestTimeoutCapMs = ANIMETOSHO_FEED_TIMEOUT_MS } = {}) {
+    if (deterministic) {
+      // v11: no breaker, no host deadline, one served policy for the JSON and Torznab routes.
+      const { record, parsed } = await getTextServed({ host: 'animetosho', transportMethod: 'searchAnimetosho', url, payload,
+        options: {}, parse: (text, served) => parse(text, served) })
+      return { items: parsed, record }
+    }
     const options = Number.isFinite(searchOpts.deadlineAt) ? { deadlineAt: searchOpts.deadlineAt } : {}
     if (!hostBreaker.allow(ANIMETOSHO_FEED_BREAKER_KEY)) {
       recordSkipped('animetosho', 'searchAnimetosho', HOST_BREAKER_SKIP_REASON, payload)
@@ -1347,6 +1987,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
   async function searchTorrentio (searchOpts = {}) {
     const url = torrentioUrl(searchOpts)
     if (!url) return { ok: true, items: [] }
+    if (deterministic) {
+      try {
+        const { parsed: items } = await getTextServed({
+          host: 'torrentio',
+          transportMethod: 'searchTorrentio',
+          url,
+          payload: searchOpts,
+          options: {},
+          parse: (text, record) => countParsed(record, torrentioStreams(JSON.parse(text)).map(mapTorrentioStream).filter(Boolean))
+        })
+        return { ok: true, items }
+      } catch (error) {
+        return { ok: false, error: errorMessage(error), items: [] }
+      }
+    }
     try {
       const { text, record } = await getText({
         host: 'torrentio',
@@ -1366,6 +2021,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  // v11: the parsers a served TsukiHime 2xx must pass (the same ones the routes below apply).
+  const parseTsukihimeLookup = (text) => tsukihimeLookupId(JSON.parse(text))
+  const parseTsukihimeRows = (text) => tsukihimeTorrentRows(JSON.parse(text))
+
   /**
    * Exactly one cascade ladder payload.  The cascade itself owns iteration/fallback;
    * this mirrors a single Electron IPC call rather than duplicating that policy here.
@@ -1383,7 +2042,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
           transportMethod: 'searchTsukihime',
           url: animeUrl,
           payload: { ...searchOpts, route: 'anilist_lookup' },
-          options: {}
+          options: {},
+          parse: parseTsukihimeLookup
         })
         const internalId = parseWithTrace(
           animeResponse.record,
@@ -1397,7 +2057,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
           transportMethod: 'searchTsukihime',
           url: episodeUrl,
           payload: { ...searchOpts, route: 'anilist_episode', internalId },
-          options: {}
+          options: {},
+          parse: parseTsukihimeRows
         })
         const rows = parseWithTrace(
           episodeResponse.record,
@@ -1418,7 +2079,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
           transportMethod: 'searchTsukihime',
           url: animeUrl,
           payload: { ...searchOpts, route: 'anidb_lookup' },
-          options: {}
+          options: {},
+          parse: parseTsukihimeLookup
         })
         const internalId = parseWithTrace(
           animeResponse.record,
@@ -1432,7 +2094,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
           transportMethod: 'searchTsukihime',
           url: episodeUrl,
           payload: { ...searchOpts, route: 'anidb_episode', internalId },
-          options: {}
+          options: {},
+          parse: parseTsukihimeRows
         })
         const rows = parseWithTrace(
           episodeResponse.record,
@@ -1452,7 +2115,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         transportMethod: 'searchTsukihime',
         url: `https://api.tsukihime.org/v1/search/torrents?${params}`,
         payload: { ...searchOpts, route: 'title' },
-        options: {}
+        options: {},
+        parse: parseTsukihimeRows
       })
       const rows = parseWithTrace(record, () => tsukihimeTorrentRows(JSON.parse(text)))
       const items = expandTsukihimeRows(rows)
@@ -1488,7 +2152,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const prior = windowTarget.seasonal
     const priorFetch = globalThis.fetch
     if (typeof priorFetch !== 'function') throw new Error('strict_transport_global_fetch_unavailable')
-    if (!globalFetchWrapper) globalFetchWrapper = tracedGlobalFetch
+    if (!globalFetchWrapper) globalFetchWrapper = deterministic ? tracedGlobalFetchServed : tracedGlobalFetch
     if (globalThis.fetch !== globalFetchWrapper) {
       installedGlobalFetch = priorFetch
       globalThis.fetch = globalFetchWrapper
@@ -1518,6 +2182,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @param {any} init
    */
   async function fetchPostCascadeVerification (input, init) {
+    // v11: the same boundary, under the served policy and recorded in the out-of-run log.
+    if (deterministic) return fetchOutOfRunServed(input, init)
     if (activeRunId) throw new Error('strict_transport_post_cascade_fetch_during_active_run')
     if (globalFetchMethod(input, init) !== 'GET') {
       throw new Error('strict_transport_post_cascade_fetch_get_required')
@@ -1526,13 +2192,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   return {
-    version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+    version: transportVersion,
+    deterministic,
     seasonal,
     beginRun,
     endRun,
     getTrace,
     releaseRun,
     fetchPostCascadeVerification,
+    takeOutOfRunTrace,
     install
   }
 }

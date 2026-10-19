@@ -238,7 +238,8 @@ function withHostTimeout (promise, ms, host) {
  * @param {(partial: import('./types.js').NyaaItem[], deadlineAt: number) => Promise<import('./types.js').NyaaItem[]>} fn
  * @param {number} baseTimeoutMs
  */
-export async function timedFetchHost (host, fn, baseTimeoutMs) {
+export async function timedFetchHost (host, fn, baseTimeoutMs, { answerDriven = false } = {}) {
+  if (answerDriven) return answerDrivenFetchHost(host, fn)
   const timeoutMs = hostBudget(host, baseTimeoutMs)
   const started = Date.now()
   // Hosts that run a query *ladder* (Nyaa) have usable rows in hand long before the
@@ -276,6 +277,31 @@ export async function timedFetchHost (host, fn, baseTimeoutMs) {
       error: e?.message || String(e),
       ms
     }
+  }
+}
+
+/**
+ * `timedFetchHost` for an answer-driven cascade (`cascadeSearch(..., { answerDriven: true })`,
+ * the strict benchmark only). No host budget, no `withHostTimeout`, no deadline handed to the
+ * fetcher, no partial salvage and no breaker bookkeeping: the host's ladder runs to completion
+ * as its answers dictate, and its transport owns every timeout (retrying until served). The
+ * result has the shape `timedFetchHost` returns, so the waves record it unchanged.
+ *
+ * @param {import('./nsfwHosts.js').HostId | string} host
+ * @param {(partial: import('./types.js').NyaaItem[], deadlineAt: number | undefined) => Promise<import('./types.js').NyaaItem[]>} fn
+ */
+async function answerDrivenFetchHost (host, fn) {
+  const started = Date.now()
+  try {
+    const items = await fn(undefined, undefined)
+    const ms = Date.now() - started
+    console.log(`[cascade] ${host} ${ms}ms → ${items.length} item${items.length === 1 ? '' : 's'} (answer-driven)`)
+    return { host, ok: true, timedOut: false, count: items.length, items, ms }
+  } catch (e) {
+    const ms = Date.now() - started
+    console.warn(`[cascade] ${host} failed after ${ms}ms (answer-driven)`, e?.message || e)
+    debug(`${host} failed`, e)
+    return { host, ok: false, timedOut: false, count: 0, items: [], error: e?.message || String(e), ms }
   }
 }
 
@@ -406,8 +432,14 @@ function mediaStub (target) {
  *   extendedOnly?: boolean,
  *   retryHosts?: string[],
  *   serial?: boolean,
- *   requestGapMs?: number
+ *   requestGapMs?: number,
+ *   answerDriven?: boolean
  * }} [opts]  `modal: true` fetches hosts in parallel (excl. extended mirrors).
+ *   `answerDriven: true` (strict benchmark only; ignored by the modal) makes the AutoGrab
+ *   pool a function of the hosts' answers alone: no host budget, deadline or partial salvage
+ *   decides which requests are sent or which answers are used, no NyaaCacheV2 fallback is
+ *   asked, no breaker state is kept, and a paced breadth pass merges in query order rather
+ *   than completion order. Its transport is expected to retry every request until served.
  *   `extendedOnly` = top-up pass: extended mirrors + AnimeTosho + whatever `retryHosts`
  *   names (the hosts that timed out first time round). Never re-runs the Nyaa ladder.
  *   `serial: true` (automatic polls) preserves per-host query pacing while overlapping
@@ -426,6 +458,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const usenetOn = modal ? !!usenet.enabled : usenetDownloadReady(usenet)
   const extendedOnly = !!opts.extendedOnly
   const includeExtended = !!opts.includeExtended || extendedOnly
+  const answerDriven = !modal && opts.answerDriven === true
+  // Only answer-driven runs pass a fourth argument; every other call is exactly as before.
+  const hostTiming = answerDriven ? [{ answerDriven: true }] : []
   // Automatic polls retain paced queries and bounded host concurrency.
   const serial = !modal && !!opts.serial
   const requestGapMs = serial
@@ -492,14 +527,18 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     // nyaa about every nyaa-identity release before delivery. The modal has no such check, and
     // 40% of the cache's cache-only rows are torrents nyaa deleted, shown there under nyaa.si
     // view URLs; a failed nyaa.si search stays a failed host in the modal.
-    nyaaCacheFallback: !modal,
+    // An answer-driven run never asks the cache either: a cache answer depends on when, and
+    // whether, nyaa.si failed, so two runs over the same answers could build different pools.
+    nyaaCacheFallback: !modal && !answerDriven,
+    ...(answerDriven ? { answerDriven: true } : {}),
     // AutoGrab wants the best release, not the first acceptable one — so its ladder runs
     // to completion as well, and only the ranking decides.
     pickBest: !modal,
     queryHitLog,
     serial,
     requestGapMs,
-    ledger: opts.ledger || {}
+    // Answer-driven: the picker's curated-size reads start no timer of their own (curatedSize.js).
+    ledger: answerDriven ? { ...(opts.ledger || {}), answerDriven: true } : (opts.ledger || {})
   }
 
   const recordWave = (wave, v) => {
@@ -728,7 +767,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       results.set(host, await timedFetchHost(
         host,
         (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, mergeAllQueries: true, partial, deadlineAt }),
-        hostTimeoutMs
+        hostTimeoutMs,
+        ...hostTiming
       ))
     }
     // Newznab may use the AniDB identity discovered by AnimeTosho's title route.
@@ -747,7 +787,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       timedFetchHost(
         host,
         (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, mergeAllQueries: true, partial, deadlineAt }),
-        hostTimeoutMs
+        hostTimeoutMs,
+        ...hostTiming
       )
     )
     const results = await Promise.allSettled(jobs)
@@ -761,7 +802,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
 
   const ledgerOpts = {
     ...opts.ledger,
-    preferDelivery
+    preferDelivery,
+    ...(answerDriven ? { answerDriven: true } : {})
   }
 
   // Revive dead torrents via Newznab info_hash= (same release as NZB). One pass now
@@ -811,7 +853,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     const results = await runPacedExtendedHosts(waveE, {
       serial, requestGapMs,
       launch: host => timedFetchHost(host,
-        (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, partial, deadlineAt }), hostTimeoutMs)
+        (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, partial, deadlineAt }), hostTimeoutMs, ...hostTiming)
     })
     for (const result of results) recordWave('E', result)
   } else if (waveE.length) {
@@ -886,7 +928,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       missingAnidbEid,
       idPrimarySkipped,
       waveEGate,
-      serial
+      serial,
+      ...(answerDriven ? { answerDriven: true } : {})
     }
   }
 }
@@ -1467,6 +1510,24 @@ export async function fetchFansubFollowUp (items, target, ctx) {
 
   const gap = Math.max(0, Number(ctx?.requestGapMs) || 0)
   const started = Date.now()
+  if (ctx?.answerDriven === true) {
+    // Answer-driven (strict benchmark): every spec is asked and every answer used, in order.
+    // No deadline rides on the requests and none cuts the loop; the cache is never asked.
+    /** @type {import('./types.js').NyaaItem[]} */
+    let answered = []
+    for (const [i, spec] of specs.entries()) {
+      if (i > 0 && gap) await sleep(gap)
+      try {
+        const r = await SEASONAL.searchNyaa(spec.q, { domain: 'nyaa.si', category: '1_2', cacheFallback: false })
+        const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+        console.log(`[cascade] fansub follow-up groups=${spec.groups.join(',')} → ${hit?.length || 0}`)
+        if (hit?.length) answered = mergeByHash(answered, hit)
+      } catch (e) {
+        debug('fansub follow-up failed', spec.groups, e)
+      }
+    }
+    return { items: answered.slice(), specs, timedOut: false, ms: Date.now() - started }
+  }
   const deadlineAt = ctx?.deadlineAt ?? started + hostBudget('nyaa',
     Number(ctx?.hostTimeoutMs) || Number(ctx?.seasonalSettings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS)
   const deadlineExpired = () => Date.now() >= deadlineAt
@@ -1657,6 +1718,34 @@ async function fetchTracker (target, ctx, trackerOpts) {
     }
   }
 
+  /**
+   * `runOne`'s bookkeeping for an answer already in hand (answer-driven breadth only), with
+   * no deadline check: the answer was asked for, so it is used.
+   * @param {{ q: string, role: string }} spec
+   * @param {{ r?: any, e?: any } | undefined} answer
+   */
+  const settleAnswer = (spec, answer) => {
+    if (!answer || Object.hasOwn(answer, 'e')) {
+      debug('searchNyaa failed', spec.role, answer?.e)
+      queryHits.push({ q: spec.q, role: spec.role, count: 0 })
+      return 0
+    }
+    const r = answer.r
+    const hit = Array.isArray(r) ? r : (r?.ok !== false ? r?.items : null)
+    const count = hit?.length || 0
+    if (count) {
+      const preview = spec.q.length > 80 ? `${spec.q.slice(0, 80)}…` : spec.q
+      console.log(`[cascade] nyaa hit q="${preview}" role=${spec.role} → ${count}`)
+    } else {
+      debug(`nyaa miss role=${spec.role}`)
+    }
+    queryHits.push({ q: spec.q, role: spec.role, count })
+    if (hit?.length) merged = mergeByHash(merged, hit)
+    if (count >= NYAA_FEED_CAP && ctx.listAll) saturatedSpecs.push(spec)
+    publishPartial()
+    return count
+  }
+
   if (!specs.length) {
     if (ctx.queryHitLog && Array.isArray(ctx.queryHitLog)) ctx.queryHitLog.push(...queryHits)
     return merged
@@ -1705,7 +1794,23 @@ async function fetchTracker (target, ctx, trackerOpts) {
     // exhausted the 15-second host budget on healthy 2–4 second RSS requests.
     const concurrency = gap ? 2 : NYAA_BREADTH_CONCURRENCY
     console.log(`[cascade] nyaa OR breadth ×${specs.length}, concurrency=${concurrency}, start-gap=${gap}ms → ${specs.map((s) => s.role).join(',')}`)
-    await runPooled(specs, concurrency, runOne, gap)
+    if (ctx.answerDriven === true) {
+      // Answer-driven: the same paced requests, merged in query order rather than completion
+      // order, so two runs over the same answers build the same pool even when the two
+      // in-flight requests finish the other way round.
+      /** @type {Array<{ r?: any, e?: any }>} */
+      const answers = new Array(specs.length)
+      await runPooled(specs.map((_, index) => index), concurrency, async (index) => {
+        try {
+          answers[index] = { r: await SEASONAL.searchNyaa(specs[index].q, rssOpts) }
+        } catch (e) {
+          answers[index] = { e }
+        }
+      }, gap)
+      for (const [index, spec] of specs.entries()) settleAnswer(spec, answers[index])
+    } else {
+      await runPooled(specs, concurrency, runOne, gap)
+    }
     if (saturatedSpecs.length) {
       // The HTML listing is 5–10× slower than RSS — measured 4.6s and 7.2s against
       // 124–633ms for the same queries over the feed. Nyaa renders a full page where the

@@ -1,0 +1,366 @@
+/**
+ * Strict benchmark transport v11: answer-driven requests.
+ *
+ * One retry policy for every request a strict probe makes (`retry_until_served_v1`), shared by
+ * the transport that records it (`.local/scripts/strict-autograb-transport.mjs`) and the report
+ * that checks it (`scripts/seasonal-benchmark-report.mjs`), so the two cannot drift.
+ *
+ * A request is retried until it is SERVED: a 2xx whose body parses, or a definitive answer the
+ * caller interprets itself (a nyaa view 404 is "deleted", a TsukiHime 404 carries its route
+ * proof, any other 4xx but 429 is the host's answer). Timeouts, network errors, 429, 5xx and
+ * a 2xx body that fails to parse are retried with exponential backoff (1, 2, 4 ... seconds,
+ * capped at 60 s, upward jitter only) that honours `Retry-After`. Each attempt has its own
+ * generous timeout; a request whose next retry would end past its patience window is
+ * DEFERRED: the probe files the whole row as a retryable hole instead of giving it a verdict
+ * from a missing answer.
+ *
+ * Nothing here is used by the Electron app.
+ */
+import { tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
+import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
+import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
+import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
+import { createHash } from 'node:crypto'
+
+export const STRICT_AUTOGRAB_TRANSPORT_V11 = 'strict-autograb-transport-v11'
+/** v3 (transport v11): no NyaaCacheV2 recoveries and no breaker skips exist; a deferred request is a hole. */
+export const STRICT_SOURCE_HEALTH_V3 = 'strict-search-source-health-v3'
+/** Requests a probe makes outside its cascade run (ani.zip before it, verification after it). */
+export const STRICT_OUT_OF_RUN_TRANSPORT_VERSION = 'strict-out-of-run-transport-v1'
+export const SERVED_RETRY_POLICY_KIND = 'retry_until_served_v1'
+export const SERVED_RETRY_POLICY = Object.freeze({
+  kind: SERVED_RETRY_POLICY_KIND,
+  // Per attempt: generous enough that a slow but valid answer is never cut.
+  attemptTimeoutMs: 30_000,
+  // Per logical request: past this the row is deferred, never decided.
+  patienceMs: 15 * 60_000,
+  baseDelayMs: 1_000,
+  maxDelayMs: 60_000,
+  // Upward only: a delay is never shorter than its exponential step.
+  jitterRatio: 0.25
+})
+export const REQUEST_DEFERRED_REASON = 'patience_exhausted'
+/** A request not sent because an earlier request of the same row was already deferred. */
+export const RUN_DEFERRED_SKIP_REASON = 'run_deferred'
+/** Terminal closure appended by `endRun` when it lands in a retry delay. */
+export const CASCADE_ABORT_TERMINAL = 'cascade_deadline_aborted'
+/** The caller's own abort signal ended the request (a caller that keeps its own budget). */
+export const CALLER_ABORT_TERMINAL = 'caller_aborted'
+const TERMINALS = new Set([CASCADE_ABORT_TERMINAL, CALLER_ABORT_TERMINAL])
+/** Sanity bound for a recorded chain; 15 minutes of 1 s..60 s backoff is far below it. */
+export const MAX_SERVED_ATTEMPTS = 1_000
+export const SERVED_ATTEMPT_KEYS = Object.freeze([
+  'attempt', 'maxAttempts', 'startedAt', 'finishedAt', 'durationMs', 'status', 'byteLength', 'sha256',
+  'ok', 'timeout', 'error', 'retryable', 'retryDelayMs', 'backoffMs', 'retryAfterMs'
+])
+export const SERVED_TERMINAL_ATTEMPT_KEYS = Object.freeze([...SERVED_ATTEMPT_KEYS, 'terminal'])
+export const REQUEST_DEFERRAL_KEYS = Object.freeze(['reason', 'patienceMs', 'elapsedMs', 'nextDelayMs'])
+
+/**
+ * The policy a transport runs. Tests may shrink it; a certified trace must carry exactly
+ * `SERVED_RETRY_POLICY` (the report refuses anything else).
+ * @param {Partial<typeof SERVED_RETRY_POLICY>} [overrides]
+ */
+export function servedRetryPolicy (overrides = {}) {
+  const policy = { ...SERVED_RETRY_POLICY, ...overrides, kind: SERVED_RETRY_POLICY_KIND }
+  for (const key of ['attemptTimeoutMs', 'patienceMs', 'baseDelayMs', 'maxDelayMs']) {
+    if (!Number.isSafeInteger(policy[key]) || policy[key] <= 0) throw new Error(`served_retry_policy_invalid:${key}`)
+  }
+  if (policy.maxDelayMs < policy.baseDelayMs) throw new Error('served_retry_policy_invalid:maxDelayMs')
+  if (!(Number.isFinite(policy.jitterRatio) && policy.jitterRatio >= 0 && policy.jitterRatio <= 1)) {
+    throw new Error('served_retry_policy_invalid:jitterRatio')
+  }
+  return Object.freeze(policy)
+}
+
+/** Exponential step before attempt `number + 1`: base, 2·base, 4·base ... capped. */
+export function servedBackoffMs (policy, attemptNumber) {
+  const n = Math.max(1, Math.floor(Number(attemptNumber) || 1))
+  return Math.min(policy.maxDelayMs, policy.baseDelayMs * 2 ** Math.min(n - 1, 40))
+}
+
+/**
+ * `Retry-After` in milliseconds: delta-seconds or an HTTP date, else null.
+ * @param {unknown} value
+ * @param {number} nowMs
+ */
+export function parseRetryAfterMs (value, nowMs) {
+  if (value == null) return null
+  const text = String(value).trim()
+  if (!text) return null
+  if (/^\d+$/.test(text)) return Number(text) * 1000
+  const at = Date.parse(text)
+  return Number.isFinite(at) ? Math.max(0, at - nowMs) : null
+}
+
+/**
+ * The delay before the next attempt. Jitter only lengthens the exponential step and never past
+ * `maxDelayMs`; a `Retry-After` longer than that is honoured as given.
+ * @param {ReturnType<typeof servedRetryPolicy>} policy
+ * @param {number} attemptNumber the attempt that just failed (1-based)
+ * @param {number | null} retryAfterMs
+ * @param {() => number} [random]
+ */
+export function servedRetryDelay (policy, attemptNumber, retryAfterMs = null, random = Math.random) {
+  const backoffMs = servedBackoffMs(policy, attemptNumber)
+  const r = Math.min(Math.max(Number(random()) || 0, 0), 1)
+  const jittered = Math.min(policy.maxDelayMs, Math.round(backoffMs * (1 + policy.jitterRatio * r)))
+  const retryAfter = Number.isFinite(retryAfterMs) && retryAfterMs >= 0 ? Math.ceil(retryAfterMs) : null
+  return { backoffMs, retryAfterMs: retryAfter, delayMs: Math.max(jittered, retryAfter ?? 0) }
+}
+
+/** Whether a recorded delay is one `servedRetryDelay` can produce for that attempt. */
+export function servedRetryDelayValid (policy, attemptNumber, { backoffMs, retryAfterMs, delayMs }) {
+  if (backoffMs !== servedBackoffMs(policy, attemptNumber)) return false
+  if (retryAfterMs != null && !(Number.isSafeInteger(retryAfterMs) && retryAfterMs >= 0)) return false
+  if (!Number.isSafeInteger(delayMs) || delayMs <= 0) return false
+  const low = backoffMs
+  const high = Math.min(policy.maxDelayMs, Math.round(backoffMs * (1 + policy.jitterRatio)))
+  if (retryAfterMs != null && retryAfterMs > high) return delayMs === retryAfterMs
+  return delayMs >= Math.max(low, retryAfterMs ?? 0) && delayMs <= high
+}
+
+/** 429 and 5xx are a host that has not answered yet; any other status is its answer. */
+export function isServedRetryableStatus (status) {
+  const code = Number(status)
+  return code === 429 || (code >= 500 && code <= 599)
+}
+
+/** Timeouts and connection failures are retried; a local refusal (oversize body, bad URL) is not. */
+export function isServedRetryableError (error) {
+  if (error?.servedRetryable === true) return true
+  if (error?.servedRetryable === false) return false
+  const text = [error?.message, error?.code, error?.name, error?.cause?.message, error?.cause?.code, error]
+    .filter(Boolean).map(String).join(' ')
+  if (/response_too_large|strict_transport_|Invalid URL|ERR_INVALID_URL|unsupported protocol/i.test(text)) return false
+  return /timeout|timed out|abort|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|EHOSTUNREACH|ENETUNREACH|socket|network|fetch failed|UND_ERR|other side closed|terminated/i.test(text)
+}
+
+const isRecord = value => value != null && typeof value === 'object' && !Array.isArray(value)
+const isIso = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
+const isSha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const nonNegInt = value => Number.isSafeInteger(value) && value >= 0
+const exactKeys = (value, keys) => isRecord(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+const samePolicy = (value, policy) => exactKeys(value, Object.keys(policy)) && Object.keys(policy).every(key => value[key] === policy[key])
+
+/**
+ * The first defect in one recorded request's attempt chain under the served policy, or null.
+ * Checks the policy, every attempt's shape, that every non-final attempt was a retryable
+ * failure followed by a delay the policy can produce, that a deferral really ran out of
+ * patience, and that the request mirrors its final attempt.
+ * @param {any} request
+ * @param {{ policy?: ReturnType<typeof servedRetryPolicy> }} [opts]
+ */
+export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY } = {}) {
+  if (!samePolicy(request?.retryPolicy, policy)) return 'transport_retry_policy_invalid'
+  const attempts = request.attempts
+  if (!Array.isArray(attempts) || request.attemptCount !== attempts.length) return 'transport_attempt_count_invalid'
+  if (request.skipped) {
+    return attempts.length === 0 && request.deferred == null ? null : 'transport_skipped_attempts_invalid'
+  }
+  if (!attempts.length || attempts.length > MAX_SERVED_ATTEMPTS + 1) return 'transport_attempts_missing_or_excessive'
+  const last = attempts.at(-1)
+  const terminal = isRecord(last) && last.terminal != null
+  const networkCount = attempts.length - (terminal ? 1 : 0)
+  for (const [index, attempt] of attempts.entries()) {
+    const isTerminal = terminal && index === attempts.length - 1
+    if (!exactKeys(attempt, isTerminal ? SERVED_TERMINAL_ATTEMPT_KEYS : SERVED_ATTEMPT_KEYS)) return 'transport_attempt_malformed'
+    if (attempt.attempt !== index + 1 || attempt.maxAttempts !== null) return 'transport_attempt_sequence_invalid'
+    if (!isIso(attempt.startedAt) || !isIso(attempt.finishedAt) || !nonNegInt(attempt.durationMs) ||
+        Date.parse(attempt.finishedAt) < Date.parse(attempt.startedAt)) return 'transport_attempt_timing_invalid'
+    if (typeof attempt.ok !== 'boolean' || typeof attempt.timeout !== 'boolean' ||
+        (attempt.status != null && !Number.isSafeInteger(attempt.status)) ||
+        (attempt.byteLength != null && !nonNegInt(attempt.byteLength)) ||
+        (attempt.sha256 != null && !isSha256(attempt.sha256)) ||
+        (attempt.error != null && typeof attempt.error !== 'string') ||
+        typeof attempt.retryable !== 'boolean') return 'transport_attempt_outcome_invalid'
+    if (attempt.ok && (attempt.error != null || !isSha256(attempt.sha256) || !nonNegInt(attempt.byteLength) ||
+        !(attempt.status >= 200 && attempt.status < 300))) return 'transport_attempt_outcome_invalid'
+    if (isTerminal) {
+      if (!TERMINALS.has(attempt.terminal) || attempt.status != null || attempt.byteLength != null ||
+          attempt.sha256 != null || attempt.ok || attempt.timeout !== (attempt.terminal === CASCADE_ABORT_TERMINAL) ||
+          attempt.error !== attempt.terminal ||
+          attempt.retryable || attempt.retryDelayMs != null || attempt.backoffMs != null || attempt.retryAfterMs != null) {
+        return 'transport_terminal_abort_invalid'
+      }
+      continue
+    }
+    if (attempt.terminal !== undefined) return 'transport_terminal_abort_invalid'
+    const lastNetwork = index === networkCount - 1
+    const scheduled = !lastNetwork || terminal
+    if (scheduled) {
+      // Every attempt that was followed by another (or whose delay the run's close cut) was a
+      // retryable failure, and its delay is one the policy produces.
+      if (!attempt.retryable || attempt.ok ||
+          !servedRetryDelayValid(policy, attempt.attempt, {
+            backoffMs: attempt.backoffMs, retryAfterMs: attempt.retryAfterMs, delayMs: attempt.retryDelayMs
+          })) return 'transport_retry_chain_invalid'
+      continue
+    }
+    if (attempt.retryDelayMs != null) return 'transport_final_attempt_retry_delay_invalid'
+    if (request.deferred != null) {
+      const deferral = request.deferred
+      if (!exactKeys(deferral, REQUEST_DEFERRAL_KEYS) || deferral.reason !== REQUEST_DEFERRED_REASON ||
+          deferral.patienceMs !== policy.patienceMs || !nonNegInt(deferral.elapsedMs) ||
+          !attempt.retryable || attempt.ok ||
+          !servedRetryDelayValid(policy, attempt.attempt, {
+            backoffMs: attempt.backoffMs, retryAfterMs: attempt.retryAfterMs, delayMs: deferral.nextDelayMs
+          }) ||
+          deferral.elapsedMs + deferral.nextDelayMs <= policy.patienceMs) return 'transport_request_deferral_invalid'
+    } else if (attempt.retryable || attempt.backoffMs != null || attempt.retryAfterMs != null) {
+      // A final attempt that could have been retried within patience was abandoned.
+      return 'transport_retry_abandoned'
+    }
+  }
+  if (request.deferred != null && (terminal || request.ok)) return 'transport_request_deferral_invalid'
+  const final = attempts.at(-1)
+  if (request.status !== final.status || request.byteLength !== final.byteLength || request.sha256 !== final.sha256 ||
+      request.ok !== final.ok || request.timeout !== final.timeout || request.error !== final.error) {
+    return 'transport_final_attempt_mismatch'
+  }
+  return null
+}
+
+/**
+ * Source health v3 failure reason of one search request (transport v11). Every search either
+ * was served, answered definitively, or is a hole: there is no cache recovery and no breaker.
+ * @param {any} request
+ */
+export function answerDrivenSearchFailureReason (request) {
+  if (request?.skipped === RUN_DEFERRED_SKIP_REASON) return RUN_DEFERRED_SKIP_REASON
+  if (request?.skipped) return null
+  if (request?.deferred != null) return REQUEST_DEFERRED_REASON
+  const absence = request?.semanticNotFound
+  if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
+      validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
+      createHash('sha256').update(Buffer.from(absence.body)).digest('hex') === request.sha256 &&
+      tsukihimeSemantic404(request.url, request.status, absence.body, { route: tsukihimeRoute(request.url), valid: true })) return null
+  if (request?.timeout === true) return 'timeout'
+  if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
+  if (String(request?.error || '')) return String(request.error)
+  if (request?.runtimeInput?.kind === 'seadex_api' && request?.sourceValidation?.valid !== true) {
+    return String(request?.sourceValidation?.reason || 'seadex_source_unvalidated')
+  }
+  return null
+}
+
+/**
+ * Transport v11's search routes: v9's hosts and URLs, with nyaa.si never answered by NyaaCacheV2
+ * (no `recoveredBy`, no cache route, no cache URL) and a search skipped only for its URL length or
+ * because an earlier request of the row was deferred. The retry chain is `servedRequestIssue`'s;
+ * the report applies its removed-host rule first.
+ * @param {any} request
+ * @returns {string | null}
+ */
+export function answerDrivenSearchRouteIssue (request) {
+  const method = String(request?.transportMethod || '')
+  const payload = request?.request?.payload
+  if (request?.recoveredBy != null || payload?.route === 'nyaa_cache_fallback') return 'transport_cache_route_forbidden'
+  if (request?.skipped) {
+    if (request.skipped === RUN_DEFERRED_SKIP_REASON) return null
+    const urlTooLong = /^url_too_long:\d+>\d+$/.test(String(request.skipped))
+    return urlTooLong && method === 'searchNyaa' && ['nyaa', 'sukebei'].includes(request.host)
+      ? null : 'transport_skip_reason_invalid'
+  }
+  if (method === 'searchNyaa') {
+    const route = classifyNyaaSearchUrl(request.url)
+    if (!route || route.kind !== 'rss' || route.host !== request.host) return 'transport_nyaa_url_invalid'
+    return route.via === 'origin' && payload?.route == null ? null : 'transport_cache_route_forbidden'
+  }
+  if (method === 'searchNyaaTop') {
+    const route = classifyNyaaSearchUrl(request.url)
+    return route && route.via === 'origin' && route.kind === 'html' && route.host === request.host
+      ? null : 'transport_nyaa_url_invalid'
+  }
+  if (method === 'searchAnimetosho') {
+    if (!isAnimetoshoSearchUrl(request.url)) return 'transport_animetosho_url_invalid'
+    const torznab = payload?.route === 'torznab'
+    if (torznab !== (new URL(request.url).pathname === '/api')) return 'transport_animetosho_url_invalid'
+    if (torznab && request.url !== animetoshoTorznabUrl({ malId: payload.malId, episode: payload.episode, movie: payload.movie === true })) {
+      return 'transport_animetosho_url_invalid'
+    }
+  }
+  return null
+}
+
+/** Whether a v11 search request counts toward source health (a URL-length skip asked nothing). */
+export function answerDrivenSearchCounted (request) {
+  return !request?.skipped || request.skipped === RUN_DEFERRED_SKIP_REASON
+}
+
+/**
+ * Structural defects of a v11 trace beyond the per-request chain: no host deadline may ride on
+ * any request (answer-driven runs have none), no cache route, no breaker skip, and a deferred
+ * run names the request that ran out of patience. Returns issue codes.
+ * @param {any} trace
+ * @param {{ policy?: ReturnType<typeof servedRetryPolicy> }} [opts]  tests only; a certified trace carries the default
+ */
+export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY } = {}) {
+  const issues = []
+  const requests = Array.isArray(trace?.requests) ? trace.requests : []
+  if (!samePolicy(trace?.retryPolicy, policy)) issues.push('transport_retry_policy_invalid')
+  if (trace?.requestDeadlineMs !== policy.attemptTimeoutMs) issues.push('transport_deadline_invalid')
+  for (const request of requests) {
+    if (request?.request?.options?.deadlineAt != null) { issues.push('transport_host_deadline_invalid'); break }
+    if (request?.recoveredBy != null || request?.request?.payload?.route === 'nyaa_cache_fallback' ||
+        /^https?:\/\/cache\.animetosho\.net\//i.test(String(request?.url || ''))) { issues.push('transport_cache_route_forbidden'); break }
+    if (request?.skipped && request.skipped !== RUN_DEFERRED_SKIP_REASON && !/^url_too_long:\d+>\d+$/.test(String(request.skipped))) {
+      issues.push('transport_skip_reason_invalid'); break
+    }
+    if (request?.attempts?.some?.(attempt => attempt?.terminal === 'host_deadline_aborted' || attempt?.error === 'host_deadline_aborted')) {
+      issues.push('transport_host_deadline_invalid'); break
+    }
+  }
+  const deferred = requests.filter(request => request?.deferred != null)
+  const skippedAfterDeferral = requests.filter(request => request?.skipped === RUN_DEFERRED_SKIP_REASON)
+  if (trace?.deferred != null) {
+    const first = deferred[0]
+    if (!exactKeys(trace.deferred, ['requestId', 'host', 'reason']) || !first ||
+        trace.deferred.requestId !== first.id || trace.deferred.host !== first.host ||
+        trace.deferred.reason !== REQUEST_DEFERRED_REASON) issues.push('transport_run_deferral_invalid')
+    else if (skippedAfterDeferral.some(request => Number(request.id) < Number(first.id))) issues.push('transport_run_deferral_invalid')
+  } else if (deferred.length || skippedAfterDeferral.length) {
+    issues.push('transport_run_deferral_invalid')
+  }
+  return [...new Set(issues)]
+}
+
+/**
+ * Defects of a probe's out-of-run log (ani.zip before the cascade, verification after it):
+ * every record follows the served policy, ids are sequential, and a deferral is named.
+ * @param {any} log
+ * @param {{ cascadeRunId?: string | null, policy?: ReturnType<typeof servedRetryPolicy> }} [opts]
+ */
+export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SERVED_RETRY_POLICY } = {}) {
+  if (!isRecord(log)) return ['out_of_run_transport_missing']
+  if (!exactKeys(log, ['version', 'retryPolicy', 'requests', 'deferred'])) return ['out_of_run_transport_malformed']
+  const issues = []
+  if (log.version !== STRICT_OUT_OF_RUN_TRANSPORT_VERSION) issues.push('out_of_run_transport_version_invalid')
+  if (!samePolicy(log.retryPolicy, policy)) issues.push('out_of_run_transport_policy_invalid')
+  if (!Array.isArray(log.requests)) return [...issues, 'out_of_run_transport_malformed']
+  for (const [index, request] of log.requests.entries()) {
+    if (!isRecord(request) || request.id !== index + 1) { issues.push('out_of_run_transport_request_id_invalid'); break }
+    if (request.source !== 'out_of_run' || request.method !== 'GET' || !String(request.url || '').trim() ||
+        !(request.cascadeRunId === null || typeof request.cascadeRunId === 'string') ||
+        (request.cascadeRunId != null && cascadeRunId != null && request.cascadeRunId !== cascadeRunId)) {
+      issues.push('out_of_run_transport_request_identity_invalid'); break
+    }
+    const issue = servedRequestIssue(request, { policy })
+    if (issue) { issues.push(`out_of_run_${issue}`); break }
+  }
+  const deferred = log.requests.filter(request => request?.deferred != null)
+  if (log.deferred != null) {
+    if (!exactKeys(log.deferred, ['requestId', 'host', 'reason']) || !deferred.length ||
+        log.deferred.requestId !== deferred[0].id || log.deferred.reason !== REQUEST_DEFERRED_REASON) {
+      issues.push('out_of_run_transport_deferral_invalid')
+    }
+  } else if (deferred.length || log.requests.some(request => request?.skipped === RUN_DEFERRED_SKIP_REASON)) {
+    issues.push('out_of_run_transport_deferral_invalid')
+  }
+  return [...new Set(issues)]
+}
+
+/** Whether a v11 row has a request that was never served (in its cascade run or outside it). */
+export function answerDrivenRowDeferred (trace) {
+  return trace?.deferred != null || trace?.outOfRun?.deferred != null
+}

@@ -111,11 +111,16 @@ const { defaults: appDefaults } = await import('../../common/modules/util.js')
 // opens a swarm or fetches media content.
 const {
   createStrictAutoGrabTransport,
-  STRICT_AUTOGRAB_TRANSPORT_VERSION,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
+const { answerDrivenRowDeferred } = await import('../../scripts/strict-transport-v11.mjs')
 globalThis.window ??= globalThis
-const strictAutoGrabTransport = createStrictAutoGrabTransport()
+// Transport v11 (answer-driven): every probe request is retried until served, nyaa.si is never
+// answered by NyaaCacheV2, no host deadline or breaker decides a request, and a request that
+// runs out of patience defers its row (scripts/strict-transport-v11.mjs).
+const strictAutoGrabTransport = createStrictAutoGrabTransport({ deterministic: true })
+/** The transport's own out-of-run GET (v11: retried until served), before any selftest swaps it. */
+const strictServedOutOfRunFetch = strictAutoGrabTransport.fetchPostCascadeVerification
 strictAutoGrabTransport.install(globalThis.window)
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
@@ -330,7 +335,11 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v13: verified-selection-v11. Size bands in binary units (standard 1.5 GiB per 24 minutes, mini 500 MiB,
 // tiny 300 MiB; v12 and older banded in decimal MB), and a pack is judged by the bytes the streamed delivery
 // downloads (`packSizeBySelectedFiles`): the episode's selected files plus every non-video file, once the file list is known.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v13'
+// v14: v13's walk recorded with strict transport v11 and an answer-driven cascade: no NyaaCacheV2 fallback,
+// one retry-until-served policy for every request the probe makes (in the run and outside it, saved as
+// `transport.outOfRun`), no host deadline / budget / breaker deciding a request, and a request that runs
+// out of patience defers its row instead of giving it a verdict.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v14'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -1014,13 +1023,17 @@ async function fetchAniMappings (anilistId, {
   if (typeof fetchImpl !== 'function') throw new Error('ani_zip_target_fetch_unavailable')
   const endpoint = `${ANIZIP_MAPPINGS_ENDPOINT}?anilist_id=${id}`
   let lastError = null
+  // Transport v11 retries this request until it is served (or defers the row): a second retry
+  // loop and timeout here would only multiply its waits and cut slow answers.
+  const served = strictAutoGrabTransport.deterministic === true && fetchImpl === strictServedOutOfRunFetch
+  if (served) retries = 0
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     let response
     try {
       response = await fetchImpl(endpoint, {
         headers: { Accept: 'application/json', 'User-Agent': UA },
-        signal: AbortSignal.timeout(timeoutMs)
+        ...(served ? {} : { signal: AbortSignal.timeout(timeoutMs) })
       })
     } catch (error) {
       lastError = error
@@ -3141,7 +3154,7 @@ async function verifySelectedTorrentFiles (selected, target, {
       ? frozenJson({
           version: 'selected-torrent-post-cascade-verification-v1',
           binding: 'strict_transport_explicit_get_only',
-          strictTransportVersion: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+          strictTransportVersion: strictAutoGrabTransport.version,
           cascadeRunId: String(postCascadeTransport.cascadeRunId || '').trim() || null,
           cascadeTargetId: Number.isSafeInteger(Number(postCascadeTransport.cascadeTargetId))
             ? Number(postCascadeTransport.cascadeTargetId)
@@ -4153,6 +4166,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
       : await withCascadeToken(() => cascadeSearch(target, STRICT_AUTOGRAB_SETTINGS, {
           modal: false,
           serial: true,
+          // The pool is a function of the hosts' answers alone (cascadeSearch.js).
+          answerDriven: strictAutoGrabTransport.deterministic === true,
           // Neutral ledger is deliberate: a historical local queue must never make the
           // public corpus appear to have no candidate.
           ledger: {
@@ -4185,7 +4200,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
       strictAutoGrabTransport.releaseRun(runId)
     } catch (caught) {
       transport = {
-        version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+        version: strictAutoGrabTransport.version,
         error: String(caught?.message || caught),
         requests: []
       }
@@ -4485,7 +4500,9 @@ async function strictNyaaViewStatus (url) {
       method: 'GET',
       redirect: 'manual',
       headers: { 'User-Agent': 'Shiru-Seasonal-AutoGrab/0.1' },
-      signal: AbortSignal.timeout(NYAA_EXISTENCE_TIMEOUT_MS)
+      // Transport v11 owns the timeout and retries 429 / 5xx / timeouts until nyaa answers;
+      // a 404 is its definitive answer (deleted).
+      ...(strictAutoGrabTransport.deterministic === true ? {} : { signal: AbortSignal.timeout(NYAA_EXISTENCE_TIMEOUT_MS) })
     })
     try { await response.body?.cancel() } catch {}
     return { status: Number(response.status) }
@@ -4643,7 +4660,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v13')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v14')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v11')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
@@ -4721,6 +4738,9 @@ async function probeEntryStrictAutograb (entry, {
   const episode = probeEpisode(entry)
   if (exclusion) return strictExcludedProbeResult(entry, exclusion)
 
+  // Transport v11: start this row's out-of-run log clean. It records the ani.zip lookups below
+  // and every verification request after the cascade, and is saved with the row's trace.
+  strictAutoGrabTransport.takeOutOfRunTrace()
   const mappingFetch = dry
     ? { mappings: null, evidence: null }
     : await fetchAniMappings(entry.id)
@@ -4787,9 +4807,17 @@ async function probeEntryStrictAutograb (entry, {
     ? fs.readFileSync(path.join(progressDir, selectedFileVerification.torrentEvidencePath)) : null
   const discovery = await sourceDeliveryHealth(sourceHealth, productionSelection, { torrentPayload: discoveryPayload })
   productionSelection.sourceDeliveryHealth = discovery
-  const verifiedDegradedDelivery = JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
+  // v11: the requests made outside the cascade run belong to this row's evidence. A request in
+  // either log that ran out of patience leaves the row undecided: it is deferred (retryable),
+  // never given a verdict from the answer it is missing.
+  const outOfRun = strictAutoGrabTransport.takeOutOfRunTrace()
+  if (outOfRun && transport && typeof transport === 'object') transport.outOfRun = outOfRun
+  const requestDeferred = answerDrivenRowDeferred(transport)
+  const verifiedDegradedDelivery = !requestDeferred && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     discovery.verdict === 'optional_source_degraded'
-  const status = strictProbeOutcomeStatus(sourceHealthy, productionSelection, verifiedDegradedDelivery)
+  const status = requestDeferred
+    ? RETRYABLE_SOURCE_FAILURE_STATUS
+    : strictProbeOutcomeStatus(sourceHealthy, productionSelection, verifiedDegradedDelivery)
   const missClass = status === 'ok'
     ? null
     : status === RETRYABLE_SOURCE_FAILURE_STATUS
@@ -6824,7 +6852,7 @@ function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strict
     scope: STRICT_AUTOGRAB_SCOPE,
     strictAutograbProfileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
     strictAutograbReplayVersion: STRICT_AUTOGRAB_REPLAY_VERSION,
-    strictAutograbTransportVersion: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+    strictAutograbTransportVersion: strictAutoGrabTransport.version,
     strictAutograbDeliveryScope: STRICT_AUTOGRAB_DELIVERY_SCOPE,
     strictAutograbPolicy: strictAutograbPolicy(),
     runtimeClock: canonicalRuntimeClock,
