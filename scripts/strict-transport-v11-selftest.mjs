@@ -522,3 +522,6 @@ await ok('R3 contrast: today\'s cascade and transport over the same harness do n
 })
 
 console.log(`strict transport v11 self-test passed (${passed} checks)`)
+// The disabled network leaves common/modules/networking.js's offline monitor polling forever;
+// every check above has already passed (a failure throws before reaching this line).
+process.exit(0)
