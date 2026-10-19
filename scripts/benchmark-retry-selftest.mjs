@@ -19,7 +19,8 @@ for (const throws of [false, true]) {
   const lines = []
   const catalog = new Set()
   const context = {
-    args: { probeAll: true }, lib: {}, workload: {}, catalog, runManifest: {},
+    // The serial scan: not a lanes coordinator (args.lanes) nor a lane worker (benchmark-lanes.mjs).
+    args: { probeAll: true, lanes: 1 }, laneWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
     console: { log (line) { lines.push(String(line)) } }, process: {},
     RetryableUpstreamError: class extends Error {},
     retryableProbeStatus: r => r.status === 'retry',

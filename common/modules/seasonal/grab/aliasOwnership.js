@@ -687,6 +687,26 @@ export function nativeKey (title) {
   return (h >>> 8).toString(36)
 }
 
+const keysByBaseCache = new WeakMap()
+/**
+ * An index's keys grouped by base, each with its position in the index: `aliasOwnersFor` runs once per target, and a
+ * catalog-wide index has tens of thousands of keys. Rebuilt when the index's size changes.
+ * @returns {Map<string, Array<[number, string]>>}
+ */
+function keysByBase (index) {
+  const cached = keysByBaseCache.get(index)
+  if (cached?.size === index.size) return cached.byBase
+  const byBase = new Map()
+  let position = 0
+  for (const key of index.keys()) {
+    const base = key.slice(0, key.indexOf('|'))
+    if (!byBase.has(base)) byBase.set(base, [])
+    byBase.get(base).push([position++, key])
+  }
+  keysByBaseCache.set(index, { size: index.size, byBase })
+  return byBase
+}
+
 /**
  * The ledger rows a target carries: every other entry answering to a key whose base is one
  * of the target's own canonical bases (any season or part of it), the Latin projection of a
@@ -705,8 +725,11 @@ export function aliasOwnersFor (selfId, titles, index) {
   const bases = new Set((titles || []).flatMap((title) => [title, latinProjection(title), mainTitle(title)])
     .filter(Boolean).flatMap((title) => ownershipReadings(title).map((c) => c.base)).filter(Boolean))
   const out = []
-  for (const [key, owners] of index) {
-    if (!bases.has(key.slice(0, key.indexOf('|')))) continue
+  // The index's keys of those bases, in the index's own order (as a scan of every key reads them).
+  const byBase = keysByBase(index)
+  const keys = [...bases].flatMap((base) => byBase.get(base) || []).sort((a, b) => a[0] - b[0])
+  for (const [, key] of keys) {
+    const owners = index.get(key)
     for (const owner of owners) {
       if (owner.id !== Number(selfId)) out.push({ key, ...owner, spellings: owner.spellings.slice(), ...(owner.chain ? { chain: owner.chain.slice() } : {}) })
     }
