@@ -1,21 +1,24 @@
 import { net } from 'electron'
 import Debug from 'debug'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from './nyaaHtmlParse.js'
-import { createHostCircuitBreaker } from './providerHealth.js'
 import {
-  ANIMETOSHO_HOST_BREAKER,
-  NYAA_CACHE_BREAKER_KEY,
   nyaaIdentity,
   nyaaRssUrl,
-  nyaaSearchHost,
-  nyaaSearchWithCacheFallback
+  nyaaSearchHost
 } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
+import {
+  NYAA_HTML_RETRY_POLICY,
+  NYAA_RETRY_POLICY,
+  nyaaSearchWithRetry,
+  parseRetryAfterMs
+} from '../../../../common/modules/seasonal/grab/nyaaRetry.js'
 import { NYAA_EXISTENCE_TIMEOUT_MS } from '../../../../common/modules/seasonal/grab/nyaaExistence.js'
 const debug = Debug('ui:seasonal:nyaa')
 
 /**
- * One-shot GET (no retries: nyaa.si answers or it does not, and a failed search falls back
- * to the cache rather than hammering the origin).
+ * One GET attempt. A failure rejects with `status` (HTTP status) and `retryAfterMs` (a
+ * `Retry-After` the response carried) set when known, so `nyaaSearchWithRetry` can decide
+ * whether and when to try again.
  * @param {string} url
  * @param {{ timeoutMs?: number }} [opts]
  * @returns {Promise<string>}
@@ -37,12 +40,17 @@ function fetchText (url, opts = {}) {
     if (Number(opts.timeoutMs) > 0) {
       timer = setTimeout(() => {
         try { request.abort() } catch (_) {}
-        finish(reject, new Error(`timeout ${opts.timeoutMs}ms`))
+        finish(reject, Object.assign(new Error(`timeout ${opts.timeoutMs}ms`), { code: 'NYAA_TIMEOUT' }))
       }, Number(opts.timeoutMs))
     }
     request.on('response', (response) => {
       if (response.statusCode && response.statusCode >= 400) {
-        finish(reject, new Error(`HTTP ${response.statusCode}`))
+        const headers = response.headers || {}
+        const retryAfterMs = parseRetryAfterMs(headers['retry-after'] ?? headers['Retry-After'])
+        finish(reject, Object.assign(new Error(`HTTP ${response.statusCode}`), {
+          status: response.statusCode,
+          ...(retryAfterMs != null ? { retryAfterMs } : {})
+        }))
         return
       }
       response.on('data', (chunk) => { if (!settled) body += chunk.toString() })
@@ -54,11 +62,46 @@ function fetchText (url, opts = {}) {
   })
 }
 
+/** Test seam: the retry loop's clock, sleep and jitter (the real ones by default). */
+const retryDeps = { now: Date.now, sleep: undefined, random: Math.random }
+/** @param {{ now?: () => number, sleep?: (ms: number) => Promise<void>, random?: () => number }} [deps] */
+export function setNyaaRetryDepsForTest (deps = {}) {
+  retryDeps.now = deps.now || Date.now
+  retryDeps.sleep = deps.sleep
+  retryDeps.random = deps.random || Math.random
+}
+
 /**
- * NyaaCacheV2 health, shared by nyaa and sukebei (one host). Three consecutive failures skip
- * the cache for ten minutes: a nyaa.si failure in that window is simply a failed search.
+ * `fetchText` + `parse` under nyaa's retry policy (`nyaaSearchWithRetry`).
+ * @param {string} url
+ * @param {(text: string) => any[]} parse
+ * @param {{ deadlineAt?: number, policy?: typeof NYAA_RETRY_POLICY, label: string }} opts
  */
-const cacheBreaker = createHostCircuitBreaker(ANIMETOSHO_HOST_BREAKER)
+function fetchWithRetry (url, parse, { deadlineAt, policy = NYAA_RETRY_POLICY, label }) {
+  return nyaaSearchWithRetry({
+    deadlineAt,
+    policy,
+    now: retryDeps.now,
+    random: retryDeps.random,
+    ...(retryDeps.sleep ? { sleep: retryDeps.sleep } : {}),
+    attempt: async (timeoutMs) => {
+      debug(`${label} ${url}`)
+      return parse(await fetchText(url, { timeoutMs }))
+    },
+    onRetry: ({ attempt, delayMs, error }) => {
+      console.warn(`[Nyaa] ${label} attempt ${attempt} failed (${error?.message || error}); retrying in ${delayMs}ms url=${url}`)
+    }
+  })
+}
+
+/** `HTTP 503 (4 attempts)`: the IPC answer carries only the message. */
+function withAttempts (error) {
+  const attempts = Number(error?.attempts)
+  if (attempts > 1 && error instanceof Error && !/\(\d+ attempts\)$/.test(error.message)) {
+    error.message = `${error.message} (${attempts} attempts)`
+  }
+  return error
+}
 
 const CACHE_TTL_MS = 5 * 60 * 1000
 const CACHE_MAX = 80
@@ -85,6 +128,11 @@ function cacheGet (key) {
   return hit.items
 }
 
+/** Test seam: forget every remembered answer. */
+export function resetNyaaResponseCacheForTest () {
+  responseCache.clear()
+}
+
 function cacheSet (key, items) {
   if (responseCache.size >= CACHE_MAX) {
     const oldest = responseCache.keys().next().value
@@ -97,25 +145,19 @@ function cacheSet (key, items) {
  * One nyaa / sukebei RSS search.
  *
  * nyaa.si answers, for every episode age; its rows (an empty list included) are the result.
- * Only when nyaa.si itself fails for this query — network error, HTTP error, unparseable body,
- * or no answer within `NYAA_ORIGIN_TIMEOUT_MS` (tightened to the cascade's `deadlineAt`) — is
- * NyaaCacheV2 asked the identical query, and only while enough of that deadline is left for
- * its answer to be used (see `nyaaSearchWithCacheFallback`). Cache rows are normalised to the canonical nyaa
- * identity (`normalizeNyaaCacheItem`): the nyaa.si view URL as guid, the stale seeder count
- * demoted to `seedersHint` so the live scrape measures the row, and AutoGrab's deletion check
- * asks nyaa about the torrent before it is ever delivered.
+ * Nothing else answers a nyaa search. A request that times out, errors, or answers 429/5xx is
+ * retried with backoff (`nyaaSearchWithRetry`: 1 s, 2 s, 4 s with jitter, never sooner than a
+ * `Retry-After`), inside the caller's `deadlineAt`. When it still fails, the error is thrown:
+ * the IPC answer is `{ ok: false }`, and AutoGrab defers the show to the next poll
+ * (`NYAA_UNAVAILABLE_REASON`). Only successful answers enter the 5-minute response cache.
  *
  * @param {string} query
  * @param {{
  *   trustedOnly?: boolean,
  *   domain?: 'nyaa.si' | 'sukebei.nyaa.si',
  *   category?: string,
- *   deadlineAt?: number,
- *   cacheFallback?: boolean
- * }} [opts]  `cacheFallback: false` (every caller that lists or delivers rows without the
- *   deletion check: the manual search modal, the per-show search wizard) leaves a nyaa.si
- *   failure standing instead of asking NyaaCacheV2. The prior-episode probe keeps the
- *   fallback: its rows only infer numbering and are never listed or delivered.
+ *   deadlineAt?: number
+ * }} [opts]
  */
 export async function searchNyaa (query, opts = {}) {
   const q = String(query || '').trim()
@@ -146,40 +188,17 @@ export async function searchNyaa (query, opts = {}) {
   }
   let answer
   try {
-    answer = await nyaaSearchWithCacheFallback({
+    answer = await fetchWithRetry(url, (text) => parseNyaaRssXml(text, { host }), {
       deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
-      // No fallback (the modal): nyaa.si is not cut short to make room for a cache answer.
-      cacheFallback: opts.cacheFallback !== false,
-      origin: async (timeoutMs) => {
-        debug(`search ${url}`)
-        return parseNyaaRssXml(await fetchText(url, { timeoutMs }), { host })
-      },
-      cacheAllowed: () => opts.cacheFallback !== false && cacheBreaker.allow(NYAA_CACHE_BREAKER_KEY),
-      cache: async (timeoutMs) => {
-        const cacheUrl = nyaaRssUrl({ via: 'cache', domain, category, filter, q })
-        debug(`search fallback ${cacheUrl}`)
-        try {
-          const rows = parseNyaaRssXml(await fetchText(cacheUrl, { timeoutMs }), { host })
-          cacheBreaker.success(NYAA_CACHE_BREAKER_KEY)
-          return rows
-        } catch (error) {
-          cacheBreaker.failure(NYAA_CACHE_BREAKER_KEY, error)
-          throw error
-        }
-      }
+      label: 'search'
     })
   } catch (error) {
     console.error(`[Nyaa] main search failed host=${host} q="${q}"`, error?.message || error)
-    throw error
+    throw withAttempts(error)
   }
-  if (answer.originError) {
-    console.warn(`[Nyaa] nyaa.si failed, answered by NyaaCacheV2 host=${host} q="${q}"`, answer.originError?.message || answer.originError)
-  }
-  // Only nyaa.si's own answer is remembered. A mirror answer is a stand-in for one failed
-  // request: caching it under the same key would serve the mirror's view (deleted torrents
-  // included) for five minutes after nyaa.si recovers.
-  if (answer.via === 'nyaa') cacheSet(cacheKey, answer.items)
-  console.log(`[Nyaa] main search ok host=${host} via=${answer.via} q="${q}" hits=${answer.items.length}`)
+  cacheSet(cacheKey, answer.items)
+  console.log(`[Nyaa] main search ok host=${host} q="${q}" hits=${answer.items.length}` +
+    (answer.attempts > 1 ? ` attempts=${answer.attempts}` : ''))
   return answer.items
 }
 
@@ -228,8 +247,10 @@ export function nyaaViewStatus (viewUrl) {
  * better ordering for airing shows, where the episode we want is the freshest row
  * and has had no time to accumulate seeders.
  *
+ * Retried like `searchNyaa`, with a longer per-attempt timeout (it is a rendered page).
+ *
  * @param {string} query
- * @param {{ trustedOnly?: boolean, domain?: string, category?: string, page?: number }} [opts]
+ * @param {{ trustedOnly?: boolean, domain?: string, category?: string, page?: number, deadlineAt?: number }} [opts]
  */
 export async function searchNyaaTop (query, opts = {}) {
   const q = String(query || '').trim()
@@ -253,15 +274,18 @@ export async function searchNyaaTop (query, opts = {}) {
     debug(`cache hit ${cacheKey}`)
     return cached
   }
-  debug(`top ${url}`)
   try {
-    const items = parseNyaaHtml(await fetchText(url), { host })
+    const { items } = await fetchWithRetry(url, (text) => parseNyaaHtml(text, { host }), {
+      deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
+      policy: NYAA_HTML_RETRY_POLICY,
+      label: 'top'
+    })
     cacheSet(cacheKey, items)
     console.log(`[Nyaa] top-seeded ok host=${host} q="${q}" hits=${items.length}`)
     return items
   } catch (error) {
     console.error(`[Nyaa] top-seeded failed host=${host} q="${q}"`, error?.message || error)
-    throw error
+    throw withAttempts(error)
   }
 }
 

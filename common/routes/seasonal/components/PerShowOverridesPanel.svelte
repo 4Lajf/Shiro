@@ -338,9 +338,8 @@
     wizardBusy = true
     wizardPreview = null
     try {
-      // Listed as Nyaa results with no deletion check: never NyaaCacheV2's stand-in rows
-      // (deleted uploads included), and nyaa.si is not cut short to make room for them.
-      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false, cacheFallback: false })
+      // nyaa.si answers (retried with backoff in the client); no mirror ever stands in for it.
+      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
       if (!res?.ok) {
         toast.error(res?.error || 'Nyaa search failed')
         wizardItems = []

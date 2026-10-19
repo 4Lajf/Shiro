@@ -1,6 +1,13 @@
 /**
- * Nyaa search fallback over NyaaCacheV2 (Anime Tosho's nyaa.si mirror), shared by the
- * Electron client, the strict benchmark transport and the benchmark report.
+ * Nyaa search identity and URLs (shared by the Electron client, the strict benchmark transport
+ * and the benchmark report), plus the NyaaCacheV2 (Anime Tosho's nyaa.si mirror) error
+ * fallback that ONLY the strict benchmark transport and its report still use.
+ *
+ * The app no longer asks the cache: a failed nyaa.si search is retried with backoff and
+ * otherwise waits for the next poll (nyaaRetry.js, cascadeSearch's `createNyaaHealth`). The
+ * cache router below (`nyaaSearchWithCacheFallback` and its timeouts, `normalizeNyaaCacheItem`,
+ * the `via: 'cache'` URL, `NYAA_CACHE_BREAKER_KEY`, the recovery checks) stays only until the
+ * benchmark transport drops it too.
  *
  * nyaa.si (and sukebei.nyaa.si) stay the primary title search for every episode age. The
  * cache is NOT a drop-in replacement: measured 2026-10-10 over 753 real queries it only holds
@@ -8,9 +15,7 @@
  * cache-only rows are torrents nyaa deleted. So it is asked only when nyaa.si errors or times
  * out for that exact query — never because nyaa.si answered with zero rows.
  *
- * Pure: no Electron, no network. Everything that decides *when* the cache answers, what a
- * cache row must look like once it reaches the cascade, and which URLs a recorded search
- * request may legitimately carry lives here, so the app and the benchmark cannot drift.
+ * Pure: no Electron, no network.
  */
 import { NYAA_CACHE_ROOTS, ANIMETOSHO_FEED } from './animetoshoHosts.js'
 
@@ -125,8 +130,8 @@ export function nyaaCacheFallbackEligible (error) {
 }
 
 /**
- * One nyaa search with the cache as its error fallback. Both the Electron client and the
- * strict benchmark transport run their requests through this, so the routing is identical.
+ * One nyaa search with the cache as its error fallback. Only the strict benchmark transport
+ * runs its requests through this; the Electron client asks nyaa.si alone (nyaaRetry.js).
  *
  * - `origin(timeoutMs)` performs the nyaa.si request with that timeout
  *   (`nyaaOriginTimeoutMs`; `0` = no timer of its own) and resolves to parsed rows. Its rows,

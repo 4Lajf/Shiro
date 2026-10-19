@@ -1,5 +1,6 @@
 /**
- * Anime Tosho search sources: NyaaCacheV2 as nyaa.si's error fallback, seeder hints, the nyaa
+ * Anime Tosho search sources: nyaa.si alone (retried with backoff, never a mirror) in the app and
+ * NyaaCacheV2 as nyaa.si's error fallback in the strict benchmark transport only, seeder hints, the nyaa
  * deletion check, Anime Tosho NEW's Torznab route, the removed `.org` archive and the Anime
  * Tosho host breakers. No network: Electron's `net` and every IPC answer are scripted.
  *
@@ -25,7 +26,7 @@ export const net = {
       if (answer.error) { req.emit('error', new Error(answer.error)); return }
       const res = new EventEmitter()
       res.statusCode = answer.status
-      res.headers = {}
+      res.headers = answer.headers || {}
       req.emit('response', res)
       setImmediate(() => { if (answer.body != null) res.emit('data', Buffer.from(answer.body)); res.emit('end') })
     })
@@ -61,7 +62,8 @@ const { fetchSeederScrape, seederAvailability } = await import('../common/module
 const { selectVerifiedRelease, screenNzbDelivery, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { expandTsukihimeRows } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
-const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost, cascadeSearch, resetHostBreakers, nyaaHealthForTest, settleNyaaSearchesForTest } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+const retry = await import('../common/modules/seasonal/grab/nyaaRetry.js')
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
 const nyaa = await import('../electron/src/main/seasonal/nyaa.js')
 const { existenceGateProfile, deliveryTallyKey } = await import('./tv-selection-replay.mjs')
@@ -101,7 +103,7 @@ const ORIGIN_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 
 const CACHE_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent',
   guid: 'https://cache.animetosho.net/nyaasi/view/2104724', hash: HASH_A, seeders: 0 })
 
-console.log('nyaa.si primary, NyaaCacheV2 only on error')
+console.log('benchmark transport router: nyaa.si primary, NyaaCacheV2 only on error')
 
 await ok('the shared router: nyaa.si rows (even none) are the answer; the cache answers only a failure', async () => {
   let cacheAsked = 0
@@ -161,10 +163,10 @@ await ok('the shared router is bound to the host deadline: nyaa.si times out wel
   assert.equal(started, false, 'nothing is sent once the deadline has passed')
 })
 
-await ok('without a cache fallback (the modal) nyaa.si keeps its whole wait: no 6s cut, the deadline alone bounds it', async () => {
+await ok('benchmark router without a cache fallback: the deadline alone bounds nyaa.si, no 6s cut', async () => {
   assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0, { cacheFallback: false }), 0, 'no deadline: no timer of its own')
   assert.equal(cache.nyaaOriginTimeoutMs(20_000, 0, { cacheFallback: false }), 20_000)
-  assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0), cache.NYAA_ORIGIN_TIMEOUT_MS, 'AutoGrab keeps the cap that leaves the cache room')
+  assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0), cache.NYAA_ORIGIN_TIMEOUT_MS, 'the benchmark keeps the cap that leaves the cache room')
   const timeouts = []
   let cacheAsked = 0
   const slow = await cache.nyaaSearchWithCacheFallback({ cacheFallback: false,
@@ -174,151 +176,369 @@ await ok('without a cache fallback (the modal) nyaa.si keeps its whole wait: no 
   await assert.rejects(cache.nyaaSearchWithCacheFallback({ cacheFallback: false,
     origin: async () => { throw new Error('HTTP 503') }, cache: async () => { cacheAsked++; return [] } }), /HTTP 503/)
   assert.equal(cacheAsked, 0)
-  // Electron: a 7s nyaa.si answer, which the 6s cap would have turned into a failed query.
-  const real = globalThis.setTimeout
-  const armed = []
-  globalThis.setTimeout = (fn, ms, ...rest) => { armed.push(ms); return real(fn, ms, ...rest) }
+})
+
+console.log('app: nyaa.si only, retried with backoff, otherwise the next poll')
+
+/**
+ * The Electron retry loop without real waits: each backoff is recorded and resolves at once
+ * (jitter pinned to its midpoint), so the cascade's real clock and deadlines are untouched.
+ * Deadline-bounded waits are covered on the pure loop above.
+ */
+function fakeRetryClock () {
+  const clock = { sleeps: [] }
+  nyaa.setNyaaRetryDepsForTest({ sleep: async ms => { clock.sleeps.push(ms) }, random: () => 0.5 })
+  return clock
+}
+const CACHE_HOST = 'https://cache.animetosho.net/'
+const AT_ROW = { title: '[SubsPlease] Boundary Show - 01 (1080p)', infoHash: HASH_B, link: `magnet:?xt=urn:btih:${HASH_B}`,
+  guid: '417698', host: 'animetosho', seeders: 25, size: '1000000000', kind: 'torrent', trusted: true, episodeAddressed: true }
+const AUTOGRAB_TARGET = { anilistId: 4242, anidbEid: 7, anidbAid: 8, titles: ['Boundary Show'], rawSearchTitles: ['Boundary Show'],
+  displayTitle: 'Boundary Show', nextEpisode: 1, episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
+const AUTOGRAB_SETTINGS = { enabled: true, resolution: '1080', groups: [], groupAllow: [], groupDeny: [], allowUntrustedDownloads: true,
+  usenet: { enabled: false } }
+const electronSearch = async (q, opts) => {
+  try { return { ok: true, items: await nyaa.searchNyaa(q, opts) } } catch (error) { return { ok: false, items: [], error: String(error?.message || error) } }
+}
+const electronTop = async (q, opts) => {
+  try { return { ok: true, items: await nyaa.searchNyaaTop(q, opts) } } catch (error) { return { ok: false, items: [], error: String(error?.message || error) } }
+}
+
+await ok('retry policy: 429/5xx/timeouts/network errors back off 1s, 2s, 4s with jitter, honour Retry-After, and stop', async () => {
+  assert.equal(retry.parseRetryAfterMs('3'), 3000)
+  assert.equal(retry.parseRetryAfterMs(new Date(15_000).toUTCString(), 10_000), 5000, 'an HTTP date counts from now')
+  assert.equal(retry.parseRetryAfterMs('soon'), null)
+  assert.equal(retry.parseRetryAfterMs(undefined), null)
+  for (const status of [429, 500, 502, 503, 504]) assert.ok(retry.nyaaSearchRetryable({ status }), `HTTP ${status} is retried`)
+  for (const status of [400, 403, 404]) assert.equal(retry.nyaaSearchRetryable({ status }), false, `HTTP ${status} is an answer`)
+  assert.ok(retry.nyaaSearchRetryable(new Error('timeout 6000ms')))
+  assert.ok(retry.nyaaSearchRetryable(new Error('net::ERR_CONNECTION_RESET')))
+  assert.equal(retry.nyaaSearchRetryable({ code: 'HOST_DEADLINE_ABORTED' }), false)
+  // Jitter stays within ±25% of 1s, 2s, 4s, and the cap holds.
+  assert.deepEqual([1, 2, 3, 4].map(n => retry.nyaaRetryBackoffMs(n, retry.NYAA_RETRY_POLICY, () => 0.5)), [1000, 2000, 4000, 4000])
+  assert.deepEqual([1, 2, 3].map(n => retry.nyaaRetryBackoffMs(n, retry.NYAA_RETRY_POLICY, () => 0)), [750, 1500, 3000])
+  assert.deepEqual([1, 2, 3].map(n => retry.nyaaRetryBackoffMs(n, retry.NYAA_RETRY_POLICY, () => 1)), [1250, 2500, 5000])
+
+  let clock = 0
+  const sleeps = []
+  const deps = { now: () => clock, sleep: async ms => { sleeps.push(ms); clock += ms }, random: () => 0.5 }
+  const attempts = []
+  const failing = (error) => async (timeoutMs, n) => { attempts.push({ n, timeoutMs }); throw error() }
+  // Exhausted: four attempts, three waits, the last error rethrown with its count.
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, attempt: failing(() => Object.assign(new Error('HTTP 503'), { status: 503 })) }),
+    error => error.message === 'HTTP 503' && error.attempts === 4 && error.gaveUp === 'exhausted')
+  assert.deepEqual(sleeps, [1000, 2000, 4000])
+  assert.deepEqual(attempts.map(a => a.timeoutMs), [6000, 6000, 6000, 6000], 'each attempt gets its own bounded timeout')
+  // Retry-After longer than the backoff wins; one shorter never shortens it.
+  sleeps.length = 0
+  let calls = 0
+  const recovered = await retry.nyaaSearchWithRetry({ ...deps, attempt: async () => {
+    calls++
+    if (calls === 1) throw Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 3000 })
+    if (calls === 2) throw Object.assign(new Error('HTTP 503'), { status: 503, retryAfterMs: 500 })
+    return ['row']
+  } })
+  assert.deepEqual(recovered, { items: ['row'], attempts: 3 })
+  assert.deepEqual(sleeps, [3000, 2000])
+  // A Retry-After past the cap ends the search now: the next poll asks again.
+  sleeps.length = 0
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, attempt: async () => { throw Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 120_000 }) } }),
+    error => error.gaveUp === 'retry_after' && error.attempts === 1)
+  assert.deepEqual(sleeps, [])
+  // An answer status is never retried.
+  calls = 0
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, attempt: async () => { calls++; throw Object.assign(new Error('HTTP 404'), { status: 404 }) } }),
+    error => error.gaveUp === 'not_retryable')
+  assert.equal(calls, 1)
+  // The deadline bounds the waits and caps each attempt: no retry starts without time to answer.
+  attempts.length = 0
+  sleeps.length = 0
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, deadlineAt: clock + 5000, attempt: failing(() => Object.assign(new Error('HTTP 502'), { status: 502 })) }),
+    error => error.gaveUp === 'deadline' && error.message === 'HTTP 502' && error.attempts === 3)
+  assert.deepEqual(sleeps, [1000, 2000], 'a third wait (4s) would leave no room for an attempt')
+  assert.ok(attempts.every(a => a.timeoutMs <= 5000))
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, deadlineAt: clock, attempt: async () => { throw new Error('never') } }),
+    error => error.code === 'HOST_DEADLINE_ABORTED' && error.attempts === 0)
+})
+
+await ok('retry loop: an attempt cut short by the caller\'s deadline is the caller\'s budget, a real nyaa failure before it is not', async () => {
+  let clock = 0
+  const deps = { now: () => clock, sleep: async ms => { clock += ms }, random: () => 0.5 }
+  const timeout = (ms) => Object.assign(new Error(`timeout ${ms}ms`), { code: 'NYAA_TIMEOUT' })
+  // Started with 2s of a 15s ladder left: the 2s attempt times out on the cut → host_deadline_aborted.
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, deadlineAt: clock + 2000,
+    attempt: async (timeoutMs) => { clock += timeoutMs; throw timeout(timeoutMs) } }),
+  error => error.code === 'HOST_DEADLINE_ABORTED' && error.message === 'host_deadline_aborted' && error.gaveUp === 'deadline' && /timeout/.test(error.cause.message))
+  // A full 6s attempt that timed out is nyaa failing, even when the retry is then cut.
+  clock = 0
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, deadlineAt: 12_000,
+    attempt: async (timeoutMs) => { clock += timeoutMs; throw timeout(timeoutMs) } }),
+  error => error.code === 'NYAA_TIMEOUT' && error.attempts === 2 && error.gaveUp === 'deadline')
+  // A 429 first, then an attempt cut by the deadline: the 429 stands.
+  clock = 0
+  let n = 0
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, deadlineAt: 3000, attempt: async (timeoutMs) => {
+    if (++n === 1) throw Object.assign(new Error('HTTP 429'), { status: 429 })
+    clock += timeoutMs
+    throw timeout(timeoutMs)
+  } }), error => error.code === 'NYAA_TIMEOUT' && error.attempts === 2)
+  // A cut attempt that answers is the answer.
+  clock = 0
+  assert.deepEqual(await retry.nyaaSearchWithRetry({ ...deps, deadlineAt: 1500, attempt: async () => ['row'] }), { items: ['row'], attempts: 1 })
+  assert.equal(retry.nyaaAttemptTimedOut(timeout(5)), true)
+  assert.equal(retry.nyaaAttemptTimedOut(Object.assign(new Error('HTTP 503'), { status: 503 })), false)
+})
+
+await ok('cascade result: a nyaa failure (AutoGrab reason or listing nyaaFailures) defers the show; nothing else does', async () => {
+  assert.equal(retry.cascadeNyaaUnavailable({ ok: false, reason: retry.NYAA_UNAVAILABLE_REASON }), true)
+  assert.equal(retry.cascadeNyaaUnavailable({ ok: false, reason: 'modal_no_pick', nyaaFailures: [{ host: 'nyaa', role: 'or', error: 'HTTP 503' }] }), true)
+  for (const result of [{ ok: false, reason: 'no_result' }, { ok: false, reason: 'modal_no_pick', nyaaFailures: [] }, { ok: true, item: {} }, null]) {
+    assert.equal(retry.cascadeNyaaUnavailable(result), false)
+  }
+})
+
+await ok('cascade: a nyaa search still open when its host budget ran out is waited for before the cascade decides', async () => {
+  const health = nyaaHealthForTest()
+  let finish
+  const open = new Promise(resolve => { finish = resolve }).then(() => { health.failures.push({ host: 'nyaa', role: 'or', error: 'HTTP 503 (4 attempts)' }) })
+  health.pending.add(open)
+  open.finally(() => health.pending.delete(open))
+  setTimeout(() => finish(), 30)
+  await settleNyaaSearchesForTest(health, 2000)
+  assert.deepEqual(health.failures.map(f => f.error), ['HTTP 503 (4 attempts)'], 'the late failure counts')
+  // One that never answers counts as failed once the wait is over.
+  const hung = nyaaHealthForTest()
+  hung.pending.add(new Promise(() => {}))
+  await settleNyaaSearchesForTest(hung, 20)
+  assert.equal(hung.failures.length, 1)
+  assert.equal(hung.failures[0].role, 'unsettled')
+})
+
+await ok('Electron searchNyaa: a failing nyaa.si is retried (Retry-After honoured) and never answered by cache.animetosho.net', async () => {
+  const clock = fakeRetryClock()
   try {
-    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 200, body: rss('') } : { status: 404, body: '' }
-    assert.deepEqual(await nyaa.searchNyaa('Modal Slow Show', { cacheFallback: false }), [])
+    nyaa.resetNyaaResponseCacheForTest()
+    const url = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2002'
+    globalThis.__atsearchNet = u => u === url ? { status: 503, body: '' } : { status: 200, body: rss(CACHE_ROW) }
+    electron.requests.length = 0
+    await assert.rejects(nyaa.searchNyaa('Boundary Show 02'), /HTTP 503 \(4 attempts\)/)
+    assert.deepEqual(electron.requests, [url, url, url, url], 'four attempts at nyaa.si, nothing else')
+    assert.deepEqual(clock.sleeps, [1000, 2000, 4000])
+
+    // 429 with Retry-After: 3 → the first wait is 3s, not 1s; then it answers.
+    clock.sleeps.length = 0
+    let n = 0
+    const limited = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2003'
+    globalThis.__atsearchNet = u => u !== limited ? { status: 404, body: '' }
+      : ++n === 1 ? { status: 429, body: '', headers: { 'retry-after': '3' } } : { status: 200, body: rss(ORIGIN_ROW) }
+    electron.requests.length = 0
+    const rows = await nyaa.searchNyaa('Boundary Show 03')
+    assert.deepEqual(clock.sleeps, [3000])
+    assert.deepEqual(electron.requests, [limited, limited])
+    assert.equal(rows[0].guid, 'https://nyaa.si/view/2104724')
+    assert.equal(rows[0].seeders, 12)
+    assert.equal(rows[0].discoveredVia, undefined)
+
+    // Network errors and sukebei are retried the same way, on their own host only.
+    const sukebei = 'https://sukebei.nyaa.si/?page=rss&c=1_1&f=0&q=Boundary%20Show'
+    globalThis.__atsearchNet = () => ({ error: 'net::ERR_CONNECTION_RESET' })
+    electron.requests.length = 0
+    await assert.rejects(nyaa.searchNyaa('Boundary Show', { domain: 'sukebei.nyaa.si' }), /ERR_CONNECTION_RESET/)
+    assert.deepEqual(electron.requests, [sukebei, sukebei, sukebei, sukebei])
+
+    // A 400 (over-long or malformed query) is nyaa's answer: one request.
+    const bad = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Bad%20Query'
+    globalThis.__atsearchNet = () => ({ status: 400, body: '' })
+    electron.requests.length = 0
+    await assert.rejects(nyaa.searchNyaa('Bad Query'), /HTTP 400/)
+    assert.deepEqual(electron.requests, [bad])
+
+    // The seeder-sorted HTML listing is retried too, and never mirrored either.
+    globalThis.__atsearchNet = () => ({ status: 502, body: '' })
+    electron.requests.length = 0
+    await assert.rejects(nyaa.searchNyaaTop('Boundary Show'), /HTTP 502/)
+    assert.equal(electron.requests.length, 4)
+    assert.ok(electron.requests.every(u => u.startsWith('https://nyaa.si/')))
   } finally {
-    globalThis.setTimeout = real
+    nyaa.setNyaaRetryDepsForTest()
   }
-  assert.ok(!armed.includes(cache.NYAA_ORIGIN_TIMEOUT_MS), 'the modal request arms no 6s timer')
 })
 
-await ok('Electron searchNyaa: nyaa.si answers; the cache is asked the identical query only after nyaa.si fails', async () => {
-  const answers = new Map()
-  globalThis.__atsearchNet = url => answers.get(url) || { status: 404, body: '' }
-  const originUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2001'
-  const cacheUrl = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Boundary%20Show%2001'
-  answers.set(originUrl, { status: 200, body: rss() })
-  answers.set(cacheUrl, { status: 200, body: rss(CACHE_ROW) })
-  electron.requests.length = 0
-  assert.deepEqual(await nyaa.searchNyaa('Boundary Show 01'), [])
-  assert.deepEqual(electron.requests, [originUrl], 'an empty nyaa.si answer never reaches the cache')
-
-  const failingUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2002'
-  const failingCacheUrl = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Boundary%20Show%2002'
-  answers.set(failingUrl, { status: 503, body: '' })
-  answers.set(failingCacheUrl, { status: 200, body: rss(CACHE_ROW) })
-  electron.requests.length = 0
-  const rows = await nyaa.searchNyaa('Boundary Show 02')
-  assert.deepEqual(electron.requests, [failingUrl, failingCacheUrl])
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].guid, 'https://nyaa.si/view/2104724', 'cache rows carry the canonical nyaa identity')
-  assert.equal(rows[0].nyaaUrl, 'https://nyaa.si/view/2104724')
-  assert.equal(rows[0].link, 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent', 'the storage .torrent stays a direct metadata URL')
-  assert.equal(rows[0].seeders, null)
-  assert.equal(rows[0].seedersHint, 0)
-  assert.equal(rows[0].discoveredVia, 'nyaa_cache')
-
-  const networkUrl = 'https://sukebei.nyaa.si/?page=rss&c=1_1&f=0&q=Boundary%20Show'
-  const sukebeiCache = 'https://cache.animetosho.net/nyaasi-sukebei/?page=rss&c=1_1&f=0&q=Boundary%20Show'
-  answers.set(networkUrl, { error: 'net::ERR_CONNECTION_RESET' })
-  answers.set(sukebeiCache, { status: 200, body: rss(CACHE_ROW.replaceAll('/nyaasi/', '/nyaasi-sukebei/')) })
-  const sukebei = await nyaa.searchNyaa('Boundary Show', { domain: 'sukebei.nyaa.si' })
-  assert.equal(sukebei[0].guid, 'https://sukebei.nyaa.si/view/2104724', 'sukebei falls back to its own mirror')
-
-  answers.set(originUrl.replace('01', '03'), { status: 200, body: rss(ORIGIN_ROW) })
-  const direct = await nyaa.searchNyaa('Boundary Show 03')
-  assert.equal(direct[0].seeders, 12, 'nyaa.si rows keep their own seeder count')
-  assert.equal(direct[0].discoveredVia, undefined)
-})
-
-await ok('Electron searchNyaa: a mirror answer is never cached, so the next identical query asks nyaa.si first', async () => {
-  const originUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Recovering%20Show'
-  const cacheUrl = 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Recovering%20Show'
-  let nyaaUp = false
-  globalThis.__atsearchNet = url => url === originUrl
-    ? (nyaaUp ? { status: 200, body: rss(ORIGIN_ROW) } : { status: 503, body: '' })
-    : url === cacheUrl ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
-  electron.requests.length = 0
-  assert.equal((await nyaa.searchNyaa('Recovering Show'))[0].discoveredVia, 'nyaa_cache')
-  nyaaUp = true
-  const again = await nyaa.searchNyaa('Recovering Show')
-  assert.deepEqual(electron.requests, [originUrl, cacheUrl, originUrl], 'nyaa.si is asked again right away')
-  assert.equal(again[0].seeders, 12)
-  assert.equal(again[0].discoveredVia, undefined)
-  electron.requests.length = 0
-  await nyaa.searchNyaa('Recovering Show')
-  assert.deepEqual(electron.requests, [], 'nyaa.si\'s own answer is cached as before')
-})
-
-await ok('Electron searchNyaa: the cascade deadline caps nyaa.si and leaves the cache out once too little is left', async () => {
-  const originUrl = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Deadline%20Show'
-  globalThis.__atsearchNet = url => url === originUrl ? { status: 503, body: '' } : { status: 200, body: rss(CACHE_ROW) }
-  electron.requests.length = 0
-  await assert.rejects(nyaa.searchNyaa('Deadline Show', { deadlineAt: Date.now() + 200 }), /HTTP 503/)
-  assert.deepEqual(electron.requests, [originUrl], 'with 200ms left the cache is not started')
-  electron.requests.length = 0
-  await assert.rejects(nyaa.searchNyaa('Deadline Show', { deadlineAt: Date.now() - 1 }), /host_deadline_aborted/)
-  assert.deepEqual(electron.requests, [], 'nothing is sent past the deadline')
-})
-
-await ok('cascade: a hanging nyaa.si is answered by NyaaCacheV2 inside the nyaa host budget', async () => {
-  globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/')
-    ? { hang: true }
-    : url.startsWith('https://cache.animetosho.net/nyaasi/') ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
-  seasonal.searchNyaa = async (q, opts) => {
-    try { return { ok: true, items: await nyaa.searchNyaa(q, opts) } } catch (error) { return { ok: false, items: [], error: String(error?.message || error) } }
+await ok('Electron searchNyaa: a recovered retry is cached like a first-try answer; a failure is never cached', async () => {
+  const clock = fakeRetryClock()
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    const url = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Recovering%20Show'
+    let nyaaUp = false
+    globalThis.__atsearchNet = u => u !== url ? { status: 404, body: '' } : nyaaUp ? { status: 200, body: rss(ORIGIN_ROW) } : { status: 503, body: '' }
+    electron.requests.length = 0
+    await assert.rejects(nyaa.searchNyaa('Recovering Show'), /HTTP 503/)
+    nyaaUp = true
+    electron.requests.length = 0
+    const again = await nyaa.searchNyaa('Recovering Show')
+    assert.deepEqual(electron.requests, [url], 'the failure was not remembered: nyaa.si is asked again at once')
+    assert.equal(again[0].seeders, 12)
+    // Recovered on attempt 2 → remembered exactly like a first-try success.
+    nyaa.resetNyaaResponseCacheForTest()
+    let n = 0
+    globalThis.__atsearchNet = u => u !== url ? { status: 404, body: '' } : ++n === 1 ? { error: 'net::ERR_TIMED_OUT' } : { status: 200, body: rss(ORIGIN_ROW) }
+    electron.requests.length = 0
+    clock.sleeps.length = 0
+    const recovered = await nyaa.searchNyaa('Recovering Show')
+    assert.deepEqual(recovered, again)
+    assert.deepEqual(clock.sleeps, [1000])
+    electron.requests.length = 0
+    assert.deepEqual(await nyaa.searchNyaa('Recovering Show'), again)
+    assert.deepEqual(electron.requests, [], 'served from the 5-minute response cache')
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
   }
-  const target = { anilistId: 42, titles: ['Hanging Show'], rawSearchTitles: ['Hanging Show'], nextEpisode: 1,
-    episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
-  const started = Date.now()
-  const hit = await timedFetchHost('nyaa', (partial, deadlineAt) =>
-    fetchHostForTest('nyaa', target, { partial, deadlineAt, mergeAllQueries: false, seasonalSettings: {} }), 1000)
-  const ms = Date.now() - started
-  assert.equal(hit.ok, true, 'the host finished inside its budget')
-  assert.equal(hit.timedOut, false)
-  assert.ok(ms < 15_000, `answered after ${ms}ms, inside the 15s ladder budget`)
-  assert.ok(hit.items.some(item => item.discoveredVia === 'nyaa_cache' && item.guid === 'https://nyaa.si/view/2104724'),
-    'the cache rows reached the cascade result')
 })
 
-await ok('the manual search modal never gets NyaaCacheV2 rows: it has no deletion check, so a failed nyaa.si stands', async () => {
-  globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/')
-    ? { status: 503, body: '' }
-    : url.startsWith('https://cache.animetosho.net/nyaasi/') ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
-  electron.requests.length = 0
-  await assert.rejects(nyaa.searchNyaa('Modal Show', { cacheFallback: false }), /HTTP 503/)
-  assert.ok(electron.requests.length > 0 && electron.requests.every(url => url.startsWith('https://nyaa.si/')), 'the cache is never asked')
-  const seen = []
-  seasonal.searchNyaa = async (q, opts) => {
-    seen.push(opts)
-    try { return { ok: true, items: await nyaa.searchNyaa(q, opts) } } catch (error) { return { ok: false, items: [], error: String(error?.message || error) } }
+await ok('Electron searchNyaa: the cascade deadline bounds the retries; nothing is sent past it', async () => {
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    const url = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Deadline%20Show'
+    globalThis.__atsearchNet = u => u === url ? { hang: true } : { status: 200, body: rss(CACHE_ROW) }
+    electron.requests.length = 0
+    const started = Date.now()
+    // Only the deadline cut it short: the ladder's budget ran out, nyaa did not fail.
+    await assert.rejects(nyaa.searchNyaa('Deadline Show', { deadlineAt: started + 300 }), error => error.message === 'host_deadline_aborted')
+    assert.ok(Date.now() - started < 2000, 'the attempt timeout is capped by the deadline')
+    assert.deepEqual(electron.requests, [url], 'no retry starts without time left to answer, and no mirror is asked')
+    electron.requests.length = 0
+    await assert.rejects(nyaa.searchNyaa('Deadline Show', { deadlineAt: Date.now() - 1 }), /host_deadline_aborted/)
+    assert.deepEqual(electron.requests, [], 'nothing is sent past the deadline')
+    // Through the ladder: a search the deadline cut is not a nyaa failure (no deferral), as before.
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    globalThis.__atsearchNet = u => u.startsWith('https://nyaa.si/') ? { hang: true } : { status: 404, body: '' }
+    const health = nyaaHealthForTest()
+    const rows = await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4301, titles: ['Deadline Show'], rawSearchTitles: ['Deadline Show'] },
+      { mergeAllQueries: false, seasonalSettings: {}, deadlineAt: Date.now() + 300, nyaaHealth: health, pickBest: true })
+    assert.deepEqual(rows, [])
+    assert.deepEqual(health.failures, [], 'a truncated ladder is not "nyaa unavailable"')
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
   }
-  const target = { anilistId: 43, titles: ['Modal Show'], rawSearchTitles: ['Modal Show'], nextEpisode: 1,
-    episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
-  electron.requests.length = 0
-  const modalRows = await fetchHostForTest('nyaa', target, { nyaaCacheFallback: false, mergeAllQueries: false, seasonalSettings: {},
-    deadlineAt: Date.now() + 15_000 })
-  assert.equal(modalRows.length, 0)
-  assert.ok(seen.length && seen.every(opts => opts.cacheFallback === false), 'the modal ladder passes cacheFallback: false on every RSS search')
-  assert.ok(electron.requests.every(url => !url.startsWith('https://cache.animetosho.net/')))
-  // AutoGrab (no flag) still falls back.
-  const autoRows = await fetchHostForTest('nyaa', { ...target, anilistId: 44, titles: ['Modal Show Two'], rawSearchTitles: ['Modal Show Two'] },
-    { mergeAllQueries: false, seasonalSettings: {}, deadlineAt: Date.now() + 15_000 })
-  assert.ok(autoRows.some(item => item.discoveredVia === 'nyaa_cache'))
-  const source = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  assert.match(source, /nyaaCacheFallback: !modal,/, 'cascadeSearch turns the fallback off for the modal only')
-  // The per-show search wizard lists its rows as Nyaa results with no deletion check either.
-  const wizard = readFileSync(new URL('../common/routes/seasonal/components/PerShowOverridesPanel.svelte', import.meta.url), 'utf8')
-  assert.match(wizard, /SEASONAL\.searchNyaa\(q, \{ trustedOnly: false, cacheFallback: false \}\)/)
 })
 
-await ok('Electron searchNyaa: three cache failures (Electron net errors) open its breaker, and nyaa.si failures then stand', async () => {
-  // The cache host is unreachable the way Electron reports it, not the way Node's fetch does:
-  // both runtimes must count it (see the parity check below).
-  globalThis.__atsearchNet = url => url.startsWith('https://cache.animetosho.net/')
-    ? { error: 'net::ERR_NAME_NOT_RESOLVED' } : { status: 502, body: '' }
-  electron.requests.length = 0
-  for (const n of [11, 12, 13]) await assert.rejects(nyaa.searchNyaa(`Breaker Show ${n}`), /HTTP 502/)
-  assert.equal(electron.requests.filter(url => url.startsWith('https://cache.animetosho.net/')).length, 3)
-  electron.requests.length = 0
-  await assert.rejects(nyaa.searchNyaa('Breaker Show 14'), /HTTP 502/)
-  assert.deepEqual(electron.requests, ['https://nyaa.si/?page=rss&c=1_2&f=0&q=Breaker%20Show%2014'],
-    'the cache is skipped while its breaker is open')
+await ok('no app nyaa search path asks NyaaCacheV2: Electron client, cascade ladders, modal, wizard, prior-episode probe', async () => {
+  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+  const electronNyaa = read('electron/src/main/seasonal/nyaa.js')
+  assert.doesNotMatch(electronNyaa, /nyaaSearchWithCacheFallback|via: 'cache'|cacheBreaker|NYAA_CACHE|cache\.animetosho/)
+  for (const file of ['common/modules/seasonal/grab/cascadeSearch.js', 'common/modules/seasonal/grab/client.js',
+    'common/modules/seasonal/grab/torrentSearch.js', 'common/routes/seasonal/components/PerShowOverridesPanel.svelte',
+    'common/modules/seasonal/grab/priorProbe.js']) {
+    assert.doesNotMatch(read(file), /nyaaCacheFallback|cacheFallback/, `${file} carries no cache-fallback flag any more`)
+  }
+  // Behaviour, not just source: a hanging and a failing nyaa.si through the real ladder.
+  const clock = fakeRetryClock()
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    for (const answer of [{ status: 503, body: '' }, { error: 'net::ERR_NAME_NOT_RESOLVED' }]) {
+      globalThis.__atsearchNet = url => url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : answer
+      seasonal.searchNyaa = electronSearch
+      seasonal.searchNyaaTop = electronTop
+      electron.requests.length = 0
+      const health = nyaaHealthForTest()
+      const rows = await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4300 }, { mergeAllQueries: false, seasonalSettings: {},
+        deadlineAt: Date.now() + 15_000, nyaaHealth: health })
+      assert.deepEqual(rows, [])
+      assert.ok(health.failures.length > 0, 'the failure is recorded, not read as "no rows"')
+      assert.ok(electron.requests.length > 0 && electron.requests.every(url => !url.startsWith(CACHE_HOST)))
+    }
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+  }
+})
+
+await ok('AutoGrab: after exhausted retries the show is deferred to the next poll with no pick, though Anime Tosho had a pickable row', async () => {
+  const clock = fakeRetryClock()
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    resetHostBreakers()
+    seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
+    seasonal.searchTsukihime = async () => ({ ok: true, items: [] })
+    seasonal.searchTorrentio = async () => ({ ok: true, items: [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    // Control: nyaa.si answers (with nothing) → the Anime Tosho row is picked.
+    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 200, body: rss() } : { status: 404, body: '' }
+    const control = await cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
+    assert.equal(control.ok, true, `control picks the AT row (${control.reason})`)
+    assert.equal(control.item.infoHash, HASH_B)
+
+    nyaa.resetNyaaResponseCacheForTest()
+    resetHostBreakers()
+    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 503, body: '', headers: { 'retry-after': '2' } }
+      : url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
+    electron.requests.length = 0
+    clock.sleeps.length = 0
+    const out = await cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
+    assert.equal(out.ok, false)
+    assert.equal(out.item, null, 'no partial-pool pick')
+    assert.equal(out.reason, retry.NYAA_UNAVAILABLE_REASON, 'not no_result, not an oversized stand-in')
+    assert.deepEqual(out.skips, [])
+    assert.equal(out.debug.deferred, retry.NYAA_UNAVAILABLE_REASON)
+    assert.ok(out.nyaaFailures.length >= 1 && out.nyaaFailures.every(f => /HTTP 503 \(4 attempts\)/.test(f.error)))
+    assert.ok(out.items.some(item => item.infoHash === HASH_B), 'the AT row was in the pool and still not picked')
+    assert.ok(clock.sleeps.length >= 3 && clock.sleeps.every(ms => ms >= 2000), 'every backoff honoured Retry-After: 2')
+    assert.ok(electron.requests.every(url => !url.startsWith(CACHE_HOST)), 'cache.animetosho.net is never contacted')
+    assert.ok(!out.debug.waves.some(w => w.wave === 'E' || w.wave === 'F'), 'no later wave runs on a broken nyaa')
+    const firstQuery = electron.requests[0]
+    assert.ok(electron.requests.filter(url => url === firstQuery).length === 4, 'the failing query was retried within the attempt')
+
+    // The client turns it into a retry-next-poll grab event, never "no release".
+    const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
+    const deferAt = client.indexOf('if (nyaaUnavailable(cascade)) {')
+    assert.ok(deferAt > 0 && deferAt < client.indexOf('const topUp = await cascadeSearch'), 'deferred before the extended top-up and the probe')
+    assert.match(client, /status: 'failed',\r?\n\s+reason: NYAA_UNAVAILABLE_REASON,/)
+    assert.equal(reasonInfo(retry.NYAA_UNAVAILABLE_REASON).label, 'Nyaa unavailable, retrying next check')
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+  }
+})
+
+await ok('AutoGrab: a nyaa search that recovers on retry behaves exactly like a first-try success', async () => {
+  const clock = fakeRetryClock()
+  try {
+    seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    const NYAA_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 'https://nyaa.si/download/2104724.torrent',
+      guid: 'https://nyaa.si/view/2104724', hash: HASH_A, seeders: 40, trusted: 'Yes' })
+    const run = async (failFirst) => {
+      nyaa.resetNyaaResponseCacheForTest()
+      resetHostBreakers()
+      const seen = new Map()
+      globalThis.__atsearchNet = url => {
+        if (!url.startsWith('https://nyaa.si/')) return { status: 404, body: '' }
+        const n = (seen.get(url) || 0) + 1
+        seen.set(url, n)
+        if (failFirst && n === 1) return { status: 503, body: '' }
+        return { status: 200, body: rss(NYAA_ROW) }
+      }
+      clock.sleeps.length = 0
+      const out = await cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
+      return { out, sleeps: clock.sleeps.slice() }
+    }
+    const first = await run(false)
+    const recovered = await run(true)
+    assert.deepEqual(first.sleeps, [])
+    assert.ok(recovered.sleeps.length > 0 && recovered.sleeps.every(ms => ms === 1000), 'every query failed once and recovered on its first retry')
+    assert.equal(first.out.ok, true)
+    assert.equal(recovered.out.nyaaFailures, undefined)
+    for (const key of ['ok', 'reason', 'item', 'items', 'skips', 'kind']) {
+      assert.deepEqual(recovered.out[key], first.out[key], `same ${key}`)
+    }
+    assert.deepEqual(recovered.out.pick, first.out.pick)
+    assert.deepEqual(recovered.out.debug.queryHits, first.out.debug.queryHits)
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+  }
 })
 
 console.log('seeder counts from mirrors are hints')
@@ -988,7 +1208,7 @@ await ok('host breaker: the app (Electron net) and the benchmark (Node fetch) co
   }
 })
 
-await ok('strict transport mirrors the app: cache fallback with a recovery receipt, Torznab first, breaker skips recorded', async () => {
+await ok('strict transport (benchmark only, until it drops the cache): cache fallback with a recovery receipt, Torznab first, breaker skips recorded', async () => {
   const seen = []
   const replies = new Map()
   const fetchImpl = async url => {
