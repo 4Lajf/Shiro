@@ -55,13 +55,16 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // v11: packs judged by the bytes the walk downloads. A pick carrying `pick.selectedFilesSize`
 //   (the picker sets it only under `packSizeBySelectedFiles`, which callers pass when streamed
 //   download is on: a pack from the band, or from the pack tier between the band and the
-//   oversized fallback) is measured once its file list is known: the selected files' bytes per
-//   delivered episode (`selectedFilesSizeVerdict`) against the same ceiling. Above it, or a
+//   oversized fallback) is measured once its file list is known: the bytes its one episode's
+//   download fetches, the selected files plus every non-video file the client always fetches
+//   (`selectedFilesSizeVerdict`), against the same ceiling. Above it, or a
 //   pack-tier pick whose selection cannot be measured (the whole-torrent rule then stands), the
 //   attempt is refused `over_size_band`, which proves it unusable for the band. That release is
 //   not excluded: re-picks name it in `selectedFilesOverBand`, so the picker files it as
 //   oversized and only the oversized fallback (smallest-first, the health override) can take
-//   it, re-using this walk's inspection without spending another one. When its manifest
+//   it, re-using this walk's inspection without spending another one, and there it is ordered
+//   and reported by its measured bytes (`selectedFilesBytesPerEpisode`), never by the listing
+//   average that read it in band. When its manifest
 //   verified (`selectedFilesVerified`), that proof stands in for the fallback's listing-identity
 //   gate: an unspanned season pack the listing verifier calls ambiguous was delivered in band
 //   before, and must not become undeliverable for being measured more exactly. A pack-tier
@@ -99,20 +102,28 @@ export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false)
 const SIZE_REFUSAL_PRECEDENCE = Object.freeze(['private_tracker_only', 'dead_swarm', 'unsafe_torrent', 'contradicted_delivery'])
 
 /**
- * Bytes per delivered episode of the files a streamed delivery selects, banded against the
- * pick's `selectedFilesSize` policy. The one definition the walk and the strict report's
- * replay both call.
+ * Bytes a streamed delivery downloads for the target's one episode, banded against the pick's
+ * `selectedFilesSize` policy. The one definition the walk and the strict report's replay both
+ * call.
  *
  * The selection is the inspection's (`deliverySelectedFileIndexes` over `manifest.files`),
- * and only a real subset counts: an empty, invalid or whole-pack-fallback selection, or a
- * selected file without a byte length, is `unmeasured`. Episodes delivered are the plan's
- * wanted episodes the selection can hold, at most one per selected video file and at least
- * one, so a two-part episode is never divided in two and a selection never reads smaller
- * than its files.
+ * and only a real subset counts: an empty, invalid or whole-pack-fallback selection, one
+ * holding no video file (the torrent client then falls back to every video in the pack), or
+ * a counted file without a byte length, is `unmeasured`.
+ *
+ * Counted are the selected files **and every non-video file in the torrent**: the client's
+ * `selectWantedFiles` deselects only video files, so fonts, subtitles, external audio
+ * (`.mka`), music (`.flac`), scans and archives always download with the episode. A BD box
+ * whose episode file fits but whose commentary tracks and OST do not is not in band.
+ *
+ * Everything counted is one episode's download. An AutoGrab target is one episode;
+ * `wantedEpisodes` lists alternative numbers for it (seasonal, mapped, absolute, TV slot),
+ * not several episodes, so dividing by them (or by the selected video files: a two-part
+ * episode, a v1/v2 pair) would read the download smaller than it is.
  *
  * @param {any} policy `pick.selectedFilesSize`, or null when the pick carries none
  * @param {{ files?: any[], selectedFileIndexes?: any[], wholePackFallback?: boolean, wantedEpisodes?: any[] } | null | undefined} selection
- * @returns {null | { status: 'in_band' | 'over_band' | 'unmeasured', pending: boolean, bytes?: number, episodesDelivered?: number, bytesPerEpisode?: number, band?: string }}
+ * @returns {null | { status: 'in_band' | 'over_band' | 'unmeasured', pending: boolean, bytes?: number, alwaysDownloadedBytes?: number, episodesDelivered?: number, bytesPerEpisode?: number, band?: string }}
  */
 export function selectedFilesSizeVerdict (policy, selection) {
   if (!policy || typeof policy !== 'object') return null
@@ -125,21 +136,25 @@ export function selectedFilesSizeVerdict (policy, selection) {
       !indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < files.length)) {
     return { status: 'unmeasured', pending }
   }
+  const selected = new Set(indexes)
   let bytes = 0
+  let alwaysDownloadedBytes = 0
   let videos = 0
-  for (const index of indexes) {
+  for (let index = 0; index < files.length; index++) {
+    const video = isVideoFilePath(String(files[index]?.path || files[index]?.name || ''))
+    if (!selected.has(index) && video) continue
     const length = Number(files[index]?.length)
     if (!Number.isSafeInteger(length) || length < 0) return { status: 'unmeasured', pending }
     bytes += length
-    if (isVideoFilePath(String(files[index]?.path || files[index]?.name || ''))) videos++
+    if (!selected.has(index)) alwaysDownloadedBytes += length
+    if (selected.has(index) && video) videos++
   }
-  if (bytes <= 0) return { status: 'unmeasured', pending }
-  const wanted = Array.isArray(selection?.wantedEpisodes) ? selection.wantedEpisodes.length : 0
-  const episodesDelivered = Math.max(1, Math.min(wanted || 1, videos || 1))
-  const bytesPerEpisode = bytes / episodesDelivered
+  if (bytes <= 0 || videos === 0) return { status: 'unmeasured', pending }
+  const episodesDelivered = 1
+  const bytesPerEpisode = bytes
   const band = sizeBand(bytesPerEpisode, policy.episodeMinutes, policy.units)
   const index = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
-  return { status: index >= 0 && index <= want ? 'in_band' : 'over_band', pending, bytes, episodesDelivered, bytesPerEpisode, band }
+  return { status: index >= 0 && index <= want ? 'in_band' : 'over_band', pending, bytes, alwaysDownloadedBytes, episodesDelivered, bytesPerEpisode, band }
 }
 
 /** The inspection fields `selectedFilesSizeVerdict` reads. */
@@ -257,6 +272,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const sizeRefused = new Map()
   /** @type {Set<string>} the size-refused releases whose manifest verified */
   const sizeRefusedVerified = new Set()
+  /** @type {Map<string, number>} the measured bytes per episode of a size-refused release */
+  const sizeRefusedBytes = new Map()
   while (inspected < MAX_DELIVERY_ATTEMPTS && refusedBeforeFetch < MAX_PREFLIGHT_REFUSALS) {
     if (!result) {
       const remaining = pool.filter(item => {
@@ -270,7 +287,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       }
       if (sizeRefused.size) {
         pickLedger = { ...pickLedger, selectedFilesOverBand: [...sizeRefused.keys()],
-          ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}) }
+          ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}),
+          ...(sizeRefusedBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(sizeRefusedBytes) } : {}) }
       }
       // An in-band attempt failed without proving the release unusable (transient
       // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
@@ -420,6 +438,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       attempted.delete(hash)
       sizeRefused.set(hash, rawInspection)
       if (fileVerdict === 'accepted') sizeRefusedVerified.add(hash)
+      // The oversized fallback orders and reports it by what it downloads, not by its listing.
+      if (sizeVerdict?.status === 'over_band' && Number.isFinite(sizeVerdict.bytesPerEpisode)) sizeRefusedBytes.set(hash, sizeVerdict.bytesPerEpisode)
     }
     if (pendingAvailability && !refusedForSize && !unknownFallback) {
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }

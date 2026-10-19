@@ -3374,6 +3374,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ? [...sizePolicy.selectedFilesOverBand] : null
   const selectedFilesVerified = selectedFilesOverBand && Array.isArray(sizePolicy?.selectedFilesVerified) && sizePolicy.selectedFilesVerified.length
     ? [...sizePolicy.selectedFilesVerified] : null
+  const selectedFilesBytesPerEpisode = selectedFilesOverBand && isRecord(sizePolicy?.selectedFilesBytesPerEpisode) &&
+    Object.keys(sizePolicy.selectedFilesBytesPerEpisode).length ? { ...sizePolicy.selectedFilesBytesPerEpisode } : null
   if (!Array.isArray(candidatePool) || !isRecord(target) || (selection != null && !isRecord(selection)) ||
       !isRecord(cacheEvidence) || !isRecord(cacheEvidence.relationsArtifact) ||
       !isRecord(cacheEvidence.curatedSizeSnapshot)) {
@@ -3386,7 +3388,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(confirmListingZeros ? ['confirmListingZeros'] : []),
     ...(sizeBandUnits !== 'decimal' ? [`sizeBandUnits:${sizeBandUnits}`] : []),
     ...(packSizeBySelectedFiles ? ['packSizeBySelectedFiles'] : []),
-    ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified }] : [])])
+    ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
   if (selection == null && replayKey && validatedReplay?.kind === 'ok' && validatedReplay.replayKey === replayKey && validatedReplay.result) {
@@ -3482,6 +3484,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(packSizeBySelectedFiles ? { packSizeBySelectedFiles: true } : {}),
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
+      ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),
       ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {}),
       ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
         try {
@@ -3652,8 +3655,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const sizeRefused = new Set()
   // ...and those whose replayed manifest verified, which the oversized tier accepts as identity proof.
   const sizeRefusedVerified = new Set()
+  // ...and the bytes per episode the replayed verdict measured, by which the oversized tier orders them.
+  const sizeRefusedBytes = new Map()
   const repickSize = () => sizeRefused.size ? { ...pickerSize, selectedFilesOverBand: [...sizeRefused],
-    ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}) } : pickerSize
+    ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}),
+    ...(sizeRefusedBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(sizeRefusedBytes) } : {}) } : pickerSize
   const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
@@ -3826,8 +3832,9 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     // verified-selection-v11: the walk's own size rule over the replayed file selection (the pick carries
     // `selectedFilesSize` only under the v13 picker policy, so older profiles never reach it).
     let sizeRefusedNow = false
+    let sizeVerdict = null
     if (profile.selectedFilesSize === true) {
-      const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, {
+      sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, {
         files: attempt.selectedFileVerification?.manifest?.files,
         selectedFileIndexes: inspection.delivery?.selectedFileIndexes,
         wholePackFallback: inspection.delivery?.wholePackFallback,
@@ -3853,6 +3860,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (sizeRefusedNow && !remeasured) {
       sizeRefused.add(hash)
       if (manifestAccepted) sizeRefusedVerified.add(hash)
+      if (sizeVerdict?.status === 'over_band' && Number.isFinite(sizeVerdict.bytesPerEpisode)) sizeRefusedBytes.set(hash, sizeVerdict.bytesPerEpisode)
     } else excluded.add(hash)
     if (inspection.decision === 'accepted') {
       accepted = index

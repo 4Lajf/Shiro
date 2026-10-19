@@ -94,10 +94,12 @@ let activeDebugTargets = null
 /**
  * Whether streamed (selective) download is on: the torrent client then fetches only the files
  * a seasonal delivery selects, so a pack's size is judged by those (`packSizeBySelectedFiles`).
- * On by default; only an explicit `false` turns it off.
+ * On by default. Read exactly as the torrent client reads it (`if (settings.torrentStreamedDownload)`
+ * in webtorrent.js): a value the client treats as off, `null` or missing included, downloads the
+ * whole torrent, so the pack must then be judged whole.
  */
 function streamedDownloadOn () {
-  return appSettings.value?.torrentStreamedDownload !== false
+  return appSettings.value?.torrentStreamedDownload === true
 }
 
 function sleep (ms) {

@@ -318,7 +318,7 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // zero is scraped once before the picker gives up (`confirmListingZeros`).
 // v13: verified-selection-v11. Size bands in binary units (standard 1.5 GiB per 24 minutes, mini 500 MiB,
 // tiny 300 MiB; v12 and older banded in decimal MB), and a pack is judged by the bytes the streamed delivery
-// downloads (`packSizeBySelectedFiles`): its selected files per delivered episode, once the file list is known.
+// downloads (`packSizeBySelectedFiles`): the episode's selected files plus every non-video file, once the file list is known.
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v13'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION

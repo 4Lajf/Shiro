@@ -57,8 +57,9 @@ export const DEFAULT_SEASONAL = {
    * finds nothing. The setting stores only the band's name, so the new ceilings reach every
    * install with no migration: whoever kept the default (or chose `standard`) gets 1.5 GiB,
    * and whoever chose another band, or no preference, keeps that choice, measured in the
-   * same binary units. A pack is judged by the bytes the streamed delivery downloads (its
-   * selected files per episode) when streamed download is on; otherwise by its whole size.
+   * same binary units. A pack is judged by the bytes the streamed delivery downloads (the
+   * episode's selected files plus every non-video file, which always downloads) when streamed
+   * download is on; otherwise by its whole size per episode.
    * Applies to automatic AutoGrab *and* context-menu / library download actions
    * (user-initiated picks may be untrusted, but still should not land a huge file by
    * default). Empty `''` means no preference. In the modal a person can see the sizes

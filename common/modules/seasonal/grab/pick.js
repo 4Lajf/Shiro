@@ -178,6 +178,28 @@ function selectedFilesOverBandHashes (ledger, key = 'selectedFilesOverBand') {
   return new Set(list.map((hash) => String(hash || '').trim().toLowerCase()).filter(Boolean))
 }
 
+/**
+ * What the walk measured those releases to download per episode
+ * (`ledger.selectedFilesBytesPerEpisode`, hash -> bytes). The oversized tier orders, overrides
+ * and reports a measured row by this, not by the listing average that read it in band: a pack
+ * averaging 1.2 GiB whose episode download is 3 GiB must not outrank a 1.6 GiB single as the
+ * release that "overshoots least".
+ *
+ * @param {any} ledger
+ * @returns {Map<string, number>}
+ */
+function selectedFilesMeasuredBytes (ledger) {
+  const raw = ledger?.selectedFilesBytesPerEpisode
+  const out = new Map()
+  if (!raw || typeof raw !== 'object') return out
+  for (const [hash, value] of Object.entries(raw)) {
+    const key = String(hash || '').trim().toLowerCase()
+    const n = Number(value)
+    if (key && Number.isFinite(n) && n > 0) out.set(key, n)
+  }
+  return out
+}
+
 export function oversizeListingVerified (c, target) {
   const proofTarget = oversizeProofTarget(target)
   if (!proofTarget) return false
@@ -353,7 +375,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} [settings]
- * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], [key: string]: any }} [ledger]
+ * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
   const seederScrapes = []
@@ -755,13 +777,15 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * not what streamed delivery fetches; it fetches the selected files. So an oversized pack
    * (`selectedFilesPackCandidate`) forms a tier of its own between the band and the oversized
    * fallback, and its pick carries `pick.selectedFilesSize` with `pending: true`: the walk
-   * measures the selected files' bytes per delivered episode against the same ceiling once the
+   * measures the episode's download (its selected files plus every non-video file, which the
+   * client always fetches; `selectedFilesSizeVerdict`) against the same ceiling once the
    * file list is known, and refuses the attempt (`over_size_band`) when they are above it or
    * cannot be measured. Every pack picked from the band carries the policy too (`pending:
    * false`), so a pack whose selection is above the ceiling is refused although its listing
    * average was not. A row the walk already measured above the ceiling
    * (`ledger.selectedFilesOverBand`) is oversized here whatever its listing says, so only the
-   * oversized fallback, under its own identity gate, can still take it. The tier relaxes no
+   * oversized fallback, under its own identity gate, can still take it, sized there by its
+   * measured download (`ledger.selectedFilesBytesPerEpisode`). The tier relaxes no
    * identity check: its rows passed every gate the band's did, and nothing from it is
    * delivered without the walk's verified manifest.
    */
@@ -777,6 +801,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // Of those, the ones whose manifest the walk verified: that proof stands in for the oversized
   // tier's listing-identity gate (see `selectedFilesVerified` in verifiedSelection.js).
   const manifestVerifiedOver = selectedFilesMeasured ? selectedFilesOverBandHashes(ledger, 'selectedFilesVerified') : new Set()
+  const measuredBytes = selectedFilesMeasured ? selectedFilesMeasuredBytes(ledger) : new Map()
   let overCeiling = 0
   let sizeMinutes = null
   /** @type {any[][]} */
@@ -792,10 +817,15 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     const inBand = []
     const oversized = []
     const packRows = []
-    for (const c of accepted) {
+    for (const listed of accepted) {
+      const hash = String(listed.item?.infoHash || '').trim().toLowerCase()
+      const measuredOver = measuredOverBand.has(hash)
+      // A measured row is sized by its measured episode download from here on (one episode, so
+      // `episodesCovered: 1`); its listing row (`item`) is untouched.
+      const measured = measuredOver ? measuredBytes.get(hash) : undefined
+      const c = measured ? { ...listed, size: measured, episodesCovered: 1, selectedFilesMeasuredSize: true } : listed
       const band = sizeBand(bytesPerEpisode(c), minutes, sizeUnits)
       const i = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
-      const measuredOver = measuredOverBand.has(String(c.item?.infoHash || '').trim().toLowerCase())
       if (!measuredOver && (band === 'unknown' || (i >= 0 && i <= want))) {
         inBand.push(c)
         continue

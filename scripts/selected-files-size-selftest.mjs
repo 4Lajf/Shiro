@@ -154,10 +154,12 @@ const policy = (ceiling, minutes, pending = true, units = 'binary') => ({ versio
   assert.equal(selectedFilesSizeVerdict(policy('standard', 4), { files: fma, selectedFileIndexes: [4], wantedEpisodes: [1] }).status, 'over_band',
     'a series episode picked for the OVA would be over the OVA ceiling')
   assert.equal(selectedFilesSizeVerdict(policy('mini', 4), { files: fma, selectedFileIndexes: [0], wantedEpisodes: [1] }).status, 'over_band')
-  // Two wanted episodes in two files: bytes per delivered episode, never per pack.
+  // `wantedEpisodes` are alternative numbers of the target's one episode (seasonal 1, mapped 13), never several
+  // episodes: two selected files are one episode's download (393 MiB against 256 MiB), not two halves of it.
   const two = selectedFilesSizeVerdict(policy('standard', 4), { files: fma, selectedFileIndexes: [0, 2], wantedEpisodes: [1, 3] })
-  assert.equal(two.episodesDelivered, 2)
-  assert.equal(two.status, 'in_band')
+  assert.equal(two.episodesDelivered, 1)
+  assert.equal(two.bytes, bytes('187.1 MiB') + bytes('206.1 MiB'))
+  assert.equal(two.status, 'over_band')
   // A two-part episode (two files, one wanted episode) is never divided in two.
   assert.equal(selectedFilesSizeVerdict(policy('standard', 4), { files: fma, selectedFileIndexes: [0, 2], wantedEpisodes: [1] }).status, 'over_band')
 
@@ -168,6 +170,26 @@ const policy = (ceiling, minutes, pending = true, units = 'binary') => ({ versio
   assert.equal(selectedFilesSizeVerdict(policy('tiny', 8), { files: trueTears, selectedFileIndexes: [2], wantedEpisodes: [1] }).status, 'over_band',
     'Tiny at 8 minutes is 100 MiB')
   assert.equal(selectedFilesSizeVerdict(policy('tiny', 8), { files: trueTears, selectedFileIndexes: [1], wantedEpisodes: [1] }).status, 'in_band')
+
+  // The torrent client deselects only video files: fonts, subtitles, external audio, music and scans always
+  // download with the episode, so they count. A BD box whose 1.3 GiB episode fits but whose commentary tracks
+  // and OST make the episode's download 16.7 GiB is not in band.
+  const box = [...gantzFiles.slice(0, 13),
+    ...gantzFiles.slice(0, 13).map((_, index) => ({ path: `Gantz/Audio/Gantz.S01E${String(index + 1).padStart(2, '0')}.Commentary.mka`, length: 900 * MiB })),
+    { path: 'Gantz/OST/disc1.flac', length: 4 * GiB }, { path: 'Gantz/Fonts/font.ttf', length: 200 * 1024 }]
+  const boxed = selectedFilesSizeVerdict(policy('standard', 23), { files: box, selectedFileIndexes: [0], wantedEpisodes: [1] })
+  assert.equal(boxed.status, 'over_band', 'non-video payload always downloads')
+  assert.equal(boxed.alwaysDownloadedBytes, 13 * 900 * MiB + 4 * GiB + 200 * 1024)
+  assert.equal(boxed.bytes, bytes('1.3 GiB') + boxed.alwaysDownloadedBytes)
+  // Fonts alone stay in band, and a selected subtitle is not counted twice.
+  const fonts = [gantzFiles[0], { path: 'Gantz/Gantz.S01E01.ass', length: 80 * 1024 }, { path: 'Gantz/Fonts/font.ttf', length: 200 * 1024 }]
+  const fonted = selectedFilesSizeVerdict(policy('standard', 23), { files: fonts, selectedFileIndexes: [0, 1], wantedEpisodes: [1] })
+  assert.equal(fonted.status, 'in_band')
+  assert.equal(fonted.bytes, bytes('1.3 GiB') + 280 * 1024)
+  // A selection with no video makes the client fall back to every video in the pack: unmeasurable.
+  assert.equal(selectedFilesSizeVerdict(policy('standard', 23), { files: fonts, selectedFileIndexes: [1], wantedEpisodes: [1] }).status, 'unmeasured')
+  // A non-video file without a length leaves the download unknown.
+  assert.equal(selectedFilesSizeVerdict(policy('standard', 23), { files: [gantzFiles[0], { path: 'Gantz/OST.flac' }], selectedFileIndexes: [0] }).status, 'unmeasured')
 
   // Nothing measurable: no policy, no list, an invalid or whole-pack selection, a file without a length.
   assert.equal(selectedFilesSizeVerdict(null, gantzSelection), null)
@@ -291,6 +313,36 @@ assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v11')
     if (verdict === 'verified') assert.ok(rescued.result.pick.sizeFallback, 'delivered as the oversized fallback, with its evidence')
   }
 
+  // The pack tier through the walk: a pack over the ceiling by its listing whose episode file fits, but whose
+  // always-downloaded non-video payload does not, is refused, never delivered.
+  const boxPack = { title: '[Grp] Gantz 01-13 [BD 1080p FLAC]', infoHash: '1d'.repeat(20), seeders: 30, size: 13 * bytes('1.3 GiB') + 13 * 900 * MiB + 4 * GiB,
+    kind: 'torrent', host: 'nyaa', guid: 'https://nyaa.si/view/4' }
+  const boxFiles = [...gantzFiles.slice(0, 13),
+    ...gantzFiles.slice(0, 13).map((_, index) => ({ path: `Gantz/Audio/Gantz.S01E${String(index + 1).padStart(2, '0')}.Commentary.mka`, length: 900 * MiB })),
+    { path: 'Gantz/OST/disc1.flac', length: 4 * GiB }]
+  const boxWalk = await selectVerifiedRelease({ items: [boxPack], target: { ...gantz, rawSearchTitles: [] }, settings: settings(), ledger,
+    inspectCandidate: async item => inspectionFor(item, gantz, boxFiles, 'ambiguous') })
+  assert.equal(boxWalk.ok, false)
+  assert.equal(boxWalk.attempts[0].reason, 'over_size_band')
+  assert.equal(boxWalk.attempts[0].selectedFilesSize.status, 'over_band')
+
+  // The oversized fallback sizes a measured row by its measured download, not by the listing average that read it
+  // in band: the pack averaging 1.2 GiB whose episode download is 3 GiB loses to a verified 1.6 GiB single.
+  const single = { title: '[Other] Gantz - 01 [1080p]', infoHash: '1e'.repeat(20), seeders: 40, size: bytes('1.6 GiB'), kind: 'torrent',
+    host: 'nyaa', guid: 'https://nyaa.si/view/5' }
+  const ordered = await selectVerifiedRelease({ items: [{ ...inBandPack, seeders: 300 }, single], target: gantz, settings: settings(), ledger,
+    inspectCandidate: async item => item.infoHash === inBandPack.infoHash ? inspectionFor(item, gantz, fat, 'verified')
+      : inspectionFor(item, gantz, [{ path: 'Gantz - 01 [1080p].mkv', length: single.size }], 'verified') })
+  assert.deepEqual(ordered.attempts.map(attempt => [attempt.result.item.infoHash, attempt.reason]),
+    [[inBandPack.infoHash, 'over_size_band'], [single.infoHash, 'verified_delivery']])
+  assert.equal(ordered.result.pick.sizeFallback.smallest.hash, single.infoHash)
+  // Alone in the fallback it is still taken, and reported at its measured 3 GiB.
+  const alone = await selectVerifiedRelease({ items: [inBandPack], target: { ...gantz, rawSearchTitles: [] }, settings: settings(), ledger,
+    inspectCandidate: async item => inspectionFor(item, gantz, fat, 'verified') })
+  assert.equal(alone.ok, true)
+  assert.equal(alone.result.pick.sizeFallback.bytesPerEpisode, 3 * GiB)
+  assert.equal(alone.result.pick.sizeFallback.band, 'huge')
+
   // The band probe never counts the pack tier as a survivor.
   let probeLedger = null
   await bandSurvivesOutsideWalk([gantzPack], gantz, settings(), ledger, async (pool, t, s, received) => { probeLedger = received; return { ok: false } })
@@ -302,7 +354,7 @@ assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v11')
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
   assert.equal(client.match(/packSizeBySelectedFiles: streamedDownloadOn\(\)/g)?.length, 3, 'cascade, probe retry and delivery ledgers')
-  assert.ok(/torrentStreamedDownload !== false/.test(client))
+  assert.ok(/torrentStreamedDownload === true/.test(client), 'read as the torrent client reads it: anything but on downloads the whole torrent')
   const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
   assert.ok(/oversizeFallback: false, confirmListingZeros: false, packSizeBySelectedFiles: false/.test(cascade))
 }
