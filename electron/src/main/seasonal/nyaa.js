@@ -9,6 +9,8 @@ import {
 import {
   NYAA_HTML_RETRY_POLICY,
   NYAA_RETRY_POLICY,
+  createNyaaHostGate,
+  nyaaQueryRefused,
   nyaaSearchWithRetry,
   parseRetryAfterMs
 } from '../../../../common/modules/seasonal/grab/nyaaRetry.js'
@@ -62,25 +64,48 @@ function fetchText (url, opts = {}) {
   })
 }
 
+/**
+ * One pacing gate per nyaa host for the whole process (`createNyaaHostGate`): retries keep the
+ * ladder's start gap, a `Retry-After` holds back every search at that host, and once a search
+ * has given up on a failing host the next ones fail at once instead of retrying it again.
+ */
+const hostGate = createNyaaHostGate()
+
 /** Test seam: the retry loop's clock, sleep and jitter (the real ones by default). */
 const retryDeps = { now: Date.now, sleep: undefined, random: Math.random }
-/** @param {{ now?: () => number, sleep?: (ms: number) => Promise<void>, random?: () => number }} [deps] */
+/**
+ * Also forgets the host gate's state, which is timed on the old clock.
+ * @param {{ now?: () => number, sleep?: (ms: number, why?: 'backoff' | 'gate') => Promise<void>, random?: () => number }} [deps]
+ */
 export function setNyaaRetryDepsForTest (deps = {}) {
   retryDeps.now = deps.now || Date.now
   retryDeps.sleep = deps.sleep
   retryDeps.random = deps.random || Math.random
+  hostGate.reset()
+}
+
+/** Test seam: forget the host gate's state (pacing, Retry-After, open gate). */
+export function resetNyaaHostGateForTest () {
+  hostGate.reset()
+}
+
+/** Test seam: the host gate's state for one host ('nyaa' | 'sukebei'). @param {string} host */
+export function nyaaHostGateSnapshotForTest (host) {
+  return hostGate.snapshot(host)
 }
 
 /**
- * `fetchText` + `parse` under nyaa's retry policy (`nyaaSearchWithRetry`).
+ * `fetchText` + `parse` under nyaa's retry policy (`nyaaSearchWithRetry`) and the host gate.
  * @param {string} url
  * @param {(text: string) => any[]} parse
- * @param {{ deadlineAt?: number, policy?: typeof NYAA_RETRY_POLICY, label: string }} opts
+ * @param {{ deadlineAt?: number, policy?: typeof NYAA_RETRY_POLICY, label: string, host: string }} opts
  */
-function fetchWithRetry (url, parse, { deadlineAt, policy = NYAA_RETRY_POLICY, label }) {
+function fetchWithRetry (url, parse, { deadlineAt, policy = NYAA_RETRY_POLICY, label, host }) {
   return nyaaSearchWithRetry({
     deadlineAt,
     policy,
+    gate: hostGate,
+    host,
     now: retryDeps.now,
     random: retryDeps.random,
     ...(retryDeps.sleep ? { sleep: retryDeps.sleep } : {}),
@@ -94,13 +119,31 @@ function fetchWithRetry (url, parse, { deadlineAt, policy = NYAA_RETRY_POLICY, l
   })
 }
 
-/** `HTTP 503 (4 attempts)`: the IPC answer carries only the message. */
+/**
+ * `HTTP 503 (4 attempts)`, `HTTP 403 (not retried)`: the IPC answer carries only the message,
+ * and the AutoGrab log shows it.
+ */
 function withAttempts (error) {
+  if (!(error instanceof Error)) return error
   const attempts = Number(error?.attempts)
-  if (attempts > 1 && error instanceof Error && !/\(\d+ attempts\)$/.test(error.message)) {
+  if (attempts > 1 && !/\(\d+ attempts\)$/.test(error.message)) {
     error.message = `${error.message} (${attempts} attempts)`
+  } else if (error.gaveUp === 'not_retryable' && Number(error.status) > 0 && !/\(not retried\)$/.test(error.message)) {
+    error.message = `${error.message} (not retried)`
   }
   return error
+}
+
+/**
+ * nyaa refused this one query (HTTP 400 / 404, `nyaaQueryRefused`): that is its answer about
+ * the query, read as no rows, and said loudly, like the over-long-URL guard below. Without
+ * this, one malformed query would defer its show as "nyaa unavailable" on every poll.
+ * @param {any} error @param {string} what @param {string} url
+ */
+function refusedQuery (error, what, url) {
+  if (!nyaaQueryRefused(error)) return false
+  console.error(`[Nyaa] ${what} refused with HTTP ${error.status}: read as no rows; this query is malformed url=${url}`)
+  return true
 }
 
 const CACHE_TTL_MS = 5 * 60 * 1000
@@ -190,9 +233,11 @@ export async function searchNyaa (query, opts = {}) {
   try {
     answer = await fetchWithRetry(url, (text) => parseNyaaRssXml(text, { host }), {
       deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
-      label: 'search'
+      label: 'search',
+      host
     })
   } catch (error) {
+    if (refusedQuery(error, `search host=${host}`, url)) return []
     console.error(`[Nyaa] main search failed host=${host} q="${q}"`, error?.message || error)
     throw withAttempts(error)
   }
@@ -278,12 +323,14 @@ export async function searchNyaaTop (query, opts = {}) {
     const { items } = await fetchWithRetry(url, (text) => parseNyaaHtml(text, { host }), {
       deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
       policy: NYAA_HTML_RETRY_POLICY,
-      label: 'top'
+      label: 'top',
+      host
     })
     cacheSet(cacheKey, items)
     console.log(`[Nyaa] top-seeded ok host=${host} q="${q}" hits=${items.length}`)
     return items
   } catch (error) {
+    if (refusedQuery(error, `top-seeded host=${host}`, url)) return []
     console.error(`[Nyaa] top-seeded failed host=${host} q="${q}"`, error?.message || error)
     throw withAttempts(error)
   }

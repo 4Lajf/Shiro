@@ -181,13 +181,40 @@ await ok('benchmark router without a cache fallback: the deadline alone bounds n
 console.log('app: nyaa.si only, retried with backoff, otherwise the next poll')
 
 /**
- * The Electron retry loop without real waits: each backoff is recorded and resolves at once
- * (jitter pinned to its midpoint), so the cascade's real clock and deadlines are untouched.
- * Deadline-bounded waits are covered on the pure loop above.
+ * The Electron retry loop without real waits (jitter pinned to its midpoint). Each wait
+ * resolves at once and moves the client's clock to when it would have woken: `now()` is the
+ * real clock plus that skip, so waits that overlap in real time overlap here too, and the
+ * cascade's deadlines (real clock) are spent by them as they would be. Backoffs land in
+ * `sleeps`, the host gate's pacing waits in `gateWaits`.
  */
 function fakeRetryClock () {
-  const clock = { sleeps: [] }
-  nyaa.setNyaaRetryDepsForTest({ sleep: async ms => { clock.sleeps.push(ms) }, random: () => 0.5 })
+  const clock = { sleeps: [], gateWaits: [], skew: 0, now: () => Date.now() + clock.skew }
+  nyaa.setNyaaRetryDepsForTest({
+    now: clock.now,
+    sleep: async (ms, why) => {
+      ;(why === 'gate' ? clock.gateWaits : clock.sleeps).push(ms)
+      clock.skew = Math.max(clock.skew, clock.now() + Math.max(0, ms) - Date.now())
+    },
+    random: () => 0.5
+  })
+  return clock
+}
+/**
+ * Real waits on a clock running `factor` times faster: concurrent searches really overlap and
+ * interleave, as they would in the app, in a tenth of the time. A deadline taken from the real
+ * clock when the run starts is reached at the same point of the fast clock.
+ */
+function dilatedRetryClock (factor = 10, random = () => 0.5) {
+  const t0 = Date.now()
+  const clock = { sleeps: [], gateWaits: [], now: () => t0 + (Date.now() - t0) * factor }
+  nyaa.setNyaaRetryDepsForTest({
+    now: clock.now,
+    random,
+    sleep: (ms, why) => {
+      ;(why === 'gate' ? clock.gateWaits : clock.sleeps).push(ms)
+      return new Promise(resolve => setTimeout(resolve, Math.max(0, ms) / factor))
+    }
+  })
   return clock
 }
 const CACHE_HOST = 'https://cache.animetosho.net/'
@@ -326,6 +353,7 @@ await ok('Electron searchNyaa: a failing nyaa.si is retried (Retry-After honoure
     assert.deepEqual(clock.sleeps, [1000, 2000, 4000])
 
     // 429 with Retry-After: 3 → the first wait is 3s, not 1s; then it answers.
+    nyaa.resetNyaaHostGateForTest()
     clock.sleeps.length = 0
     let n = 0
     const limited = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show%2003'
@@ -340,20 +368,23 @@ await ok('Electron searchNyaa: a failing nyaa.si is retried (Retry-After honoure
     assert.equal(rows[0].discoveredVia, undefined)
 
     // Network errors and sukebei are retried the same way, on their own host only.
+    nyaa.resetNyaaHostGateForTest()
     const sukebei = 'https://sukebei.nyaa.si/?page=rss&c=1_1&f=0&q=Boundary%20Show'
     globalThis.__atsearchNet = () => ({ error: 'net::ERR_CONNECTION_RESET' })
     electron.requests.length = 0
     await assert.rejects(nyaa.searchNyaa('Boundary Show', { domain: 'sukebei.nyaa.si' }), /ERR_CONNECTION_RESET/)
     assert.deepEqual(electron.requests, [sukebei, sukebei, sukebei, sukebei])
 
-    // A 400 (over-long or malformed query) is nyaa's answer: one request.
+    // A 400 (over-long or malformed query) is nyaa's answer about the query: one request.
+    nyaa.resetNyaaHostGateForTest()
     const bad = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Bad%20Query'
     globalThis.__atsearchNet = () => ({ status: 400, body: '' })
     electron.requests.length = 0
-    await assert.rejects(nyaa.searchNyaa('Bad Query'), /HTTP 400/)
+    assert.deepEqual(await nyaa.searchNyaa('Bad Query'), [])
     assert.deepEqual(electron.requests, [bad])
 
     // The seeder-sorted HTML listing is retried too, and never mirrored either.
+    nyaa.resetNyaaHostGateForTest()
     globalThis.__atsearchNet = () => ({ status: 502, body: '' })
     electron.requests.length = 0
     await assert.rejects(nyaa.searchNyaaTop('Boundary Show'), /HTTP 502/)
@@ -373,6 +404,7 @@ await ok('Electron searchNyaa: a recovered retry is cached like a first-try answ
     globalThis.__atsearchNet = u => u !== url ? { status: 404, body: '' } : nyaaUp ? { status: 200, body: rss(ORIGIN_ROW) } : { status: 503, body: '' }
     electron.requests.length = 0
     await assert.rejects(nyaa.searchNyaa('Recovering Show'), /HTTP 503/)
+    nyaa.resetNyaaHostGateForTest()
     nyaaUp = true
     electron.requests.length = 0
     const again = await nyaa.searchNyaa('Recovering Show')
@@ -437,6 +469,7 @@ await ok('no app nyaa search path asks NyaaCacheV2: Electron client, cascade lad
   try {
     nyaa.resetNyaaResponseCacheForTest()
     for (const answer of [{ status: 503, body: '' }, { error: 'net::ERR_NAME_NOT_RESOLVED' }]) {
+      nyaa.resetNyaaHostGateForTest()
       globalThis.__atsearchNet = url => url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : answer
       seasonal.searchNyaa = electronSearch
       seasonal.searchNyaaTop = electronTop
@@ -481,7 +514,9 @@ await ok('AutoGrab: after exhausted retries the show is deferred to the next pol
     assert.equal(out.reason, retry.NYAA_UNAVAILABLE_REASON, 'not no_result, not an oversized stand-in')
     assert.deepEqual(out.skips, [])
     assert.equal(out.debug.deferred, retry.NYAA_UNAVAILABLE_REASON)
-    assert.ok(out.nyaaFailures.length >= 1 && out.nyaaFailures.every(f => /HTTP 503 \(4 attempts\)/.test(f.error)))
+    assert.ok(out.nyaaFailures.some(f => /HTTP 503 \(4 attempts\)/.test(f.error)), JSON.stringify(out.nyaaFailures))
+    // A search in flight beside it stops at its next attempt once the host gate opens.
+    assert.ok(out.nyaaFailures.every(f => /HTTP 503 \([1-4] attempts\)|^HTTP 503$|nyaa failing, not asked/.test(f.error)), JSON.stringify(out.nyaaFailures))
     assert.ok(out.items.some(item => item.infoHash === HASH_B), 'the AT row was in the pool and still not picked')
     assert.ok(clock.sleeps.length >= 3 && clock.sleeps.every(ms => ms >= 2000), 'every backoff honoured Retry-After: 2')
     assert.ok(electron.requests.every(url => !url.startsWith(CACHE_HOST)), 'cache.animetosho.net is never contacted')
@@ -539,6 +574,232 @@ await ok('AutoGrab: a nyaa search that recovers on retry behaves exactly like a 
     nyaa.setNyaaRetryDepsForTest()
     resetHostBreakers()
   }
+})
+
+console.log('app: one nyaa host gate per process (pacing, Retry-After, fail fast)')
+
+await ok('host gate: retries keep the start gap, a Retry-After holds back every search, a healthy host is not paced', async () => {
+  const clock = 0
+  const gate = retry.createNyaaHostGate()
+  const P = retry.NYAA_GATE_POLICY
+  // Healthy: first requests keep the ladder's own pacing (none added here).
+  gate.started('nyaa', clock)
+  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 10 }), { startAt: clock + 10, cause: null })
+  // A retry waits for the gap after the host's last start, whichever search made it.
+  assert.deepEqual(gate.plan('nyaa', { retry: true, nowMs: clock + 10 }), { startAt: clock + P.minStartGapMs, cause: 'pacing' })
+  // Failing: first requests are paced as well.
+  gate.failed('nyaa', Object.assign(new Error('HTTP 503'), { status: 503 }), clock + 20)
+  assert.equal(gate.plan('nyaa', { retry: false, nowMs: clock + 30 }).startAt, clock + P.minStartGapMs)
+  // A Retry-After (or a bare 429) delays every search at that host, not other hosts.
+  gate.failed('nyaa', Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 3000 }), clock + 40)
+  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 50 }), { startAt: clock + 3040, cause: 'retry_after' })
+  assert.deepEqual(gate.plan('sukebei', { retry: false, nowMs: clock + 50 }), { startAt: clock + 50, cause: null })
+  gate.failed('sukebei', Object.assign(new Error('HTTP 429'), { status: 429 }), clock + 60)
+  assert.equal(gate.plan('sukebei', { retry: false, nowMs: clock + 60 }).startAt, clock + 60 + P.rateLimitPauseMs)
+  // An answer clears "failing" and an open gate; a Retry-After the host sent still stands.
+  gate.answered('nyaa')
+  assert.equal(gate.plan('nyaa', { retry: false, nowMs: clock + 3100 }).cause, null)
+  assert.equal(gate.openError('nyaa', clock + 3100), null)
+})
+
+await ok('host gate: two searches failing side by side never start closer than the gap; a Retry-After to one delays the other', async () => {
+  let clock = 0
+  const deps = { now: () => clock, random: () => 0.5 }
+  const gate = retry.createNyaaHostGate()
+  // A tiny scheduler: sleeps wake in time order, so the two searches really interleave.
+  const timers = []
+  const sleep = ms => new Promise(resolve => timers.push({ at: clock + Math.max(0, ms), resolve }))
+  const starts = []
+  let n = 0
+  const attempt = async () => {
+    starts.push(clock)
+    if (++n === 1) throw Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 2500 })
+    throw Object.assign(new Error('HTTP 503'), { status: 503 })
+  }
+  const run = Promise.allSettled([
+    retry.nyaaSearchWithRetry({ ...deps, sleep, gate, attempt, deadlineAt: 60_000 }),
+    retry.nyaaSearchWithRetry({ ...deps, sleep, gate, attempt, deadlineAt: 60_000 })
+  ])
+  for (let spins = 0; spins < 200; spins++) {
+    await new Promise(resolve => setImmediate(resolve))
+    if (!timers.length) continue
+    timers.sort((a, b) => a.at - b.at)
+    const next = timers.shift()
+    clock = Math.max(clock, next.at)
+    next.resolve()
+  }
+  const [a, b] = await run
+  assert.equal(a.status, 'rejected')
+  assert.equal(b.status, 'rejected')
+  const gaps = starts.slice(1).map((at, i) => at - starts[i])
+  // The two first requests left together (the ladder paces those); every later start is a
+  // retry, paced through the host's gate.
+  assert.ok(gaps.slice(1).every(gap => gap >= retry.NYAA_GATE_POLICY.minStartGapMs), `starts ${starts.join(',')}`)
+  assert.ok(starts[2] >= 2500, 'the second search waited out the Retry-After the first one received')
+})
+
+await ok('host gate: once a search gave up on a failing host, the next ones fail at once without a request', async () => {
+  let clock = 0
+  const deps = { now: () => clock, sleep: async ms => { clock += ms }, random: () => 0.5 }
+  const gate = retry.createNyaaHostGate()
+  let requests = 0
+  const failing = async () => { requests++; throw Object.assign(new Error('HTTP 503'), { status: 503 }) }
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate, attempt: failing }), error => error.gaveUp === 'exhausted' && error.attempts === 4)
+  assert.equal(requests, 4)
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate, attempt: failing }),
+    error => error.code === 'NYAA_GATE_OPEN' && error.gaveUp === 'gate_open' && /nyaa failing, not asked for 30s \(after: HTTP 503 \(4 attempts\)\)/.test(error.message))
+  assert.equal(requests, 4, 'nothing sent while the gate is open')
+  // Other host untouched; after openMs the host is asked again, and an answer closes the gate.
+  assert.deepEqual(await retry.nyaaSearchWithRetry({ ...deps, gate, host: 'sukebei', attempt: async () => ['row'] }), { items: ['row'], attempts: 1 })
+  clock += retry.NYAA_GATE_POLICY.openMs
+  assert.deepEqual(await retry.nyaaSearchWithRetry({ ...deps, gate, attempt: async () => { requests++; return ['row'] } }), { items: ['row'], attempts: 1 })
+  assert.equal(requests, 5)
+  // A Retry-After past what one search waits for opens the gate for that long (capped).
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate, attempt: async () => { throw Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 120_000 }) } }),
+    error => error.gaveUp === 'retry_after')
+  clock += 60_000
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate, attempt: failing }), error => error.code === 'NYAA_GATE_OPEN')
+  // A Retry-After that outlasts a later search's budget fails it (nyaa asked us to wait), never a silent deadline.
+  const g2 = retry.createNyaaHostGate()
+  g2.failed('nyaa', Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 20_000 }), clock)
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate: g2, deadlineAt: clock + 5000, attempt: async () => ['never'] }),
+    error => error.code === 'NYAA_RETRY_AFTER' && error.gaveUp === 'retry_after')
+  // The host's pacing alone running past the budget is the caller's deadline, as before.
+  const g3 = retry.createNyaaHostGate()
+  g3.failed('nyaa', Object.assign(new Error('HTTP 503'), { status: 503 }), clock)
+  g3.started('nyaa', clock + 10_000)
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate: g3, deadlineAt: clock + 5000, attempt: async () => ['never'] }),
+    error => error.code === 'HOST_DEADLINE_ABORTED')
+  // A 4xx nyaa will not retry neither opens the gate nor counts as the host failing.
+  const g4 = retry.createNyaaHostGate()
+  await assert.rejects(retry.nyaaSearchWithRetry({ ...deps, gate: g4, attempt: async () => { throw Object.assign(new Error('HTTP 403'), { status: 403 }) } }),
+    error => error.gaveUp === 'not_retryable')
+  assert.equal(g4.openError('nyaa', clock), null)
+})
+
+await ok('Electron ladder: retries are paced through the host gate (no two nyaa.si starts closer than the 600ms ladder gap)', async () => {
+  // Jitter alternating high and low, so two searches' retries converge (the review's probe).
+  let flip = 0
+  const clock = dilatedRetryClock(10, () => (flip++ % 2 === 0 ? 1 : 0))
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    const starts = []
+    globalThis.__atsearchNet = url => {
+      if (!url.startsWith('https://nyaa.si/')) return { status: 404, body: '' }
+      starts.push(clock.now())
+      return { status: 503, body: '' }
+    }
+    const health = nyaaHealthForTest()
+    // The ladder's own 600ms start gap, on the fast clock (60ms real).
+    await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4302, nextEpisode: 3, titles: ['Boundary Show', 'Kyoukai Show'] },
+      { mergeAllQueries: true, seasonalSettings: {}, deadlineAt: Date.now() + 15_000, nyaaHealth: health, pickBest: true, requestGapMs: 60, serial: true })
+    assert.ok(starts.length >= 5, `${starts.length} requests`)
+    const gaps = starts.slice(1).map((at, i) => at - starts[i])
+    // Before the gate: 97ms between two searches' retries. Scheduling slack on the fast clock aside, >= 600.
+    assert.ok(Math.min(...gaps) >= 550, `starts ${starts.map(at => at - starts[0]).join(',')}`)
+    assert.ok(clock.gateWaits.length > 0, 'some retry waited for the host gate')
+    assert.ok(health.failures.length >= 1)
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+  }
+})
+
+await ok('modal on a failing nyaa: one search\'s retries, then the listing stops asking (not every query four times)', async () => {
+  const clock = dilatedRetryClock(10)
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    resetHostBreakers()
+    seasonal.searchAnimetosho = async () => ({ ok: true, items: [] })
+    seasonal.searchTsukihime = async () => ({ ok: true, items: [] })
+    seasonal.searchTorrentio = async () => ({ ok: true, items: [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    globalThis.__atsearchNet = url => url.includes('nyaa.si/') ? { status: 503, body: '' } : { status: 404, body: '' }
+    electron.requests.length = 0
+    const out = await cascadeSearch({ ...AUTOGRAB_TARGET, nextEpisode: 3, titles: ['Boundary Show', 'Kyoukai Show'] }, AUTOGRAB_SETTINGS, { modal: true })
+    const nyaaRequests = electron.requests.filter(url => url.includes('nyaa.si/'))
+    const distinct = new Set(nyaaRequests).size
+    console.log(`    modal: ${nyaaRequests.length} nyaa requests for ${distinct} queries, ${out.nyaaFailures?.length} failures`)
+    assert.ok(out.nyaaFailures.length >= 1)
+    assert.equal(retry.cascadeNyaaUnavailable(out), true)
+    // Before: every query of every wave, each four times (40 requests for 10 queries). Now the
+    // first wave (4 queries in flight together) is all that is sent, and its retries stop once
+    // one search has given up (the host gate), so no query is asked four times but that one.
+    assert.ok(distinct <= 4, `${distinct} queries: no later wave asks a failing nyaa`)
+    assert.ok(nyaaRequests.length < 4 * distinct, `${nyaaRequests.length} requests for ${distinct} queries`)
+    const perQuery = [...new Set(nyaaRequests)].map(url => nyaaRequests.filter(u => u === url).length)
+    assert.ok(perQuery.filter(count => count === retry.NYAA_RETRY_POLICY.maxAttempts).length <= 1, `per query ${perQuery}`)
+    assert.ok(clock.gateWaits.length > 0, 'retries were paced by the host gate')
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+  }
+})
+
+await ok('a query nyaa refuses (HTTP 400/404) reads as no rows, loudly, and never defers the show; a 403 still does, visibly', async () => {
+  const clock = fakeRetryClock()
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    for (const status of [400, 404]) {
+      nyaa.resetNyaaHostGateForTest()
+      globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status, body: '' } : { status: 404, body: '' }
+      electron.requests.length = 0
+      const health = nyaaHealthForTest()
+      const rows = await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4303 + status }, {
+        mergeAllQueries: true, seasonalSettings: {}, deadlineAt: Date.now() + 15_000, nyaaHealth: health, pickBest: true
+      })
+      assert.deepEqual(rows, [])
+      assert.deepEqual(health.failures, [], `HTTP ${status} on every poll must not defer the show forever`)
+      assert.ok(electron.requests.length > 0)
+      assert.equal(new Set(electron.requests).size, electron.requests.length, 'each query asked once')
+      assert.equal(nyaa.nyaaHostGateSnapshotForTest('nyaa').openUntil, 0)
+      assert.deepEqual(await nyaa.searchNyaaTop('Refused Show'), [])
+    }
+    assert.deepEqual(clock.sleeps, [])
+    // 403: nyaa will not serve us at all. Not retried, and the show waits, with the status in the log.
+    nyaa.resetNyaaHostGateForTest()
+    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 403, body: '' } : { status: 404, body: '' }
+    const health = nyaaHealthForTest()
+    await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4310 }, {
+      mergeAllQueries: true, seasonalSettings: {}, deadlineAt: Date.now() + 15_000, nyaaHealth: health, pickBest: true
+    })
+    assert.ok(health.failures.length >= 1 && health.failures.every(f => f.error === 'HTTP 403 (not retried)'), JSON.stringify(health.failures))
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+  }
+})
+
+await ok('cascade: a search aborted by the whole cascade\'s budget (benchmark cascade_deadline_aborted) is not a nyaa failure', async () => {
+  for (const error of ['cascade_deadline_aborted', 'host_deadline_aborted']) {
+    seasonal.searchNyaa = async () => ({ ok: false, items: [], error })
+    const health = nyaaHealthForTest()
+    await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4320 }, {
+      mergeAllQueries: true, seasonalSettings: {}, deadlineAt: Date.now() + 15_000, nyaaHealth: health, pickBest: true
+    })
+    assert.deepEqual(health.failures, [], error)
+  }
+  let asked = 0
+  seasonal.searchNyaa = async () => { asked++; return { ok: false, items: [], error: 'HTTP 503 (4 attempts)' } }
+  const health = nyaaHealthForTest()
+  await fetchHostForTest('nyaa', { ...AUTOGRAB_TARGET, anilistId: 4321 }, {
+    mergeAllQueries: true, seasonalSettings: {}, deadlineAt: Date.now() + 15_000, nyaaHealth: health, requestGapMs: 1, serial: true
+  })
+  assert.ok(health.failures.length >= 1, 'a real failure is recorded')
+  assert.ok(asked <= 2, `the ladder stops there, modal or not (${asked} asked)`)
+  seasonal.searchNyaa = electronSearch
+})
+
+await ok('every listing path stops asking a failing nyaa: ladders (modal too), Wave F, the modal\'s serial fallback', async () => {
+  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+  const cascadeSrc = read('common/modules/seasonal/grab/cascadeSearch.js')
+  assert.match(cascadeSrc, /const halted = \(\) => deadlineExpired\(\) \|\| nyaaFailed\(ctx\)/)
+  assert.match(cascadeSrc, /if \(deadlineExpired\(\) \|\| nyaaFailed\(ctx\)\) break\r?\n\s+\/\/ The deadline bounds the client's retries/)
+  assert.match(read('common/modules/seasonal/grab/torrentSearch.js'),
+    /const res = await SEASONAL\.searchNyaa\(querySpecs\[i\]\.q, trackerOpts\)[\s\S]{0,300}res\?\.ok === false\) \{[\s\S]{0,200}break/)
 })
 
 console.log('seeder counts from mirrors are hints')

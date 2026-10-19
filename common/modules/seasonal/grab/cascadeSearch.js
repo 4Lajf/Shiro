@@ -340,6 +340,14 @@ async function settleNyaaSearches (health, maxMs = NYAA_SETTLE_MAX_MS) {
 }
 
 /**
+ * Whether a nyaa search of this cascade has failed after its retries: no ladder sends another.
+ * @param {any} ctx
+ */
+function nyaaFailed (ctx) {
+  return Number(ctx?.nyaaHealth?.failures?.length) > 0
+}
+
+/**
  * One nyaa search through the IPC surface, recorded in the cascade's nyaa health.
  *
  * @param {any} ctx cascade host context (`nyaaHealth` optional)
@@ -366,8 +374,9 @@ async function askNyaa (ctx, method, q, opts, role, deadlineExpired) {
       const error = String(answer.error || `${method} failed`)
       debug(`${method} failed`, role, error)
       // The ladder's own budget, not nyaa: sent past the host deadline, or only ever cut short
-      // by it (nyaaRetry.js).
-      if (!/^host_deadline_aborted\b/.test(error)) noteNyaaFailure(ctx, { host, role, q, error })
+      // by it (nyaaRetry.js), or aborted when the whole cascade's budget ended (the strict
+      // benchmark transport's `cascade_deadline_aborted`).
+      if (!/^(?:host|cascade)_deadline_aborted\b/.test(error)) noteNyaaFailure(ctx, { host, role, q, error })
     }
   })()
   health?.pending?.add(work)
@@ -1628,7 +1637,8 @@ export async function fetchFansubFollowUp (items, target, ctx) {
   const runQueries = async () => {
     for (const [i, spec] of specs.entries()) {
       if (i > 0 && gap) await sleep(gap)
-      if (deadlineExpired()) break
+      // A failed nyaa search ends the follow-up: the show is deferred anyway.
+      if (deadlineExpired() || nyaaFailed(ctx)) break
       // The deadline bounds the client's retries (nyaaRetry.js); a failure lands in the
       // cascade's `nyaaHealth`, and one still open at the deadline is settled there.
       const hit = await askNyaa(ctx, 'searchNyaa', spec.q, { domain: 'nyaa.si', category: '1_2', deadlineAt },
@@ -1721,11 +1731,12 @@ async function fetchTracker (target, ctx, trackerOpts) {
   /** @param {'searchNyaa' | 'searchNyaaTop'} method @param {string} q @param {any} opts @param {string} role */
   const ask = (method, q, opts, role) => askNyaa(ctx, method, q, opts, role, deadlineExpired)
   /**
-   * AutoGrab (`pickBest`) stops its ladder once any nyaa search has failed: the show is deferred
-   * to the next poll anyway (`createNyaaHealth`), so further queries would only load a nyaa that
-   * is already failing. The modal keeps asking; it lists whatever comes back.
+   * Every ladder stops once any nyaa search has failed after its retries. AutoGrab defers the
+   * show to the next poll anyway (`createNyaaHealth`), and the modal lists what it has: further
+   * queries would each retry a nyaa that is already failing (the Electron host gate also fails
+   * them at once for a while, nyaaRetry.js `createNyaaHostGate`).
    */
-  const halted = () => deadlineExpired() || (!!ctx.pickBest && Number(ctx.nyaaHealth?.failures?.length) > 0)
+  const halted = () => deadlineExpired() || nyaaFailed(ctx)
 
   /** @type {Array<{ q: string, role: string, count: number }>} */
   const queryHits = []

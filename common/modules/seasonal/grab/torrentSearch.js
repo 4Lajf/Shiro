@@ -382,6 +382,12 @@ export async function searchNyaaTorrentResults (options) {
     nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role, wave: s.wave })))
     for (let i = 0; i < querySpecs.length; i++) {
       const res = await SEASONAL.searchNyaa(querySpecs[i].q, trackerOpts)
+      // A search that failed after the client's retries ends the fallback: every further
+      // query would retry a nyaa that is already failing.
+      if (!Array.isArray(res) && res?.ok === false) {
+        nyaaLog('queries_fallback_failed', { q: querySpecs[i].q, error: res.error || null })
+        break
+      }
       const hit = Array.isArray(res) ? res : res?.items
       if (hit?.length) items = mergeByHash(items, hit)
       if (items.length >= EARLY_STOP_HITS) break
