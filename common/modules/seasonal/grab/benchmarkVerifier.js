@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v105'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v106'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v112'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v113'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -4480,13 +4480,11 @@ function normalizedManifestFiles (manifest) {
 }
 
 /**
- * A folder naming several works, each by its own name and tags, joined by a spaced `+` or `&` outside any bracket (`[Grp] Show 2
- * [BD] + Show [BD]`, `Show (2014) & Show`, `Show ∬ + Show`: names as written, symbols and all; not `Show Collection (S1 + S2 +
- * Movie)`, one collection listing its contents); kind words alone are no work's name (`Show + OVA`), nor is an own title holding
- * the joiner.
+ * The work names a folder listing several works lists, each as written, or null: each by its own name and tags, joined by a
+ * spaced `+` or `&` outside any bracket (`[Grp] Show 2 [BD] + Show [BD]`, `Show (2014) & Show`, `Show ∬ + Show`: names as written,
+ * symbols and all; not `Show Collection (S1 + S2 + Movie)`, one collection listing its contents); kind words alone are no work's
+ * name (`Show + OVA`), nor is an own title holding the joiner.
  */
-const listsSeveralWorks = (segment, target) => !!listedWorks(segment, target)
-/** The work names a folder listing several works lists (`listsSeveralWorks`), each as written, or null. */
 function listedWorks (segment, target) {
   const text = String(segment || '')
   // A joiner between two words of a title, own or a related work's, spelled whole across it, joins no works: the title holds it
@@ -4848,15 +4846,15 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   // The torrent's top folder is its package name, read as the pack line it is; the file's own
   // reading starts below it.
   const root = opts.rootFolder || opts.manifestName ? sourceReleaseTypography(opts.rootFolder || opts.manifestName, target, false) : null
-  // A folder listing works by their names (`Show 2 [BD] + Show [BD]/`, `listsSeveralWorks`) names no one of them: the file's
+  // A folder listing works by their names (`Show 2 [BD] + Show [BD]/`, `listedWorks`) names no one of them: the file's
   // reading leaves it out, as it does the root's.
   const ownPath = (root && fullPath.startsWith(`${root}/`) ? fullPath.slice(root.length + 1) : fullPath).split('/')
-    .filter((segment, i, all) => i === all.length - 1 || !listsSeveralWorks(segment, target)).join('/')
+    .filter((segment, i, all) => i === all.length - 1 || !listedWorks(segment, target)).join('/')
   // The immutable directories above a file are part of its path: a single stated year there
   // (`Piano no Mori (2007) (BD)/Piano no Mori (BD).mkv`) is film-year proof for a file stating
   // none. Two or more directory years (a `2007 + 2018` collection) name no single work, nor does a folder listing several works
   // (`Show (2014) + Show/`).
-  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).filter((segment) => !listsSeveralWorks(segment, target)).flatMap(explicitTitleYears))]
+  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).filter((segment) => !listedWorks(segment, target)).flatMap(explicitTitleYears))]
   const contextOpts = directoryYears.length === 1 ? { ...opts, contextTitleYears: directoryYears } : opts
   const pathVerification = verifyBenchmarkCandidate(
     { title: ownPath, isPack: false, infoHash: infoHash || undefined },
@@ -4885,7 +4883,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   // Scene encodes append the same release group to the folder after codec tags.
   // Bind that suffix to the observed leading group, never discard arbitrary text.
   // Nor does a folder listing works by their names: the file's own name says which.
-  const parent = parentSegment && !listsSeveralWorks(parentSegment, target) && seasonFolderIdentity(folderWorkName(parentSegment, target), target)
+  const parent = parentSegment && !listedWorks(parentSegment, target) && seasonFolderIdentity(folderWorkName(parentSegment, target), target)
   const parentIdentity = parent && titleEvidence(parent, target)
   const basenameKey = releaseIdentityKeyForTarget(basename, target)
   const episodeBasename = basename.replace(/^\s*\[[^\]]+\]\s*/, '')
