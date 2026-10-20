@@ -5682,6 +5682,11 @@ await okAsync('dedicated NCED/NCOP releases do not satisfy a normal TV episode',
     })).ok,
     true
   )
+  // So does an entry named with `Sample` (`Shomin Sample - 08` is no sample clip of episode 8).
+  const sampleTarget = tgt({ nextEpisode: 8, latestAired: 12, titles: ['Lantern Sample'] })
+  const sampleRelease = '[Grp] Lantern Sample - 08 [720p].mkv'
+  assert.equal(isDedicatedJunkExtraTitle(sampleRelease), true)
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(sampleRelease), sampleTarget, { releaseTitle: sampleRelease })).ok, true)
 })
 
 await okAsync('the junk-extra veto reads the release identity, not the episode title', async () => {

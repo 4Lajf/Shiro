@@ -640,7 +640,7 @@ function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
 }
 
 /** Junk tokens that are part of some AniList titles (`Puzzle & Dragons CM`). */
-const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless']
+const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless', 'sample', 'samples']
 
 /**
  * True when the target's own name claims a junk-extra word, so vetoing on that

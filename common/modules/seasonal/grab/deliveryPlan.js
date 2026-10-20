@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
@@ -882,6 +882,18 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       const proven = mainVideos.length === 1 ? mainVideos.filter((index) => proveFiles([index]).verdict === 'verified')
         : mainVideos.length <= MOVIE_PROOF_LIMIT ? mainVideos.filter((index) => proveFiles([index]).verdict === 'verified' && apart(index)) : []
       if (proven.length === 1) {
+        return { selectedFileIndexes: proven, rejectedFileIndexes: videoIndexes.filter(index => index !== proven[0]),
+          selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      }
+    }
+    // A one-episode extra no number names in a package of many works (`Kuroko No Basket OVA/… OVA Would You Like To Chat.mkv` in a
+    // franchise box): the one video whose own name the listing verifier proves the extra by, and the full oracle with it; not one
+    // beside a video of its folder naming no work of the franchise (`Opaque.mkv`: a mixed pack).
+    if (!filenameSelection.selectedFileIndexes.length && selectionOpts.extrasTarget && onlyWork && opts.candidate && videoIndexes.length > 1) {
+      const proven = videoIndexes.filter((index) => verifyBenchmarkCandidate({ title: names[index].split('/').pop() }, opts.target).verdict === 'verified')
+      const folder = (index) => names[index].slice(0, names[index].lastIndexOf('/') + 1)
+      if (proven.length === 1 && videoIndexes.every((index) => index === proven[0] || folder(index) !== folder(proven[0]) || namesFranchise(names[index], opts.target)) &&
+          proveFiles(proven).verdict === 'verified') {
         return { selectedFileIndexes: proven, rejectedFileIndexes: videoIndexes.filter(index => index !== proven[0]),
           selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
       }
