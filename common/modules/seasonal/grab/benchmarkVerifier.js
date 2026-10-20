@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v98'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v99'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v105'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v106'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -414,6 +414,19 @@ const GENERIC_TITLE_WORDS = new Set([
 function normalizeReleaseBrackets (value) {
   return String(value || '').replace(/[「『]/g, '[').replace(/[」』]/g, ']')
 }
+const PINYIN_DIGITS = ['yi', 'er', 'san', 'si', 'wu', 'liu', 'qi', 'ba', 'jiu', 'shi']
+/**
+ * A release's installment words in the one form every reader reads (resolve's too): a cour by its ordinal (`Show 2nd Cour - 01` is
+ * `Show Cour 2 - 01`), a season in pinyin (`Di Er Ji`, 第二季, is `Season 2`); not words an own title spells.
+ */
+export function releaseTypeset (value, target) {
+  const line = String(value || '')
+  if (!/cour|\bdi\b/i.test(line)) return line
+  const own = allTargetTitles(target).map(foldAlnum)
+  const kept = (words) => own.some((title) => title.includes(foldAlnum(words)))
+  return line.replace(/\b(\d{1,2})(?:st|nd|rd|th)([\s._-]+)cour\b/gi, (words, n, gap) => kept(words) ? words : `Cour${gap}${n}`)
+    .replace(/\bdi([\s._-]+)(yi|er|san|si|wu|liu|qi|ba|jiu|shi)[\s._-]+ji\b/gi, (words, gap, n) => kept(words) ? words : `Season${gap}${PINYIN_DIGITS.indexOf(n.toLowerCase()) + 1}`)
+}
 
 const SEASON_ORDINALS = { first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th' }
 function normalizeSeasonOrdinals (value) {
@@ -492,13 +505,13 @@ const NUMBERED_PART = /(?:^|[\s\]])(?:[IVX]{1,4}|\d{1,2})\.(?=\s|$)|\b(?:part|ch
 
 /**
  * Romanized spellings of one word (`Illya`/`Ilya`, `Kyoujin`/`Kyojin`, `shi`/`si`, `SK Eight`/`SK8`): marks off, a number word as
- * its digit, a letter's name as the letter, Hepburn as Kunrei, `m` before a labial as `n`, `ou` as `o` and every doubled letter single.
+ * its digit, a letter's name as the letter, Hepburn as Kunrei, `m` before a labial as `n`, `ou` as `o`, `ei` as `e` and every doubled letter single.
  */
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
 // A letter's Japanese name is the letter (`Pii-chan` for `P-chan`).
 const romanizedWordUncached = (word) => NUMBER_WORDS.includes(word) ? String(NUMBER_WORDS.indexOf(word)) : word === 'wo' ? 'o' : /^[bdpt]ii$/.test(word) ? word[0] : word
   .replace(/tsu/g, 'tu').replace(/shi/g, 'si').replace(/chi/g, 'ti').replace(/sh/g, 'sy').replace(/ch/g, 'ty').replace(/fu/g, 'hu')
-  .replace(/ji/g, 'zi').replace(/j/g, 'zy').replace(/m(?=[bpm])/g, 'n').replace(/ou/g, 'o').replace(/([a-z])\1+/g, '$1')
+  .replace(/ji/g, 'zi').replace(/j/g, 'zy').replace(/m(?=[bpm])/g, 'n').replace(/ou/g, 'o').replace(/ei/g, 'e').replace(/([a-z])\1+/g, '$1')
 // A pure function of the word, asked for the same words of a line and a name over and over (`spellingAlignment`).
 const romanizedWordCache = new Map()
 const romanizedWord = (word) => {
@@ -630,8 +643,13 @@ function spellingNames (target) {
   })
   // Every spelling the target answers to as written (its search titles too) is read first: a line spelling one is not respelled.
   const written = allTargetTitles(target).filter(latin).map((name) => ({ words: words(name), as: null }))
-  const names = { own: [...owns.map((name) => ({ words: words(name), as: name })), ...written, ...headed], spelled: new Set(written.flatMap((name) => name.words)),
-    related: relatedTitleList(target).filter(latin).map((name) => ({ words: words(name) })) }
+  // A title's main name (`mainTitle`: `Show` of `Show: Subtitle`) is a name of it too; and a name is spelled with its possessive
+  // left off (`Lord El-Melloi II Case Files` for `Lord El-Melloi II's Case Files`), a respelling of it.
+  const withHeads = (list) => [...new Set([...list, ...list.map(mainTitle).filter((name) => name && latin(name))])]
+  const unpossessive = (name) => String(name).replace(/(\p{L})['’`]s(?![\p{L}\p{N}])/gu, '$1')
+  const readings = (name, as) => [{ words: words(name), as }, ...(unpossessive(name) !== name ? [{ words: words(unpossessive(name)), as: as ?? name, respell: true }] : [])]
+  const names = { own: [...withHeads(owns).flatMap((name) => readings(name, name)), ...written, ...headed], spelled: new Set(written.flatMap((name) => name.words)),
+    related: withHeads(relatedTitleList(target).filter(latin)).flatMap((name) => readings(name, null)) }
   spellingNameCache.set(target, names)
   return names
 }
@@ -642,10 +660,11 @@ function respelledOwnTitle (title, target) {
   const names = spellingNames(target)
   // The name covering most of the line, one spelled as written before one respelled.
   const best = (list) => list.map((name) => ({ ...name, at: spellingAlignment(line, name.words, names.spelled) }))
-    .filter((x) => x.at).sort((p, q) => q.at.length - p.at.length || (p.at.respelled || !!p.headed) - (q.at.respelled || !!q.headed))[0] || null
+    .filter((x) => x.at).sort((p, q) => q.at.length - p.at.length || (p.at.respelled || !!p.headed || !!p.respell) - (q.at.respelled || !!q.headed || !!q.respell))[0] || null
   const own = best(names.own)
-  if (!own?.as || (!own.at.respelled && !own.headed)) return title
-  const rival = best(names.related)
+  if (!own?.as || (!own.at.respelled && !own.headed && !own.respell)) return title
+  // A related work's name of the same words is the name the line spells either way.
+  const rival = best(names.related.filter((name) => name.words.join(' ') !== own.words.join(' ')))
   if (rival && rival.at.length >= own.at.length) return title
   // Nor a name closing on a bare number (`Teekyuu 9`, of `Teekyu 9`): the number may be the line's episode.
   if (/^\d+$/.test(line[own.at.length - 1].word)) return title
@@ -664,7 +683,7 @@ function respelledOwnTitle (title, target) {
 }
 
 function sourceReleaseTypography (value, target, respell = true) {
-  const typed = filmTypography(splitGluedInstallment(normalizeReleaseBrackets(value), target), target)
+  const typed = filmTypography(splitGluedInstallment(normalizeReleaseBrackets(releaseTypeset(value, target)), target), target)
   const title = respell ? ownSpelling(typed, target) : typed
   return sourceBoundTargets.has(target) ? normalizeSeasonOrdinals(title.replace(/_/g, ' ')) : title
 }

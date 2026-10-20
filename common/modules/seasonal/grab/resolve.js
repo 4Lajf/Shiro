@@ -9,7 +9,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, ownSpelling, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, ownSpelling, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -1103,6 +1103,10 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // A line naming an own title in another romanization (`Prisma Ilya`, `Fundo no Shinpan`) that fails as written is read with that
   // title in its place; not one naming a film by an own title its film word splits (`filmTypography`), which the verifier reads so first.
   const asWritten = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''
+  // Installment words are read in their one form (`releaseTypeset`: `2nd Cour` is `Cour 2`).
+  if (releaseTypeset(asWritten, target) !== asWritten) {
+    return resolveReleaseToTarget({ ...parsed, animeTitle: releaseTypeset(parsed?.animeTitle || '', target) }, target, { ...opts, releaseTitle: releaseTypeset(asWritten, target) })
+  }
   if (!opts.spellingRead && asWritten && ownSpelling(asWritten, target) !== asWritten && filmTypography(asWritten, target) === asWritten) {
     const written = await resolveReleaseToTarget(parsed, target, { ...opts, spellingRead: true })
     if (written.ok) return written
