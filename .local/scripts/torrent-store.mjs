@@ -17,6 +17,13 @@
  * reader never sees a partial file; concurrent puts of the same hash (in this process or in
  * another) all end with one verified file. `get` re-verifies every read and returns null
  * for a missing or corrupt entry (a corrupt one is moved aside, never served).
+ *
+ * URL index. A caller that knows the info hash it expects (the delivery walk's metadata resolver)
+ * asks by hash. A caller that only has a URL (curated sizes fetch `nyaa.si/download/<id>.torrent`)
+ * asks `lookupUrl`: for an immutable torrent-file route only (`immutableTorrentUrl`: a nyaa or
+ * sukebei download, whose file never changes after upload), the store remembers which info hash
+ * that URL served (`<root>/urls/<sha256(url)>.json`), and the body is still verified against that
+ * hash on every read.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -54,6 +61,19 @@ export function parseInfoHashKey (value) {
   if (/^[0-9a-f]{40}$/.test(hash)) return { version: 1, hash }
   if (/^[0-9a-f]{64}$/.test(hash)) return { version: 2, hash }
   throw new TorrentStoreError(TORRENT_STORE_BAD_KEY, 'info hash must be 40 hex (v1) or 64 hex (v2)')
+}
+
+/**
+ * Whether `url` is an immutable torrent-file route: a nyaa.si or sukebei.nyaa.si download
+ * (`/download/<id>.torrent`). Only such URLs are remembered by URL.
+ * @param {unknown} url
+ */
+export function immutableTorrentUrl (url) {
+  try {
+    const parsed = new URL(String(url))
+    return parsed.protocol === 'https:' && ['nyaa.si', 'sukebei.nyaa.si'].includes(parsed.hostname.toLowerCase()) &&
+      /^\/download\/\d+(?:\.torrent)?$/.test(parsed.pathname) && !parsed.search
+  } catch { return false }
 }
 
 /**
@@ -269,11 +289,53 @@ export function createTorrentStore ({ root = process.env.SHIRU_TORRENT_STORE || 
     return (await get(infoHash)) !== null
   }
 
+  /** @param {string} url */
+  function urlIndexPath (url) {
+    const digest = crypto.createHash('sha256').update(String(url)).digest('hex')
+    return path.join(base, 'urls', digest.slice(0, 2), `${digest}.json`)
+  }
+
+  /**
+   * The info hash an immutable torrent URL served before, or null.
+   * @param {string} url
+   * @returns {Promise<string | null>}
+   */
+  async function lookupUrl (url) {
+    if (!immutableTorrentUrl(url)) return null
+    try {
+      const entry = JSON.parse(await fs.readFile(urlIndexPath(url), 'utf8'))
+      if (entry?.url !== String(url)) return null
+      return parseInfoHashKey(entry.infoHash).hash
+    } catch { return null }
+  }
+
+  /**
+   * Remember that an immutable torrent URL served `infoHash` (whose file is already stored).
+   * @param {string} url @param {string} infoHash
+   */
+  async function recordUrl (url, infoHash) {
+    if (!immutableTorrentUrl(url)) return false
+    const { hash } = parseInfoHashKey(infoHash)
+    const file = urlIndexPath(url)
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    const temp = `${file}.${process.pid}.${++tempSeq}.${crypto.randomUUID()}.tmp`
+    await fs.writeFile(temp, `${JSON.stringify({ version: TORRENT_STORE_VERSION, url: String(url), infoHash: hash })}
+`)
+    try {
+      await fs.rename(temp, file)
+    } catch {
+      await fs.rm(temp, { force: true })
+    }
+    return true
+  }
+
   return Object.freeze({
     root: base,
     put,
     get,
     has,
+    lookupUrl,
+    recordUrl,
     pathFor,
     summary: () => ({ version: TORRENT_STORE_VERSION, ...counters }),
     toJSON () { return { version: TORRENT_STORE_VERSION, ...counters } }

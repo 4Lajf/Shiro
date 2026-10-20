@@ -30,6 +30,8 @@ for (const [throws, concurrency] of [[false, 1], [true, 1], [false, 3], [true, 3
     nextPending: (_, done, deferred) => [1, 2].find(id => !done.has(id) && !deferred.has(id))
       ? { id: [1, 2].find(id => !done.has(id) && !deferred.has(id)) } : null,
     sleep: async () => {}, flushDerivedViews () {}, assertRunManifestStillCurrent () {},
+    // No egress pool (C2): the default scan.
+    strictEgress: null, strictEgressStopExitCode: 76,
     ...verdict
   }
   // Mirrors probeAndSave: only a SAVED result records a verdict; a throw records nothing.
@@ -57,5 +59,39 @@ ${loop}})()`, context)
   assert.match(String(complete), /PASS=1 NOT PASS=0 UNREACHABLE=0 RETRYING=1 deferred=1/, `thrown=${throws}: ${complete}`)
   assert.ok(lines.some(line => /PASS 1 \/ reachable 2 = 50\.00%/.test(line)),
     `thrown=${throws}: deferred entry must stay in reachable\n${lines.join('\n')}`)
+}
+// C2: the egress pool stopping the run (its traffic cap) ends the scan cleanly: the row in flight is
+// not retried, no further show starts, the scan exits 76 (resumable) and the row stays pending.
+for (const concurrency of [1, 3]) {
+  const calls = []
+  const lines = []
+  const catalog = new Set()
+  const context = {
+    args: { probeAll: true, lanes: 1, concurrency }, laneWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
+    entryTerminal: r => r?.status === 'ok',
+    console: { log (line) { lines.push(String(line)) } }, process: {},
+    RetryableUpstreamError: class extends Error {},
+    retryableProbeStatus: r => r.status === 'retry',
+    nextPending: (_, done, deferred) => [1, 2, 3].find(id => !done.has(id) && !deferred.has(id))
+      ? { id: [1, 2, 3].find(id => !done.has(id) && !deferred.has(id)) } : null,
+    sleep: async () => {}, flushDerivedViews () {}, assertRunManifestStillCurrent () {},
+    strictEgress: { stopped: null }, strictEgressStopExitCode: 76,
+    ...verdict
+  }
+  context.probeAndSaveStub = async entry => {
+    calls.push(entry.id)
+    // The first show's pooled request meets the cap: the pool stops, the row is deferred.
+    context.strictEgress.stopped = { code: 'EGRESS_TRAFFIC_CAP' }
+    context.recordVerdict(entry.id, verdict.retryingVerdict('source_timeout'))
+    return { id: entry.id, status: 'retry' }
+  }
+  await vm.runInNewContext(`(async () => {${tally}
+  recordVerdict = (id, v) => printedVerdicts.set(id, v)
+  const probeAndSave = probeAndSaveStub
+${loop}})()`, context)
+  assert.deepEqual(calls, [1], `concurrency ${concurrency}: no retry and no new show after the pool stopped`)
+  assert.equal(catalog.has(1), false)
+  assert.equal(context.process.exitCode, 76)
+  assert.ok(lines.some(line => /the pool stopped the scan \(EGRESS_TRAFFIC_CAP\)/.test(line)), lines.join('\n'))
 }
 console.log('Retry regression passed: three attempts, continue next entry, unresolved stays pending (returned and thrown failures), and the deferral stays in the PASS / reachable headline.')

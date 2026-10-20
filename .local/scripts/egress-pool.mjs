@@ -331,12 +331,15 @@ const systemClock = Object.freeze({
 // ---------------------------------------------------------------- traffic meter
 
 /**
- * Wire-byte meter with a hard run cap.
- * @param {{ capBytes?: number }} [opts]
+ * Wire-byte meter with a hard run cap. `usedBytes` is what earlier passes of the same run already
+ * carried (a resumed run keeps one cap across its passes).
+ * @param {{ capBytes?: number, usedBytes?: number }} [opts]
  */
-export function createTrafficMeter ({ capBytes = DEFAULT_TRAFFIC_CAP_BYTES } = {}) {
+export function createTrafficMeter ({ capBytes = DEFAULT_TRAFFIC_CAP_BYTES, usedBytes = 0 } = {}) {
   if (!Number.isSafeInteger(capBytes) || capBytes <= 0) throw new EgressPoolError(EGRESS_BAD_REQUEST, 'capBytes must be a positive integer')
-  let totalBytes = 0
+  if (!Number.isSafeInteger(usedBytes) || usedBytes < 0) throw new EgressPoolError(EGRESS_BAD_REQUEST, 'usedBytes must be a non-negative integer')
+  const earlierBytes = usedBytes
+  let totalBytes = usedBytes
   let capRejections = 0
   const byEgress = new Map()
   const byHost = new Map()
@@ -371,7 +374,8 @@ export function createTrafficMeter ({ capBytes = DEFAULT_TRAFFIC_CAP_BYTES } = {
         const row = map.get(key)
         return [key, { ...row, wireBytes: row.requestBytes + row.responseHeaderBytes + row.bodyWireBytes }]
       }))
-      return { capBytes, totalWireBytes: totalBytes, capReached: totalBytes >= capBytes, capRejections, byEgress: rows(byEgress), byHost: rows(byHost) }
+      return { capBytes, earlierPassesWireBytes: earlierBytes, thisPassWireBytes: totalBytes - earlierBytes, totalWireBytes: totalBytes,
+        capReached: totalBytes >= capBytes, capRejections, byEgress: rows(byEgress), byHost: rows(byHost) }
     }
   }
 }
@@ -528,6 +532,7 @@ function createLane ({ policy, clock, egressState, meter, label }) {
  * @param {(egress: { port: number, label: string }) => unknown} [opts.dispatcherFactory]
  * @param {{ now(): number, setTimeout(fn: Function, ms: number): unknown, clearTimeout(handle: unknown): void }} [opts.clock]
  * @param {number} [opts.trafficCapBytes]
+ * @param {number} [opts.trafficUsedBytes] bytes earlier passes of this run already carried
  * @param {number} [opts.retireAfter]
  * @param {number} [opts.maxAttempts]
  * @param {number} [opts.attemptTimeoutMs]
@@ -544,6 +549,7 @@ export async function createEgressPool ({
   dispatcherFactory,
   clock = systemClock,
   trafficCapBytes = DEFAULT_TRAFFIC_CAP_BYTES,
+  trafficUsedBytes = 0,
   retireAfter = DEFAULT_RETIRE_AFTER,
   maxAttempts: defaultMaxAttempts = DEFAULT_MAX_ATTEMPTS,
   attemptTimeoutMs = DEFAULT_ATTEMPT_TIMEOUT_MS,
@@ -578,7 +584,7 @@ export async function createEgressPool ({
     })
   }
 
-  const meter = createTrafficMeter({ capBytes: trafficCapBytes })
+  const meter = createTrafficMeter({ capBytes: trafficCapBytes, usedBytes: trafficUsedBytes })
   const ports = Array.from({ length: size }, (_, index) => first + index)
   const retired = new Set()
   const retirementOrder = []

@@ -125,7 +125,7 @@ const {
   isUnansweredOutcome,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
-const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus } = await import('../../scripts/strict-transport-v11.mjs')
+const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus, SERVED_RETRY_POLICY } = await import('../../scripts/strict-transport-v11.mjs')
 const {
   STRICT_REEXECUTION_VERSION,
   announceScrapeStoreRequest,
@@ -167,10 +167,24 @@ let strictHostPacer = null
 const strictRawFetch = STRICT_REPLAY_PROCESS ? strictReplayBlockedNetwork : globalThis.fetch
 const strictStoreInflight = new Map()
 let strictRunSequence = 0
-function createStrictShowTransport () {
+/**
+ * C2 (SPEC-CONCURRENCY.md), benchmark only and opt-in (`--egress-pool`): the run's egress pool
+ * (`./strict-egress.mjs`, loaded only then), the cross-run `.torrent` store and the whole SeaDex
+ * listing (`--seadex-whole-db`, implied by the pool). Without the flags all three stay null and
+ * every show transport is exactly the direct one.
+ */
+let strictEgress = null
+let strictTorrentCache = null
+let strictSeadexDatabase = null
+/** @param {number | string | null} [showId] the show's AniList id (its egress binding) */
+function createStrictShowTransport (showId = null) {
+  const id = Number(showId)
   return createStrictAutoGrabTransport({ deterministic: true, fetchImpl: strictRawFetch, rawFetchImpl: strictRawFetch,
     storeInflight: strictStoreInflight, nextRunNumber: () => ++strictRunSequence,
-    ...(strictAnswerStore ? { responseStore: strictAnswerStore, hostPacer: strictHostPacer } : {}) })
+    ...(strictAnswerStore ? { responseStore: strictAnswerStore, hostPacer: strictHostPacer } : {}),
+    ...(strictEgress && Number.isSafeInteger(id) && id > 0 ? { egress: strictEgress.forShow(id) } : {}),
+    ...(strictTorrentCache ? { torrentCache: strictTorrentCache } : {}),
+    ...(strictSeadexDatabase ? { seadexDatabase: strictSeadexDatabase } : {}) })
 }
 const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
 /** The process's settings value, which each show starts from (cascadeSearch reads adult/Usenet routing from it). */
@@ -196,7 +210,7 @@ const strictServedOutOfRunFetch = () => currentStrictShow('transport').servedOut
  */
 async function withStrictProbeShow (id, operation) {
   if (strictShowContext()) return operation()
-  const ctx = createStrictShowContext({ id, transport: createStrictShowTransport(),
+  const ctx = createStrictShowContext({ id, transport: createStrictShowTransport(id),
     appSettings: { ...strictProcessAppSettings } })
   return runInStrictShow(ctx, operation)
 }
@@ -242,7 +256,7 @@ const {
   resetRelationsArtifactLoadCacheForTest
 } = await import('./strict-relations-artifact.mjs')
 const { acquireStrictBenchmarkLock, assertLaneWorkerLease, strictBenchmarkLockSelftest } = await import('./strict-benchmark-lock.mjs')
-const { STRICT_CONCURRENT_HOST_PACING } = await import('../../scripts/strict-host-pacing.mjs')
+const { STRICT_CONCURRENT_HOST_PACING, STRICT_EGRESS_HOST_PACING } = await import('../../scripts/strict-host-pacing.mjs')
 const {
   LANE_LOCK_TOKEN_ENV,
   isLaneWorker,
@@ -653,7 +667,16 @@ function parseArgs (argv) {
     // R5 pinned mode: answer requests from an earlier run's response store before the network
     // (identical answers across runs and commits), optionally only answers younger than the bound.
     reuseFrom: null,
-    maxResponseAgeMs: null
+    maxResponseAgeMs: null,
+    // C2 (SPEC-CONCURRENCY.md), benchmark only: nyaa/sukebei and Anime Tosho's feed through K fixed
+    // egress IPs (`decodo-dc`; `simulated` only inside the fake-network harness), each at the
+    // laptop's own politeness; a run traffic cap; the cross-run `.torrent` store; the whole SeaDex
+    // listing once per run. Scheduling and transport only: rows and verdicts do not depend on them.
+    egressPool: null,
+    egressSize: null,
+    egressTrafficCapMb: null,
+    torrentStore: null,
+    seadexWholeDb: false
   }
   const seen = new Set()
   const mark = (flag) => {
@@ -714,6 +737,17 @@ function parseArgs (argv) {
     }
     else if (a === '--reuse-from') out.reuseFrom = path.resolve(readValue(a, i++))
     else if (a === '--max-response-age') out.maxResponseAgeMs = parseMaxResponseAge(readValue(a, i++))
+    else if (a === '--egress-pool') {
+      out.egressPool = readValue(a, i++)
+      if (!['decodo-dc', 'simulated'].includes(out.egressPool)) throw new Error('--egress-pool must be decodo-dc (or simulated, inside the fake-network harness only)')
+    }
+    else if (a === '--egress-size') {
+      out.egressSize = positiveInteger(a, readValue(a, i++))
+      if (out.egressSize > 100) throw new Error('--egress-size must be an integer from 1 to 100')
+    }
+    else if (a === '--egress-traffic-cap-mb') out.egressTrafficCapMb = positiveInteger(a, readValue(a, i++))
+    else if (a === '--torrent-store') out.torrentStore = path.resolve(readValue(a, i++))
+    else if (a === '--seadex-whole-db') out.seadexWholeDb = true
     else if (a === '--strict-replay-probes') out.strictReplayOut = path.resolve(readValue(a, i++))
     else if (a === '--replay-ids') out.replayIds = readValue(a, i++)
     else if (a === '--replay-scratch') out.replayScratch = path.resolve(readValue(a, i++))
@@ -738,13 +772,25 @@ function parseArgs (argv) {
     throw new Error('--concurrency needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
   }
   if (out.concurrency > 1 && out.lanes > 1) throw new Error('Conflicting schedulers; choose --lanes or --concurrency')
+  if ((out.egressSize != null || out.egressTrafficCapMb != null || out.torrentStore) && !out.egressPool) {
+    throw new Error('--egress-size, --egress-traffic-cap-mb and --torrent-store need --egress-pool')
+  }
+  if (out.egressPool) {
+    out.egressSize ??= 10
+    out.egressTrafficCapMb ??= 300
+    out.seadexWholeDb = true
+  }
+  if ((out.egressPool || out.seadexWholeDb) && (!(out.probeAll || out.certifiedProbeIds) || out.export || out.exportYears || out.dry || out.lanes > 1)) {
+    throw new Error('--egress-pool / --seadex-whole-db need a complete scan (--probe-all or --certified-probe-ids) in one process (--concurrency, not --lanes), without export or dry')
+  }
   if (out.maxResponseAgeMs != null && !out.reuseFrom) throw new Error('--max-response-age needs --reuse-from')
   if (out.reuseFrom && (!probeSelectors || out.dry || out.export || out.exportYears)) {
     throw new Error('--reuse-from needs a probe command without export or dry')
   }
   if (out.export && out.exportYears) throw new Error('Conflicting exports; choose --export or --export-years')
   if ((out.replayIds != null || out.replayScratch) && !out.strictReplayOut) throw new Error('--replay-ids / --replay-scratch need --strict-replay-probes')
-  if (out.strictReplayOut && (probeSelectors || out.reset || out.status || out.dry || out.export || out.exportYears || out.reuseFrom || out.lanes > 1 || out.concurrency > 1)) {
+  if (out.strictReplayOut && (probeSelectors || out.reset || out.status || out.dry || out.export || out.exportYears || out.reuseFrom || out.lanes > 1 || out.concurrency > 1 ||
+      out.egressPool || out.seadexWholeDb)) {
     throw new Error('--strict-replay-probes re-executes saved rows only; it takes --progress, --library and optional --replay-ids / --replay-scratch')
   }
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
@@ -781,6 +827,18 @@ function cliParserSelftest () {
   assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--lanes', '2']).lanes, 2)
   assert.throws(() => parseArgs(['--probe-batch', '3', '--lanes', '2']), /--lanes needs a complete scan/)
   assert.throws(() => parseArgs(['--probe-all', '--lanes', '9']), /--lanes must be an integer/)
+  // C2: the egress pool is opt-in, one process, a complete scan; it brings the SeaDex listing along.
+  const pooled = parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--concurrency', '8', '--egress-pool', 'decodo-dc'])
+  assert.deepEqual([pooled.egressPool, pooled.egressSize, pooled.egressTrafficCapMb, pooled.seadexWholeDb], ['decodo-dc', 10, 300, true])
+  const unpooled = parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--concurrency', '8'])
+  assert.deepEqual([unpooled.egressPool, unpooled.seadexWholeDb, unpooled.torrentStore], [null, false, null])
+  assert.equal(parseArgs(['--probe-all', '--egress-pool', 'decodo-dc', '--egress-size', '3', '--egress-traffic-cap-mb', '50']).egressSize, 3)
+  assert.throws(() => parseArgs(['--probe-all', '--egress-pool', 'socks5']), /--egress-pool must be decodo-dc/)
+  assert.throws(() => parseArgs(['--probe-all', '--egress-size', '3']), /need --egress-pool/)
+  assert.throws(() => parseArgs(['--probe-all', '--egress-pool', 'decodo-dc', '--egress-size', '101']), /from 1 to 100/)
+  assert.throws(() => parseArgs(['--probe-all', '--lanes', '2', '--egress-pool', 'decodo-dc']), /in one process/)
+  assert.throws(() => parseArgs(['--probe-batch', '3', '--egress-pool', 'decodo-dc']), /complete scan/)
+  assert.throws(() => parseArgs(['--strict-replay-probes', 'out.json', '--seadex-whole-db']), /re-executes saved rows only|complete scan/)
   const replay = parseArgs(['--strict-replay-probes', 'out.json', '--progress', './run', '--library', './lib.json', '--replay-ids', '1,2'])
   assert.equal(replay.strictReplayOut, path.resolve('out.json'))
   assert.equal(replay.replayIds, '1,2')
@@ -7316,6 +7374,12 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   // C1: the per-show contexts (in-process concurrency) and the shared modules' scope seam.
   'scripts/strict-show-context.mjs',
   'common/modules/scopedState.js',
+  // C2: the benchmark egress pool, its wiring, the cross-run torrent store and the whole SeaDex
+  // listing (loaded only with --egress-pool / --seadex-whole-db; each decides how answers are obtained).
+  '.local/scripts/strict-egress.mjs',
+  '.local/scripts/egress-pool.mjs',
+  '.local/scripts/torrent-store.mjs',
+  '.local/scripts/strict-seadex-database.mjs',
   '.local/scripts/anilist-auth.mjs',
   '.local/scripts/ui-stub.mjs',
   // Keep the gate classifier and harness self-check in the same before-and-after source
@@ -8031,6 +8095,7 @@ async function main () {
     const storeOptions = { dir: path.join(args.progress, RESPONSE_STORE_DIRECTORY), reuseFrom: args.reuseFrom,
       maxResponseAgeMs: args.maxResponseAgeMs, runtimeClock: pinnedClock }
     const storeMeta = prepareResponseStore(storeOptions)
+    if (args.egressPool || args.seadexWholeDb) await openStrictEgress(args)
     if (args.lanes <= 1 || laneWorker) {
       // A host's Retry-After pause outlives the pass that saw it: the next pass waits it out too.
       const pacerOptions = laneWorker ? {} : {
@@ -8038,7 +8103,8 @@ async function main () {
         onPause: (group, until) => writeHostPause(storeOptions.dir, group, until)
       }
       // Several shows at once (C1) over the one direct egress: Anime Tosho's feed is bounded too.
-      const pacing = args.concurrency > 1 ? STRICT_CONCURRENT_HOST_PACING : undefined
+      // Over the egress pool (C2): nyaa and the feed are budgeted per egress IP, each at today's politeness.
+      const pacing = strictEgress ? STRICT_EGRESS_HOST_PACING : args.concurrency > 1 ? STRICT_CONCURRENT_HOST_PACING : undefined
       useStrictAnswerStore(openResponseStore({ ...storeOptions, lane: laneWriterName() }), createRunHostPacer(pacing, pacerOptions))
     }
     if (strictAnswerStore?.stats) {
@@ -8164,6 +8230,8 @@ async function main () {
         } catch (error) {
           if (!completeScan || !(error instanceof RetryableUpstreamError)) throw error
         }
+        // The egress pool stopped the run (traffic cap): the row stays deferred for the resumed run.
+        if (strictEgress?.stopped) break
         if (completeScan && attempt < 3) {
           console.log(`RETRYING #${entry.id} in ${attempt * 15}s | evidence unavailable | attempt ${attempt + 1}/3`)
           await sleep(attempt * 15000)
@@ -8290,7 +8358,7 @@ async function main () {
         }))
       }
       for (;;) {
-        while (failure == null && stopCode == null && !scanEnded && done + inFlight.size < limit &&
+        while (failure == null && stopCode == null && !scanEnded && done + inFlight.size < limit && !strictEgress?.stopped &&
           inFlight.size < (released ? concurrency : 1)) {
           const entry = nextPending(workload, catalog, inFlight.size ? new Set([...deferred, ...inFlight.keys()]) : deferred)
           if (!entry) {
@@ -8310,7 +8378,10 @@ async function main () {
         process.exitCode = stopCode
         return
       }
-      if (done < limit) console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
+      if (strictEgress?.stopped) {
+        console.log(`[egress] the pool stopped the scan (${strictEgress.stopped.code}): no new show was started; ` +
+          `${deferred.size} in-flight entries deferred. Resume the run (a higher --egress-traffic-cap-mb for the traffic cap).`)
+      } else if (done < limit) console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
     }
     flushDerivedViews()
     const verdictSummary = printedVerdictSummary()
@@ -8319,7 +8390,7 @@ async function main () {
     assertRunManifestStillCurrent(runManifest, args, lib)
     if (args.certifiedProbeIds) assertTargetedProbeIds(runManifest.targetedScope,
       fs.readdirSync(args.progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null), { requireComplete: deferred.size === 0 })
-    process.exitCode = deferred.size > 0 ? 75 : (misses > 0 ? 2 : 0)
+    process.exitCode = strictEgress?.stopped ? strictEgressStopExitCode : deferred.size > 0 ? 75 : (misses > 0 ? 2 : 0)
     return
   }
 
@@ -8376,7 +8447,79 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing} · ${reprobeVe
   } finally {
     process.removeListener('SIGINT', releaseBenchmarkLockOnSignal)
     process.removeListener('SIGTERM', releaseBenchmarkLockOnSignal)
+    await closeStrictEgress(args)
     benchmarkLock.release()
+  }
+}
+
+/** The probe's exit code when the egress pool stopped the scan (set by `openStrictEgress`). */
+let strictEgressStopExitCode = 76
+let strictEgressPassStartedAt = null
+
+/**
+ * C2 (`--egress-pool`, `--seadex-whole-db`): open the run's egress pool, the cross-run torrent store
+ * and the whole SeaDex listing before any show transport is created. Benchmark only.
+ * @param {ReturnType<typeof parseArgs>} args
+ */
+async function openStrictEgress (args) {
+  if (STRICT_REPLAY_PROCESS) throw new Error('strict_egress_in_replay_process')
+  strictEgressPassStartedAt = new Date().toISOString()
+  if (args.egressPool) {
+    const egressModule = await import('./strict-egress.mjs')
+    strictEgressStopExitCode = egressModule.STRICT_EGRESS_STOP_EXIT_CODE
+    const earlier = egressModule.readEgressTraffic(args.progress)
+    const capBytes = args.egressTrafficCapMb * 1000 * 1000
+    strictEgress = await egressModule.createStrictEgress({
+      kind: args.egressPool, size: args.egressSize, trafficCapBytes: capBytes, trafficUsedBytes: Math.min(earlier.totalWireBytes, capBytes),
+      rawFetch: strictRawFetch, attemptTimeoutMs: SERVED_RETRY_POLICY.attemptTimeoutMs
+    })
+    strictTorrentCache = egressModule.createStrictTorrentCache(args.torrentStore ? { root: args.torrentStore } : {})
+    const labels = strictEgress.labels
+    const mb = bytes => (bytes / 1e6).toFixed(1)
+    console.log(`[egress] ${args.egressPool}: ${labels.length} egress(es) ${labels[0]}..${labels.at(-1)} for nyaa, sukebei and feed.animetosho.net; ` +
+      `traffic cap ${args.egressTrafficCapMb} MB (${mb(earlier.totalWireBytes)} MB used by earlier passes); torrent store ${strictTorrentCache.root}`)
+    // A run whose earlier passes used up the cap starts stopped: no show is launched (resumable).
+    if (strictEgress.stopped) console.log(`[egress] the run's traffic cap is already used up (${mb(earlier.totalWireBytes)} MB)`)
+  }
+  if (args.seadexWholeDb) {
+    const { createSeadexDatabase } = await import('./strict-seadex-database.mjs')
+    // The listing pages are served (retried until served) and stored like every answer, through
+    // the process's own transport outside any show; each show's request is answered from them.
+    const listingTransport = strictStandaloneShow.transport
+    strictSeadexDatabase = createSeadexDatabase({
+      fetchPage: async (url) => {
+        const response = await listingTransport.fetchPostCascadeVerification(url, { headers: { Accept: 'application/json', 'User-Agent': UA } })
+        if (!response?.ok) throw new Error(`seadex_listing_http_${response?.status}`)
+        return new Uint8Array(await response.arrayBuffer())
+      }
+    })
+    console.log('[seadex] whole listing once per run (each show is answered from it)')
+  }
+}
+
+/** Write this pass's pool summary into `<progress>/egress-traffic.json` and print it. @param {any} args */
+async function closeStrictEgress (args) {
+  if (!strictEgress) return
+  const egress = strictEgress
+  strictEgress = null
+  try {
+    const { writeEgressTraffic } = await import('./strict-egress.mjs')
+    const summary = { ...egress.summary(), torrentStore: strictTorrentCache?.summary() ?? null, seadexDatabase: strictSeadexDatabase?.summary() ?? null }
+    writeEgressTraffic(args.progress, summary, { startedAt: strictEgressPassStartedAt, endedAt: new Date().toISOString() })
+    const mb = bytes => (bytes / 1e6).toFixed(2)
+    const meter = summary.meter
+    console.log(`[egress] this pass ${mb(meter.thisPassWireBytes)} MB through the pool; run total ${mb(meter.totalWireBytes)} / ${mb(meter.capBytes)} MB` +
+      `${summary.stopped ? ` (stopped: ${summary.stopped.code})` : ''}; retired: ${summary.retired.length ? summary.retired.join(', ') : 'none'}`)
+    for (const [host, row] of Object.entries(meter.byHost)) console.log(`[egress]   ${host}: ${row.requests} requests, ${mb(row.wireBytes)} MB`)
+    for (const row of summary.egresses) {
+      const hosts = Object.entries(row.hosts).map(([host, lane]) => `${host} ${lane.started} (max ${lane.maxInFlightSeen} in flight, min gap ${lane.minStartGapSeenMs ?? '-'} ms)`).join('; ')
+      if (row.attempts) console.log(`[egress]   ${row.egress}: ${row.attempts} attempts, ${mb(meter.byEgress[row.egress]?.wireBytes || 0)} MB; ${hosts}`)
+    }
+    if (summary.torrentStore) console.log(`[egress]   torrent store: ${summary.torrentStore.hits} of ${summary.torrentStore.lookups} lookups served, ${summary.torrentStore.remembered} kept`)
+  } catch (error) {
+    console.warn(`[egress] summary not written: ${String(error?.code || error?.message || error).slice(0, 120)}`)
+  } finally {
+    await egress.close()
   }
 }
 

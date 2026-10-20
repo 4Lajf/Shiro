@@ -38,6 +38,14 @@
   nyaa keeps the run's one politeness budget and Anime Tosho's feed is bounded to 1 attempt/s; rows,
   evidence and verdicts do not depend on N. Use either -Lanes or -Concurrency, not both.
 
+  -EgressPool decodo-dc (benchmark only, opt-in) sends nyaa, sukebei and feed.animetosho.net through
+  -EgressSize K (1-100, default 10) fixed Decodo datacenter IPs (credentials from the gitignored
+  .local\decodo\credentials-dc.json, never printed), each IP at the laptop's own politeness; a show is
+  bound to one IP by its id. It runs in one process (-Concurrency, not -Lanes), keeps a run traffic cap
+  (-EgressTrafficCapMB, default 300; the probe exits 76 when it is reached and the run resumes with
+  -Resume and a higher cap), keeps each .torrent in the cross-run store D:\Projekty\Shiru\.local\torrent-store
+  and lists SeaDex once per run. Rows and verdicts do not depend on it. The Electron app never uses a proxy.
+
   -ReuseFrom <dir> (pinned mode) answers every probe request from an earlier run's response store
   (<that run's Progress>, or its responses\ directory) before asking the network, so a rerun on any
   commit sees identical answers; -MaxResponseAge (e.g. 7d, 12h, 90m) reuses only answers younger than
@@ -82,6 +90,10 @@ param(
     [ValidateRange(1, 4)][int]$Lanes = 1,
     # Shows probed at once in one process (library-search-audit.mjs --concurrency); rows and verdicts do not depend on it.
     [ValidateRange(1, 16)][int]$Concurrency = 1,
+    # Benchmark-only egress pool (library-search-audit.mjs --egress-pool): '' (none, the default) or decodo-dc.
+    [ValidateSet('', 'decodo-dc')][string]$EgressPool = '',
+    [ValidateRange(1, 100)][int]$EgressSize = 10,
+    [ValidateRange(1, 100000)][int]$EgressTrafficCapMB = 300,
     # Pinned mode: an earlier run's progress directory (or its responses\ store) answers first.
     [string]$ReuseFrom = '',
     # With -ReuseFrom: reuse only answers younger than this (an integer with ms, s, m, h or d).
@@ -117,6 +129,8 @@ $Ids = [IO.Path]::GetFullPath($Ids)
 if ($ParentLedger) { $ParentLedger = [IO.Path]::GetFullPath($ParentLedger) }
 if ($MaxResponseAge -and -not $ReuseFrom) { throw '-MaxResponseAge needs -ReuseFrom' }
 if ($Lanes -gt 1 -and $Concurrency -gt 1) { throw 'Choose -Lanes or -Concurrency, not both' }
+if ($EgressPool -and $Lanes -gt 1) { throw '-EgressPool runs in one process: use -Concurrency, not -Lanes' }
+if (-not $EgressPool -and ($PSBoundParameters.ContainsKey('EgressSize') -or $PSBoundParameters.ContainsKey('EgressTrafficCapMB'))) { throw '-EgressSize and -EgressTrafficCapMB need -EgressPool' }
 if ($MaxResponseAge -and $MaxResponseAge -notmatch '^\d+(ms|s|m|h|d)?$') { throw "-MaxResponseAge must be an integer with ms, s, m, h or d: $MaxResponseAge" }
 $reuseStore = ''
 if ($ReuseFrom) {
@@ -241,6 +255,7 @@ try {
         Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
         Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
         Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s), $Concurrency show(s) at once"
+        if ($EgressPool) { Write-Output "  egress     $EgressPool, $EgressSize IP(s), traffic cap $EgressTrafficCapMB MB (benchmark only)" }
         if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
         else { Write-Output '  answers    live (stored in <Progress>\responses)' }
         Write-Output "  report     $reportPath"
@@ -261,6 +276,7 @@ if (-not $WorkerWindow) {
         '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256,
         '-Lanes', $Lanes, '-Concurrency', $Concurrency)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
+    if ($EgressPool) { $launchArgs += @('-EgressPool', $EgressPool, '-EgressSize', $EgressSize, '-EgressTrafficCapMB', $EgressTrafficCapMB) }
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
     if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
     if ($Resume) { $launchArgs += '-Resume' }
@@ -297,11 +313,17 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
         '--require-mal-universe', '--certified-probe-ids', $Ids)
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
     if ($Concurrency -gt 1) { $probeArgs += @('--concurrency', $Concurrency) }
+    if ($EgressPool) { $probeArgs += @('--egress-pool', $EgressPool, '--egress-size', $EgressSize, '--egress-traffic-cap-mb', $EgressTrafficCapMB) }
     if ($ReuseFrom) { $probeArgs += @('--reuse-from', $ReuseFrom) }
     if ($MaxResponseAge) { $probeArgs += @('--max-response-age', $MaxResponseAge) }
     $probeCode = Invoke-Logged $probeLog $probeArgs -Watch $heapExhausted
     $passHeapExhausted = $script:LoggedPassMatched
     if ($probeCode -eq 0 -or $probeCode -eq 2) { break }   # traversed: 0 all PASS-able, 2 misses remain
+    if ($probeCode -eq 76) {
+        # The egress pool stopped the run (its traffic cap, or every egress retired): no further pass helps.
+        "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
+        throw "The egress pool stopped the probe (exit 76: traffic cap reached or every egress retired; see $Progress\egress-traffic.json). Rerun with -Resume (and a higher -EgressTrafficCapMB) to continue."
+    }
     if ($passHeapExhausted) { Write-Host "probe pass $attempt ran out of heap (V8 FATAL ERROR in this pass)" }
     if ($probeCode -ne 75 -and -not $passHeapExhausted -and (Get-PassTail) -notmatch $transient) {
         "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii

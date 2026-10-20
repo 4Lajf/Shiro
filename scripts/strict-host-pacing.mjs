@@ -51,6 +51,37 @@ export const STRICT_CONCURRENT_HOST_PACING = Object.freeze({
 })
 
 /**
+ * The run's politeness over the benchmark egress pool (`--egress-pool`, C2 of SPEC-CONCURRENCY.md):
+ * nyaa/sukebei and Anime Tosho's feed are budgeted PER EGRESS IP (`perEgress`), each IP at the
+ * laptop's own politeness of today: nyaa 2 in flight and 600 ms between starts, the feed 3 in flight
+ * and 1 s between starts (`STRICT_CONCURRENT_HOST_PACING`). A request that names its egress
+ * (`acquire(host, signal, { egress: 'dc-10003' })`) is scheduled in `<group>@<egress>`, so one IP's
+ * back-off and Retry-After pause hold only that IP. Every other host is not pooled and keeps the
+ * run's one budget, exactly as without the pool.
+ */
+export const STRICT_EGRESS_HOST_PACING = Object.freeze({
+  version: STRICT_HOST_PACING_VERSION,
+  groups: STRICT_CONCURRENT_HOST_PACING.groups,
+  perEgress: Object.freeze(['nyaa', 'animetosho_feed'])
+})
+
+/** The separator between a group and its egress label in a per-egress schedule group. */
+const EGRESS_GROUP_SEPARATOR = '@'
+const EGRESS_LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+/**
+ * The schedule group of one attempt: its host's group, or `<group>@<egress>` when the pacing budgets
+ * that group per egress and the attempt names its egress. @param {string} host @param {any} pacing @param {string | null} [egress]
+ */
+export function egressScheduleGroup (host, pacing = STRICT_HOST_PACING, egress = null) {
+  const group = hostScheduleGroup(host, pacing)
+  if (!group || egress == null || !Array.isArray(pacing?.perEgress) || !pacing.perEgress.includes(group)) return group
+  const label = String(egress)
+  if (!EGRESS_LABEL_PATTERN.test(label)) throw new Error('strict_host_pacing_egress_label_invalid')
+  return `${group}${EGRESS_GROUP_SEPARATOR}${label}`
+}
+
+/**
  * Host-wide back-off: while a host's attempts keep failing (429, 5xx, timeouts, network errors)
  * the gap between two attempt starts to it grows from `baseMs`, doubling, up to `maxMs`.
  */
@@ -119,7 +150,12 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     }
     return entry
   }
-  const configOf = group => pacing.groups?.[group] || UNPACED
+  /** A per-egress group (`nyaa@dc-10003`) takes its base group's budget. */
+  const baseGroup = group => {
+    const at = group.indexOf(EGRESS_GROUP_SEPARATOR)
+    return at > 0 ? group.slice(0, at) : group
+  }
+  const configOf = group => pacing.groups?.[baseGroup(group)] || UNPACED
   const pump = (group) => {
     const config = configOf(group)
     const entry = groupState(group)
@@ -142,7 +178,7 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       entry.granted++
       entry.maxSeen = Math.max(entry.maxSeen, entry.inFlight)
       entry.lastStart = now()
-      if (pacing.groups?.[group]) onGrant(group, entry.lastStart, entry.inFlight)
+      if (pacing.groups?.[baseGroup(group)]) onGrant(group, entry.lastStart, entry.inFlight)
       let released = false
       let pendingStart = waiter.reportsStart === true
       if (pendingStart) entry.awaitingStart++
@@ -183,11 +219,12 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     /**
      * @param {string} host
      * @param {AbortSignal | null} [signal]
-     * @param {{ reportsStart?: boolean }} [opts] the caller calls `release.started()` when it sends
+     * @param {{ reportsStart?: boolean, egress?: string | null }} [opts] the caller calls `release.started()`
+     *   when it sends; `egress` names the pool egress the attempt goes out through (per-egress budgets)
      * @returns {Promise<(() => void) & { started?: () => void }>}
      */
-    acquire (host, signal = null, { reportsStart = false } = {}) {
-      const group = hostScheduleGroup(host, pacing)
+    acquire (host, signal = null, { reportsStart = false, egress = null } = {}) {
+      const group = egressScheduleGroup(host, pacing, egress)
       if (!group) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
       if (signal?.aborted) return Promise.reject(abortReason(signal))
       return new Promise((resolve, reject) => {
@@ -207,10 +244,11 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     /**
      * One network attempt's outcome at `host`: a failure (429, 5xx, timeout, network error)
      * grows the host's start gap, anything else resets it; a `Retry-After` pauses the host.
-     * @param {string} host @param {{ failed?: boolean, retryAfterMs?: number | null }} outcome
+     * @param {string} host @param {{ failed?: boolean, retryAfterMs?: number | null, egress?: string | null }} outcome
+     *   `egress`: the attempt's pool egress; a per-egress group backs off and pauses for that IP only
      */
-    noteOutcome (host, { failed = false, retryAfterMs = null } = {}) {
-      const group = hostScheduleGroup(host, pacing)
+    noteOutcome (host, { failed = false, retryAfterMs = null, egress = null } = {}) {
+      const group = egressScheduleGroup(host, pacing, egress)
       if (!group) return
       const entry = groupState(group)
       if (failed) {
