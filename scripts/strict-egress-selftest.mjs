@@ -22,6 +22,7 @@ import bencode from 'bencode'
 
 const { createStrictEgress, createStrictTorrentCache, readEgressTraffic, STRICT_EGRESS_STOP } = await import('../.local/scripts/strict-egress.mjs')
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
+const { addressTokens } = await import('../.local/scripts/egress-pool.mjs')
 const { torrentInfoHashes } = await import('../.local/scripts/torrent-store.mjs')
 const { createSeadexDatabase, createTransportSeadexDatabase, seadexShowRequestAnilistId, seadexDatabasePageUrl } = await import('../.local/scripts/strict-seadex-database.mjs')
 const { createHostPacer, STRICT_EGRESS_HOST_PACING, egressScheduleGroup } = await import('./strict-host-pacing.mjs')
@@ -597,6 +598,79 @@ await ok('a pooled answer carrying an IP literal is never stored or traced: retr
     let text = raw.toString('latin1')
     try { text += zlib.gunzipSync(raw).toString('latin1') } catch (_) {}
     assert.ok(!text.includes(leaked), `${path.basename(file)} holds no address`)
+  }
+  await egress.close()
+})
+
+await ok('F2: with the exit addresses learned, only the pool\'s own exit address refuses an answer; "::", tracker IPs and versions are ordinary text', async () => {
+  // Each egress leaves from its own (fake, documentation-range) address; dc-10002's lookup never answers.
+  const EXIT = { 'dc-10001': '203.0.113.21', 'dc-10003': '203.0.113.23' }
+  const NYAA_404 = '<html><head><title>404 Not Found :: Nyaa</title><meta property="og:title" content="404 Not Found :: Nyaa"></head></html>'
+  const origin = scriptedPool(({ url, label, n }) => {
+    if (url === 'https://ip.decodo.com/json') {
+      return EXIT[label] ? { status: 200, body: JSON.stringify({ proxy: { ip: EXIT[label] }, isp: { asn: 64500 }, city: { name: 'Nowhere' } }) } : { status: 503, body: 'down' }
+    }
+    const path_ = new URL(url).pathname
+    if (path_ === '/view/900') return { status: 404, body: NYAA_404 }
+    if (path_ === '/view/901') return { status: 200, body: '<a href="udp://198.51.100.9:6969/announce">tracker</a> v1.2.3.4 build 10.0.0.1' }
+    if (path_ === '/view/902') return n === 1 ? { status: 200, body: `<p>Your address: ${EXIT[label] || '203.0.113.21'}</p>` } : { status: 200, body: 'clean' }
+    if (path_ === '/view/903') return n === 1 ? { status: 403, body: `blocked ${EXIT['dc-10003']}` } : { status: 403, body: 'blocked' }
+    if (path_ === '/view/904') return { status: 200, body: `not ours: ${EXIT['dc-10001']}1 and 1${EXIT['dc-10001']} and ${EXIT['dc-10001']}.5` }
+    if (path_ === '/view/905') return n === 1 ? { status: 200, body: 'ok', headers: { 'content-disposition': `inline; filename="${EXIT['dc-10003']}.html"` } } : { status: 200, body: 'ok' }
+    if (path_ === '/view/906') return n === 1 ? { status: 404, body: 'gone; mirror at 198.51.100.9' } : { status: 404, body: 'gone' }
+    return { status: 200, body: 'ok' }
+  })
+  const lines = []
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 3, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, learnExitAddresses: true, log: line => lines.push(line) })
+  assert.equal(origin.calls.length, 0, 'nothing is asked before the first pooled request (a pinned rerun sends nothing)')
+  const dir = path.join(tmp, 'exit-addresses')
+  const store = openResponseStore({ dir, lane: 'main' })
+  const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+  let row = 0
+  const fetchVia = async (label, url) => {
+    // One show per egress: a pinned choice (`route`) keeps each request on the label under test.
+    const view = egress.forShow(1)
+    const pinned = { ...view, choices: undefined, route: () => label }
+    const transport = policyTransport({ policy: FAST_POLICY, store, pacer, egress: pinned })
+    transport.takeOutOfRunTrace({ rowStart: true, rowId: String(++row) })
+    const response = await transport.fetchPostCascadeVerification(url)
+    const log = transport.takeOutOfRunTrace()
+    return { status: response.status, text: await response.text(), record: log.requests[0], log }
+  }
+  const nyaa404 = await fetchVia('dc-10001', 'https://nyaa.si/view/900')
+  assert.equal(nyaa404.status, 404, 'nyaa\'s 404 page ("404 Not Found :: Nyaa") is its answer')
+  assert.equal(nyaa404.record.attempts.length, 1)
+  const lookups = origin.calls.filter(call => call.url === 'https://ip.decodo.com/json')
+  assert.deepEqual([...new Set(lookups.map(call => call.label))].sort(), ['dc-10001', 'dc-10002', 'dc-10003'], 'one lookup per egress')
+  assert.equal(lookups.filter(call => call.label === 'dc-10001').length, 1, 'a learned egress is asked once')
+  assert.equal(lookups.filter(call => call.label === 'dc-10002').length, 3, 'an unknown one is tried three times, then keeps the strict check')
+  assert.equal((await fetchVia('dc-10001', 'https://nyaa.si/view/901')).record.attempts.length, 1, 'other addresses and versions are ordinary text')
+  assert.equal((await fetchVia('dc-10001', 'https://nyaa.si/view/904')).record.attempts.length, 1, 'only a whole token is an address')
+  for (const [label, url] of [['dc-10001', 'https://nyaa.si/view/902'], ['dc-10001', 'https://nyaa.si/view/903'], ['dc-10003', 'https://nyaa.si/view/905']]) {
+    const { record } = await fetchVia(label, url)
+    assert.equal(record.attempts.length, 2, `${url}: an answer naming a pool exit address (body of any status, or a stored header) is refused`)
+    assert.equal(record.attempts[0].error, 'egress_failed:EGRESS_IP_IN_ANSWER')
+    assert.equal(servedRequestIssue(record), null)
+  }
+  // dc-10002's exit address is unknown: the strict check (any IP literal in a non-2xx body) still applies there.
+  const strict = await fetchVia('dc-10002', 'https://nyaa.si/view/906')
+  assert.equal(strict.record.attempts.length, 2)
+  // No exit address anywhere: not in the log lines, the summary, the traces or the store.
+  const exits = Object.values(EXIT)
+  assert.ok(lines.some(line => /exit addresses learned for 2\/3 egress\(es\).*dc-10002/.test(line)), lines.join('\n'))
+  for (const text of [lines.join('\n'), JSON.stringify(egress.summary()), JSON.stringify([nyaa404.log, strict.log])]) {
+    for (const exit of exits) assert.ok(!text.includes(exit), 'no exit address leaves the pool')
+  }
+  store.close()
+  const files = fs.readdirSync(dir, { recursive: true }).map(name => path.join(dir, String(name))).filter(file => fs.statSync(file).isFile())
+  for (const file of files) {
+    const raw = fs.readFileSync(file)
+    let text = raw.toString('latin1')
+    try { text += zlib.gunzipSync(raw).toString('latin1') } catch (_) {}
+    // As a token: /view/904's "203.0.113.211" is another number, kept on purpose.
+    const tokens = addressTokens(text)
+    for (const exit of exits) assert.ok(!tokens.has(exit), `${path.basename(file)} holds no exit address`)
   }
   await egress.close()
 })

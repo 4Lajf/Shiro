@@ -29,9 +29,12 @@
  *   direct through the caller's `directHop` (the transport paces it like any direct request).
  * - A response over the request's size limit is final (`response_too_large`, as on the direct
  *   path), never retried through the metered pool.
- * - A pooled answer must not carry an IP literal into the run's store: a non-2xx body, or a stored
- *   header of any answer, that holds one is not an answer (`EGRESS_IP_IN_ANSWER`, retried, never
- *   stored); only the egress label is recorded.
+ * - A pooled answer must not carry a proxy exit address into the run's store. Fix pass 2 (F2): the pool
+ *   learns each egress's exit address once at start (one ip.decodo.com request through it, kept in
+ *   memory only) and refuses an answer whose stored headers or body hold one of those exact addresses
+ *   as a token (`EGRESS_IP_IN_ANSWER`, retried, never stored); other dotted quads and "::" are ordinary
+ *   text. An egress whose exit address could not be learned keeps the strict check (any IP literal in a
+ *   stored header or a non-2xx body). Only the egress label is recorded.
  * - A traffic cap or an exhausted pool is a run stop: the call throws `STRICT_EGRESS_STOP` (the row
  *   is deferred, never decided), `stopped` is set and the scan launches no new show.
  * - The traffic ledger (`<progress>/egress-traffic.json`) is persisted AS THE METER GROWS (every
@@ -540,12 +543,14 @@ export function createEgressAdaptiveControl ({ size, config = STRICT_EGRESS_ADAP
  * @param {Function} [opts.dispatcherFactory] test seam
  * @param {object} [opts.credentials] test seam (fake values)
  * @param {number} [opts.retireAfter] consecutive proxy failures that retire an egress (the pool's default)
+ * @param {boolean | null} [opts.learnExitAddresses] learn each egress's exit address at start (F2); default: a real
+ *   `decodo-dc` pool does, a test pool (injected credentials) and the simulated pool do not
  */
 export async function createStrictEgress ({
   kind, size, firstPort, ports = null, heldLeases = null, trafficCapBytes = DEFAULT_TRAFFIC_CAP_BYTES, trafficUsedBytes = 0,
   trafficLedgerDir = null, trafficLedgerFile = STRICT_EGRESS_TRAFFIC_FILE, trafficRunCapBytes = null, credentialsPath,
   leaseDir = undefined, rawFetch, attemptTimeoutMs = 30000, requestImpl, dispatcherFactory, credentials, retireAfter,
-  adaptive = STRICT_EGRESS_ADAPTIVE, log = () => {}
+  adaptive = STRICT_EGRESS_ADAPTIVE, log = () => {}, learnExitAddresses = null
 }) {
   if (!STRICT_EGRESS_KINDS.includes(kind)) throw new Error(`--egress-pool must be one of ${STRICT_EGRESS_KINDS.join(', ')}`)
   if (typeof rawFetch !== 'function') throw new Error('strict_egress_raw_fetch_required')
@@ -622,6 +627,30 @@ export async function createStrictEgress ({
   // Earlier passes of this run already used up its traffic cap: stopped before any request.
   if (pool.meter.capReached) markStop(EGRESS_TRAFFIC_CAP)
 
+  // Fix pass 2 (F2): learn each egress's exit address once (one ip.decodo.com request through it), in
+  // memory only, so an answer is refused only when it holds one of the pool's own exit addresses. A real
+  // pool learns by default; a test pool (injected credentials) only when asked; the simulated pool never
+  // (it has no exit). It happens before the first pooled request, so a pass that never needs the pool (a
+  // pinned rerun served from its store) sends nothing. Only labels and counts are logged; an egress left
+  // unknown keeps the strict check.
+  const learn = (learnExitAddresses ?? (kind === EGRESS_POOL_KIND && !credentials)) && kind !== 'simulated'
+  /** @type {Promise<void> | null} */
+  let exitLearning = null
+  const ensureExitAddresses = () => {
+    if (!learn) return null
+    exitLearning ||= (async () => {
+      try {
+        const { learned, unknown } = await pool.learnExitAddresses()
+        log(`[egress] exit addresses learned for ${learned.length}/${learned.length + unknown.length} egress(es) (in memory only)` +
+          (unknown.length ? `; unknown, strict address check kept: ${unknown.join(',')}` : ''))
+      } catch (error) {
+        if (error?.code === EGRESS_TRAFFIC_CAP) markStop(EGRESS_TRAFFIC_CAP)
+        else log(`[egress] exit-address lookup failed (${/^[A-Z_]{3,40}$/.test(String(error?.code || '')) ? error.code : 'EGRESS_UNKNOWN'}): the strict address check is kept`)
+      }
+    })()
+    return exitLearning
+  }
+
   /** One pooled wire attempt (redirects on pooled hosts stay on the egress). */
   async function send ({ url, method, headers, signal, label, maxResponseBytes, onStart }) {
     try {
@@ -647,15 +676,24 @@ export async function createStrictEgress ({
     }
   }
 
-  /** Whether a pooled answer would carry an IP literal (or a credential) into the store. */
-  function carriesAddress (result) {
+  /**
+   * Whether a pooled answer would carry a pool exit address (or a credential) into the store. Fix pass 2
+   * (F2): once the egress's exit address is known, only the pool's own exit addresses count, as whole
+   * tokens, in the stored headers and in the body of ANY status (nyaa's "404 Not Found :: Nyaa" title, a
+   * tracker URL or a version string is an ordinary answer). An egress whose exit address is unknown keeps
+   * the strict check (any IP literal in a stored header or a non-2xx body).
+   * @param {any} result @param {string} label
+   */
+  function carriesAddress (result, label) {
+    const exact = typeof pool.exitAddressKnown === 'function' && pool.exitAddressKnown(label)
+    const refused = (text) => typeof pool.answerCarriesAddress === 'function' ? pool.answerCarriesAddress(text, label) : !pool.isClean(text)
     for (const name of STORED_HEADER_NAMES) {
       const value = result.headers?.[name]
-      if (value != null && !pool.isClean(Array.isArray(value) ? value.join(', ') : String(value))) return true
+      if (value != null && refused(Array.isArray(value) ? value.join(', ') : String(value))) return true
     }
     const status = Number(result.status)
-    if (status >= 200 && status <= 299) return false
-    return !pool.isClean(Buffer.from(result.body || []).toString('latin1'))
+    if (!exact && status >= 200 && status <= 299) return false
+    return refused(Buffer.from(result.body || []).toString('latin1'))
   }
 
   function toResponse (result, url) {
@@ -739,12 +777,14 @@ export async function createStrictEgress ({
        *   label: string, maxResponseBytes?: number, onStart?: () => void, directHop?: (url: string, init: any) => Promise<Response> }} request
        */
       async fetch ({ url, method = 'GET', headers = {}, redirect = 'follow', signal, label, maxResponseBytes, onStart, directHop }) {
+        await ensureExitAddresses()
+        if (stopped) throw stopError(stopped.code)
         let current = String(url)
         for (let hop = 0; ; hop++) {
           const result = await send({ url: current, method, headers, signal, label, maxResponseBytes, onStart })
           const location = result.headers?.location
           if (redirect === 'manual' || !REDIRECT_STATUSES.has(Number(result.status)) || !location) {
-            if (carriesAddress(result)) {
+            if (carriesAddress(result, label)) {
               throw Object.assign(new Error(`egress_failed:${STRICT_EGRESS_IP_IN_ANSWER}`), { servedRetryable: true, egressCode: STRICT_EGRESS_IP_IN_ANSWER })
             }
             return toResponse(result, current)
@@ -777,6 +817,8 @@ export async function createStrictEgress ({
     onStop (listener) { stopListeners.add(listener); return () => stopListeners.delete(listener) },
     get labels () { return pool.labels },
     get leasedPorts () { return leases ? leases.ports : null },
+    /** F2: learn the exit addresses now (otherwise before the first pooled request); resolves when done. */
+    learnExitAddresses: () => ensureExitAddresses() || Promise.resolve(),
     /** S4: the adaptive control (null when off): `active`, `activeFraction`, `onChange`. */
     adaptive: adaptiveControl,
     choices,

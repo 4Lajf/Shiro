@@ -60,6 +60,9 @@ import {
   STRICT_OUT_OF_RUN_TRANSPORT_VERSION,
   STRICT_SOURCE_HEALTH_V3,
   STRICT_UNANSWERED_MIN_ATTEMPTS,
+  STRICT_REFUSED_REASON,
+  STRICT_REFUSAL_KINDS,
+  servedRefusalError,
   answerDrivenSearchCounted,
   answerDrivenSearchFailureReason,
   NYAA_QUERY_REFUSED_STATUSES,
@@ -103,9 +106,13 @@ export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
 /** v11: the status a recorded non-answer is stored and served with (see `servedOperation`'s `unansweredAfterMs`). */
 export const UNANSWERED_STATUS = 410
-/** The stored body of a recorded non-answer: what the last attempt saw. @param {unknown} lastError */
-export function unansweredBody (lastError) {
-  return new TextEncoder().encode(JSON.stringify({ unanswered: REQUEST_DEFERRED_REASON, lastError: String(lastError || 'not_served').slice(0, 200) }))
+/**
+ * The stored body of a recorded non-answer: what the last attempt saw, and (a refusal, F1) why it ended.
+ * @param {unknown} lastError @param {string | null} [reason] `STRICT_REFUSED_REASON` for a refused tracker
+ */
+export function unansweredBody (lastError, reason = null) {
+  return new TextEncoder().encode(JSON.stringify({ unanswered: REQUEST_DEFERRED_REASON, ...(reason ? { reason: String(reason) } : {}),
+    lastError: String(lastError || 'not_served').slice(0, 200) }))
 }
 /** Whether a served operation's Response is a recorded non-answer. @param {Uint8Array} bytes @param {number} status */
 export function isUnansweredOutcome (status, bytes) {
@@ -1176,7 +1183,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @returns {Promise<{ value: any, response: any, attempt: any }>}
    */
   async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null,
-    storeRequest = null, pacingHost = '', unansweredAfterMs = null, egressRequest = null }) {
+    storeRequest = null, pacingHost = '', unansweredAfterMs = null, refusalIsOutcome = false, egressRequest = null }) {
     const { record } = state
     const caller = callerSignal && typeof callerSignal.addEventListener === 'function' ? callerSignal : null
     // A caller's own abort reaches it with its own reason, exactly as a v10 forwarded fetch
@@ -1560,9 +1567,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // The origin (not the proxy) left this attempt unserved: the request stays on this IP from now on.
         const proxyLevel = thrown != null && thrown.egressCode != null && thrown.egressCode !== STRICT_EGRESS_IP_IN_ANSWER_CODE
         if (egressLabel && notServed && !proxyLevel) pinnedEgress = egressLabel
+        // F1: an opted-in operation (a tracker) refused at the connection level has answered; its refusal
+        // costs the host nothing, so it neither grows nor resets the host's back-off (`neutral`): a closed
+        // port must not queue every row behind a 60 s gap.
+        const refused = refusalIsOutcome && thrown != null && servedRefusalError(attempt.error, record.method)
         if (hostPacer?.noteOutcome && pacingHost && !fromTorrentStore) {
           try {
-            hostPacer.noteOutcome(pacingHost, { failed: notServed, retryAfterMs: notServed ? retryAfterMs : null,
+            hostPacer.noteOutcome(pacingHost, { failed: notServed, neutral: refused, retryAfterMs: notServed ? retryAfterMs : null,
               ...(egressLabel ? { egress: egressLabel, throttled } : {}) })
           } catch (_) {}
         }
@@ -1617,15 +1628,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // delays, `servedChainMs`): a wait for the host's cross-row back-off is not this request
         // going unanswered, so it never decides whether an answer is used (R4).
         const servedMs = servedChainMs(record.attempts)
-        if (unansweredAfterMs != null && number >= STRICT_UNANSWERED_MIN_ATTEMPTS && servedMs + delay.delayMs > unansweredAfterMs &&
+        // F1: every attempt so far a definitive connection-level refusal, after exactly the minimum
+        // attempts and inside the window: the refusal is the outcome (no further retry, no deferral).
+        const refusedOutcome = refusalIsOutcome && unansweredAfterMs != null && number === STRICT_UNANSWERED_MIN_ATTEMPTS &&
+          servedMs <= unansweredAfterMs &&
+          record.attempts.every(each => each.terminal == null && each.status == null && servedRefusalError(each.error, record.method))
+        if (unansweredAfterMs != null && number >= STRICT_UNANSWERED_MIN_ATTEMPTS && (refusedOutcome || servedMs + delay.delayMs > unansweredAfterMs) &&
             storeRequest && responseStore && !responseStore.replayOnly) {
           // An opted-in operation (a v4 tracker) that never answered within its window: the
           // silence itself is recorded and stored as this request's outcome (`unanswered`), so a
           // resumed row, a pinned rerun and the re-execution get the same outcome, and a dead
           // tracker cannot defer every row that needs its count.
-          record.unanswered = { reason: REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs, elapsedMs: servedMs, nextDelayMs: delay.delayMs }
+          record.unanswered = { reason: refusedOutcome ? STRICT_REFUSED_REASON : REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs,
+            elapsedMs: servedMs, nextDelayMs: delay.delayMs }
           finish(attempt)
-          const bytes = unansweredBody(attempt.error)
+          const bytes = unansweredBody(attempt.error, refusedOutcome ? STRICT_REFUSED_REASON : null)
           const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
             status: UNANSWERED_STATUS, bytes, attempts: number, fetchedAt: attempt.finishedAt, ...storeScope(storeRequest) })
           record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
@@ -2087,7 +2104,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
    *   (a v4 tracker that never replies).
    */
   async function servedOperation ({ method, url, kind, pacingHost = '', operate, validate = () => null, callerSignal = null, freshness = false,
-    unansweredAfterMs = null }) {
+    unansweredAfterMs = null, refusalIsOutcome = false }) {
+    // F1: a refusal is an outcome only for the kinds the report accepts it for (trackers), inside a window.
+    if (refusalIsOutcome && (unansweredAfterMs == null || !STRICT_REFUSAL_KINDS.includes(String(kind)))) {
+      throw new Error('strict_transport_refusal_outcome_invalid')
+    }
     if (unansweredAfterMs != null && !(Number.isSafeInteger(unansweredAfterMs) && unansweredAfterMs > 0 && unansweredAfterMs <= servedPolicy.patienceMs)) {
       throw new Error('strict_transport_unanswered_window_invalid')
     }
@@ -2137,6 +2158,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       pacingHost,
       callerSignal,
       unansweredAfterMs,
+      refusalIsOutcome,
       doFetch: async (signal) => {
         const answer = await operate(signal)
         const status = Number(answer?.status)

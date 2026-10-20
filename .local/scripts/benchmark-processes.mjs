@@ -254,7 +254,7 @@ export function createProcessRunHostPacer (pacing, localOpts = {}, { onRelayedTh
     },
     noteOutcome (host, outcome = {}) {
       if (pooled(host, outcome?.egress)) return local.noteOutcome(host, outcome)
-      workerSend('host-outcome', { host: String(host), failed: outcome?.failed === true,
+      workerSend('host-outcome', { host: String(host), failed: outcome?.failed === true, neutral: outcome?.neutral === true,
         retryAfterMs: Number.isFinite(outcome?.retryAfterMs) ? outcome.retryAfterMs : null })
     },
     stats: () => local.stats(),
@@ -372,7 +372,7 @@ export async function runProbeProcesses ({
           break
         }
         case 'host-outcome':
-          pacer.noteOutcome(String(message.host || ''), { failed: message.failed === true,
+          pacer.noteOutcome(String(message.host || ''), { failed: message.failed === true, neutral: message.neutral === true,
             retryAfterMs: Number.isFinite(message.retryAfterMs) ? message.retryAfterMs : null })
           break
         case 'host-pause':

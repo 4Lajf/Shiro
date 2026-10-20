@@ -453,15 +453,20 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     },
     /**
      * One network attempt's outcome at `host`: a failure (429, 5xx, timeout, network error)
-     * grows the host's start gap, anything else resets it; a `Retry-After` pauses the host.
-     * @param {string} host @param {{ failed?: boolean, retryAfterMs?: number | null, egress?: string | null }} outcome
+     * grows the host's start gap, anything else resets it (a `neutral` outcome does neither); a `Retry-After`
+     * pauses the host.
+     * @param {string} host @param {{ failed?: boolean, neutral?: boolean, retryAfterMs?: number | null, egress?: string | null }} outcome
      *   `egress`: the attempt's pool egress; a per-egress group backs off and pauses for that IP only
      */
-    noteOutcome (host, { failed = false, retryAfterMs = null, egress = null, throttled = false } = {}) {
+    noteOutcome (host, { failed = false, neutral = false, retryAfterMs = null, egress = null, throttled = false } = {}) {
       const group = egressScheduleGroup(host, pacing, egress)
       if (!group) return
       const entry = groupState(group)
-      if (failed) {
+      // `neutral` (fix pass 2, F1): a definitive connection-level refusal of an opted-in operation (a
+      // tracker port nobody listens on). Not an overloaded host, nor an answer: the back-off stays as it was.
+      if (neutral) {
+        // nothing: neither grown nor reset
+      } else if (failed) {
         entry.failures++
         entry.backoffMs = Math.min(backoff.maxMs, backoff.baseMs * 2 ** Math.min(entry.failures - 1, 30))
       } else {

@@ -2958,7 +2958,10 @@ const udpScrapeOperationUrl = (host, port, hash) => `udp://${String(host).toLowe
 /**
  * Transport v11 (R2): one tracker's v4 answer as a served operation, retried until served (or, after
  * `STRICT_TRACKER_UNANSWERED_MS`, its recorded silence), outside the receipt's 6 s window. A UDP tracker's answer is its connect and
- * scrape packets; a host that does not resolve (ENOTFOUND) is its definitive answer (a 404).
+ * scrape packets; a host that does not resolve (ENOTFOUND) is its definitive answer (a 404). A tracker
+ * that refuses the connection itself on both of its first two attempts (ECONNREFUSED, no route, a TLS
+ * failure: `servedRefusalError`) has answered too: its refusal is the stored outcome (`tracker_refused`,
+ * fix pass 2 F1), read like a silence (`fetch_failed` / `udp_failed`), never retried until patience.
  * `callerSignal`: the receipt's own window, when the receipt replays the stored answer.
  * @param {string} announce @param {string} hash @param {AbortSignal | null} [callerSignal]
  * @returns {Promise<Response>}
@@ -2974,6 +2977,7 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
       pacingHost: tracker.hostname.toLowerCase(),
       freshness: true,
       unansweredAfterMs: STRICT_TRACKER_UNANSWERED_MS,
+      refusalIsOutcome: true,
       callerSignal,
       operate: async (signal) => {
         let address
@@ -3009,6 +3013,7 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
     pacingHost: new URL(url).hostname.toLowerCase(),
     freshness: true,
     unansweredAfterMs: STRICT_TRACKER_UNANSWERED_MS,
+    refusalIsOutcome: true,
     callerSignal,
     operate: async (signal) => {
       try {

@@ -75,6 +75,31 @@ export const REQUEST_DEFERRAL_KEYS = Object.freeze(['reason', 'patienceMs', 'ela
 export const STRICT_UNANSWERED_WINDOWS = Object.freeze({ magnet_metadata: 60_000, announce_scrape: 20_000 })
 /** A silence is recorded only after at least this many network attempts. */
 export const STRICT_UNANSWERED_MIN_ATTEMPTS = 2
+/**
+ * Fix pass 2 (F1): a tracker whose every attempt failed at the connection level, definitively (nothing
+ * listens: ECONNREFUSED; no route: EHOSTUNREACH / ENETUNREACH; no such name; a TLS handshake refused), has
+ * answered: its refusal is the recorded, stored outcome (`unanswered`, reason `tracker_refused`) after
+ * exactly `STRICT_UNANSWERED_MIN_ATTEMPTS` network attempts, inside the kind's own window. It is never
+ * retried until the row's patience runs out (live 360 at 47b1f666: anidex.moe refused every connection
+ * and 33 rows waited 15-29 minutes for it, 15 of them deferred). Only the kinds listed here opt in;
+ * search hosts (nyaa, Anime Tosho) keep retry-until-served.
+ */
+export const STRICT_REFUSED_REASON = 'tracker_refused'
+export const STRICT_REFUSAL_KINDS = Object.freeze(['announce_scrape'])
+const CONNECTION_REFUSAL_CODES = /\b(?:ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_NONAME|EPROTO|CERT_[A-Z_]+|ERR_TLS_[A-Z_]+|ERR_SSL_[A-Z_]+|UNABLE_TO_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)\b/
+/**
+ * Whether one recorded attempt error is a connection-level, definitive refusal (see
+ * `STRICT_REFUSED_REASON`). Over UDP an ICMP port-unreachable surfaces as ECONNRESET on Windows (and
+ * ECONNREFUSED elsewhere): for a UDP exchange a reset can only be that. A timeout, a lost packet, a
+ * reset TCP connection or an HTTP status never is.
+ * @param {unknown} error the attempt's recorded `error` @param {string} [method] the request's method (`UDP`, `GET`)
+ */
+export function servedRefusalError (error, method = 'GET') {
+  const text = String(error || '')
+  if (!/^network: (?:http|udp|dns) /.test(text)) return false
+  if (CONNECTION_REFUSAL_CODES.test(text)) return true
+  return String(method).toUpperCase() === 'UDP' && /^network: udp .*\bECONNRESET\b/.test(text)
+}
 
 /**
  * Served time of a recorded attempt chain: every network attempt's duration plus the delay the
@@ -266,6 +291,21 @@ export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY, una
       const window = request.unanswered
       const kind = String(request?.request?.payload?.kind || '')
       const expectedWindow = Object.hasOwn(unansweredWindows || {}, kind) ? unansweredWindows[kind] : null
+      if (window?.reason === STRICT_REFUSED_REASON) {
+        // A refusal (F1): exactly the minimum attempts, every one a definitive connection-level
+        // refusal, decided inside the kind's window; the policy's next delay is the one it would take.
+        if (request.deferred != null || request.transportMethod !== 'outOfRunOperation' || !STRICT_REFUSAL_KINDS.includes(kind) ||
+            !exactKeys(window, REQUEST_DEFERRAL_KEYS) ||
+            !(Number.isSafeInteger(expectedWindow) && expectedWindow > 0 && expectedWindow <= policy.patienceMs) ||
+            window.patienceMs !== expectedWindow || networkCount !== STRICT_UNANSWERED_MIN_ATTEMPTS ||
+            !attempts.slice(0, networkCount).every(each => each.status == null && servedRefusalError(each.error, request.method)) ||
+            !nonNegInt(window.elapsedMs) || window.elapsedMs !== servedChainMs(attempts) || window.elapsedMs > window.patienceMs ||
+            !attempt.retryable || attempt.ok ||
+            !servedRetryDelayValid(policy, attempt.attempt, {
+              backoffMs: attempt.backoffMs, retryAfterMs: attempt.retryAfterMs, delayMs: window.nextDelayMs
+            })) return 'transport_request_unanswered_invalid'
+        continue
+      }
       if (request.deferred != null || request.transportMethod !== 'outOfRunOperation' ||
           !exactKeys(window, REQUEST_DEFERRAL_KEYS) || window.reason !== REQUEST_DEFERRED_REASON ||
           !(Number.isSafeInteger(expectedWindow) && expectedWindow > 0 && expectedWindow <= policy.patienceMs) ||

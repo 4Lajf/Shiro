@@ -54,6 +54,27 @@ if (process.argv.includes('--child')) {
     await finishProcessWorker({ index, entries: ids.length })
     process.exit(0)
   }
+  if (mode === 'neutral') {
+    // F1: a tracker refusing connections (a neutral outcome) never grows the coordinator's back-off for its
+    // host; relayed as neutral, not as a failure (5 failures would hold the next start for 16 s).
+    const host = 'refusing.tracker.example'
+    if (index === 0) {
+      reportProcessTerminal(ids[0])
+      for (let i = 0; i < 5; i++) pacer.noteOutcome(host, { failed: true, neutral: true })
+      const starts = []
+      for (let i = 0; i < 2; i++) {
+        const release = await pacer.acquire(host, null, { reportsStart: true })
+        const at = Date.now()
+        release.started(at)
+        starts.push(at)
+        release(Date.now())
+      }
+      sendProcessRow({ id: ids[0], process: 0, gapMs: starts[1] - starts[0] })
+    }
+    for (const id of ids) await reportProcessResult(id, true)
+    await finishProcessWorker({ index, entries: ids.length })
+    process.exit(0)
+  }
   if (mode === 'lead-crash') {
     // The scan's own rule (library-search-audit.mjs): a leading process runs one show at a time until its
     // first terminal row, any other two at once. Process 0 dies inside its first show (before any terminal
@@ -198,6 +219,13 @@ await ok('no rotation across processes: a throttle on one IP holds the pooled qu
   const other = rows.find(row => row.process === 1)
   assert.equal(other.relayed, 1, 'process 1 heard the throttle (its S4 steps down too)')
   assert.ok(other.at - throttled.at >= 700, `process 1's next pooled grant waited out the throttle (${other.at - throttled.at} ms)`)
+})
+
+await ok('F1: a neutral outcome (a refused tracker connection) is relayed as neutral and never grows the run pacer back-off', async () => {
+  const { failures, rows } = await run('neutral', [61, 62], 2)
+  assert.deepEqual(failures, [])
+  const row = rows.find(each => each.process === 0)
+  assert.ok(row.gapMs < 1000, `the next start waited only the host's own gap (${row.gapMs} ms), no back-off`)
 })
 
 console.log(`benchmark processes self-test passed (${passed} checks)`)

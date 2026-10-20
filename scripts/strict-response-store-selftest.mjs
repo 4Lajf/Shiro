@@ -781,6 +781,95 @@ try {
     }
   })
 
+  await ok('F1: a tracker that refuses the connection is a stored refusal after two attempts: validated, replayed pinned and in re-execution', async () => {
+    const { STRICT_UNANSWERED_WINDOWS, STRICT_AUTOGRAB_TRANSPORT_V11 } = await import('./strict-transport-v11.mjs')
+    const { createReplayAnswerStore } = await import('./strict-replay.mjs')
+    const { openResponseStoreArchive } = await import('./strict-response-store.mjs')
+    const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
+    const liveDir = path.join(fresh('refused-live'), 'responses')
+    const pinDir = path.join(fresh('refused-pinned'), 'responses')
+    let clock = Date.UTC(2026, 9, 21, 12)
+    const now = () => clock
+    const transportOver = (store) => {
+      const t = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+      t.useAnswerStore({ store })
+      return t
+    }
+    const httpUrl = `http://refusing.tracker.example:6969/scrape?info_hash=${'%AB'.repeat(20)}`
+    const udpUrl = `udp://refusing.tracker.example:6969/scrape?info_hash=${'ab'.repeat(20)}`
+    let asks = 0
+    const ask = (t, method, behaviour) => t.servedOperation({ method, url: method === 'UDP' ? udpUrl : httpUrl, kind: 'announce_scrape',
+      freshness: true, unansweredAfterMs: STRICT_UNANSWERED_WINDOWS.announce_scrape, refusalIsOutcome: true,
+      operate: async () => {
+        asks++
+        if (behaviour === 'never') throw Object.assign(new Error('a replayed row asked the network'), { servedRetryable: false })
+        clock += 2_600
+        throw new Error(method === 'UDP' ? 'network: udp recvmsg ECONNRESET' : 'network: http ECONNREFUSED')
+      } })
+    const read = async (response) => isUnansweredOutcome(response.status, new Uint8Array(await response.clone().arrayBuffer())) ? 'refused' : `answer ${response.status}`
+    let liveLog
+    {
+      const store = openResponseStore({ dir: liveDir, now })
+      const live = transportOver(store)
+      live.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(live, 'GET', 'refuses')), 'refused')
+      assert.equal(asks, 2, 'exactly two attempts, not retry-until-patience')
+      assert.equal(await read(await ask(live, 'UDP', 'refuses')), 'refused', 'a UDP port unreachable (ECONNRESET) too')
+      assert.equal(asks, 4)
+      assert.equal(await read(await ask(live, 'GET', 'never')), 'refused', 'the row asks again: its stored outcome')
+      liveLog = live.takeOutOfRunTrace()
+      store.close()
+    }
+    const [httpRecord, udpRecord, again] = liveLog.requests
+    for (const record of [httpRecord, udpRecord]) {
+      assert.equal(record.unanswered.reason, 'tracker_refused')
+      assert.equal(record.attempts.length, 2)
+      assert.equal(record.unanswered.patienceMs, STRICT_UNANSWERED_WINDOWS.announce_scrape)
+      assert.ok(record.unanswered.elapsedMs < STRICT_UNANSWERED_WINDOWS.announce_scrape)
+    }
+    assert.equal(again.store.from, 'run')
+    assert.equal(liveLog.deferred, null, 'a refusing tracker never defers the row')
+    assert.deepEqual(outOfRunTransportIssues(liveLog, { requireStore: true }), [], 'the report accepts it with the production window')
+    // Forgeries the report refuses: a refusal after a silence, a third attempt, another kind, a padded window.
+    const forged = (mutate) => { const log = structuredClone(liveLog); mutate(log.requests[0]); return outOfRunTransportIssues(log, { requireStore: true }) }
+    const refusedInvalid = ['out_of_run_transport_request_unanswered_invalid']
+    assert.deepEqual(forged(r => { r.attempts[0].error = 'network: http ETIMEDOUT' }), refusedInvalid)
+    assert.deepEqual(forged(r => { r.request.payload.kind = 'magnet_metadata' }), refusedInvalid)
+    assert.deepEqual(forged(r => { r.unanswered.elapsedMs += 1 }), refusedInvalid)
+    assert.deepEqual(forged(r => { r.unanswered.patienceMs = 60_000 }), refusedInvalid)
+    assert.deepEqual(forged(r => {
+      r.attempts.splice(1, 0, { ...r.attempts[0], attempt: 2, retryDelayMs: 2000, backoffMs: 2000 })
+      r.attempts[2].attempt = 3
+      r.attemptCount = 3
+      r.unanswered.elapsedMs = r.attempts.reduce((sum, a) => sum + a.durationMs + (a.retryDelayMs || 0), 0)
+    }), refusedInvalid)
+    const liveAsks = asks
+    {
+      // Pinned: the refusal replays from the source run's store; no network attempt.
+      const store = openResponseStore({ dir: pinDir, reuseFrom: liveDir, now })
+      const pinned = transportOver(store)
+      pinned.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(pinned, 'GET', 'never')), 'refused')
+      assert.equal(await read(await ask(pinned, 'UDP', 'never')), 'refused')
+      const log = pinned.takeOutOfRunTrace()
+      assert.deepEqual(log.requests.map(r => r.store.from), ['reuse', 'reuse'])
+      store.close()
+    }
+    {
+      // Re-execution (the report's replay-only store): the row's own recorded refusal, nothing asked.
+      const replay = createReplayAnswerStore(openResponseStoreArchive(liveDir))
+      replay.beginRow({ strictReplay: { transport: { version: STRICT_AUTOGRAB_TRANSPORT_V11, requests: [], outOfRun: liveLog, responseStore: liveLog.responseStore } } })
+      const t = transportOver(replay)
+      t.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(t, 'GET', 'never')), 'refused')
+      assert.equal(await read(await ask(t, 'UDP', 'never')), 'refused')
+      assert.equal(replay.takeMisses().length, 0)
+      t.takeOutOfRunTrace()
+    }
+    assert.equal(asks, liveAsks, 'pinned and re-executed rows asked nothing')
+  })
+
   await ok('a nyaa Elasticsearch-backend 400 is never kept as an answer, and one an older store kept is never served', async () => {
     const ES_TIMEOUT = 'Elasticsearch has encountered an error: ConnectionTimeout caused by - ReadTimeoutError(Read timed out. (read timeout=10))'
     const bytes = new TextEncoder().encode(ES_TIMEOUT)

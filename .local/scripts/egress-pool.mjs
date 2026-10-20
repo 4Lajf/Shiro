@@ -60,6 +60,7 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import util from 'node:util'
@@ -188,7 +189,75 @@ export function createRedactor (credentials = {}) {
     if (!isClean(value)) throw new EgressPoolError(EGRESS_SECRET_LEAK, `${where} would expose a credential or an egress address`)
     return value
   }
-  return { redact, isClean, assertRedacted }
+  /** True when `text` holds a credential or the proxy host (never an IP check). */
+  function holdsSecret (value) {
+    const text = String(value ?? '')
+    return ordered.some((secret) => text.includes(secret))
+  }
+  return { redact, isClean, assertRedacted, holdsSecret }
+}
+
+/**
+ * Fix pass 2 (F2): an IP address in its one canonical spelling (IPv4 octets without leading zeros,
+ * IPv6 as the URL parser writes it), or null when `text` is not an address.
+ * @param {unknown} text
+ */
+export function canonicalAddress (text) {
+  const value = String(text ?? '').trim()
+  const kind = net.isIP(value)
+  if (kind === 4) return value.split('.').map(Number).join('.')
+  if (kind === 6) {
+    try { return new URL(`http://[${value}]/`).hostname.slice(1, -1).toLowerCase() } catch { return null }
+  }
+  return null
+}
+
+/**
+ * Every address token in `text` (IPv4 and IPv6 literals, on the redactor's token boundaries), canonical.
+ * @param {unknown} value @returns {Set<string>}
+ */
+export function addressTokens (value) {
+  const text = String(value ?? '')
+  const out = new Set()
+  IPV4.lastIndex = 0
+  for (const match of text.matchAll(IPV4)) out.add(match[0].split('.').map(Number).join('.'))
+  IPV6.lastIndex = 0
+  for (const match of text.matchAll(IPV6)) {
+    const canonical = canonicalAddress(match[0])
+    if (canonical) out.add(canonical)
+  }
+  return out
+}
+
+/** Marks the pool's own exit-address lookup (`learnExitAddresses`): it alone may use the diagnostic host unasked. */
+const EXIT_LOOKUP = Symbol('egressExitAddressLookup')
+/** The diagnostic URL an egress's exit address is learned from (one request per egress at pool start). */
+export const EXIT_ADDRESS_LOOKUP_URL = 'https://ip.decodo.com/json'
+/** How often one egress's exit-address lookup is tried before its answers keep the strict check. */
+export const EXIT_ADDRESS_LOOKUP_TRIES = 3
+
+/**
+ * The exit addresses an ip.decodo.com answer names: every string value of its JSON that is a usable
+ * address (not the unspecified one). Never logged.
+ * @param {Uint8Array | string} body @returns {Set<string>}
+ */
+export function exitAddressesOfLookup (body) {
+  const out = new Set()
+  let parsed
+  try { parsed = JSON.parse(Buffer.from(body || []).toString('utf8')) } catch { return out }
+  const walk = (value, depth) => {
+    if (depth > 8 || value == null) return
+    if (typeof value === 'string') {
+      const canonical = canonicalAddress(value)
+      if (canonical && canonical !== '0.0.0.0' && canonical !== '::') out.add(canonical)
+    } else if (Array.isArray(value)) {
+      for (const item of value) walk(item, depth + 1)
+    } else if (typeof value === 'object') {
+      for (const item of Object.values(value)) walk(item, depth + 1)
+    }
+  }
+  walk(parsed, 0)
+  return out
 }
 
 /** Only the short error code of a low-level error survives (`ECONNREFUSED`, `UND_ERR_...`). */
@@ -773,7 +842,8 @@ export async function createEgressPool ({
     } catch {
       throw new EgressPoolError(EGRESS_BAD_REQUEST, 'request url is not a URL')
     }
-    const policy = routeFor(url.hostname, { diagnosticHosts })
+    // The pool's own exit-address lookup (F2) may use its diagnostic host whatever the caller enabled.
+    const policy = routeFor(url.hostname, { diagnosticHosts: spec?.[EXIT_LOOKUP] === true ? [...diagnosticHosts, 'ip.decodo.com'] : diagnosticHosts })
     if (!policy) return { routed: false, reason: 'host_not_routed', host: url.hostname }
     if (url.protocol !== 'https:') throw new EgressPoolError(EGRESS_BAD_REQUEST, 'only https is routed', { host: policy.host })
     const method = String(spec.method || 'GET').toUpperCase()
@@ -858,6 +928,58 @@ export async function createEgressPool ({
     })
   }
 
+  /**
+   * Fix pass 2 (F2): each egress's exit address, learned once (`learnExitAddresses`) and kept only in this
+   * closure: never logged, returned, summarised or written. Label -> canonical addresses.
+   * @type {Map<string, Set<string>>}
+   */
+  const exitAddresses = new Map()
+
+  /**
+   * Ask ip.decodo.com, through each live egress, which address it leaves from (at most
+   * `EXIT_ADDRESS_LOOKUP_TRIES` tries per egress). Resolves the labels learned and the labels still
+   * unknown (their answers keep the strict check: no IP literal at all). Counts as pool traffic.
+   * @param {{ signal?: AbortSignal | null, tries?: number }} [opts]
+   * @returns {Promise<{ learned: string[], unknown: string[] }>}
+   */
+  async function learnExitAddresses ({ signal = null, tries = EXIT_ADDRESS_LOOKUP_TRIES } = {}) {
+    const labels = ports.filter((port) => !retired.has(port)).map(egressLabel)
+    await Promise.all(labels.map(async (label) => {
+      for (let attempt = 0; attempt < tries && !exitAddresses.has(label); attempt++) {
+        if (signal?.aborted) return
+        try {
+          const result = await request({ url: EXIT_ADDRESS_LOOKUP_URL, egress: label, maxAttempts: 1, kind: 'text', signal,
+            [EXIT_LOOKUP]: true })
+          if (result?.routed && result.status === 200) {
+            const found = exitAddressesOfLookup(result.body)
+            if (found.size) exitAddresses.set(label, found)
+          }
+        } catch (error) {
+          if (error?.code === EGRESS_TRAFFIC_CAP) throw error
+        }
+      }
+    }))
+    return { learned: labels.filter((label) => exitAddresses.has(label)), unknown: labels.filter((label) => !exitAddresses.has(label)) }
+  }
+
+  /**
+   * Whether an answer's text would carry a pool secret or a pool exit address into a store or a trace.
+   * A credential or the proxy host anywhere is always refused. When the answering egress's exit address
+   * is known (F2), only the pool's own exit addresses refuse an answer, as whole tokens (a tracker URL,
+   * a version number or a "::" in a title are normal); otherwise any IP literal does (the strict check).
+   * @param {unknown} text @param {string | null} [label] the egress that carried the answer
+   */
+  function answerCarriesAddress (text, label = null) {
+    if (guard.holdsSecret(text)) return true
+    if (label == null || !exitAddresses.has(String(label))) return !guard.isClean(text)
+    if (!exitAddresses.size) return false
+    const tokens = addressTokens(text)
+    for (const known of exitAddresses.values()) {
+      for (const address of known) if (tokens.has(address)) return true
+    }
+    return false
+  }
+
   function summary () {
     const out = {
       version: EGRESS_POOL_VERSION,
@@ -901,6 +1023,10 @@ export async function createEgressPool ({
     assertRedacted: guard.assertRedacted,
     /** Whether a string holds no credential, proxy host or IP literal. */
     isClean: guard.isClean,
+    learnExitAddresses,
+    answerCarriesAddress,
+    /** Whether the exit address of `label` is known (F2): its answers get the exact-address check. */
+    exitAddressKnown: (label) => exitAddresses.has(String(label)),
     [util.inspect.custom] () { return `EgressPool<${EGRESS_POOL_KIND} ${ports.map(egressLabel).join(',')}>` }
   }
   return Object.freeze(pool)
