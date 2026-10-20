@@ -39,6 +39,13 @@ export const RESPONSE_STORE_ENTRY_VERSION = 1
 export const STORED_RESPONSE_HEADERS = Object.freeze(['content-type', 'content-disposition', 'location', 'etag', 'last-modified'])
 /** Where a request record's answer came from. */
 export const RESPONSE_STORE_ORIGINS = Object.freeze(['network', 'run', 'reuse'])
+/**
+ * C2 (benchmark egress pool): a request record's `store.from` may also say `torrent-store`: an
+ * immutable nyaa `.torrent` this run stored from the cross-run torrent store (the bytes an earlier
+ * run was served for that URL, verified against their info hash) instead of the network. Never an
+ * index entry's origin (the entry itself is a `network` write of this run).
+ */
+export const RESPONSE_STORE_RECORD_ORIGINS = Object.freeze([...RESPONSE_STORE_ORIGINS, 'torrent-store'])
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
 const LANE_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
 const SHA256 = /^[a-f0-9]{64}$/

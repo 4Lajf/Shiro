@@ -7,39 +7,71 @@
  *   credentials file; `simulated` exists only inside the fake-network harness, which installs a
  *   simulator under `STRICT_EGRESS_SIMULATOR` (without one it refuses to start, so a live run can
  *   never send pooled traffic out of the laptop's own IP).
+ * - Machine-wide port leases (`acquireEgressPortLeases`): a `decodo-dc` pool first takes an
+ *   exclusive lease on each of its ports (`<credentials dir>/leases/dc-<port>.lease`, dead owners
+ *   reclaimed, anything else fail-closed), so two pooled runs on this machine can never drive the
+ *   same IP at once (each would otherwise run that IP at the laptop's full politeness). Several
+ *   pooled processes use disjoint port ranges (`firstPort`, the probe's `--egress-first-port`).
  * - `forShow(showId)` is one show's binding: `route(host)` names the egress its pooled requests go
  *   out through (`dc-<port>`: `showId mod K`, moved deterministically when an egress retires) and
  *   `fetch()` sends one attempt through it, returning a fetch `Response`. The transport keeps its
- *   own served retry policy, store and per-egress pacing; the pool makes ONE wire attempt per call.
+ *   own served retry policy, store and per-egress pacing; the pool makes ONE wire attempt per call
+ *   and reports when it actually starts (`onStart`). A redirect to a pooled https host stays on the
+ *   egress; any other hop (another host, or a downgrade to http) leaves the pool and goes out
+ *   direct through the caller's `directHop` (the transport paces it like any direct request).
+ * - A response over the request's size limit is final (`response_too_large`, as on the direct
+ *   path), never retried through the metered pool.
+ * - A pooled answer must not carry an IP literal into the run's store: a non-2xx body, or a stored
+ *   header of any answer, that holds one is not an answer (`EGRESS_IP_IN_ANSWER`, retried, never
+ *   stored); only the egress label is recorded.
  * - A traffic cap or an exhausted pool is a run stop: the call throws `STRICT_EGRESS_STOP` (the row
  *   is deferred, never decided), `stopped` is set and the scan launches no new show.
+ * - The traffic ledger (`<progress>/egress-traffic.json`) is persisted AS THE METER GROWS (every
+ *   256 KB or second, on a 2 s timer, and synchronously from `persistTrafficSync`, which the probe
+ *   calls from its signal handler), so a pass that is killed, runs out of memory or loses power
+ *   still counts what it carried up to its last write; the next pass starts from that total (a
+ *   pass without `endedAt` is marked `interrupted`). An unreadable ledger fails closed: the pool
+ *   refuses to start rather than assume nothing was used. The ledger records the true total, even
+ *   past the cap.
  * - `createStrictTorrentCache` adapts the cross-run `.torrent` store (`torrent-store.mjs`) for the
  *   transport: a torrent crosses the pool once across all runs.
  *
  * Secrets: only egress labels leave this file; error messages are rebuilt from error codes.
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  createEgressPool, routeFor, EGRESS_POOL_KIND, EGRESS_TRAFFIC_CAP, EGRESS_POOL_EXHAUSTED, EGRESS_BAD_REQUEST,
-  EGRESS_ABORTED, DEFAULT_TRAFFIC_CAP_BYTES
+  createEgressPool, routeFor, defaultCredentialsPath, EGRESS_POOL_KIND, EGRESS_TRAFFIC_CAP, EGRESS_POOL_EXHAUSTED,
+  EGRESS_BAD_REQUEST, EGRESS_ABORTED, EGRESS_RESPONSE_TOO_LARGE, DEFAULT_TRAFFIC_CAP_BYTES
 } from './egress-pool.mjs'
-import { createTorrentStore, torrentInfoHashes, immutableTorrentUrl, DEFAULT_TORRENT_STORE_ROOT } from './torrent-store.mjs'
+import { createTorrentStore, torrentInfoHashes, immutableTorrentUrl } from './torrent-store.mjs'
 
-export const STRICT_EGRESS_VERSION = 'strict-egress-v1'
+export const STRICT_EGRESS_VERSION = 'strict-egress-v2'
 export const STRICT_EGRESS_KINDS = Object.freeze([EGRESS_POOL_KIND, 'simulated'])
 /** The fake-network harness installs `{ requestImpl }` here; nothing else ever does. */
 export const STRICT_EGRESS_SIMULATOR = Symbol.for('shiru.benchmark.egressSimulator')
 /** `<progress>/egress-traffic.json`: the run's wire bytes through the pool, across its passes. */
 export const STRICT_EGRESS_TRAFFIC_FILE = 'egress-traffic.json'
+export const STRICT_EGRESS_TRAFFIC_VERSION = 'strict-egress-traffic-v2'
 /** The probe's exit code when the pool stopped the run (traffic cap or every egress retired). */
 export const STRICT_EGRESS_STOP_EXIT_CODE = 76
 export const STRICT_EGRESS_STOP = 'STRICT_EGRESS_STOP'
+/** A pooled answer that would carry an IP literal into the store or a trace. */
+export const STRICT_EGRESS_IP_IN_ANSWER = 'EGRESS_IP_IN_ANSWER'
+export const STRICT_EGRESS_LEASE_VERSION = 'strict-egress-lease-v1'
+/** The ledger is rewritten once this many new bytes went through the pool, or this long passed. */
+export const TRAFFIC_PERSIST_BYTES = 256 * 1024
+export const TRAFFIC_PERSIST_MS = 1000
+const TRAFFIC_PERSIST_TIMER_MS = 2000
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
-const MAX_REDIRECTS = 5
+/** fetch's own redirect limit (undici: 20), so a pooled request ends exactly as a direct one. */
+const MAX_REDIRECTS = 20
 /** Response headers a decoded body no longer matches. */
 const DROPPED_RESPONSE_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding'])
+/** The response headers a run stores (scripts/strict-response-store.mjs STORED_RESPONSE_HEADERS). */
+const STORED_HEADER_NAMES = Object.freeze(['content-type', 'content-disposition', 'location', 'etag', 'last-modified'])
 
 /** Fake credentials of the simulated pool: never a real proxy, never sent anywhere. */
 const SIMULATED_CREDENTIALS = Object.freeze({
@@ -65,13 +97,213 @@ function stopError (code) {
   return Object.assign(new Error(`strict_egress_stop:${code}`), { code: STRICT_EGRESS_STOP, egressStop: code, servedRetryable: false })
 }
 
+// ---------------------------------------------------------------- port leases
+
+/** The machine-wide lease directory of the real egress ports: `<credentials dir>/leases` (or SHIRU_EGRESS_LEASE_DIR). */
+export function defaultEgressLeaseDir (credentialsPath = null) {
+  if (process.env.SHIRU_EGRESS_LEASE_DIR) return path.resolve(process.env.SHIRU_EGRESS_LEASE_DIR)
+  return path.join(path.dirname(path.resolve(credentialsPath || defaultCredentialsPath())), 'leases')
+}
+
+/** true alive, false definitely gone, null unverifiable. @param {unknown} pid */
+function ownerAlive (pid) {
+  const numeric = Number(pid)
+  if (!Number.isSafeInteger(numeric) || numeric <= 0) return null
+  try {
+    process.kill(numeric, 0)
+    return true
+  } catch (error) {
+    if (error?.code === 'ESRCH') return false
+    return null
+  }
+}
+
+/** The parsed JSON of `file`; undefined when it does not exist, null when it cannot be read. */
+function readJsonFile (file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch (error) { return error?.code === 'ENOENT' ? undefined : null }
+}
+
+function leaseError (port, message) {
+  return Object.assign(new Error(`egress port dc-${port} ${message}`), { code: 'STRICT_EGRESS_PORT_LEASED' })
+}
+
+/**
+ * Take an exclusive machine-wide lease on each egress port. A lease whose owner is definitely dead
+ * is reclaimed (under a per-port recovery lease, so two resumptions cannot both act on one dead
+ * owner); a live, unverifiable or unreadable one fails closed. On any failure nothing stays held.
+ * Leases are released by `release()` and when the process exits.
+ * @param {{ dir: string, ports: number[], owner?: Record<string, string> }} opts
+ */
+export function acquireEgressPortLeases ({ dir, ports, owner = {} }) {
+  fs.mkdirSync(dir, { recursive: true })
+  const token = crypto.randomBytes(16).toString('hex')
+  const held = []
+  const fileOf = port => path.join(dir, `dc-${port}.lease`)
+  const valid = (lease, port) => !!lease && typeof lease === 'object' && lease.version === STRICT_EGRESS_LEASE_VERSION &&
+    lease.port === port && /^[a-f0-9]{32}$/.test(String(lease.token || '')) && Number.isSafeInteger(lease.pid) && lease.pid > 0
+  const releaseHeld = () => {
+    for (const port of held.splice(0)) {
+      const current = readJsonFile(fileOf(port))
+      if (current?.token === token && current?.pid === process.pid) { try { fs.unlinkSync(fileOf(port)) } catch (_) {} }
+    }
+  }
+  /** Remove the dead owner's lease on `port`, holding the port's recovery lease while deciding. */
+  const reclaimDead = (port, prior) => {
+    const recovery = `${fileOf(port)}.recovery`
+    let fd = null
+    try {
+      fd = fs.openSync(recovery, 'wx')
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+      const holder = readJsonFile(recovery)
+      if (holder && ownerAlive(holder.pid) === false) { try { fs.unlinkSync(recovery) } catch (_) {} ; return }
+      throw leaseError(port, 'is being recovered by another process')
+    }
+    try {
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token }) + '\n')
+      const confirmed = readJsonFile(fileOf(port))
+      if (valid(confirmed, port) && confirmed.token === prior.token && ownerAlive(confirmed.pid) === false) {
+        try { fs.unlinkSync(fileOf(port)) } catch (error) { if (error?.code !== 'ENOENT') throw error }
+      }
+    } finally {
+      try { fs.closeSync(fd) } catch (_) {}
+      try { fs.unlinkSync(recovery) } catch (_) {}
+    }
+  }
+  try {
+    for (const port of ports) {
+      for (let round = 0; ; round++) {
+        if (round >= 4) throw leaseError(port, 'lease could not be acquired')
+        let fd = null
+        try {
+          fd = fs.openSync(fileOf(port), 'wx')
+        } catch (error) {
+          if (error?.code !== 'EEXIST') throw error
+          const prior = readJsonFile(fileOf(port))
+          if (prior === undefined) continue
+          if (!valid(prior, port)) {
+            throw leaseError(port, `has an unreadable lease (${fileOf(port)}); remove it once no pooled run uses this port`)
+          }
+          const alive = ownerAlive(prior.pid)
+          if (alive === true) throw leaseError(port, `is in use by another pooled run (pid ${prior.pid}); use another --egress-first-port range`)
+          if (alive !== false) throw leaseError(port, `is leased by pid ${prior.pid}, which cannot be verified as gone`)
+          reclaimDead(port, prior)
+          continue
+        }
+        try {
+          fs.writeFileSync(fd, JSON.stringify({ version: STRICT_EGRESS_LEASE_VERSION, port, label: `dc-${port}`, pid: process.pid, token,
+            startedAt: new Date().toISOString(), ...owner }) + '\n')
+          fs.fsyncSync(fd)
+        } finally {
+          fs.closeSync(fd)
+        }
+        held.push(port)
+        break
+      }
+    }
+  } catch (error) {
+    releaseHeld()
+    throw error
+  }
+  const onExit = () => releaseHeld()
+  process.once('exit', onExit)
+  return Object.freeze({
+    dir,
+    ports: Object.freeze([...held]),
+    release () {
+      process.removeListener('exit', onExit)
+      releaseHeld()
+    }
+  })
+}
+
+// ---------------------------------------------------------------- traffic ledger
+
+/**
+ * The wire bytes earlier passes of this run carried through the pool (0 for a new run).
+ * `strict`: a ledger that exists but cannot be read throws (the pool fails closed).
+ * @param {string} progressDir @param {{ strict?: boolean }} [opts]
+ */
+export function readEgressTraffic (progressDir, { strict = false } = {}) {
+  const file = path.join(progressDir, STRICT_EGRESS_TRAFFIC_FILE)
+  const empty = { totalWireBytes: 0, passes: [], exists: false }
+  const raw = readJsonFile(file)
+  if (raw === undefined) return empty
+  const total = Number(raw?.totalWireBytes)
+  if (raw && Number.isSafeInteger(total) && total >= 0 && Array.isArray(raw.passes)) {
+    return { totalWireBytes: total, passes: raw.passes, exists: true }
+  }
+  if (strict) {
+    throw Object.assign(new Error(`strict_egress_traffic_ledger_unreadable: ${file} exists but cannot be read, so the run's ` +
+      'traffic so far is unknown; the pool refuses to start (repair the file, or move it aside deliberately)'), { code: 'STRICT_EGRESS_LEDGER_UNREADABLE' })
+  }
+  return empty
+}
+
+/**
+ * The run's traffic ledger for one pass: the earlier passes' total (an interrupted pass counts what
+ * it persisted), rewritten atomically as this pass's meter grows, and closed with its summary.
+ * @param {string} progressDir @param {{ capBytes: number, now?: () => number }} opts
+ */
+export function openEgressTrafficLedger (progressDir, { capBytes, now = Date.now }) {
+  const earlier = readEgressTraffic(progressDir, { strict: true })
+  const file = path.join(progressDir, STRICT_EGRESS_TRAFFIC_FILE)
+  const passes = earlier.passes.map(pass => pass && typeof pass === 'object' && pass.endedAt == null ? { ...pass, interrupted: true } : pass)
+  const pass = { startedAt: new Date(now()).toISOString(), endedAt: null, pid: process.pid, wireBytes: 0 }
+  let lastBytes = -1
+  let lastAt = -Infinity
+  let closed = false
+  const write = (totalWireBytes, extra = {}) => {
+    pass.wireBytes = Math.max(0, totalWireBytes - earlier.totalWireBytes)
+    const out = { version: STRICT_EGRESS_TRAFFIC_VERSION, capBytes, totalWireBytes, updatedAt: new Date(now()).toISOString(),
+      passes: [...passes, { ...pass, ...extra }] }
+    fs.mkdirSync(progressDir, { recursive: true })
+    const temp = `${file}.${process.pid}.tmp`
+    const fd = fs.openSync(temp, 'w')
+    try {
+      fs.writeFileSync(fd, `${JSON.stringify(out, null, 2)}\n`)
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
+    fs.renameSync(temp, file)
+    lastBytes = totalWireBytes
+    lastAt = now()
+    return out
+  }
+  return {
+    file,
+    earlierBytes: earlier.totalWireBytes,
+    interruptedPasses: passes.filter(entry => entry?.interrupted).length,
+    /** Persist the running total when it grew by TRAFFIC_PERSIST_BYTES or TRAFFIC_PERSIST_MS passed (or `force`). */
+    note (totalWireBytes, { force = false } = {}) {
+      if (closed || totalWireBytes === lastBytes) return false
+      if (!force && totalWireBytes - lastBytes < TRAFFIC_PERSIST_BYTES && now() - lastAt < TRAFFIC_PERSIST_MS) return false
+      write(totalWireBytes)
+      return true
+    },
+    /** The pass's end: its total and summary (labels and byte counts only). */
+    close (totalWireBytes, summary) {
+      if (closed) return null
+      closed = true
+      return write(totalWireBytes, { endedAt: new Date(now()).toISOString(), summary })
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the pool, per show
+
 /**
  * @param {object} opts
  * @param {'decodo-dc' | 'simulated'} opts.kind
  * @param {number} opts.size K egresses
+ * @param {number} [opts.firstPort] the first port of this process's range (disjoint ranges per process)
  * @param {number} [opts.trafficCapBytes]
- * @param {number} [opts.trafficUsedBytes] what earlier passes of this run carried
+ * @param {number} [opts.trafficUsedBytes] what earlier passes of this run carried (tests; a probe passes `trafficLedgerDir`)
+ * @param {string} [opts.trafficLedgerDir] the run's progress directory: read the ledger (fail closed) and persist it as the meter grows
  * @param {string} [opts.credentialsPath]
+ * @param {string | false} [opts.leaseDir] machine-wide port leases (default for real `decodo-dc` credentials:
+ *   `defaultEgressLeaseDir`; `false` = none). Test seams (`credentials`) take no lease unless given one.
  * @param {(url: string, init: any) => Promise<Response>} opts.rawFetch direct fetch, for a redirect off the pooled hosts
  * @param {number} [opts.attemptTimeoutMs] the transport's own per-attempt timeout (the pool's is a little longer)
  * @param {Function} [opts.requestImpl] test seam (decodo-dc only)
@@ -80,14 +312,17 @@ function stopError (code) {
  * @param {number} [opts.retireAfter] consecutive proxy failures that retire an egress (the pool's default)
  */
 export async function createStrictEgress ({
-  kind, size, trafficCapBytes = DEFAULT_TRAFFIC_CAP_BYTES, trafficUsedBytes = 0, credentialsPath, rawFetch,
-  attemptTimeoutMs = 30000, requestImpl, dispatcherFactory, credentials, retireAfter
+  kind, size, firstPort, trafficCapBytes = DEFAULT_TRAFFIC_CAP_BYTES, trafficUsedBytes = 0, trafficLedgerDir = null, credentialsPath,
+  leaseDir = undefined, rawFetch, attemptTimeoutMs = 30000, requestImpl, dispatcherFactory, credentials, retireAfter
 }) {
   if (!STRICT_EGRESS_KINDS.includes(kind)) throw new Error(`--egress-pool must be one of ${STRICT_EGRESS_KINDS.join(', ')}`)
   if (typeof rawFetch !== 'function') throw new Error('strict_egress_raw_fetch_required')
-  const common = { size, trafficCapBytes, trafficUsedBytes, maxAttempts: 1, attemptTimeoutMs: attemptTimeoutMs + 5000,
-    ...(retireAfter != null ? { retireAfter } : {}) }
+  const ledger = trafficLedgerDir ? openEgressTrafficLedger(trafficLedgerDir, { capBytes: trafficCapBytes }) : null
+  const usedBytes = ledger ? ledger.earlierBytes : trafficUsedBytes
+  const common = { size, ...(firstPort != null ? { firstPort } : {}), trafficCapBytes, trafficUsedBytes: usedBytes, maxAttempts: 1,
+    attemptTimeoutMs: attemptTimeoutMs + 5000, ...(retireAfter != null ? { retireAfter } : {}) }
   let pool
+  let leases = null
   if (kind === 'simulated') {
     const simulator = globalThis[STRICT_EGRESS_SIMULATOR]
     if (!simulator || typeof simulator.requestImpl !== 'function') {
@@ -97,36 +332,72 @@ export async function createStrictEgress ({
       dispatcherFactory: ({ label }) => Object.freeze({ simulatedEgress: label }) })
   } else {
     pool = await createEgressPool({ ...common, credentialsPath, requestImpl, dispatcherFactory, credentials })
+    // Real IPs: one pooled run per IP on this machine (a test seam takes a lease only when given a directory).
+    const dir = leaseDir === false ? null : leaseDir || (credentials ? null : defaultEgressLeaseDir(credentialsPath))
+    if (dir) {
+      try {
+        leases = acquireEgressPortLeases({ dir, ports: pool.labels.map(label => Number(label.slice(3))) })
+      } catch (error) {
+        await pool.close()
+        throw error
+      }
+    }
   }
   /** @type {null | { code: string }} */
   let stopped = null
   const stopListeners = new Set()
+  const persistTraffic = (force = false) => {
+    try { ledger?.note(pool.meter.totalBytes, { force }) } catch (_) {}
+  }
   const markStop = (code) => {
     if (!stopped) {
       stopped = { code }
+      persistTraffic(true)
       for (const listener of stopListeners) { try { listener(stopped) } catch (_) {} }
     }
     return stopError(code)
   }
+  const persistTimer = ledger ? setInterval(() => persistTraffic(false), TRAFFIC_PERSIST_TIMER_MS) : null
+  persistTimer?.unref?.()
+  persistTraffic(true)
 
   // Earlier passes of this run already used up its traffic cap: stopped before any request.
   if (pool.meter.capReached) markStop(EGRESS_TRAFFIC_CAP)
 
   /** One pooled wire attempt (redirects on pooled hosts stay on the egress). */
-  async function send ({ url, method, headers, signal, label }) {
+  async function send ({ url, method, headers, signal, label, maxResponseBytes, onStart }) {
     try {
-      return await pool.request({ url, method, headers, signal, egress: label, maxAttempts: 1, kind: 'text' })
+      return await pool.request({ url, method, headers, signal, egress: label, maxAttempts: 1, kind: 'text',
+        ...(Number.isSafeInteger(maxResponseBytes) && maxResponseBytes > 0 ? { maxResponseBytes } : {}),
+        ...(typeof onStart === 'function' ? { onStart } : {}) })
     } catch (error) {
       if (error?.code === EGRESS_TRAFFIC_CAP || error?.code === EGRESS_POOL_EXHAUSTED) throw markStop(error.code)
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('aborted'), { name: 'AbortError' })
       const code = /^[A-Z_]{3,40}$/.test(String(error?.code || '')) ? error.code : 'EGRESS_UNKNOWN'
       const cause = /^[A-Za-z_][A-Za-z0-9_]{1,40}$/.test(String(error?.causeCode || '')) ? `:${error.causeCode}` : ''
+      // An answer over the size limit is final, exactly as on the direct path (`response_too_large`).
+      if (code === EGRESS_RESPONSE_TOO_LARGE) {
+        throw Object.assign(new Error(`egress_failed:${code}:response_too_large`), { servedRetryable: false, egressCode: code })
+      }
       // A proxy-level failure, a timeout or a retired egress: the transport retries the request
       // (re-bound after a retirement); a request the pool refuses outright is not retried.
       throw Object.assign(new Error(`egress_failed:${code}${cause}`), {
         servedRetryable: code !== EGRESS_BAD_REQUEST && code !== EGRESS_ABORTED, egressCode: code
       })
+    } finally {
+      persistTraffic(false)
     }
+  }
+
+  /** Whether a pooled answer would carry an IP literal (or a credential) into the store. */
+  function carriesAddress (result) {
+    for (const name of STORED_HEADER_NAMES) {
+      const value = result.headers?.[name]
+      if (value != null && !pool.isClean(Array.isArray(value) ? value.join(', ') : String(value))) return true
+    }
+    const status = Number(result.status)
+    if (status >= 200 && status <= 299) return false
+    return !pool.isClean(Buffer.from(result.body || []).toString('latin1'))
   }
 
   function toResponse (result, url) {
@@ -160,22 +431,30 @@ export async function createStrictEgress ({
       },
       /**
        * One attempt through `label`. Follows redirects like fetch (`redirect: 'follow'`, the default):
-       * a hop to a pooled host stays on the egress, any other hop goes direct.
-       * @param {{ url: string, method?: string, headers?: Record<string, string>, redirect?: string, signal?: AbortSignal, label: string }} request
+       * a hop to a pooled https host stays on the egress; any other hop leaves the pool and is fetched
+       * direct by `directHop` (the caller paces it as its own host's request), else `rawFetch`.
+       * @param {{ url: string, method?: string, headers?: Record<string, string>, redirect?: string, signal?: AbortSignal,
+       *   label: string, maxResponseBytes?: number, onStart?: () => void, directHop?: (url: string, init: any) => Promise<Response> }} request
        */
-      async fetch ({ url, method = 'GET', headers = {}, redirect = 'follow', signal, label }) {
+      async fetch ({ url, method = 'GET', headers = {}, redirect = 'follow', signal, label, maxResponseBytes, onStart, directHop }) {
         let current = String(url)
         for (let hop = 0; ; hop++) {
-          const result = await send({ url: current, method, headers, signal, label })
+          const result = await send({ url: current, method, headers, signal, label, maxResponseBytes, onStart })
           const location = result.headers?.location
-          if (redirect === 'manual' || !REDIRECT_STATUSES.has(Number(result.status)) || !location || hop >= MAX_REDIRECTS) {
+          if (redirect === 'manual' || !REDIRECT_STATUSES.has(Number(result.status)) || !location) {
+            if (carriesAddress(result)) {
+              throw Object.assign(new Error(`egress_failed:${STRICT_EGRESS_IP_IN_ANSWER}`), { servedRetryable: true, egressCode: STRICT_EGRESS_IP_IN_ANSWER })
+            }
             return toResponse(result, current)
           }
           if (redirect === 'error') throw Object.assign(new TypeError('fetch failed: redirect'), { servedRetryable: false })
+          // As fetch: past its redirect limit a request fails (a network error), it never returns the 3xx.
+          if (hop >= MAX_REDIRECTS) throw Object.assign(new TypeError('fetch failed'), { cause: new Error('redirect count exceeded') })
           const next = new URL(String(Array.isArray(location) ? location[0] : location), current).href
-          if (!routeFor(new URL(next).hostname) || new URL(next).protocol !== 'https:') {
-            const direct = await rawFetch(next, { method, headers, signal, redirect })
-            return direct
+          const nextUrl = new URL(next)
+          if (!routeFor(nextUrl.hostname) || nextUrl.protocol !== 'https:') {
+            const init = { method, headers, signal, redirect }
+            return typeof directHop === 'function' ? directHop(next, init) : rawFetch(next, init)
           }
           current = next
         }
@@ -189,32 +468,42 @@ export async function createStrictEgress ({
     get stopped () { return stopped },
     onStop (listener) { stopListeners.add(listener); return () => stopListeners.delete(listener) },
     get labels () { return pool.labels },
+    get leasedPorts () { return leases ? leases.ports : null },
     forShow,
     summary: () => ({ version: STRICT_EGRESS_VERSION, kind, ...pool.summary(), stopped }),
     get meter () { return pool.meter },
-    close: () => pool.close()
+    /** The run's earlier passes' bytes and interrupted passes (from the ledger), for the log. */
+    ledger: ledger ? Object.freeze({ file: ledger.file, earlierBytes: ledger.earlierBytes, interruptedPasses: ledger.interruptedPasses }) : null,
+    /** Write the ledger now (synchronously): the probe's signal handler calls this before exiting. */
+    persistTrafficSync: () => persistTraffic(true),
+    /**
+     * End this pass: persist its total and summary in the ledger (when there is one), release the
+     * port leases and close the pool. `extra` joins the summary (the torrent store, the SeaDex listing).
+     * @param {Record<string, unknown>} [extra]
+     */
+    async close (extra = {}) {
+      if (persistTimer) clearInterval(persistTimer)
+      let written = null
+      try {
+        if (ledger) written = ledger.close(pool.meter.totalBytes, { version: STRICT_EGRESS_VERSION, kind, ...pool.summary(), stopped, ...extra })
+      } finally {
+        leases?.release()
+        await pool.close()
+      }
+      return written
+    }
   })
 }
 
-/** The wire bytes earlier passes of this run carried through the pool (0 for a new run). @param {string} progressDir */
-export function readEgressTraffic (progressDir) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(progressDir, STRICT_EGRESS_TRAFFIC_FILE), 'utf8'))
-    const total = Number(raw?.totalWireBytes)
-    return { totalWireBytes: Number.isSafeInteger(total) && total >= 0 ? total : 0, passes: Array.isArray(raw?.passes) ? raw.passes : [] }
-  } catch (_) {
-    return { totalWireBytes: 0, passes: [] }
-  }
-}
-
 /**
- * Record one pass's pool summary (labels and byte counts only) and the run's running total.
+ * Record one pass's pool summary (labels and byte counts only) and the run's running total, for a
+ * pool opened without a ledger directory (tests).
  * @param {string} progressDir @param {any} summary `createStrictEgress().summary()` @param {{ startedAt: string, endedAt: string }} pass
  */
 export function writeEgressTraffic (progressDir, summary, pass) {
-  const earlier = readEgressTraffic(progressDir)
+  const earlier = readEgressTraffic(progressDir, { strict: true })
   const out = {
-    version: STRICT_EGRESS_VERSION,
+    version: STRICT_EGRESS_TRAFFIC_VERSION,
     capBytes: summary?.meter?.capBytes ?? null,
     totalWireBytes: summary?.meter?.totalWireBytes ?? earlier.totalWireBytes,
     passes: [...earlier.passes, { ...pass, summary }]
@@ -233,10 +522,18 @@ export function writeEgressTraffic (progressDir, summary, pass) {
  * served body under its own info hash. It is keyed by the URL, never by the hash a caller hopes
  * for, so it serves exactly what the network would: a caller that expects another torrent still
  * gets (and refuses) this one. Every failure is swallowed: the store only saves traffic.
+ *
+ * Deviation (documented, owner C2 "each .torrent crosses the pool once across ALL runs"): a torrent
+ * deleted from nyaa after an earlier run stored it is still answered 200 from here; the transport
+ * records such an answer as `store.from: 'torrent-store'`. Existence is decided by the walk's own
+ * fresh nyaa view check, never by this store. Root: `opts.root` (the probe's `--torrent-store`),
+ * else `SHIRU_TORRENT_STORE`, else the shared `D:/Projekty/Shiru/.local/torrent-store`; a run family
+ * that must not share history with other runs gives its own root.
  * @param {{ root?: string }} [opts]
  */
-export function createStrictTorrentCache ({ root = DEFAULT_TORRENT_STORE_ROOT } = {}) {
-  const store = createTorrentStore({ root })
+export function createStrictTorrentCache ({ root = undefined } = {}) {
+  // No root: `createTorrentStore`'s own default (SHIRU_TORRENT_STORE, else the shared store).
+  const store = createTorrentStore(root ? { root } : {})
   const counters = { lookups: 0, hits: 0, remembered: 0, notTorrent: 0 }
   return Object.freeze({
     root: store.root,

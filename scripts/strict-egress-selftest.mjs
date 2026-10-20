@@ -17,13 +17,14 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import bencode from 'bencode'
 
-const { createStrictEgress, createStrictTorrentCache, STRICT_EGRESS_STOP } = await import('../.local/scripts/strict-egress.mjs')
+const { createStrictEgress, createStrictTorrentCache, readEgressTraffic, STRICT_EGRESS_STOP } = await import('../.local/scripts/strict-egress.mjs')
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
 const { torrentInfoHashes } = await import('../.local/scripts/torrent-store.mjs')
-const { createSeadexDatabase, seadexShowRequestAnilistId, seadexDatabasePageUrl } = await import('../.local/scripts/strict-seadex-database.mjs')
+const { createSeadexDatabase, createTransportSeadexDatabase, seadexShowRequestAnilistId, seadexDatabasePageUrl } = await import('../.local/scripts/strict-seadex-database.mjs')
 const { createHostPacer, STRICT_EGRESS_HOST_PACING, egressScheduleGroup } = await import('./strict-host-pacing.mjs')
 const { openResponseStore } = await import('./strict-response-store.mjs')
-const { servedRequestIssue: requestIssue, servedRetryPolicy } = await import('./strict-transport-v11.mjs')
+const { servedRequestIssue: requestIssue, servedRetryPolicy, storedAnswerIssue } = await import('./strict-transport-v11.mjs')
+const { spawnSync } = await import('node:child_process')
 const servedRequestIssue = (record) => requestIssue(record, { policy: servedRetryPolicy(FAST_POLICY) })
 const { seadexTorrentsFromResponse } = await import('../common/modules/anime/seadex.js')
 
@@ -155,8 +156,8 @@ await ok('each egress carries the laptop\'s nyaa politeness: <= 2 in flight, >= 
   for (const call of origin.calls) assert.match(String(call.headers['accept-encoding']), /gzip/)
   const summary = egress.summary()
   for (const row of summary.egresses) {
-    assert.equal(row.hosts['nyaa.si'].maxInFlightSeen <= 2, true)
-    assert.ok(row.hosts['nyaa.si'].minStartGapSeenMs >= 590)
+    assert.equal(row.hosts.nyaa.maxInFlightSeen <= 2, true)
+    assert.ok(row.hosts.nyaa.minStartGapSeenMs >= 590)
   }
 })
 
@@ -315,6 +316,305 @@ await ok('the whole SeaDex listing answers each show exactly as its own per-show
   assert.equal(record.sourceValidation.valid, true)
   assert.deepEqual(record.seadexDatabase, { version: 'strict-seadex-database-v1' })
   assert.equal(servedRequestIssue(record), null)
+})
+
+// ---------------------------------------------------------------- fix pass (review of 50f40783)
+
+const showUrl = id => `https://releases.moe/api/collections/entries/records?expand=trs&filter=alID=${id}&perPage=50`
+/** A show transport with its own served policy (patience in ms) over a shared store and pacer. */
+function policyTransport ({ policy, store, pacer, fetchImpl = directFetch, ...extra }) {
+  return createStrictAutoGrabTransport({ deterministic: true, fetchImpl, rawFetchImpl: fetchImpl, servedRetryPolicy: policy,
+    responseStore: store, hostPacer: pacer, ...extra })
+}
+/** An origin behind the pool scripted per (egress label, url, attempt number). */
+function scriptedPool (script) {
+  const calls = []
+  const requestImpl = async (url, { dispatcher, headers }) => {
+    const label = dispatcher.label
+    const n = calls.filter(call => call.url === url).length + 1
+    calls.push({ url, label, at: Date.now(), headers })
+    await sleep(15)
+    const answer = script({ url, label, n }) || { status: 200, body: 'ok' }
+    const body = Buffer.isBuffer(answer.body) ? answer.body : Buffer.from(String(answer.body ?? ''))
+    return { statusCode: answer.status ?? 200, headers: { 'content-type': 'text/html', ...(answer.headers || {}) }, body: (async function * () { yield body })() }
+  }
+  return { requestImpl, calls }
+}
+
+await ok('a SeaDex listing load out of patience fails only itself: a later show loads the listing again once releases.moe is back', async () => {
+  let healthy = false
+  const page = { page: 1, perPage: 500, totalItems: 1, totalPages: 1, items: [{ id: 'a', alID: 5, incomplete: false, expand: { trs: [] } }] }
+  const asked = []
+  const origin = async (input) => {
+    asked.push(healthy)
+    return healthy
+      ? new Response(JSON.stringify(page), { status: 200, headers: { 'content-type': 'application/json' } })
+      : new Response('down', { status: 503 })
+  }
+  const store = openResponseStore({ dir: path.join(tmp, 'seadex-outage'), lane: 'main' })
+  const pacer = createHostPacer()
+  const loads = []
+  // The listing's patience (150 ms) is far shorter than the outage: every load during it fails.
+  const database = createTransportSeadexDatabase({
+    newTransport: () => policyTransport({ policy: { baseDelayMs: 5, maxDelayMs: 20, patienceMs: 150 }, store, pacer, fetchImpl: origin }),
+    onLoad: load => loads.push(load)
+  })
+  const show = async (runId) => {
+    const transport = policyTransport({ policy: { baseDelayMs: 5, maxDelayMs: 50, patienceMs: 1200 }, store, pacer, fetchImpl: origin, seadexDatabase: database })
+    transport.beginRun({ runId })
+    let outcome
+    try { outcome = (await transport.globalFetch(showUrl(5), { method: 'GET' })).status } catch (error) { outcome = error?.code }
+    return { outcome, trace: await transport.endRun(runId) }
+  }
+  const during = await show('seadex-outage-a')
+  assert.equal(during.outcome, 'STRICT_REQUEST_DEFERRED', 'the show asking during the outage is deferred')
+  assert.ok(loads.length >= 2 && loads.every(load => !load.ok), 'each of its retries started a new load')
+  assert.ok(loads.every(load => load.trace.deferred?.reason === 'patience_exhausted'), 'each failed load deferred only its own log')
+  healthy = true
+  const after = await show('seadex-outage-b')
+  assert.equal(after.outcome, 200, 'a show after the recovery is served (before the fix: run_deferred forever)')
+  assert.equal(loads.at(-1).ok, true)
+  assert.equal(loads.at(-1).trace.deferred, null)
+  assert.equal(after.trace.requests[0].attempts.at(-1).ok, true)
+  assert.equal(database.summary().failedLoads, loads.length - 1)
+})
+
+await ok('a row-scoped (fresh) request never waits on another show\'s claim of the same URL; a claim wait never spends patience', async () => {
+  async function scenario (withOther, url, label) {
+    let firstOnB = true
+    const origin = scriptedPool(({ label: egressLabel }) => {
+      if (egressLabel === 'dc-10001') return { status: 503, body: 'busy' } // show 2's IP: throttled throughout
+      if (firstOnB) { firstOnB = false; return { status: 429, body: 'slow', headers: { 'retry-after': '1' } } } // show 3's IP: one 429
+      return { status: 200, body: '<html>view</html>' }
+    })
+    const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: origin.requestImpl,
+      dispatcherFactory: ({ label: dispatcherLabel }) => ({ label: dispatcherLabel }), rawFetch: directFetch, attemptTimeoutMs: 5000 })
+    const store = openResponseStore({ dir: path.join(tmp, label), lane: 'main' })
+    const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+    const storeInflight = new Map()
+    const run = async (id) => {
+      const transport = policyTransport({ policy: { baseDelayMs: 50, maxDelayMs: 200, patienceMs: 2500 }, store, pacer, storeInflight, egress: egress.forShow(id) })
+      transport.takeOutOfRunTrace({ rowStart: true, rowId: String(id) })
+      let outcome
+      try { outcome = (await transport.fetchPostCascadeVerification(url)).status } catch (error) { outcome = error?.code }
+      return { id, outcome, record: transport.takeOutOfRunTrace().requests[0] }
+    }
+    const other = withOther ? run(2) : null
+    await sleep(50)
+    const b = await run(3)
+    const a = other ? await other : null
+    await egress.close()
+    return { a, b }
+  }
+  // Fresh (a nyaa view: row-scoped): B never waits for A.
+  const freshSerial = await scenario(false, 'https://nyaa.si/view/4242', 'claim-fresh-serial')
+  const freshShared = await scenario(true, 'https://nyaa.si/view/4242', 'claim-fresh-shared')
+  assert.equal(freshSerial.b.outcome, 200)
+  assert.equal(freshShared.b.outcome, 200, 'B is served exactly as serially (before the fix: deferred on A\'s claim)')
+  assert.equal(freshShared.a.outcome, 'STRICT_REQUEST_DEFERRED', 'A is deferred by its own IP')
+  assert.ok(Date.parse(freshShared.b.record.attempts[0].startedAt) - Date.parse(freshShared.b.record.startedAt) < 1000, 'B asked at once')
+  // Not fresh (a search answer, shared by every row): B waits for A's claim, then asks itself with its own full patience.
+  const sharedKey = await scenario(true, 'https://nyaa.si/?page=rss&q=claim', 'claim-shared-key')
+  assert.equal(sharedKey.a.outcome, 'STRICT_REQUEST_DEFERRED')
+  assert.equal(sharedKey.b.outcome, 200, 'the wait on A\'s claim is not B\'s patience')
+  assert.equal(sharedKey.b.record.deferred, undefined)
+  assert.ok(Date.parse(sharedKey.b.record.attempts[0].startedAt) - Date.parse(sharedKey.b.record.startedAt) >= 2000, 'B did wait on A\'s claim')
+})
+
+await ok('a torrent-store answer keeps its own provenance (store.from torrent-store) and passes the report\'s binding checks', async () => {
+  const torrent = torrentOf('provenance.mkv')
+  let deleted = false
+  const origin = async () => deleted ? new Response('Not Found', { status: 404 }) : new Response(torrent, { status: 200, headers: { 'content-type': 'application/x-bittorrent' } })
+  const torrentCache = createStrictTorrentCache({ root: path.join(tmp, 'torrent-store-provenance') })
+  const fetchOnce = async (label) => {
+    const transport = policyTransport({ policy: FAST_POLICY, store: openResponseStore({ dir: path.join(tmp, label), lane: 'main' }), pacer: createHostPacer(), fetchImpl: origin, torrentCache })
+    transport.takeOutOfRunTrace({ rowStart: true, rowId: '1' })
+    const response = await transport.fetchPostCascadeVerification('https://nyaa.si/download/4321.torrent')
+    const log = transport.takeOutOfRunTrace()
+    return { status: response.status, record: log.requests[0], log }
+  }
+  const first = await fetchOnce('provenance-1')
+  assert.equal(first.record.store.from, 'network')
+  assert.equal(first.record.torrentStore, undefined)
+  deleted = true // nyaa deletes the torrent: the documented deviation still answers it from the store
+  const second = await fetchOnce('provenance-2')
+  assert.equal(second.status, 200)
+  assert.equal(second.record.store.from, 'torrent-store', 'never reported as a network answer')
+  assert.equal(second.record.torrentStore.infoHash, torrentInfoHashes(torrent).v1)
+  assert.equal(storedAnswerIssue(second.record, second.log.responseStore), null)
+  assert.equal(servedRequestIssue(second.record), null)
+  assert.equal(storedAnswerIssue({ ...second.record, torrentStore: undefined }, second.log.responseStore), 'transport_stored_answer_malformed')
+  assert.equal(storedAnswerIssue({ ...first.record, torrentStore: { infoHash: 'f'.repeat(40) } }, first.log.responseStore), 'transport_stored_answer_malformed')
+  // SHIRU_TORRENT_STORE is honoured when no root is given.
+  const previous = process.env.SHIRU_TORRENT_STORE
+  process.env.SHIRU_TORRENT_STORE = path.join(tmp, 'torrent-store-env')
+  try {
+    assert.equal(createStrictTorrentCache().root, path.resolve(tmp, 'torrent-store-env'))
+  } finally {
+    if (previous == null) delete process.env.SHIRU_TORRENT_STORE
+    else process.env.SHIRU_TORRENT_STORE = previous
+  }
+})
+
+await ok('an http URL on a pooled host stays direct (served exactly as without the pool)', async () => {
+  const origin = scriptedPool(() => ({ status: 200, body: '<html>pooled</html>' }))
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000 })
+  const transport = policyTransport({ policy: FAST_POLICY, store: openResponseStore({ dir: path.join(tmp, 'http-direct'), lane: 'main' }),
+    pacer: createHostPacer(STRICT_EGRESS_HOST_PACING), egress: egress.forShow(7) })
+  transport.takeOutOfRunTrace({ rowStart: true, rowId: '7' })
+  const before = directCalls.length
+  const response = await transport.fetchPostCascadeVerification('http://nyaa.si/view/123')
+  assert.equal(response.status, 200)
+  assert.equal(directCalls.length, before + 1, 'went direct')
+  assert.equal(origin.calls.length, 0, 'never offered to the pool')
+  const record = transport.takeOutOfRunTrace().requests[0]
+  assert.equal(record.egress, undefined)
+  assert.equal(servedRequestIssue(record), null)
+  await egress.close()
+})
+
+await ok('a pooled answer over the request\'s size limit is final (response_too_large), never retried through the pool', async () => {
+  const origin = scriptedPool(() => ({ status: 200, body: Buffer.alloc(13 * 1024 * 1024, 0x61), headers: { 'content-type': 'application/octet-stream' } }))
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000 })
+  const transport = policyTransport({ policy: FAST_POLICY, store: openResponseStore({ dir: path.join(tmp, 'too-large'), lane: 'main' }),
+    pacer: createHostPacer(STRICT_EGRESS_HOST_PACING), egress: egress.forShow(1) })
+  transport.takeOutOfRunTrace({ rowStart: true, rowId: '1' })
+  await assert.rejects(transport.fetchPostCascadeVerification('https://nyaa.si/download/99.torrent'), /response_too_large/)
+  const record = transport.takeOutOfRunTrace().requests[0]
+  assert.equal(record.attempts.length, 1)
+  assert.equal(record.attempts[0].retryable, false)
+  assert.equal(origin.calls.length, 1, 'one trip through the metered pool')
+  await egress.close()
+})
+
+await ok('redirects: a hop off the pool is a paced direct request; past the redirect limit the request fails like fetch', async () => {
+  const origin = scriptedPool(({ url }) => {
+    if (url.endsWith('/view/700')) return { status: 302, body: '', headers: { location: 'https://storage.example.org/file/700' } }
+    if (url.endsWith('/view/701')) return { status: 302, body: '', headers: { location: 'https://nyaa.si/view/701' } }
+    return { status: 200, body: 'x' }
+  })
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: async () => { throw new Error('the pool must not fetch a hop itself') }, attemptTimeoutMs: 5000 })
+  const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+  const transport = policyTransport({ policy: { baseDelayMs: 5, maxDelayMs: 20, patienceMs: 300 }, store: openResponseStore({ dir: path.join(tmp, 'redirects'), lane: 'main' }),
+    pacer, egress: egress.forShow(1) })
+  transport.takeOutOfRunTrace({ rowStart: true, rowId: '1' })
+  const before = directCalls.length
+  const response = await transport.fetchPostCascadeVerification('https://nyaa.si/view/700')
+  assert.equal(await response.text(), 'direct')
+  assert.equal(directCalls.at(-1), 'https://storage.example.org/file/700')
+  assert.equal(directCalls.length, before + 1)
+  assert.equal(pacer.stats()['host:storage.example.org'].granted, 1, 'the direct hop took its own host\'s pacing slot')
+  await assert.rejects(transport.fetchPostCascadeVerification('https://nyaa.si/view/701'), error => error.code === 'STRICT_REQUEST_DEFERRED')
+  const loop = transport.takeOutOfRunTrace().requests[1]
+  assert.ok(loop.attempts.every(attempt => attempt.status == null && /fetch failed/.test(attempt.error)), 'never answered with the 3xx')
+  assert.equal(origin.calls.filter(call => call.url.endsWith('/view/701')).length % 21, 0, 'each attempt followed 20 redirects, as fetch does')
+  await egress.close()
+})
+
+await ok('a pooled answer carrying an IP literal is never stored or traced: retried, only the egress label is kept', async () => {
+  const leaked = '198.51.100.77'
+  const origin = scriptedPool(({ url, n }) => {
+    if (url.endsWith('/view/800')) return n === 1 ? { status: 403, body: `<html>Blocked: your address ${leaked}</html>` } : { status: 403, body: '<html>Forbidden</html>' }
+    if (url.endsWith('/view/801')) return n === 1 ? { status: 200, body: 'ok', headers: { 'content-disposition': `inline; filename="${leaked}.html"` } } : { status: 200, body: 'ok' }
+    return { status: 200, body: 'ok' }
+  })
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000 })
+  const dir = path.join(tmp, 'ip-in-answer')
+  const transport = policyTransport({ policy: FAST_POLICY, store: openResponseStore({ dir, lane: 'main' }), pacer: createHostPacer(STRICT_EGRESS_HOST_PACING), egress: egress.forShow(1) })
+  transport.takeOutOfRunTrace({ rowStart: true, rowId: '1' })
+  assert.equal((await transport.fetchPostCascadeVerification('https://nyaa.si/view/800')).status, 403)
+  assert.equal((await transport.fetchPostCascadeVerification('https://nyaa.si/view/801')).status, 200)
+  const log = transport.takeOutOfRunTrace()
+  for (const record of log.requests) {
+    assert.equal(record.attempts.length, 2)
+    assert.equal(record.attempts[0].error, 'egress_failed:EGRESS_IP_IN_ANSWER')
+    assert.equal(record.egress, 'dc-10001')
+    assert.equal(servedRequestIssue(record), null)
+  }
+  assert.ok(!JSON.stringify(log).includes(leaked), 'the trace holds no address')
+  const files = fs.readdirSync(dir, { recursive: true }).map(name => path.join(dir, String(name))).filter(file => fs.statSync(file).isFile())
+  for (const file of files) {
+    const raw = fs.readFileSync(file)
+    let text = raw.toString('latin1')
+    try { text += zlib.gunzipSync(raw).toString('latin1') } catch (_) {}
+    assert.ok(!text.includes(leaked), `${path.basename(file)} holds no address`)
+  }
+  await egress.close()
+})
+
+await ok('the traffic ledger is persisted as the meter grows: a killed pass still counts, a corrupt ledger fails closed, the true total is kept', async () => {
+  const origin = scriptedPool(() => ({ status: 200, body: Buffer.alloc(40 * 1024, 0x62) }))
+  const run = path.join(tmp, 'ledger-run')
+  const open = (extra = {}) => createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, trafficLedgerDir: run, trafficCapBytes: 10_000_000, ...extra })
+  const pass1 = await open()
+  const transport = policyTransport({ policy: FAST_POLICY, store: openResponseStore({ dir: path.join(run, 'responses'), lane: 'main' }),
+    pacer: createHostPacer(STRICT_EGRESS_HOST_PACING), egress: pass1.forShow(1) })
+  transport.takeOutOfRunTrace({ rowStart: true, rowId: '1' })
+  for (const id of [1, 2, 3]) await transport.fetchPostCascadeVerification(`https://nyaa.si/download/${id}.torrent`)
+  // Without any close: within the persist interval the ledger already holds this pass's bytes.
+  await sleep(2300)
+  const during = readEgressTraffic(run)
+  assert.ok(during.totalWireBytes >= 3 * 40 * 1024, `persisted while running (${during.totalWireBytes})`)
+  assert.equal(during.totalWireBytes, pass1.meter.totalBytes)
+  assert.equal(during.passes.at(-1).endedAt, null)
+  // The process dies here (heap, SIGKILL): a copy of its ledger is all the next pass sees.
+  const killed = path.join(tmp, 'ledger-killed')
+  fs.mkdirSync(killed, { recursive: true })
+  fs.copyFileSync(path.join(run, 'egress-traffic.json'), path.join(killed, 'egress-traffic.json'))
+  await pass1.close({})
+  const pass2 = await open({ trafficLedgerDir: killed })
+  assert.equal(pass2.ledger.earlierBytes, during.totalWireBytes, 'the killed pass is counted')
+  assert.equal(pass2.ledger.interruptedPasses, 1)
+  await pass2.close({})
+  const closed = readEgressTraffic(killed)
+  assert.equal(closed.passes.length, 2)
+  assert.equal(closed.passes[0].interrupted, true)
+  assert.ok(closed.passes[1].endedAt)
+  // A cap below what was used: stopped at once, and the ledger keeps the true total (not min(total, cap)).
+  const over = await open({ trafficLedgerDir: killed, trafficCapBytes: 1000 })
+  assert.equal(over.stopped.code, 'EGRESS_TRAFFIC_CAP')
+  assert.equal(over.ledger.earlierBytes, during.totalWireBytes)
+  await over.close({})
+  assert.equal(readEgressTraffic(killed).totalWireBytes, during.totalWireBytes)
+  // A ledger that exists but cannot be read: the pool refuses to start.
+  fs.writeFileSync(path.join(killed, 'egress-traffic.json'), '{"totalWireBytes": ')
+  await assert.rejects(open({ trafficLedgerDir: killed }), /strict_egress_traffic_ledger_unreadable/)
+})
+
+await ok('egress ports are leased machine-wide: a second pooled run on the same IPs fails closed; disjoint ranges and dead owners work', async () => {
+  const origin = scriptedPool(() => ({ status: 200, body: 'ok' }))
+  const leaseDir = path.join(tmp, 'leases')
+  const open = (extra) => createStrictEgress({ kind: 'decodo-dc', credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, leaseDir, ...extra })
+  const first = await open({ size: 2 })
+  assert.deepEqual(first.leasedPorts, [10001, 10002])
+  await assert.rejects(open({ size: 3 }), /dc-10001 is in use by another pooled run/)
+  const disjoint = await open({ size: 2, firstPort: 10003 })
+  assert.deepEqual(disjoint.labels, ['dc-10003', 'dc-10004'])
+  // A lease left by a process that is gone is reclaimed.
+  const dead = spawnSync(process.execPath, ['-e', '']).pid
+  fs.writeFileSync(path.join(leaseDir, 'dc-10005.lease'), JSON.stringify({ version: 'strict-egress-lease-v1', port: 10005, pid: dead, token: 'a'.repeat(32) }))
+  const reclaimed = await open({ size: 1, firstPort: 10005 })
+  assert.deepEqual(reclaimed.leasedPorts, [10005])
+  // An unreadable lease fails closed, and a failed acquisition keeps nothing it took.
+  fs.writeFileSync(path.join(leaseDir, 'dc-10008.lease'), 'garbage')
+  await assert.rejects(open({ size: 2, firstPort: 10007 }), /unreadable lease/)
+  assert.equal(fs.existsSync(path.join(leaseDir, 'dc-10007.lease')), false)
+  await first.close()
+  const again = await open({ size: 2 })
+  assert.deepEqual(again.leasedPorts, [10001, 10002], 'a closed pool releases its ports')
+  for (const pool of [again, disjoint, reclaimed]) await pool.close()
+  assert.deepEqual(fs.readdirSync(leaseDir).sort(), ['dc-10008.lease'])
+  // A test seam (fake credentials) without a lease directory takes no lease; the simulated pool never does.
+  const seam = await createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch })
+  assert.equal(seam.leasedPorts, null)
+  await seam.close()
 })
 
 fs.rmSync(tmp, { recursive: true, force: true })

@@ -3762,6 +3762,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const sizeRefusedVerified = new Set()
   // ...and the bytes per episode the replayed verdict measured, by which the oversized tier orders them.
   const sizeRefusedBytes = new Map()
+  // ...and the attempt that inspected each one: its inspection record and the picker item it was
+  // validated against. A re-pick re-uses that inspection as it stands (verifiedSelection.js
+  // `sizeRefused`), including its tracker receipt, while the re-pick's own picker may have scraped
+  // the release again: the receipt is checked against the item it was taken for, never the re-pick's.
+  const sizeRefusedInspections = new Map()
   const repickSize = () => sizeRefused.size ? { ...pickerSize, selectedFilesOverBand: [...sizeRefused],
     ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}),
     ...(sizeRefusedBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(sizeRefusedBytes) } : {}) } : pickerSize
@@ -3908,7 +3913,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     // A release re-picked after a selected-files size refusal re-uses its inspection: no second one is spent.
     const remeasured = sizeRefused.has(hash)
     if (!remeasured) inspectedAttempts++
-    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir, !!profile.seederScrapes, result.item, profile)
+    const inspected = remeasured ? sizeRefusedInspections.get(hash) : null
+    // The re-used inspection is the refused attempt's own record, byte for byte.
+    if (inspected && !sameJson(inspected.record, attempt.selectedFileVerification)) return ['delivery_remeasured_inspection_mismatch']
+    const inspection = await replayDeliveryInspection(attempt.selectedFileVerification, attempt.selected, target, replay, progressDir,
+      !!profile.seederScrapes, inspected ? inspected.pickerItem : result.item, profile)
     if (inspection.issues.length) return inspection.issues
     // The manifest's own verdict (classifyDeliveryInspection), before any liveness outcome replaces it.
     const manifestAccepted = inspection.decision === 'accepted'
@@ -3973,6 +3982,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     if (sizeRefusedNow && !remeasured) {
       sizeRefused.add(hash)
+      sizeRefusedInspections.set(hash, { record: attempt.selectedFileVerification, pickerItem: result.item })
       if (manifestAccepted) sizeRefusedVerified.add(hash)
       if (sizeVerdict?.status === 'over_band' && Number.isFinite(sizeVerdict.bytesPerEpisode)) sizeRefusedBytes.set(hash, sizeVerdict.bytesPerEpisode)
     } else excluded.add(hash)

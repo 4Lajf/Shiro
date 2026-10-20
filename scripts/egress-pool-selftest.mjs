@@ -179,7 +179,7 @@ async function newPool (clock, net, extra = {}) {
   assert.ok(Math.max(...nyaaStarts) - Math.min(...nyaaStarts) < (nyaaStarts.length - 1) * 600 / 2, 'egresses pace independently')
   const summary = pool.summary()
   assert.equal(summary.meter.byHost['nyaa.si'].requests, 48)
-  assert.ok(summary.egresses.every((egress) => egress.hosts['nyaa.si'].minStartGapSeenMs >= 600))
+  assert.ok(summary.egresses.every((egress) => egress.hosts.nyaa.minStartGapSeenMs >= 600))
   assert.ok(net.starts.every((start) => start.headers['accept-encoding'] === 'gzip'), 'text asks for gzip')
 }
 
@@ -406,4 +406,49 @@ async function newPool (clock, net, extra = {}) {
   assert.ok(net.dispatchers.every((dispatcher) => dispatcher.closed))
 }
 
-console.log('Egress pool selftest passed: per-egress nyaa/sukebei 2 in flight + 600 ms gap and AT bucket across 108 concurrent requests, not-routed hosts, gzip metering, Retry-After and deterministic jittered backoff per lane, retirement and pure re-binding, traffic cap typed errors, redaction of errors/summary/JSON/inspect.')
+// ---- nyaa.si and sukebei.nyaa.si are ONE operator: one lane per egress; starts are reported at the wire ----
+{
+  const clock = createVirtualClock()
+  const net = createFakeNet(clock, async ({ clock, n }) => { await latency(clock, n); return { status: 200, body: 'ok' } })
+  const pool = await newPool(clock, net, { size: 1 })
+  const reported = []
+  const jobs = []
+  for (let q = 0; q < 12; q++) {
+    const host = q % 2 ? 'sukebei.nyaa.si' : 'nyaa.si'
+    jobs.push(pool.request({ url: `https://${host}/?q=${q}`, showId: 0, onStart: () => reported.push(clock.now()) }))
+  }
+  await clock.run(Promise.all(jobs))
+  const starts = net.starts.map((start) => start.at)
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 600, `nyaa+sukebei on one egress: starts ${starts[i] - starts[i - 1]} ms apart`)
+  const lanes = pool.summary().egresses[0].hosts
+  assert.ok(lanes.nyaa.maxInFlightSeen <= 2, 'both hosts together never exceed 2 in flight on the IP')
+  assert.equal(lanes['sukebei.nyaa.si'], undefined, 'no separate sukebei lane')
+  // onStart fires when the lane lets the wire attempt begin (not when the request was handed over).
+  assert.deepEqual(reported, starts, 'each start is reported at its wire start')
+  assert.ok(reported.at(-1) - reported[0] >= 11 * 600)
+}
+
+// ---- size limits: per request, and on the decoded body (a decompression bomb never expands) ---------
+{
+  const clock = createVirtualClock()
+  const bomb = zlib.gzipSync(Buffer.alloc(64 * 1024 * 1024))
+  assert.ok(bomb.length < 1024 * 1024, 'a small wire body')
+  const net = createFakeNet(clock, async ({ url }) => {
+    if (url.includes('bomb')) return { status: 200, headers: { 'content-encoding': 'gzip' }, body: bomb }
+    if (url.includes('big')) return { status: 200, body: Buffer.alloc(3000, 0x61) }
+    return { status: 200, body: 'small' }
+  })
+  const pool = await newPool(clock, net, { size: 1, maxResponseBytes: 16 * 1024 * 1024 })
+  const before = process.memoryUsage().rss
+  const bombError = await clock.run(pool.request({ url: 'https://nyaa.si/?q=bomb', showId: 0 })).catch((error) => error)
+  assert.equal(bombError.code, 'EGRESS_RESPONSE_TOO_LARGE')
+  assert.match(bombError.message, /response_too_large/)
+  assert.ok(process.memoryUsage().rss - before < 48 * 1024 * 1024, 'the 64 MB body was never decoded in full')
+  assert.equal(net.starts.filter((start) => start.url.includes('bomb')).length, 1, 'too large is final: not retried')
+  const bigError = await clock.run(pool.request({ url: 'https://nyaa.si/?q=big', showId: 0, maxResponseBytes: 1000 })).catch((error) => error)
+  assert.equal(bigError.code, 'EGRESS_RESPONSE_TOO_LARGE', 'the request\'s own limit applies at the wire')
+  const small = await clock.run(pool.request({ url: 'https://nyaa.si/?q=small', showId: 0, maxResponseBytes: 1000 }))
+  assert.equal(small.body.toString(), 'small')
+}
+
+console.log('Egress pool selftest passed: per-egress nyaa/sukebei 2 in flight + 600 ms gap and AT bucket across 108 concurrent requests, nyaa+sukebei one lane per IP with wire-start reports, size limits (per request, decoded body), not-routed hosts, gzip metering, Retry-After and deterministic jittered backoff per lane, retirement and pure re-binding, traffic cap typed errors, redaction of errors/summary/JSON/inspect.')

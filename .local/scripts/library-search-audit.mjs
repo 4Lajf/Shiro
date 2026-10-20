@@ -674,6 +674,7 @@ function parseArgs (argv) {
     // listing once per run. Scheduling and transport only: rows and verdicts do not depend on them.
     egressPool: null,
     egressSize: null,
+    egressFirstPort: null,
     egressTrafficCapMb: null,
     torrentStore: null,
     seadexWholeDb: false
@@ -745,6 +746,7 @@ function parseArgs (argv) {
       out.egressSize = positiveInteger(a, readValue(a, i++))
       if (out.egressSize > 100) throw new Error('--egress-size must be an integer from 1 to 100')
     }
+    else if (a === '--egress-first-port') out.egressFirstPort = positiveInteger(a, readValue(a, i++))
     else if (a === '--egress-traffic-cap-mb') out.egressTrafficCapMb = positiveInteger(a, readValue(a, i++))
     else if (a === '--torrent-store') out.torrentStore = path.resolve(readValue(a, i++))
     else if (a === '--seadex-whole-db') out.seadexWholeDb = true
@@ -772,8 +774,8 @@ function parseArgs (argv) {
     throw new Error('--concurrency needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
   }
   if (out.concurrency > 1 && out.lanes > 1) throw new Error('Conflicting schedulers; choose --lanes or --concurrency')
-  if ((out.egressSize != null || out.egressTrafficCapMb != null || out.torrentStore) && !out.egressPool) {
-    throw new Error('--egress-size, --egress-traffic-cap-mb and --torrent-store need --egress-pool')
+  if ((out.egressSize != null || out.egressFirstPort != null || out.egressTrafficCapMb != null || out.torrentStore) && !out.egressPool) {
+    throw new Error('--egress-size, --egress-first-port, --egress-traffic-cap-mb and --torrent-store need --egress-pool')
   }
   if (out.egressPool) {
     out.egressSize ??= 10
@@ -835,6 +837,8 @@ function cliParserSelftest () {
   assert.equal(parseArgs(['--probe-all', '--egress-pool', 'decodo-dc', '--egress-size', '3', '--egress-traffic-cap-mb', '50']).egressSize, 3)
   assert.throws(() => parseArgs(['--probe-all', '--egress-pool', 'socks5']), /--egress-pool must be decodo-dc/)
   assert.throws(() => parseArgs(['--probe-all', '--egress-size', '3']), /need --egress-pool/)
+  assert.throws(() => parseArgs(['--probe-all', '--egress-first-port', '10011']), /need --egress-pool/)
+  assert.equal(parseArgs(['--probe-all', '--egress-pool', 'decodo-dc', '--egress-first-port', '10011']).egressFirstPort, 10011)
   assert.throws(() => parseArgs(['--probe-all', '--egress-pool', 'decodo-dc', '--egress-size', '101']), /from 1 to 100/)
   assert.throws(() => parseArgs(['--probe-all', '--lanes', '2', '--egress-pool', 'decodo-dc']), /in one process/)
   assert.throws(() => parseArgs(['--probe-batch', '3', '--egress-pool', 'decodo-dc']), /complete scan/)
@@ -2056,6 +2060,13 @@ async function fetchTorrentManifestAt (url, progressDir, { source = 'http_torren
  * Cache only raw, hash-bound metadata by immutable hash/URL. The persisted cache survives a
  * safe resume and is validated against its raw bytes before use. There is deliberately no
  * shared in-flight promise: each selected torrent owns its complete 45-second deadline.
+ *
+ * Resume (documented, C3 verifier finding on 50f40783): a row re-probed after its pass was killed
+ * may read a manifest its own killed attempt saved here. Its walk then makes no network request
+ * for that `.torrent` (the probe marks the attempt `cacheHit: true` in `metadataResolver`), so its
+ * network log is shorter than a serial run's, while every decision is the same: the manifest is
+ * re-parsed from the very bytes that attempt was served and hash-checked. This is not specific to
+ * concurrency (any killed pass), and the strict report's re-execution reads the same record.
  */
 async function fetchCachedTorrentManifestAt (url, progressDir, { source, expectedInfoHash, fetchImpl = globalThis.fetch, budget } = {}) {
   const expected = normalizeV1InfoHash(expectedInfoHash)
@@ -7965,6 +7976,8 @@ async function main () {
         command: process.argv.slice(2).join(' ')
       })
   const releaseBenchmarkLockOnSignal = () => {
+    // C2: the pool's traffic so far reaches the ledger before the process goes (its `finally` never runs).
+    try { strictEgress?.persistTrafficSync() } catch (_) {}
     benchmarkLock.release()
     process.exit(130)
   }
@@ -8447,14 +8460,15 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing} · ${reprobeVe
   } finally {
     process.removeListener('SIGINT', releaseBenchmarkLockOnSignal)
     process.removeListener('SIGTERM', releaseBenchmarkLockOnSignal)
-    await closeStrictEgress(args)
+    await closeStrictEgress()
     benchmarkLock.release()
   }
 }
 
+/** `<progress>/seadex-listing-trace.json`: the out-of-run trace of each whole-listing load (C2). */
+const STRICT_SEADEX_LISTING_TRACE_FILE = 'seadex-listing-trace.json'
 /** The probe's exit code when the egress pool stopped the scan (set by `openStrictEgress`). */
 let strictEgressStopExitCode = 76
-let strictEgressPassStartedAt = null
 
 /**
  * C2 (`--egress-pool`, `--seadex-whole-db`): open the run's egress pool, the cross-run torrent store
@@ -8463,49 +8477,68 @@ let strictEgressPassStartedAt = null
  */
 async function openStrictEgress (args) {
   if (STRICT_REPLAY_PROCESS) throw new Error('strict_egress_in_replay_process')
-  strictEgressPassStartedAt = new Date().toISOString()
   if (args.egressPool) {
     const egressModule = await import('./strict-egress.mjs')
     strictEgressStopExitCode = egressModule.STRICT_EGRESS_STOP_EXIT_CODE
-    const earlier = egressModule.readEgressTraffic(args.progress)
     const capBytes = args.egressTrafficCapMb * 1000 * 1000
+    // The run's ledger (<progress>/egress-traffic.json) is read fail-closed and persisted as the
+    // meter grows, so a pass that dies without its `finally` still counts toward the cap; a real
+    // pool also leases its ports machine-wide (one pooled run per IP on this machine).
     strictEgress = await egressModule.createStrictEgress({
-      kind: args.egressPool, size: args.egressSize, trafficCapBytes: capBytes, trafficUsedBytes: Math.min(earlier.totalWireBytes, capBytes),
+      kind: args.egressPool, size: args.egressSize, ...(args.egressFirstPort != null ? { firstPort: args.egressFirstPort } : {}),
+      trafficCapBytes: capBytes, trafficLedgerDir: args.progress,
       rawFetch: strictRawFetch, attemptTimeoutMs: SERVED_RETRY_POLICY.attemptTimeoutMs
     })
     strictTorrentCache = egressModule.createStrictTorrentCache(args.torrentStore ? { root: args.torrentStore } : {})
     const labels = strictEgress.labels
+    const earlierBytes = strictEgress.ledger?.earlierBytes ?? 0
     const mb = bytes => (bytes / 1e6).toFixed(1)
     console.log(`[egress] ${args.egressPool}: ${labels.length} egress(es) ${labels[0]}..${labels.at(-1)} for nyaa, sukebei and feed.animetosho.net; ` +
-      `traffic cap ${args.egressTrafficCapMb} MB (${mb(earlier.totalWireBytes)} MB used by earlier passes); torrent store ${strictTorrentCache.root}`)
+      `traffic cap ${args.egressTrafficCapMb} MB (${mb(earlierBytes)} MB used by earlier passes` +
+      `${strictEgress.ledger?.interruptedPasses ? `, ${strictEgress.ledger.interruptedPasses} of them interrupted` : ''}); torrent store ${strictTorrentCache.root}`)
     // A run whose earlier passes used up the cap starts stopped: no show is launched (resumable).
-    if (strictEgress.stopped) console.log(`[egress] the run's traffic cap is already used up (${mb(earlier.totalWireBytes)} MB)`)
+    if (strictEgress.stopped) console.log(`[egress] the run's traffic cap is already used up (${mb(earlierBytes)} MB)`)
   }
   if (args.seadexWholeDb) {
-    const { createSeadexDatabase } = await import('./strict-seadex-database.mjs')
-    // The listing pages are served (retried until served) and stored like every answer, through
-    // the process's own transport outside any show; each show's request is answered from them.
-    const listingTransport = strictStandaloneShow.transport
-    strictSeadexDatabase = createSeadexDatabase({
-      fetchPage: async (url) => {
-        const response = await listingTransport.fetchPostCascadeVerification(url, { headers: { Accept: 'application/json', 'User-Agent': UA } })
-        if (!response?.ok) throw new Error(`seadex_listing_http_${response?.status}`)
-        return new Uint8Array(await response.arrayBuffer())
+    const { createTransportSeadexDatabase } = await import('./strict-seadex-database.mjs')
+    // The listing pages are served (retried until served) and stored like every answer, through a
+    // transport of their own outside any show: a FRESH one per load, so a load whose page ran out
+    // of patience fails only itself (its deferred out-of-run log is never reused) and the next
+    // show's request starts a new load. The run's answer store and host pacer are the shows' own.
+    // Each load's out-of-run trace is kept in <progress>/seadex-listing-trace.json.
+    const traceFile = path.join(args.progress, STRICT_SEADEX_LISTING_TRACE_FILE)
+    strictSeadexDatabase = createTransportSeadexDatabase({
+      newTransport: () => createStrictShowTransport(),
+      headers: { Accept: 'application/json', 'User-Agent': UA },
+      onLoad: (load) => {
+        try {
+          let earlier = []
+          try { earlier = JSON.parse(fs.readFileSync(traceFile, 'utf8'))?.loads || [] } catch (_) {}
+          writeJsonAtomically(traceFile, { version: 'strict-seadex-listing-trace-v1', loads: [...earlier,
+            { endedAt: new Date().toISOString(), ok: load.ok, error: load.error, trace: load.trace }] })
+        } catch (error) {
+          console.warn(`[seadex] listing trace not written: ${String(error?.code || error?.message || error).slice(0, 120)}`)
+        }
+        if (!load.ok) console.log(`[seadex] whole listing load failed (${load.error}); the next show's request starts a new load`)
       }
     })
     console.log('[seadex] whole listing once per run (each show is answered from it)')
   }
 }
 
-/** Write this pass's pool summary into `<progress>/egress-traffic.json` and print it. @param {any} args */
-async function closeStrictEgress (args) {
+/** Close this pass's pool: its summary goes into `<progress>/egress-traffic.json` (the ledger), and is printed. */
+async function closeStrictEgress () {
   if (!strictEgress) return
   const egress = strictEgress
   strictEgress = null
   try {
-    const { writeEgressTraffic } = await import('./strict-egress.mjs')
-    const summary = { ...egress.summary(), torrentStore: strictTorrentCache?.summary() ?? null, seadexDatabase: strictSeadexDatabase?.summary() ?? null }
-    writeEgressTraffic(args.progress, summary, { startedAt: strictEgressPassStartedAt, endedAt: new Date().toISOString() })
+    const extra = { torrentStore: strictTorrentCache?.summary() ?? null, seadexDatabase: strictSeadexDatabase?.summary() ?? null }
+    const summary = { ...egress.summary(), ...extra }
+    try {
+      await egress.close(extra)
+    } catch (error) {
+      console.warn(`[egress] ledger not closed: ${String(error?.code || error?.message || error).slice(0, 120)}`)
+    }
     const mb = bytes => (bytes / 1e6).toFixed(2)
     const meter = summary.meter
     console.log(`[egress] this pass ${mb(meter.thisPassWireBytes)} MB through the pool; run total ${mb(meter.totalWireBytes)} / ${mb(meter.capBytes)} MB` +
@@ -8517,9 +8550,7 @@ async function closeStrictEgress (args) {
     }
     if (summary.torrentStore) console.log(`[egress]   torrent store: ${summary.torrentStore.hits} of ${summary.torrentStore.lookups} lookups served, ${summary.torrentStore.remembered} kept`)
   } catch (error) {
-    console.warn(`[egress] summary not written: ${String(error?.code || error?.message || error).slice(0, 120)}`)
-  } finally {
-    await egress.close()
+    console.warn(`[egress] summary not printed: ${String(error?.code || error?.message || error).slice(0, 120)}`)
   }
 }
 

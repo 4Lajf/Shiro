@@ -7,11 +7,13 @@
  * This is that canonicaliser. It is a pure function of one probe file:
  *
  * 1. Decision content. The document keeps every top-level field of the probe file EXCEPT:
- *    - `strictReplay.transport`: the network log (each request's attempts, their statuses,
+ *    - `strictReplay.transport`, the network log (each request's attempts, their statuses,
  *      retry delays and store provenance). It records how and when answers were obtained (which
  *      attempt a 429 or a hang hit, which show asked first and which one was served the stored
- *      answer), never what was decided from them. What was decided is kept below, and the strict
- *      report separately re-executes each row offline against this log (R6).
+ *      answer), never what was decided from them. Two parts of it ARE decision inputs and are
+ *      kept: `sourceHealth` (the search sources' health verdict and failures, which decide
+ *      `unproven_source_failure`) and `deferred` (whether the run was deferred, and why). The
+ *      strict report separately re-executes each row offline against the whole log (R6).
  *    - `probedAt` (timing) and `runManifestFingerprint` (the run's identity; it carries the
  *      manifest's creation time).
  *    Kept: `status`, `missClass`, the gate verdict (`.local/scripts/probe-gates.mjs`), the target
@@ -20,15 +22,22 @@
  *    and the whole `productionSelection` (pick, skips, the selected release, the delivery walk
  *    with every attempt's existence and file verification, operational finality, source health).
  *
- * 2. Normalisation, applied inside the kept content, by key name only (the key and its value are
- *    removed wherever they occur; nothing is rewritten):
- *    - timing: TIMING_KEYS (wall-clock stamps and durations);
+ * 2. Normalisation inside the kept content (the key and its value are removed; nothing is
+ *    rewritten). By key name, wherever they occur:
+ *    - timing: TIMING_KEYS, wall-clock stamps and durations whose names mean nothing else;
  *    - request and run ids: ID_KEYS (a request's number in its trace, a run id, which embeds the
  *      wall clock, the run manifest's fingerprint); plus the relations artifact's own identity
  *      (`artifactId`, `artifactPath`, `artifactSha256` of `strictReplay.runtimeCache.relations`),
  *      which is a hash over the capturing row's run id. The artifact's content hashes
  *      (`snapshotSha256`, `rawSourceSha256`) are kept;
  *    - egress labels: EGRESS_KEYS (`egress: dc-<port>`).
+ *    By key name AND place, because the name alone is generic (CONTEXT_TIMING_KEYS):
+ *    - `ms` only inside an element of a `timings` or `waves` array (the cascade's per-host and
+ *      per-wave durations); every other field of those elements (`host`, `ok`, `timedOut`,
+ *      `count`, ...) is kept;
+ *    - `at` only where its value is an ISO-8601 timestamp string (`isTimestampString`); an `at`
+ *      holding anything else (e.g. `targetSnapshot.episodeTitles.inserted.at`, the inserted
+ *      episode positions pack numbering reads) is kept.
  *
  * 3. Serialisation: JSON with object keys in sorted order (so the document does not depend on
  *    property insertion order), arrays in their recorded order.
@@ -40,25 +49,55 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const STRICT_DECISION_CANONICAL_VERSION = 'strict-decision-canonical-v1'
-/** Wall-clock stamps and durations. */
-export const TIMING_KEYS = Object.freeze(['startedAt', 'finishedAt', 'endedAt', 'durationMs', 'elapsedMs', 'ms', 'fetchedAt', 'checkedAt',
-  'updatedAt', 'probedAt', 'at', 'timings'])
+export const STRICT_DECISION_CANONICAL_VERSION = 'strict-decision-canonical-v2'
+/** Wall-clock stamps and durations, removed wherever they occur (no other meaning in a probe file). */
+export const TIMING_KEYS = Object.freeze(['startedAt', 'finishedAt', 'endedAt', 'durationMs', 'elapsedMs', 'fetchedAt', 'checkedAt',
+  'updatedAt', 'probedAt'])
+/**
+ * Generic names that are timing only in one place: `ms` inside an element of a `timings[]` or
+ * `waves[]` array, `at` only when it holds an ISO-8601 timestamp.
+ */
+export const CONTEXT_TIMING_KEYS = Object.freeze({ ms: 'an element of timings[] or waves[]', at: 'an ISO-8601 timestamp string' })
 /** A request's number in its trace, run ids (they embed the wall clock) and the run's identity. */
 export const ID_KEYS = Object.freeze(['requestId', 'requestIds', 'sourceRequestId', 'runId', 'cascadeRunId', 'runManifestFingerprint'])
 /** Which egress carried a request (`dc-<port>`). */
 export const EGRESS_KEYS = Object.freeze(['egress', 'egressLabel'])
 /** The relations artifact's identity, a hash over the capturing row's run id. */
 export const RELATIONS_ARTIFACT_ID_KEYS = Object.freeze(['artifactId', 'artifactPath', 'artifactSha256'])
+/** The parts of the network log (`strictReplay.transport`) the decision depends on. */
+export const KEPT_TRANSPORT_KEYS = Object.freeze(['sourceHealth', 'deferred'])
 
 const DROPPED = new Set([...TIMING_KEYS, ...ID_KEYS, ...EGRESS_KEYS])
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/
+/** @param {unknown} value */
+export function isTimestampString (value) {
+  return typeof value === 'string' && ISO_TIMESTAMP.test(value) && Number.isFinite(Date.parse(value))
+}
 
-/** A deep copy without the dropped keys, with sorted object keys. @param {any} value */
-function normalised (value) {
-  if (Array.isArray(value)) return value.map(normalised)
+/**
+ * Whether `key` (holding `value`) is removed. `parentArrayKey` is the key of the array the object
+ * is an element of (null when the object is not an array element).
+ */
+function dropped (key, value, parentArrayKey) {
+  if (DROPPED.has(key)) return true
+  if (key === 'ms') return parentArrayKey === 'timings' || parentArrayKey === 'waves'
+  if (key === 'at') return isTimestampString(value)
+  return false
+}
+
+/**
+ * A deep copy without the dropped keys, with sorted object keys.
+ * @param {any} value @param {string | null} [parentArrayKey] the key of the array `value` is an element of
+ */
+function normalised (value, parentArrayKey = null) {
+  if (Array.isArray(value)) return value.map(item => normalised(item, parentArrayKey))
   if (value && typeof value === 'object') {
     const out = {}
-    for (const key of Object.keys(value).sort()) if (!DROPPED.has(key)) out[key] = normalised(value[key])
+    for (const key of Object.keys(value).sort()) {
+      if (dropped(key, value[key], parentArrayKey)) continue
+      const child = value[key]
+      out[key] = normalised(child, Array.isArray(child) ? key : null)
+    }
     return out
   }
   return value
@@ -72,7 +111,12 @@ function normalised (value) {
 export function canonicalDecisionDocument (probe, { verdict = null } = {}) {
   if (!probe || typeof probe !== 'object') throw new Error('strict_decision_probe_invalid')
   const { strictReplay, probedAt: _probedAt, runManifestFingerprint: _fingerprint, ...rest } = probe
-  const { transport: _transport, ...replay } = strictReplay && typeof strictReplay === 'object' ? strictReplay : {}
+  const { transport, ...replay } = strictReplay && typeof strictReplay === 'object' ? strictReplay : {}
+  if (transport && typeof transport === 'object') {
+    const kept = {}
+    for (const key of KEPT_TRANSPORT_KEYS) if (Object.hasOwn(transport, key)) kept[key] = transport[key]
+    replay.transport = kept
+  }
   const relations = replay?.runtimeCache?.relations
   if (relations && typeof relations === 'object') {
     const kept = { ...relations }

@@ -45,6 +45,10 @@
   (-EgressTrafficCapMB, default 300; the probe exits 76 when it is reached and the run resumes with
   -Resume and a higher cap), keeps each .torrent in the cross-run store D:\Projekty\Shiru\.local\torrent-store
   and lists SeaDex once per run. Rows and verdicts do not depend on it. The Electron app never uses a proxy.
+  The traffic ledger (<Progress>\egress-traffic.json) is written as the meter grows, so a pass that dies
+  (out of heap, killed) still counts toward the cap. Each fixed-IP port is leased machine-wide
+  (.local\decodo\leases): a second pooled run at the same time must use a disjoint range
+  (-EgressFirstPort, e.g. 10011 with K=10). -TorrentStore <dir> gives the run family its own .torrent store.
 
   -ReuseFrom <dir> (pinned mode) answers every probe request from an earlier run's response store
   (<that run's Progress>, or its responses\ directory) before asking the network, so a rerun on any
@@ -94,6 +98,11 @@ param(
     [ValidateSet('', 'decodo-dc')][string]$EgressPool = '',
     [ValidateRange(1, 100)][int]$EgressSize = 10,
     [ValidateRange(1, 100000)][int]$EgressTrafficCapMB = 300,
+    # The first fixed-IP port of this run's range (default: the credentials' first). Each port is leased
+    # machine-wide, so a second pooled run at once must use a disjoint range (e.g. 10011 for K=10).
+    [ValidateRange(0, 65535)][int]$EgressFirstPort = 0,
+    # The cross-run .torrent store (default: SHIRU_TORRENT_STORE, else D:\Projekty\Shiru\.local\torrent-store).
+    [string]$TorrentStore = '',
     # Pinned mode: an earlier run's progress directory (or its responses\ store) answers first.
     [string]$ReuseFrom = '',
     # With -ReuseFrom: reuse only answers younger than this (an integer with ms, s, m, h or d).
@@ -130,7 +139,8 @@ if ($ParentLedger) { $ParentLedger = [IO.Path]::GetFullPath($ParentLedger) }
 if ($MaxResponseAge -and -not $ReuseFrom) { throw '-MaxResponseAge needs -ReuseFrom' }
 if ($Lanes -gt 1 -and $Concurrency -gt 1) { throw 'Choose -Lanes or -Concurrency, not both' }
 if ($EgressPool -and $Lanes -gt 1) { throw '-EgressPool runs in one process: use -Concurrency, not -Lanes' }
-if (-not $EgressPool -and ($PSBoundParameters.ContainsKey('EgressSize') -or $PSBoundParameters.ContainsKey('EgressTrafficCapMB'))) { throw '-EgressSize and -EgressTrafficCapMB need -EgressPool' }
+if (-not $EgressPool -and ($PSBoundParameters.ContainsKey('EgressSize') -or $PSBoundParameters.ContainsKey('EgressTrafficCapMB') -or $EgressFirstPort -or $TorrentStore)) { throw '-EgressSize, -EgressTrafficCapMB, -EgressFirstPort and -TorrentStore need -EgressPool' }
+if ($TorrentStore) { $TorrentStore = [IO.Path]::GetFullPath($TorrentStore) }
 if ($MaxResponseAge -and $MaxResponseAge -notmatch '^\d+(ms|s|m|h|d)?$') { throw "-MaxResponseAge must be an integer with ms, s, m, h or d: $MaxResponseAge" }
 $reuseStore = ''
 if ($ReuseFrom) {
@@ -277,6 +287,8 @@ if (-not $WorkerWindow) {
         '-Lanes', $Lanes, '-Concurrency', $Concurrency)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
     if ($EgressPool) { $launchArgs += @('-EgressPool', $EgressPool, '-EgressSize', $EgressSize, '-EgressTrafficCapMB', $EgressTrafficCapMB) }
+    if ($EgressFirstPort) { $launchArgs += @('-EgressFirstPort', $EgressFirstPort) }
+    if ($TorrentStore) { $launchArgs += @('-TorrentStore', (& $quote $TorrentStore)) }
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
     if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
     if ($Resume) { $launchArgs += '-Resume' }
@@ -314,6 +326,8 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
     if ($Concurrency -gt 1) { $probeArgs += @('--concurrency', $Concurrency) }
     if ($EgressPool) { $probeArgs += @('--egress-pool', $EgressPool, '--egress-size', $EgressSize, '--egress-traffic-cap-mb', $EgressTrafficCapMB) }
+    if ($EgressFirstPort) { $probeArgs += @('--egress-first-port', $EgressFirstPort) }
+    if ($TorrentStore) { $probeArgs += @('--torrent-store', $TorrentStore) }
     if ($ReuseFrom) { $probeArgs += @('--reuse-from', $ReuseFrom) }
     if ($MaxResponseAge) { $probeArgs += @('--max-response-age', $MaxResponseAge) }
     $probeCode = Invoke-Logged $probeLog $probeArgs -Watch $heapExhausted

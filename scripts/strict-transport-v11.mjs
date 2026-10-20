@@ -22,7 +22,7 @@ import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse
 import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
 import { createHash } from 'node:crypto'
-import { RESPONSE_STORE_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus } from './strict-response-store.mjs'
+import { RESPONSE_STORE_RECORD_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus } from './strict-response-store.mjs'
 
 export const STRICT_AUTOGRAB_TRANSPORT_V11 = 'strict-autograb-transport-v11'
 /** v3 (transport v11): no NyaaCacheV2 recoveries and no breaker skips exist; a deferred request is a hole. */
@@ -426,7 +426,12 @@ export function storedAnswerIssue (request, declared) {
   if (declared == null) return 'transport_stored_answer_undeclared'
   if (!exactKeys(store, STORE_RECORD_KEYS) || store.version !== RESPONSE_STORE_VERSION ||
       !isSha256(store.key) || !isSha256(store.bodySha256) || !isIso(store.fetchedAt) ||
-      !RESPONSE_STORE_ORIGINS.includes(store.from)) return 'transport_stored_answer_malformed'
+      !RESPONSE_STORE_RECORD_ORIGINS.includes(store.from)) return 'transport_stored_answer_malformed'
+  // A cross-run torrent-store answer (C2) names the info hash it was verified against, and only it does.
+  if ((store.from === 'torrent-store') !== (request.torrentStore != null) ||
+      (request.torrentStore != null && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(request.torrentStore.infoHash || '')))) {
+    return 'transport_stored_answer_malformed'
+  }
   if (store.from === 'reuse' && declared.mode !== 'pinned') return 'transport_stored_answer_reuse_unpinned'
   // A recorded non-answer stores what its last attempt saw, not a body the host sent.
   const unanswered = request.unanswered != null && store.from === 'network'
@@ -435,7 +440,7 @@ export function storedAnswerIssue (request, declared) {
   if (!String(request.url || '').includes('[REDACTED]') && store.key !== responseStoreKey({ method, url: request.url })) {
     return 'transport_stored_answer_key_mismatch'
   }
-  if (store.from !== 'network') {
+  if (store.from !== 'network' && store.from !== 'torrent-store') {
     const attempts = Array.isArray(request.attempts) ? request.attempts : []
     if (attempts.length !== 1 || attempts[0]?.durationMs !== 0 || attempts[0]?.retryable !== false) return 'transport_stored_answer_mismatch'
   }

@@ -17,10 +17,11 @@
  * redacted parts (no `cause` chain, no raw undici message), `summary()`/`toJSON()` are
  * checked by `assertRedacted`, and `redact()` is exported for callers that store traces.
  *
- * Per egress, per host there is one politeness lane:
- * - nyaa.si and sukebei.nyaa.si: at most 2 in flight and 600 ms between request starts,
- *   exactly the serial ladder pacing of `cascadeSearch.js` (SERIAL_REQUEST_GAP_MS 600,
- *   `runPooled(specs, 2, runOne, gap)` and `runPacedExtendedHosts`).
+ * Per egress, per operator there is one politeness lane (`HostPolicy.lane`):
+ * - nyaa.si and sukebei.nyaa.si are one operator and share ONE lane per egress: at most 2 in
+ *   flight and 600 ms between request starts across both hosts, exactly the serial ladder pacing
+ *   of `cascadeSearch.js` (SERIAL_REQUEST_GAP_MS 600, `runPooled(specs, 2, runOne, gap)` and
+ *   `runPacedExtendedHosts`) and the run pacer's `nyaa` group.
  * - feed.animetosho.net: at most 3 in flight, token bucket of 3 that refills one token per
  *   1000 ms. Today's code has NO explicit Anime Tosho pacing: each show sends its Torznab,
  *   eid and aid routes at once (`cascadeSearch.js` ~l.1125-1135, 3 parallel requests, then
@@ -41,6 +42,14 @@
  * it for the run. Only https URLs are routed, so every HTTP status the pool sees comes from
  * the origin through the tunnel, never from the proxy. `bindingFor(showId)` is a pure
  * function of the show id and the set of retired ports.
+ *
+ * Starts. A caller that paces attempts itself (the strict transport's run pacer) passes
+ * `onStart`, called when the wire attempt actually begins (after the lane granted it), so its
+ * own start gap counts from the real send, not from when it handed the request to the pool.
+ *
+ * Size. `maxResponseBytes` (pool-wide, and per request: the smaller wins) bounds both the wire
+ * body and the decoded body (`maxOutputLength` on every decompressor), so a compressed body can
+ * never expand past it in memory; either is a final EGRESS_RESPONSE_TOO_LARGE, never retried.
  *
  * Traffic. A meter counts wire bytes (request line and headers, response status line and
  * headers, raw body bytes as received, still compressed) per egress and per host. TLS and
@@ -84,14 +93,15 @@ export const EGRESS_SECRET_LEAK = 'EGRESS_SECRET_LEAK'
  * Politeness per egress, per host. `maxInFlight` caps concurrent requests, `minStartGapMs`
  * spaces request starts, `bucket` (optional) is a token bucket of `capacity` tokens that
  * refills one token every `refillMs`.
- * @typedef {{ host: string, maxInFlight: number, minStartGapMs: number, bucket: null | { capacity: number, refillMs: number } }} HostPolicy
+ * `lane` names the per-egress lane (one per operator: nyaa.si and sukebei.nyaa.si share `nyaa`).
+ * @typedef {{ host: string, lane?: string, maxInFlight: number, minStartGapMs: number, bucket: null | { capacity: number, refillMs: number } }} HostPolicy
  */
 /** @type {Readonly<Record<string, HostPolicy>>} */
 export const HOST_POLICIES = Object.freeze({
-  'nyaa.si': Object.freeze({ host: 'nyaa.si', maxInFlight: 2, minStartGapMs: 600, bucket: null }),
-  'sukebei.nyaa.si': Object.freeze({ host: 'sukebei.nyaa.si', maxInFlight: 2, minStartGapMs: 600, bucket: null }),
+  'nyaa.si': Object.freeze({ host: 'nyaa.si', lane: 'nyaa', maxInFlight: 2, minStartGapMs: 600, bucket: null }),
+  'sukebei.nyaa.si': Object.freeze({ host: 'sukebei.nyaa.si', lane: 'nyaa', maxInFlight: 2, minStartGapMs: 600, bucket: null }),
   'feed.animetosho.net': Object.freeze({
-    host: 'feed.animetosho.net', maxInFlight: 3, minStartGapMs: 0, bucket: Object.freeze({ capacity: 3, refillMs: 1000 })
+    host: 'feed.animetosho.net', lane: 'feed.animetosho.net', maxInFlight: 3, minStartGapMs: 0, bucket: Object.freeze({ capacity: 3, refillMs: 1000 })
   })
 })
 /** Diagnostic hosts, routed only with `diagnosticHosts` (the live IP check). */
@@ -133,7 +143,9 @@ export function isTrafficCapError (error) {
 
 // ---------------------------------------------------------------- redaction
 
-const IPV4 = /(?<![\d.])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![\d.])/g
+// An address may end a sentence or a file name ("... 198.51.100.7." / "198.51.100.7.html"): only a
+// digit, or a dot followed by a digit (a longer dotted number), rules a match out on either side.
+const IPV4 = /(?<!\d)(?<!\d\.)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?!\d)(?!\.\d)/g
 const IPV6 = /(?<![0-9a-z:.])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){7}|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?![0-9a-z:])/gi
 
 /**
@@ -312,13 +324,24 @@ function headerBytes (headers) {
   return bytes + 2
 }
 
-function decodeBody (raw, encoding) {
+/**
+ * Decode a body, never past `maxOutputLength` bytes (a body that would expand further throws a
+ * RangeError, `ERR_BUFFER_TOO_LARGE`: the caller's response_too_large).
+ * @param {Buffer} raw @param {unknown} encoding @param {number} maxOutputLength
+ */
+export function decodeBody (raw, encoding, maxOutputLength) {
   const kind = String(encoding || '').trim().toLowerCase()
   if (!kind || kind === 'identity') return raw
-  if (kind === 'gzip' || kind === 'x-gzip') return zlib.gunzipSync(raw)
-  if (kind === 'deflate') return zlib.inflateSync(raw)
-  if (kind === 'br') return zlib.brotliDecompressSync(raw)
+  const options = { maxOutputLength: Math.max(1, Math.floor(maxOutputLength)) }
+  if (kind === 'gzip' || kind === 'x-gzip') return zlib.gunzipSync(raw, options)
+  if (kind === 'deflate') return zlib.inflateSync(raw, options)
+  if (kind === 'br') return zlib.brotliDecompressSync(raw, options)
   throw new Error(`unsupported content-encoding ${kind.slice(0, 20)}`)
+}
+
+/** Whether an error is a decompressor's output limit (the decoded body would be too large). */
+function outputTooLarge (error) {
+  return error?.code === 'ERR_BUFFER_TOO_LARGE' || (error instanceof RangeError && /too large|maxOutputLength|buffer/i.test(String(error?.message)))
 }
 
 /** Real clock. Tests pass a virtual one with the same three methods. */
@@ -515,6 +538,8 @@ function createLane ({ policy, clock, egressState, meter, label }) {
  * @property {number} [maxAttempts]
  * @property {number} [timeoutMs] per attempt
  * @property {AbortSignal} [signal]
+ * @property {number} [maxResponseBytes] this request's own size limit (the pool's applies too; the smaller wins)
+ * @property {() => void} [onStart] called when each wire attempt actually begins
  */
 
 /**
@@ -603,9 +628,11 @@ export async function createEgressPool ({
       dispatcher: null,
       lanes: new Map()
     }
+    // One lane per operator (`policy.lane`): nyaa.si and sukebei.nyaa.si share one budget per egress.
     state.lane = (policy) => {
-      let lane = state.lanes.get(policy.host)
-      if (!lane) state.lanes.set(policy.host, lane = createLane({ policy, clock, egressState: state, meter, label }))
+      const name = policy.lane || policy.host
+      let lane = state.lanes.get(name)
+      if (!lane) state.lanes.set(name, lane = createLane({ policy, clock, egressState: state, meter, label }))
       return lane
     }
     state.getDispatcher = () => (state.dispatcher ||= makeDispatcher({ port, label }))
@@ -661,6 +688,7 @@ export async function createEgressPool ({
     }
     const label = state.label
     const host = policy.host
+    const limit = Number.isSafeInteger(spec.maxResponseBytes) && spec.maxResponseBytes > 0 ? Math.min(spec.maxResponseBytes, maxResponseBytes) : maxResponseBytes
     const requestBytes = Buffer.byteLength(`${method} ${url.pathname}${url.search} HTTP/1.1\r\nhost: ${url.host}\r\n`) + headerBytes(headers)
     state.counts.attempts++
     meter.add(label, host, 'requests', 1)
@@ -674,6 +702,8 @@ export async function createEgressPool ({
     let gotHeaders = false
     let bodyWireBytes = 0
     try {
+      // The wire attempt begins now (the lane granted it): a caller pacing its own starts counts from here.
+      try { spec.onStart?.() } catch {}
       const response = await doRequest(url.href, { dispatcher: state.getDispatcher(), method, headers, signal: controller.signal })
       gotHeaders = true
       const status = Number(response.statusCode)
@@ -682,7 +712,7 @@ export async function createEgressPool ({
       for await (const chunk of response.body) {
         bodyWireBytes += chunk.length
         meter.add(label, host, 'bodyWireBytes', chunk.length)
-        if (bodyWireBytes > maxResponseBytes) {
+        if (bodyWireBytes > limit) {
           controller.abort()
           return { kind: 'too_large', bodyWireBytes }
         }
@@ -691,10 +721,12 @@ export async function createEgressPool ({
       const raw = Buffer.concat(chunks)
       let body
       try {
-        body = method === 'HEAD' ? raw : decodeBody(raw, response.headers?.['content-encoding'])
-      } catch {
+        body = method === 'HEAD' ? raw : decodeBody(raw, response.headers?.['content-encoding'], limit + 1)
+      } catch (error) {
+        if (outputTooLarge(error)) return { kind: 'too_large', bodyWireBytes }
         return { kind: 'transfer', causeCode: 'decode_failed', bodyWireBytes }
       }
+      if (body.length > limit) return { kind: 'too_large', bodyWireBytes }
       meter.add(label, host, 'decodedBytes', body.length)
       return { kind: 'answer', status, headers: response.headers || {}, body, bodyWireBytes, requestBytes }
     } catch (error) {
@@ -756,7 +788,7 @@ export async function createEgressPool ({
       if (outcome.kind === 'aborted') throw new EgressPoolError(EGRESS_ABORTED, 'request aborted', { egress: state.label, host: policy.host })
       if (outcome.kind === 'too_large') {
         state.counts.transferFailures++
-        throw new EgressPoolError(EGRESS_RESPONSE_TOO_LARGE, `response exceeded ${maxResponseBytes} bytes`, { egress: state.label, host: policy.host })
+        throw new EgressPoolError(EGRESS_RESPONSE_TOO_LARGE, 'response_too_large: the response exceeded the size limit', { egress: state.label, host: policy.host })
       }
       if (outcome.kind === 'answer') {
         record.status = outcome.status
@@ -849,6 +881,8 @@ export async function createEgressPool ({
     /** Redact a string for a trace or a log line (credentials, proxy host, IP literals). */
     redact: guard.redact,
     assertRedacted: guard.assertRedacted,
+    /** Whether a string holds no credential, proxy host or IP literal. */
+    isClean: guard.isClean,
     [util.inspect.custom] () { return `EgressPool<${EGRESS_POOL_KIND} ${ports.map(egressLabel).join(',')}>` }
   }
   return Object.freeze(pool)
