@@ -225,7 +225,19 @@ export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY } = 
       continue
     }
     if (attempt.retryDelayMs != null) return 'transport_final_attempt_retry_delay_invalid'
-    if (request.deferred != null) {
+    if (request.unanswered != null) {
+      // A recorded non-answer (an opted-in out-of-run operation): it ran out of its own window,
+      // at most the policy's patience, after a retryable failure.
+      const window = request.unanswered
+      if (request.deferred != null || request.transportMethod !== 'outOfRunOperation' ||
+          !exactKeys(window, REQUEST_DEFERRAL_KEYS) || window.reason !== REQUEST_DEFERRED_REASON ||
+          !(Number.isSafeInteger(window.patienceMs) && window.patienceMs > 0 && window.patienceMs <= policy.patienceMs) ||
+          !nonNegInt(window.elapsedMs) || !attempt.retryable || attempt.ok ||
+          !servedRetryDelayValid(policy, attempt.attempt, {
+            backoffMs: attempt.backoffMs, retryAfterMs: attempt.retryAfterMs, delayMs: window.nextDelayMs
+          }) ||
+          window.elapsedMs + window.nextDelayMs <= window.patienceMs) return 'transport_request_unanswered_invalid'
+    } else if (request.deferred != null) {
       const deferral = request.deferred
       if (!exactKeys(deferral, REQUEST_DEFERRAL_KEYS) || deferral.reason !== REQUEST_DEFERRED_REASON ||
           deferral.patienceMs !== policy.patienceMs || !nonNegInt(deferral.elapsedMs) ||
@@ -240,6 +252,7 @@ export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY } = 
     }
   }
   if (request.deferred != null && (terminal || request.ok)) return 'transport_request_deferral_invalid'
+  if (request.unanswered != null && (terminal || request.ok)) return 'transport_request_unanswered_invalid'
   const final = attempts.at(-1)
   if (request.status !== final.status || request.byteLength !== final.byteLength || request.sha256 !== final.sha256 ||
       request.ok !== final.ok || request.timeout !== final.timeout || request.error !== final.error) {
@@ -355,7 +368,9 @@ export function storedAnswerIssue (request, declared) {
       !isSha256(store.key) || !isSha256(store.bodySha256) || !isIso(store.fetchedAt) ||
       !RESPONSE_STORE_ORIGINS.includes(store.from)) return 'transport_stored_answer_malformed'
   if (store.from === 'reuse' && declared.mode !== 'pinned') return 'transport_stored_answer_reuse_unpinned'
-  if (request.skipped || request.deferred != null || store.bodySha256 !== request.sha256) return 'transport_stored_answer_mismatch'
+  // A recorded non-answer stores what its last attempt saw, not a body the host sent.
+  const unanswered = request.unanswered != null && store.from === 'network'
+  if (request.skipped || request.deferred != null || (!unanswered && store.bodySha256 !== request.sha256)) return 'transport_stored_answer_mismatch'
   const method = String(request.method || 'GET').toUpperCase()
   if (!String(request.url || '').includes('[REDACTED]') && store.key !== responseStoreKey({ method, url: request.url })) {
     return 'transport_stored_answer_key_mismatch'

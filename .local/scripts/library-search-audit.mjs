@@ -113,6 +113,7 @@ const { defaults: appDefaults } = await import('../../common/modules/util.js')
 // opens a swarm or fetches media content.
 const {
   createStrictAutoGrabTransport,
+  isUnansweredOutcome,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
 const { answerDrivenRowDeferred, isServedRetryableStatus } = await import('../../scripts/strict-transport-v11.mjs')
@@ -2662,6 +2663,17 @@ function useStrictAnswerStore (store, hostPacer = null) {
   strictAutoGrabTransport.useAnswerStore({ store, hostPacer })
 }
 
+/**
+ * How long one v4 tracker is asked (retried under the served policy) before its silence is the
+ * recorded outcome. Live surveys show allowlisted trackers that never answer (anidex, acgnx: every
+ * receipt; exodus, nekobt: most), so deferring the row on them would defer every row that needs a
+ * v4 count. The silence is stored like an answer, so a resume, a pinned rerun and the
+ * re-execution reproduce the same receipt.
+ */
+const STRICT_TRACKER_UNANSWERED_MS = 3 * 60_000
+/** One UDP scrape attempt waits this long for the tracker's reply (BEP-15 clients retry after 15 s). */
+const STRICT_UDP_ATTEMPT_MS = 15_000
+
 /** A tracker row of a seeder-scrape-v4 receipt that is a definitive answer: counted, a definitive HTTP refusal, or a host that does not exist. */
 function definitiveAnnounceRow (row) {
   if (row?.status === 'fetched') return true
@@ -2697,6 +2709,7 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
       kind: 'announce_scrape',
       pacingHost: tracker.hostname.toLowerCase(),
       freshness: true,
+      unansweredAfterMs: STRICT_TRACKER_UNANSWERED_MS,
       callerSignal,
       operate: async (signal) => {
         let address
@@ -2706,7 +2719,15 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
           if (error?.code === 'ENOTFOUND') return { status: 404, bytes: Buffer.from(JSON.stringify({ dns: 'ENOTFOUND' })) }
           throw new Error(`network: dns ${String(error?.code || error?.message || error)}`)
         }
-        const exchange = await udpExchange(tracker.hostname, port, hash, { signal, lookupImpl: async () => ({ address }) })
+        // A UDP exchange that gets no reply waits for the attempt timeout; a tracker-sized one is enough.
+        signal = AbortSignal.any([signal, AbortSignal.timeout(STRICT_UDP_ATTEMPT_MS)])
+        let exchange
+        try {
+          exchange = await udpExchange(tracker.hostname, port, hash, { signal, lookupImpl: async () => ({ address }) })
+        } catch (error) {
+          // No reply in time, a lost or malformed packet: the tracker has not answered yet.
+          throw new Error(`network: udp ${String(error?.message || error).slice(0, 80)}`)
+        }
         return { status: 200, bytes: Buffer.from(JSON.stringify(exchange)) }
       },
       validate: (bytes) => {
@@ -2723,8 +2744,18 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
     kind: 'announce_scrape',
     pacingHost: new URL(url).hostname.toLowerCase(),
     freshness: true,
+    unansweredAfterMs: STRICT_TRACKER_UNANSWERED_MS,
     callerSignal,
-    operate: signal => nativeScrapeGet(url, { signal }),
+    operate: async (signal) => {
+      try {
+        return await nativeScrapeGet(url, { signal })
+      } catch (error) {
+        // A host that does not exist is its definitive answer; anything else has not answered yet.
+        if (error?.code === 'ENOTFOUND') return { status: 404, bytes: Buffer.from(JSON.stringify({ dns: 'ENOTFOUND' })) }
+        if (signal?.aborted) throw error
+        throw new Error(`network: http ${String(error?.code || error?.message || error).slice(0, 80)}`)
+      }
+    },
     validate: (bytes) => {
       try { decodeScrapeCounts(bytes, [hash]) } catch { return 'parse:invalid_scrape' }
       return null
@@ -2785,12 +2816,17 @@ async function strictAnnounceScrape (payload, infoHash) {
     clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS,
     httpImpl: async (url, { signal } = {}) => {
       const response = await strictTrackerAnswer(trackers.find(announce => announceScrapeUrl(announce, [hash]) === url) || url, hash, signal)
-      return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) }
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      // A recorded silence is the tracker's outcome: no reply (the row reads `fetch_failed`).
+      if (isUnansweredOutcome(response.status, bytes)) throw new Error('fetch_failed')
+      return { status: response.status, bytes }
     },
     udpImpl: async (host, port, expected, { signal } = {}) => {
       const response = await strictTrackerAnswer(`udp://${host}:${port}/announce`, expected, signal)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (isUnansweredOutcome(response.status, bytes)) throw new Error('udp_failed')
       if (response.status !== 200) throw new Error('dns_failed')
-      const exchange = JSON.parse(Buffer.from(await response.arrayBuffer()).toString('utf8'))
+      const exchange = JSON.parse(Buffer.from(bytes).toString('utf8'))
       return { remoteAddress: exchange.remoteAddress, packets: exchange.packets.map(packet => ({ ...packet, startedAt: iso(), finishedAt: iso() })) }
     }
   })

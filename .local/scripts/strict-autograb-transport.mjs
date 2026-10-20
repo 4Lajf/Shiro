@@ -98,6 +98,17 @@ export const STRICT_TRANSPORT_HTTP_RETRIES = 2
 export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 /** A shutdown must never leave a logical request open beyond this small local grace period. */
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
+/** v11: the status a recorded non-answer is stored and served with (see `servedOperation`'s `unansweredAfterMs`). */
+export const UNANSWERED_STATUS = 410
+/** The stored body of a recorded non-answer: what the last attempt saw. @param {unknown} lastError */
+export function unansweredBody (lastError) {
+  return new TextEncoder().encode(JSON.stringify({ unanswered: REQUEST_DEFERRED_REASON, lastError: String(lastError || 'not_served').slice(0, 200) }))
+}
+/** Whether a served operation's Response is a recorded non-answer. @param {Uint8Array} bytes @param {number} status */
+export function isUnansweredOutcome (status, bytes) {
+  if (Number(status) !== UNANSWERED_STATUS) return false
+  try { return JSON.parse(new TextDecoder().decode(bytes))?.unanswered === REQUEST_DEFERRED_REASON } catch { return false }
+}
 /** v11: how often a lane waiting on another lane's claimed key looks for its stored answer. */
 const STORE_CLAIM_POLL_MS = 100
 // v9: nyaa.si stays the primary search and NyaaCacheV2 answers only a failed nyaa.si request
@@ -1106,7 +1117,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @returns {Promise<{ value: any, response: any, attempt: any }>}
    */
   async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null,
-    storeRequest = null, pacingHost = '' }) {
+    storeRequest = null, pacingHost = '', unansweredAfterMs = null }) {
     const { record } = state
     const caller = callerSignal && typeof callerSignal.addEventListener === 'function' ? callerSignal : null
     // A caller's own abort reaches it with its own reason, exactly as a v10 forwarded fetch
@@ -1406,6 +1417,20 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.backoffMs = delay.backoffMs
         attempt.retryAfterMs = delay.retryAfterMs
         const elapsedMs = Math.max(0, Math.round(now() - state.started))
+        if (unansweredAfterMs != null && elapsedMs + delay.delayMs > unansweredAfterMs && storeRequest && responseStore && !responseStore.replayOnly) {
+          // An opted-in operation (a v4 tracker) that never answered within its window: the
+          // silence itself is recorded and stored as this request's outcome (`unanswered`), so a
+          // resumed row, a pinned rerun and the re-execution get the same outcome, and a dead
+          // tracker cannot defer every row that needs its count.
+          record.unanswered = { reason: REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs, elapsedMs, nextDelayMs: delay.delayMs }
+          finish(attempt)
+          const bytes = unansweredBody(attempt.error)
+          const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
+            status: UNANSWERED_STATUS, bytes, attempts: number, fetchedAt: attempt.finishedAt })
+          record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
+            from: 'network', fetchedAt: entry.fetchedAt }
+          return { value: new Response(bytes, { status: UNANSWERED_STATUS }), response: null, attempt }
+        }
         if (elapsedMs + delay.delayMs > servedPolicy.patienceMs) {
           // Out of patience: the row is deferred, never decided from this missing answer.
           record.deferred = { reason: REQUEST_DEFERRED_REASON, patienceMs: servedPolicy.patienceMs, elapsedMs, nextDelayMs: delay.delayMs }
@@ -1759,9 +1784,17 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @param {{ method: 'MAGNET' | 'UDP' | 'GET', url: string, kind: string, pacingHost?: string,
    *   operate: (signal: AbortSignal) => Promise<{ status: number, bytes: Uint8Array }>,
    *   validate?: (bytes: Uint8Array) => string | null, callerSignal?: AbortSignal | null,
-   *   freshness?: boolean }} spec  `freshness`: a measurement of now (a scrape), see `freshAnswer`.
+   *   freshness?: boolean, unansweredAfterMs?: number | null }} spec  `freshness`: a measurement of now (a
+   *   scrape), see `freshLookup`. `unansweredAfterMs`: past this (at most the policy's patience) a request
+   *   that was never answered resolves with a recorded, stored non-answer (`UNANSWERED_STATUS`,
+   *   `unansweredBody`) instead of deferring the row; for answers whose absence is itself an outcome
+   *   (a v4 tracker that never replies).
    */
-  async function servedOperation ({ method, url, kind, pacingHost = '', operate, validate = () => null, callerSignal = null, freshness = false }) {
+  async function servedOperation ({ method, url, kind, pacingHost = '', operate, validate = () => null, callerSignal = null, freshness = false,
+    unansweredAfterMs = null }) {
+    if (unansweredAfterMs != null && !(Number.isSafeInteger(unansweredAfterMs) && unansweredAfterMs > 0 && unansweredAfterMs <= servedPolicy.patienceMs)) {
+      throw new Error('strict_transport_unanswered_window_invalid')
+    }
     if (!deterministic) throw new Error('strict_transport_served_operation_requires_v11')
     const verb = String(method || '').toUpperCase()
     if (!SERVED_OPERATION_METHODS.includes(verb)) throw new Error(`strict_transport_served_operation_method_invalid:${verb}`)
@@ -1807,6 +1840,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         : null,
       pacingHost,
       callerSignal,
+      unansweredAfterMs,
       doFetch: async (signal) => {
         const answer = await operate(signal)
         const status = Number(answer?.status)

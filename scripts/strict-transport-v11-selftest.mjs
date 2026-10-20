@@ -465,6 +465,23 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
     assert.ok(deferred.requests[0].attempts.length > 3)
     assert.deepEqual(outOfRunTransportIssues(deferred, { policy: h.policy }), [])
     assert.ok(answerDrivenRowDeferred({ deferred: null, outOfRun: deferred }))
+    // An opted-in operation (a v4 tracker) whose silence is its outcome: recorded and stored, never a deferral.
+    const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    const deadTracker = () => h.transport.servedOperation({ method: 'UDP', url: `udp://dead.example.org:6969/scrape?info_hash=${'aa'.repeat(20)}`,
+      kind: 'announce_scrape', freshness: true, unansweredAfterMs: 120_000, operate: async () => { throw new Error('network: udp deadline') } })
+    const silence = await deadTracker()
+    assert.ok(isUnansweredOutcome(silence.status, new Uint8Array(await silence.arrayBuffer())), 'the silence is the recorded outcome')
+    const again2 = await deadTracker()
+    assert.ok(isUnansweredOutcome(again2.status, new Uint8Array(await again2.arrayBuffer())), 'and it is served again from the store')
+    const silentLog = h.transport.takeOutOfRunTrace()
+    assert.equal(silentLog.deferred, null, 'a dead tracker never defers the row')
+    assert.ok(silentLog.requests[0].unanswered && silentLog.requests[0].attempts.length > 2)
+    assert.equal(silentLog.requests[1].store.from, 'run')
+    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy, requireStore: true }), [])
+    const forgedSilence = structuredClone(silentLog)
+    forgedSilence.requests[0].unanswered.patienceMs = 10 * h.policy.patienceMs
+    assert.deepEqual(outOfRunTransportIssues(forgedSilence, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'])
     // Live mode: a measurement of now (freshness) from an earlier row is asked again; a magnet is not.
     h.tick(60_000)
     h.transport.takeOutOfRunTrace({ rowStart: true })
