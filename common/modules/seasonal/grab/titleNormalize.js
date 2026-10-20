@@ -6468,62 +6468,6 @@ export function releaseCarriesNativeInstallmentTitle (releaseTitle, nativeTitles
 const CJK_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 
 /**
- * The release is named for a subtitle that two of the entry's own titles carry under
- * *different* heads — `Chu Feng: Son Of Eden` and `School Shock: Son Of Eden`, released
- * as plain `[WEB] Son of Eden`.
- *
- * A colon tail on its own is the franchise-crumb shape this file refuses everywhere else,
- * and rightly: `Monogatari` sits in twelve unrelated titles. What makes this one different
- * is the disagreement. When the heads differ and only the tail is constant, the tail is
- * the part that names the work — the heads are alternative franchise labels for it, which
- * is precisely why the metadata carries both. One title sharing a tail with itself proves
- * nothing, so two distinct heads is the floor.
- *
- * Tight on purpose: the release's *own* parsed name must be the subtitle and nothing else,
- * so a longer line that merely contains those words cannot claim the entry. And the
- * subtitle has to name something — `A: The Movie` and `B: The Movie` share a tail made
- * entirely of format words, which identifies no work at all.
- *
- * @param {string} releaseTitle anitomy's parsed anime title, not the full scene line
- * @param {string[]} targetTitles
- * @returns {boolean}
- */
-export function releaseIsSharedSubtitleIdentity (releaseTitle, targetTitles) {
-  const rel = foldAlnum(latinMatchForm(String(releaseTitle || '')))
-  if (rel.length < 8) return false
-  /** @type {Map<string, Set<string>>} subtitle fold → distinct head folds */
-  const heads = new Map()
-  for (const t of targetTitles || []) {
-    const parts = String(t || '').split(/[:：]/)
-    if (parts.length < 2) continue
-    const head = foldAlnum(parts[0])
-    const subRaw = parts.slice(1).join(' ').trim()
-    const sub = foldAlnum(subRaw)
-    if (!head || sub.length < 8 || !subtitleNamesSomething(subRaw)) continue
-    if (!heads.has(sub)) heads.set(sub, new Set())
-    heads.get(sub).add(head)
-  }
-  return (heads.get(rel)?.size || 0) >= 2
-}
-
-/** Words that describe a release rather than name a work, so a tail of only these is not an identity. */
-const FORMAT_ONLY_WORDS = new Set([
-  'the', 'a', 'an', 'of', 'and', 'to', 'in',
-  'movie', 'movies', 'film', 'films', 'ova', 'ovas', 'oad', 'ona', 'special', 'specials',
-  'series', 'season', 'part', 'cour', 'complete', 'collection', 'compilation', 'edition',
-  'remastered', 'uncut', 'tv', 'anime'
-])
-
-/** @param {string} subtitle */
-function subtitleNamesSomething (subtitle) {
-  return String(subtitle || '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-    .some((w) => w.length >= 3 && !FORMAT_ONLY_WORDS.has(w))
-}
-
-/**
  * The two names describe the same work once season/part wording is set aside — as opposed
  * to merely sharing a franchise head, which `titlesLooselyMatch` also accepts.
  * @param {string} a
