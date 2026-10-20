@@ -3800,9 +3800,15 @@ async function verifySelectedTorrentFilesPass (selected, target, {
   const fetched = dry
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
     : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl, resolverBudgetMs })
+  // Transport v11 (R3): the catalog-reference GETs keep no wall-clock window of their own. Their
+  // answers come from the served transport (retried until served, then stored); a 6 s / 15 s timer
+  // over a stored answer only measured how busy the process was (several shows at once), and its
+  // `timeout_or_aborted` changed the inspection (C3 recorded-answers arm at concurrency 8).
+  const untimed = strictAutoGrabTransport.deterministic === true
   const inspection = await inspectCandidateManifest(selected, target, fetched.manifest, {
     matchedEpisode: selected?.matchedEpisode,
-    fetchImpl
+    fetchImpl,
+    untimed
   })
   // The real worker may need a second, hash-bound ownership receipt after the
   // selected file already passed its ordinary download proof. Retain that
@@ -3811,8 +3817,8 @@ async function verifySelectedTorrentFilesPass (selected, target, {
     !inspection.catalogReference && inspection.deliveryPlan?.extrasTarget &&
     needsRuntimeOwnershipCatalogReference(selected, target, fetched.manifest, inspection.verification)
     ? await enrichBaseSeriesMapping(
-        await fetchRuntimeOwnershipCatalogReference(selected, { target, manifest: fetched.manifest, fetchImpl }),
-        selected, target, fetched.manifest, { fetchImpl })
+        await fetchRuntimeOwnershipCatalogReference(selected, { target, manifest: fetched.manifest, fetchImpl, untimed }),
+        selected, target, fetched.manifest, { fetchImpl, untimed })
     : null
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,

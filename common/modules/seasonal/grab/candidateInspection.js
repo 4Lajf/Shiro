@@ -67,13 +67,15 @@ export async function inspectCandidateManifest (item, target, manifest, {
   matchedEpisode = item?.matchedEpisode,
   catalogReference = null,
   fetchImpl = globalThis.fetch,
-  signal
+  signal,
+  // Strict benchmark only (answer-driven transport): the catalog-reference GETs keep no wall-clock window.
+  untimed = false
 } = {}) {
   let inspection = manifestInspection(item, target, manifest, { matchedEpisode })
   if (!catalogReference && needsCatalogReference(item, target, manifest, inspection.ordinaryProof)) {
-    catalogReference = await fetchCatalogReference(item, { target, fetchImpl, signal })
+    catalogReference = await fetchCatalogReference(item, { target, fetchImpl, signal, untimed })
   }
-  catalogReference = await enrichBaseSeriesMapping(catalogReference, item, target, manifest, { fetchImpl, signal })
+  catalogReference = await enrichBaseSeriesMapping(catalogReference, item, target, manifest, { fetchImpl, signal, untimed })
   if (catalogReference) inspection = manifestInspection(item, target, manifest, { matchedEpisode, catalogReference })
   const { delivery } = inspection
   return {
