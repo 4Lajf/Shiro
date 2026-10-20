@@ -715,9 +715,13 @@ function spellingNames (target) {
   const cuts = (titles) => titles.map((title) => ({ title, m: split(title) })).filter(({ title, m }) => m && latin(m[1].trim()) && words(m[1]).join('').length >= 4)
     .map(({ title, m }) => ({ head: m[1].trim(), rest: title.slice(m[0].length) }))
   const heads = cuts(owns)
-  // An extra's kind word or a sibling extra's (`Kuroko no Basket OVA Would You Like To Chat` for the special): the subtitle names
-  // the work; two kind words in a row name none (`unproven_work_kind`).
-  const kinds = ['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) ? ['', 'ova', 'oad', 'special'] : ['']
+  // An extra's own kind word, or one its own titles carry (`Kuroko no Basket OVA Would You Like To Chat` for the special also
+  // titled `Kuroko's Basketball: OVA 2`): the subtitle names the work; another kind word names another work (`Show OVA Subtitle`
+  // for the special `Show: Subtitle`), two in a row none (`unproven_work_kind`).
+  const format = String(target?.format || '').toUpperCase()
+  const kinds = ['OVA', 'SPECIAL'].includes(format)
+    ? ['', ...['ova', 'oad', 'special'].filter((kind) => (format === 'SPECIAL' ? kind === 'special' : kind !== 'special') || owns.some((own) => words(own).includes(kind)))]
+    : ['']
   const relatedWords = relatedTitleList(target).filter(latin).map(words)
   // A numeral or a season word naming the season (`II`, `Season 2`, `S2`).
   const installmentWords = (text) => words(text).filter((word) => /^(?:ii|iii|iv|vi|vii|viii|ix|season|s\d{1,2})$/.test(word))
@@ -747,6 +751,23 @@ function spellingNames (target) {
         !relatedWords.some((other) => other.length > name.head && other.length <= name.words.length && other.every((word, k) => name.words[k] === word)))
       .map(({ head, ...name }) => name)
   })
+  // A serial prequel numbering the franchise under a subtitle no title of the target carries (`Show: Familia Myth III`): that
+  // subtitle with the target's own numeral after its head (`Show - Familia Myth IV` for `Show IV: Arc`) names the target.
+  const numeralOf = (text) => /\s([ivx]{1,4}|\d{1,2})\s*$/i.exec(String(text))?.[1]
+  const franchised = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+    .flatMap((relation) => (relation.titles || []).filter(latin)).flatMap((title) => {
+      const m = split(title)
+      const rest = m ? title.slice(m[0].length).trim() : ''
+      const numeral = numeralOf(` ${rest}`)
+      const sub = numeral ? rest.slice(0, -numeral.length).trim() : ''
+      if (!sub || !(canonicalTitle(title).season > 1) || owns.some((own) => ` ${words(own).join(' ')} `.includes(` ${words(sub).join(' ')} `))) return []
+      return owns.flatMap((own) => {
+        const head = (split(own)?.[1] || own).trim()
+        const ownNumeral = numeralOf(head)
+        return ownNumeral && canonicalTitle(head).season === benchmarkSeasonHint(target) && canonicalTitle(head).season > canonicalTitle(title).season
+          ? [{ words: words(`${head.slice(0, -ownNumeral.length)} ${sub} ${ownNumeral}`), as: own, headed: true }] : []
+      })
+    })
   // Every spelling the target answers to as written (its search titles too) is read first: a line spelling one is not respelled.
   const written = allTargetTitles(target).filter(latin).map((name) => ({ words: words(name), as: null }))
   // A title's main name (`mainTitle`: `Show` of `Show: Subtitle`) is a name of it too, one only respelled; and a name is spelled
@@ -754,7 +775,7 @@ function spellingNames (target) {
   const withHeads = (list) => [...list.map((name) => ({ name })), ...list.map(mainTitle).filter((name) => name && latin(name)).map((name) => ({ name, head: true }))]
   const unpossessive = (name) => String(name).replace(/(\p{L})['’`]s(?![\p{L}\p{N}])/gu, '$1')
   const readings = ({ name, head }, as) => [{ words: words(name), as, head }, ...(unpossessive(name) !== name ? [{ words: words(unpossessive(name)), as: as ?? name, respell: true }] : [])]
-  const names = { own: [...withHeads(owns).flatMap((x) => readings(x, x.name)), ...written, ...headed, ...crossed], spelled: new Set(written.flatMap((name) => name.words)),
+  const names = { own: [...withHeads(owns).flatMap((x) => readings(x, x.name)), ...written, ...headed, ...crossed, ...franchised], spelled: new Set(written.flatMap((name) => name.words)),
     related: withHeads(relatedTitleList(target).filter(latin)).flatMap((x) => readings(x, null)) }
   spellingNameCache.set(target, names)
   return names
@@ -861,23 +882,25 @@ function targetAliases (target) {
  * own and that one of the target's own names runs on from, when no related work's title states that season of them, and a
  * year only when the line states it. Alone they name the prequel.
  */
-function prequelSeasonNames (target, line) {
-  const season = Number(target?.seasonHint)
+export function prequelSeasonNames (target, line, season = Number(target?.seasonHint)) {
   if (!(season > 1) || targetIsExtra(target) || !serialFormat(target)) return []
   const claimed = new Set(relatedTitleList(target).map(canonicalTitle)
     .filter((c) => c.season === season).map((c) => c.base))
-  return (target.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' &&
-    serialFormat(relation))
-    .flatMap((relation) => relation.titles || []).filter((title) => latinProjection(title) == null)
-    // A prequel's title stating its own season before a subtitle names the franchise by what leads its season words
-    // (`MOONLIGHT MILE` of `MOONLIGHT MILE 1st Season -Lift off-`).
-    .map((title) => canonicalTitle(title).season != null ? /^(.+?)\s+(?:\d+(?:st|nd|rd|th)\s+season|season\s*\d+)\s*[-:~]\s*\S/i.exec(title)?.[1] || title : title)
-    .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
-    // A name its year sets apart (`Show (2020)`) names that version only beside the year.
-    .filter((title) => explicitTitleYears(title).every((year) => explicitTitleYears(line).includes(year)))
-    // One the target's own names run on from (`Ijiranaide, Nagatoro-san` of `… 2nd Attack`); not a franchise word inside
-    // another name (`Monogatari` beside `Nisemonogatari`).
-    .filter((title) => (target.rawSearchTitles || []).some((own) => canonicalTitle(own).base.startsWith(canonicalTitle(title).base)))
+  // A prequel's title stating its own season before a subtitle names the franchise by what leads its season words
+  // (`MOONLIGHT MILE` of `MOONLIGHT MILE 1st Season -Lift off-`).
+  const lead = (title) => canonicalTitle(title).season != null ? /^(.+?)\s+(?:\d+(?:st|nd|rd|th)\s+season|season\s*\d+)\s*[-:~]\s*\S/i.exec(title)?.[1] || title : title
+  // One the target's own names run on from (`Ijiranaide, Nagatoro-san` of `… 2nd Attack`), or another name of such a prequel
+  // (`Komi-san wa, Comyushou desu.` beside `Komi-san wa, Komyushou desu.`); not a franchise word inside another name
+  // (`Monogatari` beside `Nisemonogatari`).
+  const runsOn = (title) => (target.rawSearchTitles || []).some((own) => canonicalTitle(own).base.startsWith(canonicalTitle(title).base))
+  return (target.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+    .flatMap((relation) => {
+      const names = (relation.titles || []).filter((title) => latinProjection(title) == null).map(lead)
+        .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
+        // A name its year sets apart (`Show (2020)`) names that version only beside the year.
+        .filter((title) => explicitTitleYears(title).every((year) => explicitTitleYears(line).includes(year)))
+      return names.some(runsOn) ? names : []
+    })
 }
 
 /**
@@ -889,8 +912,10 @@ function prequelSeasonNames (target, line) {
 function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, published) {
   const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
   const wantSeason = benchmarkSeasonHint(target)
-  if (Number.isFinite(wantSeason) && wantSeason > 0 && statedSeason === wantSeason) {
-    const name = prequelSeasonNames(target, releaseTitle).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
+  // The target's season, or one its own catalog names declare (`catalogOwnSeason`: `Komi Can't Communicate Season 2`, TVDB's
+  // season 1 numbered on).
+  if ((Number.isFinite(wantSeason) && wantSeason > 0 && statedSeason === wantSeason) || ownDeclaredSeason(target, statedSeason)) {
+    const name = prequelSeasonNames(target, releaseTitle, statedSeason).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
       (leadBase && canonicalTitle(title).base === leadBase))
     return name ? { alias: name, aliasKey: foldAlnum(name) } : null
   }
@@ -902,6 +927,9 @@ function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, publ
     .find((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation) && based(relation.titles))
   return prequel ? { alias: leadBase, aliasKey: leadBase } : null
 }
+
+/** A later season the target's own catalog names declare where TVDB numbers it on (`catalogOwnSeason`), at its next key. */
+export const ownDeclaredSeason = (target, season) => season > 1 && season !== benchmarkSeasonHint(target) && catalogOwnSeason(target, season, Number(target?.nextEpisode))
 
 /** The target's catalog spellings: its aliases less the main names derived from them (`ownMainTitles`). */
 const catalogAliases = (target) => targetAliases(target).filter((alias) => !alias.derived)
@@ -1610,7 +1638,8 @@ function siblingEvidence (releaseTitle, target, published = null) {
   const targetKeys = targetAliases(target).flatMap((alias) => [alias.key, alias.bodyKey]).filter(Boolean)
   // A prequel's name beside the target's own season stated names the target (`prequelSeasonNames`).
   const stated = seasonTokenFromReleaseTitle(releaseTitle)
-  const prequelNamesTarget = new Set(stated > 1 && stated === benchmarkSeasonHint(target) ? prequelSeasonNames(target, releaseTitle).map(foldAlnum) : [])
+  const prequelNamesTarget = new Set(stated > 1 && (stated === benchmarkSeasonHint(target) || ownDeclaredSeason(target, stated))
+    ? prequelSeasonNames(target, releaseTitle, stated).map(foldAlnum) : [])
   // A franchise telling its installments apart by a closing run of marks (`Futabu!`, then `Futabu!!`) spells the target's
   // other names so too: a related title the line closes in the target's own run, its own being another (`Futa Club!!`
   // beside the prequel's `Futa Club`), names the target.

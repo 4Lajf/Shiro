@@ -9,7 +9,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, ownSpelling, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, ownDeclaredSeason, ownSpelling, prequelSeasonNames, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -700,11 +700,15 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
   const targetKeys = [...(target?.titles || []), ...(target?.rawSearchTitles || [])]
     .map((title) => foldAlnum(title))
     .filter(Boolean)
+  // A prequel's name beside the target's own season stated, or one its catalog names declare, names the target (`prequelSeasonNames`).
+  const season = Number(line.season)
+  const prequelNames = new Set(season > 1 && (season === Number(target?.seasonHint) || ownDeclaredSeason(target, season))
+    ? prequelSeasonNames(target, releaseTitle, season).map(foldAlnum) : [])
   for (const relation of related) {
     for (const value of relation?.titles || []) {
       const title = String(value || '').trim()
       const key = foldAlnum(title)
-      if (!isSpecificRelatedTitle(title)) continue
+      if (!isSpecificRelatedTitle(title) || prequelNames.has(key)) continue
       // A related title that is an own name and the target's own kind word (`Show Special` beside the special `Show`), the work
       // premiering after the line went out, names the target: the only work of the name then.
       const kind = { OVA: /\b(?:ova|oad|oav)\b/gi, ONA: /\bona\b/gi, SPECIAL: /\bspecials?\b/gi }[String(target?.format || '').toUpperCase()]
@@ -843,9 +847,10 @@ const relatedStatesSeason = (target, season) => (target?.relatedTitles || []).so
  * @param {any} target
  */
 function prequelNamedSeason (headline, target) {
-  const want = Number(target?.seasonHint)
   const m = /^(.*\S)\s+S(\d{1,2})$/i.exec(String(headline || '').trim())
-  if (!(want > 1) || !m || Number(m[2]) !== want) return false
+  // The target's season, or one its own catalog names declare where TVDB numbers it on (`ownDeclaredSeason`).
+  const want = m && (Number(m[2]) === Number(target?.seasonHint) || ownDeclaredSeason(target, Number(m[2]))) ? Number(m[2]) : 0
+  if (!(want > 1)) return false
   const head = foldAlnum(m[1])
   return head.length >= 4 && !relatedStatesSeason(target, want) && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
     serialFormat(relation) && (relation.titles || []).some((title) => foldAlnum(title) === head))

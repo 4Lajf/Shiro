@@ -6722,8 +6722,11 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // every release of the only season that exists — the whole show, unreachable.
       // `resolve` already guards this at its own season gate, but the title gate runs
       // first and returns `no_match` long before that line is reached.
+      // Nor where the title matched states that season itself (`Komi Can't Communicate Season 2`, a name of the entry TVDB
+      // numbers on in its season 1): the line's season is the name's.
       if (
         !seasonSpanCoversWant &&
+        stripSeasonWords(t).season !== releaseSeason &&
         !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason) &&
         !romanSeasonIsTitleIdentity(releaseTitle, targetTitles)
       ) {
