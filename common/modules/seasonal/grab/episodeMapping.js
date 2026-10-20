@@ -1178,7 +1178,7 @@ export function episodeTitleKeys (mappings, episode) {
 }
 
 /** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */
-const STREAM_LEAD_MAX_MS = 8 * DAY_MS
+export const STREAM_LEAD_MAX_MS = 8 * DAY_MS
 
 /** One day: the margin a publication date must clear before an air date it precedes counts. */
 export const AIRDATE_MARGIN_MS = DAY_MS

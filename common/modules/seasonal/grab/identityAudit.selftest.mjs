@@ -2707,8 +2707,8 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.notEqual(verifyBenchmarkTorrentManifest({ title: root, infoHash: hash }, film, { infoHash: hash, name: root, files }, { selectedFileIndexes: [0] }).verdict,
     'verified', 'its first file')
 }
-// A count of the key on past its run (AniList's chain, ani.zip's absolute) out before the key aired, before the entry premiered for
-// key 1, counts no key.
+// A count of the key on past its run (AniList's chain, ani.zip's absolute) out before the key aired (key 1 screened weeks ahead: before
+// the entry premiered) counts no key.
 {
   const fourth = { ...tv, anilistId: 451, format: 'TV', seasonHint: 4, mappedSeason: 4, nextEpisode: 1, mappedEpisode: 1, episodes: 12, latestAired: 12,
     chainEpisodes: 36, year: 2025, title: 'Kanojo, Lantern 4th Season', rawSearchTitles: ['Kanojo, Lantern 4th Season', 'Kanojo Lantern Season 4'],
@@ -2717,7 +2717,7 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   const at = (pubDate) => verifyBenchmarkCandidate({ title: '[Grp] Kanojo, Lantern - 37 (1080p) [457BA01C].mkv', pubDate }, fourth).verdict
   assert.deepEqual([at('2025-07-05T16:00:00.000Z'), at('2025-07-02T16:00:00.000Z') === 'verified'], ['verified', false], 'after the key aired; before')
   assert.notEqual(verifyBenchmarkCandidate({ title: '[Grp] Kanojo, Lantern - 37 (1080p) [457BA01C].mkv', pubDate: '2025-06-29T16:00:00.000Z' },
-    { ...fourth, episodeAirDate: '2025-06-28T15:00:00.000Z' }).verdict, 'verified', 'a key dated before the premiere')
+    { ...fourth, episodeAirDate: '2025-06-20T15:00:00.000Z' }).verdict, 'verified', 'a key screened weeks before the premiere')
 }
 // Two seasons and one number after them say of neither which one it numbers.
 {
