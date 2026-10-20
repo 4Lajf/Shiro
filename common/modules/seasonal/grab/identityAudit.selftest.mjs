@@ -99,7 +99,9 @@
 // audit-target-v55 (review round 31, fix pass 1: bracketed and quoted joiners, respelled package names, listed bundles, own-season
 // runs, spanned seasons, no size proof, credits past the count, a narrower `ei` fold), strict-title-v102 / strict-file-v109 /
 // audit-target-v56 (review round 31, fix pass 2: an extra's title crossed with another own head, own-subtitle files in a franchise box,
-// own-season count runs, a film's place among its parent's films); see aliasOwnership.selftest.mjs).
+// own-season count runs, a film's place among its parent's films), strict-title-v103 / strict-file-v110 (review round 31, fix pass 3:
+// an extra's own kind word only, a subtitle waiver for an extra's file alone, a related title joined by `&` is one work); see
+// aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -112,8 +114,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v102')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v109')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v103')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v110')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v56')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -2947,12 +2949,15 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   const sibling = { id: 491, relationType: 'PREQUEL', format: 'SPECIAL', episodes: 1, year: 2012, titles: ['Lantern no Basket: Oshaberi Shiyokka', 'Lantern no Basket Special'] }
   const parent = { id: 492, relationType: 'PARENT', format: 'TV', episodes: 25, year: 2013, titles: ['Lantern no Basket 2nd Season', "Lantern's Basketball 2"], extras: [] }
   const names = ['Lantern no Basket: Oshaberi Demo Shimasen ka', "Lantern's Basketball: Would You Like To Chat"]
-  const chat = { ...tv, anilistId: 493, format: 'SPECIAL', episodes: 1, nextEpisode: 1, latestAired: 1, seasonHint: null, year: 2015,
+  const chat = { ...tv, anilistId: 493, format: 'OVA', episodes: 1, nextEpisode: 1, latestAired: 1, seasonHint: null, year: 2015,
     title: names[0], rawSearchTitles: names, titles: names, relatedTitles: [sibling, parent] }
   for (const line of ['[Grp] Lantern no Basket OVA Would You Like To Chat.mkv', '[Grp] Lantern no Basket Would You Like To Chat [1080p].mkv']) {
     assert.equal(listing(line, chat).verdict, 'verified', line)
   }
   assert.notEqual(listing('[Grp] Lantern no Basket OVA Would You Like To Chat.mkv', { ...chat, format: 'TV' }).verdict, 'verified', "a series' name takes no kind word")
+  // The kind word is the extra's own: a special is not spelled with `OVA` (round 31 gate, neg:r15_rv3kind2), an OVA not with `Special`.
+  assert.notEqual(listing('[Grp] Lantern no Basket OVA Would You Like To Chat.mkv', { ...chat, format: 'SPECIAL' }).verdict, 'verified', 'an OVA kind word for a special')
+  assert.notEqual(listing('[Grp] Lantern no Basket Special Would You Like To Chat.mkv', chat).verdict, 'verified', 'a special kind word for an OVA')
   const root = "[Grp] Lantern no Basket Complete Series (S01+S02+Movies+OVAs) (Lantern's Basketball)"
   const files = ["[Grp] Lantern no Basket OVA/[Grp] Lantern no Basket OVA Let's Chat.mkv", '[Grp] Lantern no Basket OVA/[Grp] Lantern no Basket OVA Would You Like To Chat.mkv',
     ...['01', '02', '03'].map((n) => `[Grp] Lantern no Basket Season 01/[Grp] Lantern no Basket - ${n}.mkv`)].map((path, i) => ({ path: `${root}/${path}`, length: 2e8 + i }))
@@ -2963,6 +2968,23 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   const collab = ['Fighter 6 × Lantern CODE: White', 'Lantern CODE: White × F6']
   const line = '[Grp] Lantern CODE: White - Special [1080p].mkv'
   assert.equal(ownSpelling(line, { ...chat, anilistId: 495, title: collab[0], rawSearchTitles: collab, titles: collab, relatedTitles: [film] }), line)
+}
+// ---- review round 31, fix pass 3 (strict-title-v103 / strict-file-v110): the gate's packs ------------------------------------------------
+// A series' subtitle is its whole name: under a folder naming no work of it (`Side Episodes/`, `SPs/`), a file stating it is no
+// more the series' than its folder says, nor an extra's whose package's other folders state an own subtitle too. And a folder
+// spelled as a related work's title joined by `&` (`Lantern Sensen & Beyond`, the sequel) names that work, not a list of two.
+{
+  const stage = { ...tv, anilistId: 496, title: 'Lantern Drive: Fourth Stage', rawSearchTitles: ['Lantern Drive: Fourth Stage'], titles: ['Lantern Drive: Fourth Stage'],
+    nextEpisode: 5, episodes: 24, latestAired: 24 }
+  const root = '[Grp] Lantern Drive Fourth Stage Complete [BD 1080p]'
+  const files = [...['01', '02', '03', '04', '06'].map((n) => `Lantern Drive Fourth Stage/[Grp] Lantern Drive Fourth Stage - ${n} [BD 1080p].mkv`),
+    'Side Episodes/[Grp] Lantern Drive Fourth Stage - 05 [BD 1080p].mkv'].map((path, i) => ({ path: `${root}/${path}`, length: 4e8 + i }))
+  assert.notEqual(manifestProof(root, stage, { infoHash: hash, name: root, files }).verdict, 'verified', 'a series subtitle under Side Episodes/')
+  const sensen = { ...tv, anilistId: 497, title: 'Lantern Sensen', rawSearchTitles: ['Lantern Sensen'], titles: ['Lantern Sensen'],
+    relatedTitles: [{ id: 498, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2017, titles: ['Lantern Sensen & Beyond'] }] }
+  const box = '[Grp] Lantern Sensen [BD 1080p]'
+  const twelve = Array.from({ length: 12 }, (_, i) => ({ path: `${box}/Lantern Sensen & BEYOND/[Grp] Lantern Sensen - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, length: 4e8 + i }))
+  assert.notEqual(manifestProof(box, sensen, { infoHash: hash, name: box, files: twelve }).verdict, 'verified', 'the sequel folder joined by &')
 }
 // A film's place among its serial parent's films by premiere (`films`) is a count it answers to: `Lantern Ball Z - Kono Yo de
 // Ichiban - Movie 2`. Not where a film's premiere day is unknown, nor another count.

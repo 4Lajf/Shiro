@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v102'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v103'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v109'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v110'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -689,10 +689,11 @@ function spellingNames (target) {
   })
   // An own title `Head: Subtitle` spelled with the head of another own title (`Kuroko no Basket Would You Like To Chat` for
   // `Kuroko's Basketball: Would You Like To Chat`, the extra being `Kuroko no Basket: Oshaberi Demo Shimasen ka` too), an extra's
-  // with an extra's kind word put between (`Kuroko no Basket OVA Would You Like To Chat`); the subtitle a name of its own, as above.
+  // with its own kind word put between (`Kuroko no Basket Special Would You Like To Chat`); the subtitle a name of its own, as above.
   const split = (own) => /^(.*?\p{L}.*?)\s*[:：]\s+(?=\S)/u.exec(own)
   const heads = [...new Set(owns.map((own) => split(own)?.[1].trim()).filter((head) => head && latin(head) && words(head).join('').length >= 4))]
-  const kinds = ['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) ? ['', 'ova', 'oad', 'special'] : ['']
+  // The kind word is the target's own (an OVA's `OVA`/`OAD`, a special's `Special`): another kind names another of the parent's extras.
+  const kinds = { OVA: ['', 'ova', 'oad'], SPECIAL: ['', 'special'] }[String(target?.format || '').toUpperCase()] || ['']
   const relatedWords = relatedTitleList(target).filter(latin).map(words)
   const crossed = owns.flatMap((own) => {
     const m = split(own)
@@ -4364,7 +4365,8 @@ function normalizedManifestFiles (manifest) {
  */
 function listsSeveralWorks (segment, target) {
   const text = String(segment || '')
-  if (allTargetTitles(target).some((title) => /\s[+&]\s/.test(title) && foldAlnum(text).includes(foldAlnum(title)))) return false
+  // A title joined so itself, own or a related work's (`Kekkai Sensen & Beyond`), is one work.
+  if ([...allTargetTitles(target), ...relatedTitleList(target)].some((title) => /\s[+&]\s/.test(title) && foldAlnum(text).includes(foldAlnum(title)))) return false
   const chars = [...text.replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')]
   const members = ['']
   let depth = 0
@@ -4827,9 +4829,13 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   ])]
   // A folder inside the torrent that names neither the target nor nothing at all (`Bonus/`, `Shorts/`,
   // `Show 2/` beside the first season, `R2 BD/` beside the related `Show R2`) leaves its files' work open.
-  // Not a file whose own name states an own title's subtitle no related work's title holds (`Kuroko No Basket OVA/… OVA Would You
-  // Like To Chat`, the folder the sibling special's name too): its name says which of the folder's works it is.
-  if (unsettledFolder(ownPath, target, opts.manifestName) != null && !(basenameVerification?.verdict === 'verified' && namesOwnSubtitle(basename, target))) {
+  // Not an extra's file whose own name states an own title's subtitle no related work's title holds (`Kuroko No Basket OVA/… OVA Would
+  // You Like To Chat`, the folder the sibling special's name too): its name says which of the folder's works it is (a series' subtitle is
+  // its whole name, which says nothing of the folder's work). Unless a video in another
+  // folder of the package states an own subtitle too (`Show Fourth Stage/… - 01`, `Side Episodes/Show Fourth Stage - 05`): the series' own
+  // name then, which says nothing of which of its folders' works the file is.
+  if (unsettledFolder(ownPath, target, opts.manifestName) != null && !(targetIsExtra(target) && basenameVerification?.verdict === 'verified' &&
+    namesOwnSubtitle(basename, target) && !opts.subtitleElsewhere?.(path))) {
     uncertainties.push('unproven_path_context_identity')
   }
   const titledEpisode = sourceBoundTargets.has(target) && /^(.*?)\s+[-–—]\s*\d{1,3}(?:v\d+)?\s+[-–—]\s+.+\.(?:mkv|mp4|webm)$/i.exec(basename)
@@ -5328,6 +5334,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)
   const files = normalizedManifestFiles(manifest)
   const paths = files.map((file) => file.path)
+  // The package's folders holding a video whose own name states an own title's subtitle (`namesOwnSubtitle`), read once.
+  let subtitleFolders = null
+  const subtitleElsewhere = (path) => {
+    subtitleFolders ||= new Set(paths.filter((p) => isVideoFilePath(p) && namesOwnSubtitle(p.split('/').at(-1), target)).map((p) => p.slice(0, p.lastIndexOf('/') + 1)))
+    const own = String(path).slice(0, String(path).lastIndexOf('/') + 1)
+    return [...subtitleFolders].some((folder) => folder !== own)
+  }
   const requestedIndexes = Array.isArray(opts?.selectedFileIndexes)
     ? opts.selectedFileIndexes
     : []
@@ -5456,6 +5469,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         serialFormat(relation)))
     let verification = video
       ? verifyManifestFilePath(file.path, target, manifestInfoHash, { ...verificationOptions, ...(packOffsets ? { packOffsets } : {}), packLast, packWhole, ownSeasonFolder,
+        subtitleElsewhere,
         ...(placesNumberEpisodes(paths, file.path) ? { placeRun: true } : {}) })
       : null
     const episodeProof = reference.proof?.status === 'matched' &&
