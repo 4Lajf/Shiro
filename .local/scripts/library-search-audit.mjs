@@ -2635,13 +2635,26 @@ async function strictMagnetManifest (expected, magnet, progressDir, budget, { jo
  * @param {string[]} hashes @param {{ source?: 'nyaa' | 'sukebei', fetchImpl?: typeof fetch }} [opts]
  */
 async function strictSeederScrape (hashes, { source = 'nyaa', fetchImpl } = {}) {
-  if (strictAnswerStore && strictAutoGrabTransport.deterministic === true) {
-    for (const url of seederScrapeRequestUrls(hashes, { source })) {
-      try { await strictAutoGrabTransport.prefetchAnswer(url) } catch { break }
-    }
+  const scrape = () => fetchSeederScrape(hashes, { source, ...(fetchImpl ? { fetchImpl } : {}) })
+  if (!(strictAnswerStore && strictAutoGrabTransport.deterministic === true)) return scrape()
+  let prefetched = true
+  for (const url of seederScrapeRequestUrls(hashes, { source })) {
+    try { await strictAutoGrabTransport.prefetchAnswer(url) } catch { prefetched = false; break }
   }
-  return fetchSeederScrape(hashes, { source, ...(fetchImpl ? { fetchImpl } : {}) })
+  // The receipt's 8 s window now only replays stored answers; a stall of this process (not of
+  // a tracker) can still run it out. That is never a measurement: build the receipt again.
+  let receipt = await scrape()
+  for (let tries = 1; prefetched && tries < STRICT_RECEIPT_REPLAY_TRIES && strictReceiptWindowLapsed(receipt?.requests); tries++) {
+    console.warn(`  seeder scrape receipt ran out of its window on stored answers (try ${tries}); building it again`)
+    receipt = await scrape()
+  }
+  return receipt
 }
+
+/** Transport v11: how many times a receipt over stored answers may be built before it counts. */
+const STRICT_RECEIPT_REPLAY_TRIES = 4
+/** Whether a receipt's own window lapsed on some row (its answer was obtained, but not in time). */
+const strictReceiptWindowLapsed = rows => Array.isArray(rows) && rows.some(row => row?.reason === 'deadline')
 
 /** Give this process's transport (and the non-HTTP answers) one answer store. */
 function useStrictAnswerStore (store, hostPacer = null) {
@@ -2768,7 +2781,7 @@ async function strictAnnounceScrape (payload, infoHash) {
   // receipt's window (the receipt format bounds them by it); their bytes are the tracker's, and the
   // out-of-run record of each answer keeps when it was really fetched.
   const iso = () => new Date().toISOString()
-  const receipt = await fetchAnnounceScrape(payload, hash, {
+  const buildReceipt = () => fetchAnnounceScrape(payload, hash, {
     clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS,
     httpImpl: async (url, { signal } = {}) => {
       const response = await strictTrackerAnswer(trackers.find(announce => announceScrapeUrl(announce, [hash]) === url) || url, hash, signal)
@@ -2781,6 +2794,12 @@ async function strictAnnounceScrape (payload, infoHash) {
       return { remoteAddress: exchange.remoteAddress, packets: exchange.packets.map(packet => ({ ...packet, startedAt: iso(), finishedAt: iso() })) }
     }
   })
+  // Its 6 s window only replays stored answers; a stall of this process can still lapse it.
+  let receipt = await buildReceipt()
+  for (let tries = 1; tries < STRICT_RECEIPT_REPLAY_TRIES && strictReceiptWindowLapsed(receipt?.trackers); tries++) {
+    console.warn(`  announce receipt ran out of its window on stored answers (try ${tries}); building it again`)
+    receipt = await buildReceipt()
+  }
   if (receipt && announceReceiptDefinitive(receipt) && !store.replayOnly) {
     try {
       store.put({ key: request.key, method: request.method, url: request.url, status: 200,
