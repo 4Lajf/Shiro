@@ -67,7 +67,6 @@ import {
   trailingMarkRun,
   explicitSeasonFromTitle,
   releaseCarriesNativeInstallmentTitle,
-  releaseIsSharedSubtitleIdentity,
   releaseSeasonSpan,
   releaseEpisodeSpan,
   elidedSegmentTitles,
@@ -4781,22 +4780,6 @@ await okAsync('a CJK film line numbers the installment inside the title', async 
   assert.equal((await resolveReleaseToTarget(parsed1, target, { releaseTitle: rel1 })).ok, false)
 })
 
-ok('a subtitle two of the entry\'s names share under different heads is its identity', () => {
-  // `Chu Feng: Son Of Eden` and `School Shock: Son Of Eden` are the same work under two
-  // franchise labels, and the only release of it is named for the tail alone.
-  const titles = ['Chu Feng: Eden Zhi Zi', 'Chu Feng: Son Of Eden', 'School Shock: Son Of Eden']
-  assert.equal(releaseIsSharedSubtitleIdentity('Son of Eden', titles), true)
-  // One head is a franchise crumb, not an identity — this is the shape that must not pass.
-  assert.equal(releaseIsSharedSubtitleIdentity('Son of Eden', ['Chu Feng: Son Of Eden']), false)
-  // The release's own parsed name has to *be* the subtitle, not merely contain it.
-  assert.equal(releaseIsSharedSubtitleIdentity('Son of Eden Gaiden', titles), false)
-  // Short tails stay out: a two-word crumb is shared by too much to identify anything.
-  assert.equal(
-    releaseIsSharedSubtitleIdentity('The Movie', ['A: The Movie', 'B: The Movie']),
-    false
-  )
-})
-
 ok('the continuous-numbering waiver names the absolute, not just any wanted episode', () => {
   // `wantedEpisodes` carries the seasonal `nextEpisode` alongside the absolute, and a
   // prior cour numbers its own episodes with exactly those seasonal numbers. Matching on
@@ -5682,6 +5665,11 @@ await okAsync('dedicated NCED/NCOP releases do not satisfy a normal TV episode',
     })).ok,
     true
   )
+  // So does an entry named with `Sample` (`Shomin Sample - 08` is no sample clip of episode 8).
+  const sampleTarget = tgt({ nextEpisode: 8, latestAired: 12, titles: ['Lantern Sample'] })
+  const sampleRelease = '[Grp] Lantern Sample - 08 [720p].mkv'
+  assert.equal(isDedicatedJunkExtraTitle(sampleRelease), true)
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(sampleRelease), sampleTarget, { releaseTitle: sampleRelease })).ok, true)
 })
 
 await okAsync('the junk-extra veto reads the release identity, not the episode title', async () => {

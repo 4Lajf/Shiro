@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, releaseIsSharedSubtitleIdentity, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities, unownedNamedArc } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities, unownedNamedArc } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -640,7 +640,7 @@ function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
 }
 
 /** Junk tokens that are part of some AniList titles (`Puzzle & Dragons CM`). */
-const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless']
+const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless', 'sample', 'samples']
 
 /**
  * True when the target's own name claims a junk-extra word, so vetoing on that
@@ -1254,10 +1254,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     Number.isFinite(Number(target.absoluteEpisode)) &&
     Number(target.absoluteEpisode) > 1 &&
     Number(target.absoluteEpisode) === releasePartEarly
-  if (titleOk && !seadex && namesPartSibling && !partNamesTargetInstallment) {
-    titleOk = false
-    titleVetoed = true
-  }
   // A row named only in the original script is still this show. `titles` is latin because
   // the queries have to be; the rows do not, and the ones that arrive named 镇魂街 or
   // みちるレスキュー! were being thrown away with nothing else to match on.
@@ -1543,14 +1539,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !headlineNamesTarget &&
     !headlineLooksUnrelated &&
     matchingAliasDeclaresSeason(fileName || rawTitle, titles) == null
-
-  // Two of the entry's own names share a subtitle under different heads, and the release
-  // is named for that subtitle alone (`[WEB] Son of Eden` for `Chu Feng: Son Of Eden` /
-  // `School Shock: Son Of Eden`). Matched against the parsed title only — the full scene
-  // line would let any release mentioning those words through.
-  if (!titleOk && !seadex && releaseIsSharedSubtitleIdentity(rawTitle, titles)) {
-    titleOk = true
-  }
 
   // English specials brand without the "Specials" marker: `Smash Hit!` for
   // `Smash Hit Specials`. Only unnumbered packs — a numbered `Smash Hit! - 01` is the

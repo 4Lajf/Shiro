@@ -1115,6 +1115,8 @@ const EPISODE_TITLE_WINDOW = 26
 // A placeholder title (`Episode S37`, `Special 72`, `OVA 2`) names nothing but a number.
 const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:ume)?)\s*[a-z]?\d+$/i
 
+/** A credits sequence's title (`Episode 6 Ending`, `Creditless Opening`, `NCOP 2`). */
+const CREDITS_TITLE = /\b(?:opening|ending|creditless|non-?credit|NC\s*(?:OP|ED)\d*|OP|ED)\b/i
 /**
  * The ani.zip episode titles (English and romanised, each ` / ` segment of a multi-story episode
  * on its own) folded to letters and digits: `own`, those of `episode`; `other`, the distinctive
@@ -1174,11 +1176,16 @@ export function episodeTitleKeys (mappings, episode) {
     ? Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && !Number.isFinite(day(row)) && !(Number(row?.absoluteEpisodeNumber) > 0) &&
       !/\bEpisode\s+\d{1,4}\.\d{1,2}\b/i.test(String(row?.title?.en || ''))).length
     : 0
-  // The last number the catalogue counts the entry to, its regular keys and the specials it numbers on from its first key
-  // (Clannad's 22 keys and specials 23 and 24): a pack running to it is the entry's own run.
+  // The last number the catalogue counts the entry to, its regular keys and the episode-length specials it numbers on from its
+  // first key (Clannad's 22 keys and specials 23 and 24): a pack running to it is the entry's own run. A credits sequence
+  // (`Episode 6 Ending`, a creditless opening) or a special far shorter than the episodes is no episode a pack counts.
   const first = Number(rows['1']?.absoluteEpisodeNumber)
+  const minutes = (row) => Number(row?.length ?? row?.runtime)
+  const lengths = regularRows.map(([, row]) => minutes(row)).filter((n) => n > 0).sort((a, b) => a - b)
+  const episodeLength = (row) => !CREDITS_TITLE.test(String(row?.title?.en || row?.title?.['x-jat'] || '')) &&
+    !(lengths.length && minutes(row) > 0 && minutes(row) * 2 < lengths[lengths.length >> 1])
   const through = Math.max(0, ...Object.entries(rows).map(([key, row]) => /^\d+$/.test(key) ? Number(key)
-    : /^S\d+$/i.test(key) && first > 0 ? Number(row?.absoluteEpisodeNumber) - first + 1 : 0).filter((n) => Number.isInteger(n) && n > 0))
+    : /^S\d+$/i.test(key) && first > 0 && episodeLength(row) ? Number(row?.absoluteEpisodeNumber) - first + 1 : 0).filter((n) => Number.isInteger(n) && n > 0))
   return own.length || other.length || split || extras.length || inserted
     ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}), ...(through ? { through } : {}),
         ...(unplaced ? { unplaced } : {}) }
