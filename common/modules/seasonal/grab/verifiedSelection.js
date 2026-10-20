@@ -211,6 +211,40 @@ export async function bandSurvivesOutsideWalk (undeliverable, target, settings, 
   return !!(probe?.ok && probe.item)
 }
 
+/**
+ * The ledger a re-pick of the walk runs with: the caller's `ledger` plus what the walk has
+ * learnt (the families of releases whose manifests were refused, the releases measured above
+ * the ceiling by their selected files) and the two size-tier rules: a held band shuts the
+ * oversized tier, and a narrowed re-pick (`narrowed`) whose full-pool pick did not come from
+ * the RAW / non-English pass shuts that pass's oversized and pack tiers, unless the band is
+ * held. The one definition the walk and the strict report's replay of it both call; the
+ * undeliverable-row probe uses it with `holdSizeBand` and `narrowed` false.
+ *
+ * @param {any} ledger
+ * @param {{ attemptedFamilies?: Record<string, number> | null, overBand?: Iterable<string>, overBandVerified?: Iterable<string>,
+ *   overBandBytes?: Map<string, number>, holdSizeBand?: boolean, narrowed?: boolean, fullPoolFallbackLanguage?: boolean | null,
+ *   autoGrabSize?: any }} state
+ */
+export function repickLedger (ledger, { attemptedFamilies = null, overBand = [], overBandVerified = [], overBandBytes = new Map(),
+  holdSizeBand = false, narrowed = false, fullPoolFallbackLanguage = null, autoGrabSize = null } = {}) {
+  let pickLedger = ledger
+  if (attemptedFamilies && Object.keys(attemptedFamilies).length) {
+    pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
+  }
+  const over = [...overBand]
+  if (over.length) {
+    const verified = [...overBandVerified]
+    pickLedger = { ...pickLedger, selectedFilesOverBand: over,
+      ...(verified.length ? { selectedFilesVerified: verified } : {}),
+      ...(overBandBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(overBandBytes) } : {}) }
+  }
+  if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
+  if (narrowed && fullPoolFallbackLanguage !== true && !holdSizeBand && autoGrabSize && ledger?.oversizeFallback !== false) {
+    pickLedger = { ...pickLedger, fallbackLanguageOversize: false }
+  }
+  return pickLedger
+}
+
 /** Inspectors provide the actual manifest oracle result, never a title-only verdict. */
 export function classifyDeliveryInspection (inspection) {
   const proof = inspection?.verification
@@ -359,15 +393,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         return hash && !attempted.has(hash)
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
-      let pickLedger = ledger
-      if (Object.keys(attemptedFamilies).length) {
-        pickLedger = { ...ledger, deliveryAttemptedFamilies: { ...attemptedFamilies } }
-      }
-      if (sizeRefused.size) {
-        pickLedger = { ...pickLedger, selectedFilesOverBand: [...sizeRefused.keys()],
-          ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}),
-          ...(sizeRefusedBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(sizeRefusedBytes) } : {}) }
-      }
+      const learnt = { attemptedFamilies, overBand: [...sizeRefused.keys()],overBandVerified: sizeRefusedVerified, overBandBytes: sizeRefusedBytes }
       // An in-band attempt failed without proving the release unusable (transient
       // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
       // so the band still has a survivor and the picker's oversized tier must not run:
@@ -378,17 +404,14 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       if (!holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
         undeliverableProbed = true
         try {
-          holdSizeBand = await bandSurvivesOutsideWalk(undeliverable, target, settings, pickLedger, picker)
+          holdSizeBand = await bandSurvivesOutsideWalk(undeliverable, target, settings, repickLedger(ledger, learnt), picker)
         } catch {
           holdSizeBand = true
         }
         if (holdSizeBand) sizeBandHold = 'undeliverable'
       }
-      if (holdSizeBand) pickLedger = { ...pickLedger, oversizeFallback: false }
       const narrowed = attempts.length > 0 || undeliverable.length > 0
-      if (narrowed && fullPoolFallbackLanguage !== true && !holdSizeBand && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
-        pickLedger = { ...pickLedger, fallbackLanguageOversize: false }
-      }
+      const pickLedger = repickLedger(ledger, { ...learnt, holdSizeBand, narrowed, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
       try {
         result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {

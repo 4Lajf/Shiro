@@ -6602,6 +6602,13 @@ export function releaseStatedPartAnyForm (title) {
 
 const PART_WORDS = /** @type {Record<string, number>} */ ({ one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, five: 5, fifth: 5 })
 
+/** Whether a title states a season in season words, every one of them `season` (`Show Season 2`; not `Show 2nd Season 4`). */
+function titleSeasonWordsAre (title, season) {
+  const stated = [/\bseasons?\s*0*(\d{1,2})\b/gi, /\bS0*(\d{1,2})\b/gi, /\b(\d{1,2})(?:st|nd|rd|th)\s+seasons?\b/gi]
+    .flatMap((re) => [...String(title || '').matchAll(re)].map((m) => Number(m[1])))
+  return stated.length > 0 && stated.every((n) => n === season)
+}
+
 export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {}) {
   if (!releaseTitle || !targetTitles?.length) return false
   const wantSeason = Number(opts.seasonHint)
@@ -6722,8 +6729,11 @@ export function releaseMatchesTargetTitles (releaseTitle, targetTitles, opts = {
       // every release of the only season that exists — the whole show, unreachable.
       // `resolve` already guards this at its own season gate, but the title gate runs
       // first and returns `no_match` long before that line is reached.
+      // Nor where the title matched states that season itself in season words (`Komi Can't Communicate Season 2`, a name of the
+      // entry TVDB numbers on in its season 1): the line's season is the name's. (A bare number is the name's own: `Show 2`.)
       if (
         !seasonSpanCoversWant &&
+        !titleSeasonWordsAre(t, releaseSeason) &&
         !arabicSeasonIsTitleIdentity(releaseTitle, targetTitles, releaseSeason) &&
         !romanSeasonIsTitleIdentity(releaseTitle, targetTitles)
       ) {

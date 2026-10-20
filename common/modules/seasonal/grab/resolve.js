@@ -9,7 +9,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, ownSpelling, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, ownDeclaredSeason, ownSpelling, prequelSeasonNames, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -700,11 +700,15 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
   const targetKeys = [...(target?.titles || []), ...(target?.rawSearchTitles || [])]
     .map((title) => foldAlnum(title))
     .filter(Boolean)
+  // A prequel's name beside the target's own season stated, or one its catalog names declare, names the target (`prequelSeasonNames`).
+  const season = Number(line.season)
+  const prequelNames = new Set(season > 1 && (season === Number(target?.seasonHint) || ownDeclaredSeason(target, season))
+    ? prequelSeasonNames(target, releaseTitle, season).map(foldAlnum) : [])
   for (const relation of related) {
     for (const value of relation?.titles || []) {
       const title = String(value || '').trim()
       const key = foldAlnum(title)
-      if (!isSpecificRelatedTitle(title)) continue
+      if (!isSpecificRelatedTitle(title) || prequelNames.has(key)) continue
       // A related title that is an own name and the target's own kind word (`Show Special` beside the special `Show`), the work
       // premiering after the line went out, names the target: the only work of the name then.
       const kind = { OVA: /\b(?:ova|oad|oav)\b/gi, ONA: /\bona\b/gi, SPECIAL: /\bspecials?\b/gi }[String(target?.format || '').toUpperCase()]
@@ -843,9 +847,10 @@ const relatedStatesSeason = (target, season) => (target?.relatedTitles || []).so
  * @param {any} target
  */
 function prequelNamedSeason (headline, target) {
-  const want = Number(target?.seasonHint)
   const m = /^(.*\S)\s+S(\d{1,2})$/i.exec(String(headline || '').trim())
-  if (!(want > 1) || !m || Number(m[2]) !== want) return false
+  // The target's season, or one its own catalog names declare where TVDB numbers it on (`ownDeclaredSeason`).
+  const want = m && (Number(m[2]) === Number(target?.seasonHint) || ownDeclaredSeason(target, Number(m[2]))) ? Number(m[2]) : 0
+  if (!(want > 1)) return false
   const head = foldAlnum(m[1])
   return head.length >= 4 && !relatedStatesSeason(target, want) && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' &&
     serialFormat(relation) && (relation.titles || []).some((title) => foldAlnum(title) === head))
@@ -1053,11 +1058,12 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
       if (words.length === 1) {
         if (identityKey(label) && identityKey(line) === identityKey(label)) return true
         // Scene metadata and episode subtitles follow an explicit boundary.
-        // A plain next title word (`Monster Eater`) does not create one.
-        const rawSegment = String(segment).replace(/^\s*\[[^\]]*\]\s*/, '').replace(/_/g, ' ').trim()
+        // A plain next title word (`Monster Eater`) does not create one. The line's leading group tags, bracketed or in
+        // parentheses, and a dash after them are no part of its name (`(Group)_Show_-_06`, `[Group] - Show 02`).
+        const rawSegment = String(segment).replace(/_/g, ' ').replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)))+\s*(?:[-–—]\s+)?/, '').trim()
         const first = rawSegment.match(/^([\p{L}\p{N}]+)(.*)$/u)
         if (!first || identityKey(first[1]) !== identityKey(label)) return false
-        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|episodes?\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
+        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|Ep\.?\s*\d|episodes?\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
       }
       return words.length > 1 && opensWith(line, words)
     })
@@ -1409,12 +1415,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
   // Magi - 05`) or a film's own title its film word splits (`Show Movie 20 - Subtitle`), passes the title gate as well; every
   // gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
-  // with TVDB's own number for it; a season word or tag the verifier weighs (`Fairy Tail S2 - 05`, the catalog's own `Season 2`).
+  // with TVDB's own number for it, or one the target's own catalog names declare (`catalogOwnSeason`: `Ascendance of a Bookworm
+  // S04E04` of `… Season 4`, which TVDB numbers on in its season 1); a season word or tag the verifier weighs (`Fairy Tail S2 -
+  // 05`, the catalog's own `Season 2`).
   const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
   if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, published, fileName || rawTitle) ||
       filmTypography(fileName || rawTitle, target) !== (fileName || rawTitle)) &&
       (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(fileName || rawTitle).replace(/_/g, ' ')) ||
-      (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)))) {
+      (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)) ||
+      (bridgeSeason > 1 && single === Number(target.nextEpisode) && catalogOwnSeason(target, bridgeSeason, single)))) {
     // Not on an alias other catalog works' titles open with too where the line's name runs on past it (`sharedOpening`: `Super
     // Robot Wars OG: The Animation - 05`, another work's title).
     const proof = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target)

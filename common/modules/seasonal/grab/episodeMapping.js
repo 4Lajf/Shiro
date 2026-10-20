@@ -1135,7 +1135,7 @@ const CREDITS_TITLE = /\b(?:opening|ending|creditless|non-?credit|NC\s*(?:OP|ED)
  *
  * @param {any} mappings ani.zip mappings
  * @param {number} episode
- * @returns {{ own: string[], other: string[], split?: 'segments' | 'parts', extras?: number[], inserted?: { at: number[], disc: number[] } } | null}
+ * @returns {{ own: string[], parts?: string[], other: string[], split?: 'segments' | 'parts', extras?: number[], inserted?: { at: number[], disc: number[] } } | null}
  */
 export function episodeTitleKeys (mappings, episode) {
   const rows = mappings?.episodes
@@ -1144,6 +1144,9 @@ export function episodeTitleKeys (mappings, episode) {
   const segments = (row) => [row?.title?.en, row?.title?.['x-jat']].flatMap((title) => String(title || '').split(/\s+\/\s+/))
     .map((title) => title.trim()).filter(Boolean)
   const own = [...new Set(segments(rows[k]).map(foldAlnum).filter(Boolean))]
+  // The parts the key's titles set off by punctuation (`Side Story! Ichigo and the Magic Lamp`, `Epilogue, the Final`): `parts`.
+  const parts = [...new Set(segments(rows[k]).flatMap((title) => title.split(/\s*[:!?,;~–—]\s*|\s+-\s+/)).map(foldAlnum)
+    .filter((part) => part.length >= 4 && !own.includes(part)))]
   const keys = new Map()
   for (const [key, row] of Object.entries(rows)) {
     for (const title of segments(row)) {
@@ -1187,7 +1190,7 @@ export function episodeTitleKeys (mappings, episode) {
   const through = Math.max(0, ...Object.entries(rows).map(([key, row]) => /^\d+$/.test(key) ? Number(key)
     : /^S\d+$/i.test(key) && first > 0 && episodeLength(row) ? Number(row?.absoluteEpisodeNumber) - first + 1 : 0).filter((n) => Number.isInteger(n) && n > 0))
   return own.length || other.length || split || extras.length || inserted
-    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}), ...(through ? { through } : {}),
+    ? { own, ...(parts.length ? { parts } : {}), other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}), ...(through ? { through } : {}),
         ...(unplaced ? { unplaced } : {}) }
     : null
 }

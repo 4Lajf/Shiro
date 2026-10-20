@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { fetchSeederScrape } from '../common/modules/seasonal/grab/seederScrape.js'
-import { classifyDeliveryInspection, selectVerifiedRelease, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { classifyDeliveryInspection, selectVerifiedRelease, repickLedger, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
@@ -735,4 +735,22 @@ console.log('An oversized release whose delivery-time count is live but below th
     for (const hold of [null, 'attempt', 'undeliverable']) assert.equal(deliveryWalkFailureReason(reason, hold), 'delivery_unverified')
   }
   console.log('A walk that ends at over_size_band is filed by whether, and why, it held the size band.')
+}
+
+{
+  // repickLedger is the one re-pick ledger the walk and the strict report's replay both build: a held band shuts the
+  // oversized tier and leaves the RAW pass's tiers to it; a narrowed, unheld re-pick shuts the RAW pass's tiers.
+  const base = { oversizeFallback: true }
+  const state = { attemptedFamilies: { a: 1 }, overBand: ['h1'], overBandVerified: ['h1'], overBandBytes: new Map([['h1', 5]]), autoGrabSize: 'large' }
+  const held = repickLedger(base, { ...state, holdSizeBand: true, narrowed: true, fullPoolFallbackLanguage: false })
+  assert.equal(held.oversizeFallback, false)
+  assert.equal(held.fallbackLanguageOversize, undefined, 'a held band leaves the RAW pass tiers to the held ceiling')
+  assert.deepEqual(held.deliveryAttemptedFamilies, { a: 1 })
+  assert.deepEqual([held.selectedFilesOverBand, held.selectedFilesVerified, held.selectedFilesBytesPerEpisode], [['h1'], ['h1'], { h1: 5 }])
+  const open = repickLedger(base, { ...state, narrowed: true, fullPoolFallbackLanguage: false })
+  assert.equal(open.fallbackLanguageOversize, false)
+  assert.equal(open.oversizeFallback, true)
+  assert.equal(repickLedger(base, { ...state, narrowed: true, fullPoolFallbackLanguage: true }).fallbackLanguageOversize, undefined)
+  assert.equal(repickLedger(base, { narrowed: false }), base, 'the full-pool ledger is the caller\'s own')
+  console.log('repickLedger builds the walk\'s re-pick ledger for the walk and the report alike.')
 }
