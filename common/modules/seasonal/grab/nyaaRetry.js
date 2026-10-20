@@ -207,20 +207,26 @@ export function createNyaaHostGate ({ policy = NYAA_GATE_POLICY } = {}) {
      */
     plan (host, { retry, nowMs }) {
       const s = state(host)
-      const paced = retry || s.failingUntil > nowMs
+      // Whole milliseconds, as `started` records them: a request planned at `nowMs` and recorded at the
+      // same `nowMs` is at least `minStartGapMs` after the last recorded start, never 599.x ms.
+      const at = Math.floor(nowMs)
+      const paced = retry || s.failingUntil > at
       const gapAt = (paced ? s.lastStartAt : s.lastPacedStartAt) + policy.minStartGapMs
-      const startAt = Math.max(nowMs, s.notBefore, gapAt)
-      const cause = startAt <= nowMs ? null : s.notBefore >= gapAt ? 'retry_after' : 'pacing'
-      return { startAt, cause, paced: paced || cause != null }
+      const startAt = Math.max(at, s.notBefore, gapAt)
+      const cause = startAt <= at ? null : s.notBefore >= gapAt ? 'retry_after' : 'pacing'
+      return { startAt, cause, paced: paced || cause != null, at }
     },
     /**
-     * A request is sent now (`atMs`: the time it is actually sent, not the time it planned for).
+     * A request is sent now (`atMs`: the time it is actually sent, not the time it planned for;
+     * pass the `at` of the plan that let it start, so the gap is checked on the time recorded).
+     * Recorded in whole milliseconds.
      * @param {string} host @param {number} atMs @param {{ paced?: boolean }} [opts]
      */
     started (host, atMs, { paced = false } = {}) {
       const s = state(host)
-      s.lastStartAt = Math.max(s.lastStartAt, atMs)
-      if (paced) s.lastPacedStartAt = Math.max(s.lastPacedStartAt, atMs)
+      const at = Math.floor(atMs)
+      s.lastStartAt = Math.max(s.lastStartAt, at)
+      if (paced) s.lastPacedStartAt = Math.max(s.lastPacedStartAt, at)
     },
     /**
      * A retryable failure at the host (not one the caller's own deadline cut short).
@@ -427,6 +433,7 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
   for (let n = 1; ; n++) {
     if (gate) {
       let paced = false
+      let sendAt = 0
       for (let waits = 0; ; waits++) {
         const closed = gateClosedOn(n)
         if (closed) throw closed
@@ -434,6 +441,9 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
         const slot = gate.plan(host, { retry: n > 1, nowMs: now() })
         if (!slot.cause) {
           paced = paced || slot.paced
+          // The instant the plan checked is the start recorded: a clock read again here could read earlier
+          // (a clock resync) and record a start closer than the gap to the last one.
+          sendAt = slot.at
           break
         }
         if (slot.startAt + policy.minAttemptMs > until || waits >= MAX_GATE_WAITS) {
@@ -454,8 +464,9 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
         paced = true
         await sleep(Math.max(0, slot.startAt - now()), 'gate')
       }
-      // Recorded at the actual send, so the next request's gap runs from here.
-      gate.started(host, now(), { paced })
+      // Recorded at the actual send (nothing is awaited between the plan and the request), so the next
+      // request's gap runs from here.
+      gate.started(host, sendAt, { paced })
     }
     const timeoutMs = Math.max(1, Math.min(attemptTimeoutMs, until - now()))
     const cut = timeoutMs < policy.attemptTimeoutMs

@@ -1318,6 +1318,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
         let releaseSlot = null
         if (hostPacer && pacingHost) {
           try { releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true }) } catch (error) { rethrowWake(error) }
+          // The grant's `notBefore` is in the clock this trace records (strict-host-pacing.mjs): the pacer's own clock
+          // (another process's, in a lane run) may run a millisecond apart, so the start waits for this clock too.
+          const notBefore = Number(releaseSlot?.notBefore)
+          for (let waits = 0; Number.isFinite(notBefore) && now() < notBefore && waits < 1000 &&
+              !state.shutdown.signal.aborted && !caller?.aborted; waits++) {
+            try { await abortable(Promise.resolve().then(() => sleepImpl(Math.max(1, notBefore - now()))), wakeSignal()) } catch (_) { break }
+          }
           if (state.shutdown.signal.aborted || caller?.aborted) {
             releaseSlot?.()
             if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
@@ -1334,8 +1341,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
         const abortForCaller = () => controller.abort(caller?.reason instanceof Error ? caller.reason : callerAbortError())
         state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
         caller?.addEventListener('abort', abortForCaller, { once: true })
-        // The pacer's gap runs from here: the attempt is sent now, not when the slot was granted.
-        releaseSlot?.started?.()
+        // The pacer's gap runs from here: the attempt is sent now, not when the slot was granted. The start
+        // this trace recorded goes with the report, so the next grant's `notBefore` counts from it.
+        releaseSlot?.started?.(Date.parse(attempt.startedAt))
         const timer = setTimeout(() => controller.abort(Object.assign(
           new Error(`timeout:${servedPolicy.attemptTimeoutMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), servedPolicy.attemptTimeoutMs)
         timer.unref?.()
@@ -1368,8 +1376,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
             attempt.durationMs = Math.max(0, Math.round(now() - state.attemptStarted))
           }
           // After the attempt's end is recorded: a trace never shows the next grant's attempt
-          // starting before this one finished (the in-flight bound holds in the record too).
-          releaseSlot?.()
+          // starting before this one finished (the in-flight bound holds in the record too). The recorded
+          // end goes with the release, so a later grant's `notBefore` is never before it.
+          releaseSlot?.(attempt.finishedAt ? Date.parse(attempt.finishedAt) : undefined)
         }
         if (state.sealed) throw cascadeDeadlineAbort()
         if (thrown) {

@@ -540,20 +540,20 @@ await ok('host gate: retries keep the start gap, a Retry-After holds back every 
   const P = retry.NYAA_GATE_POLICY
   // Healthy: first requests keep the ladder's own pacing (none added here).
   gate.started('nyaa', clock)
-  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 10 }), { startAt: clock + 10, cause: null, paced: false })
+  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 10 }), { startAt: clock + 10, cause: null, paced: false, at: clock + 10 })
   // A retry waits for the gap after the host's last start, whichever search made it.
-  assert.deepEqual(gate.plan('nyaa', { retry: true, nowMs: clock + 10 }), { startAt: clock + P.minStartGapMs, cause: 'pacing', paced: true })
+  assert.deepEqual(gate.plan('nyaa', { retry: true, nowMs: clock + 10 }), { startAt: clock + P.minStartGapMs, cause: 'pacing', paced: true, at: clock + 10 })
   // A paced start (a retry) holds back a healthy host's first requests too: none lands next to it.
   gate.started('nyaa', clock + 700, { paced: true })
-  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 710 }), { startAt: clock + 700 + P.minStartGapMs, cause: 'pacing', paced: true })
+  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 710 }), { startAt: clock + 700 + P.minStartGapMs, cause: 'pacing', paced: true, at: clock + 710 })
   assert.equal(gate.plan('nyaa', { retry: false, nowMs: clock + 1300 }).cause, null)
   // Failing: first requests are paced as well.
   gate.failed('nyaa', Object.assign(new Error('HTTP 503'), { status: 503 }), clock + 20)
   assert.equal(gate.plan('nyaa', { retry: false, nowMs: clock + 730 }).startAt, clock + 700 + P.minStartGapMs)
   // A Retry-After (or a bare 429) delays every search at that host, not other hosts.
   gate.failed('nyaa', Object.assign(new Error('HTTP 429'), { status: 429, retryAfterMs: 3000 }), clock + 40)
-  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 50 }), { startAt: clock + 3040, cause: 'retry_after', paced: true })
-  assert.deepEqual(gate.plan('sukebei', { retry: false, nowMs: clock + 50 }), { startAt: clock + 50, cause: null, paced: false })
+  assert.deepEqual(gate.plan('nyaa', { retry: false, nowMs: clock + 50 }), { startAt: clock + 3040, cause: 'retry_after', paced: true, at: clock + 50 })
+  assert.deepEqual(gate.plan('sukebei', { retry: false, nowMs: clock + 50 }), { startAt: clock + 50, cause: null, paced: false, at: clock + 50 })
   gate.failed('sukebei', Object.assign(new Error('HTTP 429'), { status: 429 }), clock + 60)
   assert.equal(gate.plan('sukebei', { retry: false, nowMs: clock + 60 }).startAt, clock + 60 + P.rateLimitPauseMs)
   // An answer clears "failing" and an open gate; a Retry-After the host sent still stands.
@@ -614,6 +614,29 @@ await ok('host gate: a Retry-After stops searches already waiting for their slot
     const gaps = starts.slice(1).map((at, i) => at - starts[i])
     assert.ok(gaps.every(gap => gap >= P.minStartGapMs), `lateMs=${lateMs}: gaps ${gaps.join(',')} (each measured from the real send)`)
   }
+})
+
+await ok('host gate: the start gap holds in the whole milliseconds the gate records, whatever the clock reads between plan and send', async () => {
+  const P = retry.NYAA_GATE_POLICY
+  const v = virtualScheduler()
+  v.clock = 10_000
+  const gate = retry.createNyaaHostGate()
+  // The host is failing: every first request is paced through the gate.
+  gate.failed('nyaa', Object.assign(new Error('HTTP 503'), { status: 503 }), v.clock)
+  // A clock that reads fractions of a millisecond and now and then a little earlier than its last read (a process clock
+  // resyncing): a start recorded on a read after the plan landed 599.x ms after the last one (the live arm saw 599 ms).
+  const jitter = [0.4, -0.9, 0.2, -0.6, 0.95, -0.3]
+  let reads = 0
+  const now = () => v.clock + jitter[reads++ % jitter.length]
+  const recorded = []
+  const attempt = async () => { recorded.push(gate.snapshot('nyaa').lastStartAt); return ['row'] }
+  const results = await v.drain(Promise.allSettled(Array.from({ length: 8 }, () =>
+    retry.nyaaSearchWithRetry({ now, sleep: v.sleep, random: () => 0.5, gate, attempt, deadlineAt: 70_000 }))))
+  assert.ok(results.every(r => r.status === 'fulfilled'), JSON.stringify(results.map(r => r.reason?.message)))
+  assert.equal(recorded.length, 8)
+  assert.ok(recorded.every(Number.isInteger), `whole milliseconds: ${recorded.join(',')}`)
+  const gaps = recorded.slice(1).map((at, i) => at - recorded[i])
+  assert.ok(gaps.every(gap => gap >= P.minStartGapMs), `recorded gaps ${gaps.join(',')}`)
 })
 
 await ok('host gate: after a success, a healthy host\'s first request never lands next to another search\'s retry', async () => {
