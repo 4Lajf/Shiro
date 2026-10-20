@@ -22,7 +22,7 @@ import {
   unownedNamedArc
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v106'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v107'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v113'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v114'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2570,11 +2570,13 @@ function extraIdentityUnproven (target, named, { line, episode, alias = '', head
   const leading = (target?.relatedTitles || []).filter((relation) => (relation.titles || []).some((title) => lone
     ? name.length > 0 && name.every((word, at) => words(title)[at] === word)
     : canonicalAlias(title).base.startsWith(lead) && canonicalAlias(String(title).trim().split(/\s+/)[0]).base.length <= lead.length))
-  // The line's name, the target's own native title beside it left out (`ふた部! - Futabu!`).
+  // The line's name, the target's own native title beside it left out (`ふた部! - Futabu!`), where no related work the name leads to
+  // shares that native title (`超神伝説うろつき童子`, the OVA's and its summary film's alike) but by its closing marks.
   const prefix = releaseTitlePrefix(line)
   const nativeRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][^\p{Script=Latin}]*/gu
   const nativePart = (prefix.match(nativeRun) || []).join(' ')
-  const spelledName = nativePart && /\p{Script=Latin}{2}/u.test(prefix) && (target?.nativeTitles || []).some((own) => nativeKey(own) === nativeKey(nativePart))
+  const spelledName = nativePart && /\p{Script=Latin}{2}/u.test(prefix) && (target?.nativeTitles || []).some((own) => nativeKey(own) === nativeKey(nativePart)) &&
+    (/[!?！？][\s\p{P}]*$/u.test(nativePart.replace(/[\s\-–—~|]+$/u, '')) || !leading.some((relation) => workNativeKey(relation.id) === nativeKey(nativePart)))
     ? prefix.replace(nativeRun, ' ') : prefix
   if ((extra || Number(target?.episodes) > 1) && lead && !installment && !(numberless && !isPlayableFilePath(line)) && (!leading.length || (catalogNameList(target).includes(alias) && canonicalAlias(spelledName).base === named.base &&
       leading.every((relation) => !serialFormat(relation) && Number(relation.episodes) > 0 && Number(relation.episodes) <= Number(target?.episodes)))) &&

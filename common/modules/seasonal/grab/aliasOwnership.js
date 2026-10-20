@@ -681,6 +681,9 @@ export function sharedNameIndex () {
  * key only keep an owner in competition.
  * @param {string | null | undefined} title
  */
+/** A catalog work's native-title key as the shipped index records it (`nativeKey`), or null. */
+export const workNativeKey = (id) => sharedNamesData?.works?.[Number(id)]?.[5] || null
+
 export function nativeKey (title) {
   const base = canonicalTitle(title).base
   if (!base) return null

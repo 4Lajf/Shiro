@@ -106,7 +106,8 @@
 // doubled kind words, a main name's part), strict-title-v105 / strict-file-v112 (review round 32, fix pass 2: installments told apart
 // by closing marks, a first season numbered on into its sequel OVA run, an extra's kind word with its extras, one-work listings),
 // strict-title-v106 / strict-file-v113 (review round 32, fix pass 3: a single closing mark beside the native title only, later works'
-// season names, a prequel's franchise subtitle with the own numeral, catalog-declared seasons, an extra's own kind words); see
+// season names, a prequel's franchise subtitle with the own numeral, catalog-declared seasons, an extra's own kind words),
+// strict-title-v107 / strict-file-v114 (a native title a related work shares names neither); see
 // aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
@@ -120,8 +121,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v106')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v113')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v107')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v114')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3188,3 +3189,12 @@ console.log('identity audit round 32 pass 2: closing-mark installments, a first 
   assert.notEqual(listing('[Grp] Lamp Saga OVA Special Moves - 01 [1080p]', special).verdict, 'verified', 'another kind word')
 }
 console.log('identity audit round 32 pass 3: single marks beside the native title, later season names, franchise subtitles, season words, own kind words')
+// An extra's native title beside its name names it only where no related work its name leads to shares that native title (the OVA
+// `超神伝説 うろつき童子` and its summary film, the shipped index's 2359, alike).
+{
+  const ova = { ...tv, anilistId: 720, format: 'OVA', episodes: 3, nextEpisode: 1, year: 1987, title: 'Lamp Densetsu Urotsukidouji',
+    rawSearchTitles: ['Lamp Densetsu Urotsukidouji'], titles: ['Lamp Densetsu Urotsukidouji'], nativeTitles: ['超神伝説 うろつき童子'],
+    relatedTitles: [{ id: 2359, relationType: 'SUMMARY', format: 'MOVIE', episodes: 1, year: 1989, titles: ['Lamp Densetsu Urotsukidouji Movie'] }] }
+  assert.notEqual(listing('[Grp] Lamp Densetsu Urotsukidouji 超神伝説うろつき童子 - 01 [1080p].mkv', ova).verdict, 'verified', 'a shared native title')
+}
+console.log('identity audit round 32 pass 3: a shared native title')
