@@ -103,79 +103,32 @@ const ORIGIN_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 
 const CACHE_ROW = rssItem({ title: '[Group] Boundary Show - 01 (1080p)', link: 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent',
   guid: 'https://cache.animetosho.net/nyaasi/view/2104724', hash: HASH_A, seeders: 0 })
 
-console.log('benchmark transport router: nyaa.si primary, NyaaCacheV2 only on error')
+console.log('nyaa search URLs: nyaa.si only; recorded NyaaCacheV2 traces still read')
 
-await ok('the shared router: nyaa.si rows (even none) are the answer; the cache answers only a failure', async () => {
-  let cacheAsked = 0
-  const cacheRoute = async () => { cacheAsked++; return [{ guid: 'https://cache.animetosho.net/nyaasi/view/7', seeders: 0, infoHash: HASH_A, host: 'nyaa' }] }
-  const empty = await cache.nyaaSearchWithCacheFallback({ origin: async () => [], cache: cacheRoute })
-  assert.deepEqual(empty, { items: [], via: 'nyaa', originError: null })
-  assert.equal(cacheAsked, 0, 'zero rows from nyaa.si are final — never a reason to ask the cache')
-  const failed = await cache.nyaaSearchWithCacheFallback({ origin: async () => { throw new Error('HTTP 503') }, cache: cacheRoute })
-  assert.equal(failed.via, 'nyaa_cache')
-  assert.equal(failed.items[0].guid, 'https://nyaa.si/view/7')
-  assert.equal(failed.items[0].seeders, null)
-  assert.equal(failed.items[0].seedersHint, 0)
-  // A row the deletion check could not ask nyaa about never leaves the router (fail closed).
-  const odd = await cache.nyaaSearchWithCacheFallback({ origin: async () => { throw new Error('HTTP 503') }, cache: async () => [
-    { guid: 'https://cache.animetosho.net/nyaasi/view/8', infoHash: HASH_A, host: 'nyaa', seeders: 0 },
-    { guid: 'http://cache.animetosho.net/nyaasi/view/5', infoHash: HASH_B, host: 'nyaa', seeders: 0 },
-    { link: 'https://storage.animetosho.net/nyaasi_archive/201/d94.torrent', infoHash: HASH_B, host: 'nyaa', seeders: 0 }] })
-  assert.deepEqual(odd.items.map(row => row.guid), ['https://nyaa.si/view/8'])
-  assert.ok(odd.items.every(row => existence.nyaaExistenceApplies(row)))
-  const original = new Error('timeout 15000ms')
-  await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw original }, cache: async () => { throw new Error('cache down') } }),
-    error => error === original, 'a failed fallback rethrows nyaa.si\'s own error')
-  await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw original }, cache: cacheRoute, cacheAllowed: () => false }),
-    error => error === original, 'an open cache breaker leaves the nyaa.si failure standing')
-  const deadline = Object.assign(new Error('host_deadline_aborted'), { code: 'HOST_DEADLINE_ABORTED' })
-  cacheAsked = 0
-  await assert.rejects(cache.nyaaSearchWithCacheFallback({ origin: async () => { throw deadline }, cache: cacheRoute }))
-  assert.equal(cacheAsked, 0, 'nothing starts after the caller\'s own deadline')
-})
+/**
+ * A NyaaCacheV2 row as recorded v9/v10 runs carry it (the transport's former normalisation):
+ * the canonical nyaa view URL, the storage .torrent link, the stale count only as a hint.
+ * @param {Record<string, any>} item
+ */
+const recordedCacheRow = item => {
+  const identity = cache.nyaaIdentity(item)
+  return { ...item, ...(identity ? { guid: identity.viewUrl, nyaaUrl: identity.viewUrl } : {}), seeders: null,
+    seedersHint: item.seeders ?? null, discoveredVia: cache.NYAA_CACHE_PROVENANCE }
+}
 
-await ok('the shared router is bound to the host deadline: nyaa.si times out well inside it, the cache only starts with time left', async () => {
-  assert.ok(cache.NYAA_ORIGIN_TIMEOUT_MS <= 6000, 'a hanging nyaa.si must reach the cache inside the 15s ladder budget')
-  let clock = 100_000
-  const now = () => clock
-  const timeouts = {}
-  const hang = new Error('timeout')
-  const run = deadlineAt => cache.nyaaSearchWithCacheFallback({ deadlineAt, now,
-    origin: async ms => { timeouts.origin = ms; clock += ms; throw hang },
-    cache: async ms => { timeouts.cache = ms; return [{ guid: 'https://cache.animetosho.net/nyaasi/view/7', infoHash: HASH_A, host: 'nyaa', seeders: 0 }] } })
-  // A fresh 15s host budget: nyaa.si gets its 6s, the cache answers with 9s to spare.
-  const fresh = await run(clock + 15_000)
-  assert.equal(fresh.via, 'nyaa_cache')
-  assert.deepEqual(timeouts, { origin: cache.NYAA_ORIGIN_TIMEOUT_MS, cache: cache.NYAA_CACHE_TIMEOUT_MS })
-  // Late in the ladder: nyaa.si's timeout shrinks to the deadline, and with under 750ms left
-  // the failure stands rather than starting a fallback nobody would wait for.
-  delete timeouts.cache
-  await assert.rejects(run(clock + 2000), error => error === hang)
-  assert.equal(timeouts.origin, 2000)
-  assert.equal(timeouts.cache, undefined, 'no cache request once the budget is spent')
-  const tight = await cache.nyaaSearchWithCacheFallback({ deadlineAt: clock + 3000, now,
-    origin: async () => { clock += 1000; throw hang }, cache: async ms => { timeouts.cache = ms; return [] } })
-  assert.equal(tight.via, 'nyaa_cache')
-  assert.equal(timeouts.cache, 2000, 'the cache\'s own timeout is capped by what is left')
-  let started = false
-  await assert.rejects(cache.nyaaSearchWithCacheFallback({ deadlineAt: clock, now, origin: async () => { started = true; return [] }, cache: async () => [] }),
-    error => error.code === 'HOST_DEADLINE_ABORTED')
-  assert.equal(started, false, 'nothing is sent once the deadline has passed')
-})
-
-await ok('benchmark router without a cache fallback: the deadline alone bounds nyaa.si, no 6s cut', async () => {
-  assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0, { cacheFallback: false }), 0, 'no deadline: no timer of its own')
-  assert.equal(cache.nyaaOriginTimeoutMs(20_000, 0, { cacheFallback: false }), 20_000)
-  assert.equal(cache.nyaaOriginTimeoutMs(undefined, 0), cache.NYAA_ORIGIN_TIMEOUT_MS, 'the benchmark keeps the cap that leaves the cache room')
-  const timeouts = []
-  let cacheAsked = 0
-  const slow = await cache.nyaaSearchWithCacheFallback({ cacheFallback: false,
-    origin: async ms => { timeouts.push(ms); return [{ guid: '1' }] }, cache: async () => { cacheAsked++; return [] } })
-  assert.equal(slow.via, 'nyaa')
-  assert.deepEqual(timeouts, [0])
-  await assert.rejects(cache.nyaaSearchWithCacheFallback({ cacheFallback: false,
-    origin: async () => { throw new Error('HTTP 503') }, cache: async () => { cacheAsked++; return [] } }), /HTTP 503/)
-  assert.equal(cacheAsked, 0)
+await ok('no search router is left for NyaaCacheV2: nyaa.si URLs only, recorded cache URLs and rows still read', async () => {
+  for (const gone of ['nyaaSearchWithCacheFallback', 'normalizeNyaaCacheItem', 'nyaaOriginTimeoutMs', 'nyaaCacheTimeoutMs',
+    'nyaaCacheFallbackEligible', 'NYAA_ORIGIN_TIMEOUT_MS', 'NYAA_CACHE_TIMEOUT_MS', 'NYAA_CACHE_MIN_BUDGET_MS', 'NYAA_CACHE_BREAKER_KEY']) {
+    assert.equal(cache[gone], undefined, `nyaaCache.js no longer exports ${gone}`)
+  }
+  assert.equal(cache.nyaaRssUrl({ via: 'cache', domain: 'nyaa.si', category: '1_2', filter: '0', q: 'Boundary Show' }),
+    'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show', 'a search URL is nyaa.si, whatever a caller asks')
+  assert.equal(cache.nyaaRssUrl({ domain: 'sukebei.nyaa.si', category: '1_1', filter: '2', q: 'x' }), 'https://sukebei.nyaa.si/?page=rss&c=1_1&f=2&q=x')
+  // The report reads v9/v10 traces that carry cache requests, and their pools' cache rows.
+  assert.deepEqual(cache.classifyNyaaSearchUrl('https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=x'), { via: 'cache', host: 'nyaa', kind: 'rss' })
+  const row = recordedCacheRow({ guid: 'https://cache.animetosho.net/nyaasi/view/7', infoHash: HASH_A, host: 'nyaa', seeders: 0 })
+  assert.deepEqual([row.guid, row.seeders, row.seedersHint, row.discoveredVia], ['https://nyaa.si/view/7', null, 0, 'nyaa_cache'])
+  assert.ok(existence.nyaaExistenceApplies(row), 'a recorded cache row still names the nyaa listing the deletion check asks')
 })
 
 console.log('app: nyaa.si only, retried with backoff, otherwise the next poll')
@@ -808,7 +761,7 @@ await ok('every listing path stops asking a failing nyaa: ladders (modal too), W
 console.log('seeder counts from mirrors are hints')
 
 await ok('mergeByHash keeps a measured count over a mirror row\'s unset one, in either order', async () => {
-  const cacheRow = cache.normalizeNyaaCacheItem({ title: 'X - 01', infoHash: HASH_A, host: 'nyaa', seeders: 0,
+  const cacheRow = recordedCacheRow({ title: 'X - 01', infoHash: HASH_A, host: 'nyaa', seeders: 0,
     guid: 'https://cache.animetosho.net/nyaasi/view/9', link: 'https://storage.animetosho.net/nyaasi_archive/1/2.torrent' })
   const tsukihime = { title: 'X - 01', infoHash: HASH_A, host: 'tsukihime', seeders: 7, guid: 't1', link: `magnet:?xt=urn:btih:${HASH_A}` }
   assert.equal(mergeByHash([cacheRow], [tsukihime])[0].seeders, 7)
@@ -827,7 +780,7 @@ await ok('a hint of 0 is never a dead swarm: unmeasured rows are scraped, and a 
   const target = { anilistId: 42, titles: ['Boundary Show'], rawSearchTitles: ['Boundary Show'], nextEpisode: 1,
     episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', resolution: '1080', duration: 24 }
   const settings = { enabled: true, resolution: '1080', groupAllow: [], groupDeny: [] }
-  const row = cache.normalizeNyaaCacheItem({ title: '[SubsPlease] Boundary Show - 01 (1080p)', infoHash: HASH_A, seeders: 0,
+  const row = recordedCacheRow({ title: '[SubsPlease] Boundary Show - 01 (1080p)', infoHash: HASH_A, seeders: 0,
     trusted: true, size: '1 GiB', kind: 'torrent', host: 'nyaa', guid: 'https://cache.animetosho.net/nyaasi/view/5', link: 'https://storage.animetosho.net/a.torrent' })
   const failed = await pickAcceptableRelease([row], target, settings, {
     isSeenHash: () => false, isClaimed: () => false,
@@ -1472,7 +1425,7 @@ await ok('host breaker: the app (Electron net) and the benchmark (Node fetch) co
   }
 })
 
-await ok('strict transport (benchmark only, until it drops the cache): cache fallback with a recovery receipt, Torznab first, breaker skips recorded', async () => {
+await ok('strict transport (legacy v10): a failed nyaa.si is never asked of a mirror; recorded recoveries still check; Torznab first, breaker skips recorded', async () => {
   const seen = []
   const replies = new Map()
   const fetchImpl = async url => {
@@ -1489,21 +1442,27 @@ await ok('strict transport (benchmark only, until it drops the cache): cache fal
   const run = transport.beginRun({ targetId: 1 })
   const hostDeadline = Date.now() + 30_000
   const searched = await transport.seasonal.searchNyaa('Boundary Show', { domain: 'nyaa.si', category: '1_2', deadlineAt: hostDeadline })
-  assert.equal(searched.ok, true)
-  assert.equal(searched.items[0].guid, 'https://nyaa.si/view/2104724')
-  assert.equal(searched.items[0].seeders, null)
+  assert.equal(searched.ok, false)
+  assert.deepEqual(seen, [originUrl], 'nyaa.si alone: no mirror is asked')
   const trace = await transport.endRun(run)
   assert.equal(trace.version, 'strict-autograb-transport-v10')
   assert.equal(trace.sourceHealth.version, 'strict-search-source-health-v2')
-  assert.equal(trace.requests[0].recoveredBy, 2)
-  assert.deepEqual(trace.requests[1].request.payload, { query: 'Boundary Show', route: 'nyaa_cache_fallback', fallbackFor: 1 })
-  assert.ok(trace.requests.every(request => request.request.options.deadlineAt === hostDeadline), 'both requests record the host deadline')
-  assert.equal(trace.sourceHealth.verdict, 'healthy', 'a recovered nyaa.si failure is not a source hole')
-  assert.ok(cache.nyaaSearchRecovered(trace.requests[0], trace.requests))
-  const late = structuredClone(trace.requests)
+  assert.equal(trace.requests.length, 1)
+  assert.equal(trace.requests[0].recoveredBy, undefined)
+  assert.equal(trace.requests[0].request.options.deadlineAt, hostDeadline, 'the search records its host deadline')
+  assert.equal(trace.sourceHealth.verdict, 'unproven', 'a failed nyaa.si search is a source hole')
+  // A recorded v9/v10 recovery (the failed search names the cache request that answered it).
+  const recorded = [structuredClone(trace.requests[0]), {
+    ...structuredClone(trace.requests[0]), id: 2, url: cacheUrl, ok: true, status: 200, error: null, timeout: false,
+    request: { payload: { query: 'Boundary Show', route: 'nyaa_cache_fallback', fallbackFor: 1 }, options: { ...trace.requests[0].request.options } },
+    finishedAt: new Date(hostDeadline - 1000).toISOString()
+  }]
+  recorded[0].recoveredBy = 2
+  assert.ok(cache.nyaaSearchRecovered(recorded[0], recorded))
+  const late = structuredClone(recorded)
   late[1].finishedAt = new Date(hostDeadline).toISOString()
   assert.equal(cache.nyaaSearchRecovered(late[0], late), false, 'a cache answer at or after the host deadline recovers nothing')
-  const unbounded = structuredClone(trace.requests)
+  const unbounded = structuredClone(recorded)
   for (const request of unbounded) delete request.request.options.deadlineAt
   assert.equal(cache.nyaaSearchRecovered(unbounded[0], unbounded), false, 'no recorded deadline, no recovery (fail closed)')
 
@@ -1512,7 +1471,7 @@ await ok('strict transport (benchmark only, until it drops the cache): cache fal
   const emptyRun = transport.beginRun({ targetId: 1 })
   assert.deepEqual((await transport.seasonal.searchNyaa('Boundary Show', { domain: 'nyaa.si', category: '1_2' })).items, [])
   await transport.endRun(emptyRun)
-  assert.deepEqual(seen, [originUrl], 'an empty nyaa.si answer never reaches the cache in the benchmark either')
+  assert.deepEqual(seen, [originUrl], 'an empty nyaa.si answer is the answer')
 
   const torznabUrl = 'https://feed.animetosho.net/api?t=tvsearch&malid=20&ep=1&limit=200'
   replies.set(torznabUrl, { status: 200, body: TORZNAB })
@@ -1539,7 +1498,7 @@ await ok('strict transport (benchmark only, until it drops the cache): cache fal
     'a breaker skip leaves the source unasked: the row is a retryable source failure')
 })
 
-await ok('strict transport: a hanging nyaa.si times out inside the host deadline and the cache answers in time; too little left, no cache', async () => {
+await ok('strict transport (legacy v10): a hanging nyaa.si times out at the host deadline and stays failed; nothing starts past it', async () => {
   const seen = []
   const fetchImpl = async (url, init) => {
     seen.push(url)
@@ -1548,25 +1507,21 @@ await ok('strict transport: a hanging nyaa.si times out inside the host deadline
     }
     return new Response(rss(CACHE_ROW), { status: 200 })
   }
-  const transport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 400 })
+  const transport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 5000 })
   const run = transport.beginRun({ targetId: 1 })
-  const deadlineAt = Date.now() + 3000
-  const answered = await transport.seasonal.searchNyaa('Hanging Show', { domain: 'nyaa.si', category: '1_2', deadlineAt })
+  const started = Date.now()
+  const hung = await transport.seasonal.searchNyaa('Hanging Show', { domain: 'nyaa.si', category: '1_2', deadlineAt: started + 600 })
   const trace = await transport.endRun(run)
-  assert.equal(answered.ok, true)
-  assert.equal(answered.items[0].discoveredVia, 'nyaa_cache')
+  assert.equal(hung.ok, false)
+  assert.ok(Date.now() - started < 4000, 'the host deadline bounds the attempt')
+  assert.equal(seen.length, 1, 'one attempt, and no mirror')
   assert.equal(trace.requests[0].timeout, true)
-  assert.equal(trace.requests[0].recoveredBy, 2)
-  assert.ok(Date.parse(trace.requests[1].finishedAt) < deadlineAt)
-  assert.equal(trace.sourceHealth.verdict, 'healthy')
-
+  assert.equal(trace.sourceHealth.verdict, 'unproven', 'the timed-out search stays a retryable source hole')
   seen.length = 0
-  const tightRun = transport.beginRun({ targetId: 1 })
-  const tight = await transport.seasonal.searchNyaa('Hanging Show 2', { domain: 'nyaa.si', category: '1_2', deadlineAt: Date.now() + 600 })
-  const tightTrace = await transport.endRun(tightRun)
-  assert.equal(tight.ok, false)
-  assert.equal(seen.length, 1, 'with under 750ms left after nyaa.si timed out, the cache is not asked')
-  assert.equal(tightTrace.sourceHealth.verdict, 'unproven', 'the timed-out search stays a retryable source hole')
+  const pastRun = transport.beginRun({ targetId: 1 })
+  assert.equal((await transport.seasonal.searchNyaa('Hanging Show 2', { domain: 'nyaa.si', category: '1_2', deadlineAt: Date.now() - 1 })).error, 'host_deadline_aborted')
+  await transport.endRun(pastRun)
+  assert.deepEqual(seen, [], 'nothing is sent past the deadline')
 })
 
 await ok('strict transport: a stalled feed host opens the breaker like the app (own timeouts, deadline-cut retries count)', async () => {

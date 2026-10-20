@@ -258,7 +258,7 @@ await ok('R1: nyaa.si is never answered by NyaaCacheV2 in benchmark mode; a defi
   assert.ok(answerDrivenTraceIssues(withBreaker, { policy: h.policy }).includes('transport_skip_reason_invalid'))
 })
 
-await ok('R1 contrast: the default transport (v10, the app\'s routing) still answers a failed nyaa.si from the cache', async () => {
+await ok('R1 contrast: the legacy transport (v10) asks no mirror either, but a failed nyaa.si is its one attempt (v11 retries until served)', async () => {
   const seen = []
   const fetchImpl = async (url) => {
     seen.push(String(url))
@@ -270,11 +270,13 @@ await ok('R1 contrast: the default transport (v10, the app\'s routing) still ans
   const run = transport.beginRun({ targetId: 1 })
   const searched = await transport.seasonal.searchNyaa('Boundary Show', { domain: 'nyaa.si', category: '1_2', deadlineAt: realNow() + 15_000 })
   const trace = await transport.endRun(run)
-  assert.equal(searched.ok, true)
-  assert.ok(seen.some(url => url.startsWith('https://cache.animetosho.net/')))
+  assert.equal(searched.ok, false)
+  assert.equal(seen.length, 1, 'one attempt')
+  assert.ok(seen.every(url => url.startsWith('https://nyaa.si/')), 'no mirror is asked')
   assert.equal(trace.version, 'strict-autograb-transport-v10')
   assert.equal(trace.retryPolicy, undefined, 'a v10 trace keeps its v10 shape')
-  assert.equal(trace.requests[0].recoveredBy, 2)
+  assert.equal(trace.requests[0].recoveredBy, undefined)
+  assert.equal(trace.sourceHealth.verdict, 'unproven')
 })
 
 await ok('R4: no Anime Tosho breaker in v11 — failures in one row never skip a request in the next', async () => {

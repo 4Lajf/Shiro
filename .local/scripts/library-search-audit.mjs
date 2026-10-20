@@ -7299,8 +7299,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/animetosho.js',
-  // Anime Tosho NEW's Torznab route, the NyaaCacheV2 error fallback, nyaa's retry policy and
-  // the nyaa deletion check: each decides which rows reach the picker, whether the cascade
+  // Anime Tosho NEW's Torznab route, nyaa's search URLs and retry policy, and the nyaa
+  // deletion check: each decides which rows reach the picker, whether the cascade
   // defers, or which release may be delivered.
   'electron/src/main/seasonal/torznabParse.js',
   'electron/src/main/seasonal/nyaa.js',

@@ -215,7 +215,7 @@ export async function searchNyaa (query, opts = {}) {
     debug(`cache hit ${cacheKey}`)
     return cached
   }
-  const url = nyaaRssUrl({ via: 'origin', domain, category, filter, q })
+  const url = nyaaRssUrl({ domain, category, filter, q })
   // Nyaa refuses a request URL past roughly 1 100 characters with a bare HTTP 400 — no
   // 429, no Retry-After, nothing that reads as "try again smaller". Query construction
   // budgets for this (`MAX_ENCODED_QUERY`), so reaching here means some path built a

@@ -47,8 +47,8 @@ export function hostBreakerFailureKind (error) {
 }
 
 /**
- * Circuit breaker for the Anime Tosho hosts (feed.animetosho.net in the app; the strict
- * benchmark transport also keeps one for NyaaCacheV2, which the app no longer asks).
+ * Circuit breaker for feed.animetosho.net (the app, and the strict benchmark transport's legacy
+ * v10 mode; v11 keeps no breaker).
  *
  * After `threshold` consecutive failures the host is skipped for a flat `openMs` and the
  * caller takes its fallback path. Once that window passes, requests are let through again

@@ -46,10 +46,8 @@ import {
   ANIMETOSHO_HOST_BREAKER,
   ANIMETOSHO_TORZNAB_TIMEOUT_MS,
   HOST_BREAKER_SKIP_REASON,
-  NYAA_CACHE_BREAKER_KEY,
   nyaaRssUrl,
-  nyaaSearchRecovered,
-  nyaaSearchWithCacheFallback
+  nyaaSearchRecovered
 } from '../../common/modules/seasonal/grab/nyaaCache.js'
 import {
   CALLER_ABORT_TERMINAL,
@@ -78,7 +76,7 @@ import {
 } from '../../scripts/strict-response-store.mjs'
 import { pacingHostOf } from '../../scripts/strict-host-pacing.mjs'
 
-/** Matches the Electron Nyaa client backstop. */
+/** The Electron nyaa client's over-long URL backstop (electron/src/main/seasonal/nyaa.js `NYAA_MAX_URL`). */
 export const STRICT_NYAA_MAX_URL = 1100
 /** Electron's ordinary host request deadline.  The benchmark may lower, never remove it. */
 export const STRICT_TRANSPORT_DEFAULT_TIMEOUT_MS = 15_000
@@ -122,6 +120,13 @@ const STORE_CLAIM_POLL_MS = 100
 // backoff). Anime Tosho NEW mirrors its anime uploads, and its zero-result answer — a broken
 // 17-byte `</channel></rss>` body — parsed as a source failure that deferred entries forever.
 // Every other request is exactly v9's.
+// v9/v10 routing mirrored the Electron client of master d8aa8c66 (one nyaa.si attempt, then
+// NyaaCacheV2). The app no longer has either (auto/app-nocache: nyaaRetry.js retries nyaa.si
+// with backoff and otherwise waits for the next poll), and no benchmark records v9/v10 any more:
+// `library-search-audit.mjs` always runs v11. Without `deterministic` this transport is the
+// legacy contrast its selftests and the R3 contrast use: nyaa.si alone, one attempt, as v10's
+// cascade-facing behaviour was when its cache was down. The report still reads recorded v9/v10
+// traces, cache routes included (nyaaCache.js `nyaaSearchRecovered`, `classifyNyaaSearchUrl`).
 export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
 // v11 (`deterministic: true`, what the certified benchmark runs): answer-driven. Every request
 // — the search hosts, SeaDex, relations, curated size, scrapes, and the out-of-run fetches
@@ -575,8 +580,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
   const sleepImpl = typeof opts.sleepImpl === 'function' ? opts.sleepImpl : sleep
   const random = typeof opts.random === 'function' ? opts.random : Math.random
   const transportVersion = deterministic ? STRICT_AUTOGRAB_TRANSPORT_V11 : STRICT_AUTOGRAB_TRANSPORT_VERSION
-  // The app's Anime Tosho host breakers (electron nyaa.js / animetosho.js): three consecutive
-  // failures skip that host for ten minutes. Process state, shared across target runs. Never
+  // The app's Anime Tosho feed breaker (electron/src/main/seasonal/animetosho.js): three
+  // consecutive failures skip feed.animetosho.net for ten minutes. Process state, shared across target runs. Never
   // consulted by v11: a breaker carries one row's failures into the next.
   const hostBreaker = createHostCircuitBreaker({ ...ANIMETOSHO_HOST_BREAKER, now })
   // v11 (R5): the run's durable response store, consulted before the network and fed every
@@ -791,7 +796,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * the body itself.
    */
   async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true, allowHttp404 = false, requestTimeoutCapMs = null }) {
-    // `requestTimeoutCapMs` mirrors a tighter production deadline (NyaaCacheV2's fallback).
+    // `requestTimeoutCapMs`: a tighter per-request bound from the caller (a v10 nyaa search's host deadline).
     const requestTimeoutMs = Number(requestTimeoutCapMs) > 0
       ? Math.min(timeoutMs, Number(requestTimeoutCapMs))
       : timeoutMs
@@ -2132,7 +2137,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const category = String(searchOpts?.category || (domain.includes('sukebei') ? '1_1' : '1_2'))
     const host = domain.includes('sukebei') ? 'sukebei' : 'nyaa'
     const filter = searchOpts?.trustedOnly ? '2' : '0'
-    const url = nyaaRssUrl({ via: 'origin', domain, category, filter, q })
+    const url = nyaaRssUrl({ domain, category, filter, q })
     if (url.length > STRICT_NYAA_MAX_URL) {
       recordSkipped(host, 'searchNyaa', `url_too_long:${url.length}>${STRICT_NYAA_MAX_URL}`, { query: q, options: searchOpts })
       return { ok: true, items: [] }
@@ -2154,65 +2159,22 @@ export function createStrictAutoGrabTransport (opts = {}) {
         return { ok: false, error: errorMessage(error), items: [] }
       }
     }
-    // Same routing as electron/src/main/seasonal/nyaa.js: nyaa.si answers; NyaaCacheV2 is
-    // asked the identical query only when nyaa.si failed, and the failed record then names
-    // the request that answered it (`recoveredBy`).
-    /** @type {any} */
-    let originRecord = null
+    // Legacy (v10, not answer-driven): nyaa.si alone, one attempt bounded by the cascade's nyaa
+    // host deadline when it carries one (`options.deadlineAt`); nothing starts past it. No
+    // mirror answers a failed search (see the version notes above).
+    const deadlineAt = Number.isFinite(searchOpts?.deadlineAt) ? Number(searchOpts.deadlineAt) : null
+    if (deadlineAt != null && now() >= deadlineAt) return { ok: false, error: 'host_deadline_aborted', items: [] }
     try {
-      const answer = await nyaaSearchWithCacheFallback({
-        // The cascade's nyaa host deadline: it caps nyaa.si's timeout and decides whether the
-        // cache may still answer in time to be used, exactly as in the app. It is recorded on
-        // both requests (`request.options.deadlineAt`) so a recovery can be checked against it.
-        deadlineAt: Number.isFinite(searchOpts?.deadlineAt) ? searchOpts.deadlineAt : undefined,
-        // Same as the app: without a fallback nyaa.si is not cut short (a `0` cap leaves the
-        // transport's own request timeout).
-        cacheFallback: searchOpts?.cacheFallback !== false,
-        now,
-        origin: async (originTimeoutMs) => {
-          const before = activeTrace().requests.length
-          try {
-            const { text, record } = await getText({
-              host,
-              transportMethod: 'searchNyaa',
-              url,
-              payload: { query: q },
-              options: searchOpts,
-              // `electron/src/main/seasonal/nyaa.js` has its own one-shot net.request helper.
-              retry: false,
-              requestTimeoutCapMs: originTimeoutMs
-            })
-            originRecord = record
-            return parseWithTrace(record, () => parseNyaaRssXml(text, { host }))
-          } catch (error) {
-            originRecord = originRecord || activeTrace().requests[before] || null
-            throw error
-          }
-        },
-        // Same as the app: `cacheFallback: false` (the modal path) never asks the cache.
-        cacheAllowed: () => searchOpts?.cacheFallback !== false && hostBreaker.allow(NYAA_CACHE_BREAKER_KEY),
-        cache: async (cacheTimeoutMs) => {
-          try {
-            const fetched = await getText({
-              host,
-              transportMethod: 'searchNyaa',
-              url: nyaaRssUrl({ via: 'cache', domain, category, filter, q }),
-              payload: { query: q, route: 'nyaa_cache_fallback', fallbackFor: originRecord?.id ?? null },
-              options: searchOpts,
-              retry: false,
-              requestTimeoutCapMs: cacheTimeoutMs
-            })
-            const rows = parseWithTrace(fetched.record, () => parseNyaaRssXml(fetched.text, { host }))
-            hostBreaker.success(NYAA_CACHE_BREAKER_KEY)
-            if (originRecord) originRecord.recoveredBy = fetched.record.id
-            return rows
-          } catch (error) {
-            hostBreaker.failure(NYAA_CACHE_BREAKER_KEY, error)
-            throw error
-          }
-        }
+      const { text, record } = await getText({
+        host,
+        transportMethod: 'searchNyaa',
+        url,
+        payload: { query: q },
+        options: searchOpts,
+        retry: false,
+        requestTimeoutCapMs: deadlineAt != null ? Math.max(1, deadlineAt - now()) : null
       })
-      return { ok: true, items: answer.items }
+      return { ok: true, items: parseWithTrace(record, () => parseNyaaRssXml(text, { host })) }
     } catch (error) {
       return { ok: false, error: errorMessage(error), items: [] }
     }
@@ -2250,8 +2212,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
       }
     }
     try {
-      // The app's seeder-sorted listing takes no host deadline (no fallback rides on it); the
-      // cascade's shared tracker options may carry one, which is not part of this request.
+      // Legacy (v10): the seeder-sorted listing records no host deadline, as master's app sent it
+      // (today's app bounds its retries by one, nyaaRetry.js); the cascade's shared tracker
+      // options may carry one, which is not part of this request.
       const { deadlineAt: _deadlineAt, ...topOpts } = searchOpts || {}
       const { text, record } = await getText({
         host,
@@ -2259,7 +2222,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         url,
         payload: { query: q },
         options: topOpts,
-        // Same one-shot Nyaa client as the RSS route above.
+        // One attempt, as the legacy RSS route above.
         retry: false
       })
       const items = parseWithTrace(record, () => parseNyaaHtml(text, { host }))
@@ -2739,15 +2702,9 @@ export async function strictAutograbTransportSelftest () {
     const softResult = await invoke(softTransport.seasonal)
     const softTrace = await softTransport.endRun(softRun)
     assert.equal(softResult.ok, false, `${label} reports a failed provider response`)
-    // A failed nyaa.si RSS search is asked again of NyaaCacheV2, which here fails the same
-    // way: two audited requests, neither recovering the other.
-    const nyaaFallback = label.startsWith('nyaa-rss')
-    assert.equal(softTrace.requests.length, nyaaFallback ? 2 : 1, `${label} has its audited requests`)
-    if (nyaaFallback) {
-      assert.match(softTrace.requests[1].url, /^https:\/\/cache\.animetosho\.net\/nyaasi\/\?page=rss/)
-      assert.equal(softTrace.requests[1].request.payload.fallbackFor, 1)
-      assert.equal(softTrace.requests[0].recoveredBy, undefined)
-    }
+    // One audited request each: a failed nyaa.si RSS search is never asked of a mirror.
+    assert.equal(softTrace.requests.length, 1, `${label} has its audited request`)
+    assert.ok(softTrace.requests.every(request => !String(request.url).startsWith('https://cache.animetosho.net/')))
     assert.match(softTrace.requests[0].error || '', expectedError, `${label} records its soft failure`)
     assert.equal(softTrace.sourceHealth.verdict, 'unproven', `${label} cannot become a measured miss`)
   }
