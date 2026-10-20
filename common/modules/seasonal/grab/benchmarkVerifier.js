@@ -4469,8 +4469,9 @@ function listedWorks (segment, target) {
   // A member led by a bonus or content word (`+ OST [MP3] ... [Batch] Own Romaji`) lists what the package holds beside its work, and the
   // name trailing its tags is the package's other name, no work of the listing.
   const lead = (member) => /^[^\p{L}]*(\p{L}+)/u.exec(member.replace(/\[[^\]]*\]/g, ' '))?.[1] || ''
-  const names = [...new Set(members.filter((member) => !(NOTE_WORD.test(lead(member)) || PACKAGE_CONTENT_WORD.test(lead(member)) ||
-    /^(?:nc|non|clean|creditless|textless)$/i.test(lead(member)))).map(listedWorkName).filter((name) => /\p{L}{3}/u.test(name)))]
+  const credits = (member) => LEADING_CREDIT.test(member.replace(/\[[^\]]*\]/g, ' ').trim())
+  const names = [...new Set(members.filter((member) => !(NOTE_WORD.test(lead(member)) || PACKAGE_CONTENT_WORD.test(lead(member)) || credits(member)))
+    .map(listedWorkName).filter((name) => /\p{L}{3}/u.test(name)))]
   return names.length >= 2 ? names : null
 }
 /** A listed work's name, or a file's name before its number, as written, without tags or kind words, plural ones too (`Show OVA [BD]`,
@@ -4479,6 +4480,7 @@ const listedWorkName = (name) => writtenAs(String(name).replace(/\[[^\]]*\]/g, '
   .replace(/\p{L}+/gu, (word) => WORK_KIND_WORD.test(word.replace(/s$/i, '')) || PACKAGE_CONTENT_WORD.test(word) ? ' ' : word))
 // What a package holds beside its works: a soundtrack, scans, an artbook (`Show + NC OP & NC ED + OST [MP3]`).
 const PACKAGE_CONTENT_WORD = /^(?:ost|osts|soundtracks?|bgm|mp3|flac|scans?|artbooks?|booklets?|cds?|fonts?|wallpapers?|illustrations?|music)$/i
+const LEADING_CREDIT = new RegExp(String.raw`^(?:${CREDIT_LATIN}|ncop|nced|creditless|textless)\b`, 'i')
 /**
  * A folder's work name without what trails it (`Show [Group]`, `Show BD [Group]`, `Show - Batch`,
  * `[Group] Show [720p].Mkv`, `Show (1-13) 720p`, `Show (Complete) v2`, `Show (Own Alias)`): a group
@@ -4494,7 +4496,9 @@ function folderWorkName (segment, target) {
       bracketClaimsRelatedResidue(inner, target) ? all : '')
       // A parenthesis holding packaging (`(Complete)`, `(1-13)`) or an own alias names nothing more.
       .replace(/\s*\(([^()]*)\)$/, (all, inner) => /^\s*(?:complete|batch|\d{1,4}\s*[-~–]\s*\d{1,4})\s*$/i.test(inner) || own.has(foldAlnum(inner)) ? '' : all)
-      .replace(/(?:\s+|\s*[-–—]\s*|(?<=[\])]))(?:batch|complete|bd(?:rip)?|blu-?ray|dvd(?:rip)?|v\d+|\d{3,4}p|hevc|av1|[hx]\.?26[45]|\d{1,3}\s*[-~–]\s*\d{1,3})$/i, '').trim()
+      .replace(/(?:\s+|\s*[-–—]\s*|(?<=[\])]))(?:batch|complete|bd(?:rip)?|blu-?ray|dvd(?:rip)?|v\d+|\d{3,4}p|hevc|av1|[hx]\.?26[45]|\d{1,3}\s*[-~–]\s*\d{1,3})$/i, '')
+      // A group's signature after the tags (`[BluRay 1080p]~HR-DR`).
+      .replace(/(?<=[\])])\s*~[A-Z][A-Za-z0-9+-]*$/, '').trim()
   }
   return name || String(segment || '')
 }
