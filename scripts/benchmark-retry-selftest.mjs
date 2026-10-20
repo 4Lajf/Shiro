@@ -21,8 +21,9 @@ for (const [throws, concurrency] of [[false, 1], [true, 1], [false, 3], [true, 3
   const lines = []
   const catalog = new Set()
   const context = {
-    // The serial scan: not a lanes coordinator (args.lanes) nor a lane worker (benchmark-lanes.mjs).
-    args: { probeAll: true, lanes: 1, concurrency }, laneWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
+    // The serial scan: not a lanes coordinator (args.lanes) nor a lane worker (benchmark-lanes.mjs), nor a
+    // multi-process coordinator or worker (speed pass S2, benchmark-processes.mjs).
+    args: { probeAll: true, lanes: 1, concurrency }, laneWorker: false, processCoordinator: false, processWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
     entryTerminal: r => r?.status === 'ok',
     console: { log (line) { lines.push(String(line)) } }, process: {},
     RetryableUpstreamError: class extends Error {},
@@ -67,7 +68,7 @@ for (const concurrency of [1, 3]) {
   const lines = []
   const catalog = new Set()
   const context = {
-    args: { probeAll: true, lanes: 1, concurrency }, laneWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
+    args: { probeAll: true, lanes: 1, concurrency }, laneWorker: false, processCoordinator: false, processWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
     entryTerminal: r => r?.status === 'ok',
     console: { log (line) { lines.push(String(line)) } }, process: {},
     RetryableUpstreamError: class extends Error {},
