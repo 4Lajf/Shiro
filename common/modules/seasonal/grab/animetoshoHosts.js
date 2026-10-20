@@ -5,10 +5,10 @@
  *   `.xyz` to `.net` on 2026-09-27; `.xyz` now answers every request with a 308 (kept until
  *   May 2027), which `redirect: 'error'` fetches treat as a failure. It serves the JSON API
  *   (`/json`, `/json/v1/*`) and the Torznab API (`/api`).
- * - `NYAA_CACHE_ORIGIN` is NyaaCacheV2, Anime Tosho's full nyaa.si / sukebei mirror. Same
- *   RSS format and query syntax as nyaa.si, answered in a fraction of the time, but its
- *   seeder counts are stale and it does not mark torrents nyaa deleted. It is only nyaa.si's
- *   error/timeout fallback (see nyaaCache.js), never the primary search.
+ * - NyaaCacheV2 (cache.animetosho.net), Anime Tosho's nyaa.si / sukebei mirror, is asked by
+ *   nothing any more: a failed nyaa.si search is retried, and otherwise the app waits for the
+ *   next poll (nyaaRetry.js) and the strict benchmark defers the row. Only recorded v9/v10
+ *   strict runs name it (nyaaCache.js).
  *
  * The original animetosho.org is a frozen archive whose content Anime Tosho NEW imported in
  * full (the extra `.org`-only rows were AniDB mis-tags), so nothing asks it any more.
@@ -17,12 +17,6 @@ export const ANIMETOSHO_FEED = 'https://feed.animetosho.net'
 export const ANIMETOSHO_SITE = 'https://animetosho.net'
 /** Torznab/Newznab endpoint of Anime Tosho NEW (`t=tvsearch|movie|search`). */
 export const ANIMETOSHO_TORZNAB = `${ANIMETOSHO_FEED}/api`
-export const NYAA_CACHE_ORIGIN = 'https://cache.animetosho.net'
-/** RSS/listing roots of the cache, per tracker. Same `?page=rss&c=&f=&q=` grammar as nyaa. */
-export const NYAA_CACHE_ROOTS = Object.freeze({
-  nyaa: `${NYAA_CACHE_ORIGIN}/nyaasi/`,
-  sukebei: `${NYAA_CACHE_ORIGIN}/nyaasi-sukebei/`
-})
 
 const LEGACY_FEED_ORIGINS = ['https://feed.animetosho.xyz']
 

@@ -5,6 +5,8 @@
  * `anitomyscript` -> the Node-bootstrapped vendor copy (WASM glue expects require).
  * `@/…`           -> `common/…`, the same alias Vite gives the renderer.
  * `cross-fetch-ponyfill` -> a fetch-only stub, only when SHIRU_BENCHMARK_STUBS=1.
+ * `common/modules/networking.js` (by any specifier) -> an always-online stub with no outage
+ *                    monitor, only when SHIRU_BENCHMARK_NETWORKING_STUB=1 (benchmark probes).
  */
 function redirect (specifier) {
   if (specifier === 'anitomyscript') {
@@ -38,11 +40,24 @@ function redirect (specifier) {
 // Bundler-style directory imports (`fast-deep-equal/es6`) need an explicit index in Node.
 const indexOf = specifier => `${specifier.replace(/\/$/, '')}/index.js`
 
+/**
+ * Benchmark probes only (SHIRU_BENCHMARK_NETWORKING_STUB=1): the app's outage monitor, however
+ * it is imported (`@/modules/networking.js`, a relative path), resolves to the always-online
+ * stub (scripts/benchmark-stubs/networking.mjs). Decided on the resolved URL.
+ */
+function networkingStub (resolved) {
+  if (process.env.SHIRU_BENCHMARK_NETWORKING_STUB !== '1' || !resolved?.url) return resolved
+  const root = process.env.SHIRU_COMMON_ROOT
+  const stub = process.env.SHIRU_NETWORKING_STUB
+  if (!root || !stub) throw new Error('SHIRU_NETWORKING_STUB not set — load via shiru-node-hooks.mjs')
+  return resolved.url === new URL('modules/networking.js', root).href ? { ...resolved, shortCircuit: true, url: stub } : resolved
+}
+
 export async function resolve (specifier, context, nextResolve) {
   const redirected = redirect(specifier)
-  if (redirected) return redirected
+  if (redirected) return networkingStub(redirected)
   try {
-    return await nextResolve(specifier, context)
+    return networkingStub(await nextResolve(specifier, context))
   } catch (error) {
     if (error?.code === 'ERR_UNSUPPORTED_DIR_IMPORT') return nextResolve(indexOf(specifier), context)
     throw error
@@ -51,9 +66,9 @@ export async function resolve (specifier, context, nextResolve) {
 
 export function resolveSync (specifier, context, nextResolve) {
   const redirected = redirect(specifier)
-  if (redirected) return redirected
+  if (redirected) return networkingStub(redirected)
   try {
-    return nextResolve(specifier, context)
+    return networkingStub(nextResolve(specifier, context))
   } catch (error) {
     if (error?.code === 'ERR_UNSUPPORTED_DIR_IMPORT') return nextResolve(indexOf(specifier), context)
     throw error

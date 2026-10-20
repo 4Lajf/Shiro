@@ -32,10 +32,12 @@ import { sourceDeliveryHealth } from '../../electron/src/main/seasonal/providerH
 import { benchmarkSubsetPath, loadBenchmarkSubset, scopedBenchmarkLibrary, compactCatalogRecord } from '../../scripts/benchmark-scope.mjs'
 import { readTargetedScope, assertTargetedProbeIds } from '../../scripts/benchmark-targeted-scope.mjs'
 import '../../scripts/windows-fs-retry.mjs'
-import { fetchSeederScrape, validateSeederScrapeReceipt, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
-  DEFAULT_CLIENT_SCRAPE_TRACKERS, privateTrackerOnly, seederAvailability } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { fetchSeederScrape, seederScrapeRequestUrls, validateSeederScrapeReceipt, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
+  DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS, normalizeAnnounceUrl, validateAnnounceScrapeReceipt,
+  privateTrackerOnly, seederAvailability, announceScrapeTrackers, announceScrapeUrl, decodeScrapeCounts } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
-import { fetchAnnounceScrape } from '../../client/lib/announceScrape.js'
+import { fetchAnnounceScrape, nativeScrapeGet, udpExchange } from '../../client/lib/announceScrape.js'
+import dns from 'node:dns'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -111,13 +113,47 @@ const { defaults: appDefaults } = await import('../../common/modules/util.js')
 // opens a swarm or fetches media content.
 const {
   createStrictAutoGrabTransport,
-  STRICT_AUTOGRAB_TRANSPORT_VERSION,
+  isUnansweredOutcome,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
+const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus } = await import('../../scripts/strict-transport-v11.mjs')
+const {
+  STRICT_REEXECUTION_VERSION,
+  announceScrapeStoreRequest,
+  announceScrapeStoreBody,
+  magnetMetadataStoreRequest,
+  createReplayAnswerStore,
+  strictReplayPlan,
+  strictReexecutionSummary,
+  strictRowReexecutable
+} = await import('../../scripts/strict-replay.mjs')
 globalThis.window ??= globalThis
-const strictAutoGrabTransport = createStrictAutoGrabTransport()
+// R6: the strict report re-executes rows in a separate process of this script
+// (`--strict-replay-probes`). That process never reaches the network: every request is served
+// what its row recorded (scripts/strict-replay.mjs), and anything else lands here and is noted.
+const STRICT_REPLAY_PROCESS = process.argv.slice(2).includes('--strict-replay-probes')
+/**
+ * The answer store this process's probes use (R5): the run's store, or the replay-only store of
+ * a re-execution. Also holds the answers that are not HTTP exchanges (R7).
+ * @type {any}
+ */
+let strictAnswerStore = null
+const strictReplayBlockedNetwork = async (input, init) => {
+  const url = typeof input === 'string' ? input : String(input?.url || input || '')
+  strictAnswerStore?.noteMiss?.({ url, method: String(init?.method || input?.method || 'GET').toUpperCase() })
+  throw Object.assign(new Error('strict_replay_network_blocked'), { servedRetryable: false })
+}
+if (STRICT_REPLAY_PROCESS) globalThis.fetch = strictReplayBlockedNetwork
+// Transport v11 (answer-driven): every probe request is retried until served, nyaa.si is never
+// answered by NyaaCacheV2, no host deadline or breaker decides a request, and a request that
+// runs out of patience defers its row (scripts/strict-transport-v11.mjs).
+const strictAutoGrabTransport = createStrictAutoGrabTransport({ deterministic: true,
+  ...(STRICT_REPLAY_PROCESS ? { fetchImpl: strictReplayBlockedNetwork, rawFetchImpl: strictReplayBlockedNetwork } : {}) })
+/** The transport's own out-of-run GET (v11: retried until served), before any selftest swaps it. */
+const strictServedOutOfRunFetch = strictAutoGrabTransport.fetchPostCascadeVerification
 strictAutoGrabTransport.install(globalThis.window)
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+const { cascadeNyaaUnavailable } = await import('../../common/modules/seasonal/grab/nyaaRetry.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
@@ -161,8 +197,21 @@ const {
   sendLaneRow,
   reportLaneResult,
   finishLaneWorker,
-  runProbeLanes
+  runProbeLanes,
+  createRunHostPacer,
+  laneWriterName
 } = await import('./benchmark-lanes.mjs')
+// R5: the run's durable response store (`<progress>/responses/`, scripts/strict-response-store.mjs).
+const {
+  RESPONSE_STORE_DIRECTORY,
+  openResponseStore,
+  openResponseStoreArchive,
+  prepareResponseStore,
+  parseMaxResponseAge,
+  resolveReuseStoreDir,
+  readHostPauses,
+  writeHostPause
+} = await import('../../scripts/strict-response-store.mjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const REPOSITORY_ROOT = path.resolve(ROOT, '..')
@@ -188,6 +237,10 @@ const TORRENT_MANIFEST_TIMEOUT_MS = 8000
 // timeouts, retries, AnimeTosho enrichment, and the magnet fallback all spend this same
 // budget; none of them starts a fresh clock.
 const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
+/** Transport v11: the unbounded first metadata pass (R2) still ends; a request past its patience defers the row first. */
+const STRICT_METADATA_PREFETCH_BUDGET_MS = 6 * 60 * 60_000
+/** Transport v11: how many times the bounded metadata pass (stored answers only) may run before its result counts. */
+const STRICT_BOUNDED_METADATA_TRIES = 4
 const TORRENT_METADATA_DEADLINE_CLOSE_RESERVE_MS = 250
 const TORRENT_MANIFEST_MAX_BYTES = 12 * 1024 * 1024
 const TORRENT_MANIFEST_GAP_MS = 250
@@ -330,7 +383,11 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v13: verified-selection-v11. Size bands in binary units (standard 1.5 GiB per 24 minutes, mini 500 MiB,
 // tiny 300 MiB; v12 and older banded in decimal MB), and a pack is judged by the bytes the streamed delivery
 // downloads (`packSizeBySelectedFiles`): the episode's selected files plus every non-video file, once the file list is known.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v13'
+// v14: v13's walk recorded with strict transport v11 and an answer-driven cascade: no NyaaCacheV2 fallback,
+// one retry-until-served policy for every request the probe makes (in the run and outside it, saved as
+// `transport.outOfRun`), no host deadline / budget / breaker deciding a request, and a request that runs
+// out of patience defers its row instead of giving it a verdict.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v14'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -529,7 +586,11 @@ function parseArgs (argv) {
     targetFormat: null,
     // Worker processes for a complete scan (benchmark-lanes.mjs). Scheduling only: rows,
     // evidence and the manifest fingerprint are the same for any lane count.
-    lanes: 1
+    lanes: 1,
+    // R5 pinned mode: answer requests from an earlier run's response store before the network
+    // (identical answers across runs and commits), optionally only answers younger than the bound.
+    reuseFrom: null,
+    maxResponseAgeMs: null
   }
   const seen = new Set()
   const mark = (flag) => {
@@ -584,6 +645,11 @@ function parseArgs (argv) {
     else if (a === '--library') out.library = path.resolve(readValue(a, i++))
     else if (a === '--progress') out.progress = path.resolve(readValue(a, i++))
     else if (a === '--lanes') out.lanes = parseLaneCount(readValue(a, i++))
+    else if (a === '--reuse-from') out.reuseFrom = path.resolve(readValue(a, i++))
+    else if (a === '--max-response-age') out.maxResponseAgeMs = parseMaxResponseAge(readValue(a, i++))
+    else if (a === '--strict-replay-probes') out.strictReplayOut = path.resolve(readValue(a, i++))
+    else if (a === '--replay-ids') out.replayIds = readValue(a, i++)
+    else if (a === '--replay-scratch') out.replayScratch = path.resolve(readValue(a, i++))
     else throw new Error(`Unknown argument ${a}`)
   }
   if (out.probeIds && !fs.existsSync(out.probeIds)) {
@@ -601,7 +667,15 @@ function parseArgs (argv) {
   if (out.lanes > 1 && (!(out.probeAll || out.certifiedProbeIds) || out.export || out.exportYears || out.dry)) {
     throw new Error('--lanes needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
   }
+  if (out.maxResponseAgeMs != null && !out.reuseFrom) throw new Error('--max-response-age needs --reuse-from')
+  if (out.reuseFrom && (!probeSelectors || out.dry || out.export || out.exportYears)) {
+    throw new Error('--reuse-from needs a probe command without export or dry')
+  }
   if (out.export && out.exportYears) throw new Error('Conflicting exports; choose --export or --export-years')
+  if ((out.replayIds != null || out.replayScratch) && !out.strictReplayOut) throw new Error('--replay-ids / --replay-scratch need --strict-replay-probes')
+  if (out.strictReplayOut && (probeSelectors || out.reset || out.status || out.dry || out.export || out.exportYears || out.reuseFrom || out.lanes > 1)) {
+    throw new Error('--strict-replay-probes re-executes saved rows only; it takes --progress, --library and optional --replay-ids / --replay-scratch')
+  }
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
   return out
 }
@@ -636,6 +710,19 @@ function cliParserSelftest () {
   assert.equal(parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--lanes', '2']).lanes, 2)
   assert.throws(() => parseArgs(['--probe-batch', '3', '--lanes', '2']), /--lanes needs a complete scan/)
   assert.throws(() => parseArgs(['--probe-all', '--lanes', '9']), /--lanes must be an integer/)
+  const replay = parseArgs(['--strict-replay-probes', 'out.json', '--progress', './run', '--library', './lib.json', '--replay-ids', '1,2'])
+  assert.equal(replay.strictReplayOut, path.resolve('out.json'))
+  assert.equal(replay.replayIds, '1,2')
+  assert.throws(() => parseArgs(['--replay-ids', '1']), /need --strict-replay-probes/)
+  assert.throws(() => parseArgs(['--strict-replay-probes', 'out.json', '--probe-all']), /re-executes saved rows only/)
+  const pinned = parseArgs(['--certified-probe-ids', 'ids.json', '--require-mal-universe', '--reuse-from', './arm-1', '--max-response-age', '7d'])
+  assert.equal(pinned.reuseFrom, path.resolve('./arm-1'))
+  assert.equal(pinned.maxResponseAgeMs, 7 * 86_400_000)
+  assert.equal(parseArgs(['--probe-all']).reuseFrom, null)
+  assert.throws(() => parseArgs(['--probe-all', '--max-response-age', '7d']), /needs --reuse-from/)
+  assert.throws(() => parseArgs(['--probe-all', '--reuse-from', './arm-1', '--max-response-age', 'week']), /max-response-age/)
+  assert.throws(() => parseArgs(['--status', '--reuse-from', './arm-1']), /needs a probe command/)
+  assert.throws(() => parseArgs(['--probe-all', '--dry', '--reuse-from', './arm-1']), /needs a probe command/)
   const targetScope = { ids: [1, 3] }
   const targetedWorkload = { entries: targetScope.ids.map(id => ({ id })) }
   const resumed = { entries: { 1: { status: 'ok' }, 2: { status: 'ok' } } }
@@ -1014,13 +1101,17 @@ async function fetchAniMappings (anilistId, {
   if (typeof fetchImpl !== 'function') throw new Error('ani_zip_target_fetch_unavailable')
   const endpoint = `${ANIZIP_MAPPINGS_ENDPOINT}?anilist_id=${id}`
   let lastError = null
+  // Transport v11 retries this request until it is served (or defers the row): a second retry
+  // loop and timeout here would only multiply its waits and cut slow answers.
+  const served = strictAutoGrabTransport.deterministic === true && fetchImpl === strictServedOutOfRunFetch
+  if (served) retries = 0
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     let response
     try {
       response = await fetchImpl(endpoint, {
         headers: { Accept: 'application/json', 'User-Agent': UA },
-        signal: AbortSignal.timeout(timeoutMs)
+        ...(served ? {} : { signal: AbortSignal.timeout(timeoutMs) })
       })
     } catch (error) {
       lastError = error
@@ -2274,6 +2365,16 @@ async function fetchTorrentManifestViaMagnet (selected, progressDir, expectedInf
   const immutableKey = torrentMetadataCacheKey(expected, `magnet:btih:${expected}`)
   const cached = await cachedTorrentManifest(progressDir, immutableKey, expected)
   if (cached && !metadataBudgetExhausted(budget)) return cached
+  // Transport v11 (R2/R7): the magnet route is a served answer like any HTTP one. Each swarm join
+  // is one attempt, retried until it is served or its silence becomes the recorded outcome
+  // (`strictMagnetManifest`), and what it ends in is stored, so a resumed row, a pinned rerun and
+  // the report's re-execution never open a swarm for it and never decide a candidate on when a
+  // swarm happened to answer.
+  if (strictServedOperationsActive()) {
+    const served = await strictMagnetManifest(expected, magnet, progressDir, budget)
+    if (served.fetchStatus === 'fetched' && !metadataBudgetExhausted(budget)) cacheTorrentManifest(progressDir, immutableKey, served)
+    return served
+  }
 
   let WebTorrent
   let MemoryChunkStore
@@ -2406,6 +2507,414 @@ async function fetchTorrentManifestViaMagnet (selected, progressDir, expectedInf
     cacheTorrentManifest(progressDir, immutableKey, fetched)
   }
   return fetched
+}
+
+/** Transport v11 with an answer store: non-HTTP answers (magnet metadata, tracker scrapes) are served operations. */
+function strictServedOperationsActive () {
+  return !!strictAnswerStore && strictAutoGrabTransport.deterministic === true && typeof strictAutoGrabTransport.servedOperation === 'function'
+}
+
+/** A transport error that means "this row is deferred" (its own request ran out of patience, or an earlier one did). */
+const strictDeferredError = error => ['STRICT_REQUEST_DEFERRED', 'STRICT_RUN_DEFERRED'].includes(String(error?.code || ''))
+
+/**
+ * One metadata-only swarm join (one served attempt): BEP-9 metadata within the magnet route's
+ * 20 s window, or a retryable failure. `deselect`, the in-memory store and the immediate destroy
+ * are the legacy route's: no payload byte is ever requested or written.
+ * @param {string} magnet @param {AbortSignal} signal
+ * @returns {Promise<{ status: number, bytes: Uint8Array }>}
+ */
+async function joinSwarmForMetadataOnce (magnet, signal) {
+  let runtime
+  try {
+    runtime = await metadataOnlyWebTorrentRuntime()
+  } catch (error) {
+    throw Object.assign(new Error(`webtorrent_unavailable:${String(error?.message || error).slice(0, 90)}`), { servedRetryable: false })
+  }
+  const { WebTorrent, MemoryChunkStore } = runtime
+  return new Promise((resolve, reject) => {
+    let client = null
+    let torrent = null
+    let settled = false
+    let timer = null
+    const onAbort = () => finish(reject, signal.reason instanceof Error ? signal.reason : new Error('magnet_metadata_aborted'))
+    function finish (fn, value) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener?.('abort', onAbort)
+      destroyMetadataOnlyClient(client)
+      fn(value)
+    }
+    // The peer count rides on the message, so a recorded silence (`strictMagnetManifest`) keeps it.
+    const peersNote = () => {
+      const peers = Number(torrent?.numPeers) || 0
+      return peers > 0 ? `magnet_metadata_timeout (peers ${peers})` : 'magnet_metadata_timeout_no_peers'
+    }
+    timer = setTimeout(() => finish(reject, Object.assign(new Error(`timeout:${peersNote()}`), { code: 'MAGNET_TIMEOUT' })),
+      TORRENT_MANIFEST_MAGNET_TIMEOUT_MS)
+    timer.unref?.()
+    if (signal?.aborted) return onAbort()
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+    // A client or swarm error is the swarm not answering yet: retried like a network error.
+    const fail = error => finish(reject, new Error(`network: ${String(error?.message || error || 'magnet_metadata_error').slice(0, 120)}`))
+    try {
+      client = new WebTorrent({ dht: true, lsd: false, utp: false, natUpnp: false, natPmp: false, maxConns: TORRENT_MANIFEST_MAGNET_MAX_CONNS })
+      client.on('error', fail)
+      torrent = client.add(magnet, {
+        deselect: true,
+        store: MemoryChunkStore,
+        storeCacheSlots: 0,
+        destroyStoreOnDestroy: true,
+        announce: SHIRU_DEFAULT_TRACKERS,
+        uploads: 0
+      })
+      torrent.on('error', fail)
+      torrent.once('metadata', () => {
+        const bytes = torrent?.torrentFile ? new Uint8Array(torrent.torrentFile) : new Uint8Array(0)
+        finish(resolve, { status: 200, bytes })
+      })
+    } catch (error) {
+      fail(error)
+    }
+  })
+}
+
+/**
+ * Transport v11: how long a magnet's swarm is asked for its BEP-9 metadata (each join is one
+ * served attempt of `TORRENT_MANIFEST_MAGNET_TIMEOUT_MS`, retried with the served backoff)
+ * before its silence is the recorded, stored outcome (`unanswered`, read as
+ * `magnet_metadata_timeout_no_peers`) and the walk moves to its next candidate, as master does.
+ *
+ * Recorded data (`.local/determinism-2026-10-19/finish/magnet-survey-all.json`): 11 live
+ * 360-row arms, master-d8aa8c66 and master-cadbcef4 included, made 76 magnet joins that served
+ * metadata. The whole metadata resolver (its HTTP routes first, then the join) took p50 5.4 s,
+ * p95 13.1 s, max 25.6 s; the join itself never had more than its one 20 s window. Another 216
+ * joins ended `magnet_metadata_timeout_no_peers` (master-d8aa8c66: 12 of 360 rows). 60 s is
+ * three full 20 s joins: every served join fit in the first, so the other two are margin
+ * (about 2.3x the slowest resolver, 3x master's single join). Live mode does not ask again in a
+ * later pass (magnet metadata is not a measurement of now), and a pinned run replays it.
+ */
+const STRICT_MAGNET_UNANSWERED_MS = STRICT_UNANSWERED_WINDOWS.magnet_metadata
+
+/**
+ * The manifest a recorded magnet silence reads as: master's own timeout reasons, whichever timer
+ * or swarm error ended the last join. A swarm that served no metadata within the window is
+ * `magnet_metadata_timeout_no_peers`, or `magnet_metadata_timeout` with the peer count when the
+ * last join saw peers (the stored silence keeps it, so every reader of the row sees the same).
+ * @param {Uint8Array} bytes the stored non-answer (`unansweredBody`)
+ */
+function strictMagnetSilence (bytes) {
+  let lastError = ''
+  try { lastError = String(JSON.parse(Buffer.from(bytes).toString('utf8'))?.lastError || '') } catch {}
+  const peers = lastError.includes('magnet_metadata_timeout_no_peers') ? 0 : Number(/\(peers (\d+)\)/.exec(lastError)?.[1]) || 0
+  return peers > 0 ? { reason: 'magnet_metadata_timeout', peers } : { reason: 'magnet_metadata_timeout_no_peers', peers: 0 }
+}
+
+/**
+ * Transport v11 (R2/R7): the magnet route as a served answer (see `fetchTorrentManifestViaMagnet`).
+ * A swarm that serves no metadata is asked again (one join per attempt) for
+ * `STRICT_MAGNET_UNANSWERED_MS`; its silence is then the recorded, stored outcome, so the
+ * candidate is unavailable (`magnet_metadata_timeout_no_peers`, as master records it) and a
+ * resumed row, a pinned rerun and the report's re-execution all read the same outcome. A dead
+ * swarm never defers the row.
+ * @param {string} expected @param {string} magnet @param {string | null} progressDir @param {any} budget
+ * @param {{ join?: typeof joinSwarmForMetadataOnce, unansweredAfterMs?: number }} [seams]
+ */
+async function strictMagnetManifest (expected, magnet, progressDir, budget,
+  { join = joinSwarmForMetadataOnce, unansweredAfterMs = STRICT_MAGNET_UNANSWERED_MS } = {}) {
+  const request = magnetMetadataStoreRequest(expected)
+  // The swarm runtime is loaded before the served attempt starts, so each attempt is the join's
+  // own 20 s window (a join's timer, never the attempt's 30 s timeout, ends a silent swarm).
+  if (join === joinSwarmForMetadataOnce) {
+    try { await metadataOnlyWebTorrentRuntime() } catch {}
+  }
+  let response
+  try {
+    response = await strictAutoGrabTransport.servedOperation({
+      method: request.method,
+      url: request.url,
+      kind: 'magnet_metadata',
+      unansweredAfterMs,
+      // The resolver's own budget still bounds its bounded pass (a stored answer is served at once).
+      callerSignal: budget?.signal || null,
+      operate: signal => join(magnet, signal),
+      validate: (bytes) => {
+        if (bytes.byteLength < 16) return 'parse:magnet_metadata_too_small'
+        if (bytes.byteLength > TORRENT_MANIFEST_MAX_BYTES) return 'parse:torrent_metadata_too_large'
+        return null
+      }
+    })
+  } catch (error) {
+    if (strictDeferredError(error)) return unavailableTorrentManifest('magnet_metadata', magnet, expected, 'request_deferred')
+    if (metadataBudgetExhausted(budget)) return metadataDeadlineManifest('magnet_metadata', magnet, expected)
+    return unavailableTorrentManifest('magnet_metadata', magnet, expected, String(error?.message || error).slice(0, 120))
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (isUnansweredOutcome(response.status, bytes)) {
+    const silence = strictMagnetSilence(bytes)
+    return unavailableTorrentManifest('magnet_metadata', magnet, expected, silence.reason, { peers: silence.peers })
+  }
+  if (response.status !== 200) {
+    return unavailableTorrentManifest('magnet_metadata', magnet, expected, `http_${response.status}`)
+  }
+  try {
+    const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
+    const observedInfoHash = normalizeV1InfoHash(manifest.infoHash)
+    if (observedInfoHash !== expected) {
+      return { ...unavailableTorrentManifest('magnet_metadata', magnet, expected, 'torrent_infohash_mismatch'),
+        fetchStatus: 'invalid', observedInfoHash: manifest.infoHash || null }
+    }
+    return {
+      source: 'magnet_metadata',
+      url: magnet,
+      expectedInfoHash: expected,
+      fetchStatus: 'fetched',
+      fetchReason: null,
+      manifest,
+      manifestSha256: sha256(JSON.stringify(manifest)),
+      ...persistTorrentEvidence(progressDir, bytes, manifest)
+    }
+  } catch (error) {
+    return unavailableTorrentManifest('magnet_metadata', magnet, expected, String(error?.message || error || 'magnet_metadata_parse_failed').slice(0, 120))
+  }
+}
+
+/**
+ * A seeder scrape receipt (seeder-scrape-v1/v2) whose answers were obtained first (transport
+ * v11, R2): each batch URL is asked through the transport, retried until served and stored, so
+ * the receipt's own 8 s window replays stored answers and records what the trackers answered,
+ * never how fast. Without a store (the app, a v10 run) it is the plain scrape.
+ * @param {string[]} hashes @param {{ source?: 'nyaa' | 'sukebei', fetchImpl?: typeof fetch }} [opts]
+ */
+async function strictSeederScrape (hashes, { source = 'nyaa', fetchImpl } = {}) {
+  const scrape = () => fetchSeederScrape(hashes, { source, ...(fetchImpl ? { fetchImpl } : {}) })
+  if (!(strictAnswerStore && strictAutoGrabTransport.deterministic === true)) return scrape()
+  let prefetched = true
+  for (const url of seederScrapeRequestUrls(hashes, { source })) {
+    try { await strictAutoGrabTransport.prefetchAnswer(url) } catch { prefetched = false; break }
+  }
+  // The receipt's 8 s window now only replays stored answers; a stall of this process (not of
+  // a tracker) can still run it out. That is never a measurement: build the receipt again. So is
+  // a receipt its own validator refuses (a clock that stepped while it was built): rebuilt from
+  // the same stored answers, never a crash of the probe lane.
+  const refused = async (receipt) => {
+    try { return !(await validateSeederScrapeReceipt(receipt, hashes)).ok } catch { return true }
+  }
+  let receipt = await scrape()
+  for (let tries = 1; prefetched && tries < STRICT_RECEIPT_REPLAY_TRIES &&
+      (strictReceiptWindowLapsed(receipt?.requests) || await refused(receipt)); tries++) {
+    console.warn(`  seeder scrape receipt ${strictReceiptWindowLapsed(receipt?.requests) ? 'ran out of its window on stored answers' : 'failed its own validation'} (try ${tries}); building it again`)
+    receipt = await scrape()
+  }
+  return receipt
+}
+
+/** Transport v11: how many times a receipt over stored answers may be built before it counts. */
+const STRICT_RECEIPT_REPLAY_TRIES = 4
+/** Whether a receipt's own window lapsed on some row (its answer was obtained, but not in time). */
+const strictReceiptWindowLapsed = rows => Array.isArray(rows) && rows.some(row => row?.reason === 'deadline')
+
+/** Give this process's transport (and the non-HTTP answers) one answer store. */
+function useStrictAnswerStore (store, hostPacer = null) {
+  strictAnswerStore = store
+  strictAutoGrabTransport.useAnswerStore({ store, hostPacer })
+}
+
+/**
+ * How long one v4 tracker is asked (retried under the served policy) before its silence is the
+ * recorded outcome. Allowlisted trackers that never answer (anidex, acgnx: every receipt) would
+ * otherwise defer every row that needs a v4 count. The silence is stored like an answer, so a
+ * resume, a pinned rerun and the re-execution reproduce the same receipt, whatever this wait is.
+ *
+ * Recorded data (`.local/determinism-2026-10-19/finish/v4-survey.json`): 104 live v4 receipts
+ * (master-d8aa8c66, master-cadbcef4, seeders-2d5aa3a6, seeders-87aac74e), 936 tracker rows. The
+ * 599 definitive answers took p50 76 ms, p90 280 ms, p99 424 ms, max 608 ms
+ * (tracker.opentrackr.org); nothing answered between 0.61 s and the receipt's 6 s window, while
+ * anidex and acgnx never answered (104/104) and exodus, torrent.eu.org and nekobt stayed silent
+ * or answered 5xx in 77, 30 and 22. Twice the slowest answer is 1.2 s, so the 20 s floor applies.
+ */
+const STRICT_TRACKER_UNANSWERED_MS = STRICT_UNANSWERED_WINDOWS.announce_scrape
+/**
+ * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for
+ * the reply: 16x the slowest definitive answer recorded (608 ms), and two of them fit the wait.
+ */
+const STRICT_TRACKER_ATTEMPT_MS = 10_000
+
+/** A tracker row of a seeder-scrape-v4 receipt that is a definitive answer: counted, a definitive HTTP refusal, or a host that does not exist. */
+function definitiveAnnounceRow (row) {
+  if (row?.status === 'fetched') return true
+  const reason = String(row?.reason || '')
+  if (reason === 'dns_failed') return true
+  const http = /^http_(\d{3})$/.exec(reason)
+  return !!http && !isServedRetryableStatus(Number(http[1]))
+}
+
+/** Whether every tracker row of a v4 receipt is a definitive answer (no deadline, no lost packet, no transient refusal). */
+function announceReceiptDefinitive (receipt) {
+  return Array.isArray(receipt?.trackers) && receipt.trackers.every(definitiveAnnounceRow)
+}
+
+/** The UDP scrape a v4 receipt asks one tracker, as a served operation's URL: the tracker's host and port and the hash. */
+const udpScrapeOperationUrl = (host, port, hash) => `udp://${String(host).toLowerCase()}:${Number(port)}/scrape?info_hash=${hash}`
+
+/**
+ * Transport v11 (R2): one tracker's v4 answer as a served operation, retried until served (or, after
+ * `STRICT_TRACKER_UNANSWERED_MS`, its recorded silence), outside the receipt's 6 s window. A UDP tracker's answer is its connect and
+ * scrape packets; a host that does not resolve (ENOTFOUND) is its definitive answer (a 404).
+ * `callerSignal`: the receipt's own window, when the receipt replays the stored answer.
+ * @param {string} announce @param {string} hash @param {AbortSignal | null} [callerSignal]
+ * @returns {Promise<Response>}
+ */
+async function strictTrackerAnswer (announce, hash, callerSignal = null) {
+  if (announce.startsWith('udp:')) {
+    const tracker = new URL(announce)
+    const port = Number(tracker.port)
+    return strictAutoGrabTransport.servedOperation({
+      method: 'UDP',
+      url: udpScrapeOperationUrl(tracker.hostname, port, hash),
+      kind: 'announce_scrape',
+      pacingHost: tracker.hostname.toLowerCase(),
+      freshness: true,
+      unansweredAfterMs: STRICT_TRACKER_UNANSWERED_MS,
+      callerSignal,
+      operate: async (signal) => {
+        let address
+        try {
+          address = (await dns.promises.lookup(tracker.hostname, { family: 4 })).address
+        } catch (error) {
+          if (error?.code === 'ENOTFOUND') return { status: 404, bytes: Buffer.from(JSON.stringify({ dns: 'ENOTFOUND' })) }
+          throw new Error(`network: dns ${String(error?.code || error?.message || error)}`)
+        }
+        // A UDP exchange that gets no reply waits for the attempt timeout; a tracker-sized one is enough.
+        signal = AbortSignal.any([signal, AbortSignal.timeout(STRICT_TRACKER_ATTEMPT_MS)])
+        let exchange
+        try {
+          exchange = await udpExchange(tracker.hostname, port, hash, { signal, lookupImpl: async () => ({ address }) })
+        } catch (error) {
+          // No reply in time, a lost or malformed packet: the tracker has not answered yet.
+          throw new Error(`network: udp ${String(error?.message || error).slice(0, 80)}`)
+        }
+        return { status: 200, bytes: Buffer.from(JSON.stringify(exchange)) }
+      },
+      validate: (bytes) => {
+        const exchange = JSON.parse(Buffer.from(bytes).toString('utf8'))
+        return Array.isArray(exchange?.packets) && exchange.packets.length === 2 && typeof exchange.remoteAddress === 'string'
+          ? null : 'parse:udp_exchange_invalid'
+      }
+    })
+  }
+  const url = announceScrapeUrl(announce, [hash])
+  return strictAutoGrabTransport.servedOperation({
+    method: 'GET',
+    url,
+    kind: 'announce_scrape',
+    pacingHost: new URL(url).hostname.toLowerCase(),
+    freshness: true,
+    unansweredAfterMs: STRICT_TRACKER_UNANSWERED_MS,
+    callerSignal,
+    operate: async (signal) => {
+      try {
+        return await nativeScrapeGet(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(STRICT_TRACKER_ATTEMPT_MS)]) })
+      } catch (error) {
+        // A host that does not exist is its definitive answer; anything else has not answered yet.
+        if (error?.code === 'ENOTFOUND') return { status: 404, bytes: Buffer.from(JSON.stringify({ dns: 'ENOTFOUND' })) }
+        if (signal?.aborted) throw error
+        throw new Error(`network: http ${String(error?.code || error?.message || error).slice(0, 80)}`)
+      }
+    },
+    validate: (bytes) => {
+      try { decodeScrapeCounts(bytes, [hash]) } catch { return 'parse:invalid_scrape' }
+      return null
+    }
+  })
+}
+
+/**
+ * The client trackers a seeder-scrape-v4 receipt names (fetchAnnounceScrape's own normalisation).
+ */
+function strictAnnounceClientTrackers () {
+  return [...new Set(DEFAULT_CLIENT_SCRAPE_TRACKERS.map(normalizeAnnounceUrl)
+    .filter(url => url && PUBLIC_SCRAPE_TRACKERS.includes(url)))].sort()
+}
+
+/**
+ * The delivery walk's seeder-scrape-v4 measurement, answer-driven (transport v11, R2/R7). Every
+ * tracker the receipt must cover is first asked under the served policy, without the receipt's
+ * shared 6 s window, and its answer is stored; the receipt is then built from those stored answers
+ * (its window only replays them), so which trackers answered never depends on how fast. A tracker
+ * that never answers within `STRICT_TRACKER_UNANSWERED_MS` is a recorded, stored silence (its row
+ * reads `fetch_failed` / `udp_failed`), never a row deferral. A receipt is stored for reuse only when every row of it is a
+ * definitive answer; one with a deadline, a lost packet or a transient refusal is never stored or
+ * reused. Without a store (the app, a v10 run) it is the plain scrape. Private-only torrents are
+ * refused before any tracker is asked, as `fetchAnnounceScrape` does.
+ * @param {Uint8Array} payload @param {string} infoHash
+ */
+async function strictAnnounceScrape (payload, infoHash) {
+  const store = strictAnswerStore
+  const hash = String(infoHash || '').toLowerCase()
+  if (!store || !strictServedOperationsActive()) return fetchAnnounceScrape(payload, hash, { clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS })
+  const client = strictAnnounceClientTrackers()
+  const request = announceScrapeStoreRequest({ hash, torrentSha256: sha256(Buffer.from(payload)), clientTrackers: client })
+  // Row-scoped in both modes (a receipt measures this row's swarm); live mode also asks again on a later pass.
+  const fresh = strictAutoGrabTransport.freshLookup()
+  const hit = store.lookup(request.key, fresh)
+  if (hit?.bytes && !hit.replay) {
+    try {
+      const receipt = JSON.parse(Buffer.from(hit.bytes).toString('utf8'))
+      if (announceReceiptDefinitive(receipt) && (await validateAnnounceScrapeReceipt(receipt, [hash], payload)).ok) return receipt
+    } catch {}
+  }
+  // The same refusals `fetchAnnounceScrape` makes before asking anyone: never scrape a private-only
+  // torrent, nor one that is malformed or not this hash.
+  if (!/^[a-f0-9]{40}$/.test(hash) || !(payload instanceof Uint8Array) || !payload.byteLength) return null
+  try {
+    if (String((await parseTorrent(payload)).infoHash || '').toLowerCase() !== hash) return null
+  } catch { return null }
+  if (privateTrackerOnly(payload)) return null
+  const trackers = announceScrapeTrackers(payload, client)
+  if (!trackers.length) return null
+  // 1. every tracker's answer, retried until served (a deferral ends the row).
+  const asked = await Promise.allSettled(trackers.map(announce => strictTrackerAnswer(announce, hash)))
+  const deferred = asked.find(result => result.status === 'rejected' && strictDeferredError(result.reason))
+  if (deferred) throw deferred.reason
+  // 2. the receipt over the stored answers. A UDP exchange's packets are re-timed into the
+  // receipt's window (the receipt format bounds them by it); their bytes are the tracker's, and the
+  // out-of-run record of each answer keeps when it was really fetched.
+  const iso = () => new Date().toISOString()
+  const buildReceipt = () => fetchAnnounceScrape(payload, hash, {
+    clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS,
+    httpImpl: async (url, { signal } = {}) => {
+      const response = await strictTrackerAnswer(trackers.find(announce => announceScrapeUrl(announce, [hash]) === url) || url, hash, signal)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      // A recorded silence is the tracker's outcome: no reply (the row reads `fetch_failed`).
+      if (isUnansweredOutcome(response.status, bytes)) throw new Error('fetch_failed')
+      return { status: response.status, bytes }
+    },
+    udpImpl: async (host, port, expected, { signal } = {}) => {
+      const response = await strictTrackerAnswer(`udp://${host}:${port}/announce`, expected, signal)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (isUnansweredOutcome(response.status, bytes)) throw new Error('udp_failed')
+      if (response.status !== 200) throw new Error('dns_failed')
+      const exchange = JSON.parse(Buffer.from(bytes).toString('utf8'))
+      return { remoteAddress: exchange.remoteAddress, packets: exchange.packets.map(packet => ({ ...packet, startedAt: iso(), finishedAt: iso() })) }
+    }
+  })
+  // Its 6 s window only replays stored answers; a stall of this process can still lapse it.
+  let receipt = await buildReceipt()
+  for (let tries = 1; tries < STRICT_RECEIPT_REPLAY_TRIES && strictReceiptWindowLapsed(receipt?.trackers); tries++) {
+    console.warn(`  announce receipt ran out of its window on stored answers (try ${tries}); building it again`)
+    receipt = await buildReceipt()
+  }
+  if (receipt && announceReceiptDefinitive(receipt) && !store.replayOnly) {
+    try {
+      store.put({ key: request.key, method: request.method, url: request.url, status: 200,
+        bytes: announceScrapeStoreBody(receipt), attempts: 1, fetchedAt: receipt.finishedAt, ...(fresh.scope ? { scope: fresh.scope } : {}) })
+    } catch (error) {
+      console.warn(`  announce receipt store write failed: ${String(error?.message || error).slice(0, 120)}`)
+    }
+  }
+  return receipt
 }
 
 /**
@@ -3107,15 +3616,46 @@ async function metadataResolverSelftest () {
  * The client selects every file on an empty match; for audit purposes the video subset is
  * the relevant delivery surface, while the explicit fallback flag preserves that fact.
  */
-async function verifySelectedTorrentFiles (selected, target, {
+async function verifySelectedTorrentFiles (selected, target, options = {}) {
+  const { dry = false, fetchImpl = globalThis.fetch } = options
+  // Transport v11 (R2): the metadata resolver's 45 s budget, its 8 s route timeouts and the
+  // catalog-reference windows must not decide which answers a row sees. A first pass with no
+  // wall-clock bound (and no caller abort reaching the transport) obtains every answer the
+  // verification can use and stores it; the bounded pass that follows reads them from the store
+  // at once, so its receipt depends on the answers alone. The first pass's result is discarded.
+  if (!dry && strictAnswerStore && strictAutoGrabTransport.deterministic === true &&
+      fetchImpl === strictAutoGrabTransport.fetchPostCascadeVerification) {
+    try {
+      await verifySelectedTorrentFilesPass(selected, target, {
+        ...options,
+        fetchImpl: (input, init) => fetchImpl(input, { ...(init || {}), signal: undefined }),
+        resolverBudgetMs: STRICT_METADATA_PREFETCH_BUDGET_MS
+      })
+    } catch {}
+    // The bounded pass only replays stored answers, but its 45 s budget is still wall-clock: a
+    // busy machine (or another lane holding a key) can run it out on local work alone. That is
+    // never an answer: run it again (every answer is a store hit) before its result counts.
+    let bounded = null
+    for (let tries = 0; tries < STRICT_BOUNDED_METADATA_TRIES; tries++) {
+      bounded = await verifySelectedTorrentFilesPass(selected, target, options)
+      if (bounded?.metadataResolver?.deadlineExhausted !== true) break
+      console.warn(`  bounded metadata pass ran out of its budget on stored answers (try ${tries + 1}); running it again`)
+    }
+    return bounded
+  }
+  return verifySelectedTorrentFilesPass(selected, target, options)
+}
+
+async function verifySelectedTorrentFilesPass (selected, target, {
   dry = false,
   progressDir = null,
   fetchImpl = globalThis.fetch,
-  postCascadeTransport = null
+  postCascadeTransport = null,
+  resolverBudgetMs = TORRENT_METADATA_RESOLVER_BUDGET_MS
 } = {}) {
   const fetched = dry
     ? { source: 'none', url: null, fetchStatus: 'not_fetched_dry', fetchReason: 'dry_run', manifest: null, manifestSha256: null }
-    : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl })
+    : await fetchSelectedTorrentManifest(selected, progressDir, { fetchImpl, resolverBudgetMs })
   const inspection = await inspectCandidateManifest(selected, target, fetched.manifest, {
     matchedEpisode: selected?.matchedEpisode,
     fetchImpl
@@ -3141,7 +3681,7 @@ async function verifySelectedTorrentFiles (selected, target, {
       ? frozenJson({
           version: 'selected-torrent-post-cascade-verification-v1',
           binding: 'strict_transport_explicit_get_only',
-          strictTransportVersion: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+          strictTransportVersion: strictAutoGrabTransport.version,
           cascadeRunId: String(postCascadeTransport.cascadeRunId || '').trim() || null,
           cascadeTargetId: Number.isSafeInteger(Number(postCascadeTransport.cascadeTargetId))
             ? Number(postCascadeTransport.cascadeTargetId)
@@ -4154,6 +4694,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
       : await withCascadeToken(() => cascadeSearch(target, STRICT_AUTOGRAB_SETTINGS, {
           modal: false,
           serial: true,
+          // The pool is a function of the hosts' answers alone (cascadeSearch.js).
+          answerDriven: strictAutoGrabTransport.deterministic === true,
           // Neutral ledger is deliberate: a historical local queue must never make the
           // public corpus appear to have no candidate.
           ledger: {
@@ -4162,7 +4704,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             confirmListingZeros: true,
             // The canonical policy downloads streamed (globalSettings.torrentStreamedDownload).
             packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
-            scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, { source })
+            scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, { source })
           },
           debug: true
         }))
@@ -4186,7 +4728,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
       strictAutoGrabTransport.releaseRun(runId)
     } catch (caught) {
       transport = {
-        version: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+        version: strictAutoGrabTransport.version,
         error: String(caught?.message || caught),
         requests: []
       }
@@ -4486,7 +5028,9 @@ async function strictNyaaViewStatus (url) {
       method: 'GET',
       redirect: 'manual',
       headers: { 'User-Agent': 'Shiru-Seasonal-AutoGrab/0.1' },
-      signal: AbortSignal.timeout(NYAA_EXISTENCE_TIMEOUT_MS)
+      // Transport v11 owns the timeout and retries 429 / 5xx / timeouts until nyaa answers;
+      // a 404 is its definitive answer (deleted).
+      ...(strictAutoGrabTransport.deterministic === true ? {} : { signal: AbortSignal.timeout(NYAA_EXISTENCE_TIMEOUT_MS) })
     })
     try { await response.body?.cancel() } catch {}
     return { status: Number(response.status) }
@@ -4511,6 +5055,9 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   }
   const selection = await selectVerifiedRelease({
     items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, initialResult: cascade,
+    // A stored tracker receipt (R7) is judged as of when it was taken, as the report replays it,
+    // so a resumed or pinned row reads the swarm its receipt measured.
+    availabilityAsOf: receipt => torrentBoundReceipt(receipt) ? Date.parse(receipt.finishedAt) : null,
     // A dry run makes no requests, so it runs without the gate and records no receipts; the
     // report then refuses its delivery evidence for this profile.
     // Every receipt is bound to this run's strict transport (version and run id), which the
@@ -4519,11 +5066,11 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
       binding: { strictTransportVersion: transport?.version, cascadeRunId: transport?.runId } }),
     ledger: { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: true,
       packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
-      scrapeSeeders: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
+      scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
         source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) },
     inspectCandidate: async (item, result) => {
       const hydrated = dry ? item : await hydrateSeeders(item, {
-        scrape: (hashes, { source } = {}) => fetchSeederScrape(hashes, {
+        scrape: (hashes, { source } = {}) => strictSeederScrape(hashes, {
           source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification })
       })
       if (hydrated.seeders === 0 && hydrated.seederScrape) return {
@@ -4547,7 +5094,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
         const prior = await seederAvailability(hydrated, hydrated.seederScrape)
         if (['unmeasured', 'measurement_missing', 'scrape_failed'].includes(prior.status)) {
           try {
-            alternateReceipt = await fetchAnnounceScrape(preparedPayload, item.infoHash, { clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS })
+            alternateReceipt = await strictAnnounceScrape(preparedPayload, item.infoHash)
           } catch { alternateReceipt = null }
         }
       }
@@ -4644,7 +5191,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v13')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v14')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v11')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
@@ -4722,6 +5269,10 @@ async function probeEntryStrictAutograb (entry, {
   const episode = probeEpisode(entry)
   if (exclusion) return strictExcludedProbeResult(entry, exclusion)
 
+  // Transport v11: start this row's out-of-run log clean. It records the ani.zip lookups below
+  // and every verification request after the cascade, and is saved with the row's trace. Answers
+  // about the present (existence, scrapes) are stored for this row (`rowId`) and served to it only.
+  strictAutoGrabTransport.takeOutOfRunTrace({ rowStart: true, rowId: entry.id })
   const mappingFetch = dry
     ? { mappings: null, evidence: null }
     : await fetchAniMappings(entry.id)
@@ -4788,9 +5339,21 @@ async function probeEntryStrictAutograb (entry, {
     ? fs.readFileSync(path.join(progressDir, selectedFileVerification.torrentEvidencePath)) : null
   const discovery = await sourceDeliveryHealth(sourceHealth, productionSelection, { torrentPayload: discoveryPayload })
   productionSelection.sourceDeliveryHealth = discovery
-  const verifiedDegradedDelivery = JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
+  // v11: the requests made outside the cascade run belong to this row's evidence. A request in
+  // either log that ran out of patience leaves the row undecided: it is deferred (retryable),
+  // never given a verdict from the answer it is missing.
+  const outOfRun = strictAutoGrabTransport.takeOutOfRunTrace()
+  if (outOfRun && transport && typeof transport === 'object') transport.outOfRun = outOfRun
+  const requestDeferred = answerDrivenRowDeferred(transport)
+  // The shared cascade's `nyaa_unavailable` (a nyaa search failed, so it picked nothing; the app
+  // waits for its next poll) is, here, a request the transport could not get served: the row is
+  // retried and then deferred like any unserved request, never given a verdict.
+  const nyaaUnavailable = cascadeNyaaUnavailable(cascade)
+  const verifiedDegradedDelivery = !requestDeferred && !nyaaUnavailable && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     discovery.verdict === 'optional_source_degraded'
-  const status = strictProbeOutcomeStatus(sourceHealthy, productionSelection, verifiedDegradedDelivery)
+  const status = requestDeferred || nyaaUnavailable
+    ? RETRYABLE_SOURCE_FAILURE_STATUS
+    : strictProbeOutcomeStatus(sourceHealthy, productionSelection, verifiedDegradedDelivery)
   const missClass = status === 'ok'
     ? null
     : status === RETRYABLE_SOURCE_FAILURE_STATUS
@@ -6653,6 +7216,12 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   '.local/scripts/strict-relations-artifact.mjs',
   '.local/scripts/strict-benchmark-lock.mjs',
   '.local/scripts/benchmark-lanes.mjs',
+  // Transport v11: the served retry policy and its checks, the response store and the per-host
+  // pacer. Each decides which answers a row is built from.
+  'scripts/strict-transport-v11.mjs',
+  'scripts/strict-response-store.mjs',
+  'scripts/strict-host-pacing.mjs',
+  'scripts/strict-replay.mjs',
   '.local/scripts/anilist-auth.mjs',
   '.local/scripts/ui-stub.mjs',
   // Keep the gate classifier and harness self-check in the same before-and-after source
@@ -6743,12 +7312,14 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/animetosho.js',
-  // Anime Tosho NEW's Torznab route, the NyaaCacheV2 error fallback and the nyaa deletion
-  // check: each decides which rows reach the picker or which release may be delivered.
+  // Anime Tosho NEW's Torznab route, nyaa's search URLs and retry policy, and the nyaa
+  // deletion check: each decides which rows reach the picker, whether the cascade
+  // defers, or which release may be delivered.
   'electron/src/main/seasonal/torznabParse.js',
   'electron/src/main/seasonal/nyaa.js',
   'common/modules/seasonal/grab/animetoshoHosts.js',
   'common/modules/seasonal/grab/nyaaCache.js',
+  'common/modules/seasonal/grab/nyaaRetry.js',
   'common/modules/seasonal/grab/nyaaExistence.js',
   'electron/src/main/seasonal/http.js',
   'electron/src/main/seasonal/ipc.js',
@@ -6825,7 +7396,7 @@ function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strict
     scope: STRICT_AUTOGRAB_SCOPE,
     strictAutograbProfileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
     strictAutograbReplayVersion: STRICT_AUTOGRAB_REPLAY_VERSION,
-    strictAutograbTransportVersion: STRICT_AUTOGRAB_TRANSPORT_VERSION,
+    strictAutograbTransportVersion: strictAutoGrabTransport.version,
     strictAutograbDeliveryScope: STRICT_AUTOGRAB_DELIVERY_SCOPE,
     strictAutograbPolicy: strictAutograbPolicy(),
     runtimeClock: canonicalRuntimeClock,
@@ -6858,6 +7429,41 @@ function readRunManifest (progressDir) {
   } catch {
     throw new Error(`invalid benchmark run manifest: ${manifestPath}`)
   }
+}
+
+/**
+ * Pinned mode (--reuse-from) replays the source run's strict runtime clock along with its answers:
+ * ranking freshness and the airing date read the clock, so identical answers on a later day must
+ * still be scored on the source run's day. Read from the source progress directory's validated
+ * benchmark-manifest.json; a source without one cannot be pinned.
+ * @param {string} reuseFrom
+ */
+function reuseSourceRuntimeClock (reuseFrom) {
+  const storeDir = resolveReuseStoreDir(reuseFrom)
+  const sourceProgress = path.basename(storeDir) === RESPONSE_STORE_DIRECTORY ? path.dirname(storeDir) : null
+  const manifest = sourceProgress ? readRunManifest(sourceProgress) : null
+  const clock = manifest ? createStrictRuntimeClock(manifest.runtimeClock) : null
+  if (!clock || JSON.stringify(clock) !== JSON.stringify(manifest.runtimeClock)) {
+    throw new Error(`--reuse-from: ${sourceProgress || storeDir} has no valid benchmark-manifest.json runtime clock; ` +
+      'a pinned run replays the clock of its source run (reuse the progress directory of a certified run)')
+  }
+  return clock
+}
+
+/**
+ * Install the source run's clock for a pinned run, before provenance is computed. A resumed pinned
+ * corpus must already carry that clock.
+ * @returns {any} the installed clock, or null outside pinned mode
+ */
+function installPinnedRuntimeClock (args) {
+  if (!args.reuseFrom || args.dry) return null
+  const clock = reuseSourceRuntimeClock(args.reuseFrom)
+  const existing = readRunManifest(args.progress)
+  if (existing && JSON.stringify(existing.runtimeClock) !== JSON.stringify(clock)) {
+    throw new Error('This corpus was started on another runtime clock than its --reuse-from source; start a new progress directory.')
+  }
+  setStrictRuntimeClock(clock)
+  return clock
 }
 
 function prepareCertifiedRunManifest (args, library) {
@@ -6999,9 +7605,153 @@ function installTrackerAbortGuard () {
   })
 }
 
+/**
+ * Hard-link (or copy, across volumes) every file of `source` into `target`. A re-execution's
+ * scratch directory gets the run's immutable evidence this way: what it writes lands in the
+ * scratch, never in the corpus.
+ * @param {string} source @param {string} target
+ */
+function linkEvidenceTree (source, target) {
+  if (!fs.existsSync(source)) return
+  fs.mkdirSync(target, { recursive: true })
+  for (const item of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, item.name)
+    const to = path.join(target, item.name)
+    if (item.isDirectory()) linkEvidenceTree(from, to)
+    else if (item.isFile() && !fs.existsSync(to)) {
+      try { fs.linkSync(from, to) } catch { fs.copyFileSync(from, to) }
+    }
+  }
+}
+
+/** The evidence a probe reads back from its progress directory: relations artifact, torrent metadata. */
+const STRICT_REPLAY_EVIDENCE_DIRECTORIES = Object.freeze(['evidence', 'selected-torrent-metadata',
+  'selected-torrent-metadata-index', TORRENT_MANIFEST_CACHE_DIRECTORY])
+
+/**
+ * R6: re-execute strict v11 rows offline. Each row's probe runs again (ani.zip, cascade, delivery
+ * walk) against a replay-only answer store that serves every request what the row recorded for it
+ * (scripts/strict-replay.mjs), with the network blocked; the result is the row's re-execution
+ * summary and the requests the row has no answer for. The strict report compares the summary
+ * with the recorded row. Read-only on the corpus: the probe's own writes go to a scratch copy
+ * of its evidence directories (hard links), removed afterwards.
+ * @param {{ progress: string, library: string, out: string, ids?: number[] | null, scratch?: string | null }} opts
+ */
+async function strictReplayProbes ({ progress, library, out, ids = null, scratch = null }) {
+  await assertBenchmarkNetworking()
+  const lib = loadLibrary(library)
+  const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
+  const resolveMedia = (id) => mediaById.get(Number(id)) || null
+  const aliasOwnership = listAliasOwnershipIndex(lib.entries)
+  const wanted = ids || fs.readdirSync(progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null)
+  const rows = {}
+  let archive = null
+  let archiveError = null
+  try {
+    // Only the answers these rows can be served: a lane holds its own rows' answers, not the run's.
+    const keys = new Set()
+    for (const rawId of wanted) {
+      try {
+        const row = JSON.parse(fs.readFileSync(path.join(progress, `probe-${Number(rawId)}.json`), 'utf8'))
+        if (strictRowReexecutable(row)) for (const key of strictReplayPlan(row).keys()) keys.add(key)
+      } catch {}
+    }
+    archive = openResponseStoreArchive(path.join(progress, RESPONSE_STORE_DIRECTORY), { keys })
+  } catch (error) {
+    archiveError = `response_store_unreadable:${String(error?.message || error).slice(0, 160)}`
+  }
+  const scratchDir = scratch || `${path.resolve(progress)}.replay-${process.pid}-${Date.now()}`
+  if (fs.existsSync(scratchDir)) throw new Error(`replay scratch exists: ${scratchDir}`)
+  fs.mkdirSync(scratchDir, { recursive: true })
+  try {
+    for (const name of STRICT_REPLAY_EVIDENCE_DIRECTORIES) linkEvidenceTree(path.join(progress, name), path.join(scratchDir, name))
+    // The relations artifact is bound to the journal row that captured it (strict-relations-artifact.mjs).
+    const journal = path.join(progress, 'entries.jsonl')
+    if (fs.existsSync(journal)) {
+      try { fs.linkSync(journal, path.join(scratchDir, 'entries.jsonl')) } catch { fs.copyFileSync(journal, path.join(scratchDir, 'entries.jsonl')) }
+    }
+    const replayStore = archive ? createReplayAnswerStore(archive) : null
+    for (const rawId of wanted) {
+      const id = Number(rawId)
+      const result = { version: STRICT_REEXECUTION_VERSION }
+      rows[String(id)] = result
+      let row = null
+      try {
+        row = JSON.parse(fs.readFileSync(path.join(progress, `probe-${id}.json`), 'utf8'))
+      } catch (error) {
+        result.error = `probe_unreadable:${String(error?.message || error).slice(0, 120)}`
+        continue
+      }
+      if (!strictRowReexecutable(row)) {
+        result.skipped = 'not_reexecutable'
+        continue
+      }
+      if (!replayStore) {
+        result.error = archiveError
+        continue
+      }
+      const entry = mediaById.get(id)
+      if (!entry) {
+        result.error = 'library_entry_missing'
+        continue
+      }
+      try {
+        setStrictRuntimeClock(row.strictReplay.runtimeClock)
+        replayStore.beginRow(row)
+        useStrictAnswerStore(replayStore, null)
+        const replayed = await probeEntryStrictAutograb(entry, {
+          resolveMedia,
+          aliasOwnership,
+          progressDir: scratchDir,
+          runManifestFingerprint: row.runManifestFingerprint ?? null
+        })
+        result.summary = strictReexecutionSummary(replayed)
+        result.misses = replayStore.takeMisses()
+        result.relations = replayed.strictReplay?.runtimeCache?.relations?.mode ?? null
+      } catch (error) {
+        result.error = String(error?.message || error).slice(0, 300)
+        result.misses = replayStore.takeMisses()
+      }
+      console.log(`REEXECUTED ${id} ${result.error ? `error=${result.error}` : `misses=${result.misses.length} status=${result.summary.status}`}`)
+    }
+  } finally {
+    // Only the scratch directory this call created: links and the probe's own writes.
+    fs.rmSync(scratchDir, { recursive: true, force: true })
+  }
+  const body = JSON.stringify({ version: STRICT_REEXECUTION_VERSION, rows }, null, 2)
+  fs.mkdirSync(path.dirname(out), { recursive: true })
+  const staged = `${out}.${process.pid}.partial`
+  fs.writeFileSync(staged, body)
+  fs.renameSync(staged, out)
+  return rows
+}
+
+/**
+ * A strict probe (and its offline re-execution) runs without the app's outage monitor: the
+ * resolve hook serves the always-online stub for common/modules/networking.js
+ * (scripts/benchmark-stubs/networking.mjs; shiru-node-env.mjs turns it on for this script). With
+ * the real monitor, a failed ping at process start makes every offline-gated lookup (SeaDex)
+ * return empty without a request, so a row's pool would depend on it. Refuse to probe without it.
+ */
+async function assertBenchmarkNetworking () {
+  const networking = await import('../../common/modules/networking.js')
+  if (networking.BENCHMARK_NETWORKING_STUB !== true) {
+    throw new Error('strict probes need the benchmark networking stub: run this script itself under ' +
+      'node --import ./scripts/shiru-node-hooks.mjs (or set SHIRU_BENCHMARK_NETWORKING_STUB=1)')
+  }
+}
+
 async function main () {
   installTrackerAbortGuard()
   const args = parseArgs(process.argv.slice(2))
+  if (args.strictReplayOut) {
+    if (!args.progress || !args.library) throw new Error('--strict-replay-probes needs --progress and --library')
+    const raw = args.replayIds == null ? null
+      : (fs.existsSync(args.replayIds) ? fs.readFileSync(args.replayIds, 'utf8') : args.replayIds)
+    const ids = raw == null ? null : [...new Set(raw.split(/[\s,[\]]+/).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))]
+    await strictReplayProbes({ progress: args.progress, library: args.library, out: args.strictReplayOut, ids, scratch: args.replayScratch })
+    return
+  }
   if (args.metadataResolverSelftest) {
     await metadataResolverSelftest()
     return
@@ -7084,7 +7834,9 @@ async function main () {
         'selected-torrent-metadata',
         'selected-torrent-metadata-index',
         TORRENT_MANIFEST_CACHE_DIRECTORY,
-        'evidence'
+        'evidence',
+        // The response store holds this run's answers; a reset run starts with none.
+        RESPONSE_STORE_DIRECTORY
       ]
         .filter((name) => fs.existsSync(path.join(args.progress, name)))
       if (stale.length || evidenceDirs.length) {
@@ -7168,12 +7920,41 @@ async function main () {
 
   const lib = loadLibrary(args.library)
   const catalog = loadCatalog(args.progress)
+  const pinnedClock = installPinnedRuntimeClock(args)
   const runManifest = prepareCertifiedRunManifest(args, lib) || readRunManifest(args.progress)
   if (runManifest?.targetedScope) {
     if (!args.certifiedProbeIds) throw new Error('targeted_scope_requires_explicit_selector')
     assertTargetedProbeIds(runManifest.targetedScope, fs.readdirSync(args.progress).map(file => numericProbeFilename(file)?.id).filter(id => id != null))
   }
   reconcileProbeCheckpoints(args.progress, lib, catalog, runManifest || readRunManifest(args.progress))
+  // R5: every answer a probe is served is kept in `<progress>/responses/` and asked for again
+  // only when it is missing there (and, in pinned mode, from the --reuse-from store), so a
+  // resumed or deferred row refetches nothing it was answered. The store's mode is fixed when it
+  // is created (a lane coordinator creates it before forking); each probing process appends to
+  // its own index and takes per-host politeness slots from the run's one pacer.
+  if (!args.dry) {
+    await assertBenchmarkNetworking()
+    const storeOptions = { dir: path.join(args.progress, RESPONSE_STORE_DIRECTORY), reuseFrom: args.reuseFrom,
+      maxResponseAgeMs: args.maxResponseAgeMs, runtimeClock: pinnedClock }
+    const storeMeta = prepareResponseStore(storeOptions)
+    if (args.lanes <= 1 || laneWorker) {
+      // A host's Retry-After pause outlives the pass that saw it: the next pass waits it out too.
+      const pacerOptions = laneWorker ? {} : {
+        pausedUntil: readHostPauses(storeOptions.dir),
+        onPause: (group, until) => writeHostPause(storeOptions.dir, group, until)
+      }
+      useStrictAnswerStore(openResponseStore({ ...storeOptions, lane: laneWriterName() }), createRunHostPacer(undefined, pacerOptions))
+    }
+    if (strictAnswerStore?.stats) {
+      // Sized at start-up: a pass that runs out of heap names how much it held.
+      const stats = strictAnswerStore.stats()
+      console.log(`[responses] ${laneWriterName()}: ${stats.entries} answers indexed`)
+    }
+    if (!laneWorker) {
+      console.log(`[responses] ${storeMeta.mode} store ${storeOptions.dir}` +
+        (storeMeta.reuseFrom ? ` reusing ${storeMeta.reuseFrom}${storeMeta.reuseNotBefore ? ` (answers since ${storeMeta.reuseNotBefore})` : ''}` : ''))
+    }
+  }
   const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library, args.certifiedProbeIds)
   const scopedLibrary = scopedBenchmarkLibrary(args.library, lib, args.targetFormat)
   // A targeted scope runs in library order (MAL rank on a top-N library), not in its sorted-ID
@@ -7366,7 +8147,11 @@ async function main () {
         },
         // The corpus's relations artifact is captured by its first terminal row; until then
         // only one row is in flight, exactly as in a serial scan.
-        holdUntil: (id) => entryTerminal(lastRow.get(id))
+        holdUntil: (id) => entryTerminal(lastRow.get(id)),
+        ...(args.dry ? {} : {
+          hostPausedUntil: readHostPauses(path.join(args.progress, RESPONSE_STORE_DIRECTORY)),
+          onHostPause: (group, until) => writeHostPause(path.join(args.progress, RESPONSE_STORE_DIRECTORY), group, until)
+        })
       })
       if (failed) {
         flushDerivedViews()
@@ -7461,7 +8246,12 @@ Re-probe complete - now ok=${nowOk} still-missing=${stillMissing} · ${reprobeVe
   }
 }
 
-export { verifySelectedTorrentFiles, normalizeTorrentManifest, installTrackerAbortGuard }
+/** The probe and its answer store, for scripts/strict-replay-selftest.mjs (no network: the test's own fetch). */
+const strictReplaySelftestSeams = Object.freeze({ probeEntryStrictAutograb, useStrictAnswerStore, reuseSourceRuntimeClock,
+  installPinnedRuntimeClock, strictRuntimeClockSnapshot, createStrictRuntimeClock, setStrictRuntimeClock,
+  strictAnnounceScrape, strictMagnetManifest, transport: strictAutoGrabTransport })
+
+export { verifySelectedTorrentFiles, normalizeTorrentManifest, installTrackerAbortGuard, strictReplayProbes, strictReplaySelftestSeams }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((e) => {

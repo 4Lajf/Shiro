@@ -210,6 +210,17 @@ const REASONS = {
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
+  // A nyaa search failed after its retries with backoff (nyaaRetry.js), so the pool was missing
+  // nyaa's answer and nothing was picked from the rest (cascadeSearch's `createNyaaHealth`).
+  // Transient: the next poll searches again.
+  nyaa_unavailable: {
+    label: 'Nyaa unavailable, retrying next check',
+    summary: 'Nyaa did not answer the search (it timed out, errored or was rate-limited, even after a few retries), so AutoGrab picked nothing rather than choose from an incomplete list.',
+    steps: [
+      'Nyaa is the only source for its listings: AutoGrab does not answer a failed Nyaa search from a mirror, because mirrors keep torrents Nyaa deleted. It searches again on the next check.',
+      'If Nyaa is down for a while, open the search modal and start a release yourself.'
+    ]
+  },
   // A Usenet pick whose source nyaa torrent was deleted, and nothing else in the pool could
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   nyaa_deleted: {

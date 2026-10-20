@@ -80,6 +80,20 @@ assert.equal((await validateSeederScrapeReceipt(receipt, [h1])).ok, false)
 const malformed = structuredClone(receipt)
 malformed.requests[0].bodySha256 = '0'.repeat(64)
 assert.equal((await validateSeederScrapeReceipt(malformed, [h1, h2])).ok, false)
+{
+  // A wall clock that steps back while a receipt is built (a time sync) never leaves a receipt
+  // its own validator refuses (`scrape_request_timing_invalid` crashed a strict probe lane).
+  const RealDate = Date
+  let skew = 0
+  globalThis.Date = class SteppedDate extends RealDate {
+    constructor (...args) { if (args.length) super(...args); else super(RealDate.now() + skew) }
+    static now () { return RealDate.now() + skew }
+  }
+  try {
+    const stepped = await fetchSeederScrape([h1], { fetchImpl: async url => { skew -= 5_000; return mock([[h1, 3]])(url) } })
+    assert.deepEqual([...await replaySeederScrapeReceipt(stepped, [h1])], [[h1, 3]], 'a receipt built across a backward clock step stays valid')
+  } finally { globalThis.Date = RealDate }
+}
 const missing = await fetchSeederScrape([h1], { fetchImpl: mock([[h1, null], [h2, 20]]) })
 assert.equal((await replaySeederScrapeReceipt(missing, [h1])).size, 0, 'Missing complete and unrelated rows cannot manufacture measurements')
 const empty = await fetchSeederScrape([h1, h2], { fetchImpl: mock([]) })

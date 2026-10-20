@@ -38,7 +38,8 @@ function torrentioFileHints (item) {
 /**
  * True when this row's seeder count came from (or is attributable to) a live Nyaa listing.
  *
- * A row NyaaCacheV2 answered (`discoveredVia: 'nyaa_cache'`, see nyaaCache.js) looks like a
+ * A row NyaaCacheV2 answered (`discoveredVia: 'nyaa_cache'`, see nyaaCache.js; only recorded
+ * v9/v10 strict runs carry them, since nothing asks the cache any more) looks like a
  * nyaa row but its count is a stale mirror figure, demoted to `seedersHint` with `seeders`
  * unset. It is not a live source: letting it win would overwrite another copy's measured
  * count with "unmeasured".

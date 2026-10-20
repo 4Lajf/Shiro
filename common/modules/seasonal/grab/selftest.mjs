@@ -15590,7 +15590,8 @@ await okAsync('AutoGrab actually uses paced concurrent breadth and keeps the sam
     const unpaced = await run(0)
     assert.equal(paced.peak, 2, 'AutoGrab must overlap requests, not just expose a pool test seam')
     assert.ok(paced.queries.length > 1)
-    for (let i = 1; i < paced.starts.length; i++) assert.ok(paced.starts[i] - paced.starts[i - 1] >= 15)
+    // A timer may fire a ms or two before the wall clock reaches it (libuv's cached loop time, seen on Linux).
+    for (let i = 1; i < paced.starts.length; i++) assert.ok(paced.starts[i] - paced.starts[i - 1] >= 13, `start gap ${paced.starts[i] - paced.starts[i - 1]} ms`)
     assert.deepEqual([...paced.queries].sort(), [...unpaced.queries].sort())
     assert.equal(paced.out.item.infoHash, unpaced.out.item.infoHash)
   } finally {

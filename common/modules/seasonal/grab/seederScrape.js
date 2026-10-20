@@ -86,6 +86,17 @@ function decodedCounts (bytes, hashes) {
   return counts
 }
 
+/**
+ * The scrape URLs `fetchSeederScrape` requests for these hashes, in order (one per batch). The
+ * strict benchmark obtains each answer first so the receipt's own bounded window only replays it.
+ * @param {string[]} values @param {{ source?: 'nyaa' | 'sukebei' }} [opts]
+ */
+export function seederScrapeRequestUrls (values, { source = 'nyaa' } = {}) {
+  const config = SOURCE_CONFIG[source]
+  if (!config) throw new Error('Invalid seeder scrape source')
+  return batchesFor(hashesFor(values), config.endpoint).map(batch => urlFor(batch, config.endpoint))
+}
+
 /** Seeder counts in one raw HTTP scrape body for the given hashes; throws when the body is not a scrape reply. */
 export const decodeScrapeCounts = (bytes, hashes) => decodedCounts(bytes, hashesFor(hashes))
 
@@ -97,7 +108,11 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
   const config = SOURCE_CONFIG[source]
   if (!config) throw new Error('Invalid seeder scrape source')
   const hashes = hashesFor(values)
-  const startedAt = new Date().toISOString()
+  // The receipt's own timestamps never run backwards (a wall-clock step, e.g. a time sync, would
+  // otherwise leave a receipt its own validator refuses: `scrape_request_timing_invalid`).
+  let lastMs = -Infinity
+  const stamp = () => { lastMs = Math.max(lastMs, Date.now()); return new Date(lastMs).toISOString() }
+  const startedAt = stamp()
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -113,7 +128,7 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
           controller.signal.addEventListener('abort', done, { once: true })
         })
       }
-      const request = { hashes: batch, url: urlFor(batch, config.endpoint), startedAt: new Date().toISOString(), finishedAt: null,
+      const request = { hashes: batch, url: urlFor(batch, config.endpoint), startedAt: stamp(), finishedAt: null,
         status: 'unavailable', httpStatus: null, bodyBase64: null, bodySha256: null, reason: null }
       let reader
       try {
@@ -144,12 +159,12 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
         request.reason = controller.signal.aborted ? 'deadline'
           : /^(?:http_\d{3}|body_unavailable|too_large|invalid_response)$/.test(error.message) ? error.message : 'fetch_failed'
       } finally { reader?.cancel().catch(() => {}) }
-      request.finishedAt = new Date().toISOString()
+      request.finishedAt = stamp()
       requests.push(request)
     }
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
   return { version: config.version, hashes, endpoint: config.endpoint,
-    budgetMs: SEEDER_SCRAPE_BUDGET_MS, startedAt, finishedAt: new Date().toISOString(), requests }
+    budgetMs: SEEDER_SCRAPE_BUDGET_MS, startedAt, finishedAt: stamp(), requests }
 }
 
 /** Re-derive all measurements from exact raw responses, not serialized count projections. */

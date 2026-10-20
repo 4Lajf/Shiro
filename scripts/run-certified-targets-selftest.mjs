@@ -40,6 +40,7 @@ try {
     "const counter = path.join(args[args.indexOf('--progress') + 1], 'stub-passes.txt')",
     "const pass = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) + 1 : 1",
     'fs.writeFileSync(counter, String(pass))',
+    "fs.writeFileSync(path.join(path.dirname(counter), 'stub-args-' + pass + '.txt'), JSON.stringify(args))",
     "console.log('heap ' + process.execArgv.find(arg => arg.startsWith('--max-old-space-size')))",
     // A full-scope run dies of a real V8 heap exhaustion on its first pass instead: a child
     // node with a 16 MB heap shares this process's output, so the log carries Node's own FATAL
@@ -119,6 +120,19 @@ try {
       } finally { teardown() }
     }
     refuse('a library that is not the frozen one', { LibrarySha256: '0'.repeat(64) }, /is not the frozen/)
+    // Pinned mode: -ReuseFrom names an earlier run (its progress directory or its responses\ store).
+    const armOne = path.join(dir, 'arm-1')
+    fs.mkdirSync(path.join(armOne, 'responses'), { recursive: true })
+    fs.writeFileSync(path.join(armOne, 'responses', 'store.json'), '{}')
+    const pinned = launch({ ReuseFrom: armOne, MaxResponseAge: '7d' })
+    check(`${label}: -Check accepts -ReuseFrom with a response store and shows pinned answers`, () => {
+      assert.equal(pinned.status, 0, pinned.stderr || pinned.stdout)
+      assert.match(pinned.stdout, /answers {4}pinned: reuse .*arm-1.responses \(younger than 7d\)/)
+    })
+    refuse('-ReuseFrom without a response store', { ReuseFrom: path.join(dir, 'runs') }, /-ReuseFrom has no response store/,
+      () => fs.mkdirSync(path.join(dir, 'runs'), { recursive: true }))
+    refuse('-MaxResponseAge without -ReuseFrom', { MaxResponseAge: '7d' }, /-MaxResponseAge needs -ReuseFrom/)
+    refuse('a malformed -MaxResponseAge', { ReuseFrom: armOne, MaxResponseAge: 'a week' }, /-MaxResponseAge must be an integer/)
     const outsidePath = path.join(dir, 'ids-outside.json')
     refuse('an ID outside the library', { Ids: outsidePath }, /IDs refused:[^]*targeted_scope_id_outside_library/,
       () => fs.writeFileSync(outsidePath, '[102,999]'))
@@ -133,8 +147,16 @@ try {
     // transient probe error, the report, the headline, and the reconcile template.
     const worker = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
       '-WorkerWindow', '-Workspace', workspace, '-Library', libraryPath, '-Ids', idsPath, '-Progress', progress,
-      '-ParentLedger', ledgerPath, '-LibrarySha256', librarySha], { encoding: 'utf8', timeout: 300_000, windowsHide: true })
+      '-ParentLedger', ledgerPath, '-LibrarySha256', librarySha, '-ReuseFrom', path.join(dir, 'arm-1'), '-MaxResponseAge', '12h'],
+    { encoding: 'utf8', timeout: 300_000, windowsHide: true })
     try {
+      check(`${label}: every probe pass gets -ReuseFrom and -MaxResponseAge`, () => {
+        for (const pass of [1, 2]) {
+          const args = JSON.parse(fs.readFileSync(path.join(progress, `stub-args-${pass}.txt`), 'utf8'))
+          assert.equal(args[args.indexOf('--reuse-from') + 1], path.join(dir, 'arm-1'))
+          assert.equal(args[args.indexOf('--max-response-age') + 1], '12h')
+        }
+      })
       check(`${label}: the run retries a transient probe failure, reports, and prints the headline`, () => {
         assert.equal(worker.status, 0, worker.stderr || worker.stdout)
         assert.equal(fs.readFileSync(path.join(progress, 'stub-passes.txt'), 'utf8'), '2')
