@@ -1228,7 +1228,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // R5: the run's per-host politeness (shared by every lane) gates each network attempt.
         let releaseSlot = null
         if (hostPacer && pacingHost) {
-          try { releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal()) } catch (error) { rethrowWake(error) }
+          try { releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true }) } catch (error) { rethrowWake(error) }
           if (state.shutdown.signal.aborted || caller?.aborted) {
             releaseSlot?.()
             if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
@@ -1245,6 +1245,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         const abortForCaller = () => controller.abort(caller?.reason instanceof Error ? caller.reason : callerAbortError())
         state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
         caller?.addEventListener('abort', abortForCaller, { once: true })
+        // The pacer's gap runs from here: the attempt is sent now, not when the slot was granted.
+        releaseSlot?.started?.()
         const timer = setTimeout(() => controller.abort(Object.assign(
           new Error(`timeout:${servedPolicy.attemptTimeoutMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), servedPolicy.attemptTimeoutMs)
         timer.unref?.()

@@ -14,8 +14,13 @@ if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
   // Every row makes paced (nyaa.si) and unpaced attempts at once, through the run's shared pacer.
   const pacer = createRunHostPacer()
   for (let id = await nextLaneEntryId(); id != null; id = await nextLaneEntryId()) {
-    const attempt = async (host) => {
-      const release = await pacer.acquire(host)
+    const starts = []
+    const attempt = async (host, lateMs) => {
+      const release = await pacer.acquire(host, null, { reportsStart: true })
+      // A worker busy with a cascade acts on its grant late; the next grant waits for its send.
+      await sleep(lateMs)
+      starts.push(Date.now())
+      release.started()
       await sleep(8)
       release()
     }
@@ -23,8 +28,8 @@ if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
     const releaseUnpaced = await pacer.acquire('feed.animetosho.net')
     const unpacedWait = Date.now() - unpacedStarted
     releaseUnpaced()
-    await Promise.all([attempt('nyaa.si'), attempt('nyaa.si'), attempt('nyaa.si')])
-    sendLaneRow({ id, lane: laneWriterName(), unpacedWait })
+    await Promise.all([attempt('nyaa.si', 0), attempt('nyaa.si', 30), attempt('nyaa.si', 5)])
+    sendLaneRow({ id, lane: laneWriterName(), unpacedWait, starts })
     await reportLaneResult(id)
   }
   finishLaneWorker()
@@ -98,5 +103,9 @@ if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
   assert.ok(new Set([...paced.values()].map(row => row.lane)).size > 1, 'more than one lane asked')
   assert.ok([...paced.values()].every(row => /^lane-[0-2]$/.test(row.lane)), 'each worker knows its lane (its store index file)')
   assert.ok([...paced.values()].every(row => row.unpacedWait < 5), 'an unpaced host never waits for the pacer')
+  // The gap holds between the attempts' actual sends across workers, however late a worker sends.
+  const sends = [...paced.values()].flatMap(row => row.starts).sort((a, b) => a - b)
+  assert.equal(sends.length, 9 * 3)
+  for (let i = 1; i < sends.length; i++) assert.ok(sends[i] - sends[i - 1] >= 19, `send gap ${sends[i] - sends[i - 1]} ms`)
   console.log('Probe lanes selftest passed: ids once, one cascade at a time, first row alone, rows before results, a dead worker fails the run, lanes share one host pacer.')
 }

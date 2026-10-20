@@ -477,6 +477,38 @@ try {
     assert.equal(pacer.stats().nyaa.queued, 0)
   })
 
+  await ok('a caller that reports its start holds the next grant until it sends, and the gap runs from the send', async () => {
+    const pacing = { groups: { nyaa: { hosts: ['nyaa.si'], maxInFlight: 2, startGapMs: 30 } } }
+    const grants = []
+    const pacer = createHostPacer(pacing, { onGrant: (_group, at) => grants.push(at) })
+    const first = await pacer.acquire('nyaa.si', null, { reportsStart: true })
+    const t0 = realNow()
+    let secondAt = null
+    const second = pacer.acquire('nyaa.si', null, { reportsStart: true }).then((release) => { secondAt = realNow(); return release })
+    // The first holder is slow to send (a lane worker busy with a cascade): no second grant meanwhile.
+    await new Promise(resolve => setTimeout(resolve, 80))
+    assert.equal(secondAt, null, 'the next grant waits for the first start')
+    const sentAt = realNow()
+    first.started()
+    const release = await second
+    assert.ok(secondAt - sentAt >= 28, `gap from the send: ${secondAt - sentAt} ms`)
+    assert.ok(secondAt - t0 >= 100, 'and so it starts at least the gap after the late send')
+    release.started()
+    release()
+    first()
+    // A grant released without a start report frees the next grant too; unpaced hosts have a no-op `started`.
+    const third = await pacer.acquire('nyaa.si', null, { reportsStart: true })
+    third()
+    const fourth = await Promise.race([pacer.acquire('nyaa.si', null, { reportsStart: true }), new Promise(resolve => setTimeout(() => resolve(null), 500))])
+    assert.ok(fourth, 'a release counts as the start')
+    fourth()
+    const unpaced = await pacer.acquire('feed.animetosho.net', null, { reportsStart: true })
+    assert.equal(typeof unpaced.started, 'function')
+    unpaced.started()
+    unpaced()
+    assert.equal(grants.length, 4)
+  })
+
   await ok('two lanes sharing the run\'s pacer never exceed it, store hits take no slot', async () => {
     const pacing = { groups: { nyaa: { hosts: ['nyaa.si'], maxInFlight: 2, startGapMs: 15 } } }
     // The grant is the attempt's start; the pacer reports it (and how many were in flight).

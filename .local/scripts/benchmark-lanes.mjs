@@ -100,15 +100,19 @@ export async function withCascadeToken (operation) {
 export function createRunHostPacer (pacing = STRICT_HOST_PACING) {
   if (!isLaneWorker()) return createHostPacer(pacing)
   return {
-    acquire (host, signal = null) {
-      if (!hostPacingGroup(host, pacing)) return Promise.resolve(() => {})
+    acquire (host, signal = null, { reportsStart = false } = {}) {
+      if (!hostPacingGroup(host, pacing)) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
       if (signal?.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('host_slot_aborted'))
       let abandoned = false
-      const granted = workerRequest('host-acquire', { host: String(host) }).then((reply) => {
+      const granted = workerRequest('host-acquire', { host: String(host), reportsStart: reportsStart === true }).then((reply) => {
         const release = () => { if (process.connected) process.send({ type: 'host-release', slot: reply.slot }) }
         if (abandoned) { release(); return null }
         let released = false
-        return () => { if (!released) { released = true; release() } }
+        let started = false
+        // The coordinator times the gap from when this report reaches it: never before the send.
+        return Object.assign(() => { if (!released) { released = true; release() } }, {
+          started: () => { if (!started && !released) { started = true; if (process.connected) process.send({ type: 'host-started', slot: reply.slot }) } }
+        })
       })
       if (!signal) return granted
       return new Promise((resolve, reject) => {
@@ -253,12 +257,15 @@ export async function runProbeLanes ({
         if (tokenHolder === worker) tokenHolder = null
         grantToken()
       } else if (message?.type === 'host-acquire') {
-        pacer.acquire(String(message.host || '')).then((release) => {
+        pacer.acquire(String(message.host || ''), null, { reportsStart: message.reportsStart === true }).then((release) => {
           if (!worker.connected) return release()
           const slot = ++nextSlot
           slots.set(slot, { worker, release })
           worker.send({ seq: message.seq, slot })
         })
+      } else if (message?.type === 'host-started') {
+        const held = slots.get(message.slot)
+        if (held?.worker === worker) held.release.started?.()
       } else if (message?.type === 'host-release') {
         const held = slots.get(message.slot)
         if (held?.worker === worker) { slots.delete(message.slot); held.release() }

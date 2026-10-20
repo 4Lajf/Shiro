@@ -11,6 +11,12 @@
  * over IPC; a single-process run uses a local pacer with the same policy. Pacing only changes
  * WHEN an attempt starts, never which requests are sent or which answers are used.
  *
+ * A grant is not yet a start: a lane worker busy with a cascade may act on its grant late, and
+ * two grants a gap apart could then start closer together. A caller that reports its start
+ * (`acquire(host, signal, { reportsStart: true })`, then `release.started()` as it sends) holds
+ * the next grant until that report, and the gap counts from the later of the grant and the
+ * report, so the gap holds between actual starts.
+ *
  * Nothing here is used by the Electron app.
  */
 
@@ -53,18 +59,18 @@ const abortReason = signal => signal?.reason instanceof Error
  *   `onGrant` observes every grant (tests and request accounting).
  */
 export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, setTimer = setTimeout, onGrant = () => {} } = {}) {
-  /** @type {Map<string, { inFlight: number, lastStart: number, queue: any[], timer: any, granted: number, maxSeen: number }>} */
+  /** @type {Map<string, { inFlight: number, lastStart: number, queue: any[], timer: any, granted: number, maxSeen: number, awaitingStart: number }>} */
   const state = new Map()
   const groupState = (group) => {
     let entry = state.get(group)
-    if (!entry) state.set(group, entry = { inFlight: 0, lastStart: -Infinity, queue: [], timer: null, granted: 0, maxSeen: 0 })
+    if (!entry) state.set(group, entry = { inFlight: 0, lastStart: -Infinity, queue: [], timer: null, granted: 0, maxSeen: 0, awaitingStart: 0 })
     return entry
   }
   const pump = (group) => {
     const config = pacing.groups[group]
     const entry = groupState(group)
     if (entry.timer != null) return
-    while (entry.queue.length && entry.inFlight < config.maxInFlight) {
+    while (entry.queue.length && entry.inFlight < config.maxInFlight && entry.awaitingStart === 0) {
       const wait = entry.lastStart + config.startGapMs - now()
       if (wait > 0) {
         entry.timer = setTimer(() => { entry.timer = null; pump(group) }, wait)
@@ -79,12 +85,24 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, 
       entry.lastStart = now()
       onGrant(group, entry.lastStart, entry.inFlight)
       let released = false
-      waiter.resolve(() => {
+      let pendingStart = waiter.reportsStart === true
+      if (pendingStart) entry.awaitingStart++
+      const started = () => {
+        if (!pendingStart) return
+        pendingStart = false
+        entry.awaitingStart--
+        entry.lastStart = Math.max(entry.lastStart, now())
+        pump(group)
+      }
+      const release = () => {
         if (released) return
         released = true
+        started()
         entry.inFlight--
         pump(group)
-      })
+      }
+      release.started = started
+      waiter.resolve(release)
     }
   }
   return {
@@ -92,15 +110,16 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, 
     /**
      * @param {string} host
      * @param {AbortSignal | null} [signal]
-     * @returns {Promise<() => void>}
+     * @param {{ reportsStart?: boolean }} [opts] the caller calls `release.started()` when it sends
+     * @returns {Promise<(() => void) & { started?: () => void }>}
      */
-    acquire (host, signal = null) {
+    acquire (host, signal = null, { reportsStart = false } = {}) {
       const group = hostPacingGroup(host, pacing)
-      if (!group) return Promise.resolve(() => {})
+      if (!group) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
       if (signal?.aborted) return Promise.reject(abortReason(signal))
       return new Promise((resolve, reject) => {
         const entry = groupState(group)
-        const waiter = { resolve, cleanup: () => signal?.removeEventListener?.('abort', onAbort) }
+        const waiter = { resolve, reportsStart, cleanup: () => signal?.removeEventListener?.('abort', onAbort) }
         function onAbort () {
           const index = entry.queue.indexOf(waiter)
           if (index >= 0) entry.queue.splice(index, 1)
