@@ -136,7 +136,55 @@ export function responseStoreEntryIssue (entry) {
   if (entry.finalUrl != null && typeof entry.finalUrl !== 'string') return 'entry_request_invalid'
   if (!['network', 'reuse'].includes(entry.origin)) return 'entry_origin_invalid'
   if (!Number.isSafeInteger(entry.attempts) || entry.attempts < 1) return 'entry_attempts_invalid'
+  if (entry.scope !== undefined && !RESPONSE_STORE_SCOPE.test(String(entry.scope))) return 'entry_scope_invalid'
   return null
+}
+
+/**
+ * The row an answer about the present (an existence check, a tracker's seeders) was measured for.
+ * Such an answer is stored with its row's scope and served to that row only (`lookup`'s `scope`),
+ * in the run that measured it and in a pinned run of it.
+ */
+export const RESPONSE_STORE_SCOPE = /^[A-Za-z0-9:._-]{1,64}$/
+
+/**
+ * One index over a store's entries: per key the latest answer (`entryOrder`), and per (key, scope)
+ * the latest answer measured for that row. A scoped lookup reads only its own row's answer; a key
+ * no row scoped (an older store, or an answer that is not about the present) keeps its latest.
+ */
+function createAnswerIndex () {
+  /** @type {Map<string, any>} */
+  const byKey = new Map()
+  /** @type {Map<string, any>} */
+  const byScope = new Map()
+  /** Keys some row scoped. @type {Set<string>} */
+  const scopedKeys = new Set()
+  const scopedKey = (key, scope) => `${key}|${scope}`
+  return {
+    byKey,
+    size: () => byKey.size,
+    /** @param {string} key @param {any} entry the compact entry (with `scope` when it has one) */
+    add (key, entry) {
+      const known = byKey.get(key)
+      if (!known || entryOrder(entry, known) < 0) byKey.set(key, entry)
+      if (entry.scope != null) {
+        scopedKeys.add(key)
+        const id = scopedKey(key, entry.scope)
+        const mine = byScope.get(id)
+        if (!mine || entryOrder(entry, mine) < 0) byScope.set(id, entry)
+      }
+    },
+    /** @param {string} key @param {string | null} [scope] */
+    get (key, scope = null) {
+      const latest = byKey.get(key) || null
+      if (scope == null || latest == null) return latest
+      const mine = byScope.get(scopedKey(key, scope))
+      if (mine) return mine
+      // Another row's measurement is never this row's; only a key no row scoped is shared.
+      return scopedKeys.has(key) ? null : latest
+    },
+    entries: () => [...byKey.values()]
+  }
 }
 
 function bodyPath (dir, sha) {
@@ -279,7 +327,8 @@ function createEntryCompactor () {
     fetchedAt: entry.fetchedAt,
     indexFile: intern(entry.indexFile),
     indexOffset: entry.indexOffset ?? null,
-    indexLength: entry.indexLength ?? null
+    indexLength: entry.indexLength ?? null,
+    ...(entry.scope != null ? { scope: intern(String(entry.scope)) } : {})
   })
 }
 
@@ -343,20 +392,19 @@ export function openResponseStoreReader (dir, { notBefore = null } = {}) {
   // Compact entries (what serving needs): a pinned full-library run reuses ~1.5 M answers per
   // process; the full index line is read back only when an answer is copied into the run's store.
   const compact = createEntryCompactor()
-  /** @type {Map<string, any>} */
-  const byKey = new Map()
+  const index = createAnswerIndex()
   for (const entry of readNew()) {
     if (notBefore != null && Date.parse(entry.fetchedAt) < notBefore) continue
-    const known = byKey.get(entry.key)
-    if (!known || entryOrder(entry, known) < 0) byKey.set(entry.key, compact(entry))
+    index.add(entry.key, compact(entry))
   }
   return {
     dir: root,
-    size: () => byKey.size,
-    get: key => byKey.get(key) || null,
+    size: index.size,
+    /** A key's answer; with `scope`, the answer measured for that row (see `createAnswerIndex`). */
+    get: (key, scope = null) => index.get(key, scope),
     /** The full index record of a (compact) entry, read back from its line. */
     full: entry => readIndexLine(root, entry),
-    entries: () => [...byKey.values()],
+    entries: index.entries,
     readBody: sha => readStoredBody(root, sha)
   }
 }
@@ -464,14 +512,11 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     : null
 
   const readNew = createIndexReader(root)
-  /** @type {Map<string, any>} */
-  const byKey = new Map()
+  const index = createAnswerIndex()
+  const byKey = index.byKey
   const compact = createEntryCompactor()
   const absorb = () => {
-    for (const entry of readNew()) {
-      const known = byKey.get(entry.key)
-      if (!known || entryOrder(entry, known) < 0) byKey.set(entry.key, compact(entry))
-    }
+    for (const entry of readNew()) index.add(entry.key, compact(entry))
   }
   absorb()
   const claimsDir = path.join(root, RESPONSE_STORE_CLAIMS_DIRECTORY)
@@ -496,9 +541,7 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     const line = JSON.stringify(entry) + '\n'
     fs.writeSync(fd, line)
     fs.fsyncSync(fd)
-    const known = byKey.get(entry.key)
-    const indexed = compact({ ...entry, indexFile: indexName })
-    if (!known || entryOrder(indexed, known) < 0) byKey.set(entry.key, indexed)
+    index.add(entry.key, compact({ ...entry, indexFile: indexName }))
   }
 
   const claimPath = key => path.join(claimsDir, key)
@@ -555,9 +598,9 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     return holder != null && !holder.unreadable && processAlive(Number(holder.pid))
   }
 
-  /** @param {string} key @param {string | null} notBefore */
-  function runHit (key, notBefore = null) {
-    const entry = byKey.get(key)
+  /** @param {string} key @param {string | null} notBefore @param {string | null} scope */
+  function runHit (key, notBefore = null, scope = null) {
+    const entry = index.get(key, scope)
     if (!entry || (notBefore != null && entry.fetchedAt < notBefore)) return null
     const bytes = readStoredBody(root, entry.bodySha256)
     return bytes && bytes.byteLength === entry.byteLength ? { entry, bytes } : null
@@ -577,15 +620,18 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
      * what is true now (a nyaa view's existence, a tracker's seeders, a TsukiHime route control),
      * so a row decided on a later pass or day never reads an earlier pass's measurement. Pinned
      * mode never passes it: its answers are frozen by design (R7).
-     * @param {string} key @param {{ notBefore?: string | null }} [opts]
+     * `scope` (both modes): the row an answer about the present is for. Only that row's own
+     * measurement is served (in a pinned run, the source run's measurement for that row), never
+     * another row's, so two rows that ask one tracker or one view each replay what they saw.
+     * @param {string} key @param {{ notBefore?: string | null, scope?: string | null }} [opts]
      * @returns {{ entry: any, bytes: Uint8Array, from: 'run' | 'reuse' } | null}
      */
-    lookup (key, { notBefore = null } = {}) {
-      let hit = runHit(key, notBefore)
-      if (!hit) { absorb(); hit = runHit(key, notBefore) }
+    lookup (key, { notBefore = null, scope = null } = {}) {
+      let hit = runHit(key, notBefore, scope)
+      if (!hit) { absorb(); hit = runHit(key, notBefore, scope) }
       if (hit) { stats.run++; return { ...hit, from: 'run' } }
       if (!reuse || notBefore != null) return null
-      const source = reuse.get(key)
+      const source = reuse.get(key, scope)
       if (!source) return null
       const bytes = reuse.readBody(source.bodySha256)
       if (!bytes || bytes.byteLength !== source.byteLength) return null
@@ -595,19 +641,20 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
       const entry = { ...full, origin: 'reuse', lane }
       append(entry)
       stats.reuse++
-      return { entry: byKey.get(key), bytes, from: 'reuse' }
+      return { entry: index.get(key, scope), bytes, from: 'reuse' }
     },
     /**
      * Store one served answer (body first, then its index line).
      * @param {{ key: string, method: string, url: string, status: number, headers?: any, finalUrl?: string | null,
      *   bytes: Uint8Array, attempts: number, fetchedAt?: string }} answer
      */
-    put ({ key, method, url, status, headers = {}, finalUrl = null, bytes, attempts, fetchedAt = new Date(now()).toISOString() }) {
+    put ({ key, method, url, status, headers = {}, finalUrl = null, bytes, attempts, fetchedAt = new Date(now()).toISOString(), scope = null }) {
       const bodySha256 = sha256Hex(bytes)
       const entry = {
         v: RESPONSE_STORE_ENTRY_VERSION, key, method: String(method).toUpperCase(), url: String(url),
         status: Number(status), headers: storedResponseHeaders(headers), finalUrl: finalUrl || null,
-        bodySha256, byteLength: bytes.byteLength, fetchedAt, attempts: Number(attempts), origin: 'network', lane
+        bodySha256, byteLength: bytes.byteLength, fetchedAt, attempts: Number(attempts), origin: 'network', lane,
+        ...(scope != null ? { scope: String(scope) } : {})
       }
       const issue = responseStoreEntryIssue(entry)
       if (issue) throw new Error(`response_store_${issue}`)

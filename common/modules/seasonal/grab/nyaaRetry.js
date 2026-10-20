@@ -12,7 +12,9 @@
  * Every search at one nyaa host also shares one pacing gate per process (`createNyaaHostGate`):
  * retries keep the ladder's start gap, a `Retry-After` holds back every search, and once a
  * search has given up on a failing host, the next ones fail at once for a while instead of
- * retrying it again. A 400/404 is nyaa's answer about one query (`nyaaQueryRefused`).
+ * retrying it again. A 400/404 is nyaa's answer about one query (`nyaaQueryRefused`), and so,
+ * after several polls, is a query nyaa never answers in time while it answers others
+ * (`createNyaaSlowQueryLog`, `nyaaQueryTooSlow`).
  *
  * Pure: no Electron, no network. `electron/src/main/seasonal/nyaa.js` runs its requests
  * through `nyaaSearchWithRetry` and one gate; the clock, sleep and randomness are injectable
@@ -135,18 +137,25 @@ const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 /**
  * Pacing shared by every search at one nyaa host (nyaa.si, sukebei.nyaa.si) in one process.
  *
- * The cascade paces only the first request of each search (its ladder's in-flight cap and
- * start gap). Retries run inside the search, below that pacing, so the host gate keeps them
- * as polite as the ladder:
- * - every retry starts at least `minStartGapMs` after the host's last request start, and so
- *   does every first request while the host is failing (a retryable failure in the last
- *   `failingMs`); a healthy host's first requests keep the ladder's own pacing;
+ * The cascade paces the first request of each search (its ladder's in-flight cap and start
+ * gap), as master does: two first requests to a healthy host are the ladder's business. Every
+ * other request goes through this gate, which keeps it as polite as the ladder:
+ * - a retry, and a first request while the host is failing (a retryable failure in the last
+ *   `failingMs`), starts at least `minStartGapMs` after the host's last ACTUAL send, whichever
+ *   search made it;
+ * - a first request to a healthy host starts at least `minStartGapMs` after the last request
+ *   the gate paced (a retry, or a request that waited here), so it never lands next to one;
+ * - a waiting request plans again when it wakes (`nyaaSearchWithRetry`): a `Retry-After`
+ *   received meanwhile, or another request sent meanwhile, moves it on. Its start is recorded
+ *   when it is sent, never when it was planned;
  * - a `Retry-After` (or a 429 without one) delays every search at that host, not only the one
- *   that received it;
+ *   that received it, including searches already waiting here;
  * - once a search has given up on a failing host (its retries exhausted, or a `Retry-After`
  *   too long to wait for), later searches fail at once without contacting it for `openMs`
  *   (longer if nyaa asked for longer, up to `maxOpenMs`). Their shows wait for the next poll,
- *   as the failed one does. Any answer from the host closes the gate again.
+ *   as the failed one does. Any answer from the host closes the gate again. A search whose
+ *   attempts only timed out does not open it: one query nyaa is slow to answer says nothing
+ *   about the others (`createNyaaSlowQueryLog` remembers that query instead).
  */
 export const NYAA_GATE_POLICY = Object.freeze({
   /** The serial ladder's start gap (cascadeSearch.js `SERIAL_REQUEST_GAP_MS`). */
@@ -162,13 +171,13 @@ export const NYAA_GATE_POLICY = Object.freeze({
  * @param {{ policy?: typeof NYAA_GATE_POLICY }} [opts]
  */
 export function createNyaaHostGate ({ policy = NYAA_GATE_POLICY } = {}) {
-  /** @type {Map<string, { lastStartAt: number, notBefore: number, failingUntil: number, openUntil: number, openCause: string }>} */
+  /** @type {Map<string, { lastStartAt: number, lastPacedStartAt: number, notBefore: number, failingUntil: number, openUntil: number, openCause: string }>} */
   const hosts = new Map()
   /** @param {string} host */
   const state = (host) => {
     let s = hosts.get(host)
     if (!s) {
-      s = { lastStartAt: -Infinity, notBefore: 0, failingUntil: 0, openUntil: 0, openCause: '' }
+      s = { lastStartAt: -Infinity, lastPacedStartAt: -Infinity, notBefore: 0, failingUntil: 0, openUntil: 0, openCause: '' }
       hosts.set(host, s)
     }
     return s
@@ -189,23 +198,29 @@ export function createNyaaHostGate ({ policy = NYAA_GATE_POLICY } = {}) {
       })
     },
     /**
-     * When the next request at this host may start, and what holds it back.
+     * When the next request at this host may start, and what holds it back. `paced`: the request
+     * is one the gate paces (a retry, a request while the host is failing, or one it holds back);
+     * pass it to `started`. A request that waited plans again when it wakes.
      * @param {string} host
      * @param {{ retry: boolean, nowMs: number }} opts
-     * @returns {{ startAt: number, cause: 'retry_after' | 'pacing' | null }}
+     * @returns {{ startAt: number, cause: 'retry_after' | 'pacing' | null, paced: boolean }}
      */
     plan (host, { retry, nowMs }) {
       const s = state(host)
       const paced = retry || s.failingUntil > nowMs
-      const gapAt = paced ? s.lastStartAt + policy.minStartGapMs : -Infinity
+      const gapAt = (paced ? s.lastStartAt : s.lastPacedStartAt) + policy.minStartGapMs
       const startAt = Math.max(nowMs, s.notBefore, gapAt)
       const cause = startAt <= nowMs ? null : s.notBefore >= gapAt ? 'retry_after' : 'pacing'
-      return { startAt, cause }
+      return { startAt, cause, paced: paced || cause != null }
     },
-    /** A request starts at `atMs` (now, or the time it waits for). @param {string} host @param {number} atMs */
-    started (host, atMs) {
+    /**
+     * A request is sent now (`atMs`: the time it is actually sent, not the time it planned for).
+     * @param {string} host @param {number} atMs @param {{ paced?: boolean }} [opts]
+     */
+    started (host, atMs, { paced = false } = {}) {
       const s = state(host)
       s.lastStartAt = Math.max(s.lastStartAt, atMs)
+      if (paced) s.lastPacedStartAt = Math.max(s.lastPacedStartAt, atMs)
     },
     /**
      * A retryable failure at the host (not one the caller's own deadline cut short).
@@ -245,6 +260,80 @@ export function createNyaaHostGate ({ policy = NYAA_GATE_POLICY } = {}) {
 /** @typedef {ReturnType<typeof createNyaaHostGate>} NyaaHostGate */
 
 /**
+ * A query nyaa answers more slowly than the attempt timeout, poll after poll (recorded: 25
+ * distinct long OR / breadth queries timed out at 6 s in every master run that asked them).
+ *
+ * - A search whose every failure was an attempt timeout (no 5xx, 429 or network error) is a
+ *   strike against that query (not against the host: the gate stays closed).
+ * - The next search of a query with a strike gets one long attempt instead of the usual
+ *   ladder of short ones: `slowAttemptTimeoutMs`, capped by the caller's deadline.
+ * - After `maxStrikes` such searches in a row, while nyaa answered other queries since the
+ *   first strike, the query is read as no rows, loudly (`nyaaQueryTooSlow`), like a query nyaa
+ *   refuses: one query nyaa cannot answer in time must not defer its show on every poll. It is
+ *   still asked (with the long attempt) on every poll; an answer clears its strikes.
+ * - Strikes are forgotten after `forgetMs`.
+ */
+export const NYAA_SLOW_QUERY_POLICY = Object.freeze({
+  slowAttemptTimeoutMs: 30_000,
+  maxStrikes: 3,
+  forgetMs: 24 * 60 * 60_000
+})
+
+/**
+ * @param {{ policy?: typeof NYAA_SLOW_QUERY_POLICY }} [opts]
+ */
+export function createNyaaSlowQueryLog ({ policy = NYAA_SLOW_QUERY_POLICY } = {}) {
+  /** @type {Map<string, { strikes: number, firstAt: number, lastAt: number }>} */
+  const queries = new Map()
+  /** @type {Map<string, number>} when each host last answered any query */
+  const answeredAt = new Map()
+  const keyOf = (/** @type {string} */ host, /** @type {string} */ query) => `${host}\n${query}`
+  /** @param {string} host @param {string} query @param {number} nowMs */
+  const entry = (host, query, nowMs) => {
+    const key = keyOf(host, query)
+    const known = queries.get(key)
+    if (known && nowMs - known.lastAt > policy.forgetMs) queries.delete(key)
+    return queries.get(key) || null
+  }
+  return {
+    policy,
+    /** Strikes this query has (0 when none). @param {string} host @param {string} query @param {number} nowMs */
+    strikes (host, query, nowMs) { return entry(host, query, nowMs)?.strikes || 0 },
+    /**
+     * A search of this query ended on attempt timeouts alone. Returns whether the query is now
+     * too slow to wait for (read as no rows).
+     * @param {string} host @param {string} query @param {number} nowMs
+     */
+    timedOut (host, query, nowMs) {
+      const known = entry(host, query, nowMs)
+      const next = known ? { ...known, strikes: known.strikes + 1, lastAt: nowMs } : { strikes: 1, firstAt: nowMs, lastAt: nowMs }
+      queries.set(keyOf(host, query), next)
+      return next.strikes >= policy.maxStrikes && (answeredAt.get(host) ?? -Infinity) > next.firstAt
+    },
+    /** nyaa answered this query (its strikes are cleared) and is answering. @param {string} host @param {string} query @param {number} nowMs */
+    answered (host, query, nowMs) {
+      queries.delete(keyOf(host, query))
+      answeredAt.set(host, Math.max(answeredAt.get(host) ?? -Infinity, nowMs))
+    },
+    reset () { queries.clear(); answeredAt.clear() }
+  }
+}
+
+/** @typedef {ReturnType<typeof createNyaaSlowQueryLog>} NyaaSlowQueryLog */
+
+/**
+ * Whether a search ended because its query is too slow for nyaa to answer
+ * (`createNyaaSlowQueryLog`): read as no rows, loudly, like `nyaaQueryRefused`.
+ * @param {any} error
+ */
+export function nyaaQueryTooSlow (error) {
+  return error?.gaveUp === 'too_slow'
+}
+
+/** Bound on how often one attempt plans again after waiting at the gate. */
+const MAX_GATE_WAITS = 1000
+
+/**
  * One nyaa search with retries.
  *
  * - `attempt(timeoutMs)` performs one request with that timeout and resolves to parsed rows.
@@ -256,9 +345,13 @@ export function createNyaaHostGate ({ policy = NYAA_GATE_POLICY } = {}) {
  *   starts with less than `policy.minAttemptMs` left after its wait. Each attempt's timeout is
  *   capped by what is left.
  * - With a `gate` (`createNyaaHostGate`), every attempt also waits for the host's shared
- *   pacing, and a search fails at once (`NYAA_GATE_OPEN`) while the host's gate is open.
+ *   pacing (planning again each time it wakes), and a search fails at once (`NYAA_GATE_OPEN`)
+ *   while the host's gate is open.
+ * - With a `slowQueries` log and a `query` key (`createNyaaSlowQueryLog`), a query that ended
+ *   on attempt timeouts before gets one long attempt, and one that keeps doing so while nyaa
+ *   answers others ends as `too_slow` (`nyaaQueryTooSlow`).
  * - When it gives up, the last error is thrown with `attempts` and `gaveUp` ('exhausted' |
- *   'deadline' | 'retry_after' | 'not_retryable' | 'gate_open') set on it.
+ *   'deadline' | 'retry_after' | 'not_retryable' | 'gate_open' | 'too_slow') set on it.
  * - An attempt whose timeout `deadlineAt` cut short, and that timed out on that cut, did not
  *   see nyaa fail: the caller's budget ran out. When every failed attempt was such a cut (or
  *   the host's pacing alone left no time to start), the search ends as `host_deadline_aborted`
@@ -276,11 +369,13 @@ export function createNyaaHostGate ({ policy = NYAA_GATE_POLICY } = {}) {
  *   random?: () => number,
  *   onRetry?: (info: { attempt: number, delayMs: number, error: any }) => void,
  *   gate?: NyaaHostGate,
- *   host?: string
+ *   host?: string,
+ *   slowQueries?: NyaaSlowQueryLog,
+ *   query?: string
  * }} opts
  * @returns {Promise<{ items: T[], attempts: number }>}
  */
-export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_RETRY_POLICY, now = Date.now, sleep = defaultSleep, random = Math.random, onRetry, gate, host = 'nyaa' }) {
+export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_RETRY_POLICY, now = Date.now, sleep = defaultSleep, random = Math.random, onRetry, gate, host = 'nyaa', slowQueries, query }) {
   const started = now()
   const hasDeadline = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)
   const until = hasDeadline ? deadlineAt : started + policy.defaultBudgetMs
@@ -290,9 +385,14 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
   })
   // Nothing starts once the caller's deadline has passed: its answer could not be used.
   if (started >= until) throw deadlineAborted(0)
+  const slowLog = slowQueries && typeof query === 'string' && query ? slowQueries : null
+  // A query that ended on attempt timeouts before: one long attempt, not a ladder of short ones.
+  const slowQuery = !!slowLog && slowLog.strikes(host, /** @type {string} */ (query), started) > 0
+  const attemptTimeoutMs = slowQuery ? Math.max(policy.attemptTimeoutMs, NYAA_SLOW_QUERY_POLICY.slowAttemptTimeoutMs) : policy.attemptTimeoutMs
   // Whether nyaa itself failed at least once, as opposed to the caller's budget only cutting
-  // attempts short.
+  // attempts short; and whether any of those failures was more than an attempt timing out.
   let nyaaFailed = false
+  let hostFailed = false
   /** @type {any} */
   let lastError = null
   /**
@@ -305,9 +405,13 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
     if (failure.attempts == null) failure.attempts = n
     failure.gaveUp = gaveUp
     // A host that failed this search's retries (or asked for a pause too long to wait out)
-    // is failing for every search: the gate holds the others back for a while.
-    if (gate && nyaaSearchRetryable(failure) && (gaveUp === 'exhausted' || gaveUp === 'retry_after' || (gaveUp === 'deadline' && n >= 2))) {
+    // is failing for every search: the gate holds the others back for a while. Attempts that
+    // only timed out are this query's (the slow-query log), not the host's.
+    if (gate && hostFailed && nyaaSearchRetryable(failure) && (gaveUp === 'exhausted' || gaveUp === 'retry_after' || (gaveUp === 'deadline' && n >= 2))) {
       gate.gaveUp(host, failure, now())
+    }
+    if (slowLog && !hostFailed && nyaaAttemptTimedOut(failure) && slowLog.timedOut(host, /** @type {string} */ (query), now())) {
+      failure.gaveUp = 'too_slow'
     }
     return failure
   }
@@ -319,16 +423,24 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
     nyaaFailed = true
     return giveUp(lastError, n - 1, 'gate_open')
   }
+  const maxAttempts = slowQuery ? 1 : policy.maxAttempts
   for (let n = 1; ; n++) {
     if (gate) {
-      const closed = gateClosedOn(n)
-      if (closed) throw closed
-      const slot = gate.plan(host, { retry: n > 1, nowMs: now() })
-      if (slot.cause) {
-        if (slot.startAt + policy.minAttemptMs > until) {
+      let paced = false
+      for (let waits = 0; ; waits++) {
+        const closed = gateClosedOn(n)
+        if (closed) throw closed
+        // Planned again after every wait: a Retry-After received, or a request sent, meanwhile counts.
+        const slot = gate.plan(host, { retry: n > 1, nowMs: now() })
+        if (!slot.cause) {
+          paced = paced || slot.paced
+          break
+        }
+        if (slot.startAt + policy.minAttemptMs > until || waits >= MAX_GATE_WAITS) {
           if (slot.cause === 'retry_after') {
             // nyaa asked every search to wait past this one's budget: nyaa is not answering it.
             nyaaFailed = true
+            hostFailed = true
             if (n === 1) {
               throw Object.assign(new Error(`${host} asked to wait ${Math.ceil((slot.startAt - now()) / 1000)}s (Retry-After)`), {
                 code: 'NYAA_RETRY_AFTER', attempts: 0, gaveUp: 'retry_after'
@@ -339,31 +451,31 @@ export async function nyaaSearchWithRetry ({ attempt, deadlineAt, policy = NYAA_
           // The host's pacing alone leaves no time: the caller's budget ran out.
           throw n === 1 ? deadlineAborted(0) : giveUp(lastError, n - 1, 'deadline')
         }
-        gate.started(host, slot.startAt)
-        await sleep(slot.startAt - now(), 'gate')
-        const reclosed = gateClosedOn(n)
-        if (reclosed) throw reclosed
-      } else {
-        gate.started(host, now())
+        paced = true
+        await sleep(Math.max(0, slot.startAt - now()), 'gate')
       }
+      // Recorded at the actual send, so the next request's gap runs from here.
+      gate.started(host, now(), { paced })
     }
-    const timeoutMs = Math.max(1, Math.min(policy.attemptTimeoutMs, until - now()))
+    const timeoutMs = Math.max(1, Math.min(attemptTimeoutMs, until - now()))
     const cut = timeoutMs < policy.attemptTimeoutMs
     try {
       const items = await attempt(timeoutMs, n)
       gate?.answered(host)
+      if (slowLog) slowLog.answered(host, /** @type {string} */ (query), now())
       return { items, attempts: n }
     } catch (error) {
       lastError = error
       const retryable = nyaaSearchRetryable(error)
       if (!(cut && nyaaAttemptTimedOut(error))) {
         nyaaFailed = true
+        if (!nyaaAttemptTimedOut(error)) hostFailed = true
         if (retryable) gate?.failed(host, error, now())
         // A status nyaa will not retry is still the host answering.
         else if (Number(error?.status) > 0) gate?.answered(host)
       }
       if (!retryable) throw giveUp(error, n, 'not_retryable')
-      if (n >= policy.maxAttempts) throw giveUp(error, n, 'exhausted')
+      if (n >= maxAttempts) throw giveUp(error, n, 'exhausted')
       const retryAfterMs = Number.isFinite(error?.retryAfterMs) ? Math.max(0, error.retryAfterMs) : null
       if (retryAfterMs != null && retryAfterMs > policy.maxRetryAfterMs) throw giveUp(error, n, 'retry_after')
       const delayMs = Math.max(nyaaRetryBackoffMs(n, policy, random), retryAfterMs ?? 0)

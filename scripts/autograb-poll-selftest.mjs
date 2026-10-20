@@ -244,6 +244,61 @@ await ok('a recovered retry on a fresh poll (429, Retry-After: 3) is exactly a f
   assert.deepEqual(summary(), firstTry)
 })
 
+await ok('one query nyaa never answers in time defers only its own show (never the shows after it); after 3 polls it reads as no rows', async () => {
+  // Recorded: 25 long OR / breadth queries timed out at 6 s in every master run that asked them.
+  const show = (anilistId, name) => ({ ...TARGET, anilistId, anidbEid: anilistId * 10, anidbAid: anilistId * 10 + 1,
+    titles: [name], rawSearchTitles: [name], displayTitle: name })
+  const SLOW = show(5101, 'Slowquery Show')
+  const HEALTHY = show(5202, 'Healthy Show')
+  const row = (name, id, hash) => rssItem({ title: `[Group] ${name} - 01 (1080p)`, link: `https://nyaa.si/download/${id}.torrent`,
+    guid: `https://nyaa.si/view/${id}`, hash, seeders: 40, trusted: 'Yes' })
+  let slowUrl = null
+  const asked = { slow: 0, healthy: 0 }
+  globalThis.__pollNet = url => {
+    if (!url.startsWith('https://nyaa.si/')) return { status: 404, body: '' }
+    const q = decodeURIComponent(url.replace(/\+/g, ' '))
+    if (/Slowquery/.test(q)) {
+      asked.slow++
+      // Only this show's first query hangs, every time it is asked.
+      if (slowUrl == null || slowUrl === url) { slowUrl = url; return { hang: true } }
+      return { status: 200, body: rss(row('Slowquery Show', 5000001, 'c'.repeat(40))) }
+    }
+    if (/Healthy/.test(q)) { asked.healthy++; return { status: 200, body: rss(row('Healthy Show', 5000002, 'd'.repeat(40))) } }
+    return { status: 200, body: rss() }
+  }
+  nyaa.resetNyaaSlowQueriesForTest()
+  globalThis.__pollTargets = [SLOW, HEALTHY]
+  try {
+    const polls = []
+    for (let n = 1; n <= 3; n++) {
+      // Each poll minutes after the last: response cache and gate state are long gone, the slow-query log is not.
+      freshPoll()
+      asked.slow = 0
+      asked.healthy = 0
+      const out = await poll()
+      assert.equal(out.ok, true, String(out.error))
+      polls.push({ ...summary(), asked: { ...asked }, gateOpenUntil: nyaa.nyaaHostGateSnapshotForTest('nyaa').openUntil,
+        slowAsked: electron.requests.filter(url => url === slowUrl).length })
+    }
+    for (const [i, p] of polls.entries()) {
+      assert.ok(p.asked.healthy > 0, `poll ${i + 1}: Healthy Show's nyaa was asked`)
+      assert.ok(p.enqueued.some(e => e.title.includes('Healthy Show')), `poll ${i + 1}: Healthy Show is picked (${JSON.stringify(p.events)})`)
+      assert.equal(p.gateOpenUntil, 0, `poll ${i + 1}: a query timing out does not close nyaa to every other show`)
+    }
+    for (const p of polls.slice(0, 2)) {
+      assert.deepEqual(p.events.filter(e => e.status === 'failed').map(e => e.reason), [NYAA_UNAVAILABLE_REASON], 'only the slow show waits')
+    }
+    assert.equal(polls[0].slowAsked, 2, 'poll 1: the usual short attempts')
+    assert.equal(polls[1].slowAsked, 1, 'poll 2: one long attempt for a query that timed out before')
+    assert.equal(polls[2].slowAsked, 1, 'poll 3: still asked')
+    assert.deepEqual(polls[2].events.filter(e => e.status === 'failed'), [], 'poll 3: the query is read as no rows, nothing is deferred')
+    assert.ok(polls[2].enqueued.some(e => e.title.includes('Slowquery Show')), 'poll 3: the slow show is picked from its other queries')
+  } finally {
+    globalThis.__pollTargets = [TARGET]
+    nyaa.resetNyaaSlowQueriesForTest()
+  }
+})
+
 assert.deepEqual(untraced.filter(url => /nyaa|animetosho/.test(url)), [], 'no nyaa or Anime Tosho request bypasses the scripted Electron net')
 console.log(`autograb poll selftest ok (${passed} checks)`)
 process.exit(0)

@@ -41,6 +41,12 @@ const SHOWS = [
   { id: 910001, malId: 990001, aid: 880001, eid: 770001, romaji: 'Replay Alpha Shousetsu', english: 'Replay Alpha' },
   { id: 910002, malId: 990002, aid: 880002, eid: 770002, romaji: 'Replay Beta Monogatari', english: 'Replay Beta' }
 ]
+// Two more shows, probed on their own (section 5): nyaa refuses every query of one (404, its answer
+// about the query) and will not serve the other at all (403).
+const EXTRA_SHOWS = [
+  { id: 910003, malId: 990003, aid: 880003, eid: 770003, romaji: 'Refused Gamma Hanashi', english: 'Refused Gamma' },
+  { id: 910004, malId: 990004, aid: 880004, eid: 770004, romaji: 'Forbidden Delta Hanashi', english: 'Forbidden Delta' }
+]
 const torrentOf = (name, size) => {
   const info = { name, 'piece length': 1 << 20, pieces: Buffer.alloc(20), length: size }
   const bytes = Buffer.from(bencode.encode({ announce: 'http://nyaa.tracker.wf:7777/announce', info }))
@@ -113,6 +119,9 @@ function answer (rawUrl) {
       const release = byId.get(url.pathname.split('/')[2].replace('.torrent', ''))
       return release ? { status: 200, body: release.bytes, type: 'application/x-bittorrent' } : { status: 404, body: 'nf' }
     }
+    const query = String(q.get('q') || '').toLowerCase()
+    if (query.includes('forbidden')) return { status: 403, body: 'forbidden' }
+    if (query.includes('refused')) return { status: 404, body: 'nf' }
     const words = norm((q.get('q') || '').replace(/"/g, ' ')).trim().split(' ').filter(w => w.length > 3 && !['replay'].includes(w))
     const rows = RELEASES.filter(r => words.some(w => norm(r.title).includes(` ${w} `)))
     return { status: 200, body: rss(rows), type: 'application/rss+xml' }
@@ -121,7 +130,7 @@ function answer (rawUrl) {
   if (url.hostname === 'api.ani.zip') {
     // The first ani.zip answer is a 503: the row's record keeps the retry, the replay serves the answer.
     if (flakyAniZip-- > 0) return { status: 503, body: 'busy' }
-    const show = SHOWS.find(s => s.id === Number(q.get('anilist_id')))
+    const show = [...SHOWS, ...EXTRA_SHOWS].find(s => s.id === Number(q.get('anilist_id')))
     return show ? json(aniZip(show)) : json({ error: 'nf' }, 404)
   }
   if (url.hostname === 'feed.animetosho.net') {
@@ -563,8 +572,24 @@ try {
       assert.equal(deadLog.deferred, null, 'a dead swarm never defers the row')
       assert.ok(deadLog.requests[0].unanswered && deadLog.requests[0].attempts.length === deadJoins)
       assert.equal(deadLog.requests[1].store.from, 'run')
-      assert.deepEqual(outOfRunTransportIssues(deadLog, { requireStore: true }), [])
+      // This test runs a 1.5 s window; the report requires the production 60 s one.
+      assert.deepEqual(outOfRunTransportIssues(deadLog, { requireStore: true, unansweredWindows: { magnet_metadata: 1_500 } }), [])
+      assert.deepEqual(outOfRunTransportIssues(deadLog, { requireStore: true }), ['out_of_run_transport_request_unanswered_invalid'])
       deadStore.close()
+      // Whichever timer ended the last join (the attempt's own 30 s timeout, a swarm error), a silence
+      // reads as master's reason, never the raw error text.
+      for (const lastError of [new Error('timeout:30000ms'), new Error('network: swarm error')]) {
+        const other = torrentOf(`Dead Swarm ${lastError.message} - 01.mkv`, 7_000_000 + lastError.message.length)
+        const otherDir = path.join(tmp, `magnet-dead-${other.hash.slice(0, 8)}`)
+        const otherStore = openResponseStore({ dir: otherDir })
+        seams.useStrictAnswerStore(otherStore)
+        seams.transport.takeOutOfRunTrace({ rowStart: true })
+        const read = await seams.strictMagnetManifest(other.hash, `magnet:?xt=urn:btih:${other.hash}`, magnetProgress, budget(),
+          { join: async () => { throw lastError }, unansweredAfterMs: 1_500 })
+        assert.deepEqual(silenceOf(read), ['unavailable', 'magnet_metadata_timeout_no_peers', 0, null], lastError.message)
+        seams.transport.takeOutOfRunTrace()
+        otherStore.close()
+      }
       // Pinned: another run reusing this store reads the same silence.
       const pinnedDead = openResponseStore({ dir: path.join(tmp, 'magnet-dead-pinned'), reuseFrom: deadDir })
       seams.useStrictAnswerStore(pinnedDead)
@@ -587,6 +612,49 @@ try {
       localUdpHosts.clear()
     }
     console.log('  answer-driven v4 receipts (no 6 s window over the trackers) and magnet metadata (retried, stored, replayed; a dead swarm is a stored silence)')
+  }
+  // ---------------------------------------------------------------- 5. nyaa refusing a query vs not serving us
+  {
+    const { answerDrivenUndecidedRowIssues, answerDrivenCascadeNyaaUnavailable } = await import('./strict-transport-v11.mjs')
+    networkOpen = true
+    const dir = path.join(tmp, 'nyaa-refusals')
+    fs.mkdirSync(dir, { recursive: true })
+    const refusalStore = openResponseStore({ dir: path.join(dir, RESPONSE_STORE_DIRECTORY) })
+    seams.useStrictAnswerStore(refusalStore)
+    const extra = EXTRA_SHOWS.map(show => ({
+      id: show.id, idMal: show.malId,
+      title: { romaji: show.romaji, english: show.english, native: null, userPreferred: show.romaji },
+      synonyms: [], format: 'TV', episodes: 12, duration: 24, mediaStatus: 'FINISHED', status: 'FINISHED',
+      startDate: { year: 2026, month: 4, day: 5 }, endDate: { year: 2026, month: 6, day: 21 }, seasonYear: 2026, season: 'SPRING',
+      genres: ['Action'], isAdult: false, relations: { edges: [] }, listStatus: null, progress: 0
+    }))
+    const extraById = new Map(extra.map(entry => [entry.id, entry]))
+    const extraOwnership = listAliasOwnershipIndex(extra)
+    const probed = {}
+    for (const entry of extra) {
+      probed[entry.id] = await seams.probeEntryStrictAutograb(entry, { resolveMedia: id => extraById.get(Number(id)) || null,
+        aliasOwnership: extraOwnership, progressDir: dir, runManifestFingerprint: null })
+    }
+    refusalStore.close()
+    networkOpen = false
+    const nyaaSearches = row => row.strictReplay.transport.requests.filter(request => ['searchNyaa', 'searchNyaaTop'].includes(request.transportMethod) &&
+      request.host === 'nyaa')
+    // 404: nyaa's answer about each query (no rows), stored; the row is decided, as the app decides it.
+    const refused = probed[910003]
+    assert.ok(nyaaSearches(refused).length > 0 && nyaaSearches(refused).every(request => request.status === 404 && request.store?.from === 'network'),
+      'every refused search is a stored answer')
+    assert.equal(answerDrivenCascadeNyaaUnavailable(refused.strictReplay.cascade), false)
+    assert.notEqual(refused.status, 'unproven_source_failure', `a refused query decides the row (${refused.status})`)
+    assert.deepEqual(answerDrivenUndecidedRowIssues(refused), [])
+    // 403: nyaa will not serve us; the cascade's nyaa_unavailable is a retryable hole, never a verdict.
+    const forbidden = probed[910004]
+    assert.equal(answerDrivenCascadeNyaaUnavailable(forbidden.strictReplay.cascade), true)
+    assert.equal(forbidden.status, 'unproven_source_failure', 'nyaa_unavailable files the row as a retryable source failure')
+    assert.equal(forbidden.missClass, 'source_failure_retryable')
+    assert.deepEqual(answerDrivenUndecidedRowIssues(forbidden), [])
+    assert.deepEqual(answerDrivenUndecidedRowIssues({ ...forbidden, status: 'no_result' }), ['cascade_nyaa_unavailable_row_decided'],
+      'the report flags such a row had it been given a verdict')
+    console.log('  nyaa refusing a query (404) is a stored answer that decides the row; nyaa not serving us (403) leaves it retryable')
   }
   console.log(`strict-replay selftest passed (${asked.length} scripted answers; v4 receipts: ${announceReceipts.length})`)
 } finally {

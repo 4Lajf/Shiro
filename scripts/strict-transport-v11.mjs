@@ -20,6 +20,7 @@ import { tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seaso
 import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
 import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
+import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
 import { createHash } from 'node:crypto'
 import { RESPONSE_STORE_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus } from './strict-response-store.mjs'
 
@@ -56,6 +57,35 @@ export const SERVED_ATTEMPT_KEYS = Object.freeze([
 ])
 export const SERVED_TERMINAL_ATTEMPT_KEYS = Object.freeze([...SERVED_ATTEMPT_KEYS, 'terminal'])
 export const REQUEST_DEFERRAL_KEYS = Object.freeze(['reason', 'patienceMs', 'elapsedMs', 'nextDelayMs'])
+/**
+ * Out-of-run operations whose silence is a recorded, stored outcome (`unanswered`) instead of a
+ * row deferral, and the window each is asked for: a BEP-9 magnet join (three 20 s joins), and a
+ * v4 tracker scrape (two 10 s attempts). One table, shared by the probe that sets the windows
+ * (`.local/scripts/library-search-audit.mjs`) and the report that checks them.
+ *
+ * The window is served time, not wall time: the attempts' own durations plus the delays the
+ * served policy scheduled between them (`servedChainMs`). Time spent waiting for the host's
+ * cross-row back-off or a persisted Retry-After pause (the host pacer) never counts, so whether
+ * a tracker's answer on its second attempt is served never depends on what earlier rows saw.
+ */
+export const STRICT_UNANSWERED_WINDOWS = Object.freeze({ magnet_metadata: 60_000, announce_scrape: 20_000 })
+/** A silence is recorded only after at least this many network attempts. */
+export const STRICT_UNANSWERED_MIN_ATTEMPTS = 2
+
+/**
+ * Served time of a recorded attempt chain: every network attempt's duration plus the delay the
+ * policy scheduled after each attempt that was followed by another (host pacer waits excluded).
+ * @param {any[]} attempts
+ */
+export function servedChainMs (attempts) {
+  let total = 0
+  for (const attempt of Array.isArray(attempts) ? attempts : []) {
+    if (attempt?.terminal != null) continue
+    total += Math.max(0, Number(attempt?.durationMs) || 0)
+    if (attempt?.retryDelayMs != null) total += Math.max(0, Number(attempt.retryDelayMs) || 0)
+  }
+  return total
+}
 /**
  * Out-of-run answers that are not fetches (R2/R7), recorded as `outOfRunOperation` requests: BEP-9
  * magnet metadata, a BEP-15 UDP tracker scrape, and a raw HTTP tracker scrape. Each record's URL
@@ -178,7 +208,7 @@ const samePolicy = (value, policy) => exactKeys(value, Object.keys(policy)) && O
  * @param {any} request
  * @param {{ policy?: ReturnType<typeof servedRetryPolicy> }} [opts]
  */
-export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY } = {}) {
+export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY, unansweredWindows = STRICT_UNANSWERED_WINDOWS } = {}) {
   if (!samePolicy(request?.retryPolicy, policy)) return 'transport_retry_policy_invalid'
   const attempts = request.attempts
   if (!Array.isArray(attempts) || request.attemptCount !== attempts.length) return 'transport_attempt_count_invalid'
@@ -226,13 +256,17 @@ export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY } = 
     }
     if (attempt.retryDelayMs != null) return 'transport_final_attempt_retry_delay_invalid'
     if (request.unanswered != null) {
-      // A recorded non-answer (an opted-in out-of-run operation): it ran out of its own window,
-      // at most the policy's patience, after a retryable failure.
+      // A recorded non-answer (an opted-in out-of-run operation): it ran out of its kind's own
+      // window (`STRICT_UNANSWERED_WINDOWS`, served time: `servedChainMs`), after at least
+      // `STRICT_UNANSWERED_MIN_ATTEMPTS` network attempts, the last a retryable failure.
       const window = request.unanswered
+      const kind = String(request?.request?.payload?.kind || '')
+      const expectedWindow = Object.hasOwn(unansweredWindows || {}, kind) ? unansweredWindows[kind] : null
       if (request.deferred != null || request.transportMethod !== 'outOfRunOperation' ||
           !exactKeys(window, REQUEST_DEFERRAL_KEYS) || window.reason !== REQUEST_DEFERRED_REASON ||
-          !(Number.isSafeInteger(window.patienceMs) && window.patienceMs > 0 && window.patienceMs <= policy.patienceMs) ||
-          !nonNegInt(window.elapsedMs) || !attempt.retryable || attempt.ok ||
+          !(Number.isSafeInteger(expectedWindow) && expectedWindow > 0 && expectedWindow <= policy.patienceMs) ||
+          window.patienceMs !== expectedWindow || networkCount < STRICT_UNANSWERED_MIN_ATTEMPTS ||
+          !nonNegInt(window.elapsedMs) || window.elapsedMs !== servedChainMs(attempts) || !attempt.retryable || attempt.ok ||
           !servedRetryDelayValid(policy, attempt.attempt, {
             backoffMs: attempt.backoffMs, retryAfterMs: attempt.retryAfterMs, delayMs: window.nextDelayMs
           }) ||
@@ -262,6 +296,29 @@ export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY } = 
 }
 
 /**
+ * nyaa's answer about one query: HTTP 400 (a malformed or over-long query) or 404 to a search.
+ * The app reads it as no rows, loudly (nyaaRetry.js `nyaaQueryRefused`), so one malformed query
+ * cannot defer a show on every poll; transport v11 does the same: the refusal is a recorded,
+ * stored answer (the search resolves with no rows), never a hole. Any other non-retryable
+ * status (403, 410, 451 ...) is nyaa not serving us at all, and stays a failure.
+ */
+export const NYAA_QUERY_REFUSED_STATUSES = Object.freeze([400, 404])
+
+/**
+ * Whether a recorded v11 nyaa search ended in nyaa refusing its query (`NYAA_QUERY_REFUSED_STATUSES`):
+ * a definitive, non-retried final answer, not a deferral or a closure.
+ * @param {any} request
+ */
+export function nyaaSearchQueryRefused (request) {
+  if (!['searchNyaa', 'searchNyaaTop'].includes(String(request?.transportMethod || ''))) return false
+  if (!['nyaa', 'sukebei'].includes(String(request?.host || ''))) return false
+  if (request?.skipped || request?.deferred != null || request?.unanswered != null) return false
+  const final = Array.isArray(request?.attempts) ? request.attempts.at(-1) : null
+  return NYAA_QUERY_REFUSED_STATUSES.includes(request?.status) && request.ok === false && request.timeout === false &&
+    final != null && final.terminal == null && final.retryable === false && final.status === request.status
+}
+
+/**
  * Source health v3 failure reason of one search request (transport v11). Every search either
  * was served, answered definitively, or is a hole: there is no cache recovery and no breaker.
  * @param {any} request
@@ -270,6 +327,8 @@ export function answerDrivenSearchFailureReason (request) {
   if (request?.skipped === RUN_DEFERRED_SKIP_REASON) return RUN_DEFERRED_SKIP_REASON
   if (request?.skipped) return null
   if (request?.deferred != null) return REQUEST_DEFERRED_REASON
+  // nyaa refused the query itself: its answer (no rows), as in the app.
+  if (nyaaSearchQueryRefused(request)) return null
   const absence = request?.semanticNotFound
   if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
       validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
@@ -344,6 +403,7 @@ const STORE_RECORD_KEYS = ['version', 'key', 'bodySha256', 'from', 'fetchedAt']
 function storedAnswerExpected (request) {
   if (request?.skipped || request?.deferred != null) return false
   if (request?.ok === true) return true
+  if (nyaaSearchQueryRefused(request)) return true
   const final = Array.isArray(request?.attempts) ? request.attempts.at(-1) : null
   return ['out_of_run', 'cascade_runtime_input'].includes(request?.source) && storableAnswerStatus(request?.status) &&
     final != null && final.terminal == null && final.retryable === false && final.status === request.status
@@ -439,7 +499,8 @@ export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY, 
  * @param {any} log
  * @param {{ cascadeRunId?: string | null, policy?: ReturnType<typeof servedRetryPolicy> }} [opts]
  */
-export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SERVED_RETRY_POLICY, requireStore = false } = {}) {
+export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SERVED_RETRY_POLICY, requireStore = false,
+  unansweredWindows = STRICT_UNANSWERED_WINDOWS } = {}) {
   if (!isRecord(log)) return ['out_of_run_transport_missing']
   const logKeys = ['version', 'retryPolicy', 'requests', 'deferred']
   if (!exactKeys(log, logKeys) && !exactKeys(log, [...logKeys, 'responseStore'])) return ['out_of_run_transport_malformed']
@@ -457,7 +518,7 @@ export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SE
         (request.cascadeRunId != null && cascadeRunId != null && request.cascadeRunId !== cascadeRunId)) {
       issues.push('out_of_run_transport_request_identity_invalid'); break
     }
-    const issue = servedRequestIssue(request, { policy }) ||
+    const issue = servedRequestIssue(request, { policy, unansweredWindows }) ||
       (issues.includes('out_of_run_transport_response_store_invalid') ? null : storedAnswerIssue(request, declared))
     if (issue) { issues.push(`out_of_run_${issue}`); break }
   }
@@ -501,4 +562,33 @@ export function answerDrivenSeadexLookupIssue (replay, targetAnilistId) {
 /** Whether a v11 row has a request that was never served (in its cascade run or outside it). */
 export function answerDrivenRowDeferred (trace) {
   return trace?.deferred != null || trace?.outOfRun?.deferred != null
+}
+
+/** The status a strict probe files a row under when its answers leave it undecided (retried, then deferred). */
+export const ANSWER_DRIVEN_UNDECIDED_STATUS = 'unproven_source_failure'
+
+/**
+ * Whether a recorded strict cascade ended `nyaa_unavailable`: a nyaa search failed after its
+ * transport's retries (in v11 only a status nyaa will not serve, such as 403; a refused query is
+ * an answer), so the shared cascade picked nothing. @param {any} cascade a row's `strictReplay.cascade`
+ */
+export function answerDrivenCascadeNyaaUnavailable (cascade) {
+  return cascade?.debug?.deferred === NYAA_UNAVAILABLE_REASON || cascade?.pick?.deferred === NYAA_UNAVAILABLE_REASON
+}
+
+/**
+ * The report's integrity issues for a v11 row that was given a verdict although its answers leave
+ * it undecided: a request that ran out of patience (`transport_deferred_row_decided`), or the shared
+ * cascade's `nyaa_unavailable` (`cascade_nyaa_unavailable_row_decided`). Such a row must be filed as
+ * `ANSWER_DRIVEN_UNDECIDED_STATUS`. Rows of other transports have none.
+ * @param {any} row a probe row
+ * @returns {string[]}
+ */
+export function answerDrivenUndecidedRowIssues (row) {
+  const replay = row?.strictReplay
+  if (replay?.transport?.version !== STRICT_AUTOGRAB_TRANSPORT_V11 || row?.status === ANSWER_DRIVEN_UNDECIDED_STATUS) return []
+  return [
+    ...(answerDrivenRowDeferred(replay.transport) ? ['transport_deferred_row_decided'] : []),
+    ...(answerDrivenCascadeNyaaUnavailable(replay.cascade) ? ['cascade_nyaa_unavailable_row_decided'] : [])
+  ]
 }

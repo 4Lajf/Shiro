@@ -651,6 +651,71 @@ try {
     await laneRow(0, async (url) => { throw Object.assign(new Error(`asked ${url}`), { servedRetryable: false }) })
     assert.equal(starts.length, before, 'a row answered entirely from the store takes no politeness slot')
   })
+
+  await ok('two rows measuring one fresh key (a shared tracker) each keep their own answer, live and pinned', async () => {
+    const liveDir = path.join(fresh('fresh-live'), 'responses')
+    const pinDir = path.join(fresh('fresh-pinned'), 'responses')
+    let clock = Date.UTC(2026, 9, 20, 12)
+    const now = () => clock
+    const transportOver = (store) => {
+      const t = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+      t.useAnswerStore({ store })
+      return t
+    }
+    const url = `udp://tracker.shared.example:6969/scrape?info_hash=${'cd'.repeat(20)}`
+    let asks = 0
+    const ask = (t, behaviour) => t.servedOperation({ method: 'UDP', url, kind: 'announce_scrape', freshness: true, unansweredAfterMs: 20_000,
+      operate: async () => {
+        asks++
+        if (behaviour === 'never') throw Object.assign(new Error('a pinned row asked the network'), { servedRetryable: false })
+        clock += 10_000
+        if (behaviour === 'silent') throw new Error('network: udp timeout')
+        return { status: 200, bytes: new TextEncoder().encode(JSON.stringify({ packets: ['c', 's'], remoteAddress: '1.2.3.4' })) }
+      } })
+    const read = async (response) => response.status === 410 ? 'silence' : `answer ${response.status}`
+    {
+      const store = openResponseStore({ dir: liveDir, now })
+      const live = transportOver(store)
+      live.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(live, 'silent')), 'silence', 'row A: the tracker was silent')
+      assert.equal(await read(await ask(live, 'never')), 'silence', 'row A asks again: its own stored outcome')
+      clock += 10 * 60_000
+      live.takeOutOfRunTrace({ rowStart: true, rowId: 'B' })
+      assert.equal(await read(await ask(live, 'answers')), 'answer 200', 'row B, later: the tracker answered')
+      live.takeOutOfRunTrace()
+      store.close()
+    }
+    const liveAsks = asks
+    {
+      // The pinned arm, rows in another order: each row reads the measurement made for it.
+      const store = openResponseStore({ dir: pinDir, reuseFrom: liveDir, now })
+      const pinned = transportOver(store)
+      pinned.takeOutOfRunTrace({ rowStart: true, rowId: 'B' })
+      assert.equal(await read(await ask(pinned, 'never')), 'answer 200')
+      pinned.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(pinned, 'never')), 'silence', 'row A replays its own silence, not row B\'s later answer')
+      assert.equal(pinned.takeOutOfRunTrace().requests[0].store.from, 'reuse')
+      // A row that never measured the key (in the source run) asks the network, never another row's answer.
+      pinned.takeOutOfRunTrace({ rowStart: true, rowId: 'C' })
+      await assert.rejects(ask(pinned, 'never'), /a pinned row asked the network/)
+      pinned.takeOutOfRunTrace()
+      store.close()
+    }
+    assert.equal(asks, liveAsks + 1, 'the pinned rows A and B asked nothing')
+    // A store written before row scopes (no `scope` on its entries) still serves its one answer.
+    const legacyDir = path.join(fresh('fresh-legacy'), 'responses')
+    {
+      const store = openResponseStore({ dir: legacyDir, now })
+      const t = transportOver(store)
+      t.takeOutOfRunTrace({ rowStart: true })
+      assert.equal(await read(await ask(t, 'answers')), 'answer 200')
+      store.close()
+      const reader = openResponseStoreReader(legacyDir)
+      const key = responseStoreKey({ method: 'UDP', url })
+      assert.ok(reader.get(key, 'A'), 'an unscoped answer is shared')
+    }
+  })
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 }

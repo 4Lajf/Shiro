@@ -116,7 +116,7 @@ const {
   isUnansweredOutcome,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
-const { answerDrivenRowDeferred, isServedRetryableStatus } = await import('../../scripts/strict-transport-v11.mjs')
+const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus } = await import('../../scripts/strict-transport-v11.mjs')
 const {
   STRICT_REEXECUTION_VERSION,
   announceScrapeStoreRequest,
@@ -2595,22 +2595,20 @@ async function joinSwarmForMetadataOnce (magnet, signal) {
  * (about 2.3x the slowest resolver, 3x master's single join). Live mode does not ask again in a
  * later pass (magnet metadata is not a measurement of now), and a pinned run replays it.
  */
-const STRICT_MAGNET_UNANSWERED_MS = 60_000
+const STRICT_MAGNET_UNANSWERED_MS = STRICT_UNANSWERED_WINDOWS.magnet_metadata
 
 /**
- * The manifest a recorded magnet silence reads as: master's own timeout reason (with the peer
- * count the last join saw), or the last join's swarm error.
+ * The manifest a recorded magnet silence reads as: master's own timeout reasons, whichever timer
+ * or swarm error ended the last join. A swarm that served no metadata within the window is
+ * `magnet_metadata_timeout_no_peers`, or `magnet_metadata_timeout` with the peer count when the
+ * last join saw peers (the stored silence keeps it, so every reader of the row sees the same).
  * @param {Uint8Array} bytes the stored non-answer (`unansweredBody`)
  */
 function strictMagnetSilence (bytes) {
   let lastError = ''
   try { lastError = String(JSON.parse(Buffer.from(bytes).toString('utf8'))?.lastError || '') } catch {}
-  if (lastError.includes('magnet_metadata_timeout_no_peers')) return { reason: 'magnet_metadata_timeout_no_peers', peers: 0 }
-  if (lastError.includes('magnet_metadata_timeout')) {
-    return { reason: 'magnet_metadata_timeout', peers: Number(/\(peers (\d+)\)/.exec(lastError)?.[1]) || 0 }
-  }
-  const error = lastError.replace(/^network:\s*/, '').slice(0, 120)
-  return { reason: error || 'magnet_metadata_timeout_no_peers', peers: 0 }
+  const peers = lastError.includes('magnet_metadata_timeout_no_peers') ? 0 : Number(/\(peers (\d+)\)/.exec(lastError)?.[1]) || 0
+  return peers > 0 ? { reason: 'magnet_metadata_timeout', peers } : { reason: 'magnet_metadata_timeout_no_peers', peers: 0 }
 }
 
 /**
@@ -2626,6 +2624,11 @@ function strictMagnetSilence (bytes) {
 async function strictMagnetManifest (expected, magnet, progressDir, budget,
   { join = joinSwarmForMetadataOnce, unansweredAfterMs = STRICT_MAGNET_UNANSWERED_MS } = {}) {
   const request = magnetMetadataStoreRequest(expected)
+  // The swarm runtime is loaded before the served attempt starts, so each attempt is the join's
+  // own 20 s window (a join's timer, never the attempt's 30 s timeout, ends a silent swarm).
+  if (join === joinSwarmForMetadataOnce) {
+    try { await metadataOnlyWebTorrentRuntime() } catch {}
+  }
   let response
   try {
     response = await strictAutoGrabTransport.servedOperation({
@@ -2692,10 +2695,16 @@ async function strictSeederScrape (hashes, { source = 'nyaa', fetchImpl } = {}) 
     try { await strictAutoGrabTransport.prefetchAnswer(url) } catch { prefetched = false; break }
   }
   // The receipt's 8 s window now only replays stored answers; a stall of this process (not of
-  // a tracker) can still run it out. That is never a measurement: build the receipt again.
+  // a tracker) can still run it out. That is never a measurement: build the receipt again. So is
+  // a receipt its own validator refuses (a clock that stepped while it was built): rebuilt from
+  // the same stored answers, never a crash of the probe lane.
+  const refused = async (receipt) => {
+    try { return !(await validateSeederScrapeReceipt(receipt, hashes)).ok } catch { return true }
+  }
   let receipt = await scrape()
-  for (let tries = 1; prefetched && tries < STRICT_RECEIPT_REPLAY_TRIES && strictReceiptWindowLapsed(receipt?.requests); tries++) {
-    console.warn(`  seeder scrape receipt ran out of its window on stored answers (try ${tries}); building it again`)
+  for (let tries = 1; prefetched && tries < STRICT_RECEIPT_REPLAY_TRIES &&
+      (strictReceiptWindowLapsed(receipt?.requests) || await refused(receipt)); tries++) {
+    console.warn(`  seeder scrape receipt ${strictReceiptWindowLapsed(receipt?.requests) ? 'ran out of its window on stored answers' : 'failed its own validation'} (try ${tries}); building it again`)
     receipt = await scrape()
   }
   return receipt
@@ -2725,7 +2734,7 @@ function useStrictAnswerStore (store, hostPacer = null) {
  * anidex and acgnx never answered (104/104) and exodus, torrent.eu.org and nekobt stayed silent
  * or answered 5xx in 77, 30 and 22. Twice the slowest answer is 1.2 s, so the 20 s floor applies.
  */
-const STRICT_TRACKER_UNANSWERED_MS = 20_000
+const STRICT_TRACKER_UNANSWERED_MS = STRICT_UNANSWERED_WINDOWS.announce_scrape
 /**
  * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for
  * the reply: 16x the slowest definitive answer recorded (608 ms), and two of them fit the wait.
@@ -2847,7 +2856,9 @@ async function strictAnnounceScrape (payload, infoHash) {
   if (!store || !strictServedOperationsActive()) return fetchAnnounceScrape(payload, hash, { clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS })
   const client = strictAnnounceClientTrackers()
   const request = announceScrapeStoreRequest({ hash, torrentSha256: sha256(Buffer.from(payload)), clientTrackers: client })
-  const hit = store.lookup(request.key, store.mode === 'live' ? strictAutoGrabTransport.freshLookup() : {})
+  // Row-scoped in both modes (a receipt measures this row's swarm); live mode also asks again on a later pass.
+  const fresh = strictAutoGrabTransport.freshLookup()
+  const hit = store.lookup(request.key, fresh)
   if (hit?.bytes && !hit.replay) {
     try {
       const receipt = JSON.parse(Buffer.from(hit.bytes).toString('utf8'))
@@ -2898,7 +2909,7 @@ async function strictAnnounceScrape (payload, infoHash) {
   if (receipt && announceReceiptDefinitive(receipt) && !store.replayOnly) {
     try {
       store.put({ key: request.key, method: request.method, url: request.url, status: 200,
-        bytes: announceScrapeStoreBody(receipt), attempts: 1, fetchedAt: receipt.finishedAt })
+        bytes: announceScrapeStoreBody(receipt), attempts: 1, fetchedAt: receipt.finishedAt, ...(fresh.scope ? { scope: fresh.scope } : {}) })
     } catch (error) {
       console.warn(`  announce receipt store write failed: ${String(error?.message || error).slice(0, 120)}`)
     }
@@ -5258,8 +5269,9 @@ async function probeEntryStrictAutograb (entry, {
   if (exclusion) return strictExcludedProbeResult(entry, exclusion)
 
   // Transport v11: start this row's out-of-run log clean. It records the ani.zip lookups below
-  // and every verification request after the cascade, and is saved with the row's trace.
-  strictAutoGrabTransport.takeOutOfRunTrace({ rowStart: true })
+  // and every verification request after the cascade, and is saved with the row's trace. Answers
+  // about the present (existence, scrapes) are stored for this row (`rowId`) and served to it only.
+  strictAutoGrabTransport.takeOutOfRunTrace({ rowStart: true, rowId: entry.id })
   const mappingFetch = dry
     ? { mappings: null, evidence: null }
     : await fetchAniMappings(entry.id)

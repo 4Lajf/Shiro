@@ -59,11 +59,14 @@ import {
   STRICT_AUTOGRAB_TRANSPORT_V11,
   STRICT_OUT_OF_RUN_TRANSPORT_VERSION,
   STRICT_SOURCE_HEALTH_V3,
+  STRICT_UNANSWERED_MIN_ATTEMPTS,
   answerDrivenSearchCounted,
   answerDrivenSearchFailureReason,
+  NYAA_QUERY_REFUSED_STATUSES,
   isServedRetryableError,
   isServedRetryableStatus,
   parseRetryAfterMs,
+  servedChainMs,
   servedRetryDelay,
   servedRetryPolicy
 } from '../../scripts/strict-transport-v11.mjs'
@@ -607,6 +610,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
   let runTsukihimeText = null
   /** v11, live store: answers about the present count only from this row's probe on (`freshLookup`). */
   let freshnessFloor = null
+  /**
+   * The row whose probe is running (`takeOutOfRunTrace({ rowStart, rowId })`). An answer about the
+   * present (`freshLookup`) is stored for this row and served to this row only, in a live run and
+   * in a pinned run of it: two rows that measure one tracker or one view each keep their own.
+   */
+  let freshnessScope = null
   /** @type {Map<string, any>} */
   const runs = new Map()
   /** @type {Map<string, Map<number, any>>} */
@@ -1288,7 +1297,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       let finalUrl = null
       try { if (response?.url && response.url !== storeRequest.rawUrl) finalUrl = redactUrl(response.url) } catch (_) {}
       const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
-        status: attempt.status, headers: storableResponseHeaders(response?.headers), finalUrl, bytes, attempts: number, fetchedAt: attempt.finishedAt })
+        status: attempt.status, headers: storableResponseHeaders(response?.headers), finalUrl, bytes, attempts: number, fetchedAt: attempt.finishedAt,
+        ...storeScope(storeRequest) })
       record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
         from: 'network', fetchedAt: entry.fetchedAt }
     }
@@ -1422,16 +1432,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
         attempt.backoffMs = delay.backoffMs
         attempt.retryAfterMs = delay.retryAfterMs
         const elapsedMs = Math.max(0, Math.round(now() - state.started))
-        if (unansweredAfterMs != null && elapsedMs + delay.delayMs > unansweredAfterMs && storeRequest && responseStore && !responseStore.replayOnly) {
+        // The opted-in window counts served time only (attempt durations and the policy's own
+        // delays, `servedChainMs`): a wait for the host's cross-row back-off is not this request
+        // going unanswered, so it never decides whether an answer is used (R4).
+        const servedMs = servedChainMs(record.attempts)
+        if (unansweredAfterMs != null && number >= STRICT_UNANSWERED_MIN_ATTEMPTS && servedMs + delay.delayMs > unansweredAfterMs &&
+            storeRequest && responseStore && !responseStore.replayOnly) {
           // An opted-in operation (a v4 tracker) that never answered within its window: the
           // silence itself is recorded and stored as this request's outcome (`unanswered`), so a
           // resumed row, a pinned rerun and the re-execution get the same outcome, and a dead
           // tracker cannot defer every row that needs its count.
-          record.unanswered = { reason: REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs, elapsedMs, nextDelayMs: delay.delayMs }
+          record.unanswered = { reason: REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs, elapsedMs: servedMs, nextDelayMs: delay.delayMs }
           finish(attempt)
           const bytes = unansweredBody(attempt.error)
           const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
-            status: UNANSWERED_STATUS, bytes, attempts: number, fetchedAt: attempt.finishedAt })
+            status: UNANSWERED_STATUS, bytes, attempts: number, fetchedAt: attempt.finishedAt, ...storeScope(storeRequest) })
           record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
             from: 'network', fetchedAt: entry.fetchedAt }
           return { value: new Response(bytes, { status: UNANSWERED_STATUS }), response: null, attempt }
@@ -1486,6 +1501,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
       ...(fresh ? { lookup: freshLookup() } : {}) }
   }
 
+  /** The `scope` a stored answer about the present is kept under (its row), else nothing. @param {any} storeRequest */
+  function storeScope (storeRequest) {
+    const scope = storeRequest?.lookup?.scope
+    return typeof scope === 'string' && scope ? { scope } : {}
+  }
+
   /**
    * R7, live mode: answers that state what is true NOW (a nyaa view's existence, a tracker's
    * seeders, a TsukiHime route control) are served from the run's store only when they were
@@ -1494,7 +1515,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * pinned run freezes them all. The floor is set when the probe starts a row.
    */
   function freshLookup () {
-    return responseStore?.mode === 'live' && freshnessFloor ? { notBefore: freshnessFloor } : {}
+    return {
+      ...(responseStore?.mode === 'live' && freshnessFloor ? { notBefore: freshnessFloor } : {}),
+      ...(freshnessScope ? { scope: freshnessScope } : {})
+    }
   }
 
   /** Whether an out-of-run GET measures the present: a nyaa view (existence) or a tracker scrape. */
@@ -1531,7 +1555,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * served. Resolves `{ text, record, parsed }`; a TsukiHime 404 (`allowHttp404`) resolves with
    * its body for the route-proof requester to judge.
    */
-  async function getTextServed ({ host, transportMethod, url, payload = {}, options = {}, allowHttp404 = false, parse = null }) {
+  async function getTextServed ({ host, transportMethod, url, payload = {}, options = {}, allowHttp404 = false, parse = null,
+    refusedStatuses = [] }) {
     const trace = activeTrace()
     if (trace.deferred) {
       recordSkipped(host, transportMethod, RUN_DEFERRED_SKIP_REASON, payload, url)
@@ -1590,6 +1615,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         if (isServedRetryableStatus(status, response?.headers)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
         if (allowHttp404 && status === 404) return { outcome: 'answer', error: 'HTTP 404', value: { text: new TextDecoder().decode(bytes) } }
+        // A host's answer about this one request (nyaa refusing a query): stored, and read by the caller.
+        if (refusedStatuses.includes(status)) return { outcome: 'answer', error: `HTTP ${status}`, value: { text: '', parsed: undefined, refused: status } }
         return { outcome: 'fail', error: `HTTP ${status || 0}` }
       },
       onDeferred: (deferredRecord) => markDeferred(trace, deferredRecord)
@@ -1599,7 +1626,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       const { value } = await state.promise
       // A served parse may have left a `parse:` error from an earlier attempt on the record.
       if (record.ok) record.error = null
-      return { text: value.text, record, parsed: value.parsed }
+      return { text: value.text, record, parsed: value.parsed, refused: value.refused ?? null }
     } finally {
       state.settled = true
       pendingByRun.get(trace.runId)?.delete(record.id)
@@ -1873,11 +1900,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * v11: hand over (and reset) the out-of-run log. The probe calls it before its ani.zip
    * lookup to start a clean log and after its delivery walk to save it with the row.
    */
-  function takeOutOfRunTrace ({ rowStart = false } = {}) {
+  function takeOutOfRunTrace ({ rowStart = false, rowId = null } = {}) {
     if (!deterministic) return null
     const log = cloneTrace(outOfRun)
     resetOutOfRun()
-    if (rowStart) freshnessFloor = new Date(now()).toISOString()
+    if (rowStart) {
+      freshnessFloor = new Date(now()).toISOString()
+      freshnessScope = rowId != null && String(rowId) !== '' ? String(rowId) : null
+    }
     return log
   }
 
@@ -2146,14 +2176,20 @@ export function createStrictAutoGrabTransport (opts = {}) {
       // v11: nyaa.si answers, retried until served. NyaaCacheV2 is never asked, whatever the
       // caller passed: a cache answer would make the pool depend on when nyaa.si failed.
       try {
-        const { parsed } = await getTextServed({
+        const { parsed, refused } = await getTextServed({
           host,
           transportMethod: 'searchNyaa',
           url,
           payload: { query: q },
           options: searchOpts,
-          parse: (text, record) => countParsed(record, parseNyaaRssXml(text, { host }))
+          parse: (text, record) => countParsed(record, parseNyaaRssXml(text, { host })),
+          refusedStatuses: NYAA_QUERY_REFUSED_STATUSES
         })
+        // nyaa refused this query (400/404): its answer is no rows, as in the app (`nyaaQueryRefused`).
+        if (refused) {
+          console.error(`[strict-transport] nyaa search host=${host} refused with HTTP ${refused}: read as no rows; this query is malformed url=${redactUrl(url)}`)
+          return { ok: true, items: [] }
+        }
         return { ok: true, items: parsed }
       } catch (error) {
         return { ok: false, error: errorMessage(error), items: [] }
@@ -2198,14 +2234,19 @@ export function createStrictAutoGrabTransport (opts = {}) {
     })
     if (deterministic) {
       try {
-        const { parsed } = await getTextServed({
+        const { parsed, refused } = await getTextServed({
           host,
           transportMethod: 'searchNyaaTop',
           url,
           payload: { query: q },
           options: searchOpts,
-          parse: (text, record) => countParsed(record, parseNyaaHtml(text, { host }))
+          parse: (text, record) => countParsed(record, parseNyaaHtml(text, { host })),
+          refusedStatuses: NYAA_QUERY_REFUSED_STATUSES
         })
+        if (refused) {
+          console.error(`[strict-transport] nyaa top-seeded host=${host} refused with HTTP ${refused}: read as no rows; this query is malformed url=${redactUrl(url)}`)
+          return { ok: true, items: [] }
+        }
         return { ok: true, items: parsed }
       } catch (error) {
         return { ok: false, error: errorMessage(error), items: [] }

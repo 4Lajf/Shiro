@@ -26,7 +26,9 @@ const v11 = await import('./strict-transport-v11.mjs')
 const {
   SERVED_RETRY_POLICY, STRICT_AUTOGRAB_TRANSPORT_V11, STRICT_SOURCE_HEALTH_V3, REQUEST_DEFERRED_REASON, RUN_DEFERRED_SKIP_REASON,
   servedRetryPolicy, servedRetryDelay, servedRetryDelayValid, parseRetryAfterMs, isServedRetryableStatus, isServedRetryableError,
-  servedRequestIssue, answerDrivenTraceIssues, answerDrivenSearchRouteIssue, answerDrivenSearchFailureReason,
+  servedRequestIssue, answerDrivenTraceIssues, answerDrivenSearchRouteIssue, answerDrivenSearchFailureReason, nyaaSearchQueryRefused,
+  servedChainMs, STRICT_UNANSWERED_MIN_ATTEMPTS, STRICT_UNANSWERED_WINDOWS,
+  answerDrivenUndecidedRowIssues, answerDrivenCascadeNyaaUnavailable, ANSWER_DRIVEN_UNDECIDED_STATUS,
   outOfRunTransportIssues, answerDrivenRowDeferred, answerDrivenSeadexLookupIssue
 } = v11
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
@@ -237,11 +239,21 @@ await ok('R1: nyaa.si is never answered by NyaaCacheV2 in benchmark mode; a defi
   h.seen.length = 0
   const gone = await h.transport.seasonal.searchNyaa('Gone Show', { domain: 'nyaa.si', category: '1_2' })
   const goneTrace = await h.transport.endRun(run2)
-  assert.equal(gone.ok, false)
+  // nyaa's 404 to a search is its answer about the query: no rows, as the app reads it (nyaaQueryRefused).
+  assert.deepEqual(gone, { ok: true, items: [] })
   assert.equal(h.seen.length, 1, 'a 404 is not retried')
   assert.equal(goneTrace.requests[0].attempts[0].retryable, false)
   assert.equal(servedRequestIssue(goneTrace.requests[0], { policy: h.policy }), null)
-  assert.equal(answerDrivenSearchFailureReason(goneTrace.requests[0]), 'HTTP 404')
+  assert.equal(answerDrivenSearchFailureReason(goneTrace.requests[0]), null, 'a refused query is an answer, not a source failure')
+  assert.equal(nyaaSearchQueryRefused(goneTrace.requests[0]), true)
+  // 403: nyaa will not serve us at all. Still a failure (the row is retried, then deferred).
+  const h403 = servedHarness({ policy: { patienceMs: 5_000 }, answer: () => reply(403, 'no') })
+  const r403 = h403.transport.beginRun({ targetId: 5 })
+  const forbidden = await h403.transport.seasonal.searchNyaa('Forbidden Show', { domain: 'nyaa.si', category: '1_2' })
+  const forbiddenTrace = await h403.transport.endRun(r403)
+  assert.equal(forbidden.ok, false)
+  assert.equal(answerDrivenSearchFailureReason(forbiddenTrace.requests[0]), 'HTTP 403')
+  assert.equal(nyaaSearchQueryRefused(forbiddenTrace.requests[0]), false)
   // The report refuses any cache route in a v11 trace.
   const cacheRecord = { ...structuredClone(goneTrace.requests[0]), url: 'https://cache.animetosho.net/nyaasi/?page=rss&c=1_2&f=0&q=Gone%20Show' }
   assert.equal(answerDrivenSearchRouteIssue(cacheRecord), 'transport_cache_route_forbidden')
@@ -256,6 +268,23 @@ await ok('R1: nyaa.si is never answered by NyaaCacheV2 in benchmark mode; a defi
   const withBreaker = structuredClone(goneTrace)
   Object.assign(withBreaker.requests[0], { skipped: 'host_breaker_open', attempts: [], attemptCount: 0 })
   assert.ok(answerDrivenTraceIssues(withBreaker, { policy: h.policy }).includes('transport_skip_reason_invalid'))
+})
+
+await ok('report: a v11 row given a verdict although its cascade ended nyaa_unavailable (or a request was deferred) is flagged', async () => {
+  const v11Row = (status, { cascade = {}, deferred = null } = {}) => ({ status, strictReplay: {
+    transport: { version: STRICT_AUTOGRAB_TRANSPORT_V11, deferred, outOfRun: { deferred: null } }, cascade } })
+  const unavailable = { reason: 'nyaa_unavailable', debug: { deferred: 'nyaa_unavailable' }, pick: { deferred: 'nyaa_unavailable' } }
+  assert.deepEqual(answerDrivenUndecidedRowIssues(v11Row('ok', { cascade: unavailable })), ['cascade_nyaa_unavailable_row_decided'])
+  assert.deepEqual(answerDrivenUndecidedRowIssues(v11Row('no_result', { cascade: { pick: { deferred: 'nyaa_unavailable' } } })), ['cascade_nyaa_unavailable_row_decided'])
+  assert.deepEqual(answerDrivenUndecidedRowIssues(v11Row('ok', { deferred: { requestId: 3, host: 'nyaa', reason: 'patience_exhausted' } })), ['transport_deferred_row_decided'])
+  // Filed as the retryable hole it is: nothing to flag. A healthy row, and other transports, have nothing either.
+  assert.deepEqual(answerDrivenUndecidedRowIssues(v11Row(ANSWER_DRIVEN_UNDECIDED_STATUS, { cascade: unavailable })), [])
+  assert.deepEqual(answerDrivenUndecidedRowIssues(v11Row('ok', { cascade: { reason: 'picked' } })), [])
+  assert.deepEqual(answerDrivenUndecidedRowIssues({ status: 'ok', strictReplay: { transport: { version: 'strict-autograb-transport-v10' }, cascade: unavailable } }), [])
+  assert.equal(answerDrivenCascadeNyaaUnavailable(unavailable), true)
+  // The report applies exactly this rule.
+  const report = (await import('node:fs')).readFileSync(new URL('./seasonal-benchmark-report.mjs', import.meta.url), 'utf8')
+  assert.match(report, /for \(const issue of answerDrivenUndecidedRowIssues\(row\)\)/)
 })
 
 await ok('R1 contrast: the legacy transport (v10) asks no mirror either, but a failed nyaa.si is its one attempt (v11 retries until served)', async () => {
@@ -480,10 +509,39 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
     assert.equal(silentLog.deferred, null, 'a dead tracker never defers the row')
     assert.ok(silentLog.requests[0].unanswered && silentLog.requests[0].attempts.length > 2)
     assert.equal(silentLog.requests[1].store.from, 'run')
-    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy, requireStore: true }), [])
+    // The report checks each kind's own window (STRICT_UNANSWERED_WINDOWS); this test runs a longer one.
+    const testWindows = { announce_scrape: 120_000 }
+    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy, requireStore: true, unansweredWindows: testWindows }), [])
+    assert.equal(silentLog.requests[0].unanswered.elapsedMs, servedChainMs(silentLog.requests[0].attempts), 'the window is served time')
     const forgedSilence = structuredClone(silentLog)
     forgedSilence.requests[0].unanswered.patienceMs = 10 * h.policy.patienceMs
-    assert.deepEqual(outOfRunTransportIssues(forgedSilence, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'])
+    assert.deepEqual(outOfRunTransportIssues(forgedSilence, { policy: h.policy, unansweredWindows: testWindows }), ['out_of_run_transport_request_unanswered_invalid'])
+    // A silence recorded after a window shorter than its kind's (here the production 20 s), or for a
+    // kind that never opts in, or with a served time its attempts do not add up to, is refused.
+    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'])
+    const otherKind = structuredClone(silentLog)
+    otherKind.requests[0].request.payload.kind = 'existence'
+    assert.deepEqual(outOfRunTransportIssues(otherKind, { policy: h.policy, unansweredWindows: testWindows }), ['out_of_run_transport_request_unanswered_invalid'])
+    const padded = structuredClone(silentLog)
+    padded.requests[0].unanswered.elapsedMs += 1
+    assert.deepEqual(outOfRunTransportIssues(padded, { policy: h.policy, unansweredWindows: testWindows }), ['out_of_run_transport_request_unanswered_invalid'])
+    // One join with a 1 ms window: the transport asks at least twice, and a forged one-attempt silence is refused.
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    let oneJoin = 0
+    await h.transport.servedOperation({ method: 'MAGNET', url: `magnet:?xt=urn:btih:${'ef'.repeat(20)}`, kind: 'magnet_metadata', unansweredAfterMs: 1,
+      operate: async () => { oneJoin++; h.tick(5); throw Object.assign(new Error('timeout:magnet_metadata_timeout_no_peers'), { code: 'MAGNET_TIMEOUT' }) } })
+    const shortLog = h.transport.takeOutOfRunTrace()
+    assert.equal(oneJoin, STRICT_UNANSWERED_MIN_ATTEMPTS, 'a silence is recorded only after the minimum number of attempts')
+    assert.deepEqual(outOfRunTransportIssues(shortLog, { policy: h.policy, requireStore: true }), ['out_of_run_transport_request_unanswered_invalid'],
+      'a 1 ms magnet window is not the 60 s one the report requires')
+    assert.deepEqual(outOfRunTransportIssues(shortLog, { policy: h.policy, requireStore: true, unansweredWindows: { magnet_metadata: 1 } }), [])
+    const oneAttempt = structuredClone(shortLog)
+    const [first, last] = oneAttempt.requests[0].attempts
+    oneAttempt.requests[0].attempts = [{ ...last, attempt: 1, startedAt: first.startedAt }]
+    oneAttempt.requests[0].attemptCount = 1
+    oneAttempt.requests[0].unanswered.elapsedMs = servedChainMs(oneAttempt.requests[0].attempts)
+    assert.deepEqual(outOfRunTransportIssues(oneAttempt, { policy: h.policy, unansweredWindows: { magnet_metadata: 1 } }),
+      ['out_of_run_transport_request_unanswered_invalid'], 'a one-attempt silence is refused')
     // Live mode: a measurement of now (freshness) from an earlier row is asked again; a magnet is not.
     h.tick(60_000)
     h.transport.takeOutOfRunTrace({ rowStart: true })
@@ -503,6 +561,58 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+await ok('R4: a v4 tracker that answers its second attempt is served whatever the host back-off earlier rows grew', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { openResponseStore } = await import('./strict-response-store.mjs')
+  const { createHostPacer } = await import('./strict-host-pacing.mjs')
+  const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
+  const outcome = async (priorFailures) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-tracker-backoff-'))
+    try {
+      let clock = Date.UTC(2026, 9, 20, 12)
+      const now = () => clock
+      const pacer = createHostPacer(undefined, { now, setTimer: (fn, ms) => { clock += Math.max(0, ms); const t = setTimeout(fn, 0); return t } })
+      const host = 'flaky.tracker.example'
+      // Earlier rows: the tracker did not reply to their attempts, so its back-off grew (to 32 s and beyond).
+      for (let i = 0; i < priorFailures; i++) {
+        const release = await pacer.acquire(host, null, { reportsStart: true })
+        release.started()
+        release()
+        pacer.noteOutcome(host, { failed: true })
+      }
+      const transport = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+      const store = openResponseStore({ dir })
+      transport.useAnswerStore({ store, hostPacer: pacer })
+      transport.takeOutOfRunTrace({ rowStart: true, rowId: 1 })
+      let n = 0
+      const response = await transport.servedOperation({
+        method: 'UDP', url: `udp://${host}:6969/scrape?info_hash=${'ab'.repeat(20)}`, kind: 'announce_scrape', pacingHost: host,
+        freshness: true, unansweredAfterMs: STRICT_UNANSWERED_WINDOWS.announce_scrape,
+        operate: async () => {
+          n++
+          if (n === 1) { clock += 10_000; throw new Error('network: udp timeout') }
+          clock += 300
+          return { status: 200, bytes: new TextEncoder().encode(JSON.stringify({ packets: ['a', 'b'], remoteAddress: '1.2.3.4' })) }
+        }
+      })
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      const log = transport.takeOutOfRunTrace()
+      store.close()
+      assert.deepEqual(outOfRunTransportIssues(log, { requireStore: true, policy: log.retryPolicy }), [])
+      return { attempts: n, outcome: isUnansweredOutcome(response.status, bytes) ? 'silence' : `answer ${response.status}` }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const fresh = await outcome(0)
+  const backedOff = await outcome(6)
+  assert.deepEqual(fresh, { attempts: 2, outcome: 'answer 200' })
+  assert.deepEqual(backedOff, fresh, 'the back-off changed when attempt 2 was sent, never whether its answer is used')
 })
 
 await ok('R2/R8: a tracker scrape retried until served still binds to its receipt (profile v14)', async () => {

@@ -10,7 +10,9 @@ import {
   NYAA_HTML_RETRY_POLICY,
   NYAA_RETRY_POLICY,
   createNyaaHostGate,
+  createNyaaSlowQueryLog,
   nyaaQueryRefused,
+  nyaaQueryTooSlow,
   nyaaSearchWithRetry,
   parseRetryAfterMs
 } from '../../../../common/modules/seasonal/grab/nyaaRetry.js'
@@ -70,6 +72,12 @@ function fetchText (url, opts = {}) {
  * has given up on a failing host the next ones fail at once instead of retrying it again.
  */
 const hostGate = createNyaaHostGate()
+/**
+ * Queries nyaa answered only with attempt timeouts (`createNyaaSlowQueryLog`): the next search
+ * of one gets a single long attempt, and one nyaa keeps failing to answer in time while it
+ * answers others is read as no rows (`refusedQuery`) instead of deferring its show every poll.
+ */
+const slowQueries = createNyaaSlowQueryLog()
 
 /** Test seam: the retry loop's clock, sleep and jitter (the real ones by default). */
 const retryDeps = { now: Date.now, sleep: undefined, random: Math.random }
@@ -82,11 +90,17 @@ export function setNyaaRetryDepsForTest (deps = {}) {
   retryDeps.sleep = deps.sleep
   retryDeps.random = deps.random || Math.random
   hostGate.reset()
+  slowQueries.reset()
 }
 
 /** Test seam: forget the host gate's state (pacing, Retry-After, open gate). */
 export function resetNyaaHostGateForTest () {
   hostGate.reset()
+}
+
+/** Test seam: forget which queries nyaa answered too slowly. */
+export function resetNyaaSlowQueriesForTest () {
+  slowQueries.reset()
 }
 
 /** Test seam: the host gate's state for one host ('nyaa' | 'sukebei'). @param {string} host */
@@ -106,6 +120,8 @@ function fetchWithRetry (url, parse, { deadlineAt, policy = NYAA_RETRY_POLICY, l
     policy,
     gate: hostGate,
     host,
+    slowQueries,
+    query: url,
     now: retryDeps.now,
     random: retryDeps.random,
     ...(retryDeps.sleep ? { sleep: retryDeps.sleep } : {}),
@@ -137,10 +153,17 @@ function withAttempts (error) {
 /**
  * nyaa refused this one query (HTTP 400 / 404, `nyaaQueryRefused`): that is its answer about
  * the query, read as no rows, and said loudly, like the over-long-URL guard below. Without
- * this, one malformed query would defer its show as "nyaa unavailable" on every poll.
+ * this, one malformed query would defer its show as "nyaa unavailable" on every poll. A query
+ * nyaa has not answered in time on several polls running, while it answered others
+ * (`nyaaQueryTooSlow`), is read the same way, as loudly.
  * @param {any} error @param {string} what @param {string} url
  */
 function refusedQuery (error, what, url) {
+  if (nyaaQueryTooSlow(error)) {
+    console.error(`[Nyaa] ${what} timed out on ${slowQueries.policy.maxStrikes} polls running while nyaa answered other ` +
+      `queries: read as no rows; this query is too slow for nyaa (${error?.message || error}) url=${url}`)
+    return true
+  }
   if (!nyaaQueryRefused(error)) return false
   console.error(`[Nyaa] ${what} refused with HTTP ${error.status}: read as no rows; this query is malformed url=${url}`)
   return true

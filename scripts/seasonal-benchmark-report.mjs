@@ -27,6 +27,7 @@ import {
   answerDrivenRowDeferred,
   answerDrivenSearchCounted,
   answerDrivenSearchFailureReason,
+  answerDrivenUndecidedRowIssues,
   answerDrivenSearchRouteIssue,
   answerDrivenTraceIssues,
   answerDrivenSeadexLookupIssue,
@@ -169,7 +170,6 @@ import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from '../common/modules/seasonal/grab/animetoshoHosts.js'
-import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
 import {
   HOST_BREAKER_SKIP_REASON,
   animetoshoTorznabRequest,
@@ -456,14 +456,6 @@ function selectedMetadataFailureIsTransient (fileRecord) {
     reason.startsWith('webtorrent_unavailable:')
   ) return false
   return true
-}
-
-/**
- * Whether a recorded strict cascade ended `nyaa_unavailable` (a nyaa search failed after its
- * transport's retries, so the shared cascade picked nothing). @param {any} cascade the row's `strictReplay.cascade`
- */
-function strictCascadeNyaaUnavailable (cascade) {
-  return cascade?.debug?.deferred === NYAA_UNAVAILABLE_REASON || cascade?.pick?.deferred === NYAA_UNAVAILABLE_REASON
 }
 
 function parseArgs (argv) {
@@ -5752,22 +5744,15 @@ for (const entry of reportEntries) {
   if (legacyRemovedRoutes.selected) summary.diagnostics.legacyRemovedRouteSelectionIds.push(id)
   const sourceFailureDeclared = row.status === 'unproven_source_failure'
   // Transport v11: a request that ran out of patience (in the run or outside it) leaves the row
-  // undecided. It must be filed as a retryable source hole, never certified or counted as a miss.
+  // undecided, and so does the shared cascade's `nyaa_unavailable` (a nyaa search the transport
+  // did not get served, so nothing was picked). Either must be filed as a retryable source hole,
+  // never certified or counted as a miss (`answerDrivenUndecidedRowIssues`).
   const requestDeferred = transportIsAnswerDriven(row.strictReplay?.transport?.version) &&
     answerDrivenRowDeferred(row.strictReplay.transport)
-  if (requestDeferred && !sourceFailureDeclared) {
+  for (const issue of answerDrivenUndecidedRowIssues(row)) {
     summary.integrity.sourceHealthMismatchIds.push(id)
     summary.integrity.strictReplayIssues[String(id)] = [
-      ...(summary.integrity.strictReplayIssues[String(id)] || []), 'transport_deferred_row_decided'
-    ]
-  }
-  // The shared cascade's `nyaa_unavailable` (a nyaa search failed, nothing was picked) is a
-  // request the v11 transport did not get served: the same retryable hole, never a verdict.
-  if (transportIsAnswerDriven(row.strictReplay?.transport?.version) && strictCascadeNyaaUnavailable(row.strictReplay?.cascade) &&
-      !sourceFailureDeclared) {
-    summary.integrity.sourceHealthMismatchIds.push(id)
-    summary.integrity.strictReplayIssues[String(id)] = [
-      ...(summary.integrity.strictReplayIssues[String(id)] || []), 'cascade_nyaa_unavailable_row_decided'
+      ...(summary.integrity.strictReplayIssues[String(id)] || []), issue
     ]
   }
   const deliveryHealth = await sourceDeliveryHealth(sourceHealthReplay.sourceHealth, row.productionSelection,
