@@ -3001,7 +3001,7 @@ function chainCountOpen (target, line, number, published = null) {
   // A name a work of the chain is titled by as written (`Berserk`, the 2016 season) is the chain's as much as any homonym's: only a
   // name the chain holds with a qualifier alone (`Urusei Yatsura (2022)`, `Fruits Basket: 1st Season`) is the homonym's.
   const spelled = new Set(prefixes.map(foldAlnum))
-  if ([...allTargetTitles(target), ...relations.flatMap((relation) => relation.titles || [])].some((title) => spelled.has(foldAlnum(title)))) return true
+  if ([...literalTitles(target), ...relations.flatMap((relation) => relation.titles || [])].some((title) => spelled.has(foldAlnum(title)))) return true
   // A year the line states sets apart a work of another year (`Urusei Yatsura (2022) - 24`).
   const years = explicitTitleYears(names[0])
   return !prefixes.flatMap((prefix) => ownershipReadings(prefix)).some((reading) => (sharedNameIndex().get(ownershipKey(reading)) || []).some((row) =>
@@ -4953,13 +4953,11 @@ function packEpisodeVideos (target, paths) {
 }
 /**
  * The closing file of a run one past the target's count (`run`) shows it is the target's own extra, not a sequel's run: it
- * names a kind of work (`- 13 (OVA)`), it is half or twice the size of the run's median file or of another container, the
- * target's catalogue counts its episodes and specials to that number (`episodeTitles.through`: Clannad's specials 23, 24), or
- * the package states the target's own season (`High School DxD Season 3/` of 13 files for the 12-episode third season).
+ * names a kind of work (`- 13 (OVA)`), it is half or twice the size of the run's median file or of another container, or the
+ * target's catalogue counts its episodes and specials to that number (`episodeTitles.through`: Clannad's specials 23, 24).
  */
-function runClosesOwnExtra (target, files, run, packageName) {
+function runClosesOwnExtra (target, files, run) {
   if (Number(target?.episodeTitles?.through) === run) return true
-  if (packageName && !releaseSeasonSpan(packageName) && seasonTokenFromReleaseTitle(String(packageName).replace(/_/g, ' ')) === targetInstallment(target)) return true
   const paths = files.map((file) => file.path)
   const { main, numbers } = packEpisodeVideos(target, paths)
   const last = main[numbers.findIndex((n) => n[0] === run)]
@@ -5016,7 +5014,7 @@ function countClosedPack (target, paths, path, published, readings, listing) {
   // (`runClosesOwnExtra`): one count short of the pack holds it too (`Uzaki-chan wa Asobitai! - 01..13`, the 12-episode first
   // season's title, beside the 13-episode second `Uzaki-chan wa Asobitai! ω`).
   const named = new Set(main.map((p) => writtenAs(nameBeforeEpisode(p))))
-  if (allTargetTitles(target).some((title) => named.has(writtenAs(title)))) named.clear()
+  if (literalTitles(target).some((title) => named.has(writtenAs(title)))) named.clear()
   const owners = [...(target?.relatedTitles || []), ...(target?.aliasOwners || [])]
   return owners.every((owner) => Number(owner?.id) === Number(target?.anilistId) || !(Number(owner?.year) > 0) || premieredAfter(owner, published) ||
     (Number(owner?.episodes) > 0 && Number(owner.episodes) + (serialFormat(owner) && (owner.titles || []).some((title) => named.has(writtenAs(title))) ? 1 : 0) < count)) &&
@@ -5271,7 +5269,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     // count answers to the package's name (`Show+`).
     (run > 0 && (run > Number(target?.episodes) || pkg?.counted) && run !== Number(target?.episodes) &&
       sequels.some((owner) => Number(owner?.episodes) === run && !premieredAfter(owner, publishedAt) &&
-        !(run === Number(target?.episodes) + 1 && !pkg?.counted && runClosesOwnExtra(target, files, run, packageName) && !(owner.titles || []).some((title) =>
+        !(run === Number(target?.episodes) + 1 && !pkg?.counted && runClosesOwnExtra(target, files, run) && !(owner.titles || []).some((title) =>
           ownershipKey(canonicalAlias(title)) === ownershipKey(canonicalAlias(dropGroupTags(pkgName, target))))))) ||
     extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
     (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
