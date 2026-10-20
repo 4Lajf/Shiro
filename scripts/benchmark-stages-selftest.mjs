@@ -129,7 +129,7 @@ assert.equal(noPick.outcome, 'no_pick')
   const v24 = upgradeTargetSnapshot({ ...old, builderVersion: 'audit-target-v24', anilistId: 11, absoluteEpisode: null,
     targetEvidence: { media: afterOva, aniZipMapping: titled } }, { ...deps, builderVersion: 'audit-target-v36' }).target
   assert.equal(v24.absoluteEpisode, 13)
-  assert.deepEqual(v24.episodeTitles, { own: ['thesecondbeginning'], other: ['anotherlongjourney'] })
+  assert.deepEqual(v24.episodeTitles, { own: ['thesecondbeginning'], other: ['anotherlongjourney'], through: 2 })
   const io = { existsSync: file => file === 'corpus/library-all.json', readFileSync: () => JSON.stringify({ entries: library }), join: (a, b) => `${a}/${b}` }
   assert.ok(corpusAliasOwnership('corpus', listAliasOwnershipIndex, io) instanceof Map)
   assert.throws(() => corpusAliasOwnership('elsewhere', listAliasOwnershipIndex, io), /target_snapshot_upgrade_library_missing/)

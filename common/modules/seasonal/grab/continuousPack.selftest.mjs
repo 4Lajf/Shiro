@@ -68,9 +68,10 @@ for (const episode of [1, 5, 12]) {
   assert.equal(selection.wholePackFallback, false)
   const verification = verifyFile(target, horrible, selection.selectedFileIndexes[0])
   assert.notEqual(verification.verdict, 'contradicted', `episode ${episode}: ${verification.conflicts}`)
-  // The offset comes from relation counts, not from the file: it is never certified on that.
+  // The offset comes from relation counts, not from the file: it is never certified on that. The folder reads the file as the key
+  // (`consecutiveRunOffset`), and its name, the prequel's, leaves its identity open.
   assert.notEqual(verification.verdict, 'verified')
-  assert.ok(verification.uncertainties.includes('selected_file_continuous_pack_offset_unproven_by_file'))
+  assert.ok(verification.uncertainties.includes('selected_file_identity_or_episode_unproven'))
   assert.equal(verification.continuousPack.packEpisode, 12 + episode)
 }
 
