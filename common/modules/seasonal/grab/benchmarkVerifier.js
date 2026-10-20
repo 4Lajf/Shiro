@@ -1647,14 +1647,14 @@ function siblingEvidence (releaseTitle, target, published = null) {
   const ownRuns = [...new Set(allTargetTitles(target).filter((own) => runOf(own) && related.some((relation) => (relation.titles || [])
     .some((title) => foldAlnum(title) === foldAlnum(own) && runOf(title) !== runOf(own)))).map(runOf))]
   for (const relatedTarget of named) {
-    // A season-numbered name of a work that premiered after the line went out is none the line names (`Show 2nd Season - 01`
-    // posted while the target, the second part, aired, years before the second season).
+    // A name stating a season in words of a work that premiered after the line went out is none the line names (`Show 2nd Season
+    // - 01` posted while the target, the second part, aired, years before the second season).
     const later = premieredAfter(relatedTarget, published)
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
       const key = foldAlnum(alias)
       if (!key || !isStrongAlias(alias) || prequelNamesTarget.has(key) || ownNameKindAfterLine(alias, target, relatedTarget, published) ||
-        (later && canonicalTitle(alias).season > 1)) continue
+        (later && /\bseasons?\b/i.test(alias) && canonicalTitle(alias).season > 1)) continue
       if (ownRuns.some((run) => runOf(alias) !== run && namesClosedBy(releaseTitle, key, run))) continue
       // A common franchise head is not a sibling identity. Only a title that adds information
       // beyond every target alias can disqualify the candidate.
