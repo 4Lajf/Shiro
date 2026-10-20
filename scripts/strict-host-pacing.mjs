@@ -462,8 +462,9 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       const group = egressScheduleGroup(host, pacing, egress)
       if (!group) return
       const entry = groupState(group)
-      // `neutral` (fix pass 2, F1): a definitive connection-level refusal of an opted-in operation (a
-      // tracker port nobody listens on). Not an overloaded host, nor an answer: the back-off stays as it was.
+      // `neutral` (fix pass 2, F1): an attempt of a window-bounded tracker operation that got no reply (a
+      // refused connection, a timeout, a lost packet). Its window, not this back-off, bounds how often the
+      // tracker is asked, so the back-off would only queue rows: it stays as it was (neither grown nor reset).
       if (neutral) {
         // nothing: neither grown nor reset
       } else if (failed) {

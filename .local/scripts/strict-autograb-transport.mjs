@@ -1567,13 +1567,17 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // The origin (not the proxy) left this attempt unserved: the request stays on this IP from now on.
         const proxyLevel = thrown != null && thrown.egressCode != null && thrown.egressCode !== STRICT_EGRESS_IP_IN_ANSWER_CODE
         if (egressLabel && notServed && !proxyLevel) pinnedEgress = egressLabel
-        // F1: an opted-in operation (a tracker) refused at the connection level has answered; its refusal
-        // costs the host nothing, so it neither grows nor resets the host's back-off (`neutral`): a closed
-        // port must not queue every row behind a 60 s gap.
-        const refused = refusalIsOutcome && thrown != null && servedRefusalError(attempt.error, record.method)
+        // F1: an opted-in tracker operation (bounded by its window: at most two attempts per row for a refusal
+        // or a silence, whatever the host's back-off) that got no reply at all (a refused connection, a
+        // timeout, a lost packet) is `neutral` for the host's back-off: it neither grows nor resets it. The
+        // back-off cannot lower how often such a tracker is asked (served time decides that, never pacer
+        // waits); it only queued every row behind a 60 s gap (live 360 at 47b1f666: up to 253 s for a silent
+        // exodus.desync.com, 29 minutes for a refusing anidex.moe). The direct caps (in flight, start gap)
+        // still hold, and an HTTP answer that is a 429 / 5xx / Retry-After still backs the host off.
+        const noReply = refusalIsOutcome && unansweredAfterMs != null && thrown != null && attempt.status == null
         if (hostPacer?.noteOutcome && pacingHost && !fromTorrentStore) {
           try {
-            hostPacer.noteOutcome(pacingHost, { failed: notServed, neutral: refused, retryAfterMs: notServed ? retryAfterMs : null,
+            hostPacer.noteOutcome(pacingHost, { failed: notServed, neutral: noReply, retryAfterMs: notServed ? retryAfterMs : null,
               ...(egressLabel ? { egress: egressLabel, throttled } : {}) })
           } catch (_) {}
         }

@@ -659,7 +659,7 @@ await ok('R4: a v4 tracker that answers its second attempt is served whatever th
   assert.deepEqual(backedOff, fresh, 'the back-off changed when attempt 2 was sent, never whether its answer is used')
 })
 
-await ok('F1: a refused tracker connection is its outcome after two attempts, never grows the host back-off; a silence and search hosts are unchanged', async () => {
+await ok('F1: a refused tracker connection is its outcome after two attempts; no reply never grows the host back-off, a 5xx does; search hosts unchanged', async () => {
   const fs = await import('node:fs')
   const os = await import('node:os')
   const path = await import('node:path')
@@ -702,6 +702,8 @@ await ok('F1: a refused tracker connection is its outcome after two attempts, ne
           const error = errors[Math.min(n, errors.length - 1)]
           n++
           clock += error === 'network: http ETIMEDOUT' ? 10_000 : 2_600
+          // A number is an HTTP answer with that status (a 5xx: the tracker answered, overloaded).
+          if (typeof error === 'number') return { status: error, bytes: new TextEncoder().encode('busy') }
           throw new Error(error)
         }
       })
@@ -724,6 +726,14 @@ await ok('F1: a refused tracker connection is its outcome after two attempts, ne
   const mixed = await run({ errors: ['network: http ETIMEDOUT', 'network: http ECONNREFUSED'] })
   assert.equal(mixed.reason, REQUEST_DEFERRED_REASON)
   assert.ok(mixed.attempts > 2)
+  // No reply at all (a silence) is neutral for the back-off too: the window, not the back-off, bounds the asks.
+  const silent = await run({ errors: ['network: http ETIMEDOUT'], priorFailures: 2 })
+  assert.equal(silent.reason, REQUEST_DEFERRED_REASON)
+  assert.equal(silent.backoffAfter, silent.backoffBefore, 'a silent tracker neither grows nor resets the back-off')
+  // A tracker that answers 5xx (overloaded) still backs its host off.
+  const busy = await run({ errors: [521] })
+  assert.equal(busy.reason, REQUEST_DEFERRED_REASON)
+  assert.ok(busy.backoffAfter > busy.backoffBefore, 'an HTTP 5xx answer grows the back-off')
   // Only the tracker kinds opt in; a search, a magnet or an existence check keeps retry-until-served.
   const h = servedHarness({ answer: () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }),
     policy: { patienceMs: 5_000 } })

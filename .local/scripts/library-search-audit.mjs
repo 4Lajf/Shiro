@@ -2961,7 +2961,8 @@ const udpScrapeOperationUrl = (host, port, hash) => `udp://${String(host).toLowe
  * scrape packets; a host that does not resolve (ENOTFOUND) is its definitive answer (a 404). A tracker
  * that refuses the connection itself on both of its first two attempts (ECONNREFUSED, no route, a TLS
  * failure: `servedRefusalError`) has answered too: its refusal is the stored outcome (`tracker_refused`,
- * fix pass 2 F1), read like a silence (`fetch_failed` / `udp_failed`), never retried until patience.
+ * fix pass 2 F1), read like a silence (`fetch_failed` / `udp_failed`), never retried until patience. An
+ * attempt with no reply (a refusal or a silence) leaves the host's back-off as it was (`neutral`).
  * `callerSignal`: the receipt's own window, when the receipt replays the stored answer.
  * @param {string} announce @param {string} hash @param {AbortSignal | null} [callerSignal]
  * @returns {Promise<Response>}
