@@ -160,10 +160,11 @@ export function ownershipReadings (title) {
 
 /**
  * A title's main name: the words before its subtitle colon (`Cross Ange: Tenshi to Ryuu no Rondo`
- * is `Cross Ange`), spelled with the season the whole title states (`Show: Long Subtitle
+ * is `Cross Ange`), spelled with the season and part the whole title states (`Show: Long Subtitle
  * II` is `Show Season 2`). Releases name a long title so. Null when the title has no subtitle or
- * its head is no name of its own (`Re:Zero`, a bare format word), and when the part is the subtitle's (`Show: The Final Season
- * Part 2`, `Show: Arc Part 2`: a part of the installment the subtitle names, no part of `Show`).
+ * its head is no name of its own (`Re:Zero`, a bare format word), and when the part is the subtitle's, the head stating no season
+ * (`Show: The Final Season Part 2`, `Show: Arc Part 2`: a part of the installment the subtitle names, no part of `Show`; `Show II:
+ * Subtitle Part 2` is `Show II Part 2`).
  *
  * @param {string} title
  * @returns {string | null}
@@ -176,9 +177,10 @@ export function mainTitle (title) {
   const head = m[1].trim()
   const whole = canonicalTitle(text)
   const own = canonicalTitle(head)
-  if (own.base.length < 4 || own.base === whole.base || (own.part == null && whole.part > 1)) return null
+  if (own.base.length < 4 || own.base === whole.base || (own.part == null && own.season == null && whole.part > 1)) return null
   const season = own.season ?? whole.season
-  return `${head}${own.season == null && season > 1 ? ` Season ${season}` : ''}`
+  const part = own.part ?? whole.part
+  return `${head}${own.season == null && season > 1 ? ` Season ${season}` : ''}${own.part == null && part > 1 ? ` Part ${part}` : ''}`
 }
 
 /**

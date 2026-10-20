@@ -373,15 +373,14 @@ const copyWord = (word) => COPY_WORD.test(word) || TECHNICAL_BRACKET_TOKEN.test(
  * `Battle Behind the Scenes`) or with a version word after it, it marks the extra sharing the number.
  */
 function phraseNamesTitle (phrase, title, parts = []) {
-  const rest = phrase.words.join(' ').replace(WORK_KIND, ' ').replace(BONUS_KIND, ' ').replace(LONE_EXTRA_NOUN, ' ')
-  if (rest.split(/\s+/).every((word) => !word || copyWord(word) || /^(?:the|an?)$/i.test(word))) {
-    const bare = (text) => text.replace(/^(?:the|tv)(?=\w{4})/, '').replace(/\d+$/, '')
-    return phrase.keys.some((key) => [title, ...parts].some((part) => bare(part) === bare(key)))
-  }
   const content = phrase.words.filter((word) => !copyWord(word)).map(foldAlnum).filter((word) => word.length >= 4)
     .map((word) => word.length >= 6 ? word.replace(/(?:ing|ed|es|s)$/, '') : word)
-  return phrase.keys.some((key) => (key.includes(title) && title.length * 4 >= key.length * 3) || (title.includes(key) && key.length * 4 >= title.length * 3)) ||
+  const names = phrase.keys.some((key) => (key.includes(title) && title.length * 4 >= key.length * 3) || (title.includes(key) && key.length * 4 >= title.length * 3)) ||
     (content.length >= 2 && content.every((word) => title.includes(word)))
+  const rest = phrase.words.join(' ').replace(WORK_KIND, ' ').replace(BONUS_KIND, ' ').replace(LONE_EXTRA_NOUN, ' ')
+  if (!names || !rest.split(/\s+/).every((word) => !word || copyWord(word) || /^(?:the|an?)$/i.test(word))) return names
+  const bare = (text) => text.replace(/^(?:the|tv)(?=\w{4})/, '').replace(/\d+$/, '')
+  return phrase.keys.some((key) => [title, ...parts].some((part) => bare(part) === bare(key)))
 }
 
 // Nouns for a cut beside an episode that only a lone phrase after its number names (`- 05 - Uncut Scene`, `Episode 5 Summary`):
@@ -3804,11 +3803,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // A separately named arc is affirmative identity, even when it is not a direct
   // relation in the frozen graph (later arcs are often several hops away).
   if (unownedNamedArc(identityHeadline, allTargetTitles(target))) conflicts.push('wrong_named_arc')
-  // An extra's or a film's line stating two kinds of work in a row beyond its own names (`Show TV OVA`, `Show (TV Special)`, `Show OVA
-  // Special`, `Show Movie Special Edition`): which of the two works it holds is not said.
+  // An extra's or a film's line stating two kinds of work in a row beyond its own names (`Show OVA Special`, `Show Movie Special
+  // Edition`): which of the two works it holds is not said. (`TV` before a kind word says whose extra it is: `Show - TV OAD`.)
   if (['MOVIE', 'OVA', 'ONA', 'SPECIAL'].includes(format) &&
-    /\b(?:tv|ova|oad|ona|movie|film|specials?)[\s-]+(?:ova|oad|ona|movie|film|specials?)\b/i.test(ownMasked.split('/').at(-1).replace(/[()]/g, ' ')) &&
-    ![...allTargetTitles(target), ...(target?.nativeTitles || [])].some((alias) => /\b(?:tv|ova|oad|ona|movie|film|specials?)[\s-]+(?:ova|oad|ona|movie|film|specials?)\b/i.test(alias))) {
+    /\b(?:ova|oad|ona|movie|film|specials?)[\s-]+(?:ova|oad|ona|movie|film|specials?)\b/i.test(ownMasked.split('/').at(-1).replace(/[()]/g, ' ')) &&
+    ![...allTargetTitles(target), ...(target?.nativeTitles || [])].some((alias) => /\b(?:ova|oad|ona|movie|film|specials?)[\s-]+(?:ova|oad|ona|movie|film|specials?)\b/i.test(alias))) {
     uncertainties.push('unproven_work_kind')
   }
   const wantedYear = Number(target?.year)

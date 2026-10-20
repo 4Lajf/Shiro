@@ -2969,13 +2969,14 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   }
   assert.notEqual(listing('[Grp] Lantern no Basket OVA Would You Like To Chat.mkv', { ...chat, format: 'TV' }).verdict, 'verified', "a series' name takes no kind word")
   // Round 32 ruling: a sibling extra's kind word beside the target's own subtitle names the target (a special spelled with `OVA`), unless
-  // the words are a sibling's own name; two kind words in a row name neither (neg:r15_rv3kind2: `TV OVA`, `OVA Special`).
+  // the words are a sibling's own name; two kind words in a row name neither (`OVA Special`).
   assert.equal(listing('[Grp] Lantern no Basket OVA Would You Like To Chat.mkv', { ...chat, format: 'SPECIAL' }).verdict, 'verified', 'an OVA kind word for a special')
   assert.notEqual(listing('[Grp] Lantern no Basket Special Would You Like To Chat.mkv', chat).verdict, 'verified', "the sibling special's own name (`Lantern no Basket Special`)")
-  for (const line of ['[Grp] Lantern no Basket OVA Special Would You Like To Chat.mkv', '[Grp] Lantern no Basket TV OVA Would You Like To Chat.mkv',
-    '[Grp] Lantern no Basket: Oshaberi Demo Shimasen ka (TV OVA) - 01 [1080p].mkv']) {
+  for (const line of ['[Grp] Lantern no Basket OVA Special Would You Like To Chat.mkv', '[Grp] Lantern no Basket: Oshaberi Demo Shimasen ka (OVA Special) - 01 [1080p].mkv']) {
     assert.ok(listing(line, chat).uncertainties.includes('unproven_work_kind'), line)
   }
+  // `TV` before the kind word says whose extra it is (the real `ISUCA - TV OAD`, ruled verify in round 29).
+  assert.ok(!listing('[Grp] Lantern no Basket TV OVA Would You Like To Chat.mkv', chat).uncertainties.includes('unproven_work_kind'), 'TV OVA')
   const root = "[Grp] Lantern no Basket Complete Series (S01+S02+Movies+OVAs) (Lantern's Basketball)"
   const files = ["[Grp] Lantern no Basket OVA/[Grp] Lantern no Basket OVA Let's Chat.mkv", '[Grp] Lantern no Basket OVA/[Grp] Lantern no Basket OVA Would You Like To Chat.mkv',
     ...['01', '02', '03'].map((n) => `[Grp] Lantern no Basket Season 01/[Grp] Lantern no Basket - ${n}.mkv`)].map((path, i) => ({ path: `${root}/${path}`, length: 2e8 + i }))
@@ -3100,4 +3101,8 @@ console.log('identity audit selftests passed: CRC32, own-count renumbering, sing
   const titles = ['Lantern Kyojin: The Final Season Part 2']
   const part = { ...tv, anilistId: 650, nextEpisode: 1, title: titles[0], rawSearchTitles: titles, titles }
   assert.notEqual(listing('[Grp] Lantern Kyojin Part 2 - 01 [1080p].mkv', part).verdict, 'verified', "the subtitle's part")
+  // A head stating its season keeps the part (`Lantern Tensei II: Isekai Part 2` is `Lantern Tensei II Part 2`).
+  const titled = ['Lantern Tensei II: Isekai Ittara Part 2']
+  const second = { ...tv, anilistId: 651, nextEpisode: 1, seasonHint: 2, title: titled[0], rawSearchTitles: titled, titles: titled }
+  assert.equal(listing('[Grp] Lantern Tensei II Part 2 - 01 [1080p].mkv', second).verdict, 'verified', "the head's season and its part")
 }
