@@ -198,7 +198,7 @@ const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
-const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -3482,7 +3482,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   const replayKey = jsonSha256([candidatePool, target, cacheEvidence, seederReceipts,
     deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? deliveryAttemptedFamilies : null,
     ...(oversizeFallback ? ['oversizeFallback'] : []),
-    ...(oversizeFallback && !fallbackLanguageOversize ? ['fallbackLanguageOversize:false'] : []),
+    ...(!fallbackLanguageOversize ? ['fallbackLanguageOversize:false'] : []),
     ...(confirmListingZeros ? ['confirmListingZeros'] : []),
     ...(sizeBandUnits !== 'decimal' ? [`sizeBandUnits:${sizeBandUnits}`] : []),
     ...(packSizeBySelectedFiles ? ['packSizeBySelectedFiles'] : []),
@@ -3763,9 +3763,6 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const sizeRefusedVerified = new Set()
   // ...and the bytes per episode the replayed verdict measured, by which the oversized tier orders them.
   const sizeRefusedBytes = new Map()
-  const repickSize = () => sizeRefused.size ? { ...pickerSize, selectedFilesOverBand: [...sizeRefused],
-    ...(sizeRefusedVerified.size ? { selectedFilesVerified: [...sizeRefusedVerified] } : {}),
-    ...(sizeRefusedBytes.size ? { selectedFilesBytesPerEpisode: Object.fromEntries(sizeRefusedBytes) } : {}) } : pickerSize
   const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
@@ -3798,7 +3795,19 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
   let holdSizeBand = false
   if (privateOut) privateOut.held = () => holdSizeBand
-  const repickOversize = () => oversizeFallback && !holdSizeBand
+  // A re-pick's ledger is the walk's own (verifiedSelection.js repickLedger, the one definition both call), read back as
+  // replayStrictPicker's arguments, so the replay cannot drift from the walk it replays.
+  const repick = (narrowed, hold = holdSizeBand) => {
+    const pl = repickLedger(oversizeFallback ? {} : { oversizeFallback: false }, { attemptedFamilies, overBand: sizeRefused,
+      overBandVerified: sizeRefusedVerified, overBandBytes: sizeRefusedBytes, holdSizeBand: hold, narrowed, fullPoolFallbackLanguage,
+      autoGrabSize: canonicalStrictAutograbPolicy().settings.autoGrabSize })
+    return { families: attemptedFamilies && (pl.deliveryAttemptedFamilies || Object.create(null)), oversize: pl.oversizeFallback !== false,
+      language: pl.fallbackLanguageOversize !== false,
+      size: pl.selectedFilesOverBand ? { ...pickerSize, selectedFilesOverBand: pl.selectedFilesOverBand,
+        ...(pl.selectedFilesVerified ? { selectedFilesVerified: pl.selectedFilesVerified } : {}),
+        ...(pl.selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode: pl.selectedFilesBytesPerEpisode } : {}) } : pickerSize }
+  }
+  const repickOversize = () => repick(true).oversize
   // Mirrors fullPoolFallbackLanguage: attempt 0 is the full-pool pick. A later re-pick (in-loop
   // and terminal) that lands on the RAW / non-English pass may open the oversized tier only
   // when that full-pool pick itself came from that pass.
@@ -3813,10 +3822,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (!repickOversize() || undeliverableProbed || !undeliverable.length ||
         !canonicalStrictAutograbPolicy().settings.autoGrabSize) return []
     undeliverableProbed = true
+    const probed = repick(false, false)
     const probe = await replayStrictPicker(undeliverable, target, null, cacheEvidence,
-      profile.seederScrapes ? [] : null, attemptedFamilies, null, false, true, !!profile.confirmListingZeros,
+      profile.seederScrapes ? [] : null, probed.families, null, false, true, !!profile.confirmListingZeros,
       // The band's own question (bandSurvivesOutsideWalk): the pack tier is no survivor.
-      { ...repickSize(), packSizeBySelectedFiles: false })
+      { ...probed.size, packSizeBySelectedFiles: false })
     if (probe.kind !== 'ok') return probe.issues
     if (probe.result?.ok && probe.result.item) holdSizeBand = true
     return []
@@ -3849,9 +3859,11 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       const probeIssues = await probeUndeliverable()
       if (probeIssues.length) return probeIssues
     }
+    // Attempt 0 is the full-pool pick; every later one is a narrowed re-pick.
+    const ledgerNow = repick(index > 0)
     const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
-      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, attemptedFamilies, index === 0 ? validatedInitialPicker : null, repickOversize(),
-      index === 0 || fullPoolFallbackLanguage, !!profile.confirmListingZeros, repickSize())
+      profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, ledgerNow.families, index === 0 ? validatedInitialPicker : null, ledgerNow.oversize,
+      ledgerNow.language, !!profile.confirmListingZeros, ledgerNow.size)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
     if (index === 0) fullPoolFallbackLanguage = !!(result.ok && result.item?.fallbackLanguage)
@@ -4019,9 +4031,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   }
   const probeIssues = await probeUndeliverable()
   if (probeIssues.length) return probeIssues
+  const terminal = repick(true)
   const next = await replayStrictPicker(remaining, target, null, cacheEvidence,
-    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, attemptedFamilies, null, repickOversize(),
-    fullPoolFallbackLanguage, !!profile.confirmListingZeros, repickSize())
+    profile.seederScrapes ? ledger.terminalPick?.seederScrapes || [] : null, terminal.families, null, terminal.oversize,
+    terminal.language, !!profile.confirmListingZeros, terminal.size)
   if (next.kind !== 'ok') return next.issues
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']

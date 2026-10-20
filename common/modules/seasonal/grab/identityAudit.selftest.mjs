@@ -103,7 +103,9 @@
 // an extra's own kind word only, a subtitle waiver for an extra's file alone, a related title joined by `&` is one work),
 // strict-title-v104 / strict-file-v111 / audit-target-v57 (review round 32, fix pass 1: own-season runs of an own episode-length extra,
 // listing folders, crossed spellings keeping their season, TVDB film slots, respelled stated seasons, note phrases and title parts,
-// doubled kind words, a main name's part); see aliasOwnership.selftest.mjs).
+// doubled kind words, a main name's part), strict-title-v105 / strict-file-v112 (review round 32, fix pass 2: installments told apart
+// by closing marks, a first season numbered on into its sequel OVA run, an extra's kind word with its extras, one-work listings); see
+// aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -116,8 +118,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v104')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v111')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v105')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v112')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3106,3 +3108,36 @@ console.log('identity audit selftests passed: CRC32, own-count renumbering, sing
   const second = { ...tv, anilistId: 651, nextEpisode: 1, seasonHint: 2, title: titled[0], rawSearchTitles: titled, titles: titled }
   assert.equal(listing('[Grp] Lantern Tensei II Part 2 - 01 [1080p].mkv', second).verdict, 'verified', "the head's season and its part")
 }
+// ---- review round 32, fix pass 2 (strict-title-v105 / strict-file-v112) --------------------------------------------------------------
+// A franchise telling installments apart by closing marks (`Lantern!`, then `Lantern!!`): a line closing an own title in its own run, a
+// single mark too, names that installment; a related title closed in the target's run (`Lamp Club!!`) names the target.
+{
+  const first = { ...tv, anilistId: 660, format: 'OVA', episodes: 2, nextEpisode: 1, title: 'Lanternbu!', rawSearchTitles: ['Lanternbu!', 'Lamp Club'],
+    titles: ['Lanternbu!', 'Lamp Club'], relatedTitles: [{ id: 661, relationType: 'SEQUEL', format: 'OVA', episodes: 2, year: 2015, titles: ['Lanternbu!!'] }] }
+  const second = { ...tv, anilistId: 661, format: 'OVA', episodes: 2, nextEpisode: 1, title: 'Lanternbu!!', rawSearchTitles: ['Lanternbu!!'], titles: ['Lanternbu!!'],
+    relatedTitles: [{ id: 660, relationType: 'PREQUEL', format: 'OVA', episodes: 2, year: 2014, titles: ['Lanternbu!', 'Lamp Club'] }] }
+  assert.ok(!listing('[Grp] Lanternbu! Ep._1 [Subbed].mp4', first).uncertainties.includes('unproven_alias_ownership'), 'one mark, the first')
+  assert.ok(!listing('[Grp] Lanternbu!! (Lamp Club!!) - 01 [DVD].mkv', second).conflicts.some((c) => c.startsWith('wrong_sibling')), 'Lamp Club!!')
+  assert.ok(listing('[Grp] Lanternbu!! - 01 [DVD].mkv', first).conflicts.includes('wrong_punctuation_season'), 'the second, refused')
+}
+// A first season's pack numbering on into its one sequel, an OVA run AniDB keeps as its specials (`- 01..20`, 13 and 7): its own files.
+{
+  const own = { ...tv, anilistId: 670, episodes: 13, nextEpisode: 13, episodeTitles: { own: [], other: [], unplaced: 7 },
+    relatedTitles: [{ id: 671, relationType: 'SEQUEL', format: 'OVA', episodes: 7, year: 2004, titles: ['Example Saga OVA'] }] }
+  const files = Array.from({ length: 20 }, (_, i) => ({ path: `[Grp] Example Saga/[Grp] Example Saga Ep${String(i + 1).padStart(2, '0')}.mkv`, length: 3e8 }))
+  const proof = manifestProof('[Grp] Example Saga [DVD]', own, { infoHash: hash, name: '[Grp] Example Saga', files })
+  assert.deepEqual([proof.verdict, proof.selectedFileIndexes], ['verified', [12]])
+}
+// An extra's own kind word with its bonus cuts joined (`Show (2010) - OVA + EXTRAS`) lists no other work; a listing's members naming the
+// target each (`Show (Season 02) + NC OP & NC ED + OST ... Own Romaji`), its bonus and soundtrack aside, are one work; `&` for the title's `and`.
+{
+  const ova = { ...tv, anilistId: 680, format: 'OVA', episodes: 2, nextEpisode: 1, year: 2010, title: 'LANTERN PISTOLS', rawSearchTitles: ['LANTERN PISTOLS'], titles: ['LANTERN PISTOLS'] }
+  const files = [{ path: '[Grp] Lantern Pistols (2010) - OVA + EXTRAS/[Grp] Lantern Pistols - 01 (DVD).mkv', length: 3e8 },
+    { path: '[Grp] Lantern Pistols (2010) - OVA + EXTRAS/[Grp] Lantern Pistols - 02 (DVD).mkv', length: 3e8 },
+    { path: '[Grp] Lantern Pistols (2010) - OVA + EXTRAS/[Grp] Lantern Pistols - NCOP (DVD).mkv', length: 3e7 }]
+  assert.equal(manifestProof('[Grp] Lantern Pistols (2010) - OVA + EXTRAS', ova, { infoHash: hash, name: '[Grp] Lantern Pistols (2010) - OVA + EXTRAS', files }).verdict, 'verified')
+  const anded = { ...tv, anilistId: 681, nextEpisode: 4, title: 'Lamp and Wick: Summon', rawSearchTitles: ['Lamp and Wick: Summon'], titles: ['Lamp and Wick: Summon'] }
+  const bare = Array.from({ length: 12 }, (_, i) => ({ path: `[Grp] Lamp & Wick: Summon S1 (1080p)/${i + 1}.mkv`, length: 3e8 }))
+  assert.equal(manifestProof('[Grp] Lamp & Wick: Summon S1 (1080p)', anded, { infoHash: hash, name: '[Grp] Lamp & Wick: Summon S1 (1080p)', files: bare }).verdict, 'verified', '& for and')
+}
+console.log('identity audit round 32 pass 2: closing-mark installments, a first season numbered on into its OVA run, own kind word with extras, one-work listings')
