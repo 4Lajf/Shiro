@@ -237,6 +237,8 @@ const TORRENT_MANIFEST_TIMEOUT_MS = 8000
 const TORRENT_METADATA_RESOLVER_BUDGET_MS = 45_000
 /** Transport v11: the unbounded first metadata pass (R2) still ends; a request past its patience defers the row first. */
 const STRICT_METADATA_PREFETCH_BUDGET_MS = 6 * 60 * 60_000
+/** Transport v11: how many times the bounded metadata pass (stored answers only) may run before its result counts. */
+const STRICT_BOUNDED_METADATA_TRIES = 4
 const TORRENT_METADATA_DEADLINE_CLOSE_RESERVE_MS = 250
 const TORRENT_MANIFEST_MAX_BYTES = 12 * 1024 * 1024
 const TORRENT_MANIFEST_GAP_MS = 250
@@ -3505,6 +3507,16 @@ async function verifySelectedTorrentFiles (selected, target, options = {}) {
         resolverBudgetMs: STRICT_METADATA_PREFETCH_BUDGET_MS
       })
     } catch {}
+    // The bounded pass only replays stored answers, but its 45 s budget is still wall-clock: a
+    // busy machine (or another lane holding a key) can run it out on local work alone. That is
+    // never an answer: run it again (every answer is a store hit) before its result counts.
+    let bounded = null
+    for (let tries = 0; tries < STRICT_BOUNDED_METADATA_TRIES; tries++) {
+      bounded = await verifySelectedTorrentFilesPass(selected, target, options)
+      if (bounded?.metadataResolver?.deadlineExhausted !== true) break
+      console.warn(`  bounded metadata pass ran out of its budget on stored answers (try ${tries + 1}); running it again`)
+    }
+    return bounded
   }
   return verifySelectedTorrentFilesPass(selected, target, options)
 }
