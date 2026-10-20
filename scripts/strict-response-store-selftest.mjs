@@ -780,6 +780,31 @@ try {
       assert.ok(reader.get(key, 'A'), 'an unscoped answer is shared')
     }
   })
+
+  await ok('a nyaa Elasticsearch-backend 400 is never kept as an answer, and one an older store kept is never served', async () => {
+    const ES_TIMEOUT = 'Elasticsearch has encountered an error: ConnectionTimeout caused by - ReadTimeoutError(Read timed out. (read timeout=10))'
+    const bytes = new TextEncoder().encode(ES_TIMEOUT)
+    const url = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=strained'
+    const key = responseStoreKey({ url })
+    const dir = fresh('backend-error')
+    const store = openResponseStore({ dir, lane: 'main' })
+    assert.throws(() => store.put({ key, method: 'GET', url, status: 400, bytes, attempts: 1 }), /response_store_entry_backend_error/)
+    assert.equal(store.lookup(key), null)
+    store.close()
+    // An older store kept one (written by hand here, as a9a31872..f6e4cf33 did): a miss, so the network is asked.
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    fs.mkdirSync(path.join(dir, 'bodies', sha.slice(0, 2)), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'bodies', sha.slice(0, 2), `${sha}.gz`), (await import('node:zlib')).gzipSync(bytes))
+    fs.appendFileSync(path.join(dir, 'index-old.jsonl'), JSON.stringify({ v: 1, key, method: 'GET', url, status: 400, headers: {}, finalUrl: null,
+      bodySha256: sha, byteLength: bytes.byteLength, fetchedAt: new Date(realNow()).toISOString(), attempts: 1, origin: 'network', lane: 'old' }) + '\n')
+    const again = openResponseStore({ dir, lane: 'main' })
+    assert.equal(again.lookup(key), null, 'never served from the run store')
+    again.close()
+    const pinnedDir = path.join(fresh('backend-error-pinned'), 'responses')
+    const pinned = openResponseStore({ dir: pinnedDir, lane: 'main', reuseFrom: dir })
+    assert.equal(pinned.lookup(key), null, 'never served from a --reuse-from store')
+    pinned.close()
+  })
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 }

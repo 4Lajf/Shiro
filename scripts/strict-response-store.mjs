@@ -64,6 +64,33 @@ export function storableAnswerStatus (status) {
   return code >= 200 && code < 500 && code !== 408 && code !== 425 && code !== 429
 }
 
+/** The text nyaa's search page answers with when its Elasticsearch backend fails (HTTP 400). */
+export const NYAA_BACKEND_ERROR_PREFIX = 'Elasticsearch has encountered an error:'
+
+/**
+ * Whether a nyaa / sukebei answer is its search BACKEND failing, not nyaa answering the query:
+ * a 4xx whose body is nyaa's Elasticsearch error page (`NYAA_BACKEND_ERROR_PREFIX`), for any error
+ * but the one that names the query itself (`RequestError(400, ...)` / `TransportError(4xx, ...)`,
+ * 429 excepted). Live (speed pass, 2026-10-20): at ~6 nyaa starts/s across the pool, 33 of 450
+ * searches got "ConnectionTimeout ... Read timed out" with HTTP 400, and the same URLs were 200 in
+ * another run. Such an answer has not been given yet: it is retried, never stored, never served.
+ * `url` (optional): another host's answer is never one.
+ * @param {{ url?: string | null, status: unknown, bytes: Uint8Array | null | undefined }} answer
+ */
+export function nyaaBackendErrorAnswer ({ url = null, status, bytes }) {
+  const code = Number(status)
+  if (!(code >= 400 && code <= 499) || !bytes || !bytes.byteLength) return false
+  if (url != null) {
+    let host = ''
+    try { host = new URL(String(url)).hostname.toLowerCase() } catch (_) {}
+    if (host !== 'nyaa.si' && host !== 'sukebei.nyaa.si') return false
+  }
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 4096)).toString('utf8').replace(/^﻿/, '').trim()
+  if (!head.startsWith(NYAA_BACKEND_ERROR_PREFIX)) return false
+  const error = head.slice(NYAA_BACKEND_ERROR_PREFIX.length).trim()
+  return !/^(?:RequestError|TransportError)\(\s*4(?!29)\d\d\b/.test(error)
+}
+
 /**
  * The URL a key is computed from: WHATWG-normalised, fragment dropped, query parameters in a
  * stable order. Only the key uses it; the request itself is sent exactly as the caller built it.
@@ -610,7 +637,9 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     const entry = index.get(key, scope)
     if (!entry || (notBefore != null && entry.fetchedAt < notBefore)) return null
     const bytes = readStoredBody(root, entry.bodySha256)
-    return bytes && bytes.byteLength === entry.byteLength ? { entry, bytes } : null
+    if (!bytes || bytes.byteLength !== entry.byteLength) return null
+    // An older store may hold a nyaa backend failure kept as an answer: never served (asked again).
+    return nyaaBackendErrorAnswer({ status: entry.status, bytes }) ? null : { entry, bytes }
   }
 
   return {
@@ -642,6 +671,7 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
       if (!source) return null
       const bytes = reuse.readBody(source.bodySha256)
       if (!bytes || bytes.byteLength !== source.byteLength) return null
+      if (nyaaBackendErrorAnswer({ status: source.status, bytes })) return null
       const full = reuse.full(source)
       if (!full || full.bodySha256 !== source.bodySha256) return null
       writeBody(root, source.bodySha256, bytes)
@@ -665,6 +695,8 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
       }
       const issue = responseStoreEntryIssue(entry)
       if (issue) throw new Error(`response_store_${issue}`)
+      // A nyaa search backend failure is not an answer (the transport retries it): never kept.
+      if (nyaaBackendErrorAnswer({ url, status, bytes })) throw new Error('response_store_entry_backend_error')
       writeBody(root, bodySha256, bytes)
       append(entry)
       stats.stored++

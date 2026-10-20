@@ -63,6 +63,8 @@ import {
   answerDrivenSearchCounted,
   answerDrivenSearchFailureReason,
   NYAA_QUERY_REFUSED_STATUSES,
+  NYAA_BACKEND_ERROR,
+  nyaaBackendErrorAnswer,
   isServedRetryableError,
   isServedRetryableStatus,
   parseRetryAfterMs,
@@ -112,6 +114,11 @@ export function isUnansweredOutcome (status, bytes) {
 }
 /** v11: how often a lane waiting on another lane's claimed key looks for its stored answer. */
 const STORE_CLAIM_POLL_MS = 100
+/**
+ * The egress pool's code for an origin answer it would not keep (an IP literal in it: strict-egress.mjs
+ * `STRICT_EGRESS_IP_IN_ANSWER`). The origin DID answer, so it is not a proxy-level failure.
+ */
+const STRICT_EGRESS_IP_IN_ANSWER_CODE = 'EGRESS_IP_IN_ANSWER'
 // v9: nyaa.si stays the primary search and NyaaCacheV2 answers only a failed nyaa.si request
 // (the failed record names its fallback in `recoveredBy`); Anime Tosho NEW's Torznab route by
 // MAL id runs first; the `.org` archive route is gone; the Anime Tosho hosts sit behind the
@@ -1373,6 +1380,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
       // this request going unanswered, so it never decides whether this request is served.
       state.patienceStarted = now()
       if (torrentCandidate) torrentHit = await torrentCache.lookup(storeRequest.rawUrl)
+      // No IP rotation around a throttle (owner's rule): once an attempt reached the origin through an
+      // egress and was not served (a 429, a 5xx, a challenge, a Retry-After, a backend error, a timeout),
+      // every later attempt of this request goes out on that same egress, after its back-off and pause,
+      // for as long as it is live. Only a proxy-level failure (no answer from the origin) leaves the
+      // choice free; a retired egress releases the pin.
+      let pinnedEgress = null
       for (let number = 1; ; number++) {
         if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
         if (caller?.aborted) throw callerError()
@@ -1389,6 +1402,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
           try {
             if (typeof egress.choices === 'function') egressChoices = egress.choices(pacingHost)
             else egressLabel = egress.route(pacingHost)
+            if (egressChoices && pinnedEgress && (typeof egress.isLive !== 'function' || egress.isLive(pinnedEgress))) {
+              egressLabel = pinnedEgress
+              egressChoices = null
+            }
           } catch (error) { egressError = error }
         }
         // R5: the run's per-host politeness (shared by every lane) gates each network attempt.
@@ -1536,16 +1553,27 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // The host as a whole (every request, every lane): an attempt it has not answered grows
         // the gap before anyone's next attempt to it, an answer resets it, and a Retry-After
         // pauses it. Only when attempts start changes, never which answers are used.
+        const notServed = verdict.outcome === 'retry'
+        // A 429 or a Retry-After: the host throttling this IP. Run-wide signal over the pool (the pacer holds
+        // every new pooled request until this IP may start again; S4 steps the active IPs down at once).
+        const throttled = notServed && (attempt.status === 429 || (Number.isFinite(retryAfterMs) && retryAfterMs > 0))
+        // The origin (not the proxy) left this attempt unserved: the request stays on this IP from now on.
+        const proxyLevel = thrown != null && thrown.egressCode != null && thrown.egressCode !== STRICT_EGRESS_IP_IN_ANSWER_CODE
+        if (egressLabel && notServed && !proxyLevel) pinnedEgress = egressLabel
         if (hostPacer?.noteOutcome && pacingHost && !fromTorrentStore) {
-          const failed = verdict.outcome === 'retry'
           try {
-            hostPacer.noteOutcome(pacingHost, { failed, retryAfterMs: failed ? retryAfterMs : null, ...(egressLabel ? { egress: egressLabel } : {}) })
+            hostPacer.noteOutcome(pacingHost, { failed: notServed, retryAfterMs: notServed ? retryAfterMs : null,
+              ...(egressLabel ? { egress: egressLabel, throttled } : {}) })
           } catch (_) {}
         }
         // Speed pass S4: a pooled attempt's answer (or timeout) feeds the run's adaptive back-off,
-        // which only changes how many IPs are in use and when attempts start.
+        // which only changes how many IPs are in use and when attempts start. `served: false` with a status
+        // is the origin not answering yet (429, 5xx, a backend-error 400, a challenge, an unparsable 200).
         if (egressLabel && typeof egress?.noteOutcome === 'function') {
-          try { egress.noteOutcome({ host: pacingHost, status: attempt.status ?? null, timeout: attempt.timeout === true }) } catch (_) {}
+          try {
+            egress.noteOutcome({ host: pacingHost, status: attempt.status ?? null, timeout: attempt.timeout === true,
+              served: !notServed, throttled })
+          } catch (_) {}
         }
         if (verdict.outcome === 'served' || verdict.outcome === 'answer') {
           attempt.ok = verdict.outcome === 'served'
@@ -1822,6 +1850,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         if (isServedRetryableStatus(status, response?.headers)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
         if (allowHttp404 && status === 404) return { outcome: 'answer', error: 'HTTP 404', value: { text: new TextDecoder().decode(bytes) } }
+        // nyaa's search BACKEND failing (its Elasticsearch error page, sent as a 400) has not answered the
+        // query yet: retried like a 5xx, never kept as "no rows" (it grows with the load on nyaa).
+        if (refusedStatuses.length && nyaaBackendErrorAnswer({ url, status, bytes })) {
+          return { outcome: 'retry', error: `HTTP ${status}:${NYAA_BACKEND_ERROR}` }
+        }
         // A host's answer about this one request (nyaa refusing a query): stored, and read by the caller.
         if (refusedStatuses.includes(status)) return { outcome: 'answer', error: `HTTP ${status}`, value: { text: '', parsed: undefined, refused: status } }
         return { outcome: 'fail', error: `HTTP ${status || 0}` }

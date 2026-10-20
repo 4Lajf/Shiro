@@ -22,7 +22,11 @@ import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse
 import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
 import { createHash } from 'node:crypto'
-import { RESPONSE_STORE_RECORD_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus } from './strict-response-store.mjs'
+import { RESPONSE_STORE_RECORD_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus, nyaaBackendErrorAnswer } from './strict-response-store.mjs'
+
+/** A nyaa 400 that is its search backend failing (`nyaaBackendErrorAnswer`) is not an answer: retried, never stored. */
+export { nyaaBackendErrorAnswer }
+export const NYAA_BACKEND_ERROR = 'nyaa_backend_error'
 
 export const STRICT_AUTOGRAB_TRANSPORT_V11 = 'strict-autograb-transport-v11'
 /** v3 (transport v11): no NyaaCacheV2 recoveries and no breaker skips exist; a deferred request is a hole. */
@@ -457,10 +461,12 @@ export function answerDrivenSearchCounted (request) {
  * any request (answer-driven runs have none), no cache route, no breaker skip, and a deferred
  * run names the request that ran out of patience. Returns issue codes.
  * @param {any} trace
- * @param {{ policy?: ReturnType<typeof servedRetryPolicy>, requireStore?: boolean }} [opts]  `policy`: tests only; a
- *   certified trace carries the default. `requireStore`: the report's rule that a certified row's answers are stored (R5).
+ * @param {{ policy?: ReturnType<typeof servedRetryPolicy>, requireStore?: boolean, storedBody?: ((sha256: string) => Uint8Array | null) | null }} [opts]
+ *   `policy`: tests only; a certified trace carries the default. `requireStore`: the report's rule that a certified row's
+ *   answers are stored (R5). `storedBody`: the run store's body reader; with it, a nyaa search kept as a final
+ *   refusal must be nyaa answering the query, not its backend failing (`nyaaBackendErrorAnswer`).
  */
-export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY, requireStore = false } = {}) {
+export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY, requireStore = false, storedBody = null } = {}) {
   const issues = []
   const requests = Array.isArray(trace?.requests) ? trace.requests : []
   if (!samePolicy(trace?.retryPolicy, policy)) issues.push('transport_retry_policy_invalid')
@@ -482,6 +488,18 @@ export function answerDrivenTraceIssues (trace, { policy = SERVED_RETRY_POLICY, 
     }
     if (request?.attempts?.some?.(attempt => attempt?.terminal === 'host_deadline_aborted' || attempt?.error === 'host_deadline_aborted')) {
       issues.push('transport_host_deadline_invalid'); break
+    }
+  }
+  if (typeof storedBody === 'function') {
+    // A final refusal is nyaa answering the query, never its search backend failing (a 400 whose body is
+    // the Elasticsearch error page is retried until served): the stored body decides, and one that
+    // cannot be read is not taken on trust.
+    for (const request of requests) {
+      if (!nyaaSearchQueryRefused(request)) continue
+      let bytes = null
+      try { bytes = storedBody(String(request.store?.bodySha256 || request.sha256 || '')) } catch (_) { bytes = null }
+      if (!bytes) { issues.push('transport_nyaa_refusal_body_missing'); break }
+      if (nyaaBackendErrorAnswer({ url: request.url, status: request.status, bytes })) { issues.push('transport_nyaa_backend_error_final'); break }
     }
   }
   const deferred = requests.filter(request => request?.deferred != null)

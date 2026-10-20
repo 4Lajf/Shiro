@@ -33,6 +33,14 @@ const { seadexTorrentsFromResponse } = await import('../common/modules/anime/sea
 
 const FAKE = Object.freeze({ host: 'proxy-host.fake.invalid', username: 'fake-user-q7', password: 'fake-pass-z9', stickyPorts: { first: 10001, last: 10100 } })
 const FAST_POLICY = { baseDelayMs: 5, maxDelayMs: 20 }
+/** One nyaa RSS row (a served search answer). */
+const ONE_RSS = `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:nyaa="https://nyaa.si/xmlns/nyaa" version="2.0"><channel><title>Nyaa</title><link>https://nyaa.si/</link>
+<item><title>[Group] Strained Show - 01 (1080p)</title><link>https://nyaa.si/download/7.torrent</link><guid isPermaLink="true">https://nyaa.si/view/7</guid>
+<pubDate>Thu, 30 Apr 2026 20:46:07 -0000</pubDate><nyaa:seeders>10</nyaa:seeders><nyaa:leechers>0</nyaa:leechers><nyaa:downloads>0</nyaa:downloads>
+<nyaa:infoHash>${'a'.repeat(40)}</nyaa:infoHash><nyaa:categoryId>1_2</nyaa:categoryId><nyaa:category>Anime - English-translated</nyaa:category>
+<nyaa:size>1.3 GiB</nyaa:size><nyaa:comments>0</nyaa:comments><nyaa:trusted>Yes</nyaa:trusted><nyaa:remake>No</nyaa:remake></item>
+</channel></rss>`
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-egress-'))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -226,9 +234,10 @@ await ok('a Retry-After on one egress pauses that egress only', async () => {
   const record = transport.takeOutOfRunTrace().requests[0]
   assert.equal(record.attempts.length, 2)
   assert.equal(record.attempts[0].status, 429)
-  // S1: the retry went out on another, free IP; each attempt's own label is kept (the politeness gate's input).
-  assert.deepEqual(record.egressAttempts, ['dc-10001', 'dc-10002'])
-  assert.equal(record.egress, 'dc-10002')
+  // A throttled request is never moved to another IP: its retry waits out dc-10001's pause there
+  // (the owner's rule: no IP rotation around a rate limit). Each attempt's own label is kept.
+  assert.deepEqual(record.egressAttempts, ['dc-10001', 'dc-10001'])
+  assert.equal(record.egress, 'dc-10001')
   assert.equal(servedRequestIssue(record), null)
   await egress.close()
 })
@@ -736,8 +745,8 @@ await ok('S4: nyaa throttling above the baseline lowers the active IPs step by s
     dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, log: line => lines.push(line) })
   const active = () => egress.choices('nyaa.si')()
   assert.equal(active().length, 8)
-  for (let i = 0; i < 20; i++) egress.noteOutcome({ host: 'nyaa.si', status: i % 4 === 0 ? 429 : 200 })
-  assert.equal(egress.adaptive.active, 6, '5/20 throttled (25 %) trips one step of 2')
+  for (let i = 0; i < 20; i++) egress.noteOutcome({ host: 'nyaa.si', status: i % 4 === 0 ? 503 : 200 })
+  assert.equal(egress.adaptive.active, 6, '5/20 not served (25 %) trips one step of 2')
   assert.deepEqual(active(), ['dc-10001', 'dc-10002', 'dc-10003', 'dc-10004', 'dc-10005', 'dc-10006'])
   for (let i = 0; i < 20; i++) egress.noteOutcome({ host: 'sukebei.nyaa.si', status: i % 3 === 0 ? null : 200, timeout: i % 3 === 0 })
   assert.equal(egress.adaptive.active, 4, 'timeouts count too')
@@ -750,9 +759,121 @@ await ok('S4: nyaa throttling above the baseline lowers the active IPs step by s
   egress.noteOutcome({ host: 'nyaa.si', status: 200 })
   assert.equal(egress.adaptive.active, 6)
   assert.equal(lines.length, 3)
-  assert.match(lines[0], /^\[egress-adapt\] nyaa 429\/5xx\/timeout 5\/20 .*active IPs 8 -> 6 of 8$/)
+  assert.match(lines[0], /^\[egress-adapt\] nyaa not served 5\/20 .*active IPs 8 -> 6 of 8$/)
   assert.deepEqual(egress.summary().adaptive.changes.map(row => [row.from, row.to]), [[8, 6], [6, 4], [4, 6]])
   await egress.close()
+})
+
+await ok('no IP rotation around a throttle: a 429 / 5xx / backend-error request retries on its own IP only; a 429 holds every new pooled request', async () => {
+  const ES = 'Elasticsearch has encountered an error: ConnectionTimeout caused by - ReadTimeoutError(Read timed out. (read timeout=10))'
+  const origin = scriptedPool(({ url, label, n }) => {
+    if (url.endsWith('/view/601') && n <= 2) return { status: 429, body: 'slow down', headers: { 'retry-after': '1' } }
+    if (url.endsWith('/view/602') && n === 1) return { status: 503, body: 'unavailable' }
+    if (url.includes('q=strained') && n === 1) return { status: 400, body: ES }
+    if (url.includes('q=strained')) return { status: 200, body: ONE_RSS }
+    return { status: 200, body: `<html>${new URL(url).pathname}</html>` }
+  })
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 3, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, adaptive: false })
+  const store = openResponseStore({ dir: path.join(tmp, 'no-rotation'), lane: 'main' })
+  const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+  const show = (id) => { const t = showTransport({ egress, id, store, pacer }); t.takeOutOfRunTrace({ rowStart: true, rowId: id }); return t }
+  // A 429 (Retry-After 1 s), twice: every attempt stays on the IP that was throttled.
+  const a = show(61)
+  const first = a.fetchPostCascadeVerification('https://nyaa.si/view/601')
+  // Another show's request, queued once the first 429 is in: it waits out the throttle, on any IP.
+  await sleep(120)
+  const throttledAt = origin.calls.find(call => call.url.endsWith('/view/601')).at
+  const b = show(62)
+  await b.fetchPostCascadeVerification('https://nyaa.si/view/699')
+  assert.equal((await first).status, 200)
+  const aRecord = a.takeOutOfRunTrace().requests[0]
+  assert.deepEqual(aRecord.attempts.map(x => x.status), [429, 429, 200])
+  assert.deepEqual(aRecord.egressAttempts, ['dc-10001', 'dc-10001', 'dc-10001'], 'a throttled request is never re-granted on another label')
+  const bStart = origin.calls.find(call => call.url.endsWith('/view/699')).at
+  assert.ok(bStart - throttledAt >= 900, `a 429 holds the pooled queue for the throttled IP's pause (${bStart - throttledAt} ms)`)
+  // A 5xx: the retry stays on its IP too (after that IP's back-off), but other IPs keep serving new requests.
+  const c = show(63)
+  const third = c.fetchPostCascadeVerification('https://nyaa.si/view/602')
+  await sleep(120)
+  const d = show(64)
+  const dAsked = Date.now()
+  await d.fetchPostCascadeVerification('https://nyaa.si/view/698')
+  assert.ok(Date.now() - dAsked < 700, 'a 5xx is that IP\'s back-off only')
+  await third
+  const cRecord = c.takeOutOfRunTrace().requests[0]
+  assert.deepEqual(cRecord.attempts.map(x => x.status), [503, 200])
+  assert.equal(new Set(cRecord.egressAttempts).size, 1, `the 5xx retry stays on ${cRecord.egressAttempts[0]}`)
+  // nyaa's backend failing (a 400 with its Elasticsearch error) is retried, on the same IP, and never stored.
+  const e = show(65)
+  const run = e.beginRun({ targetId: 65 })
+  const searched = await e.seasonal.searchNyaa('strained', { domain: 'nyaa.si', category: '1_2' })
+  const eTrace = await e.endRun(run)
+  assert.equal(searched.items.length, 1)
+  const eRecord = eTrace.requests[0]
+  assert.deepEqual(eRecord.attempts.map(x => x.status), [400, 200])
+  assert.equal(new Set(eRecord.egressAttempts).size, 1)
+  for (const record of [aRecord, cRecord, eRecord]) assert.equal(servedRequestIssue(record), null)
+  await egress.close()
+})
+
+await ok('a proxy-level failure (no answer from the origin) may still move a request to another IP', async () => {
+  const origin = fakeOrigin({ failFor: (url, label, calls) => label === 'dc-10001' && calls.filter(call => call.label === 'dc-10001').length === 1 ? 'proxy' : null })
+  const egress = await openEgress(origin, { retireAfter: 3 })
+  const transport = showTransport({ egress, id: 66, store: openResponseStore({ dir: path.join(tmp, 'proxy-move'), lane: 'main' }),
+    pacer: createHostPacer(STRICT_EGRESS_HOST_PACING) })
+  transport.takeOutOfRunTrace({ rowStart: true, rowId: 66 })
+  await transport.fetchPostCascadeVerification('https://nyaa.si/view/661')
+  const record = transport.takeOutOfRunTrace().requests[0]
+  assert.match(record.attempts[0].error, /^egress_failed:/)
+  assert.deepEqual(record.egressAttempts, ['dc-10001', 'dc-10002'])
+  assert.deepEqual(egress.summary().retired, [], 'not retired: the move is the free choice, not a retirement')
+  await egress.close()
+})
+
+await ok('S4: a 429 (or Retry-After) steps the active IPs down at once; a backend-error 400 counts as a failure; proxy failures never count', async () => {
+  const origin = scriptedPool(() => ({ status: 200, body: 'ok' }))
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 8, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000 })
+  egress.noteOutcome({ host: 'nyaa.si', status: 429, served: false, throttled: true })
+  assert.equal(egress.adaptive.active, 6, 'one 429 steps down at once (a quarter of 8)')
+  egress.noteOutcome({ host: 'nyaa.si', status: 429, served: false, throttled: true })
+  assert.equal(egress.adaptive.active, 6, 'a burst of 429s steps once per window of attempts, not once per 429')
+  for (let i = 0; i < 20; i++) egress.noteOutcome({ host: 'nyaa.si', status: i % 4 === 0 ? 400 : 200, served: i % 4 !== 0 })
+  assert.equal(egress.adaptive.active, 4, 'backend-error 400s (not served) are failures in the window')
+  for (let i = 0; i < 40; i++) egress.noteOutcome({ host: 'nyaa.si', status: null, served: false })
+  assert.equal(egress.adaptive.active, 4, 'a proxy failure (no status, no timeout) never counts')
+  await egress.close()
+})
+
+await ok('the pacer: a throttled IP holds the pooled queue until its own pause ends; the run-wide nyaa start rate is capped', async () => {
+  const { strictEgressHostPacing } = await import('./strict-host-pacing.mjs')
+  const labels = ['dc-10001', 'dc-10002', 'dc-10003']
+  const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+  const first = await pacer.acquire('nyaa.si', null, { egress: () => labels })
+  assert.equal(first.egress, 'dc-10001')
+  first()
+  const throttledAt = Date.now()
+  pacer.noteOutcome('nyaa.si', { failed: true, retryAfterMs: 800, egress: 'dc-10001', throttled: true })
+  const next = await pacer.acquire('nyaa.si', null, { egress: () => labels })
+  assert.ok(Date.now() - throttledAt >= 790, `no other IP picks up new work while one is throttled (${Date.now() - throttledAt} ms)`)
+  next()
+  // Not throttled (a 5xx back-off): the pooled queue moves on at once.
+  pacer.noteOutcome('nyaa.si', { failed: true, egress: next.egress })
+  const at = Date.now()
+  ;(await pacer.acquire('nyaa.si', null, { egress: () => labels }))()
+  assert.ok(Date.now() - at < 300)
+  // Run-wide cap (S6 follow-up): 5 nyaa starts/s across every IP of the process (P processes: 5/P each).
+  const capped = strictEgressHostPacing({ processes: 2, nyaaStartsPerSecond: 5 })
+  assert.equal(capped.pooled.nyaa.startGapMs, 400)
+  assert.equal(strictEgressHostPacing({ processes: 1 }).pooled.nyaa.startGapMs, 200)
+  const many = Array.from({ length: 20 }, (_, i) => `dc-${10001 + i}`)
+  const ratePacer = createHostPacer(capped)
+  const grants = []
+  await Promise.all([0, 1, 2, 3, 4].map(async () => { const release = await ratePacer.acquire('nyaa.si', null, { egress: () => many }); grants.push(Date.now()); release() }))
+  grants.sort((x, y) => x - y)
+  for (let i = 1; i < grants.length; i++) assert.ok(grants[i] - grants[i - 1] >= 395, `pooled grants ${grants[i] - grants[i - 1]} ms apart`)
+  assert.equal(new Set(grants).size, 5)
 })
 
 await ok('S2: a child process\'s ledger folds into the run\'s ledger; a crashed child still counts', async () => {
@@ -771,6 +892,45 @@ await ok('S2: a child process\'s ledger folds into the run\'s ledger; a crashed 
     [[null, 100, false], ['proc-0', 300, false], ['proc-1', 200, true]])
   assert.deepEqual(fs.readdirSync(run).filter(name => name.startsWith('egress-traffic.proc-')), [])
   assert.deepEqual(mergeProcessTrafficLedgers(run), { totalWireBytes: 600, merged: 0 })
+})
+
+await ok('S2: a single-process pass folds the child ledgers a crashed multi-process pass left (P=2 crash, then P=1 resume)', async () => {
+  const { openEgressTrafficLedger, processTrafficFile } = await import('../.local/scripts/strict-egress.mjs')
+  const run = path.join(tmp, 'crash-then-single')
+  const p0 = openEgressTrafficLedger(run, { capBytes: 500, file: processTrafficFile(0), runCapBytes: 1000 })
+  p0.note(300, { force: true }) // the coordinator and its children were killed: nothing folded these
+  const p1 = openEgressTrafficLedger(run, { capBytes: 500, file: processTrafficFile(1), runCapBytes: 1000 })
+  p1.note(250, { force: true })
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: fakeOrigin().requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, trafficCapBytes: 1000, trafficLedgerDir: run })
+  assert.equal(egress.ledger.earlierBytes, 550, 'the resumed single-process pass counts what the crashed children carried')
+  assert.deepEqual(fs.readdirSync(run).filter(name => name.startsWith('egress-traffic.proc-')), [])
+  await egress.close()
+  const ledger = readEgressTraffic(run, { strict: true })
+  assert.equal(ledger.totalWireBytes, 550)
+  assert.deepEqual(ledger.passes.map(pass => [pass.process ?? null, pass.interrupted === true]), [['proc-0', true], ['proc-1', true], [null, false]])
+  // An unreadable child ledger fails closed: the pool does not start.
+  fs.writeFileSync(path.join(run, processTrafficFile(3)), '{ torn')
+  await assert.rejects(createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: fakeOrigin().requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, trafficCapBytes: 1000, trafficLedgerDir: run }), /ledger_unreadable/)
+})
+
+await ok('S2: each process writes its own SeaDex listing trace; the run folds them in without losing a load', async () => {
+  const { appendSeadexListingTrace, mergeSeadexListingTraces, SEADEX_LISTING_TRACE_FILE } = await import('../.local/scripts/strict-seadex-database.mjs')
+  const run = path.join(tmp, 'seadex-traces')
+  fs.mkdirSync(run, { recursive: true })
+  appendSeadexListingTrace(run, { ok: true, n: 'earlier' })
+  // Two processes loading at once, each many times: no shared file, so nothing is lost.
+  await Promise.all([0, 1].map(async (processIndex) => {
+    for (let n = 0; n < 5; n++) { appendSeadexListingTrace(run, { ok: true, n: `${processIndex}-${n}` }, { processIndex }); await sleep(1) }
+  }))
+  assert.deepEqual(fs.readdirSync(run).sort(), [SEADEX_LISTING_TRACE_FILE, 'seadex-listing-trace.proc-0.json', 'seadex-listing-trace.proc-1.json'])
+  assert.deepEqual(mergeSeadexListingTraces(run), { merged: 2, loads: 10 })
+  const loads = JSON.parse(fs.readFileSync(path.join(run, SEADEX_LISTING_TRACE_FILE), 'utf8')).loads
+  assert.deepEqual(loads.map(load => [load.n, load.process ?? null]), [['earlier', null],
+    ...[0, 1].flatMap(p => [0, 1, 2, 3, 4].map(n => [`${p}-${n}`, `proc-${p}`]))])
+  assert.deepEqual(fs.readdirSync(run), [SEADEX_LISTING_TRACE_FILE])
+  assert.deepEqual(mergeSeadexListingTraces(run), { merged: 0, loads: 0 })
 })
 
 fs.rmSync(tmp, { recursive: true, force: true })

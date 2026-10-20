@@ -469,6 +469,9 @@ export const STRICT_EGRESS_ADAPTIVE = Object.freeze({
 export function createEgressAdaptiveControl ({ size, config = STRICT_EGRESS_ADAPTIVE, now = Date.now, log = () => {} }) {
   let active = size
   let window = []
+  let throttles = 0
+  /** Attempts noted since the last step down (a throttle steps down at most once per `minAttempts`). */
+  let sinceStepDown = Infinity
   const changes = []
   const listeners = new Set()
   const step = Math.max(1, Math.ceil(size * config.stepFraction))
@@ -476,9 +479,10 @@ export function createEgressAdaptiveControl ({ size, config = STRICT_EGRESS_ADAP
     const from = active
     active = to
     window = []
+    if (to < from) sinceStepDown = 0
     const record = { at: new Date(now()).toISOString(), from, to, size, reason: why, failures, attempts }
     changes.push(record)
-    log(`[egress-adapt] nyaa 429/5xx/timeout ${failures}/${attempts} over the window (${why}): active IPs ${from} -> ${to} of ${size}`)
+    log(`[egress-adapt] nyaa not served ${failures}/${attempts} over the window (${why}): active IPs ${from} -> ${to} of ${size}`)
     for (const listener of listeners) { try { listener(record) } catch (_) {} }
   }
   return {
@@ -487,8 +491,22 @@ export function createEgressAdaptiveControl ({ size, config = STRICT_EGRESS_ADAP
     /** The share of the pool in use (the scan scales its shows in flight by it). */
     get activeFraction () { return active / size },
     onChange (listener) { listeners.add(listener); return () => listeners.delete(listener) },
-    /** One pooled nyaa attempt: `failed` is a 429, a 5xx or a timeout; any other answer is a success. */
+    /**
+     * A throttle (a 429 or a Retry-After) on any IP, this process's or (relayed) another's: one step down
+     * at once, without waiting for the window to fill. A burst of throttles steps once per `minAttempts`
+     * attempts noted since the last change (the window restarts at each change), so one event does not
+     * drive the pool to a single IP; a throttle that persists keeps stepping down.
+     */
+    throttle () {
+      throttles++
+      if (active <= 1 || sinceStepDown < config.minAttempts) return false
+      const failures = window.reduce((sum, value) => sum + value, 0)
+      change(Math.max(1, active - step), 'throttled (429 or Retry-After)', failures, window.length)
+      return true
+    },
+    /** One pooled nyaa attempt: `failed` is not served (429, 5xx, a backend error, a timeout ...); a served answer is a success. */
     note (failed) {
+      sinceStepDown++
       window.push(failed ? 1 : 0)
       if (window.length > config.windowAttempts) window.shift()
       const failures = window.reduce((sum, value) => sum + value, 0)
@@ -499,7 +517,7 @@ export function createEgressAdaptiveControl ({ size, config = STRICT_EGRESS_ADAP
         change(Math.min(size, active + step), `clean window at or under ${Math.round(config.baselineRate * 100)} %`, failures, attempts)
       }
     },
-    summary: () => ({ active, size, step, config: { ...config }, changes: changes.map(row => ({ ...row })) })
+    summary: () => ({ active, size, step, throttles, config: { ...config }, changes: changes.map(row => ({ ...row })) })
   }
 }
 
@@ -532,6 +550,13 @@ export async function createStrictEgress ({
   if (!STRICT_EGRESS_KINDS.includes(kind)) throw new Error(`--egress-pool must be one of ${STRICT_EGRESS_KINDS.join(', ')}`)
   if (typeof rawFetch !== 'function') throw new Error('strict_egress_raw_fetch_required')
   if (ports != null && (!Array.isArray(ports) || !ports.length)) throw new Error('strict_egress_ports_invalid')
+  // A pass that keeps the run's own ledger (a single-process pass, possibly resuming a multi-process run
+  // whose coordinator crashed) first folds in any child ledger a crashed pass left behind (fail closed), so
+  // its cap counts what those children carried. A child (S2) keeps its own file; its coordinator folds it.
+  if (trafficLedgerDir && trafficLedgerFile === STRICT_EGRESS_TRAFFIC_FILE) {
+    const { merged } = mergeProcessTrafficLedgers(trafficLedgerDir, { capBytes: trafficCapBytes })
+    if (merged) log(`[egress] folded ${merged} child traffic ledger(s) of an earlier multi-process pass into the run's ledger`)
+  }
   const ledger = trafficLedgerDir ? openEgressTrafficLedger(trafficLedgerDir, { capBytes: trafficCapBytes, file: trafficLedgerFile, runCapBytes: trafficRunCapBytes }) : null
   const usedBytes = ledger ? ledger.earlierBytes : trafficUsedBytes
   const common = { trafficCapBytes, trafficUsedBytes: usedBytes, maxAttempts: 1,
@@ -672,11 +697,17 @@ export async function createStrictEgress ({
    * origin (a proxy failure) is neither.
    * @param {{ host: string, status?: number | null, timeout?: boolean }} outcome
    */
-  function noteOutcome ({ host, status = null, timeout = false } = {}) {
+  function noteOutcome ({ host, status = null, timeout = false, served = null, throttled = false } = {}) {
     if (!adaptiveControl || routeFor(host)?.lane !== 'nyaa') return
     const code = Number(status)
+    // A throttle (429 / Retry-After) on any IP is a run-wide signal: one step down at once.
+    if (throttled || code === 429) adaptiveControl.throttle()
     if (timeout) adaptiveControl.note(true)
-    else if (Number.isSafeInteger(code) && code > 0) adaptiveControl.note(code === 429 || code >= 500)
+    else if (Number.isSafeInteger(code) && code > 0) {
+      // The transport says whether the origin served the attempt (a backend-error 400, a challenge or an
+      // unparsable 200 are not served either); a caller that does not say counts 429 and 5xx.
+      adaptiveControl.note(served === false || (served == null && (code === 429 || code >= 500)))
+    }
   }
 
   /** @param {number} showId */
@@ -687,6 +718,8 @@ export async function createStrictEgress ({
       showId: id,
       choices,
       noteOutcome,
+      /** Whether `label` is still a live egress of the pool (a request pinned to a retired one moves). */
+      isLive: (label) => pool.liveLabels.includes(String(label)),
       /** Legacy binding (`showId mod K`): the transport now takes `choices` (S1); kept for older callers. */
       route (host) {
         if (!routeFor(host)) return null

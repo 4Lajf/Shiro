@@ -102,6 +102,32 @@ export const STRICT_EGRESS_HOST_PACING = Object.freeze({
 })
 
 /**
+ * The run-wide ceiling on nyaa / sukebei attempt starts across EVERY egress IP (starts per second).
+ * Each IP keeps the laptop's own politeness (2 in flight, 600 ms), but nyaa's search backend is one:
+ * live (speed pass, 2026-10-20), at ~4.3 starts/s across 20 IPs 6 of 444 searches got its
+ * Elasticsearch timeout (HTTP 400), at ~6.1 starts/s 33 of 450; the pooled smoke at ~3.5/s none.
+ * So the pooled queue grants at most this many nyaa starts per second for the whole run (split
+ * evenly over its P probe processes). Pacing only changes when attempts start.
+ */
+export const STRICT_EGRESS_NYAA_STARTS_PER_SECOND = 5
+
+/**
+ * The egress pool's pacing for a run of `processes` probe processes: `STRICT_EGRESS_HOST_PACING` plus
+ * the run-wide nyaa ceiling (`pooled.nyaa.startGapMs`: the gap between two pooled nyaa grants in one
+ * process, so P processes together start at most `nyaaStartsPerSecond`).
+ * @param {{ processes?: number, nyaaStartsPerSecond?: number }} [opts]
+ */
+export function strictEgressHostPacing ({ processes = 1, nyaaStartsPerSecond = STRICT_EGRESS_NYAA_STARTS_PER_SECOND } = {}) {
+  const p = Math.max(1, Math.floor(Number(processes) || 1))
+  const rate = Number(nyaaStartsPerSecond)
+  if (!(Number.isFinite(rate) && rate > 0 && rate <= 100)) throw new Error('strict_host_pacing_nyaa_rate_invalid')
+  return Object.freeze({
+    ...STRICT_EGRESS_HOST_PACING,
+    pooled: Object.freeze({ nyaa: Object.freeze({ startGapMs: Math.ceil(1000 * p / rate), runStartsPerSecond: rate }) })
+  })
+}
+
+/**
  * Speed pass S1: a pooled attempt is not bound to one IP. It names the egresses it may go out
  * through (`acquire(host, signal, { egress: ['dc-10001', 'dc-10002', ...] })`, or a function that
  * returns them, re-read whenever the pacer looks), waits in ONE first-come queue per pooled group
@@ -111,6 +137,14 @@ export const STRICT_EGRESS_HOST_PACING = Object.freeze({
  * the egress label: per-IP politeness still holds per `<group>@<egress>`, and nothing else changes.
  */
 export const POOLED_EGRESS_CHOICE = '*'
+/*
+ * No IP rotation around a throttle (owner's rule). A request that was throttled on one IP names that IP
+ * alone for its later attempts (the transport pins it), so it waits out that IP's back-off and pause.
+ * And a throttle (a 429 or a Retry-After, `noteOutcome(..., { throttled: true })`) on one IP holds the
+ * whole pooled queue of its group until that IP may start again (`holdPooled`): new requests do not
+ * move to the other IPs meanwhile, so a throttle lowers the run's total rate instead of shifting it.
+ * Attempts pinned to an IP (retries) keep their own IP's schedule.
+ */
 
 /** The separator between a group and its egress label in a per-egress schedule group. */
 const EGRESS_GROUP_SEPARATOR = '@'
@@ -187,7 +221,8 @@ const abortReason = signal => signal?.reason instanceof Error
  *   `pausedUntil` seeds pauses (epoch ms per group) an earlier pass recorded; `onPause` sees each new one.
  */
 export function createHostPacer (pacing = STRICT_HOST_PACING, {
-  now = Date.now, setTimer = setTimeout, onGrant = () => {}, backoff = STRICT_HOST_BACKOFF, pausedUntil = {}, onPause = () => {}
+  now = Date.now, setTimer = setTimeout, onGrant = () => {}, backoff = STRICT_HOST_BACKOFF, pausedUntil = {}, onPause = () => {},
+  onPooledHold = () => {}
 } = {}) {
   /** @type {Map<string, any>} */
   const state = new Map()
@@ -208,9 +243,11 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
   const pooledQueues = new Map()
   const pooledState = (base) => {
     let entry = pooledQueues.get(base)
-    if (!entry) pooledQueues.set(base, entry = { queue: [], timer: null, granted: 0 })
+    if (!entry) pooledQueues.set(base, entry = { queue: [], timer: null, granted: 0, heldUntil: -Infinity, lastGrant: -Infinity })
     return entry
   }
+  /** The run-wide gap between two pooled grants of `base` (the run's nyaa ceiling), 0 without one. */
+  const pooledGapOf = base => Math.max(0, Number(pacing.pooled?.[base]?.startGapMs) || 0)
   /** A per-egress group (`nyaa@dc-10003`) takes its base group's budget. */
   const baseGroup = group => {
     const at = group.indexOf(EGRESS_GROUP_SEPARATOR)
@@ -319,13 +356,15 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       }
       // Every egress is full (or holds for a start report): a release or a report pumps again.
       if (!best) return
-      const wait = best.at - now()
+      // A throttle on one IP holds the whole pooled queue (no rotation); the run-wide ceiling spaces grants.
+      const wait = Math.max(best.at, pooled.heldUntil, pooled.lastGrant + pooledGapOf(base)) - now()
       if (wait > 0) {
         pooled.timer = setTimer(() => { pooled.timer = null; pumpPooled(base) }, wait)
         return
       }
       pooled.queue.shift()
       pooled.granted++
+      pooled.lastGrant = now()
       grant(best.group, waiter, best.label)
     }
   }
@@ -347,6 +386,15 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     if (!(bounded > entry.pausedUntil)) return false
     entry.pausedUntil = bounded
     repump(group)
+    return true
+  }
+  /** Hold every new pooled request of `base` (`nyaa@*`) until `until` (pacer clock), on every IP. */
+  const holdPooled = (base, until) => {
+    const pooled = pooledState(base)
+    const bounded = Math.min(Number(until), now() + MAX_HOST_PAUSE_MS)
+    if (!(bounded > pooled.heldUntil)) return false
+    pooled.heldUntil = bounded
+    pumpPooled(base)
     return true
   }
   return {
@@ -409,7 +457,7 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
      * @param {string} host @param {{ failed?: boolean, retryAfterMs?: number | null, egress?: string | null }} outcome
      *   `egress`: the attempt's pool egress; a per-egress group backs off and pauses for that IP only
      */
-    noteOutcome (host, { failed = false, retryAfterMs = null, egress = null } = {}) {
+    noteOutcome (host, { failed = false, retryAfterMs = null, egress = null, throttled = false } = {}) {
       const group = egressScheduleGroup(host, pacing, egress)
       if (!group) return
       const entry = groupState(group)
@@ -423,7 +471,20 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       if (Number.isFinite(retryAfterMs) && retryAfterMs > 0 && pause(group, now() + retryAfterMs)) {
         onPause(group, entry.pausedUntil)
       }
+      // A throttle (429 / Retry-After) on one egress holds its group's pooled queue until that egress may
+      // start again: the other IPs take no new work meanwhile (no rotation around a rate limit).
+      const label = egressOf(group)
+      if (failed && throttled && label != null && label !== POOLED_EGRESS_CHOICE) {
+        const base = baseGroup(group)
+        const until = readyAt(configOf(group), entry)
+        if (holdPooled(base, until)) onPooledHold(base, until)
+      }
       repump(group)
+    },
+    /** Hold a pooled group's new requests until `until` (epoch ms): a throttle another process saw. */
+    holdPooled (base, until) {
+      if (typeof base !== 'string' || !base || !Number.isFinite(until)) return
+      holdPooled(base, until)
     },
     /** Pause a group until `until` (epoch ms): another lane's, or an earlier pass's, Retry-After. */
     pauseUntil (group, until) {
@@ -435,7 +496,7 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
         { inFlight: entry.inFlight, queued: entry.queue.length, granted: entry.granted, maxInFlight: entry.maxSeen,
           backoffMs: entry.backoffMs, pausedUntil: Number.isFinite(entry.pausedUntil) ? entry.pausedUntil : null }]),
       ...[...pooledQueues].map(([base, pooled]) => [`${base}${EGRESS_GROUP_SEPARATOR}${POOLED_EGRESS_CHOICE}`,
-        { queued: pooled.queue.length, granted: pooled.granted }])
+        { queued: pooled.queue.length, granted: pooled.granted, heldUntil: Number.isFinite(pooled.heldUntil) ? pooled.heldUntil : null }])
     ]),
     /** Pauses still ahead (epoch ms per group), for the run to carry into its next pass. */
     pauses: () => Object.fromEntries([...state].filter(([, entry]) => entry.pausedUntil > now()).map(([group, entry]) => [group, entry.pausedUntil]))

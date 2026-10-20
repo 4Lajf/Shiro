@@ -18,6 +18,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import os from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { STRICT_REEXECUTION_VERSION, strictReexecutionIssues, strictRowReexecutable } from './strict-replay.mjs'
+import { RESPONSE_STORE_DIRECTORY, readStoredBody } from './strict-response-store.mjs'
 import { sourceDeliveryHealth, tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
 import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import {
@@ -921,6 +922,8 @@ function reportProgress (phase, details = {}, force = false) {
     rssBytes: process.memoryUsage().rss, ...details }))
 }
 const args = parseArgs(process.argv.slice(2))
+/** A body of the corpus's response store (R5), by its sha256, or null: what a recorded answer actually said. */
+const reportStoredBody = (sha) => readStoredBody(path.join(path.resolve(args.dir || '.'), RESPONSE_STORE_DIRECTORY), sha)
 reportProgress('startup', { input: args.dir }, true)
 // Take the same exclusive lease as the benchmark writer. A report is a corpus consumer, not
 // a live-progress view: if the writer is active, run the report again after it finishes
@@ -2893,7 +2896,8 @@ function strictTransportTraceIssues (trace, targetId, profileVersion = null) {
   }
   if (transportIsAnswerDriven(trace.version)) {
     // R5: a certified v11 row's answers come from the run's response store, each bound by digest.
-    issues.push(...answerDrivenTraceIssues(trace, { requireStore: true }),
+    // A nyaa search kept as a final refusal must be nyaa answering the query: its stored body decides.
+    issues.push(...answerDrivenTraceIssues(trace, { requireStore: true, storedBody: reportStoredBody }),
       ...outOfRunTransportIssues(trace.outOfRun, { cascadeRunId: trace.runId, requireStore: true }))
   }
   issues.push(...strictSearchSourceHealthReplay(trace).issues)

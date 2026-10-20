@@ -43,9 +43,11 @@
   .local\decodo\credentials-dc.json, never printed), each IP at the laptop's own politeness (nyaa: at most
   2 in flight and 600 ms between starts per IP); each request goes out on the IP that can start it soonest,
   and a run (and each resumed pass) leases the NEXT free block of K ports, so consecutive runs use
-  different IPs. If nyaa's 429/5xx/timeout rate rises clearly above its baseline the run lowers the number
-  of active IPs (and shows in flight) step by step, and raises it again after a clean window (logged as
-  [egress-adapt]). It runs with -Concurrency (not -Lanes), keeps a run traffic cap
+  different IPs. If nyaa's not-served rate (429, 5xx, its search backend's error 400, timeouts) rises clearly
+  above its baseline the run lowers the number of active IPs (and shows in flight) step by step, and raises
+  it again after a clean window (logged as [egress-adapt]); a 429 or Retry-After steps down at once and holds
+  every IP's new nyaa requests until the throttled IP may start again (a throttled request never moves to
+  another IP). -EgressNyaaRate (1-20, default 5) caps nyaa starts per second across ALL IPs of the run. It runs with -Concurrency (not -Lanes), keeps a run traffic cap
   (-EgressTrafficCapMB, default 300; the probe exits 76 when it is reached and the run resumes with
   -Resume and a higher cap), keeps each .torrent in the cross-run store D:\Projekty\Shiru\.local\torrent-store
   and lists SeaDex once per run. Rows and verdicts do not depend on it. The Electron app never uses a proxy.
@@ -114,6 +116,8 @@ param(
     [ValidateSet('', 'decodo-dc')][string]$EgressPool = '',
     [ValidateRange(1, 100)][int]$EgressSize = 20,
     [ValidateRange(1, 100000)][int]$EgressTrafficCapMB = 300,
+    # The run-wide ceiling on nyaa/sukebei starts per second across every egress IP (nyaa's search backend is one).
+    [ValidateRange(1, 20)][int]$EgressNyaaRate = 5,
     # The first fixed-IP port of this run's range (default: the credentials' first). Each port is leased
     # machine-wide, so a second pooled run at once must use a disjoint range (e.g. 10011 for K=10).
     [ValidateRange(0, 65535)][int]$EgressFirstPort = 0,
@@ -164,7 +168,7 @@ if ($Lanes -gt 1 -and $Concurrency -gt 1) { throw 'Choose -Lanes or -Concurrency
 if ($Lanes -gt 1 -and $Processes -gt 1) { throw 'Choose -Lanes or -Processes, not both' }
 if ($EgressPool -and $EgressSize -lt $Processes) { throw "-EgressSize $EgressSize is smaller than -Processes $($Processes): each process needs its own IPs" }
 if ($EgressPool -and $Lanes -gt 1) { throw '-EgressPool runs in one process: use -Concurrency, not -Lanes' }
-if (-not $EgressPool -and ($PSBoundParameters.ContainsKey('EgressSize') -or $PSBoundParameters.ContainsKey('EgressTrafficCapMB') -or $EgressFirstPort -or $TorrentStore)) { throw '-EgressSize, -EgressTrafficCapMB, -EgressFirstPort and -TorrentStore need -EgressPool' }
+if (-not $EgressPool -and ($PSBoundParameters.ContainsKey('EgressSize') -or $PSBoundParameters.ContainsKey('EgressTrafficCapMB') -or $PSBoundParameters.ContainsKey('EgressNyaaRate') -or $EgressFirstPort -or $TorrentStore)) { throw '-EgressSize, -EgressTrafficCapMB, -EgressNyaaRate, -EgressFirstPort and -TorrentStore need -EgressPool' }
 if ($TorrentStore) { $TorrentStore = [IO.Path]::GetFullPath($TorrentStore) }
 if ($MaxResponseAge -and $MaxResponseAge -notmatch '^\d+(ms|s|m|h|d)?$') { throw "-MaxResponseAge must be an integer with ms, s, m, h or d: $MaxResponseAge" }
 $reuseStore = ''
@@ -290,7 +294,7 @@ try {
         Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
         Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
         Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s), $Processes process(es) x $Concurrency show(s) at once"
-        if ($EgressPool) { Write-Output "  egress     $EgressPool, $EgressSize IP(s) ($(if ($EgressFirstPort) { "from dc-$EgressFirstPort" } else { 'the next free block' })), traffic cap $EgressTrafficCapMB MB (benchmark only)" }
+        if ($EgressPool) { Write-Output "  egress     $EgressPool, $EgressSize IP(s) ($(if ($EgressFirstPort) { "from dc-$EgressFirstPort" } else { 'the next free block' })), traffic cap $EgressTrafficCapMB MB, nyaa at most $EgressNyaaRate starts/s run-wide (benchmark only)" }
         if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
         else { Write-Output '  answers    live (stored in <Progress>\responses)' }
         Write-Output "  report     $reportPath"
@@ -311,7 +315,7 @@ if (-not $WorkerWindow) {
         '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256,
         '-Lanes', $Lanes, '-Concurrency', $Concurrency, '-Processes', $Processes)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
-    if ($EgressPool) { $launchArgs += @('-EgressPool', $EgressPool, '-EgressSize', $EgressSize, '-EgressTrafficCapMB', $EgressTrafficCapMB) }
+    if ($EgressPool) { $launchArgs += @('-EgressPool', $EgressPool, '-EgressSize', $EgressSize, '-EgressTrafficCapMB', $EgressTrafficCapMB, '-EgressNyaaRate', $EgressNyaaRate) }
     if ($EgressFirstPort) { $launchArgs += @('-EgressFirstPort', $EgressFirstPort) }
     if ($TorrentStore) { $launchArgs += @('-TorrentStore', (& $quote $TorrentStore)) }
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
@@ -351,7 +355,7 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
     if ($Concurrency -gt 1) { $probeArgs += @('--concurrency', $Concurrency) }
     if ($Processes -gt 1) { $probeArgs += @('--processes', $Processes) }
-    if ($EgressPool) { $probeArgs += @('--egress-pool', $EgressPool, '--egress-size', $EgressSize, '--egress-traffic-cap-mb', $EgressTrafficCapMB) }
+    if ($EgressPool) { $probeArgs += @('--egress-pool', $EgressPool, '--egress-size', $EgressSize, '--egress-traffic-cap-mb', $EgressTrafficCapMB, '--egress-nyaa-rate', $EgressNyaaRate) }
     if ($EgressFirstPort) { $probeArgs += @('--egress-first-port', $EgressFirstPort) }
     if ($TorrentStore) { $probeArgs += @('--torrent-store', $TorrentStore) }
     if ($ReuseFrom) { $probeArgs += @('--reuse-from', $ReuseFrom) }

@@ -20,8 +20,65 @@
  *
  * Nothing in the Electron app uses this file.
  */
+import fs from 'node:fs'
+import path from 'node:path'
+import { writeFileAtomicSync } from '../../scripts/strict-response-store.mjs'
 
 export const SEADEX_ENTRIES_URL = 'https://releases.moe/api/collections/entries/records'
+
+/** `<progress>/seadex-listing-trace.json`: the out-of-run trace of each whole-listing load of the run (C2). */
+export const SEADEX_LISTING_TRACE_FILE = 'seadex-listing-trace.json'
+export const SEADEX_LISTING_TRACE_VERSION = 'strict-seadex-listing-trace-v1'
+/** A child probe process's own trace file (S2): one writer per file; its coordinator folds it in. */
+export const seadexListingTraceProcessFile = (index) => `seadex-listing-trace.proc-${Number(index)}.json`
+const PROCESS_TRACE_FILE_PATTERN = /^seadex-listing-trace\.proc-\d+\.json$/
+
+/** The loads of one trace file ([] when it does not exist; throws when it exists but cannot be read). */
+function readListingTraceLoads (file) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  }
+  const loads = JSON.parse(text)?.loads
+  if (!Array.isArray(loads)) throw Object.assign(new Error(`seadex listing trace unreadable: ${path.basename(file)}`), { code: 'SEADEX_TRACE_UNREADABLE' })
+  return loads
+}
+
+/**
+ * Append one listing load's trace. A child of a multi-process run (`processIndex`) writes its own file, so
+ * no two processes ever read-modify-write one file (concurrent loads lost entries; on Windows the rename
+ * could fail with EPERM while another process had the file open).
+ * @param {string} progressDir @param {any} load @param {{ processIndex?: number | null }} [opts]
+ */
+export function appendSeadexListingTrace (progressDir, load, { processIndex = null } = {}) {
+  const file = path.join(progressDir, processIndex == null ? SEADEX_LISTING_TRACE_FILE : seadexListingTraceProcessFile(processIndex))
+  const loads = readListingTraceLoads(file)
+  writeFileAtomicSync(file, Buffer.from(JSON.stringify({ version: SEADEX_LISTING_TRACE_VERSION, loads: [...loads, load] })))
+  return loads.length + 1
+}
+
+/**
+ * Fold every per-process trace file into the run's (each load tagged with its `process`), then remove them.
+ * Called by the coordinator after its children exit and by a single-process pass before it loads (a crashed
+ * pass's leftovers). The run's file is written before any child file is removed.
+ * @param {string} progressDir @returns {{ merged: number, loads: number }}
+ */
+export function mergeSeadexListingTraces (progressDir) {
+  const children = fs.existsSync(progressDir) ? fs.readdirSync(progressDir).filter(name => PROCESS_TRACE_FILE_PATTERN.test(name))
+    .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0])) : []
+  if (!children.length) return { merged: 0, loads: 0 }
+  const main = path.join(progressDir, SEADEX_LISTING_TRACE_FILE)
+  const loads = readListingTraceLoads(main)
+  let added = 0
+  for (const name of children) {
+    const process = name.replace(/^seadex-listing-trace\.|\.json$/g, '')
+    for (const load of readListingTraceLoads(path.join(progressDir, name))) { loads.push({ ...load, process }); added++ }
+  }
+  writeFileAtomicSync(main, Buffer.from(JSON.stringify({ version: SEADEX_LISTING_TRACE_VERSION, loads })))
+  for (const name of children) fs.unlinkSync(path.join(progressDir, name))
+  return { merged: children.length, loads: added }
+}
 export const SEADEX_DATABASE_PAGE_SIZE = 500
 /** The per-show request's page size (seadex.js). */
 export const SEADEX_SHOW_PAGE_SIZE = 50

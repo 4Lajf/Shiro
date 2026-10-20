@@ -16,9 +16,15 @@
  *   and per-key cross-writer claims (scripts/strict-response-store.mjs), as lanes did;
  * - only the coordinator writes the run's derived views (catalog, entries.jsonl, PROGRESS.md): a child
  *   writes its rows' atomic `probe-<id>.json` checkpoints and evidence, and sends each saved row;
- * - the corpus's pinned relations artifact is captured by exactly one row: process 0 runs alone until
- *   its first terminal row (its own scan already holds one row in flight until then), and the other
- *   processes start when the coordinator hears of that row, or when process 0 exits, whichever is first.
+ * - the corpus's pinned relations artifact is captured by exactly one row: one process LEADS (process 0
+ *   first) and runs alone, one show in flight, until its first terminal row; the others start when the
+ *   coordinator hears of that row. A leader that exits without one (a crash, heap exhaustion, a shard of
+ *   deferred rows, a pool stop) hands the lead to the next waiting process, which again runs alone at one
+ *   show in flight until its own first terminal row: never more than one show in flight run-wide before
+ *   the artifact exists (two capturing rows would make it `invalid` for the whole run);
+ * - no IP rotation around a throttle: a 429 / Retry-After on one child's IP holds that child's pooled
+ *   queue (strict-host-pacing.mjs), and the coordinator relays it to every other child (`pooled-hold`), so
+ *   the whole run's pooled rate drops, not only that IP's;
  *
  * Liveness: the coordinator waits only for its children to exit; a child waits only for its shard, the
  * release (granted by process 0's first terminal row OR its exit) and pacer grants (a dead child's slots
@@ -160,10 +166,17 @@ export async function receiveProcessShard () {
   return Array.isArray(reply?.ids) ? reply.ids.map(Number) : []
 }
 
-/** Wait until the coordinator lets this child probe (process 0 never waits). */
+/**
+ * Wait until the coordinator lets this child probe. Process 0 never waits: it leads. Resolves
+ * `{ lead }`: `lead: true` means this child runs alone, ONE show in flight, until its first terminal
+ * row (`reportProcessTerminal`), as process 0 does; `false` means the corpus's first terminal row exists
+ * and the child runs at its full concurrency.
+ * @returns {Promise<{ lead: boolean }>}
+ */
 export async function awaitProcessRelease () {
-  if (processWorkerIndex() === 0) return
-  await workerRequest('await-release')
+  if (processWorkerIndex() === 0) return { lead: true }
+  const reply = await workerRequest('await-release')
+  return { lead: reply?.lead === true }
 }
 
 /** Hand one saved row (one attempt) to the coordinator, the only writer of the derived views. */
@@ -176,7 +189,7 @@ export async function reportProcessResult (id, row) {
   await workerRequest('result', { id: Number(id), hasRow: row != null })
 }
 
-/** Process 0's first terminal row: the corpus's relations artifact exists, the others may start. */
+/** The leading process's first terminal row: the corpus's relations artifact exists, the others may start. */
 export function reportProcessTerminal (id) {
   workerSend('terminal', { id: Number(id) })
 }
@@ -194,10 +207,21 @@ export async function finishProcessWorker (summary = {}) {
  * locally (the IPs are this child's alone); every other attempt (the laptop's own IP) asks the
  * coordinator's one pacer. A Retry-After pause this child's local pacer sees is recorded by the
  * coordinator (one writer of the run's pause file).
+ * A throttle on one of this child's IPs holds its pooled queue and goes to the coordinator, which relays
+ * it to every other child (`pooled-hold`): each holds its own pooled queue as long and calls
+ * `onRelayedThrottle` (the adaptive control's one step down, S4).
  * @param {any} pacing @param {Parameters<typeof createHostPacer>[1]} [localOpts]
+ * @param {{ onRelayedThrottle?: () => void }} [relay]
  */
-export function createProcessRunHostPacer (pacing, localOpts = {}) {
-  const local = createHostPacer(pacing, { ...localOpts, onPause: (group, until) => workerSend('host-pause', { group, until }) })
+export function createProcessRunHostPacer (pacing, localOpts = {}, { onRelayedThrottle = () => {} } = {}) {
+  const local = createHostPacer(pacing, { ...localOpts, onPause: (group, until) => workerSend('host-pause', { group, until }),
+    onPooledHold: (base, until) => workerSend('pooled-hold', { base, until }) })
+  listen()
+  workerHandlers.set('pooled-hold', (message) => {
+    if (typeof message.base !== 'string' || !Number.isFinite(message.until)) return
+    local.holdPooled(message.base, message.until)
+    try { onRelayedThrottle() } catch (_) {}
+  })
   const pooled = (host, egress) => egress != null && Array.isArray(pacing?.perEgress) && pacing.perEgress.includes(hostPacingGroup(host, pacing))
   return {
     pacing,
@@ -274,13 +298,32 @@ export async function runProbeProcesses ({
   const releaseWorkerSlots = (worker) => {
     for (const [slot, held] of slots) if (held.worker === worker) { slots.delete(slot); held.release() }
   }
+  // The lead (see the header): process 0 first; a leader that exits without a terminal row hands it on.
   let released = processes <= 1
+  /** @type {number | null} */
+  let leader = 0
+  /** @type {[any, number, number][]} [worker, seq, index] of the processes waiting to start */
   const releaseWaiters = []
   const release = (why) => {
     if (released) return
     released = true
-    log(`[processes] process 0 ${why}: the other ${processes - 1} process(es) start`)
-    for (const [worker, seq] of releaseWaiters.splice(0)) if (worker.connected) worker.send({ seq })
+    log(`[processes] process ${leader} ${why}: the other process(es) start`)
+    for (const [worker, seq] of releaseWaiters.splice(0)) if (worker.connected) worker.send({ seq, lead: false })
+  }
+  /** The leader exited without a terminal row: the lowest waiting process leads next (one show in flight). */
+  const handOnLead = (why) => {
+    if (released) return
+    leader = null
+    const live = releaseWaiters.filter(([worker]) => worker.connected).sort((a, b) => a[2] - b[2])
+    releaseWaiters.splice(0, releaseWaiters.length, ...live)
+    const next = releaseWaiters.shift()
+    if (!next) {
+      log(`[processes] the leading process ${why} before any terminal row; the next process to start leads`)
+      return
+    }
+    leader = next[2]
+    log(`[processes] the leading process ${why} before any terminal row: process ${leader} leads, one show in flight until its first terminal row`)
+    next[0].send({ seq: next[1], lead: true })
   }
   const failures = []
   const summaries = Array.from({ length: processes }, () => null)
@@ -302,10 +345,14 @@ export async function runProbeProcesses ({
       switch (message?.type) {
         case 'shard': reply(message, { ids: shards[index] }); break
         case 'await-release':
-          if (released) reply(message)
-          else releaseWaiters.push([worker, message.seq])
+          if (released) reply(message, { lead: false })
+          else if (leader == null) {
+            leader = index
+            log(`[processes] process ${index} leads, one show in flight until its first terminal row`)
+            reply(message, { lead: true })
+          } else releaseWaiters.push([worker, message.seq, index])
           break
-        case 'terminal': if (index === 0) release(`saved its first terminal row (${Number(message.id)})`); break
+        case 'terminal': if (index === leader) release(`saved its first terminal row (${Number(message.id)})`); break
         case 'host-acquire':
           pacer.acquire(String(message.host || ''), null, { reportsStart: message.reportsStart === true }).then((granted) => {
             if (!worker.connected) return granted()
@@ -331,6 +378,12 @@ export async function runProbeProcesses ({
         case 'host-pause':
           if (typeof message.group === 'string' && Number.isFinite(message.until)) onHostPause(message.group, message.until)
           break
+        case 'pooled-hold':
+          // A throttle one child saw holds every child's pooled queue (no rotation to another child's IPs).
+          if (typeof message.base === 'string' && Number.isFinite(message.until)) {
+            for (const other of workers) if (other !== worker && other.connected) other.send({ type: 'pooled-hold', base: message.base, until: message.until })
+          }
+          break
         case 'row': onRow(message.result); break
         case 'result':
           onResult(Number(message.id), message.hasRow === true)
@@ -349,7 +402,11 @@ export async function runProbeProcesses ({
           failures.push({ index, code, signal })
           log(`[processes] process ${index} exited with ${signal || `code ${code}`}; its siblings finish their shards, and the run resumes its pending rows`)
         }
-        if (index === 0) release(`exited (${signal || `code ${code}`})`)
+        if (index === leader) handOnLead(`(process ${index}) exited with ${signal || `code ${code}`}`)
+        else {
+          const waiting = releaseWaiters.findIndex(([waiter]) => waiter === worker)
+          if (waiting >= 0) releaseWaiters.splice(waiting, 1)
+        }
         resolve()
       })
     }))

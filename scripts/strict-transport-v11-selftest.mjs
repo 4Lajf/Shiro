@@ -270,6 +270,50 @@ await ok('R1: nyaa.si is never answered by NyaaCacheV2 in benchmark mode; a defi
   assert.ok(answerDrivenTraceIssues(withBreaker, { policy: h.policy }).includes('transport_skip_reason_invalid'))
 })
 
+await ok('a nyaa 400 that is its Elasticsearch backend failing (not the query refused) is retried until served; the report refuses one kept as final', async () => {
+  // The live body (speed pass, 33 of 450 searches at ~6 nyaa starts/s): nyaa's search backend timed out.
+  const ES_TIMEOUT = "Elasticsearch has encountered an error: ConnectionTimeout caused by - ReadTimeoutError(HTTPConnectionPool(host='localhost', port=9200): Read timed out. (read timeout=10))"
+  const ES_REFUSED = "Elasticsearch has encountered an error: RequestError(400, 'search_phase_execution_exception', 'Failed to parse query')"
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: nyaaUrl('x'), status: 400, bytes: new TextEncoder().encode(ES_TIMEOUT) }), true)
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: nyaaUrl('x'), status: 400, bytes: new TextEncoder().encode(ES_REFUSED) }), false, 'the query itself refused')
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: nyaaUrl('x'), status: 400, bytes: new TextEncoder().encode('<h1>Bad Request</h1>') }), false)
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: 'https://releases.moe/x', status: 400, bytes: new TextEncoder().encode(ES_TIMEOUT) }), false, 'nyaa and sukebei only')
+  const url = nyaaUrl('Strained Show')
+  const h = servedHarness({ answer: (u, n) => u === url ? (n === 1 ? reply(400, ES_TIMEOUT, { 'content-type': 'text/html' }) : reply(200, ONE_ROW)) : reply(404) })
+  const run = h.transport.beginRun({ targetId: 7 })
+  const searched = await h.transport.seasonal.searchNyaa('Strained Show', { domain: 'nyaa.si', category: '1_2' })
+  const trace = await h.transport.endRun(run)
+  assert.equal(searched.ok, true)
+  assert.equal(searched.items.length, 1, 'the rows nyaa serves once its backend answers, never "no rows"')
+  assert.deepEqual(h.seen, [url, url])
+  const [record] = trace.requests
+  assert.deepEqual(record.attempts.map(a => [a.status, a.retryable]), [[400, true], [200, false]])
+  assert.match(record.attempts[0].error, /nyaa_backend_error/)
+  assert.equal(servedRequestIssue(record, { policy: h.policy }), null)
+  assert.equal(nyaaSearchQueryRefused(record), false)
+  assert.equal(trace.sourceHealth.verdict, 'healthy')
+  // A real refusal (the query itself) stays nyaa's answer: no rows, not retried.
+  const hr = servedHarness({ answer: () => reply(400, ES_REFUSED) })
+  const runR = hr.transport.beginRun({ targetId: 8 })
+  const refused = await hr.transport.seasonal.searchNyaa('Odd Query', { domain: 'nyaa.si', category: '1_2' })
+  const refusedTrace = await hr.transport.endRun(runR)
+  assert.deepEqual(refused, { ok: true, items: [] })
+  assert.equal(hr.seen.length, 1)
+  assert.equal(nyaaSearchQueryRefused(refusedTrace.requests[0]), true)
+  // The report reads the stored body of a final refusal: a backend failure kept as final is refused.
+  const bodies = new Map([[createHash('sha256').update(ES_REFUSED).digest('hex'), new TextEncoder().encode(ES_REFUSED)],
+    [createHash('sha256').update(ES_TIMEOUT).digest('hex'), new TextEncoder().encode(ES_TIMEOUT)]])
+  const storedBody = sha => bodies.get(sha) || null
+  assert.deepEqual(answerDrivenTraceIssues(refusedTrace, { policy: hr.policy, storedBody }), [])
+  const forged = structuredClone(refusedTrace)
+  const esSha = createHash('sha256').update(ES_TIMEOUT).digest('hex')
+  Object.assign(forged.requests[0], { sha256: esSha, byteLength: ES_TIMEOUT.length })
+  Object.assign(forged.requests[0].attempts[0], { sha256: esSha, byteLength: ES_TIMEOUT.length })
+  assert.ok(answerDrivenTraceIssues(forged, { policy: hr.policy, storedBody }).includes('transport_nyaa_backend_error_final'))
+  assert.ok(answerDrivenTraceIssues(forged, { policy: hr.policy, storedBody: () => null }).includes('transport_nyaa_refusal_body_missing'),
+    'a refusal whose body cannot be read is not accepted on trust')
+})
+
 await ok('report: a v11 row given a verdict although its cascade ended nyaa_unavailable (or a request was deferred) is flagged', async () => {
   const v11Row = (status, { cascade = {}, deferred = null } = {}) => ({ status, strictReplay: {
     transport: { version: STRICT_AUTOGRAB_TRANSPORT_V11, deferred, outOfRun: { deferred: null } }, cascade } })

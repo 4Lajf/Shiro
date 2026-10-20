@@ -16,7 +16,7 @@ const {
   receiveProcessShard, awaitProcessRelease, sendProcessRow, reportProcessResult, reportProcessTerminal, finishProcessWorker,
   createProcessRunHostPacer
 } = await import('../.local/scripts/benchmark-processes.mjs')
-const { STRICT_CONCURRENT_HOST_PACING } = await import('./strict-host-pacing.mjs')
+const { STRICT_CONCURRENT_HOST_PACING, STRICT_EGRESS_HOST_PACING } = await import('./strict-host-pacing.mjs')
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -28,8 +28,61 @@ if (process.argv.includes('--child')) {
   const mode = process.env.SELFTEST_MODE
   const ids = await receiveProcessShard()
   if (mode === 'zero-exits' && index === 0) process.exit(5)
-  await awaitProcessRelease()
+  const release = await awaitProcessRelease()
+  const lead = release ? release.lead === true : index === 0
   const pacer = createProcessRunHostPacer(STRICT_CONCURRENT_HOST_PACING)
+  if (mode === 'relay') {
+    // A throttle on process 0's IP holds process 1's pooled queue too (relayed by the coordinator).
+    let relayed = 0
+    const pooledPacer = createProcessRunHostPacer(STRICT_EGRESS_HOST_PACING, {}, { onRelayedThrottle: () => { relayed++ } })
+    if (index === 0) {
+      reportProcessTerminal(ids[0])
+      await sleep(100)
+      const slot = await pooledPacer.acquire('nyaa.si', null, { egress: () => ['dc-10001'] })
+      slot()
+      const at = Date.now()
+      pooledPacer.noteOutcome('nyaa.si', { failed: true, retryAfterMs: 800, egress: slot.egress, throttled: true })
+      sendProcessRow({ id: ids[0], process: 0, at })
+    } else {
+      await sleep(400)
+      const slot = await pooledPacer.acquire('nyaa.si', null, { egress: () => ['dc-10011', 'dc-10012'] })
+      const at = Date.now()
+      slot()
+      sendProcessRow({ id: ids[0], process: 1, at, relayed })
+    }
+    for (const id of ids) await reportProcessResult(id, true)
+    await finishProcessWorker({ index, entries: ids.length })
+    process.exit(0)
+  }
+  if (mode === 'lead-crash') {
+    // The scan's own rule (library-search-audit.mjs): a leading process runs one show at a time until its
+    // first terminal row, any other two at once. Process 0 dies inside its first show (before any terminal
+    // row); process 1's first row is not terminal (still one at a time), its second is.
+    let released = !lead
+    let sentTerminal = false
+    let cursor = 0
+    const inFlight = new Set()
+    const runShow = async (id, position) => {
+      sendProcessRow({ id, phase: 'start', process: index, at: Date.now() })
+      if (index === 0) { await sleep(200); process.exit(5) }
+      await sleep(150)
+      const terminal = !(index === 1 && position === 0)
+      sendProcessRow({ id, phase: 'end', process: index, at: Date.now(), terminal })
+      if (lead && !sentTerminal && terminal) { sentTerminal = true; reportProcessTerminal(id) }
+      if (terminal) released = true
+      await reportProcessResult(id, true)
+    }
+    while (cursor < ids.length || inFlight.size) {
+      while (cursor < ids.length && inFlight.size < (released ? 2 : 1)) {
+        const show = runShow(ids[cursor], cursor).finally(() => inFlight.delete(show))
+        inFlight.add(show)
+        cursor++
+      }
+      await Promise.race(inFlight)
+    }
+    await finishProcessWorker({ index, entries: ids.length })
+    process.exit(0)
+  }
   const grants = []
   for (const [position, id] of ids.entries()) {
     if (mode === 'crash' && index === 1 && position === 1) process.exit(3)
@@ -112,11 +165,39 @@ await ok('a crashed child never blocks its siblings: they finish their shards an
   assert.deepEqual([...results].sort((a, b) => a - b), [21, 22, 23, 24, 25, 26].filter(id => id !== 25), 'process 1 finished id 22 only')
 })
 
-await ok('process 0 exiting before any terminal row still releases the others', async () => {
+await ok('process 0 exiting before any terminal row hands the lead to the next process (which still finishes its shard)', async () => {
   const ids = [31, 32, 33, 34]
   const { failures, results } = await run('zero-exits', ids, 2)
   assert.deepEqual(failures.map(row => [row.index, row.code]), [[0, 5]])
   assert.deepEqual(results, [32, 34])
+})
+
+await ok('the leading process crashing mid-row: at most ONE show in flight run-wide until a terminal row is saved (one relations capture)', async () => {
+  const ids = [41, 42, 43, 44, 45, 46, 47, 48, 49]
+  const { failures, rows } = await run('lead-crash', ids)
+  assert.deepEqual(failures.map(row => [row.index, row.code]), [[0, 5]])
+  const firstTerminal = Math.min(...rows.filter(row => row.phase === 'end' && row.terminal).map(row => row.at))
+  assert.ok(Number.isFinite(firstTerminal))
+  const ends = new Map(rows.filter(row => row.phase === 'end').map(row => [row.id, row.at]))
+  // A show of the crashed process 0 ends when the process dies (200 ms after its start).
+  const shows = rows.filter(row => row.phase === 'start').map(row => ({ ...row, end: ends.get(row.id) ?? row.at + 200 }))
+  const early = shows.filter(show => show.at < firstTerminal).sort((a, b) => a.at - b.at)
+  assert.ok(early.length >= 3, "process 0's crashed show and process 1's first two ran before the first terminal row")
+  for (let i = 1; i < early.length; i++) {
+    assert.ok(early[i].at >= early[i - 1].end - 5, `before the first terminal row, show ${early[i].id} (process ${early[i].process}) started while ${early[i - 1].id} (process ${early[i - 1].process}) was in flight`)
+  }
+  assert.deepEqual([...new Set(early.map(show => show.process))], [0, 1], 'process 1 took the lead; process 2 waited')
+  assert.ok(shows.filter(show => show.process === 2).every(show => show.at >= firstTerminal), 'process 2 starts after the terminal row')
+  assert.equal(shows.filter(show => show.process === 2).length, 3)
+})
+
+await ok('no rotation across processes: a throttle on one IP holds the pooled queue of every other process (relayed)', async () => {
+  const { failures, rows } = await run('relay', [51, 52], 2)
+  assert.deepEqual(failures, [])
+  const throttled = rows.find(row => row.process === 0)
+  const other = rows.find(row => row.process === 1)
+  assert.equal(other.relayed, 1, 'process 1 heard the throttle (its S4 steps down too)')
+  assert.ok(other.at - throttled.at >= 700, `process 1's next pooled grant waited out the throttle (${other.at - throttled.at} ms)`)
 })
 
 console.log(`benchmark processes self-test passed (${passed} checks)`)
