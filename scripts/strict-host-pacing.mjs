@@ -34,6 +34,23 @@ export const STRICT_HOST_PACING = Object.freeze({
 })
 
 /**
+ * The run's politeness when one process probes several shows at once (`--concurrency N`, C1 of
+ * SPEC-CONCURRENCY.md) over the one direct egress. nyaa/sukebei keep today's budget above (it is
+ * already the run's, across every show). feed.animetosho.net gets a bound too: a serial run sends
+ * one cascade's 3-route burst at a time (~0.3 req/s); N cascades at once would multiply that, so
+ * its attempts start at most one per second, at most 3 in flight (the measured clean sustained
+ * rate per IP, 1 req/s; perf REPORT 2026-10-19 §10-11). Every other host keeps today's pacing
+ * (none until it fails, then the host-wide back-off). Pacing only changes when an attempt starts.
+ */
+export const STRICT_CONCURRENT_HOST_PACING = Object.freeze({
+  version: STRICT_HOST_PACING_VERSION,
+  groups: Object.freeze({
+    ...STRICT_HOST_PACING.groups,
+    animetosho_feed: Object.freeze({ hosts: Object.freeze(['feed.animetosho.net']), maxInFlight: 3, startGapMs: 1000 })
+  })
+})
+
+/**
  * Host-wide back-off: while a host's attempts keep failing (429, 5xx, timeouts, network errors)
  * the gap between two attempt starts to it grows from `baseMs`, doubling, up to `maxMs`.
  */

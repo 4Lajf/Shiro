@@ -14,13 +14,16 @@ const tallyStart = source.indexOf('  const printedVerdicts = new Map()')
 const tallyEnd = source.indexOf('\n  /**', tallyStart)
 assert.ok(tallyStart >= 0 && tallyEnd > tallyStart, 'printedVerdicts tally anchors changed')
 const tally = source.slice(tallyStart, tallyEnd)
-for (const throws of [false, true]) {
+// One engine (C1): the serial scan is `--concurrency 1`; the same loop with several shows in flight
+// must keep every one of these properties.
+for (const [throws, concurrency] of [[false, 1], [true, 1], [false, 3], [true, 3]]) {
   const calls = []
   const lines = []
   const catalog = new Set()
   const context = {
     // The serial scan: not a lanes coordinator (args.lanes) nor a lane worker (benchmark-lanes.mjs).
-    args: { probeAll: true, lanes: 1 }, laneWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
+    args: { probeAll: true, lanes: 1, concurrency }, laneWorker: false, lib: {}, workload: {}, catalog, runManifest: {},
+    entryTerminal: r => r?.status === 'ok',
     console: { log (line) { lines.push(String(line)) } }, process: {},
     RetryableUpstreamError: class extends Error {},
     retryableProbeStatus: r => r.status === 'retry',

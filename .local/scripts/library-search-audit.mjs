@@ -112,6 +112,15 @@ const { defaults: appDefaults } = await import('../../common/modules/util.js')
 // importing cascadeSearch. The adapter records only HTTP response hashes/metadata; it never
 // opens a swarm or fetches media content.
 const {
+  createStrictShowContext,
+  currentStrictShow,
+  forbidStandaloneStrictContext,
+  installStrictShowFacades,
+  runInStrictShow,
+  standaloneStrictContextAllowed,
+  strictShowContext
+} = await import('../../scripts/strict-show-context.mjs')
+const {
   createStrictAutoGrabTransport,
   isUnansweredOutcome,
   strictSearchSourceHealth
@@ -144,14 +153,60 @@ const strictReplayBlockedNetwork = async (input, init) => {
   throw Object.assign(new Error('strict_replay_network_blocked'), { servedRetryable: false })
 }
 if (STRICT_REPLAY_PROCESS) globalThis.fetch = strictReplayBlockedNetwork
+/** The run's per-host pacer (R5), shared by every show's transport; set with the store (`useStrictAnswerStore`). */
+let strictHostPacer = null
 // Transport v11 (answer-driven): every probe request is retried until served, nyaa.si is never
 // answered by NyaaCacheV2, no host deadline or breaker decides a request, and a request that
 // runs out of patience defers its row (scripts/strict-transport-v11.mjs).
-const strictAutoGrabTransport = createStrictAutoGrabTransport({ deterministic: true,
-  ...(STRICT_REPLAY_PROCESS ? { fetchImpl: strictReplayBlockedNetwork, rawFetchImpl: strictReplayBlockedNetwork } : {}) })
-/** The transport's own out-of-run GET (v11: retried until served), before any selftest swaps it. */
-const strictServedOutOfRunFetch = strictAutoGrabTransport.fetchPostCascadeVerification
-strictAutoGrabTransport.install(globalThis.window)
+//
+// C1 (SPEC-CONCURRENCY.md): every show gets its own transport (its own run, trace, request ids,
+// out-of-run log and route proofs), created when its probe starts and held in its AsyncLocalStorage
+// context (scripts/strict-show-context.mjs). They all reach the network through the raw fetch
+// captured here, before the facades replace globalThis.fetch, and share the run's answer store,
+// host pacer, in-flight claims and run-id sequence.
+const strictRawFetch = STRICT_REPLAY_PROCESS ? strictReplayBlockedNetwork : globalThis.fetch
+const strictStoreInflight = new Map()
+let strictRunSequence = 0
+function createStrictShowTransport () {
+  return createStrictAutoGrabTransport({ deterministic: true, fetchImpl: strictRawFetch, rawFetchImpl: strictRawFetch,
+    storeInflight: strictStoreInflight, nextRunNumber: () => ++strictRunSequence,
+    ...(strictAnswerStore ? { responseStore: strictAnswerStore, hostPacer: strictHostPacer } : {}) })
+}
+const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
+/** The process's settings value, which each show starts from (cascadeSearch reads adult/Usenet routing from it). */
+const strictProcessAppSettings = strictNodeAppSettings.value
+// The standalone context is this process outside any show (selftests, single-entry diagnostics).
+// The probe scan forbids it before its first show (`forbidStandaloneStrictContext`).
+const strictStandaloneShow = createStrictShowContext({ id: 'standalone', transport: createStrictShowTransport(), standalone: true })
+installStrictShowFacades({ windowTarget: globalThis.window, settingsStore: strictNodeAppSettings, standaloneContext: strictStandaloneShow })
+/** The current show's transport (each property read resolves the show; outside one, the standalone transport or a loud error). */
+const strictAutoGrabTransport = new Proxy(Object.create(null), {
+  get: (_target, key) => currentStrictShow('transport').transport[key],
+  set: (_target, key, value) => {
+    currentStrictShow('transport').transport[key] = value
+    return true
+  }
+})
+/** The current show's own out-of-run GET (v11: retried until served), before any selftest swaps it. */
+const strictServedOutOfRunFetch = () => currentStrictShow('transport').servedOutOfRunFetch
+/**
+ * Run `operation` as show `id` (a fresh context: its own transport, module state, storage and
+ * settings value), unless a show is already current (the caller's own context, e.g. the scan's).
+ * @template T @param {number | string} id @param {() => Promise<T>} operation @returns {Promise<T>}
+ */
+async function withStrictProbeShow (id, operation) {
+  if (strictShowContext()) return operation()
+  const ctx = createStrictShowContext({ id, transport: createStrictShowTransport(),
+    appSettings: { ...strictProcessAppSettings } })
+  return runInStrictShow(ctx, operation)
+}
+/** The probe's own per-show variables (the selected-torrent metadata pacing slot). */
+function strictShowVariables () {
+  const ctx = currentStrictShow('probe_variables')
+  let variables = ctx.state.get('probe')
+  if (!variables) ctx.state.set('probe', variables = { nextTorrentMetadataRequestAt: 0 })
+  return variables
+}
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
 const { cascadeNyaaUnavailable } = await import('../../common/modules/seasonal/grab/nyaaRetry.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
@@ -160,7 +215,6 @@ const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UN
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
-const { settings: strictNodeAppSettings } = await import('@/modules/settings.js')
 const { resetSeadexCacheForTest } = await import('../../common/modules/anime/seadex.js')
 const {
   RELATIONS_REPLAY_SNAPSHOT_VERSION,
@@ -188,6 +242,7 @@ const {
   resetRelationsArtifactLoadCacheForTest
 } = await import('./strict-relations-artifact.mjs')
 const { acquireStrictBenchmarkLock, assertLaneWorkerLease, strictBenchmarkLockSelftest } = await import('./strict-benchmark-lock.mjs')
+const { STRICT_CONCURRENT_HOST_PACING } = await import('../../scripts/strict-host-pacing.mjs')
 const {
   LANE_LOCK_TOKEN_ENV,
   isLaneWorker,
@@ -272,7 +327,10 @@ const BENCHMARK_LAUNCH_LOCK_FILE = 'benchmark-launch.lock'
 // `probe-<id>.json` is the durable resume ledger. The full catalog and Markdown table are
 // disposable convenience views and become very expensive to rewrite for every top-10k row.
 const DERIVED_VIEW_CHECKPOINT_EVERY = 250
-let nextTorrentMetadataRequestAt = 0
+/** `--concurrency` ceiling: one process's shows in flight (C1). */
+const MAX_PROBE_CONCURRENCY = 16
+// The selected-torrent metadata pacing slot is per show (`strictShowVariables`): a slot shared
+// across concurrent shows would charge one show's metadata budget with another's waits.
 
 /**
  * The PowerShell launcher owns corpus mutation until its background JOB hands this exact
@@ -528,6 +586,8 @@ function strictRuntimeClockSnapshot () {
 
 /** Install only a manifest-validated temporal input for a resumed certified corpus. */
 function setStrictRuntimeClock (value) {
+  // Run state, read by every show: installed before the scan's first show and never after.
+  if (strictShowContext() || !standaloneStrictContextAllowed()) throw new Error('strict_runtime_clock_frozen')
   const canonical = createStrictRuntimeClock(value)
   if (!canonical) throw new Error('strict_runtime_clock_invalid')
   strictRuntimeClock = canonical
@@ -587,6 +647,9 @@ function parseArgs (argv) {
     // Worker processes for a complete scan (benchmark-lanes.mjs). Scheduling only: rows,
     // evidence and the manifest fingerprint are the same for any lane count.
     lanes: 1,
+    // Shows probed at once in this one process (C1, SPEC-CONCURRENCY.md): each in its own
+    // AsyncLocalStorage context (scripts/strict-show-context.mjs). Scheduling only, like lanes.
+    concurrency: 1,
     // R5 pinned mode: answer requests from an earlier run's response store before the network
     // (identical answers across runs and commits), optionally only answers younger than the bound.
     reuseFrom: null,
@@ -645,6 +708,10 @@ function parseArgs (argv) {
     else if (a === '--library') out.library = path.resolve(readValue(a, i++))
     else if (a === '--progress') out.progress = path.resolve(readValue(a, i++))
     else if (a === '--lanes') out.lanes = parseLaneCount(readValue(a, i++))
+    else if (a === '--concurrency') {
+      out.concurrency = positiveInteger(a, readValue(a, i++))
+      if (out.concurrency > MAX_PROBE_CONCURRENCY) throw new Error(`--concurrency must be an integer from 1 to ${MAX_PROBE_CONCURRENCY}`)
+    }
     else if (a === '--reuse-from') out.reuseFrom = path.resolve(readValue(a, i++))
     else if (a === '--max-response-age') out.maxResponseAgeMs = parseMaxResponseAge(readValue(a, i++))
     else if (a === '--strict-replay-probes') out.strictReplayOut = path.resolve(readValue(a, i++))
@@ -667,13 +734,17 @@ function parseArgs (argv) {
   if (out.lanes > 1 && (!(out.probeAll || out.certifiedProbeIds) || out.export || out.exportYears || out.dry)) {
     throw new Error('--lanes needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
   }
+  if (out.concurrency > 1 && (!(out.probeAll || out.certifiedProbeIds) || out.export || out.exportYears || out.dry)) {
+    throw new Error('--concurrency needs a complete scan (--probe-all or --certified-probe-ids) without export or dry')
+  }
+  if (out.concurrency > 1 && out.lanes > 1) throw new Error('Conflicting schedulers; choose --lanes or --concurrency')
   if (out.maxResponseAgeMs != null && !out.reuseFrom) throw new Error('--max-response-age needs --reuse-from')
   if (out.reuseFrom && (!probeSelectors || out.dry || out.export || out.exportYears)) {
     throw new Error('--reuse-from needs a probe command without export or dry')
   }
   if (out.export && out.exportYears) throw new Error('Conflicting exports; choose --export or --export-years')
   if ((out.replayIds != null || out.replayScratch) && !out.strictReplayOut) throw new Error('--replay-ids / --replay-scratch need --strict-replay-probes')
-  if (out.strictReplayOut && (probeSelectors || out.reset || out.status || out.dry || out.export || out.exportYears || out.reuseFrom || out.lanes > 1)) {
+  if (out.strictReplayOut && (probeSelectors || out.reset || out.status || out.dry || out.export || out.exportYears || out.reuseFrom || out.lanes > 1 || out.concurrency > 1)) {
     throw new Error('--strict-replay-probes re-executes saved rows only; it takes --progress, --library and optional --replay-ids / --replay-scratch')
   }
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
@@ -1103,7 +1174,7 @@ async function fetchAniMappings (anilistId, {
   let lastError = null
   // Transport v11 retries this request until it is served (or defers the row): a second retry
   // loop and timeout here would only multiply its waits and cut slow answers.
-  const served = strictAutoGrabTransport.deterministic === true && fetchImpl === strictServedOutOfRunFetch
+  const served = strictAutoGrabTransport.deterministic === true && fetchImpl === strictServedOutOfRunFetch()
   if (served) retries = 0
 
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -1477,8 +1548,9 @@ function cacheTorrentManifest (progressDir, key, sourceRecord) {
 }
 async function waitForTorrentMetadataSlot (budget) {
   const now = Date.now()
-  const due = Math.max(now, nextTorrentMetadataRequestAt)
-  nextTorrentMetadataRequestAt = due + TORRENT_MANIFEST_GAP_MS
+  const variables = strictShowVariables()
+  const due = Math.max(now, variables.nextTorrentMetadataRequestAt)
+  variables.nextTorrentMetadataRequestAt = due + TORRENT_MANIFEST_GAP_MS
   return due <= now || await waitWithinMetadataBudget(due - now, budget)
 }
 
@@ -2718,6 +2790,9 @@ const strictReceiptWindowLapsed = rows => Array.isArray(rows) && rows.some(row =
 /** Give this process's transport (and the non-HTTP answers) one answer store. */
 function useStrictAnswerStore (store, hostPacer = null) {
   strictAnswerStore = store
+  strictHostPacer = hostPacer
+  // The current transport (the standalone one outside a show) takes it now; every show transport
+  // created from here on is created with it.
   strictAutoGrabTransport.useAnswerStore({ store, hostPacer })
 }
 
@@ -3541,7 +3616,7 @@ async function metadataResolverSelftest () {
     metadataResolverAssert(resumed.fetchStatus === 'fetched', 'failed metadata fetch could not retry from checkpoint state')
     metadataResolverAssert(exhaustedDirectRequests === TORRENT_METADATA_HTTP_RETRIES + 2, 'resumed metadata request did not begin a fresh bounded attempt')
 
-    nextTorrentMetadataRequestAt = 0
+    strictShowVariables().nextTorrentMetadataRequestAt = 0
     const indexRequestsBeforeDeadline = indexRequests
     const deadlineBounded = await fetchSelectedTorrentManifest({
       title: '[Fixture] Deadline - 01',
@@ -5242,7 +5317,16 @@ async function verifiedSelectionHarnessSelftest () {
 }
 
 /** Replay the production AutoGrab path for one certified target. */
-async function probeEntryStrictAutograb (entry, {
+/**
+ * One row's strict probe, as its own show (C1): a fresh context with its own transport, module
+ * state, storage and settings value, unless the caller already runs this row's show.
+ * @param {any} entry @param {Parameters<typeof probeEntryStrictAutograbInShow>[1]} [options]
+ */
+function probeEntryStrictAutograb (entry, options = {}) {
+  return withStrictProbeShow(entry?.id, () => probeEntryStrictAutograbInShow(entry, options))
+}
+
+async function probeEntryStrictAutograbInShow (entry, {
   dry = false,
   resolveMedia = null,
   aliasOwnership = null,
@@ -5415,7 +5499,15 @@ async function probeEntryStrictAutograb (entry, {
  * Mutable search/index results are deliberately not contacted: a retry may improve proof
  * availability, but it may never replace or erase the release whose first pick is measured.
  */
-async function retrySelectedMetadataCheckpoint (checkpoint, entry, {
+/**
+ * `retrySelectedMetadataCheckpointInShow` as its row's own show (C1), like `probeEntryStrictAutograb`.
+ * @param {any} checkpoint @param {any} entry @param {Parameters<typeof retrySelectedMetadataCheckpointInShow>[2]} [options]
+ */
+function retrySelectedMetadataCheckpoint (checkpoint, entry, options = {}) {
+  return withStrictProbeShow(entry?.id, () => retrySelectedMetadataCheckpointInShow(checkpoint, entry, options))
+}
+
+async function retrySelectedMetadataCheckpointInShow (checkpoint, entry, {
   dry = false,
   progressDir = null,
   runManifestFingerprint = null,
@@ -7221,6 +7313,9 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'scripts/strict-response-store.mjs',
   'scripts/strict-host-pacing.mjs',
   'scripts/strict-replay.mjs',
+  // C1: the per-show contexts (in-process concurrency) and the shared modules' scope seam.
+  'scripts/strict-show-context.mjs',
+  'common/modules/scopedState.js',
   '.local/scripts/anilist-auth.mjs',
   '.local/scripts/ui-stub.mjs',
   // Keep the gate classifier and harness self-check in the same before-and-after source
@@ -7395,7 +7490,7 @@ function currentBenchmarkProvenance (libraryPath, library, runtimeClock = strict
     scope: STRICT_AUTOGRAB_SCOPE,
     strictAutograbProfileVersion: STRICT_AUTOGRAB_PROFILE_VERSION,
     strictAutograbReplayVersion: STRICT_AUTOGRAB_REPLAY_VERSION,
-    strictAutograbTransportVersion: strictAutoGrabTransport.version,
+    strictAutograbTransportVersion: strictStandaloneShow.transport.version,
     strictAutograbDeliveryScope: STRICT_AUTOGRAB_DELIVERY_SCOPE,
     strictAutograbPolicy: strictAutograbPolicy(),
     runtimeClock: canonicalRuntimeClock,
@@ -7942,7 +8037,9 @@ async function main () {
         pausedUntil: readHostPauses(storeOptions.dir),
         onPause: (group, until) => writeHostPause(storeOptions.dir, group, until)
       }
-      useStrictAnswerStore(openResponseStore({ ...storeOptions, lane: laneWriterName() }), createRunHostPacer(undefined, pacerOptions))
+      // Several shows at once (C1) over the one direct egress: Anime Tosho's feed is bounded too.
+      const pacing = args.concurrency > 1 ? STRICT_CONCURRENT_HOST_PACING : undefined
+      useStrictAnswerStore(openResponseStore({ ...storeOptions, lane: laneWriterName() }), createRunHostPacer(pacing, pacerOptions))
     }
     if (strictAnswerStore?.stats) {
       // Sized at start-up: a pass that runs out of heap names how much it held.
@@ -7954,6 +8051,10 @@ async function main () {
         (storeMeta.reuseFrom ? ` reusing ${storeMeta.reuseFrom}${storeMeta.reuseNotBefore ? ` (answers since ${storeMeta.reuseNotBefore})` : ''}` : ''))
     }
   }
+  // C1: from here every probe runs as its own show (scripts/strict-show-context.mjs); a call that
+  // reaches the transport, fetch, localStorage, the settings store or a scoped cache outside one
+  // is a bug and throws instead of using process state.
+  forbidStandaloneStrictContext()
   const runSourceStatSeal = createBenchmarkSourceStatSeal(runManifest, args.library, args.certifiedProbeIds)
   const scopedLibrary = scopedBenchmarkLibrary(args.library, lib, args.targetFormat)
   // A targeted scope runs in library order (MAL rank on a top-N library), not in its sorted-ID
@@ -8164,18 +8265,52 @@ async function main () {
       else if (nextPending(workload, catalog)) throw new Error('lanes finished with pending entries left')
       else console.log('All entries terminal.')
     } else {
-      while (done < limit) {
-        const entry = nextPending(workload, catalog, deferred)
-        if (!entry) {
-          console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
-          break
-        }
-        const code = accountEntry(entry, await probeWithRetries(entry))
-        if (code != null) {
-          process.exitCode = code
-          return
-        }
+      // One engine (C1): up to `--concurrency` shows in flight in this process, each in its own
+      // context; 1 is the serial scan. Entries start in nextPending's order. Until one row of
+      // this scan is terminal only one is in flight, so the corpus's pinned relations artifact is
+      // captured by exactly one row, as in a serial scan and in lanes.
+      const concurrency = args.concurrency
+      if (concurrency > 1) console.log(`[concurrency] up to ${concurrency} shows at once in one process`)
+      const inFlight = new Map()
+      let released = concurrency <= 1
+      let stopCode = null
+      let failure = null
+      let scanEnded = false
+      const launch = (entry) => {
+        const id = Number(entry.id)
+        inFlight.set(id, probeWithRetries(entry).then((result) => {
+          inFlight.delete(id)
+          if (failure || stopCode != null) return
+          const code = accountEntry(entry, result)
+          if (code != null) stopCode = code
+          if (!released && entryTerminal(result)) released = true
+        }, (error) => {
+          inFlight.delete(id)
+          failure = failure || error
+        }))
       }
+      for (;;) {
+        while (failure == null && stopCode == null && !scanEnded && done + inFlight.size < limit &&
+          inFlight.size < (released ? concurrency : 1)) {
+          const entry = nextPending(workload, catalog, inFlight.size ? new Set([...deferred, ...inFlight.keys()]) : deferred)
+          if (!entry) {
+            scanEnded = inFlight.size === 0
+            break
+          }
+          launch(entry)
+        }
+        if (!inFlight.size) break
+        await Promise.race(inFlight.values())
+      }
+      if (failure) {
+        flushDerivedViews()
+        throw failure
+      }
+      if (stopCode != null) {
+        process.exitCode = stopCode
+        return
+      }
+      if (done < limit) console.log(deferred.size ? `Scan finished; ${deferred.size} entries deferred with unresolved evidence.` : 'All entries terminal.')
     }
     flushDerivedViews()
     const verdictSummary = printedVerdictSummary()

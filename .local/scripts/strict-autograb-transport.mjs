@@ -592,8 +592,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
   if (!deterministic && (opts.responseStore || opts.hostPacer)) throw new Error('strict_transport_answer_store_requires_v11')
   let responseStore = opts.responseStore || null
   let hostPacer = opts.hostPacer || null
-  /** Network requests of this process in flight per store key (identical requests wait for the first). */
-  const storeInflight = new Map()
+  /**
+   * Network requests of this process in flight per store key (identical requests wait for the
+   * first). One map per process: the in-process concurrent benchmark gives every show its own
+   * transport and passes them all the run's one map (`opts.storeInflight`), so two shows asking
+   * the same key at once still get exactly one network answer.
+   */
+  const storeInflight = opts.storeInflight instanceof Map ? opts.storeInflight : new Map()
   // v11: requests made outside a cascade run (ani.zip before it, verification after it), until
   // the probe takes them with `takeOutOfRunTrace()`.
   let outOfRun = null
@@ -625,12 +630,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
   // fresh implicit trace (or, worse, send a second invisible request).
   let acceptingRequests = true
   let nextRun = 0
+  /** The run number in a run id: this transport's own counter, or the process's (`opts.nextRunNumber`, one per show transport). */
+  const nextRunNumber = typeof opts.nextRunNumber === 'function' ? opts.nextRunNumber : () => ++nextRun
   let installedGlobalFetch = null
   let globalFetchWrapper = null
 
   function beginRun (meta = {}) {
     if (activeRunId) throw new Error(`strict_transport_run_already_active:${activeRunId}`)
-    const id = String(meta?.runId || `strict-${now()}-${++nextRun}`)
+    const id = String(meta?.runId || `strict-${now()}-${nextRunNumber()}`)
     if (runs.has(id)) throw new Error(`strict_transport_duplicate_run_id:${id}`)
     const trace = {
       version: transportVersion,
@@ -2629,6 +2636,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
     getTrace,
     releaseRun,
     fetchPostCascadeVerification,
+    /** The traced global-fetch wrapper `install` puts on globalThis (the in-process show facade calls it). */
+    globalFetch: deterministic ? tracedGlobalFetchServed : tracedGlobalFetch,
     prefetchAnswer,
     servedOperation,
     freshLookup,

@@ -33,6 +33,11 @@
   metadata and retry waits overlapping it. Rows, evidence and verdicts do not depend on N; it only pays
   when the machine has spare CPU (the cascade holder keeps normal priority, the others run below it).
 
+  -Concurrency N (1-16, default 1) probes up to N shows at once in ONE process (one copy of the
+  modules and the library; each show in its own AsyncLocalStorage context, scripts/strict-show-context.mjs).
+  nyaa keeps the run's one politeness budget and Anime Tosho's feed is bounded to 1 attempt/s; rows,
+  evidence and verdicts do not depend on N. Use either -Lanes or -Concurrency, not both.
+
   -ReuseFrom <dir> (pinned mode) answers every probe request from an earlier run's response store
   (<that run's Progress>, or its responses\ directory) before asking the network, so a rerun on any
   commit sees identical answers; -MaxResponseAge (e.g. 7d, 12h, 90m) reuses only answers younger than
@@ -75,6 +80,8 @@ param(
     # non-search work (target build, delivery walk, metadata, scrapes, retry waits) while
     # search cascades still run one at a time; rows and verdicts do not depend on it.
     [ValidateRange(1, 4)][int]$Lanes = 1,
+    # Shows probed at once in one process (library-search-audit.mjs --concurrency); rows and verdicts do not depend on it.
+    [ValidateRange(1, 16)][int]$Concurrency = 1,
     # Pinned mode: an earlier run's progress directory (or its responses\ store) answers first.
     [string]$ReuseFrom = '',
     # With -ReuseFrom: reuse only answers younger than this (an integer with ms, s, m, h or d).
@@ -109,6 +116,7 @@ if (-not $Ids) {
 $Ids = [IO.Path]::GetFullPath($Ids)
 if ($ParentLedger) { $ParentLedger = [IO.Path]::GetFullPath($ParentLedger) }
 if ($MaxResponseAge -and -not $ReuseFrom) { throw '-MaxResponseAge needs -ReuseFrom' }
+if ($Lanes -gt 1 -and $Concurrency -gt 1) { throw 'Choose -Lanes or -Concurrency, not both' }
 if ($MaxResponseAge -and $MaxResponseAge -notmatch '^\d+(ms|s|m|h|d)?$') { throw "-MaxResponseAge must be an integer with ms, s, m, h or d: $MaxResponseAge" }
 $reuseStore = ''
 if ($ReuseFrom) {
@@ -232,7 +240,7 @@ try {
         Write-Output "  scope      $Scope"
         Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
         Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
-        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s)"
+        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s), $Concurrency show(s) at once"
         if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
         else { Write-Output '  answers    live (stored in <Progress>\responses)' }
         Write-Output "  report     $reportPath"
@@ -251,7 +259,7 @@ if (-not $WorkerWindow) {
     $launchArgs = @('-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', (& $quote $PSCommandPath), '-WorkerWindow',
         '-Workspace', (& $quote $Workspace), '-Library', (& $quote $Library), '-Ids', (& $quote $Ids), '-Progress', (& $quote $Progress),
         '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256,
-        '-Lanes', $Lanes)
+        '-Lanes', $Lanes, '-Concurrency', $Concurrency)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
     if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
@@ -288,6 +296,7 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
         '--require-mal-universe', '--certified-probe-ids', $Ids)
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
+    if ($Concurrency -gt 1) { $probeArgs += @('--concurrency', $Concurrency) }
     if ($ReuseFrom) { $probeArgs += @('--reuse-from', $ReuseFrom) }
     if ($MaxResponseAge) { $probeArgs += @('--max-response-age', $MaxResponseAge) }
     $probeCode = Invoke-Logged $probeLog $probeArgs -Watch $heapExhausted

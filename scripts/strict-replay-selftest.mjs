@@ -288,6 +288,24 @@ try {
       aliasOwnership, progressDir: progress, runManifestFingerprint: null })
     fs.writeFileSync(path.join(progress, `probe-${entry.id}.json`), JSON.stringify(row, null, 2))
   }
+  // C1 (SPEC-CONCURRENCY.md): the same rows probed all at once in this one process, each as its
+  // own show (scripts/strict-show-context.mjs), decide exactly as the serial rows did, and each
+  // trace holds only its own show's requests.
+  {
+    const concurrentProgress = path.join(tmp, 'run-concurrent')
+    fs.mkdirSync(concurrentProgress, { recursive: true })
+    const concurrent = await Promise.all(entries.map(entry => seams.probeEntryStrictAutograb(entry, {
+      resolveMedia: id => mediaById.get(Number(id)) || null, aliasOwnership, progressDir: concurrentProgress, runManifestFingerprint: null })))
+    const serial = Object.fromEntries(entries.map(entry => [entry.id, JSON.parse(fs.readFileSync(path.join(progress, `probe-${entry.id}.json`), 'utf8'))]))
+    for (const row of concurrent) {
+      assert.deepEqual(strictReexecutionSummary(row), strictReexecutionSummary(serial[row.id]), `row ${row.id} decides the same at once as serially`)
+      const trace = row.strictReplay.transport
+      assert.equal(Number(trace.meta.targetId), row.id, `row ${row.id} owns its trace`)
+      assert.deepEqual(trace.requests.map(request => request.id), trace.requests.map((_request, index) => index + 1), `row ${row.id} numbers its own requests`)
+    }
+    assert.equal(new Set(concurrent.map(row => row.strictReplay.transport.runId)).size, concurrent.length, 'every show has its own run')
+    console.log(`  ${concurrent.length} rows probed at once (one show context each) decide as the serial rows`)
+  }
   store.close()
   networkOpen = false
   const rows = Object.fromEntries(entries.map(entry => [entry.id, JSON.parse(fs.readFileSync(path.join(progress, `probe-${entry.id}.json`), 'utf8'))]))
