@@ -30,7 +30,7 @@
  *      (`artifactId`, `artifactPath`, `artifactSha256` of `strictReplay.runtimeCache.relations`),
  *      which is a hash over the capturing row's run id. The artifact's content hashes
  *      (`snapshotSha256`, `rawSourceSha256`) are kept;
- *    - egress labels: EGRESS_KEYS (`egress: dc-<port>`).
+ *    - egress labels: EGRESS_KEYS (`egress: dc-<port>`, and per attempt `egressAttempts`, speed pass S1).
  *    By key name AND place, because the name alone is generic (CONTEXT_TIMING_KEYS):
  *    - `ms` only inside an element of a `timings` or `waves` array (the cascade's per-host and
  *      per-wave durations); every other field of those elements (`host`, `ok`, `timedOut`,
@@ -61,7 +61,7 @@ export const CONTEXT_TIMING_KEYS = Object.freeze({ ms: 'an element of timings[] 
 /** A request's number in its trace, run ids (they embed the wall clock) and the run's identity. */
 export const ID_KEYS = Object.freeze(['requestId', 'requestIds', 'sourceRequestId', 'runId', 'cascadeRunId', 'runManifestFingerprint'])
 /** Which egress carried a request (`dc-<port>`). */
-export const EGRESS_KEYS = Object.freeze(['egress', 'egressLabel'])
+export const EGRESS_KEYS = Object.freeze(['egress', 'egressLabel', 'egressAttempts'])
 /** The relations artifact's identity, a hash over the capturing row's run id. */
 export const RELATIONS_ARTIFACT_ID_KEYS = Object.freeze(['artifactId', 'artifactPath', 'artifactSha256'])
 /** The parts of the network log (`strictReplay.transport`) the decision depends on. */

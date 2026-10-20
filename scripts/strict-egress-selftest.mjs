@@ -226,6 +226,9 @@ await ok('a Retry-After on one egress pauses that egress only', async () => {
   const record = transport.takeOutOfRunTrace().requests[0]
   assert.equal(record.attempts.length, 2)
   assert.equal(record.attempts[0].status, 429)
+  // S1: the retry went out on another, free IP; each attempt's own label is kept (the politeness gate's input).
+  assert.deepEqual(record.egressAttempts, ['dc-10001', 'dc-10002'])
+  assert.equal(record.egress, 'dc-10002')
   assert.equal(servedRequestIssue(record), null)
   await egress.close()
 })

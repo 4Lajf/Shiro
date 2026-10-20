@@ -1431,6 +1431,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
           throw Object.assign(egressError, { servedRetryable: false })
         }
         if (egressLabel) record.egress = egressLabel
+        // S1: each attempt may go out on another IP, so the label of every attempt is kept too (aligned
+        // with `attempts`; null for one the pool did not carry): the per-IP politeness gate attributes each
+        // attempt to the IP that sent it. Labels only; the decision canonicaliser drops them like `egress`.
+        if (egressLabel || record.egressAttempts) {
+          record.egressAttempts ||= record.attempts.slice(0, -1).map(() => null)
+          record.egressAttempts.push(egressLabel)
+        }
         if (fromTorrentStore) record.torrentStore = { version: 'strict-torrent-store-v1', infoHash: torrentHit.infoHash }
         const controller = new AbortController()
         state.attemptController = controller
