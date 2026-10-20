@@ -2365,9 +2365,10 @@ async function fetchTorrentManifestViaMagnet (selected, progressDir, expectedInf
   const cached = await cachedTorrentManifest(progressDir, immutableKey, expected)
   if (cached && !metadataBudgetExhausted(budget)) return cached
   // Transport v11 (R2/R7): the magnet route is a served answer like any HTTP one. Each swarm join
-  // is one attempt, retried until it is served (or the row is deferred), and the metadata it
-  // serves is stored, so a resumed row, a pinned rerun and the report's re-execution never open
-  // a swarm for it and never decide a candidate on when a swarm happened to answer.
+  // is one attempt, retried until it is served or its silence becomes the recorded outcome
+  // (`strictMagnetManifest`), and what it ends in is stored, so a resumed row, a pinned rerun and
+  // the report's re-execution never open a swarm for it and never decide a candidate on when a
+  // swarm happened to answer.
   if (strictServedOperationsActive()) {
     const served = await strictMagnetManifest(expected, magnet, progressDir, budget)
     if (served.fetchStatus === 'fetched' && !metadataBudgetExhausted(budget)) cacheTorrentManifest(progressDir, immutableKey, served)
@@ -2544,7 +2545,11 @@ async function joinSwarmForMetadataOnce (magnet, signal) {
       destroyMetadataOnlyClient(client)
       fn(value)
     }
-    const peersNote = () => (Number(torrent?.numPeers) || 0) > 0 ? 'magnet_metadata_timeout' : 'magnet_metadata_timeout_no_peers'
+    // The peer count rides on the message, so a recorded silence (`strictMagnetManifest`) keeps it.
+    const peersNote = () => {
+      const peers = Number(torrent?.numPeers) || 0
+      return peers > 0 ? `magnet_metadata_timeout (peers ${peers})` : 'magnet_metadata_timeout_no_peers'
+    }
     timer = setTimeout(() => finish(reject, Object.assign(new Error(`timeout:${peersNote()}`), { code: 'MAGNET_TIMEOUT' })),
       TORRENT_MANIFEST_MAGNET_TIMEOUT_MS)
     timer.unref?.()
@@ -2575,12 +2580,50 @@ async function joinSwarmForMetadataOnce (magnet, signal) {
 }
 
 /**
- * Transport v11 (R2/R7): the magnet route as a served answer (see `fetchTorrentManifestViaMagnet`).
- * A swarm that serves no metadata is not an answer: it is asked again until patience runs out,
- * and then the row is deferred, never decided from the missing metadata.
- * @param {string} expected @param {string} magnet @param {string | null} progressDir @param {any} budget
+ * Transport v11: how long a magnet's swarm is asked for its BEP-9 metadata (each join is one
+ * served attempt of `TORRENT_MANIFEST_MAGNET_TIMEOUT_MS`, retried with the served backoff)
+ * before its silence is the recorded, stored outcome (`unanswered`, read as
+ * `magnet_metadata_timeout_no_peers`) and the walk moves to its next candidate, as master does.
+ *
+ * Recorded data (`.local/determinism-2026-10-19/finish/magnet-survey-all.json`): 11 live
+ * 360-row arms, master-d8aa8c66 and master-cadbcef4 included, made 76 magnet joins that served
+ * metadata. The whole metadata resolver (its HTTP routes first, then the join) took p50 5.4 s,
+ * p95 13.1 s, max 25.6 s; the join itself never had more than its one 20 s window. Another 216
+ * joins ended `magnet_metadata_timeout_no_peers` (master-d8aa8c66: 12 of 360 rows). 60 s is
+ * three full 20 s joins: every served join fit in the first, so the other two are margin
+ * (about 2.3x the slowest resolver, 3x master's single join). Live mode does not ask again in a
+ * later pass (magnet metadata is not a measurement of now), and a pinned run replays it.
  */
-async function strictMagnetManifest (expected, magnet, progressDir, budget, { join = joinSwarmForMetadataOnce } = {}) {
+const STRICT_MAGNET_UNANSWERED_MS = 60_000
+
+/**
+ * The manifest a recorded magnet silence reads as: master's own timeout reason (with the peer
+ * count the last join saw), or the last join's swarm error.
+ * @param {Uint8Array} bytes the stored non-answer (`unansweredBody`)
+ */
+function strictMagnetSilence (bytes) {
+  let lastError = ''
+  try { lastError = String(JSON.parse(Buffer.from(bytes).toString('utf8'))?.lastError || '') } catch {}
+  if (lastError.includes('magnet_metadata_timeout_no_peers')) return { reason: 'magnet_metadata_timeout_no_peers', peers: 0 }
+  if (lastError.includes('magnet_metadata_timeout')) {
+    return { reason: 'magnet_metadata_timeout', peers: Number(/\(peers (\d+)\)/.exec(lastError)?.[1]) || 0 }
+  }
+  const error = lastError.replace(/^network:\s*/, '').slice(0, 120)
+  return { reason: error || 'magnet_metadata_timeout_no_peers', peers: 0 }
+}
+
+/**
+ * Transport v11 (R2/R7): the magnet route as a served answer (see `fetchTorrentManifestViaMagnet`).
+ * A swarm that serves no metadata is asked again (one join per attempt) for
+ * `STRICT_MAGNET_UNANSWERED_MS`; its silence is then the recorded, stored outcome, so the
+ * candidate is unavailable (`magnet_metadata_timeout_no_peers`, as master records it) and a
+ * resumed row, a pinned rerun and the report's re-execution all read the same outcome. A dead
+ * swarm never defers the row.
+ * @param {string} expected @param {string} magnet @param {string | null} progressDir @param {any} budget
+ * @param {{ join?: typeof joinSwarmForMetadataOnce, unansweredAfterMs?: number }} [seams]
+ */
+async function strictMagnetManifest (expected, magnet, progressDir, budget,
+  { join = joinSwarmForMetadataOnce, unansweredAfterMs = STRICT_MAGNET_UNANSWERED_MS } = {}) {
   const request = magnetMetadataStoreRequest(expected)
   let response
   try {
@@ -2588,6 +2631,7 @@ async function strictMagnetManifest (expected, magnet, progressDir, budget, { jo
       method: request.method,
       url: request.url,
       kind: 'magnet_metadata',
+      unansweredAfterMs,
       // The resolver's own budget still bounds its bounded pass (a stored answer is served at once).
       callerSignal: budget?.signal || null,
       operate: signal => join(magnet, signal),
@@ -2602,10 +2646,14 @@ async function strictMagnetManifest (expected, magnet, progressDir, budget, { jo
     if (metadataBudgetExhausted(budget)) return metadataDeadlineManifest('magnet_metadata', magnet, expected)
     return unavailableTorrentManifest('magnet_metadata', magnet, expected, String(error?.message || error).slice(0, 120))
   }
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (isUnansweredOutcome(response.status, bytes)) {
+    const silence = strictMagnetSilence(bytes)
+    return unavailableTorrentManifest('magnet_metadata', magnet, expected, silence.reason, { peers: silence.peers })
+  }
   if (response.status !== 200) {
     return unavailableTorrentManifest('magnet_metadata', magnet, expected, `http_${response.status}`)
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
   try {
     const manifest = normalizeTorrentManifest(await parseTorrent(bytes))
     const observedInfoHash = normalizeV1InfoHash(manifest.infoHash)
@@ -2665,14 +2713,23 @@ function useStrictAnswerStore (store, hostPacer = null) {
 
 /**
  * How long one v4 tracker is asked (retried under the served policy) before its silence is the
- * recorded outcome. Live surveys show allowlisted trackers that never answer (anidex, acgnx: every
- * receipt; exodus, nekobt: most), so deferring the row on them would defer every row that needs a
- * v4 count. The silence is stored like an answer, so a resume, a pinned rerun and the
- * re-execution reproduce the same receipt.
+ * recorded outcome. Allowlisted trackers that never answer (anidex, acgnx: every receipt) would
+ * otherwise defer every row that needs a v4 count. The silence is stored like an answer, so a
+ * resume, a pinned rerun and the re-execution reproduce the same receipt, whatever this wait is.
+ *
+ * Recorded data (`.local/determinism-2026-10-19/finish/v4-survey.json`): 104 live v4 receipts
+ * (master-d8aa8c66, master-cadbcef4, seeders-2d5aa3a6, seeders-87aac74e), 936 tracker rows. The
+ * 599 definitive answers took p50 76 ms, p90 280 ms, p99 424 ms, max 608 ms
+ * (tracker.opentrackr.org); nothing answered between 0.61 s and the receipt's 6 s window, while
+ * anidex and acgnx never answered (104/104) and exodus, torrent.eu.org and nekobt stayed silent
+ * or answered 5xx in 77, 30 and 22. Twice the slowest answer is 1.2 s, so the 20 s floor applies.
  */
-const STRICT_TRACKER_UNANSWERED_MS = 3 * 60_000
-/** One UDP scrape attempt waits this long for the tracker's reply (BEP-15 clients retry after 15 s). */
-const STRICT_UDP_ATTEMPT_MS = 15_000
+const STRICT_TRACKER_UNANSWERED_MS = 20_000
+/**
+ * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for
+ * the reply: 16x the slowest definitive answer recorded (608 ms), and two of them fit the wait.
+ */
+const STRICT_TRACKER_ATTEMPT_MS = 10_000
 
 /** A tracker row of a seeder-scrape-v4 receipt that is a definitive answer: counted, a definitive HTTP refusal, or a host that does not exist. */
 function definitiveAnnounceRow (row) {
@@ -2692,8 +2749,8 @@ function announceReceiptDefinitive (receipt) {
 const udpScrapeOperationUrl = (host, port, hash) => `udp://${String(host).toLowerCase()}:${Number(port)}/scrape?info_hash=${hash}`
 
 /**
- * Transport v11 (R2): one tracker's v4 answer as a served operation, retried until served (or the
- * row is deferred), outside the receipt's 6 s window. A UDP tracker's answer is its connect and
+ * Transport v11 (R2): one tracker's v4 answer as a served operation, retried until served (or, after
+ * `STRICT_TRACKER_UNANSWERED_MS`, its recorded silence), outside the receipt's 6 s window. A UDP tracker's answer is its connect and
  * scrape packets; a host that does not resolve (ENOTFOUND) is its definitive answer (a 404).
  * `callerSignal`: the receipt's own window, when the receipt replays the stored answer.
  * @param {string} announce @param {string} hash @param {AbortSignal | null} [callerSignal]
@@ -2720,7 +2777,7 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
           throw new Error(`network: dns ${String(error?.code || error?.message || error)}`)
         }
         // A UDP exchange that gets no reply waits for the attempt timeout; a tracker-sized one is enough.
-        signal = AbortSignal.any([signal, AbortSignal.timeout(STRICT_UDP_ATTEMPT_MS)])
+        signal = AbortSignal.any([signal, AbortSignal.timeout(STRICT_TRACKER_ATTEMPT_MS)])
         let exchange
         try {
           exchange = await udpExchange(tracker.hostname, port, hash, { signal, lookupImpl: async () => ({ address }) })
@@ -2748,7 +2805,7 @@ async function strictTrackerAnswer (announce, hash, callerSignal = null) {
     callerSignal,
     operate: async (signal) => {
       try {
-        return await nativeScrapeGet(url, { signal })
+        return await nativeScrapeGet(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(STRICT_TRACKER_ATTEMPT_MS)]) })
       } catch (error) {
         // A host that does not exist is its definitive answer; anything else has not answered yet.
         if (error?.code === 'ENOTFOUND') return { status: 404, bytes: Buffer.from(JSON.stringify({ dns: 'ENOTFOUND' })) }
@@ -2776,7 +2833,8 @@ function strictAnnounceClientTrackers () {
  * tracker the receipt must cover is first asked under the served policy, without the receipt's
  * shared 6 s window, and its answer is stored; the receipt is then built from those stored answers
  * (its window only replays them), so which trackers answered never depends on how fast. A tracker
- * that never answers defers the row. A receipt is stored for reuse only when every row of it is a
+ * that never answers within `STRICT_TRACKER_UNANSWERED_MS` is a recorded, stored silence (its row
+ * reads `fetch_failed` / `udp_failed`), never a row deferral. A receipt is stored for reuse only when every row of it is a
  * definitive answer; one with a deadline, a lost packet or a transient refusal is never stored or
  * reused. Without a store (the app, a v10 run) it is the plain scrape. Private-only torrents are
  * refused before any tracker is asked, as `fetchAnnounceScrape` does.

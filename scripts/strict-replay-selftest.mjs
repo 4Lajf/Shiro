@@ -537,11 +537,56 @@ try {
       assert.equal(replayed.manifestSha256, fetched.manifestSha256, 'the re-execution serves the stored metadata')
       assert.deepEqual(replayStore.takeMisses(), [])
       seams.transport.takeOutOfRunTrace()
+
+      // A dead swarm (no peers on any join): after its window the silence is the recorded, stored
+      // outcome master reads (`magnet_metadata_timeout_no_peers`), never a row deferral, and a
+      // resumed row, a pinned rerun and the re-execution all read it without joining a swarm.
+      const dead = torrentOf('Dead Swarm - 01.mkv', 7_654_321)
+      const deadMagnet = `magnet:?xt=urn:btih:${dead.hash}`
+      const deadDir = path.join(tmp, 'magnet-dead')
+      const deadStore = openResponseStore({ dir: deadDir })
+      seams.useStrictAnswerStore(deadStore)
+      seams.transport.takeOutOfRunTrace({ rowStart: true })
+      let deadJoins = 0
+      const deadJoin = async () => {
+        deadJoins++
+        throw Object.assign(new Error('timeout:magnet_metadata_timeout_no_peers'), { code: 'MAGNET_TIMEOUT' })
+      }
+      const noJoin = async () => { throw new Error('joined a swarm for a stored silence') }
+      const silenceOf = manifest => [manifest.fetchStatus, manifest.fetchReason, manifest.peers, manifest.manifest]
+      const silence = await seams.strictMagnetManifest(dead.hash, deadMagnet, magnetProgress, budget(), { join: deadJoin, unansweredAfterMs: 1_500 })
+      assert.deepEqual(silenceOf(silence), ['unavailable', 'magnet_metadata_timeout_no_peers', 0, null])
+      assert.ok(deadJoins >= 2, 'the swarm is asked again within its window')
+      const resumed = await seams.strictMagnetManifest(dead.hash, deadMagnet, magnetProgress, budget(), { join: noJoin, unansweredAfterMs: 1_500 })
+      assert.deepEqual(silenceOf(resumed), silenceOf(silence), 'a later ask in the run reads the stored silence')
+      const deadLog = seams.transport.takeOutOfRunTrace()
+      assert.equal(deadLog.deferred, null, 'a dead swarm never defers the row')
+      assert.ok(deadLog.requests[0].unanswered && deadLog.requests[0].attempts.length === deadJoins)
+      assert.equal(deadLog.requests[1].store.from, 'run')
+      assert.deepEqual(outOfRunTransportIssues(deadLog, { requireStore: true }), [])
+      deadStore.close()
+      // Pinned: another run reusing this store reads the same silence.
+      const pinnedDead = openResponseStore({ dir: path.join(tmp, 'magnet-dead-pinned'), reuseFrom: deadDir })
+      seams.useStrictAnswerStore(pinnedDead)
+      seams.transport.takeOutOfRunTrace({ rowStart: true })
+      assert.deepEqual(silenceOf(await seams.strictMagnetManifest(dead.hash, deadMagnet, magnetProgress, budget(), { join: noJoin, unansweredAfterMs: 1_500 })),
+        silenceOf(silence), 'a pinned rerun freezes the silence')
+      assert.equal(seams.transport.takeOutOfRunTrace().requests[0].store.from, 'reuse')
+      pinnedDead.close()
+      // The re-execution replays it from the row's record.
+      const deadReplay = createReplayAnswerStore(openResponseStoreArchive(deadDir))
+      deadReplay.beginRow({ strictReplay: { transport: { version: 'strict-autograb-transport-v11', requests: [], outOfRun: deadLog } } })
+      seams.useStrictAnswerStore(deadReplay)
+      seams.transport.takeOutOfRunTrace({ rowStart: true })
+      assert.deepEqual(silenceOf(await seams.strictMagnetManifest(dead.hash, deadMagnet, magnetProgress, budget(), { join: noJoin, unansweredAfterMs: 1_500 })),
+        silenceOf(silence), 'the re-execution reads the recorded silence')
+      assert.deepEqual(deadReplay.takeMisses(), [])
+      seams.transport.takeOutOfRunTrace()
     } finally {
       for (const socket of sockets) socket.close()
       localUdpHosts.clear()
     }
-    console.log('  answer-driven v4 receipts (no 6 s window over the trackers) and magnet metadata (retried, stored, replayed)')
+    console.log('  answer-driven v4 receipts (no 6 s window over the trackers) and magnet metadata (retried, stored, replayed; a dead swarm is a stored silence)')
   }
   console.log(`strict-replay selftest passed (${asked.length} scripted answers; v4 receipts: ${announceReceipts.length})`)
 } finally {
