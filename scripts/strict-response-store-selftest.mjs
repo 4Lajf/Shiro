@@ -500,6 +500,29 @@ try {
 
   console.log('per-host politeness (R5)')
 
+  await ok('the pacer keeps a gap timer referenced while attempts wait on it, and clears it when its queue empties', async () => {
+    // An unref'd timer let the event loop drain (the probe exited 0 mid-run) when every show
+    // waited on a gap, a back-off or a pause.
+    const timers = []
+    const setTimer = (fn, ms) => { const timer = setTimeout(fn, ms); timers.push({ timer, unrefCalls: 0 }); const t = timers.at(-1); timer.unref = () => { t.unrefCalls++; return timer }; return timer }
+    const pacing = { groups: { nyaa: { hosts: ['nyaa.si'], maxInFlight: 1, startGapMs: 30 } } }
+    const pacer = createHostPacer(pacing, { setTimer })
+    const first = await pacer.acquire('nyaa.si')
+    first()
+    const second = pacer.acquire('nyaa.si')
+    assert.equal(timers.length, 1, 'the second attempt waits on the gap timer')
+    ;(await second)()
+    assert.ok(timers.every(t => t.unrefCalls === 0), 'the gap timer is never unref-ed')
+    // A waiter that aborts leaves an empty queue: its timer is cleared, so an idle process is never held.
+    const held = pacer.acquire('nyaa.si')
+    ;(await held)()
+    const aborted = new AbortController()
+    const waiting = pacer.acquire('nyaa.si', aborted.signal)
+    aborted.abort(new Error('row_closed'))
+    await assert.rejects(waiting, /row_closed/)
+    assert.equal(pacer.stats().nyaa.queued, 0)
+  })
+
   await ok('the pacer: nyaa at most 2 in flight with a start gap, FIFO, unpaced hosts never wait, an abandoned wait leaves the queue', async () => {
     assert.equal(hostPacingGroup('nyaa.si'), 'nyaa')
     assert.equal(hostPacingGroup('sukebei.nyaa.si'), 'nyaa')
