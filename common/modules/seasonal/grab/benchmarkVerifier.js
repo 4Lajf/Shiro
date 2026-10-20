@@ -4430,8 +4430,10 @@ function listedWorks (segment, target) {
   const names = [...new Set(members.map(listedWorkName).filter((name) => /\p{L}{3}/u.test(name)))]
   return names.length >= 2 ? names : null
 }
-/** A listed work's name, or a file's name before its number, as written, without tags or kind words (`Show OVA [BD]` -> `show`). */
-const listedWorkName = (name) => writtenAs(String(name).replace(/\[[^\]]*\]/g, ' ').replace(WORK_KIND, ' '))
+/** A listed work's name, or a file's name before its number, as written, without tags or kind words, plural ones too (`Show OVA [BD]`,
+ * `Show OVAs` -> `show`). */
+const listedWorkName = (name) => writtenAs(String(name).replace(/\[[^\]]*\]/g, ' ').replace(WORK_KIND, ' ')
+  .replace(/\p{L}+/gu, (word) => WORK_KIND_WORD.test(word.replace(/s$/i, '')) ? ' ' : word))
 /**
  * A folder's work name without what trails it (`Show [Group]`, `Show BD [Group]`, `Show - Batch`,
  * `[Group] Show [720p].Mkv`, `Show (1-13) 720p`, `Show (Complete) v2`, `Show (Own Alias)`): a group
