@@ -9,7 +9,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, ownSpelling, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, ownSpelling, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -257,6 +257,16 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
       new RegExp(`\\b${esc}\\s+${m[2]}\\b`, 'ig'),
       head
     )
+  }
+  // A digit inside a target title (`Devil Survivor 2: The Animation`) spelled whole on the line is the name's too.
+  for (const name of targetTitles || []) {
+    const words = String(name || '').match(/[\p{L}\p{N}]+/gu) || []
+    const at = words.findIndex((word, index) => /^\d{1,2}$/.test(word) && index > 0 && index < words.length - 1 &&
+      /\p{L}/u.test(words[index - 1]) && /\p{L}/u.test(words[index + 1]))
+    if (at < 0) continue
+    // The words are letters and digits only: nothing to escape.
+    withoutTitleDigits = withoutTitleDigits.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'igu'),
+      ` ${words.filter((_, index) => index !== at).join(' ')} `)
   }
   // Leading title-identity digits ("6 Angels") are the same trap in reverse: the scan
   // below reads the brand `6` as episode 6 and refuses the only whole-ONA rip on the
@@ -695,6 +705,11 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
       const title = String(value || '').trim()
       const key = foldAlnum(title)
       if (!isSpecificRelatedTitle(title)) continue
+      // A related title that is an own name and the target's own kind word (`Show Special` beside the special `Show`), the work
+      // premiering after the line went out, names the target: the only work of the name then.
+      const kind = { OVA: /\b(?:ova|oad|oav)\b/gi, ONA: /\bona\b/gi, SPECIAL: /\bspecials?\b/gi }[String(target?.format || '').toUpperCase()]
+      if (kind && premieredAfter(relation, line.published) && foldAlnum(title.replace(kind, ' ')) !== key &&
+        targetKeys.includes(foldAlnum(title.replace(kind, ' ')))) continue
       // A title which is only a shared parent/franchise alias cannot identify a sibling.
       if (targetKeys.some((targetKey) => targetKey.includes(key))) continue
       // A prequel's title by its year (`Show (2023)`) on a line that places the target is the line's name.
@@ -867,6 +882,10 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
     // A line stating the target's own later season (`Solo Leveling S02E05`), which no sequel's title states, names no
     // prequel series.
     if (ownLaterSeason && relation?.relationType === 'PREQUEL' && serialFormat(relation)) continue
+    // Nor, stating TVDB's own season and number of the target's key (`Show s03e01`), an extra or film of the name, which TVDB
+    // files among its specials.
+    if (ownLaterSeason && !serialFormat(relation) && Number(target?.mappedSeason) === statedSeason && Number.isFinite(episode) &&
+        episode === Number(target?.mappedEpisode)) continue
     for (const title of Array.isArray(relation?.titles) ? relation.titles : []) {
       const key = foldAlnum(title)
       if (key.length >= 6) relationKeys.add(key)
@@ -1084,6 +1103,10 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
   // A line naming an own title in another romanization (`Prisma Ilya`, `Fundo no Shinpan`) that fails as written is read with that
   // title in its place; not one naming a film by an own title its film word splits (`filmTypography`), which the verifier reads so first.
   const asWritten = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''
+  // Installment words are read in their one form (`releaseTypeset`: `2nd Cour` is `Cour 2`).
+  if (releaseTypeset(asWritten, target) !== asWritten) {
+    return resolveReleaseToTarget({ ...parsed, animeTitle: releaseTypeset(parsed?.animeTitle || '', target) }, target, { ...opts, releaseTitle: releaseTypeset(asWritten, target) })
+  }
   if (!opts.spellingRead && asWritten && ownSpelling(asWritten, target) !== asWritten && filmTypography(asWritten, target) === asWritten) {
     const written = await resolveReleaseToTarget(parsed, target, { ...opts, spellingRead: true })
     if (written.ok) return written
@@ -1647,7 +1670,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
     const sibling = namedRelatedSibling(fileName || rawTitle, target,
-      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: single })
+      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: single, published })
     // A sibling's own episode range is not coverage of the parent. Remove its
     // literal name before looking for a separately named target in a collection.
     const line = fileName || rawTitle
@@ -1661,7 +1684,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // A serial sibling plus its own OVAs cannot borrow this exception.
     const formatCollection = ['MOVIE', 'OVA', 'SPECIAL'].includes(String(sibling?.format || '').toUpperCase()) &&
       /[+&]/.test(line) && /\b(?:movies?|ovas?|specials?)\b/i.test(line)
-    if (sibling && !((separatelyNamesTarget || formatCollection) && releaseAlsoCarriesTargetSeries(line, target))) {
+    // A bundle naming the target and, joined after it, the sibling (`Show [BD] + Show (Note)`) holds both works: the
+    // delivered file must prove the target on its own (the benchmark verifier's `multiSeasonPackCoversTarget`).
+    const [lead, joined, ...more] = String(line).split(/\s\+\s/)
+    const bundle = separatelyNamesTarget && joined != null && !more.length &&
+      targetKeys.some(title => title.length >= 4 && foldAlnum(lead).includes(title)) &&
+      (sibling.titles || []).some(title => foldAlnum(title).length >= 4 && foldAlnum(joined).includes(foldAlnum(title)))
+    if (sibling && !bundle && !((separatelyNamesTarget || formatCollection) && releaseAlsoCarriesTargetSeries(line, target))) {
       return { ok: false, reason: 'wrong_sibling' }
     }
   }

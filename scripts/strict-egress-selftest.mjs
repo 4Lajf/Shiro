@@ -88,9 +88,9 @@ async function openEgress (origin, extra = {}) {
     dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, ...extra })
 }
 
-function showTransport ({ egress, id, store, pacer, torrentCache = null, seadexDatabase = null }) {
+function showTransport ({ egress, id, store, pacer, torrentCache = null, seadexDatabase = null, now = null }) {
   return createStrictAutoGrabTransport({ deterministic: true, fetchImpl: directFetch, rawFetchImpl: directFetch,
-    servedRetryPolicy: FAST_POLICY, responseStore: store, hostPacer: pacer,
+    servedRetryPolicy: FAST_POLICY, responseStore: store, hostPacer: pacer, ...(now ? { now } : {}),
     ...(egress ? { egress: egress.forShow(id) } : {}), ...(torrentCache ? { torrentCache } : {}), ...(seadexDatabase ? { seadexDatabase } : {}) })
 }
 
@@ -115,14 +115,18 @@ await ok('a show is bound to `ports[id mod K]`; only nyaa, sukebei and the AT fe
   await egress.close()
 })
 
-/** Six shows at once, three nyaa views each, through K egresses; returns what the run stored. */
-async function sixShows (size, label) {
-  const origin = fakeOrigin({ latency: () => 40 + Math.floor(Math.random() * 120) })
+/**
+ * Six shows at once, three nyaa views each, through K egresses; returns what the run stored.
+ * `clockOffset(id)`: the ms a show's transport records ahead of (or behind) the pacer's clock.
+ */
+async function sixShows (size, label, { clockOffset = null, latency = () => 40 + Math.floor(Math.random() * 120) } = {}) {
+  const origin = fakeOrigin({ latency })
   const egress = await openEgress(origin, { size })
   const store = openResponseStore({ dir: path.join(tmp, label), lane: 'main' })
   const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
   const results = await Promise.all([1, 2, 3, 4, 5, 6].map(async (id) => {
-    const transport = showTransport({ egress, id, store, pacer })
+    const offset = clockOffset ? clockOffset(id) : 0
+    const transport = showTransport({ egress, id, store, pacer, ...(offset ? { now: () => Date.now() + offset } : {}) })
     transport.takeOutOfRunTrace({ rowStart: true, rowId: id })
     const bodies = []
     for (const view of [1, 2, 3]) {
@@ -158,6 +162,34 @@ await ok('each egress carries the laptop\'s nyaa politeness: <= 2 in flight, >= 
   for (const row of summary.egresses) {
     assert.equal(row.hosts.nyaa.maxInFlightSeen <= 2, true)
     assert.ok(row.hosts.nyaa.minStartGapSeenMs >= 590)
+  }
+})
+
+await ok('per egress, the trace\'s own recorded starts keep >= 600 ms and <= 2 in flight when shows record a few ms off the pacer', async () => {
+  // Two shows share each IP (id mod 3); one records 30 ms ahead of the pacer's clock, the other 30 ms behind it. The
+  // grant's `notBefore` is in the recorded clock per schedule group (nyaa@dc-x), so the politeness gate, which reads the
+  // trace's startedAt/finishedAt per egress, sees the exact gap and bound. Latency > 2 gaps: the bound holds the third.
+  const { egress, results } = await sixShows(3, 'k3-recorded-clock', { clockOffset: id => id <= 3 ? 30 : -30, latency: () => 1300 })
+  const perEgress = new Map()
+  for (const { log } of results) {
+    for (const record of log.requests) {
+      for (const attempt of record.attempts) {
+        if (!perEgress.has(record.egress)) perEgress.set(record.egress, [])
+        perEgress.get(record.egress).push({ start: Date.parse(attempt.startedAt), end: Date.parse(attempt.finishedAt) })
+      }
+    }
+  }
+  assert.deepEqual([...perEgress.keys()].sort(), egress.labels)
+  for (const [label, attempts] of perEgress) {
+    assert.equal(attempts.length, 6, label)
+    const starts = attempts.map(a => a.start).sort((a, b) => a - b)
+    const gaps = starts.slice(1).map((at, i) => at - starts[i])
+    assert.ok(gaps.every(gap => gap >= 600), `${label} recorded start gaps ${gaps.join(',')}`)
+    const events = attempts.flatMap(a => [[a.start, 1], [a.end, -1]]).sort((x, y) => x[0] - y[0] || x[1] - y[1])
+    let current = 0
+    let peak = 0
+    for (const [, delta] of events) { current += delta; peak = Math.max(peak, current) }
+    assert.ok(peak <= 2, `${label} recorded in flight ${peak}`)
   }
 })
 

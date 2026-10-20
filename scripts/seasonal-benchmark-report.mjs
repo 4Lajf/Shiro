@@ -42,6 +42,7 @@ import {
   aliasOwnersFor,
   benchmarkRelatedTitleSnapshot,
   serialSequelIds,
+  snapshotMediaIds,
   listAliasOwnershipIndex,
   verifyBenchmarkAccepts,
   verifyBenchmarkCandidate,
@@ -205,7 +206,7 @@ const root = path.resolve(here, '..')
 // has useful diagnostic rows, but it did not execute the production AutoGrab cascade and it
 // cannot substantiate a claim about what the app would actually enqueue.
 const BENCHMARK_SCOPE = 'episode_one_catalog_stress_replay_v1'
-const TARGET_BUILDER_VERSION = 'audit-target-v50'
+const TARGET_BUILDER_VERSION = 'audit-target-v54'
 // v10: alias-ownership evidence (`aliasOwners`); a v9 block with `collidedAliasKeys` fails as
 // target_evidence_version_invalid, not as an owners mismatch. v11: owners of a mixed-script
 // title's Latin projection. v12: serial owner rows carry their numbering `reach` / `chain`.
@@ -4142,7 +4143,8 @@ function rawSearchTitlesFromEvidence (media, mappings) {
  * probe's own builder (`benchmarkRelatedTitleSnapshot`), not a copy: a hand-kept
  * copy here missed the audit-target-v36 `premiered` stamp and failed every row with a dated anime relation.
  * The serial sequels' own serial sequels (the chain) come from the frozen `sequelGraph`, which must account
- * for every direct serial sequel (resolved or unresolved) and nothing else.
+ * for every direct serial sequel (resolved or unresolved) and nothing else but an extra's serial parents (`snapshotMediaIds`,
+ * frozen from audit-target-v54 on for the parent's other extras).
  */
 function relatedTitleSnapshotFromEvidence (media, evidence) {
   const graph = evidence?.sequelGraph
@@ -4152,7 +4154,9 @@ function relatedTitleSnapshotFromEvidence (media, evidence) {
   const byId = new Map(graph.media.map((node) => [Number(node?.id), node]))
   const listed = [...byId.keys(), ...graph.unresolvedIds.map(Number)]
   const want = graph.resolverAvailable ? serialSequelIds(media) : []
-  if (byId.size !== graph.media.length || listed.length !== want.length || !want.every((id) => listed.includes(id))) {
+  const allowed = graph.resolverAvailable ? snapshotMediaIds(media) : []
+  if (byId.size !== graph.media.length || new Set(listed).size !== listed.length || !want.every((id) => listed.includes(id)) ||
+      !listed.every((id) => allowed.includes(id))) {
     return { relatedTitles: null, sequelChain: null, issues: ['sequel_graph_edge_unaccounted_for'] }
   }
   return { ...benchmarkRelatedTitleSnapshot(media, graph.resolverAvailable ? (id) => byId.get(Number(id)) || null : null), issues: [] }

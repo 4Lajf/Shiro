@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { explicitSegmentSeasons, extraMarkedPath, extraNotedPath, firstSeasonCountedOn, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
@@ -230,7 +230,9 @@ function runtimeProofCalendar (target) {
   if (target?.episodeTitles) {
     const extras = (Array.isArray(target.episodeTitles.extras) ? target.episodeTitles.extras : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 1000).slice(0, 200)
     out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other),
-      ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}) }
+      ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}),
+      ...(Number.isInteger(target.episodeTitles.through) && target.episodeTitles.through > 0 && target.episodeTitles.through <= 100000 ? { through: target.episodeTitles.through } : {}),
+      ...(Number.isInteger(target.episodeTitles.unplaced) && target.episodeTitles.unplaced > 0 && target.episodeTitles.unplaced <= 1000 ? { unplaced: target.episodeTitles.unplaced } : {}) }
   }
   const until = runtimeProofInstant(target?.weeklyRelease?.until)
   const weeklyNumbers = (list) => (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3)
@@ -508,6 +510,9 @@ function pathIsSupplementaryContent (path, targetTitles = []) {
   return !ownsCut && parts.slice(0, -1).some(part => alternateCut.test(part))
 }
 
+/** The most videos a film's package may hold for each to be proven on its own (a franchise box is left to its names). */
+const MOVIE_PROOF_LIMIT = 40
+
 // A film torrent may include playable menus, trailers and promos. Their dedicated
 // directories make them safe to leave deselected; another film at the root does not.
 function pathIsDedicatedMovieSupplement (path) {
@@ -639,7 +644,7 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
     }
     // Several E01 files in distinct seasons cannot be resolved by episode alone. Preserve
     // the veto so neither the worker nor benchmark expands this into a whole-pack download.
-    if (seasons.size > 1) return { selectedFileIndexes: [], rejectedFileIndexes: selected }
+    if (seasons.size > 1) return { selectedFileIndexes: [], rejectedFileIndexes: selected, seasonTie: selected }
   }
   return seasonallySafeFileIndexes(names, selected, episodes, opts)
 }
@@ -805,21 +810,35 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         filenameSelection.selectedFileIndexes = []
       }
     }
+    // Files stating the episode in several seasons (`Season 1/S01E01`, `Season 2/S02E01`) for a target with no frozen season: the
+    // one file the full oracle proves on its own is the target's (its own name states the season the target is).
+    if (!filenameVerified && filenameSelection.seasonTie && opts.target && opts.candidate) {
+      const proven = filenameSelection.seasonTie.filter((index) => proveFiles([index]).verdict === 'verified')
+      if (proven.length === 1) {
+        return { selectedFileIndexes: proven, rejectedFileIndexes: filenameSelection.rejectedFileIndexes.filter((index) => index !== proven[0]),
+          selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
+      }
+    }
     // The resolver reports the catalog episode, which need not be the number
     // printed inside a batch. Try frozen mapping alternatives only when the
     // original intent found nothing safe, and require one independently proven file.
-    if (!filenameVerified && opts.target && opts.candidate && !selectionOpts.extrasTarget) {
+    // An extra's key counted on past its one serial parent's run (`Show - 13`, the OVA after 12 episodes) is read as a plain number.
+    const parents = selectionOpts.extrasTarget ? (opts.target?.relatedTitles || []).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) &&
+      ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())) : []
+    const parentCounted = parents.length === 1 && Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) + Number(opts.target?.nextEpisode) : null
+    if (!filenameVerified && opts.target && opts.candidate && (!selectionOpts.extrasTarget || parentCounted)) {
       // A folder's own numbering convention (`packNumberingOffsets`) names the file of the target's key too.
       const packEpisodes = names.filter(isVideoFilePath).flatMap((name) => (packNumberingOffsets(opts.target, names, name) || [])
         .map((offset) => Number(opts.target.nextEpisode) + offset))
         .filter((value, index, all) => all.indexOf(value) === index)
       // The key's other counts (`weeklyRelease.counted`: AniList's chain count numbered on to it, ani.zip's absolute), which the
-      // oracle places by the release date.
-      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target),
-        ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...packEpisodes])]
+      // oracle places by the release date; the numbers counted on (`countedOnNumbers`) stand with no schedule too.
+      const alternatives = [...new Set(selectionOpts.extrasTarget ? [parentCounted] : [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode,
+        ...countedOnNumbers(opts.target), ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
-      const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], selectionOpts))
+      const alternativeOpts = selectionOpts.extrasTarget ? { ...selectionOpts, extrasTarget: false, extrasKind: null } : selectionOpts
+      const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], alternativeOpts))
         .filter((mapped) => mapped.selectedFileIndexes.length === 1 && proveFiles(mapped.selectedFileIndexes).verdict === 'verified')
       if (new Set(proven.map((mapped) => mapped.selectedFileIndexes[0])).size === 1) {
         return { ...proven[0], rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])],
@@ -854,12 +873,17 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       // name with words after it (`Show - Clean ED` beside `Show`) is no feature.
       const mainVideos = videoIndexes.filter(index => !pathIsDedicatedMovieSupplement(names[index]) && !extraMarkedPath(names[index], opts.target) &&
         !plainTwinTail(names[index], videoIndexes.map((other) => names[other])))
-      if (mainVideos.length === 1) {
-        const verification = proveFiles(mainVideos)
-        if (verification.verdict === 'verified') {
-          return { selectedFileIndexes: mainVideos, rejectedFileIndexes: videoIndexes.filter(index => index !== mainVideos[0]),
-            selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
-        }
+      // Of several such videos (a film beside its commercials and a special in folders of their own, or beside a related film
+      // its own name sets apart), the one video the full oracle proves on its own is the feature; not one beside a video of its
+      // folder no name explains (`Unrelated Movie.mkv`: a mixed pack).
+      const folder = (index) => names[index].slice(0, names[index].lastIndexOf('/') + 1)
+      const apart = (feature) => mainVideos.every((index) => index === feature || folder(index) !== folder(feature) ||
+        verifyBenchmarkCandidate({ title: names[index].split('/').pop() }, opts.target).verdict === 'contradicted')
+      const proven = mainVideos.length === 1 ? mainVideos.filter((index) => proveFiles([index]).verdict === 'verified')
+        : mainVideos.length <= MOVIE_PROOF_LIMIT ? mainVideos.filter((index) => proveFiles([index]).verdict === 'verified' && apart(index)) : []
+      if (proven.length === 1) {
+        return { selectedFileIndexes: proven, rejectedFileIndexes: videoIndexes.filter(index => index !== proven[0]),
+          selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
       }
     }
     return {

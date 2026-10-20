@@ -675,6 +675,47 @@ try {
     assert.equal(starts.length, before, 'a row answered entirely from the store takes no politeness slot')
   })
 
+  await ok('the start gap and in-flight bound hold in the clocks the lanes record, a few ms apart from the pacer\'s and each other\'s', async () => {
+    // The first live arm recorded 4 of 3,336 nyaa starts 599 ms apart: each lane worker records its attempts in its own
+    // process clock, which can sit a millisecond or two off the coordinator's. Here lane 0 records 4 ms ahead of the
+    // pacer, lane 1 2 ms behind it; the gate reads the recorded starts and ends, as harness/a5-politeness-gate.cjs does.
+    const gap = 40
+    const pacing = { groups: { nyaa: { hosts: ['nyaa.si'], maxInFlight: 2, startGapMs: gap } } }
+    const shared = createHostPacer(pacing)
+    const dir = fresh('recorded-clock')
+    const recorded = []
+    const lane = async (index, offsetMs) => {
+      const store = openResponseStore({ dir, lane: `lane-${index}` })
+      const fetchImpl = async (input) => {
+        // Longer than two gaps: the in-flight bound, not the gap, holds the third attempt back.
+        await new Promise(resolve => setTimeout(resolve, 100))
+        return Object.defineProperty(reply(404, ''), 'url', { value: String(input?.url || input) })
+      }
+      const transport = createStrictAutoGrabTransport({
+        deterministic: true, fetchImpl, rawFetchImpl: fetchImpl, now: () => realNow() + offsetMs, random: () => 0,
+        servedRetryPolicy: servedRetryPolicy({ attemptTimeoutMs: 2000 }), responseStore: store, hostPacer: shared
+      })
+      transport.takeOutOfRunTrace({ rowStart: true, rowId: 100 + index })
+      await Promise.all([1, 2, 3, 4, 5, 6].map(i => transport.fetchPostCascadeVerification(`https://nyaa.si/view/${index * 100 + i}`, { redirect: 'manual' })))
+      const log = transport.takeOutOfRunTrace()
+      for (const request of log.requests || []) {
+        for (const attempt of request.attempts || []) recorded.push({ start: Date.parse(attempt.startedAt), end: Date.parse(attempt.finishedAt) })
+      }
+      store.close()
+    }
+    await Promise.all([lane(0, 4), lane(1, -2)])
+    assert.equal(recorded.length, 12, 'every request made one network attempt')
+    const starts = recorded.map(a => a.start).sort((a, b) => a - b)
+    const gaps = starts.slice(1).map((at, i) => at - starts[i])
+    assert.ok(gaps.every(g => g >= gap), `recorded start gaps ${gaps.join(',')}`)
+    // Ends before starts at the same millisecond, as the gate counts them.
+    const events = recorded.flatMap(a => [[a.start, 1], [a.end, -1]]).sort((x, y) => x[0] - y[0] || x[1] - y[1])
+    let current = 0
+    let peak = 0
+    for (const [, delta] of events) { current += delta; peak = Math.max(peak, current) }
+    assert.ok(peak <= 2, `recorded in flight ${peak}`)
+  })
+
   await ok('two rows measuring one fresh key (a shared tracker) each keep their own answer, live and pinned', async () => {
     const liveDir = path.join(fresh('fresh-live'), 'responses')
     const pinDir = path.join(fresh('fresh-pinned'), 'responses')

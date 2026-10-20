@@ -276,13 +276,21 @@ try {
     startDate: { year: 2026, month: 4, day: 5 }, endDate: { year: 2026, month: 6, day: 21 }, seasonYear: 2026, season: 'SPRING',
     genres: ['Action'], isAdult: false, relations: { edges: [] }, listStatus: null, progress: 0
   }))
-  fs.writeFileSync(libraryPath, JSON.stringify({ entries }))
+  // Replay Alpha's serial sequel is in the library, not probed: the target's relation snapshot resolves it (`sequelGraph`),
+  // as it resolves an extra's parent for the parent's other extras (audit-target-v54), and the re-execution must rebuild it.
+  const sequel = { ...entries[0], id: 910009, idMal: 990009,
+    title: { romaji: 'Replay Alpha Shousetsu Ni', english: 'Replay Alpha Second Season', native: null, userPreferred: 'Replay Alpha Shousetsu Ni' },
+    startDate: { year: 2027, month: 1, day: 10 }, endDate: { year: 2027, month: 3, day: 28 }, seasonYear: 2027, season: 'WINTER',
+    relations: { edges: [{ relationType: 'PREQUEL', node: { id: 910001, type: 'ANIME', format: 'TV', episodes: 12, title: entries[0].title, synonyms: [], startDate: entries[0].startDate } }] } }
+  entries[0].relations = { edges: [{ relationType: 'SEQUEL', node: { id: sequel.id, type: 'ANIME', format: 'TV', episodes: 12, title: sequel.title, synonyms: [], startDate: sequel.startDate } }] }
+  const libraryEntries = [...entries, sequel]
+  fs.writeFileSync(libraryPath, JSON.stringify({ entries: libraryEntries }))
   process.argv = [process.argv[0], SELF]
   const { strictReplaySelftestSeams: seams } = await import('../.local/scripts/library-search-audit.mjs')
   const store = openResponseStore({ dir: path.join(progress, RESPONSE_STORE_DIRECTORY) })
   seams.useStrictAnswerStore(store)
-  const mediaById = new Map(entries.map(entry => [entry.id, entry]))
-  const aliasOwnership = listAliasOwnershipIndex(entries)
+  const mediaById = new Map(libraryEntries.map(entry => [entry.id, entry]))
+  const aliasOwnership = listAliasOwnershipIndex(libraryEntries)
   for (const entry of entries) {
     const row = await seams.probeEntryStrictAutograb(entry, { resolveMedia: id => mediaById.get(Number(id)) || null,
       aliasOwnership, progressDir: progress, runManifestFingerprint: null })
@@ -352,10 +360,10 @@ try {
   const hooks = pathToFileURL(path.join(ROOT, 'scripts', 'shiru-node-hooks.mjs')).href
   const audit = path.join(ROOT, '.local', 'scripts', 'library-search-audit.mjs')
   let pass = 0
-  const reexecute = () => {
+  const reexecute = (library = libraryPath) => {
     const out = path.join(tmp, `replay-${++pass}.json`)
     const child = spawnSync(process.execPath, ['--import', hooks, '--experimental-default-type=module', audit,
-      '--strict-replay-probes', out, '--progress', progress, '--library', libraryPath, '--replay-scratch', path.join(tmp, `scratch-${pass}`)],
+      '--strict-replay-probes', out, '--progress', progress, '--library', library, '--replay-scratch', path.join(tmp, `scratch-${pass}`)],
     { cwd: ROOT, encoding: 'utf8', env: { ...process.env } })
     assert.equal(child.status, 0, `re-execution process failed: ${child.stderr.slice(-1500)}`)
     assert.ok(!fs.existsSync(path.join(tmp, `scratch-${pass}`)), 'the scratch directory is removed')
@@ -372,6 +380,9 @@ try {
     assert.deepEqual(issuesOf(clean, entry.id), [], `row ${entry.id} reproduces from its answers`)
   }
   assert.deepEqual(clean[String(910001)].summary, strictReexecutionSummary(rows[910001]))
+  assert.deepEqual(rows[910001].targetSnapshot.targetEvidence.sequelGraph.media.map(media => media.id), [910009], 'the sequel was resolved and frozen')
+  assert.ok(rows[910001].targetSnapshot.relatedTitles.some(relation => relation.id === 910009 && relation.relationType === 'SEQUEL'))
+  assert.ok(clean[String(910001)].summary.targetRelations, 'the re-execution rebuilt the relation snapshot')
   const again = reexecute()
   assert.deepEqual(again[String(910002)].summary, clean[String(910002)].summary, 'a re-execution is itself deterministic')
   console.log(`  end to end: ${entries.length} probed rows re-executed offline, identical pool, pick, skips, walk and status`)
@@ -456,6 +467,19 @@ try {
     assert.deepEqual(issuesOf(rebuilt, owner.id), [], 'the receipt rebuilt from the tracker answers is the same measurement')
     assert.ok(issuesOf(missingTracker, owner.id).includes('reexecution_answer_missing'), 'a missing tracker answer is a missing answer')
   }
+  // (g) the target the re-execution rebuilt: a library that no longer resolves the sequel rebuilds another relation
+  // snapshot, and a recorded snapshot edited after the probe (an extra's parent listing other `extras`) is not the one rebuilt.
+  {
+    const unresolved = path.join(tmp, 'library-without-sequel.json')
+    fs.writeFileSync(unresolved, JSON.stringify({ entries }))
+    const rebuilt = reexecute(unresolved)
+    assert.ok(issuesOf(rebuilt, 910001).includes('reexecution_target_mismatch'), `an unresolved sequel is another target (${issuesOf(rebuilt, 910001)})`)
+    assert.deepEqual(issuesOf(rebuilt, 910002), [], 'a row whose relations did not change still reproduces')
+    const relabelled = JSON.parse(original[910001])
+    relabelled.targetSnapshot.relatedTitles[0].extras = [{ id: 910010, year: 2027 }]
+    assert.deepEqual(strictReexecutionIssues(relabelled, clean[String(910001)]), ['reexecution_target_mismatch'])
+  }
+
   // (f) the comparison itself: a missing or failed re-execution is never a pass.
   assert.deepEqual(strictReexecutionIssues(rows[910001], undefined), ['reexecution_missing'])
   assert.deepEqual(strictReexecutionIssues(rows[910001], { version: STRICT_REEXECUTION_VERSION, error: 'boom', misses: [] }), ['reexecution_failed'])

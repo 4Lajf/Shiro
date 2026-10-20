@@ -37,10 +37,13 @@ if (isLaneWorker() && process.env.LANES_SELFTEST_PAUSE) {
       const release = await pacer.acquire(host, null, { reportsStart: true })
       // A worker busy with a cascade acts on its grant late; the next grant waits for its send.
       await sleep(lateMs)
-      starts.push(Date.now())
-      release.started()
+      // As the transport does: the grant's `notBefore` is in this worker's clock, which records the start and end.
+      while (Number.isFinite(release.notBefore) && Date.now() < release.notBefore) await sleep(1)
+      const at = Date.now()
+      starts.push(at)
+      release.started(at)
       await sleep(8)
-      release()
+      release(Date.now())
     }
     const unpacedStarted = Date.now()
     const releaseUnpaced = await pacer.acquire('feed.animetosho.net')
@@ -121,10 +124,11 @@ if (isLaneWorker() && process.env.LANES_SELFTEST_PAUSE) {
   assert.ok(new Set([...paced.values()].map(row => row.lane)).size > 1, 'more than one lane asked')
   assert.ok([...paced.values()].every(row => /^lane-[0-2]$/.test(row.lane)), 'each worker knows its lane (its store index file)')
   assert.ok([...paced.values()].every(row => row.unpacedWait < 100), 'an unpaced host that has not failed waits for no gap')
-  // The gap holds between the attempts' actual sends across workers, however late a worker sends.
+  // The gap holds between the attempts' actual sends across workers, however late a worker sends, in the
+  // milliseconds the workers recorded (the grant's `notBefore` relays the last recorded start).
   const sends = [...paced.values()].flatMap(row => row.starts).sort((a, b) => a - b)
   assert.equal(sends.length, 9 * 3)
-  for (let i = 1; i < sends.length; i++) assert.ok(sends[i] - sends[i - 1] >= 19, `send gap ${sends[i] - sends[i - 1]} ms`)
+  for (let i = 1; i < sends.length; i++) assert.ok(sends[i] - sends[i - 1] >= 20, `send gap ${sends[i] - sends[i - 1]} ms`)
 
   // A host's Retry-After, seen by one lane, holds every lane's next attempt to it until then.
   process.env.LANES_SELFTEST_PAUSE = String(ids[0])

@@ -21,6 +21,17 @@
  * the next grant until that report, and the gap counts from the later of the grant and the
  * report, so the gap holds between actual starts.
  *
+ * The gap and the in-flight bound hold in the clock the trace records, not only in the pacer's.
+ * A lane worker records its attempt's start and end in its own process's millisecond clock, which
+ * can run a millisecond or two apart from the coordinator's (V8 on Windows resyncs each process's
+ * clock on its own): a grant timed exactly a gap after a start the coordinator heard of was
+ * recorded 599 ms after it (4 of 3,336 nyaa starts in the first live arm). So a caller reports the
+ * start and end it RECORDED (`release.started(atMs)`, `release(endMs)`), and each grant carries
+ * `notBefore`: the earliest recorded millisecond the attempt may start, the last recorded start
+ * plus the gap and, for a group with an in-flight bound, no earlier than any recorded end of an
+ * attempt released before it. The caller waits on its own clock until then before it records
+ * its start.
+ *
  * Nothing here is used by the Electron app.
  */
 
@@ -145,6 +156,8 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       const seeded = Number(pausedUntil?.[group])
       state.set(group, entry = {
         inFlight: 0, lastStart: -Infinity, queue: [], timer: null, granted: 0, maxSeen: 0, awaitingStart: 0,
+        // The latest start and end the callers recorded (their clock, integer ms), when they report them.
+        lastRecordedStart: -Infinity, lastRecordedEnd: -Infinity,
         failures: 0, backoffMs: 0, pausedUntil: Number.isFinite(seeded) ? Math.min(seeded, now() + MAX_HOST_PAUSE_MS) : -Infinity
       })
     }
@@ -179,24 +192,34 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       entry.maxSeen = Math.max(entry.maxSeen, entry.inFlight)
       entry.lastStart = now()
       if (pacing.groups?.[baseGroup(group)]) onGrant(group, entry.lastStart, entry.inFlight)
+      // The earliest recorded millisecond this attempt may start (see the header): every earlier
+      // attempt of this schedule group (one egress's, or the direct one) that reported its recorded
+      // start has, with the reported-start hold above.
+      const notBefore = Math.max(gap > 0 ? entry.lastRecordedStart + gap : -Infinity,
+        Number.isFinite(config.maxInFlight) ? entry.lastRecordedEnd : -Infinity)
       let released = false
       let pendingStart = waiter.reportsStart === true
       if (pendingStart) entry.awaitingStart++
-      const started = () => {
+      /** @param {number} [atMs] the start the caller recorded */
+      const started = (atMs) => {
+        if (Number.isFinite(atMs)) entry.lastRecordedStart = Math.max(entry.lastRecordedStart, Number(atMs))
         if (!pendingStart) return
         pendingStart = false
         entry.awaitingStart--
         entry.lastStart = Math.max(entry.lastStart, now())
         pump(group)
       }
-      const release = () => {
+      /** @param {number} [endMs] the end the caller recorded */
+      const release = (endMs) => {
         if (released) return
         released = true
+        if (Number.isFinite(endMs)) entry.lastRecordedEnd = Math.max(entry.lastRecordedEnd, Number(endMs))
         started()
         entry.inFlight--
         pump(group)
       }
       release.started = started
+      release.notBefore = Number.isFinite(notBefore) ? notBefore : null
       waiter.resolve(release)
     }
   }

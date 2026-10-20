@@ -1387,6 +1387,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
           try {
             releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true, ...(egressLabel ? { egress: egressLabel } : {}) })
           } catch (error) { rethrowWake(error) }
+          // The grant's `notBefore` is in the clock this trace records (strict-host-pacing.mjs), per schedule
+          // group (one egress IP's, or the direct one): the pacer's own clock (another process's, in a lane run)
+          // may run a millisecond apart, so the start waits for this clock too.
+          const notBefore = Number(releaseSlot?.notBefore)
+          for (let waits = 0; Number.isFinite(notBefore) && now() < notBefore && waits < 1000 &&
+              !state.shutdown.signal.aborted && !caller?.aborted; waits++) {
+            try { await abortable(Promise.resolve().then(() => sleepImpl(Math.max(1, notBefore - now()))), wakeSignal()) } catch (_) { break }
+          }
           if (state.shutdown.signal.aborted || caller?.aborted) {
             releaseSlot?.()
             if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
@@ -1411,10 +1419,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
         const abortForCaller = () => controller.abort(caller?.reason instanceof Error ? caller.reason : callerAbortError())
         state.shutdown.signal.addEventListener('abort', abortForShutdown, { once: true })
         caller?.addEventListener('abort', abortForCaller, { once: true })
-        // The pacer's gap runs from here: the attempt is sent now, not when the slot was granted.
+        // The pacer's gap runs from here: the attempt is sent now, not when the slot was granted. The start
+        // this trace recorded goes with the report, so the next grant's `notBefore` counts from it.
         // Over the egress pool the pool reports the start itself (`onStart`), when its per-IP lane
-        // lets the wire attempt begin, so the run pacer's gap holds between real sends on that IP.
-        if (!egressLabel) releaseSlot?.started?.()
+        // lets the wire attempt begin, so the run pacer's gap holds between real sends on that IP;
+        // the start it reports is still the one this trace recorded.
+        const recordedStartMs = Date.parse(attempt.startedAt)
+        if (!egressLabel) releaseSlot?.started?.(recordedStartMs)
         const timer = setTimeout(() => controller.abort(Object.assign(
           new Error(`timeout:${servedPolicy.attemptTimeoutMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), servedPolicy.attemptTimeoutMs)
         timer.unref?.()
@@ -1435,7 +1446,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
             }
             if (egressLabel) {
               pooledSend = egress.fetch({ ...egressRequest, signal: controller.signal, label: egressLabel, maxResponseBytes: maxBytes,
-                onStart: () => releaseSlot?.started?.(), directHop: pacedDirectHop })
+                onStart: () => releaseSlot?.started?.(recordedStartMs), directHop: pacedDirectHop })
               return pooledSend
             }
             return doFetch(controller.signal)
@@ -1469,7 +1480,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
           if (pooledSend) {
             try { await pooledSend } catch (_) {}
           }
-          releaseSlot?.()
+          // The recorded start (a pooled attempt the pool never sent still has one in the trace) and the
+          // recorded end go with the release, so a later grant's `notBefore` is never before either.
+          releaseSlot?.started?.(recordedStartMs)
+          releaseSlot?.(attempt.finishedAt ? Date.parse(attempt.finishedAt) : undefined)
         }
         if (state.sealed) throw cascadeDeadlineAbort()
         if (thrown) {
@@ -1667,10 +1681,16 @@ export function createStrictAutoGrabTransport (opts = {}) {
     const host = pacingHostOf(url)
     const release = hostPacer && host ? await hostPacer.acquire(host, init?.signal || null, { reportsStart: true }) : null
     try {
-      release?.started?.()
+      // The hop is not an attempt of its own in the trace, but its start and end are reported in this
+      // clock like one, so the direct group's `notBefore` (strict-host-pacing.mjs) counts from them too.
+      const notBefore = Number(release?.notBefore)
+      for (let waits = 0; Number.isFinite(notBefore) && now() < notBefore && waits < 1000 && !init?.signal?.aborted; waits++) {
+        await sleepImpl(Math.max(1, notBefore - now()))
+      }
+      release?.started?.(Math.ceil(now()))
       return await rawFetchImpl.call(globalThis, url, init)
     } finally {
-      release?.()
+      release?.(Math.ceil(now()))
     }
   }
 

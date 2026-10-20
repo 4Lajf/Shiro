@@ -223,6 +223,7 @@ export function resolveExtrasParentSeasonHint (media, parentMappings) {
   return Number.isFinite(season) && season > 0 ? season : null
 }
 
+const STREAMED_SERIAL = new Set(['TV', 'ONA'])
 /**
  * Sum same-format PREQUEL episode counts by walking the relation chain.
  *
@@ -255,9 +256,14 @@ export function sumPrequelEpisodes (media, opts = {}) {
       seen.add(id)
     }
 
-    const edges = (current.relations?.edges || []).filter(
-      (e) => e?.relationType === 'PREQUEL' && String(e?.node?.format || '') === format
-    )
+    // A TV series and a streamed one count on as one serial chain (`Kanojo, Okarishimasu 4th Season`, an ONA after three TV
+    // seasons): the other of the two is followed where no prequel of the walk's own format is, a season at least half the
+    // entry's own count (no one-episode prologue).
+    const prequels = (current.relations?.edges || []).filter((e) => e?.relationType === 'PREQUEL')
+    const own = prequels.filter((e) => String(e?.node?.format || '') === format)
+    const edges = own.length || !STREAMED_SERIAL.has(format) ? own
+      : prequels.filter((e) => STREAMED_SERIAL.has(String(e?.node?.format || '')) && Number(media?.episodes) > 0 &&
+        Number(e?.node?.episodes) * 2 >= Number(media.episodes))
     if (edges.length === 0) {
       return depth > 0
         ? { episodes: sum, complete: true, depth }
@@ -1161,13 +1167,26 @@ export function episodeTitleKeys (mappings, episode) {
     .map(([, row]) => ({ at: Number(/\bEpisode\s+(\d{1,4}\.\d{1,2})\b/i.exec(String(row?.title?.en || ''))?.[1]), disc: day(row) > last + AIRDATE_MARGIN_MS }))
     .filter(({ at }) => at > 0 && at % 1 !== 0).sort((a, b) => a.at - b.at)
   const inserted = places.length ? { at: places.map(({ at }) => at), disc: places.filter(({ disc }) => disc).map(({ at }) => at) } : null
+  // Specials AniDB keeps with no place among the episodes, no absolute number and no air date, where every regular key aired (Remy's
+  // three never-aired DVD episodes): a disc order may count them in among the regular ones anywhere.
+  const regularRows = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
+  const unplaced = regularRows.length && regularRows.every(([, row]) => Number.isFinite(day(row)))
+    ? Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && !Number.isFinite(day(row)) && !(Number(row?.absoluteEpisodeNumber) > 0) &&
+      !/\bEpisode\s+\d{1,4}\.\d{1,2}\b/i.test(String(row?.title?.en || ''))).length
+    : 0
+  // The last number the catalogue counts the entry to, its regular keys and the specials it numbers on from its first key
+  // (Clannad's 22 keys and specials 23 and 24): a pack running to it is the entry's own run.
+  const first = Number(rows['1']?.absoluteEpisodeNumber)
+  const through = Math.max(0, ...Object.entries(rows).map(([key, row]) => /^\d+$/.test(key) ? Number(key)
+    : /^S\d+$/i.test(key) && first > 0 ? Number(row?.absoluteEpisodeNumber) - first + 1 : 0).filter((n) => Number.isInteger(n) && n > 0))
   return own.length || other.length || split || extras.length || inserted
-    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}) }
+    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}), ...(through ? { through } : {}),
+        ...(unplaced ? { unplaced } : {}) }
     : null
 }
 
 /** The most a stream can run ahead of the broadcast ani.zip dates: a week and a day. */
-const STREAM_LEAD_MAX_MS = 8 * DAY_MS
+export const STREAM_LEAD_MAX_MS = 8 * DAY_MS
 
 /** One day: the margin a publication date must clear before an air date it precedes counts. */
 export const AIRDATE_MARGIN_MS = DAY_MS

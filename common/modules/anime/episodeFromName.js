@@ -385,6 +385,13 @@ export function episodesFromFileName (name, opts = {}) {
     const n = Number(epPrefix[1])
     if (Number.isFinite(n) && n > 0) return [n]
   }
+  // A scene file's `E01` between dots (`Show.E01.1080p.BluRay`), two or three digits standing alone, and the Japanese
+  // episode counter (`第01話`, `第3回`) state the episode as plainly.
+  const labelled = stem.match(/(?:^|[\s._-])E(\d{2,3})(?=$|[\s._-])/i) || base.normalize('NFKC').match(/第\s*(\d{1,3})\s*[話回]/)
+  if (labelled) {
+    const n = Number(labelled[1])
+    if (Number.isFinite(n) && n > 0) return [n]
+  }
 
   // A `v2` / `v3` revision suffix binds straight onto the episode number (`- 001v2 [BD]`),
   // and the delimiter the scan wants is on the far side of it. Whole BD packs are released

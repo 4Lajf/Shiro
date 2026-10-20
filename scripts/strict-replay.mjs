@@ -250,7 +250,14 @@ export function strictWalkSummary (walk) {
 export function strictReexecutionSummary (row) {
   const cascade = row?.strictReplay?.cascade
   const selection = row?.productionSelection
+  const target = row?.targetSnapshot
   return {
+    // The target's relation snapshot as the re-executed probe rebuilt it from the frozen library: its direct relations
+    // (with an extra's parent's other `extras`, audit-target-v54), the sequel chain, and the media both were resolved
+    // from (`sequelGraph`). The report replays the recorded snapshot from that frozen graph; the re-execution must build
+    // the same one, or its pool and pick were reached through another target.
+    targetRelations: target ? digest({ relationSnapshotSha256: target.relationSnapshotSha256 ?? null, relatedTitles: target.relatedTitles ?? null,
+      sequelChain: target.sequelChain ?? null, sequelGraph: target.targetEvidence?.sequelGraph ?? null }) : null,
     status: row?.status ?? null,
     missClass: row?.missClass ?? null,
     candidatePoolSha256: cascade?.candidatePoolSha256 ?? null,
@@ -268,6 +275,7 @@ export function strictReexecutionSummary (row) {
 }
 
 const SUMMARY_ISSUES = Object.freeze({
+  targetRelations: 'reexecution_target_mismatch',
   status: 'reexecution_status_mismatch',
   missClass: 'reexecution_status_mismatch',
   candidatePoolSha256: 'reexecution_pool_mismatch',
