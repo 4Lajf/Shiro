@@ -4308,24 +4308,31 @@ function normalizedManifestFiles (manifest) {
 }
 
 /**
+ * A folder naming several works, each by its own name and tags, joined by a spaced `+` or `&` outside any bracket (`[Grp] Show 2
+ * [BD] + Show [BD]`, `Show (2014) & Show`, `Show ∬ + Show`: names as written, symbols and all; not `Show Collection (S1 + S2 +
+ * Movie)`, one collection listing its contents); kind words alone are no work's name (`Show + OVA`), nor is an own title holding
+ * the joiner.
+ */
+function listsSeveralWorks (segment, target) {
+  const text = String(segment || '')
+  if (allTargetTitles(target).some((title) => /\s[+&]\s/.test(title) && foldAlnum(text).includes(foldAlnum(title)))) return false
+  const chars = [...text.replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')]
+  const members = ['']
+  let depth = 0
+  for (const [i, char] of chars.entries()) {
+    depth = Math.max(0, depth + ('([（【'.includes(char) ? 1 : ')]）】'.includes(char) ? -1 : 0))
+    if (!depth && /[+&]/.test(char) && /\s/.test(chars[i - 1] || '') && /\s/.test(chars[i + 1] || '')) members.push('')
+    else members[members.length - 1] += char
+  }
+  const names = members.map((member) => writtenAs(member.replace(/\[[^\]]*\]/g, ' ').replace(WORK_KIND, ' '))).filter((name) => /\p{L}{3}/u.test(name))
+  return new Set(names).size >= 2
+}
+/**
  * A folder's work name without what trails it (`Show [Group]`, `Show BD [Group]`, `Show - Batch`,
  * `[Group] Show [720p].Mkv`, `Show (1-13) 720p`, `Show (Complete) v2`, `Show (Own Alias)`): a group
  * tag, encode words, a revision, a range or a stray extension qualify no work. An encode bracket
  * stays (the line reads it as such), as does one holding a year or what a related title adds.
  */
-/**
- * A folder naming several works, each by its own name and tags, joined by a spaced `+` or `&` (`[Grp] Show 2 [BD] + Show [BD]`,
- * `Show (2014) & Show`, `Show ∬ + Show`: names as written, symbols and all); kind words alone are no work's name (`Show + OVA`),
- * nor is an own title holding the joiner.
- */
-function listsSeveralWorks (segment, target) {
-  const text = String(segment || '')
-  if (allTargetTitles(target).some((title) => /\s[+&]\s/.test(title) && foldAlnum(text).includes(foldAlnum(title)))) return false
-  const names = text.replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').split(/\s+[+&]\s+/)
-    .map((member) => writtenAs(member.replace(/\[[^\]]*\]/g, ' ').replace(WORK_KIND, ' ')))
-    .filter((name) => /\p{L}{3}/u.test(name))
-  return new Set(names).size >= 2
-}
 function folderWorkName (segment, target) {
   let name = String(segment || '').replace(/\.(?:mkv|mp4|avi|webm)$/i, '').trim()
   const own = new Set(allTargetTitles(target).map(foldAlnum))
