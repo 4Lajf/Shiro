@@ -90,7 +90,9 @@
 // counted on past AniList's whole chain, TV and streamed seasons in one chain, a letter's Japanese name, no respelling across a joiner),
 // strict-title-v97 / strict-file-v104 / audit-target-v52 (review round 30, fix pass 1: list places of an episode run, a run one past
 // the count shown to be the target's own, joined listings of an extra, chain counts out before the key aired or naming another
-// serial, two seasons and one number, packages counting past an own title's season, count-closed packs one short); see
+// serial, two seasons and one number, packages counting past an own title's season, count-closed packs one short),
+// strict-title-v98 / strict-file-v105 / audit-target-v53 (review round 30, fix pass 2: own parentheses, bundles naming a related work,
+// extras counted on past their parent, consecutive installments in one run, unplaced specials in a disc order); see
 // aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
@@ -104,9 +106,9 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v97')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v104')
-assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v52')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v98')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v105')
+assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v53')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV',

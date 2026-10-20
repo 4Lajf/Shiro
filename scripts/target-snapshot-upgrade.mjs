@@ -66,6 +66,8 @@
 //   recomputed as v47.
 // - v52 adds `episodeTitles.through` (the last number the mapping counts the entry to: its regular keys and the specials it
 //   numbers on from key 1), read again from the frozen mapping (`targetCalendarFacts`).
+// - v53 adds `episodeTitles.unplaced` (the specials AniDB keeps with no place, number or air date where every regular key aired),
+//   read again the same way.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -153,7 +155,7 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     target.weeklyRelease = targetCalendarFacts(media, keyedMapping, episode, target.chainEpisodes ?? null).weeklyRelease ?? null
   }
-  if (to >= 52 && from < 52 && keyedMapping) {
+  if (to >= 52 && from < 53 && keyedMapping) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     target.episodeTitles = targetCalendarFacts(media, keyedMapping, episode).episodeTitles ?? null
   }

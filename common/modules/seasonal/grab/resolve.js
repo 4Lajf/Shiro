@@ -701,12 +701,15 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
     .map((title) => foldAlnum(title))
     .filter(Boolean)
   for (const relation of related) {
-    // A work that premiered after the line went out is none it names.
-    if (premieredAfter(relation, line.published)) continue
     for (const value of relation?.titles || []) {
       const title = String(value || '').trim()
       const key = foldAlnum(title)
       if (!isSpecificRelatedTitle(title)) continue
+      // A related title that is an own name and the target's own kind word (`Show Special` beside the special `Show`), the work
+      // premiering after the line went out, names the target: the only work of the name then.
+      const kind = { OVA: /\b(?:ova|oad|oav)\b/gi, ONA: /\bona\b/gi, SPECIAL: /\bspecials?\b/gi }[String(target?.format || '').toUpperCase()]
+      if (kind && premieredAfter(relation, line.published) && foldAlnum(title.replace(kind, ' ')) !== key &&
+        targetKeys.includes(foldAlnum(title.replace(kind, ' ')))) continue
       // A title which is only a shared parent/franchise alias cannot identify a sibling.
       if (targetKeys.some((targetKey) => targetKey.includes(key))) continue
       // A prequel's title by its year (`Show (2023)`) on a line that places the target is the line's name.

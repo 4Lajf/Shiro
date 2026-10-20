@@ -231,7 +231,8 @@ function runtimeProofCalendar (target) {
     const extras = (Array.isArray(target.episodeTitles.extras) ? target.episodeTitles.extras : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 1000).slice(0, 200)
     out.episodeTitles = { own: titles(target.episodeTitles.own), other: titles(target.episodeTitles.other),
       ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}),
-      ...(Number.isInteger(target.episodeTitles.through) && target.episodeTitles.through > 0 && target.episodeTitles.through <= 100000 ? { through: target.episodeTitles.through } : {}) }
+      ...(Number.isInteger(target.episodeTitles.through) && target.episodeTitles.through > 0 && target.episodeTitles.through <= 100000 ? { through: target.episodeTitles.through } : {}),
+      ...(Number.isInteger(target.episodeTitles.unplaced) && target.episodeTitles.unplaced > 0 && target.episodeTitles.unplaced <= 1000 ? { unplaced: target.episodeTitles.unplaced } : {}) }
   }
   const until = runtimeProofInstant(target?.weeklyRelease?.until)
   const weeklyNumbers = (list) => (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3)
