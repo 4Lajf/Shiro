@@ -8,11 +8,11 @@
  * concrete in-torrent file. That is delivery guidance, not episode proof: the benchmark
  * records it separately and never lets it certify a textually different file.
  */
-import { installmentAbsoluteRange, allowedSearchEpisodes, countsOn, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { explicitSegmentSeasons, extraMarkedPath, extraNotedPath, firstSeasonCountedOn, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
@@ -832,11 +832,9 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         .map((offset) => Number(opts.target.nextEpisode) + offset))
         .filter((value, index, all) => all.indexOf(value) === index)
       // The key's other counts (`weeklyRelease.counted`: AniList's chain count numbered on to it, ani.zip's absolute), which the
-      // oracle places by the release date; the chain count stands with no schedule too (`countsOn`).
-      const chain = countsOn(opts.target)
-      const alternatives = [...new Set(selectionOpts.extrasTarget ? [parentCounted] : [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target),
-        chain ? chain + Number(opts.target.nextEpisode) : null,
-        ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...packEpisodes])]
+      // oracle places by the release date; the numbers counted on (`countedOnNumbers`) stand with no schedule too.
+      const alternatives = [...new Set(selectionOpts.extrasTarget ? [parentCounted] : [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode,
+        ...countedOnNumbers(opts.target), ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
       const alternativeOpts = selectionOpts.extrasTarget ? { ...selectionOpts, extrasTarget: false, extrasKind: null } : selectionOpts

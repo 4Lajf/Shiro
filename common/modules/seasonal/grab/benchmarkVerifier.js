@@ -643,13 +643,13 @@ function spellingNames (target) {
   })
   // Every spelling the target answers to as written (its search titles too) is read first: a line spelling one is not respelled.
   const written = allTargetTitles(target).filter(latin).map((name) => ({ words: words(name), as: null }))
-  // A title's main name (`mainTitle`: `Show` of `Show: Subtitle`) is a name of it too; and a name is spelled with its possessive
-  // left off (`Lord El-Melloi II Case Files` for `Lord El-Melloi II's Case Files`), a respelling of it.
-  const withHeads = (list) => [...new Set([...list, ...list.map(mainTitle).filter((name) => name && latin(name))])]
+  // A title's main name (`mainTitle`: `Show` of `Show: Subtitle`) is a name of it too, one only respelled; and a name is spelled
+  // with its possessive left off (`Lord El-Melloi II Case Files` for `Lord El-Melloi II's Case Files`), a respelling of it.
+  const withHeads = (list) => [...list.map((name) => ({ name })), ...list.map(mainTitle).filter((name) => name && latin(name)).map((name) => ({ name, head: true }))]
   const unpossessive = (name) => String(name).replace(/(\p{L})['’`]s(?![\p{L}\p{N}])/gu, '$1')
-  const readings = (name, as) => [{ words: words(name), as }, ...(unpossessive(name) !== name ? [{ words: words(unpossessive(name)), as: as ?? name, respell: true }] : [])]
-  const names = { own: [...withHeads(owns).flatMap((name) => readings(name, name)), ...written, ...headed], spelled: new Set(written.flatMap((name) => name.words)),
-    related: withHeads(relatedTitleList(target).filter(latin)).flatMap((name) => readings(name, null)) }
+  const readings = ({ name, head }, as) => [{ words: words(name), as, head }, ...(unpossessive(name) !== name ? [{ words: words(unpossessive(name)), as: as ?? name, respell: true }] : [])]
+  const names = { own: [...withHeads(owns).flatMap((x) => readings(x, x.name)), ...written, ...headed], spelled: new Set(written.flatMap((name) => name.words)),
+    related: withHeads(relatedTitleList(target).filter(latin)).flatMap((x) => readings(x, null)) }
   spellingNameCache.set(target, names)
   return names
 }
@@ -660,7 +660,7 @@ function respelledOwnTitle (title, target) {
   const names = spellingNames(target)
   // The name covering most of the line, one spelled as written before one respelled.
   const best = (list) => list.map((name) => ({ ...name, at: spellingAlignment(line, name.words, names.spelled) }))
-    .filter((x) => x.at).sort((p, q) => q.at.length - p.at.length || (p.at.respelled || !!p.headed || !!p.respell) - (q.at.respelled || !!q.headed || !!q.respell))[0] || null
+    .filter((x) => x.at && !(x.head && !x.at.respelled)).sort((p, q) => q.at.length - p.at.length || (p.at.respelled || !!p.headed || !!p.respell) - (q.at.respelled || !!q.headed || !!q.respell))[0] || null
   const own = best(names.own)
   if (!own?.as || (!own.at.respelled && !own.headed && !own.respell)) return title
   // A related work's name of the same words is the name the line spells either way.
@@ -768,6 +768,29 @@ function prequelSeasonNames (target, line) {
     // One the target's own names run on from (`Ijiranaide, Nagatoro-san` of `… 2nd Attack`); not a franchise word inside
     // another name (`Monogatari` beside `Nisemonogatari`).
     .filter((title) => (target.rawSearchTitles || []).some((own) => canonicalTitle(own).base.startsWith(canonicalTitle(title).base)))
+}
+
+/**
+ * A line naming the target by a serial prequel's name (`titleEvidence`): with the target's own season stated (`prequelSeasonNames`,
+ * by the line's identity or its leading base), or, no season stated, numbered past AniList's whole chain on to the key (`Kanojo,
+ * Okarishimasu - 37`, the fourth season's key 1 after 36) under the base the target's own titles and the prequel's share (no prequel
+ * runs that far under it; the number reading, `chainCounted`, weighs the count). Returns the alias read, or null.
+ */
+function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, published) {
+  const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
+  const wantSeason = benchmarkSeasonHint(target)
+  if (Number.isFinite(wantSeason) && wantSeason > 0 && statedSeason === wantSeason) {
+    const name = prequelSeasonNames(target, releaseTitle).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
+      (leadBase && canonicalTitle(title).base === leadBase))
+    return name ? { alias: name, aliasKey: foldAlnum(name) } : null
+  }
+  const counted = /(?:\s[-–—]\s*|\s(?:ep(?:isode)?\.?\s*))0*(\d{1,4})(?:v\d+)?(?=[\s.[(]|$)/i.exec(releaseTitle.replace(/_/g, ' '))
+  if (!counted || statedSeason != null || !countsOn(target) || Number(counted[1]) - Number(target.chainEpisodes) !== Number(target.nextEpisode) ||
+      !(Number(counted[1]) > Number(target.episodes)) || !chainCountOpen(target, releaseTitle, Number(counted[1]), published)) return null
+  const based = (titles) => (titles || []).some((title) => latinProjection(title) == null && canonicalTitle(title).base === leadBase)
+  const prequel = leadBase && based(target.rawSearchTitles) && (target.relatedTitles || [])
+    .find((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation) && based(relation.titles))
+  return prequel ? { alias: leadBase, aliasKey: leadBase } : null
 }
 
 /** The target's catalog spellings: its aliases less the main names derived from them (`ownMainTitles`). */
@@ -1387,23 +1410,9 @@ function titleEvidence (releaseTitle, target, published = null) {
         return { kind: 'literal_base_plus_season', alias: alias.body, aliasKey: alias.bodyKey }
       }
     }
-    const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
-    const prequelName = prequelSeasonNames(target, releaseTitle).find((title) => (identityKey && identityKeyForTarget(title, target) === identityKey) ||
-      (leadBase && canonicalTitle(title).base === leadBase))
-    if (prequelName) return { kind: 'literal_base_plus_season', alias: prequelName, aliasKey: foldAlnum(prequelName) }
   }
-  // A serial prequel's own name, no season stated, numbered past AniList's whole chain on to the key (`Kanojo, Okarishimasu - 37`,
-  // the fourth season's key 1 after 36): no prequel runs that far under it. The number reading (`chainCounted`) weighs the count.
-  const counted = /(?:\s[-–—]\s*|\s(?:ep(?:isode)?\.?\s*))0*(\d{1,4})(?:v\d+)?(?=[\s.[(]|$)/i.exec(releaseTitle.replace(/_/g, ' '))
-  if (counted && statedSeason == null && countsOn(target) && Number(counted[1]) - Number(target.chainEpisodes) === Number(target.nextEpisode) &&
-      Number(counted[1]) > Number(target.episodes) && chainCountOpen(target, releaseTitle, Number(counted[1]), published)) {
-    // The name the target's own titles and a serial prequel's share, less their seasons (`Kanojo, Okarishimasu` of `… 3rd Season`).
-    const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
-    const based = (titles) => (titles || []).some((title) => latinProjection(title) == null && canonicalTitle(title).base === leadBase)
-    const prequel = leadBase && based(target.rawSearchTitles) && (target.relatedTitles || [])
-      .find((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation) && based(relation.titles))
-    if (prequel) return { kind: 'literal_base_plus_season', alias: leadBase, aliasKey: leadBase }
-  }
+  const prequelName = prequelNamedLine(releaseTitle, target, identityKey, statedSeason, published)
+  if (prequelName) return { kind: 'literal_base_plus_season', ...prequelName }
   // The line's leading work name, read the way a release parser reads it (cut at the first
   // episode, season, bracket or source tag), against each name's canonical form: `Show 2nd
   // Season`, `Show S2` and `Show Season 2` are one name; so are `Show!` and `SHOW`.
@@ -2804,8 +2813,11 @@ function ownNumberingEnd (target) {
  */
 const packExcess = (end) => Math.max(3, Math.ceil(end / 2))
 
-/** The key's number counted on from its one plain first season (`continuousPriorEpisodes`), or null: a file a delivery may try. */
-export const firstSeasonCountedOn = (target) => { const prior = continuousPriorEpisodes(target); return prior > 0 ? prior + Number(target?.nextEpisode) : null }
+/**
+ * The key's numbers counted on, each a file a delivery may try (or null): from its one plain first season (`continuousPriorEpisodes`),
+ * and through AniList's whole chain (`countsOn`).
+ */
+export const countedOnNumbers = (target) => [continuousPriorEpisodes(target), countsOn(target)].map((prior) => prior > 0 ? prior + Number(target?.nextEpisode) : null)
 
 /**
  * The prequels' episode total a later season numbers on from, where the target's evidence holds
