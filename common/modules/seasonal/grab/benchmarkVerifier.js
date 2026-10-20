@@ -2867,6 +2867,8 @@ export function packNumberingOffsets (target, paths, path) {
   const sxe = /(?:^|[^A-Za-z0-9])S(\d{1,2})E\d/i.exec(base)
   if (mapped > 0 && sxe && !(partSplitNumber(base) > 0) &&
       (numbers.some((n) => n > mapped) || !(Number(target?.mappedSeason) > 0) || Number(sxe[1]) === Number(target.mappedSeason))) return [mapped]
+  const run = consecutiveRunOffset(target, numbers, paths.filter((p) => isVideoFilePath(p) && packGroup(p) === packGroup(path) && fileNumberOf(target, p) != null))
+  if (run != null) return [run]
   const offsets = solvePackNumbers(target, numbers, wanted, zero)
   const n = fileNumberOf(target, path)
   const second = alt.get(n)
@@ -2890,15 +2892,14 @@ export function packNumberingOffsets (target, paths, path) {
 }
 
 /**
- * A run of numbers past the entry's count by no more than the specials AniDB keeps with no place, number or air date
- * (`episodeTitles.unplaced`: Remy's DVD order 1-26, its 23 episodes and three never-aired ones counted in among them): where those
- * specials sit is unknown, so no number of the run says which key it is.
+ * A run of numbers ending past the entry's count by exactly the specials AniDB keeps with no place, number or air date, two at least,
+ * where it places none (`episodeTitles.unplaced`: Remy's DVD order 1-26, its 23 episodes and three never-aired ones counted in among
+ * them): where those specials sit is unknown, so no number of the run says which key it is.
  */
 function unplacedRun (target, numbers) {
   const own = Number(target?.episodes)
   const unplaced = Number(target?.episodeTitles?.unplaced)
-  const last = Math.max(0, ...numbers)
-  return own > 1 && serialFormat(target) && unplaced > 0 && last > own && last <= own + unplaced
+  return own > 1 && serialFormat(target) && unplaced >= 2 && !target?.episodeTitles?.inserted && Math.max(0, ...numbers) === own + unplaced
 }
 
 /**
@@ -2927,7 +2928,7 @@ function runsOnPastOwn (target, first, second) {
  * read the run as the target and that sequel; for a first part (no serial prequel) with one serial sequel, its own numbers (offset 0).
  * Each counts at least four episodes: a short neighbour is indistinguishable from bonus numbers.
  */
-function consecutiveRunOffset (target, numbers) {
+function consecutiveRunOffset (target, numbers, paths) {
   const own = Number(target?.episodes)
   if (!(own >= 4) || numbers.length < 8) return null
   const serial = (type) => (target?.relatedTitles || []).filter((relation) => relation?.relationType === type && serialFormat(relation))
@@ -2935,7 +2936,12 @@ function consecutiveRunOffset (target, numbers) {
   const sequels = serial('SEQUEL')
   const whole = (count) => numbers.length === count && new Set(numbers).size === count && numbers.every((n) => n >= 1 && n <= count)
   const prior = Number(prequels[0]?.episodes)
-  if (prequels.length === 1 && prior >= 4 && whole(prior + own) &&
+  // The files carry the prequel's name and none the target's own, its bracketed qualifier off too: a target's own run numbering its
+  // extras on (`Show (2020) - 01..16`, 12 episodes and four BD extras beside a four-episode prequel `Show`) keeps its local numbers.
+  const named = (titles, name) => (titles || []).some((title) => [title, String(title).replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')].some((form) => foldAlnum(form) === name))
+  const prequelNamed = paths.every((p) => { const name = foldAlnum(releaseTitlePrefix(p.split('/').at(-1).replace(/_/g, ' ').replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')))
+    return named(prequels[0]?.titles, name) && !named(allTargetTitles(target), name) })
+  if (prequels.length === 1 && prior >= 4 && whole(prior + own) && prequelNamed &&
     !sequels.some((relation) => !(Number(relation.episodes) > 0) || Number(relation.episodes) === prior)) return prior
   const next = Number(sequels[0]?.episodes)
   if (!prequels.length && sequels.length === 1 && next >= 4 && whole(own + next)) return 0
@@ -2949,8 +2955,6 @@ function consecutiveRunOffset (target, numbers) {
  */
 function solvePackNumbers (target, numbers, wanted, zero = false) {
   const own = Number(target?.episodes) > 0 ? Number(target.episodes) : Infinity
-  const run = consecutiveRunOffset(target, numbers)
-  if (run != null) return [run]
   const prologue = prologueNumbered(target)
   const offsets = new Set([...(prologue ? [-1] : []), 0, continuousPriorEpisodes(target),
     ...[target?.absoluteEpisode, target?.mappedEpisode].map((value) => Number(value) - wanted)].filter((offset) => Number.isInteger(offset) && offset >= (prologue ? -1 : 0)))
@@ -4089,8 +4093,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       else if (scene.matches && !nextPart && !(packKey != null && packKey !== wanted)) episodeEvidence = 'stated_scene_episode'
       else conflicts.push('wrong_episode')
     } else if (readingsDiffer || continuationsDiffer || absoluteOnly || scene?.dropped ||
-      // A single release whose own group's run under its name counts past the entry by the specials AniDB keeps unplaced.
-      (!pack && !packKeys && unplacedRun(target, [episode, ...ownRunNumbers(groupLine, episode, listing)]))) {
+      // A single release whose own group's run under its name (its listing rows) counts past the entry by the specials AniDB keeps unplaced.
+      (!pack && !packKeys && ownRunNumbers(groupLine, episode, listing).length > 1 && unplacedRun(target, ownRunNumbers(groupLine, episode, listing)))) {
       uncertainties.push('unproven_scene_numbering')
     } else if ((packKey != null ? packKey !== wanted : allowed.size && !allowed.has(episode) && !countedOnBeforeNext && !groupChain && !chainCounted && !parentCount) || (nextPart && packKey == null) || scene?.laterAired || specialsSlot) {
       conflicts.push('wrong_episode')
