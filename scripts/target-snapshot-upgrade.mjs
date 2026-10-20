@@ -64,6 +64,8 @@
 //   key (that is the entry's own unmapped episode), recomputed as v47.
 // - v50 counts AniList's chain count of a key an earlier key holds by ani.zip's absolute alone within a day of the key's airing,
 //   recomputed as v47.
+// - v52 adds `episodeTitles.through` (the last number the mapping counts the entry to: its regular keys and the specials it
+//   numbers on from key 1), read again from the frozen mapping (`targetCalendarFacts`).
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the
@@ -150,6 +152,10 @@ export function upgradeTargetSnapshot (snapshot, { builderVersion, aliasOwnershi
   if (to >= 47 && from < 50 && keyedMapping) {
     if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
     target.weeklyRelease = targetCalendarFacts(media, keyedMapping, episode, target.chainEpisodes ?? null).weeklyRelease ?? null
+  }
+  if (to >= 52 && from < 52 && keyedMapping) {
+    if (typeof targetCalendarFacts !== 'function') throw new Error('target_snapshot_upgrade_calendar_missing')
+    target.episodeTitles = targetCalendarFacts(media, keyedMapping, episode).episodeTitles ?? null
   }
   if (to >= 36 && from < 36 && Array.isArray(target.relatedTitles)) {
     const nodes = new Map((media.relations?.edges || []).map((edge) => [Number(edge?.node?.id), edge?.node]))

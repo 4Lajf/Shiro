@@ -1172,7 +1172,7 @@ export function episodeTitleKeys (mappings, episode) {
   const first = Number(rows['1']?.absoluteEpisodeNumber)
   const through = Math.max(0, ...Object.entries(rows).map(([key, row]) => /^\d+$/.test(key) ? Number(key)
     : /^S\d+$/i.test(key) && first > 0 ? Number(row?.absoluteEpisodeNumber) - first + 1 : 0).filter((n) => Number.isInteger(n) && n > 0))
-  return own.length || other.length || split || extras.length || inserted || through
+  return own.length || other.length || split || extras.length || inserted
     ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}), ...(through ? { through } : {}) }
     : null
 }
