@@ -97,7 +97,7 @@ const {
   aliasOwnersFor,
   benchmarkRelatedTitleSnapshot,
   listAliasOwnershipIndex,
-  serialSequelIds,
+  snapshotMediaIds,
   verifyBenchmarkCandidate,
   verifyBenchmarkTorrentManifest
 } = await import('../../common/modules/seasonal/grab/benchmarkVerifier.js')
@@ -388,7 +388,7 @@ const STRICT_CATALOG_STRESS_WORKLOAD = Object.freeze({
 })
 // Equal to benchmarkVerifier's BENCHMARK_TARGET_BUILDER_VERSION (asserted by the selftest);
 // replay tools refuse a targetSnapshot built under another version.
-const TARGET_BUILDER_VERSION = 'audit-target-v53'
+const TARGET_BUILDER_VERSION = 'audit-target-v54'
 // Relation node type is required to distinguish anime siblings from source material.
 // A benchmark must never quietly reuse an export that predates that fact.
 const LIBRARY_SCHEMA_VERSION = 'audit-library-v4-certified-mal-universe'
@@ -3235,8 +3235,9 @@ function frozenPrequelMedia (entry, resolveMedia) {
 }
 
 /**
- * The direct serial sequels' media the relation snapshot resolved (`serialSequelIds`) for their own serial sequels, and the
- * ids the resolver could not return: the report replays the snapshot over exactly these.
+ * The media the relation snapshot resolved (`snapshotMediaIds`: the direct serial sequels for their own serial sequels, an
+ * extra's serial parents for their other extras), and the ids the resolver could not return: the report replays the snapshot
+ * over exactly these.
  * @param {any} entry
  * @param {(id: number) => any} [resolveMedia]
  */
@@ -3244,7 +3245,7 @@ function frozenSequelMedia (entry, resolveMedia) {
   if (typeof resolveMedia !== 'function') return { resolverAvailable: false, media: [], unresolvedIds: [] }
   const media = []
   const unresolvedIds = []
-  for (const id of serialSequelIds(entry)) {
+  for (const id of snapshotMediaIds(entry)) {
     const next = resolveMedia(id)
     if (next) media.push(frozenJson(next))
     else unresolvedIds.push(id)

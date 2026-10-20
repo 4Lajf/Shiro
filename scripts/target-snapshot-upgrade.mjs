@@ -68,6 +68,8 @@
 //   numbers on from key 1), read again from the frozen mapping (`targetCalendarFacts`).
 // - v53 adds `episodeTitles.unplaced` (the specials AniDB keeps with no place, number or air date where every regular key aired),
 //   read again the same way.
+// - v54 lists an extra's serial parent's other extras (`extras` on the parent relation) from the parent's media, which a
+//   snapshot does not carry: an upgraded parent lists none, so no count past the parent's run reads the extra.
 // - `allowedEpisodes` follows from the episode facts above.
 //
 // Everything else the verifier and picker read (titles, relations, season and part hints, the

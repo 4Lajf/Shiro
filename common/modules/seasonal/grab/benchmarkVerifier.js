@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v99'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v100'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v106'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v107'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v106'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`), so
  * measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v53'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v54'
 /**
  * The target's relation snapshot: its direct relations (`relatedTitles`, hashed as `relationSnapshotSha256`) and apart from
  * them the franchise's next parts past them (`sequelChain`). The one builder both the probe (`library-search-audit.mjs`) and
@@ -82,14 +82,22 @@ export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v53'
  * recorded as a SEQUEL. Only the sequel-week reading weighs it (a weekly line of the target's name posted in its weeks is
  * that part's: `Future Card Buddyfight - 27` in Buddyfight DDD's weeks, two parts on); every alias, pack and owner gate
  * reads the direct relations alone (audit-target-v45).
+ *
+ * An extra's serial parent (its PREQUEL or PARENT TV, TV_SHORT or ONA, its media from `resolveMedia`) lists the parent's other
+ * extras (`extras`: each OVA, ONA or SPECIAL its media relates, dated as a relation is), which compete for the numbers counted on
+ * past the parent's run (`parentCountedExtra`); a parent the resolver cannot return lists none (audit-target-v54).
  * @param {any} media frozen AniList media with `relations.edges`
  * @param {((id: number) => any) | null} [resolveMedia] the library's resolver (probe, app) or the frozen sequel graph's (report)
  * @returns {{ relatedTitles: any[], sequelChain: any[] }}
  */
 export function benchmarkRelatedTitleSnapshot (media, resolveMedia = null) {
   const seen = new Set([Number(media?.id)])
-  const relatedTitles = (media?.relations?.edges || []).map((edge) => relationRecord(edge, edge?.relationType || null, seen,
-    typeof resolveMedia === 'function' && serialSequelEdge(edge) ? resolveMedia(Number(edge.node.id)) : null)).filter(Boolean)
+  const resolve = typeof resolveMedia === 'function'
+  const relatedTitles = (media?.relations?.edges || []).map((edge) => {
+    const record = relationRecord(edge, edge?.relationType || null, seen, resolve && serialSequelEdge(edge) ? resolveMedia(Number(edge.node.id)) : null)
+    const parent = record && resolve && extrasParentEdge(media, edge) ? resolveMedia(record.id) : null
+    return parent ? { ...record, extras: parentExtras(parent, media) } : record
+  }).filter(Boolean)
   const sequelChain = typeof resolveMedia !== 'function' ? [] : serialSequelIds(media)
     .flatMap((id) => serialSequelEdges(resolveMedia(id)).map((edge) => relationRecord(edge, 'SEQUEL', seen))).filter(Boolean)
   return { relatedTitles, sequelChain }
@@ -127,6 +135,17 @@ const serialSequelEdge = (edge) => edge?.relationType === 'SEQUEL' && String(edg
 const serialSequelEdges = (media) => (media?.relations?.edges || []).filter(serialSequelEdge)
 /** The ids of a media's direct serial SEQUELs, whose own serial sequels make the sequel chain. */
 export const serialSequelIds = (media) => [...new Set(serialSequelEdges(media).map((edge) => Number(edge.node.id)).filter(Number.isFinite))]
+const extrasFormat = (work) => ['OVA', 'ONA', 'SPECIAL'].includes(String(work?.format || '').toUpperCase())
+const extrasParentEdge = (media, edge) => extrasFormat(media) && ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
+  String(edge?.node?.type || '').toUpperCase() === 'ANIME' && serialFormat(edge.node)
+/** The other extras an extra's parent relates (`extras`), by id and premiere. */
+const parentExtras = (parent, media) => (parent?.relations?.edges || []).map((edge) => edge?.node)
+  .filter((node) => String(node?.type || '').toUpperCase() === 'ANIME' && extrasFormat(node) && Number.isFinite(Number(node.id)) && Number(node.id) !== Number(media?.id))
+  .map((node) => ({ id: Number(node.id), year: Number(node.startDate?.year) || Number(node.seasonYear) || null, ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}) }))
+  .filter((extra, index, all) => all.findIndex((other) => other.id === extra.id) === index).sort((a, b) => a.id - b.id)
+/** The media a relation snapshot resolves: the direct serial sequels (the sequel chain) and an extra's serial parents (`extras`). */
+export const snapshotMediaIds = (media) => [...new Set([...serialSequelIds(media),
+  ...(media?.relations?.edges || []).filter((edge) => extrasParentEdge(media, edge)).map((edge) => Number(edge.node.id)).filter(Number.isFinite)])]
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -2262,8 +2281,11 @@ function unrelatedPackSeries (target, files, selected) {
  * The one serial parent an extra is numbered on from (`Show - 13`, `Show - 13 (OVA)`: the OVA after a 12-episode `Show`, its BD's
  * thirteenth episode): the line states the parent's count plus the extra's key, no season, under a name of the parent's or the extra's
  * own, and went out once the extra had premiered. Nothing else numbers that far under the name: each work the shared-name index has
- * answering to it is the extra, or the parent with its numbering closing at its own run (no chain counting on from it). The parent
- * (the extra's only PREQUEL or PARENT serial), else null.
+ * answering to it is the extra, or the parent with its numbering closing at its own run (no chain counting on from it). The count is
+ * the extra's alone: under its own name its own serial sequel's count past its run reaches no such number (`Show ONA - 14 (01)` for a
+ * 13-episode ONA with a 13-episode sequel: the sequel's first), and no other extra of the parent (`extras`), out by the line, competes
+ * for the numbers past the parent's run, unless an own title states the number (`Show Episode 13`). The parent (the extra's only
+ * PREQUEL or PARENT serial), else null.
  */
 function parentCountedExtra (target, line, episode, published) {
   if (!targetIsExtra(target) || !Number.isInteger(episode) || published == null) return null
@@ -2278,7 +2300,15 @@ function parentCountedExtra (target, line, episode, published) {
   if (!lead.base || lead.season != null || lead.part != null) return null
   const named = (titles) => (titles || []).some((title) => canonicalTitle(title).base === lead.base)
   const parentNamed = named(parent.titles)
-  if (!parentNamed && !named(literalTitles(target))) return null
+  const ownNamed = named(literalTitles(target))
+  if (!parentNamed && !ownNamed) return null
+  // Under its own name, the count past the extra's own run is its serial sequel's, out by the line.
+  const count = Number(target?.episodes)
+  if (ownNamed && (target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published) &&
+    !(count > 0 && (episode <= count || episode - count > (Number(relation.episodes) || Infinity))))) return null
+  // The parent's other extras out by the line (`extras`; unknown when its media was not resolved) compete for the numbers past its run.
+  const rivals = Array.isArray(parent.extras) ? parent.extras.filter((extra) => !premieredAfter(extra, published)) : null
+  if ((!rivals || rivals.length) && !literalTitles(target).some((title) => new RegExp(String.raw`\bEpisode\s*0*${episode}\b`, 'i').test(title))) return null
   const owners = ownershipReadings(prefix).flatMap((reading) => sharedNameIndex().get(ownershipKey(reading)) || [])
   const closes = (row) => Number(row.id) === Number(parent.id) && Number(row.reach || row.episodes) === own && !(row.chain || []).length
   return (!parentNamed || owners.some(closes)) && owners.every((row) => Number(row.id) === Number(target?.anilistId) || closes(row)) ? parent : null
