@@ -701,6 +701,8 @@ function namedRelatedSibling (releaseTitle, target, line = {}) {
     .map((title) => foldAlnum(title))
     .filter(Boolean)
   for (const relation of related) {
+    // A work that premiered after the line went out is none it names.
+    if (premieredAfter(relation, line.published)) continue
     for (const value of relation?.titles || []) {
       const title = String(value || '').trim()
       const key = foldAlnum(title)
@@ -1661,7 +1663,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
     const sibling = namedRelatedSibling(fileName || rawTitle, target,
-      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: single })
+      { season: seasonTokenFromReleaseTitle(fileName || rawTitle), episode: single, published })
     // A sibling's own episode range is not coverage of the parent. Remove its
     // literal name before looking for a separately named target in a collection.
     const line = fileName || rawTitle
@@ -1675,7 +1677,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // A serial sibling plus its own OVAs cannot borrow this exception.
     const formatCollection = ['MOVIE', 'OVA', 'SPECIAL'].includes(String(sibling?.format || '').toUpperCase()) &&
       /[+&]/.test(line) && /\b(?:movies?|ovas?|specials?)\b/i.test(line)
-    if (sibling && !((separatelyNamesTarget || formatCollection) && releaseAlsoCarriesTargetSeries(line, target))) {
+    // A bundle naming the target and, joined after it, the sibling (`Show [BD] + Show (Note)`) holds both works: the
+    // delivered file must prove the target on its own (the benchmark verifier's `multiSeasonPackCoversTarget`).
+    const [lead, joined, ...more] = String(line).split(/\s\+\s/)
+    const bundle = separatelyNamesTarget && joined != null && !more.length &&
+      targetKeys.some(title => title.length >= 4 && foldAlnum(lead).includes(title)) &&
+      (sibling.titles || []).some(title => foldAlnum(title).length >= 4 && foldAlnum(joined).includes(foldAlnum(title)))
+    if (sibling && !bundle && !((separatelyNamesTarget || formatCollection) && releaseAlsoCarriesTargetSeries(line, target))) {
       return { ok: false, reason: 'wrong_sibling' }
     }
   }

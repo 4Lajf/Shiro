@@ -821,7 +821,11 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // The resolver reports the catalog episode, which need not be the number
     // printed inside a batch. Try frozen mapping alternatives only when the
     // original intent found nothing safe, and require one independently proven file.
-    if (!filenameVerified && opts.target && opts.candidate && !selectionOpts.extrasTarget) {
+    // An extra's key counted on past its one serial parent's run (`Show - 13`, the OVA after 12 episodes) is read as a plain number.
+    const parents = selectionOpts.extrasTarget ? (opts.target?.relatedTitles || []).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) &&
+      ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())) : []
+    const parentCounted = parents.length === 1 && Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) + Number(opts.target?.nextEpisode) : null
+    if (!filenameVerified && opts.target && opts.candidate && (!selectionOpts.extrasTarget || parentCounted)) {
       // A folder's own numbering convention (`packNumberingOffsets`) names the file of the target's key too.
       const packEpisodes = names.filter(isVideoFilePath).flatMap((name) => (packNumberingOffsets(opts.target, names, name) || [])
         .map((offset) => Number(opts.target.nextEpisode) + offset))
@@ -829,12 +833,13 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       // The key's other counts (`weeklyRelease.counted`: AniList's chain count numbered on to it, ani.zip's absolute), which the
       // oracle places by the release date; the chain count stands with no schedule too (`countsOn`).
       const chain = countsOn(opts.target)
-      const alternatives = [...new Set([opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target),
+      const alternatives = [...new Set(selectionOpts.extrasTarget ? [parentCounted] : [opts.target.mappedEpisode, opts.target.absoluteEpisode, opts.target.tvSlotEpisode, firstSeasonCountedOn(opts.target),
         chain ? chain + Number(opts.target.nextEpisode) : null,
         ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...packEpisodes])]
         .filter(value => Number.isInteger(value) && value > 0 && !wantedEpisodes.includes(value))
       // Each alternative is tried on its own: exactly one file, independently proven, is delivered.
-      const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], selectionOpts))
+      const alternativeOpts = selectionOpts.extrasTarget ? { ...selectionOpts, extrasTarget: false, extrasKind: null } : selectionOpts
+      const proven = alternatives.map((value) => seasonalWantedFileSelection(names, [value], alternativeOpts))
         .filter((mapped) => mapped.selectedFileIndexes.length === 1 && proveFiles(mapped.selectedFileIndexes).verdict === 'verified')
       if (new Set(proven.map((mapped) => mapped.selectedFileIndexes[0])).size === 1) {
         return { ...proven[0], rejectedFileIndexes: [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])],
