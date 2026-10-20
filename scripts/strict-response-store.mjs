@@ -19,9 +19,9 @@
  *      fixed when the run's store was created; a reused answer is copied into this run's store;
  *   3. the network (the transport stores what it was served).
  *
- * Only answers are stored: a 2xx whose body the caller's parser accepted, a redirect, and the
- * definitive 404 / 410. Timeouts, 429, 5xx, unparsable bodies and other 4xx are never stored,
- * so a later pass asks again.
+ * Only answers are stored: a 2xx whose body the caller's parser accepted, a redirect, and a
+ * definitive 4xx the caller judges (404 / 410 "gone", a mirror's 403). Timeouts, 408, 425, 429,
+ * 5xx and unparsable bodies are never stored, so a later pass asks again.
  *
  * Nothing here is used by the Electron app.
  */
@@ -46,10 +46,15 @@ const SHA256 = /^[a-f0-9]{64}$/
 const sha256Hex = bytes => createHash('sha256').update(bytes).digest('hex')
 const isIso = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
 
-/** Statuses that are an answer worth keeping besides a parsed 2xx: redirects and "gone". */
+/**
+ * Statuses that are an answer worth keeping besides a parsed 2xx: redirects, "gone" and every
+ * other definitive refusal (4xx but 408 / 425 / 429, which are a host that has not answered yet).
+ * A refusal the caller judges (a mirror's 403, a 401) is kept like any answer, so a resumed row,
+ * a pinned rerun and the report's re-execution get the same refusal instead of asking again.
+ */
 export function storableAnswerStatus (status) {
   const code = Number(status)
-  return (code >= 200 && code < 400) || code === 404 || code === 410
+  return code >= 200 && code < 500 && code !== 408 && code !== 425 && code !== 429
 }
 
 /**
@@ -183,9 +188,14 @@ function writeBody (dir, sha, bytes) {
   }
 }
 
+/** How much of an index file is read at once: a full run's index is far larger than any one read. */
+const INDEX_READ_CHUNK_BYTES = 4 * 1024 * 1024
+
 /**
- * Index lines of every `index-*.jsonl` in `dir`, read incrementally: only complete lines
- * (ending in a newline) are consumed, and a line that does not parse or validate is skipped.
+ * Index lines of every `index-*.jsonl` in `dir`, read incrementally in bounded chunks: only
+ * complete lines (ending in a newline) are consumed, and a line that does not parse or validate
+ * is skipped. Each entry carries where its line is (`indexFile`, `indexOffset`, `indexLength`), so
+ * a reader that keeps only a compact entry can read the full line back when it needs it.
  */
 function createIndexReader (dir) {
   /** @type {Map<string, number>} */
@@ -198,25 +208,53 @@ function createIndexReader (dir) {
       const file = path.join(dir, name)
       let size = 0
       try { size = fs.statSync(file).size } catch (_) { continue }
-      const from = offsets.get(name) || 0
+      let from = offsets.get(name) || 0
       if (size <= from) continue
       const fd = fs.openSync(file, 'r')
-      let chunk
       try {
-        chunk = Buffer.alloc(size - from)
-        fs.readSync(fd, chunk, 0, chunk.length, from)
+        let carry = Buffer.alloc(0)
+        let carryAt = from
+        while (from < size) {
+          const chunk = Buffer.alloc(Math.min(INDEX_READ_CHUNK_BYTES, size - from))
+          const read = fs.readSync(fd, chunk, 0, chunk.length, from)
+          if (read <= 0) break
+          from += read
+          const data = carry.length ? Buffer.concat([carry, chunk.subarray(0, read)]) : chunk.subarray(0, read)
+          let lineStart = 0
+          for (let newline = data.indexOf(0x0a); newline >= 0; newline = data.indexOf(0x0a, lineStart)) {
+            const line = data.subarray(lineStart, newline).toString('utf8')
+            const at = carryAt + lineStart
+            lineStart = newline + 1
+            if (!line.trim()) continue
+            let entry
+            try { entry = JSON.parse(line) } catch (_) { continue }
+            if (responseStoreEntryIssue(entry) == null) fresh.push({ ...entry, indexFile: name, indexOffset: at, indexLength: newline - (at - carryAt) })
+          }
+          carry = Buffer.from(data.subarray(lineStart))
+          carryAt += lineStart
+        }
+        // A torn last line (no newline yet) is read again next time, from its start.
+        offsets.set(name, carryAt)
       } finally { fs.closeSync(fd) }
-      const end = chunk.lastIndexOf(0x0a)
-      if (end < 0) continue
-      offsets.set(name, from + end + 1)
-      for (const line of chunk.subarray(0, end).toString('utf8').split('\n')) {
-        if (!line.trim()) continue
-        let entry
-        try { entry = JSON.parse(line) } catch (_) { continue }
-        if (responseStoreEntryIssue(entry) == null) fresh.push({ ...entry, indexFile: name })
-      }
     }
     return fresh
+  }
+}
+
+/** Read one index line back (a compact entry's full record). Null when it is gone or no longer valid. */
+function readIndexLine (dir, entry) {
+  if (!entry?.indexFile || !Number.isSafeInteger(entry.indexOffset) || !Number.isSafeInteger(entry.indexLength)) return null
+  let fd = null
+  try {
+    fd = fs.openSync(path.join(dir, entry.indexFile), 'r')
+    const bytes = Buffer.alloc(entry.indexLength)
+    fs.readSync(fd, bytes, 0, bytes.length, entry.indexOffset)
+    const full = JSON.parse(bytes.toString('utf8'))
+    return responseStoreEntryIssue(full) == null ? full : null
+  } catch (_) {
+    return null
+  } finally {
+    if (fd != null) try { fs.closeSync(fd) } catch (_) {}
   }
 }
 
@@ -239,12 +277,47 @@ function createEntryCompactor () {
     bodySha256: entry.bodySha256,
     byteLength: entry.byteLength,
     fetchedAt: entry.fetchedAt,
-    indexFile: intern(entry.indexFile)
+    indexFile: intern(entry.indexFile),
+    indexOffset: entry.indexOffset ?? null,
+    indexLength: entry.indexLength ?? null
   })
 }
 
-/** Order of entries for one key across lanes: earliest fetch first, then index file name. */
-const entryOrder = (a, b) => (a.fetchedAt < b.fetchedAt ? -1 : a.fetchedAt > b.fetchedAt ? 1 : a.indexFile < b.indexFile ? -1 : a.indexFile > b.indexFile ? 1 : 0)
+/**
+ * Which of a key's entries is its answer: the latest fetch, then the index file name. With per-key
+ * claims (below) two lanes never both ask the network for a key, so a key has one network answer
+ * per measurement; a second entry is a fresh re-measurement (a live run re-asks existence and
+ * seeders for each row, see `lookup`'s `notBefore`), which replaces the older one.
+ */
+const entryOrder = (a, b) => (a.fetchedAt > b.fetchedAt ? -1 : a.fetchedAt < b.fetchedAt ? 1 : a.indexFile < b.indexFile ? -1 : a.indexFile > b.indexFile ? 1 : 0)
+
+/** Directory of per-key network claims (one live file per key some process is asking the network for). */
+export const RESPONSE_STORE_CLAIMS_DIRECTORY = 'claims'
+
+const processAlive = (pid) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  if (pid === process.pid) return true
+  try { process.kill(pid, 0); return true } catch (error) { return error?.code === 'EPERM' }
+}
+
+/** Host pauses (`Retry-After`) a run carries from one pass to the next: `{ group: epochMs }`. */
+export const RESPONSE_STORE_HOST_PAUSES_FILE = 'host-pauses.json'
+
+/** The host pauses an earlier pass of this run recorded (only those still ahead). @param {string} dir */
+export function readHostPauses (dir, now = Date.now()) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(path.resolve(String(dir)), RESPONSE_STORE_HOST_PAUSES_FILE), 'utf8'))
+    return Object.fromEntries(Object.entries(raw || {}).filter(([group, until]) =>
+      typeof group === 'string' && Number.isFinite(until) && until > now))
+  } catch (_) { return {} }
+}
+
+/** Record one host pause for the run's later passes (one writer: the coordinator or the single probe process). */
+export function writeHostPause (dir, group, until) {
+  const root = path.resolve(String(dir))
+  const pauses = { ...readHostPauses(root), [group]: until }
+  try { writeFileAtomicSync(path.join(root, RESPONSE_STORE_HOST_PAUSES_FILE), Buffer.from(`${JSON.stringify(pauses)}\n`)) } catch (_) {}
+}
 
 /**
  * `--reuse-from` accepts a store directory or the progress directory that holds one.
@@ -267,17 +340,22 @@ export function openResponseStoreReader (dir, { notBefore = null } = {}) {
   const root = path.resolve(String(dir))
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`response store missing: ${root}`)
   const readNew = createIndexReader(root)
+  // Compact entries (what serving needs): a pinned full-library run reuses ~1.5 M answers per
+  // process; the full index line is read back only when an answer is copied into the run's store.
+  const compact = createEntryCompactor()
   /** @type {Map<string, any>} */
   const byKey = new Map()
   for (const entry of readNew()) {
     if (notBefore != null && Date.parse(entry.fetchedAt) < notBefore) continue
     const known = byKey.get(entry.key)
-    if (!known || entryOrder(entry, known) < 0) byKey.set(entry.key, entry)
+    if (!known || entryOrder(entry, known) < 0) byKey.set(entry.key, compact(entry))
   }
   return {
     dir: root,
     size: () => byKey.size,
     get: key => byKey.get(key) || null,
+    /** The full index record of a (compact) entry, read back from its line. */
+    full: entry => readIndexLine(root, entry),
     entries: () => [...byKey.values()],
     readBody: sha => readStoredBody(root, sha)
   }
@@ -286,18 +364,23 @@ export function openResponseStoreReader (dir, { notBefore = null } = {}) {
 /**
  * Every answer of a store directory, all of them per key (R6: the report's offline re-execution
  * serves each request the exact body its row recorded, even when two lanes stored two answers for
- * one key). Read-only.
+ * one key). Read-only. Entries are compact; `keys` (a Set) limits it to the answers some rows can
+ * ask for (the re-execution's replay plans), so a lane process holds only its rows' answers.
  * @param {string} dir
+ * @param {{ keys?: Set<string> | null }} [opts]
  */
-export function openResponseStoreArchive (dir) {
+export function openResponseStoreArchive (dir, { keys = null } = {}) {
   const root = path.resolve(String(dir))
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`response store missing: ${root}`)
+  const compact = createEntryCompactor()
   /** @type {Map<string, any[]>} */
   const byKey = new Map()
   for (const entry of createIndexReader(root)()) {
+    if (keys && !keys.has(entry.key)) continue
     const list = byKey.get(entry.key)
-    if (list) list.push(entry)
-    else byKey.set(entry.key, [entry])
+    const kept = compact(entry)
+    if (list) list.push(kept)
+    else byKey.set(entry.key, [kept])
   }
   let meta = null
   try { meta = JSON.parse(fs.readFileSync(path.join(root, RESPONSE_STORE_META_FILE), 'utf8')) } catch (_) {}
@@ -307,6 +390,8 @@ export function openResponseStoreArchive (dir) {
     size: () => byKey.size,
     /** @param {string} key */
     entriesFor: key => byKey.get(key) || [],
+    /** The full index record of a (compact) entry, read back from its line. */
+    fullEntry: entry => readIndexLine(root, entry),
     readBody: sha => readStoredBody(root, sha)
   }
 }
@@ -315,10 +400,11 @@ export function openResponseStoreArchive (dir) {
  * Create this run's store (or check a resumed one): its mode, `--reuse-from` and age bound are
  * fixed by the first call and written once to `store.json`, with the reuse age cutoff, so every
  * pass and every lane of the run sees the same answers. A lane coordinator calls this before it
- * forks its workers. Returns the store's metadata.
- * @param {{ dir: string, reuseFrom?: string | null, maxResponseAgeMs?: number | null, now?: () => number }} opts
+ * forks its workers. Returns the store's metadata. `runtimeClock` (pinned mode): the source
+ * run's clock the run replays, recorded once; a resume on another clock is refused.
+ * @param {{ dir: string, reuseFrom?: string | null, maxResponseAgeMs?: number | null, runtimeClock?: any, now?: () => number }} opts
  */
-export function prepareResponseStore ({ dir, reuseFrom = null, maxResponseAgeMs = null, now = Date.now }) {
+export function prepareResponseStore ({ dir, reuseFrom = null, maxResponseAgeMs = null, runtimeClock = null, now = Date.now }) {
   const root = path.resolve(String(dir))
   if (maxResponseAgeMs != null && !reuseFrom) throw new Error('--max-response-age needs --reuse-from')
   if (maxResponseAgeMs != null && !(Number.isSafeInteger(maxResponseAgeMs) && maxResponseAgeMs > 0)) throw new Error('--max-response-age must be positive')
@@ -343,10 +429,16 @@ export function prepareResponseStore ({ dir, reuseFrom = null, maxResponseAgeMs 
       throw new Error(`response store mode differs from this run's (${meta.mode}${meta.reuseFrom ? ` from ${meta.reuseFrom}` : ''}); ` +
         'resume with the same --reuse-from / --max-response-age, or start a new progress directory')
     }
+    if (runtimeClock != null && JSON.stringify(meta.runtimeClock ?? null) !== JSON.stringify(runtimeClock)) {
+      throw new Error('response store runtime clock differs from this run: a pinned run resumes only on the clock it started with')
+    }
     return meta
   }
   meta = { ...requested, createdAt: new Date(now()).toISOString(),
-    reuseNotBefore: maxResponseAgeMs != null ? new Date(now() - maxResponseAgeMs).toISOString() : null }
+    reuseNotBefore: maxResponseAgeMs != null ? new Date(now() - maxResponseAgeMs).toISOString() : null,
+    // Pinned mode replays the source run's strict runtime clock too (ranking freshness, airing
+    // date): identical answers on another day must still score identically.
+    ...(reuseRoot && runtimeClock != null ? { runtimeClock } : {}) }
   writeFileAtomicSync(metaPath, Buffer.from(`${JSON.stringify(meta, null, 2)}\n`))
   return meta
 }
@@ -358,13 +450,14 @@ export function prepareResponseStore ({ dir, reuseFrom = null, maxResponseAgeMs 
  *   lane?: string,
  *   reuseFrom?: string | null,
  *   maxResponseAgeMs?: number | null,
+ *   runtimeClock?: any,
  *   now?: () => number
  * }} opts
  */
-export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxResponseAgeMs = null, now = Date.now }) {
+export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxResponseAgeMs = null, runtimeClock = null, now = Date.now }) {
   const root = path.resolve(String(dir))
   if (!LANE_PATTERN.test(String(lane))) throw new Error(`response store lane invalid: ${lane}`)
-  const meta = prepareResponseStore({ dir: root, reuseFrom, maxResponseAgeMs, now })
+  const meta = prepareResponseStore({ dir: root, reuseFrom, maxResponseAgeMs, runtimeClock, now })
   const reuseRoot = meta.reuseFrom
   const reuse = reuseRoot
     ? openResponseStoreReader(reuseRoot, { notBefore: meta.reuseNotBefore ? Date.parse(meta.reuseNotBefore) : null })
@@ -381,6 +474,9 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     }
   }
   absorb()
+  const claimsDir = path.join(root, RESPONSE_STORE_CLAIMS_DIRECTORY)
+  /** Claims this writer holds. @type {Set<string>} */
+  const heldClaims = new Set()
 
   // One writer per index file. Seal a torn last line (a crash mid-append) before appending.
   const indexName = `index-${lane}.jsonl`
@@ -405,10 +501,64 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     if (!known || entryOrder(indexed, known) < 0) byKey.set(entry.key, indexed)
   }
 
+  const claimPath = key => path.join(claimsDir, key)
+  /** The holder of a key's claim: { pid, lane } or null when there is none (or it is unreadable). */
+  const readClaim = (key) => {
+    try { return JSON.parse(fs.readFileSync(claimPath(key), 'utf8')) } catch (error) {
+      return error?.code === 'ENOENT' ? null : { pid: null, lane: null, unreadable: true }
+    }
+  }
+  /**
+   * Take the run-wide claim on asking the network for `key` (a file created exclusively). One
+   * claim per key across every lane and process of the run: a lane that misses a key another lane
+   * is already asking waits for that lane's answer instead of asking too, so a key has exactly one
+   * network answer and every lane, pass and reader serves that one. A claim whose holder died is
+   * taken over. Returns true when this writer now holds it.
+   * @param {string} key
+   */
+  function tryClaim (key) {
+    if (!SHA256.test(String(key))) throw new Error('response_store_claim_key_invalid')
+    if (heldClaims.has(key)) return true
+    fs.mkdirSync(claimsDir, { recursive: true })
+    for (let round = 0; round < 3; round++) {
+      let fd = null
+      try {
+        fd = fs.openSync(claimPath(key), 'wx')
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
+        const holder = readClaim(key)
+        if (holder == null) continue
+        // A torn claim (its holder died between create and write) or a dead holder: take it over.
+        if (holder.unreadable || !processAlive(Number(holder.pid))) {
+          try { fs.unlinkSync(claimPath(key)) } catch (_) {}
+          continue
+        }
+        return false
+      }
+      try {
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, lane, at: new Date(now()).toISOString() }))
+      } finally { fs.closeSync(fd) }
+      heldClaims.add(key)
+      return true
+    }
+    return false
+  }
   /** @param {string} key */
-  function runHit (key) {
+  function releaseClaim (key) {
+    if (!heldClaims.delete(key)) return
+    try { fs.unlinkSync(claimPath(key)) } catch (_) {}
+  }
+  /** Whether some live writer (this one included) holds the claim on `key`. @param {string} key */
+  function claimHeld (key) {
+    if (heldClaims.has(key)) return true
+    const holder = readClaim(key)
+    return holder != null && !holder.unreadable && processAlive(Number(holder.pid))
+  }
+
+  /** @param {string} key @param {string | null} notBefore */
+  function runHit (key, notBefore = null) {
     const entry = byKey.get(key)
-    if (!entry) return null
+    if (!entry || (notBefore != null && entry.fetchedAt < notBefore)) return null
     const bytes = readStoredBody(root, entry.bodySha256)
     return bytes && bytes.byteLength === entry.byteLength ? { entry, bytes } : null
   }
@@ -422,21 +572,27 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     describe: () => ({ version: RESPONSE_STORE_VERSION, mode: meta.mode, maxResponseAgeMs: meta.maxResponseAgeMs }),
     stats: () => ({ ...stats, entries: byKey.size }),
     /**
-     * @param {string} key
+     * `notBefore` (ISO time, live mode): the answer must have been fetched at or after it, else
+     * it is a miss and the network is asked again. A live run passes it for answers that state
+     * what is true now (a nyaa view's existence, a tracker's seeders, a TsukiHime route control),
+     * so a row decided on a later pass or day never reads an earlier pass's measurement. Pinned
+     * mode never passes it: its answers are frozen by design (R7).
+     * @param {string} key @param {{ notBefore?: string | null }} [opts]
      * @returns {{ entry: any, bytes: Uint8Array, from: 'run' | 'reuse' } | null}
      */
-    lookup (key) {
-      let hit = runHit(key)
-      if (!hit) { absorb(); hit = runHit(key) }
+    lookup (key, { notBefore = null } = {}) {
+      let hit = runHit(key, notBefore)
+      if (!hit) { absorb(); hit = runHit(key, notBefore) }
       if (hit) { stats.run++; return { ...hit, from: 'run' } }
-      if (!reuse) return null
+      if (!reuse || notBefore != null) return null
       const source = reuse.get(key)
       if (!source) return null
       const bytes = reuse.readBody(source.bodySha256)
       if (!bytes || bytes.byteLength !== source.byteLength) return null
+      const full = reuse.full(source)
+      if (!full || full.bodySha256 !== source.bodySha256) return null
       writeBody(root, source.bodySha256, bytes)
-      const { indexFile: _indexFile, ...copied } = source
-      const entry = { ...copied, origin: 'reuse', lane }
+      const entry = { ...full, origin: 'reuse', lane }
       append(entry)
       stats.reuse++
       return { entry: byKey.get(key), bytes, from: 'reuse' }
@@ -460,10 +616,19 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
       stats.stored++
       return entry
     },
+    /**
+     * The claim protocol (see `tryClaim`): `claim(key)` true = ask the network, then `put` (or
+     * not) and `releaseClaim(key)`; false = another live writer is asking: poll `lookup(key)`
+     * and `claimHeld(key)` until its answer is indexed or its claim is gone.
+     */
+    claim: tryClaim,
+    releaseClaim,
+    claimHeld,
     readBody: sha => readStoredBody(root, sha),
     close () {
       if (closed) return
       closed = true
+      for (const key of [...heldClaims]) releaseClaim(key)
       try { fs.closeSync(fd) } catch (_) {}
     }
   }

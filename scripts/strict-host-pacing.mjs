@@ -7,6 +7,10 @@
  * host, across all lanes of a run: at most `maxInFlight` attempts in flight and at least
  * `startGapMs` between two attempt starts. Answers served from the response store never wait.
  *
+ * Every host, paced or not, also backs off as a whole while it keeps failing: the gap between
+ * two attempt starts to it grows 1 s, 2 s, 4 s ... up to 60 s, a success resets it, and a
+ * `Retry-After` pauses the whole host (every request, every lane) until then.
+ *
  * In a lane run the coordinator owns the one pacer (benchmark-lanes.mjs) and workers ask it
  * over IPC; a single-process run uses a local pacer with the same policy. Pacing only changes
  * WHEN an attempt starts, never which requests are sent or which answers are used.
@@ -30,6 +34,16 @@ export const STRICT_HOST_PACING = Object.freeze({
 })
 
 /**
+ * Host-wide back-off: while a host's attempts keep failing (429, 5xx, timeouts, network errors)
+ * the gap between two attempt starts to it grows from `baseMs`, doubling, up to `maxMs`.
+ */
+export const STRICT_HOST_BACKOFF = Object.freeze({ baseMs: 1_000, maxMs: 60_000 })
+/** A host without a configured group gets its own: no in-flight bound and no gap until it fails. */
+const UNPACED = Object.freeze({ maxInFlight: Infinity, startGapMs: 0 })
+/** A `Retry-After` (or a seeded pause) never holds a host longer than this. */
+export const MAX_HOST_PAUSE_MS = 60 * 60_000
+
+/**
  * The pacing group of a hostname, or null for an unpaced host.
  * @param {string} host @param {{ groups: Record<string, { hosts: readonly string[] }> }} [pacing]
  */
@@ -39,6 +53,14 @@ export function hostPacingGroup (host, pacing = STRICT_HOST_PACING) {
     if (config.hosts.some(entry => name === entry || name.endsWith(`.${entry}`))) return group
   }
   return null
+}
+
+/** The group a host's attempts are scheduled in: its configured group, else its own (`host:<name>`). */
+export function hostScheduleGroup (host, pacing = STRICT_HOST_PACING) {
+  const group = hostPacingGroup(host, pacing)
+  if (group) return group
+  const name = String(host || '').toLowerCase().replace(/\.$/, '')
+  return name ? `host:${name}` : null
 }
 
 /** Hostname of a URL (lower-case), or '' when it does not parse. */
@@ -52,26 +74,43 @@ const abortReason = signal => signal?.reason instanceof Error
 
 /**
  * A FIFO pacer per group. `acquire(host, signal)` resolves to a `release()` function once the
- * attempt may start; an unpaced host resolves at once. A waiter whose signal aborts leaves the
- * queue and rejects with the signal's reason.
+ * attempt may start. A waiter whose signal aborts leaves the queue and rejects with the
+ * signal's reason. `noteOutcome(host, { failed, retryAfterMs })` feeds the host-wide back-off
+ * and pause; `pauseUntil(group, epochMs)` relays a pause another process saw.
  * @param {typeof STRICT_HOST_PACING} [pacing]
- * @param {{ now?: () => number, setTimer?: (fn: () => void, ms: number) => any, onGrant?: (group: string, at: number, inFlight: number) => void }} [opts]
- *   `onGrant` observes every grant (tests and request accounting).
+ * @param {{ now?: () => number, setTimer?: (fn: () => void, ms: number) => any,
+ *   onGrant?: (group: string, at: number, inFlight: number) => void,
+ *   backoff?: { baseMs: number, maxMs: number },
+ *   pausedUntil?: Record<string, number>,
+ *   onPause?: (group: string, until: number) => void }} [opts]
+ *   `onGrant` observes every grant of a configured group (tests and request accounting).
+ *   `pausedUntil` seeds pauses (epoch ms per group) an earlier pass recorded; `onPause` sees each new one.
  */
-export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, setTimer = setTimeout, onGrant = () => {} } = {}) {
-  /** @type {Map<string, { inFlight: number, lastStart: number, queue: any[], timer: any, granted: number, maxSeen: number, awaitingStart: number }>} */
+export function createHostPacer (pacing = STRICT_HOST_PACING, {
+  now = Date.now, setTimer = setTimeout, onGrant = () => {}, backoff = STRICT_HOST_BACKOFF, pausedUntil = {}, onPause = () => {}
+} = {}) {
+  /** @type {Map<string, any>} */
   const state = new Map()
   const groupState = (group) => {
     let entry = state.get(group)
-    if (!entry) state.set(group, entry = { inFlight: 0, lastStart: -Infinity, queue: [], timer: null, granted: 0, maxSeen: 0, awaitingStart: 0 })
+    if (!entry) {
+      const seeded = Number(pausedUntil?.[group])
+      state.set(group, entry = {
+        inFlight: 0, lastStart: -Infinity, queue: [], timer: null, granted: 0, maxSeen: 0, awaitingStart: 0,
+        failures: 0, backoffMs: 0, pausedUntil: Number.isFinite(seeded) ? Math.min(seeded, now() + MAX_HOST_PAUSE_MS) : -Infinity
+      })
+    }
     return entry
   }
+  const configOf = group => pacing.groups?.[group] || UNPACED
   const pump = (group) => {
-    const config = pacing.groups[group]
+    const config = configOf(group)
     const entry = groupState(group)
     if (entry.timer != null) return
-    while (entry.queue.length && entry.inFlight < config.maxInFlight && entry.awaitingStart === 0) {
-      const wait = entry.lastStart + config.startGapMs - now()
+    const gap = config.startGapMs + entry.backoffMs
+    // A gap holds between actual starts: the next grant waits for the last one's send report.
+    while (entry.queue.length && entry.inFlight < config.maxInFlight && (gap === 0 || entry.awaitingStart === 0)) {
+      const wait = Math.max(entry.lastStart + gap, entry.pausedUntil) - now()
       if (wait > 0) {
         entry.timer = setTimer(() => { entry.timer = null; pump(group) }, wait)
         entry.timer?.unref?.()
@@ -83,7 +122,7 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, 
       entry.granted++
       entry.maxSeen = Math.max(entry.maxSeen, entry.inFlight)
       entry.lastStart = now()
-      onGrant(group, entry.lastStart, entry.inFlight)
+      if (pacing.groups?.[group]) onGrant(group, entry.lastStart, entry.inFlight)
       let released = false
       let pendingStart = waiter.reportsStart === true
       if (pendingStart) entry.awaitingStart++
@@ -105,6 +144,20 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, 
       waiter.resolve(release)
     }
   }
+  /** Re-arm a group's timer after its gap or pause changed. */
+  const repump = (group) => {
+    const entry = groupState(group)
+    if (entry.timer != null) { clearTimeout(entry.timer); entry.timer = null }
+    pump(group)
+  }
+  const pause = (group, until) => {
+    const entry = groupState(group)
+    const bounded = Math.min(until, now() + MAX_HOST_PAUSE_MS)
+    if (!(bounded > entry.pausedUntil)) return false
+    entry.pausedUntil = bounded
+    repump(group)
+    return true
+  }
   return {
     pacing,
     /**
@@ -114,7 +167,7 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, 
      * @returns {Promise<(() => void) & { started?: () => void }>}
      */
     acquire (host, signal = null, { reportsStart = false } = {}) {
-      const group = hostPacingGroup(host, pacing)
+      const group = hostScheduleGroup(host, pacing)
       if (!group) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
       if (signal?.aborted) return Promise.reject(abortReason(signal))
       return new Promise((resolve, reject) => {
@@ -130,7 +183,36 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, { now = Date.now, 
         pump(group)
       })
     },
+    /**
+     * One network attempt's outcome at `host`: a failure (429, 5xx, timeout, network error)
+     * grows the host's start gap, anything else resets it; a `Retry-After` pauses the host.
+     * @param {string} host @param {{ failed?: boolean, retryAfterMs?: number | null }} outcome
+     */
+    noteOutcome (host, { failed = false, retryAfterMs = null } = {}) {
+      const group = hostScheduleGroup(host, pacing)
+      if (!group) return
+      const entry = groupState(group)
+      if (failed) {
+        entry.failures++
+        entry.backoffMs = Math.min(backoff.maxMs, backoff.baseMs * 2 ** Math.min(entry.failures - 1, 30))
+      } else {
+        entry.failures = 0
+        entry.backoffMs = 0
+      }
+      if (Number.isFinite(retryAfterMs) && retryAfterMs > 0 && pause(group, now() + retryAfterMs)) {
+        onPause(group, entry.pausedUntil)
+      }
+      repump(group)
+    },
+    /** Pause a group until `until` (epoch ms): another lane's, or an earlier pass's, Retry-After. */
+    pauseUntil (group, until) {
+      if (typeof group !== 'string' || !group || !Number.isFinite(until)) return
+      pause(group, until)
+    },
     stats: () => Object.fromEntries([...state].map(([group, entry]) => [group,
-      { inFlight: entry.inFlight, queued: entry.queue.length, granted: entry.granted, maxInFlight: entry.maxSeen }]))
+      { inFlight: entry.inFlight, queued: entry.queue.length, granted: entry.granted, maxInFlight: entry.maxSeen,
+        backoffMs: entry.backoffMs, pausedUntil: Number.isFinite(entry.pausedUntil) ? entry.pausedUntil : null }])),
+    /** Pauses still ahead (epoch ms per group), for the run to carry into its next pass. */
+    pauses: () => Object.fromEntries([...state].filter(([, entry]) => entry.pausedUntil > now()).map(([group, entry]) => [group, entry.pausedUntil]))
   }
 }

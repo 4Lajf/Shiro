@@ -231,7 +231,8 @@ try {
     assert.equal(new TextDecoder().decode(hit.bytes), ONE_ROW)
     assert.equal(store.lookup(responseStoreKey({ url: 'https://nyaa.si/?page=rss&q=y' })), null)
     assert.throws(() => store.put({ key, method: 'GET', url, status: 503, bytes, attempts: 1 }), /entry_status_invalid/, 'a 503 is never an answer')
-    assert.throws(() => store.put({ key, method: 'GET', url, status: 403, bytes, attempts: 1 }), /entry_status_invalid/, 'a refusal is never stored')
+    assert.throws(() => store.put({ key, method: 'GET', url, status: 429, bytes, attempts: 1 }), /entry_status_invalid/, 'a 429 is never an answer')
+    assert.throws(() => store.put({ key, method: 'GET', url, status: 408, bytes, attempts: 1 }), /entry_status_invalid/, 'a 408 is never an answer')
     store.close()
     const meta = JSON.parse(fs.readFileSync(path.join(dir, 'store.json'), 'utf8'))
     assert.deepEqual([meta.version, meta.mode, meta.reuseFrom, meta.maxResponseAgeMs], [RESPONSE_STORE_VERSION, 'live', null, null])
@@ -274,7 +275,7 @@ try {
     assert.throws(() => resolveReuseStoreDir(fresh('empty')), /no response store/)
   })
 
-  await ok('the transport stores every answer it is served and never asks for it again in the run; refusals are asked again', async () => {
+  await ok('the transport stores every answer it is served (refusals included) and never asks for it again in the run', async () => {
     const dir = fresh('transport')
     const store = openResponseStore({ dir, lane: 'main' })
     const search = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=Boundary%20Show'
@@ -320,7 +321,8 @@ try {
     assert.equal(h.seen.filter(u => u === search).length, 2, 'the search was asked twice in row 1 (503, then 200) and never in row 2')
     assert.equal(h.seen.filter(u => u === view).length, 1, 'existence asked once')
     assert.equal(h.seen.filter(u => u.startsWith('http://nyaa.tracker.wf')).length, 1, 'the scrape asked once')
-    assert.equal(h.seen.filter(u => u === refused).length, 2, 'a 403 is not an answer worth keeping: asked again')
+    assert.equal(h.seen.filter(u => u === refused).length, 1, 'a 403 is the answer of the mirror: kept, so a resumed row gets the same refusal')
+    assert.equal(second.refusal.status, 403)
     const [s1, s2] = [first.trace.requests[0], second.trace.requests[0]]
     assert.equal(s1.store.from, 'network')
     assert.equal(s1.attempts.length, 2)
@@ -329,7 +331,8 @@ try {
     assert.equal(s2.sha256, s1.sha256)
     assert.equal(s2.store.bodySha256, s1.sha256, 'every record carries its stored body digest')
     assert.equal(s2.store.fetchedAt, s1.store.fetchedAt)
-    assert.equal(first.log.requests[1].store, undefined, 'the refusal carries no stored answer')
+    assert.equal(first.log.requests[1].store.from, 'network', 'the refusal is a stored answer')
+    assert.equal(second.log.requests[1].store.from, 'run')
     assert.deepEqual(first.trace.responseStore, { version: RESPONSE_STORE_VERSION, mode: 'live', maxResponseAgeMs: null })
     for (const { trace, log } of rows) {
       assert.ok(trace.requests.every(r => servedRequestIssue(r, { policy: h.policy }) === null))
@@ -365,6 +368,20 @@ try {
     store.close()
   })
 
+  await ok('a stored redirect keeps no credential: Location and recorded URLs are redacted (passkey, pid, uid, sid, key)', async () => {
+    const dir = fresh('redaction')
+    const store = openResponseStore({ dir, lane: 'main' })
+    const h = storeHarness({ store, answer: () => reply(302, '', { location: 'https://cdn.example.org/t.torrent?token=SECRET1&passkey=SECRET2&key=SECRET3&id=7' }) })
+    h.transport.takeOutOfRunTrace()
+    const response = await h.transport.fetchPostCascadeVerification('https://mirror.example.org/get?uid=SECRET4&pid=SECRET5&id=7', { redirect: 'manual' })
+    assert.equal(response.status, 302)
+    const log = h.transport.takeOutOfRunTrace()
+    const onDisk = fs.readFileSync(path.join(dir, 'index-main.jsonl'), 'utf8') + JSON.stringify(log)
+    for (const secret of ['SECRET1', 'SECRET2', 'SECRET3', 'SECRET4', 'SECRET5']) assert.ok(!onDisk.includes(secret), `${secret} never stored`)
+    assert.ok(onDisk.includes('id=7'), 'non-secret parameters are kept')
+    store.close()
+  })
+
   await ok('identical requests in flight at once ask the network once', async () => {
     const store = openResponseStore({ dir: fresh('single-flight'), lane: 'main' })
     let release
@@ -380,6 +397,49 @@ try {
     assert.deepEqual(a.items, b.items)
     assert.deepEqual(trace.requests.map(r => r.store.from), ['network', 'run'])
     store.close()
+  })
+
+  await ok('two lanes missing one key at once: one network answer, which every lane, pass and reader serves', async () => {
+    const dir = fresh('lane-race')
+    const url = 'https://feed.animetosho.net/json?show=torrent&id=123'
+    const key = responseStoreKey({ url })
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const lanes = [9, 7].map((seeders, lane) => storeHarness({
+      store: openResponseStore({ dir, lane: `lane-${lane}` }),
+      realClock: true,
+      answer: async () => { await gate; return reply(200, JSON.stringify({ seeders })) }
+    }))
+    const asked = Promise.all(lanes.map(h => h.transport.fetchPostCascadeVerification(url).then(r => r.text())))
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.ok(fs.existsSync(path.join(dir, 'claims', key)), 'the first lane to miss holds the run-wide claim on the key')
+    release()
+    const [a, b] = await asked
+    assert.equal(lanes[0].seen.length + lanes[1].seen.length, 1, 'the key was asked of the network once across lanes')
+    assert.equal(a, b, 'both lanes serve the one answer')
+    assert.ok(!fs.existsSync(path.join(dir, 'claims', key)), 'the claim is released once the answer is stored')
+    // An unrelated miss (which absorbs every lane's index) never flips what a lane serves.
+    const raceLogs = lanes.map(h => h.transport.takeOutOfRunTrace())
+    assert.deepEqual(raceLogs.map(log => log.requests[0]?.store?.from), ['network', 'run'])
+    assert.equal(raceLogs[1].requests[0].store.bodySha256, raceLogs[0].requests[0].store.bodySha256)
+    await lanes[1].transport.fetchPostCascadeVerification('https://feed.animetosho.net/json?show=torrent&id=124').catch(() => {})
+    const again = await (await lanes[1].transport.fetchPostCascadeVerification(url)).text()
+    assert.equal(again, a)
+    for (const h of lanes) h.transport.responseStore.close()
+    const reader = openResponseStoreReader(dir)
+    assert.equal(new TextDecoder().decode(reader.readBody(reader.get(key).bodySha256)), a, 'a --reuse-from reader serves it')
+    const resumed = openResponseStore({ dir, lane: 'lane-1' })
+    assert.equal(new TextDecoder().decode(resumed.lookup(key).bytes), a, 'a resumed lane serves it')
+    // A claim whose holder died (a crashed pass) is taken over; a live holder's is not.
+    const orphan = responseStoreKey({ url: 'https://nyaa.si/view/9' })
+    fs.writeFileSync(path.join(dir, 'claims', orphan), JSON.stringify({ pid: 2 ** 30 + 7, lane: 'lane-0', at: new Date().toISOString() }))
+    assert.equal(resumed.claim(orphan), true, "a dead holder's claim is taken over")
+    const other = openResponseStore({ dir, lane: 'lane-0' })
+    assert.equal(other.claim(orphan), false, 'a live holder keeps its claim')
+    assert.equal(other.claimHeld(orphan), true)
+    resumed.releaseClaim(orphan)
+    assert.equal(other.claimHeld(orphan), false)
+    resumed.close(); other.close()
   })
 
   await ok('crash mid-row, then resume on the same store: nothing answered is asked again, and the pool is the same', async () => {
@@ -507,6 +567,52 @@ try {
     unpaced.started()
     unpaced()
     assert.equal(grants.length, 4)
+  })
+
+  await ok('host-wide back-off and Retry-After: a failing host slows every request to it, a Retry-After pauses it, an answer resets it', async () => {
+    const pacing = { groups: { nyaa: { hosts: ['nyaa.si', 'sukebei.nyaa.si'], maxInFlight: 2, startGapMs: 5 } } }
+    const pauses = []
+    const pacer = createHostPacer(pacing, { backoff: { baseMs: 40, maxMs: 80 }, onPause: (group, until) => pauses.push({ group, until }) })
+    const timed = async (host) => { const t = realNow(); const release = await pacer.acquire(host); release(); return realNow() - t }
+    assert.ok(await timed('feed.animetosho.net') < 20, 'a healthy unpaced host waits for nothing')
+    pacer.noteOutcome('feed.animetosho.net', { failed: true })
+    assert.ok(await timed('feed.animetosho.net') >= 25, 'after a failure the next start waits the back-off')
+    pacer.noteOutcome('feed.animetosho.net', { failed: true })
+    pacer.noteOutcome('feed.animetosho.net', { failed: true })
+    assert.equal(pacer.stats()['host:feed.animetosho.net'].backoffMs, 80, 'doubling, capped')
+    pacer.noteOutcome('feed.animetosho.net', { failed: false })
+    assert.ok(await timed('feed.animetosho.net') < 20, 'an answer resets the back-off')
+    assert.ok(await timed('releases.moe') < 20, 'another host is not affected')
+    // A 429 with Retry-After on nyaa.si pauses the whole nyaa group (sukebei too), for every caller.
+    pacer.noteOutcome('nyaa.si', { failed: true, retryAfterMs: 150 })
+    assert.equal(pauses.length, 1)
+    assert.equal(pauses[0].group, 'nyaa')
+    assert.deepEqual(Object.keys(pacer.pauses()), ['nyaa'])
+    assert.ok(await timed('sukebei.nyaa.si') >= 120, 'sukebei waits out nyaa.si\'s Retry-After')
+    // A later pass seeds the pauses an earlier one recorded.
+    const seeded = createHostPacer(pacing, { pausedUntil: { nyaa: realNow() + 120 } })
+    const t = realNow()
+    ;(await seeded.acquire('nyaa.si'))()
+    assert.ok(realNow() - t >= 90, 'a seeded pause holds the first attempt of the next pass')
+    // Through the transport: one request's 429 Retry-After holds a concurrent request to the same host.
+    const store = openResponseStore({ dir: fresh('retry-after'), lane: 'main' })
+    const sendTimes = []
+    const transportPacer = createHostPacer(pacing, { backoff: { baseMs: 1, maxMs: 2 } })
+    const h = storeHarness({
+      store, hostPacer: transportPacer, realClock: true,
+      answer: (url, n) => {
+        sendTimes.push({ url, at: realNow() })
+        return url.endsWith('/1') && n === 1 ? reply(429, '', { 'retry-after': '1' }) : reply(404, '')
+      }
+    })
+    const t0 = realNow()
+    const first = h.transport.fetchPostCascadeVerification('https://nyaa.si/view/1', { redirect: 'manual' })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const second = h.transport.fetchPostCascadeVerification('https://nyaa.si/view/2', { redirect: 'manual' })
+    await Promise.all([first, second])
+    const secondSent = sendTimes.find(s => s.url.endsWith('/2')).at
+    assert.ok(secondSent - t0 >= 900, `the other request waited for the Retry-After (${secondSent - t0} ms)`)
+    store.close()
   })
 
   await ok('two lanes sharing the run\'s pacer never exceed it, store hits take no slot', async () => {

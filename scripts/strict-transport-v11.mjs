@@ -56,6 +56,22 @@ export const SERVED_ATTEMPT_KEYS = Object.freeze([
 ])
 export const SERVED_TERMINAL_ATTEMPT_KEYS = Object.freeze([...SERVED_ATTEMPT_KEYS, 'terminal'])
 export const REQUEST_DEFERRAL_KEYS = Object.freeze(['reason', 'patienceMs', 'elapsedMs', 'nextDelayMs'])
+/**
+ * Out-of-run answers that are not fetches (R2/R7), recorded as `outOfRunOperation` requests: BEP-9
+ * magnet metadata, a BEP-15 UDP tracker scrape, and a raw HTTP tracker scrape. Each record's URL
+ * names what was asked (an info hash; a public tracker's scrape address) and nothing else.
+ */
+export const SERVED_OPERATION_METHODS = Object.freeze(['MAGNET', 'UDP', 'GET'])
+
+/** Whether an out-of-run record's method and URL are a known operation (or a plain GET fetch). */
+function outOfRunRequestShapeValid (request) {
+  const url = String(request?.url || '')
+  if (request?.transportMethod === 'outOfRunFetch' || request?.transportMethod == null) return request?.method === 'GET'
+  if (request?.transportMethod !== 'outOfRunOperation' || !SERVED_OPERATION_METHODS.includes(request?.method)) return false
+  if (request.method === 'MAGNET') return /^magnet:\?xt=urn:btih:[a-f0-9]{40}$/.test(url)
+  if (request.method === 'UDP') return /^udp:\/\/[^/?#\s]+:\d+\/scrape\?info_hash=[a-f0-9]{40}$/.test(url)
+  return /^https?:\/\//i.test(url)
+}
 
 /**
  * The policy a transport runs. Tests may shrink it; a certified trace must carry exactly
@@ -121,10 +137,20 @@ export function servedRetryDelayValid (policy, attemptNumber, { backoffMs, retry
   return delayMs >= Math.max(low, retryAfterMs ?? 0) && delayMs <= high
 }
 
-/** 429 and 5xx are a host that has not answered yet; any other status is its answer. */
-export function isServedRetryableStatus (status) {
+/**
+ * 408, 425, 429 and 5xx are a host that has not answered yet, and so is a Cloudflare challenge
+ * (a 403 carrying `cf-mitigated`): the edge refusing for now, not the origin's answer. Any other
+ * status is the host's answer.
+ * @param {unknown} status @param {any} [headers] the response's headers (a `Headers` or a plain object)
+ */
+export function isServedRetryableStatus (status, headers = null) {
   const code = Number(status)
-  return code === 429 || (code >= 500 && code <= 599)
+  if (code === 408 || code === 425 || code === 429 || (code >= 500 && code <= 599)) return true
+  if (code === 403 && headers) {
+    const challenge = typeof headers.get === 'function' ? headers.get('cf-mitigated') : headers['cf-mitigated']
+    if (challenge != null && String(challenge) !== '') return true
+  }
+  return false
 }
 
 /** Timeouts and connection failures are retried; a local refusal (oversize body, bad URL) is not. */
@@ -411,7 +437,7 @@ export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SE
   if (!Array.isArray(log.requests)) return [...issues, 'out_of_run_transport_malformed']
   for (const [index, request] of log.requests.entries()) {
     if (!isRecord(request) || request.id !== index + 1) { issues.push('out_of_run_transport_request_id_invalid'); break }
-    if (request.source !== 'out_of_run' || request.method !== 'GET' || !String(request.url || '').trim() ||
+    if (request.source !== 'out_of_run' || !outOfRunRequestShapeValid(request) || !String(request.url || '').trim() ||
         !(request.cascadeRunId === null || typeof request.cascadeRunId === 'string') ||
         (request.cascadeRunId != null && cascadeRunId != null && request.cascadeRunId !== cascadeRunId)) {
       issues.push('out_of_run_transport_request_identity_invalid'); break
@@ -430,6 +456,31 @@ export function outOfRunTransportIssues (log, { cascadeRunId = null, policy = SE
     issues.push('out_of_run_transport_deferral_invalid')
   }
   return [...new Set(issues)]
+}
+
+/**
+ * A v11 row whose cascade scheduled SeaDex must have asked it, for its own target, in its own run.
+ * An empty SeaDex answer and a lookup that was never sent (an offline-gated module returning []
+ * without a request) leave the same pool; only the trace tells them apart. Returns the issue code,
+ * or null.
+ * @param {any} replay a row's `strictReplay` (cascade + transport) @param {number} targetAnilistId
+ */
+export function answerDrivenSeadexLookupIssue (replay, targetAnilistId) {
+  const transport = replay?.transport
+  if (transport?.version !== STRICT_AUTOGRAB_TRANSPORT_V11) return null
+  const target = Number(targetAnilistId)
+  if (!Number.isSafeInteger(target) || target <= 0) return null
+  const debug = replay?.cascade?.debug
+  const scheduled = Array.isArray(debug?.hostsScheduled) && debug.hostsScheduled.includes('seadex') &&
+    !(Array.isArray(debug?.hostsSkipped) && debug.hostsSkipped.some(skip => skip?.host === 'seadex' || skip?.host === 'all'))
+  if (!scheduled) return null
+  const forTarget = (request) => {
+    try { return new URL(request.url).searchParams.getAll('filter').includes(`alID=${target}`) } catch { return false }
+  }
+  const asked = (Array.isArray(transport.requests) ? transport.requests : []).some(request => isRecord(request) && !request.skipped &&
+    request.source === 'cascade_runtime_input' && request.runtimeInput?.kind === 'seadex_api' &&
+    request.runtimeInput?.runId === transport.runId && forTarget(request))
+  return asked ? null : 'candidate_pool_seadex_lookup_missing'
 }
 
 /** Whether a v11 row has a request that was never served (in its cascade run or outside it). */

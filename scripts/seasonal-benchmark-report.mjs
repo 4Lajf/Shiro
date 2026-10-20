@@ -29,6 +29,7 @@ import {
   answerDrivenSearchFailureReason,
   answerDrivenSearchRouteIssue,
   answerDrivenTraceIssues,
+  answerDrivenSeadexLookupIssue,
   outOfRunTransportIssues,
   servedRequestIssue
 } from './strict-transport-v11.mjs'
@@ -1950,6 +1951,23 @@ summary.run.deliveryScope = strictRunManifest.manifest?.strictAutograbPolicy?.de
 summary.run.workload = strictRunManifest.manifest?.strictAutograbPolicy?.workload || null
 summary.run.runtimeClock = strictRunManifest.manifest?.runtimeClock || null
 if (strictRunManifest.manifest?.targetedScope) summary.run.targetedScope = strictRunManifest.manifest.targetedScope
+// R5/R7: where a v11 run's answers came from. A pinned run (--reuse-from) reuses another run's
+// answers, existence and seeders included: it is a pinned replay of that run, not a live
+// certificate, and the report says so. Never the store's own path; the reuse source as given.
+summary.run.responseStore = null
+{
+  let storeMeta = null
+  try { storeMeta = JSON.parse(fs.readFileSync(path.join(args.dir, 'responses', 'store.json'), 'utf8')) } catch {}
+  if (storeMeta && typeof storeMeta === 'object') {
+    summary.run.responseStore = {
+      version: typeof storeMeta.version === 'string' ? storeMeta.version : null,
+      mode: storeMeta.mode === 'pinned' ? 'pinned' : storeMeta.mode === 'live' ? 'live' : 'invalid',
+      reuseFrom: typeof storeMeta.reuseFrom === 'string' ? storeMeta.reuseFrom : null,
+      maxResponseAgeMs: Number.isSafeInteger(storeMeta.maxResponseAgeMs) ? storeMeta.maxResponseAgeMs : null,
+      createdAt: typeof storeMeta.createdAt === 'string' ? storeMeta.createdAt : null
+    }
+  }
+}
 summary.integrity.runManifestIssues.push(...strictRunManifest.issues)
 if (args.fastRead) summary.integrity.runManifestIssues.push('fast_read_root_seal_skipped')
 if (benchmarkRunLockPresent) summary.integrity.runManifestIssues.push('benchmark_run_lock_present')
@@ -3310,6 +3328,9 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
         return false
     }
   }
+  // v11: a cascade that scheduled SeaDex asked it, for this target, in its own run.
+  const seadexLookup = answerDrivenSeadexLookupIssue(replay, target)
+  if (seadexLookup) return [seadexLookup]
   for (const row of pool) {
     if (!isRecord(row) || !String(row.host || '').trim()) return ['candidate_pool_host_not_trace_bound']
     const host = String(row.host).trim().toLowerCase()
@@ -5625,6 +5646,8 @@ summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'no
   }
 }
 reportProgress('replaying', { completed: 0, total: reportEntries.length }, true)
+/** Rows whose answers a pinned run reused from another run (R5/R7): a pinned replay, not a live certificate. */
+let pinnedReplayRows = 0
 for (const entry of reportEntries) {
   const id = Number(entry.id)
   reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id })
@@ -6233,6 +6256,7 @@ for (const entry of reportEntries) {
       issues.push('verdictComputationFailureIds')
       binary = notPassVerdict('integrity_issue')
     }
+    if (row?.strictReplay?.transport?.responseStore?.mode === 'pinned') pinnedReplayRows++
     summary.rows.push({ id, format: entry.format, status: row?.status || 'missing', counts: delta, issues,
       independentVerdict: delta.certifiedSelections ? 'verified' : delta.excluded ? 'excluded' : delta.noSelection ? 'no_selection' : 'unproven',
       verdict: binary.state,
@@ -6486,7 +6510,17 @@ line(
 for (const headlineLine of formatHeadline(reportVerdictHeadline, { compact: true })) {
   console.log(headlineLine)
 }
-console.log(`strict certification: ${summary.strictReady ? 'READY' : 'NOT READY'}`)
+summary.pinnedReplay = summary.run.responseStore?.mode === 'pinned' || pinnedReplayRows > 0
+if (summary.pinnedReplay) summary.run.pinnedReplayRows = pinnedReplayRows
+if (summary.run.responseStore) {
+  const store = summary.run.responseStore
+  console.log(`response store: ${store.mode}${store.reuseFrom ? ` reusing ${store.reuseFrom}` : ''}` +
+    `${store.maxResponseAgeMs != null ? ` (answers at most ${store.maxResponseAgeMs} ms old)` : ''}`)
+}
+console.log(`strict certification: ${summary.strictReady ? 'READY' : 'NOT READY'}${summary.strictReady && summary.pinnedReplay ? ' (PINNED REPLAY)' : ''}`)
+if (summary.pinnedReplay) {
+  console.log('Pinned replay: every answer, nyaa existence and tracker seeders included, was reused from the response store of another run. It reproduces that run; it is not a live certificate of what exists or is seeded now.')
+}
 if (!summary.strictReady) {
   if (args.allowStaleSource && summary.frozenEvidenceReady) {
     console.log('Historical diagnostic only: the frozen evidence is internally ready, but source freshness was explicitly waived, so this is not a current-production certificate.')

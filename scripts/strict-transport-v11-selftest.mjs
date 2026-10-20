@@ -27,7 +27,7 @@ const {
   SERVED_RETRY_POLICY, STRICT_AUTOGRAB_TRANSPORT_V11, STRICT_SOURCE_HEALTH_V3, REQUEST_DEFERRED_REASON, RUN_DEFERRED_SKIP_REASON,
   servedRetryPolicy, servedRetryDelay, servedRetryDelayValid, parseRetryAfterMs, isServedRetryableStatus, isServedRetryableError,
   servedRequestIssue, answerDrivenTraceIssues, answerDrivenSearchRouteIssue, answerDrivenSearchFailureReason,
-  outOfRunTransportIssues, answerDrivenRowDeferred
+  outOfRunTransportIssues, answerDrivenRowDeferred, answerDrivenSeadexLookupIssue
 } = v11
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
 const { fetchSeederScrape } = await import('../common/modules/seasonal/grab/seederScrape.js')
@@ -130,8 +130,10 @@ await ok('R2 policy: exponential 1, 2, 4 ... s capped at 60 s, upward jitter onl
   assert.equal(parseRetryAfterMs(new Date(10_000).toUTCString(), 4000), 6000)
   assert.equal(parseRetryAfterMs('soon', 0), null)
   assert.equal(parseRetryAfterMs(null, 0), null)
-  assert.ok([429, 500, 502, 503, 599].every(isServedRetryableStatus))
-  assert.ok(![200, 301, 400, 403, 404, 410].some(isServedRetryableStatus))
+  assert.ok([408, 425, 429, 500, 502, 503, 599].every(status => isServedRetryableStatus(status)))
+  assert.ok(![200, 301, 400, 403, 404, 410].some(status => isServedRetryableStatus(status)))
+  assert.ok(isServedRetryableStatus(403, new Headers({ 'cf-mitigated': 'challenge' })), 'a Cloudflare challenge is not an answer yet')
+  assert.ok(!isServedRetryableStatus(403, new Headers({ server: 'cloudflare' })))
   assert.ok(isServedRetryableError(new TypeError('fetch failed')))
   assert.ok(isServedRetryableError(Object.assign(new Error('timeout:30000ms'), { code: 'ATTEMPT_TIMEOUT' })))
   assert.ok(!isServedRetryableError(new Error('response_too_large')))
@@ -355,6 +357,45 @@ await ok('R2: cascade runtime inputs are retried until served; the caller gets t
   } finally { restore() }
 })
 
+await ok('a v11 row whose cascade scheduled SeaDex must carry its SeaDex lookup (an offline-gated [] without a request is an integrity failure)', async () => {
+  const h = servedHarness({ answer: () => reply(200, '{"page":1,"perPage":50,"totalItems":0,"totalPages":0,"items":[]}') })
+  const restore = h.transport.install({})
+  let asked, silent
+  try {
+    let run = h.transport.beginRun({ targetId: 21 })
+    await fetch('https://releases.moe/api/collections/entries/records?expand=trs&filter=alID=21&perPage=50')
+    asked = await h.transport.endRun(run)
+    run = h.transport.beginRun({ targetId: 21 })
+    silent = await h.transport.endRun(run)
+  } finally { restore() }
+  const debug = { hostsScheduled: ['seadex', 'nyaa'], hostsSkipped: [{ host: 'torrentio', reason: 'missing_id' }] }
+  assert.equal(answerDrivenSeadexLookupIssue({ transport: asked, cascade: { debug } }, 21), null)
+  assert.equal(answerDrivenSeadexLookupIssue({ transport: silent, cascade: { debug } }, 21), 'candidate_pool_seadex_lookup_missing')
+  assert.equal(answerDrivenSeadexLookupIssue({ transport: asked, cascade: { debug } }, 22), 'candidate_pool_seadex_lookup_missing', 'the lookup of another target does not count')
+  assert.equal(answerDrivenSeadexLookupIssue({ transport: silent, cascade: { debug: { hostsScheduled: ['nyaa'], hostsSkipped: [] } } }, 21), null, 'not scheduled, not required')
+  assert.equal(answerDrivenSeadexLookupIssue({ transport: { ...silent, version: 'strict-autograb-transport-v10' }, cascade: { debug } }, 21), null, 'v10 rows keep their old checks')
+})
+
+await ok('R2: a transient 408 (or a Cloudflare challenge) on a curated .torrent is retried, so the curated size is the torrent size', async () => {
+  const { hydrateCuratedUnknownSizes } = await import('../common/modules/seasonal/grab/curatedSize.js')
+  const torrent = bencode.encode({ announce: 'http://nyaa.tracker.wf:7777/announce',
+    info: { name: 'Boundary Show - 01.mkv', length: 1_400_000_000, 'piece length': 16384, pieces: Buffer.alloc(20) } })
+  for (const [first, headers] of [[200, {}], [408, {}], [403, { 'cf-mitigated': 'challenge' }]]) {
+    const h = servedHarness({ answer: (_url, n) => n === 1 && first !== 200 ? reply(first, 'try later', headers) : reply(200, torrent) })
+    const restore = h.transport.install({})
+    try {
+      const run = h.transport.beginRun({ selftest: `curated-${first}` })
+      const item = { title: 'Boundary Show - 01', host: 'seadex', seadex: true, size: 0, link: `https://nyaa.si/view/${2104724 + first}` }
+      await hydrateCuratedUnknownSizes([item], { unbounded: true })
+      const trace = await h.transport.endRun(run)
+      const request = trace.requests.find(r => /download/.test(r.url))
+      assert.equal(item.size, 1_400_000_000, `first answer ${first}: the size is the torrent's`)
+      assert.equal(request.attempts.length, first === 200 ? 1 : 2)
+      assert.equal(trace.deferred, null)
+    } finally { restore() }
+  }
+})
+
 await ok('R2: out-of-run fetches (existence, metadata, ani.zip) use the same policy and are saved with the row', async () => {
   const view = 'https://nyaa.si/view/2104724'
   const h = servedHarness({ policy: { patienceMs: 5_000 }, answer: (url, n) => url === view ? (n < 3 ? reply(503) : reply(404, 'deleted')) : reply(503) })
@@ -380,6 +421,69 @@ await ok('R2: out-of-run fetches (existence, metadata, ani.zip) use the same pol
   assert.deepEqual(outOfRunTransportIssues(deferredLog, { policy: h.policy }), [])
   assert.ok(answerDrivenRowDeferred({ deferred: null, outOfRun: deferredLog }))
   assert.equal(h.transport.takeOutOfRunTrace().requests.length, 0, 'taking the log starts the next row clean')
+})
+
+await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried until served, stored, and defer the row when patience runs out', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { openResponseStore } = await import('./strict-response-store.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-served-ops-'))
+  try {
+    const store = openResponseStore({ dir })
+    const h = servedHarness({ answer: () => reply(404) })
+    h.transport.useAnswerStore({ store })
+    const magnet = `magnet:?xt=urn:btih:${'ab'.repeat(20)}`
+    let joins = 0
+    // A swarm that answers on the third join: two timeouts are not an answer, the metadata is.
+    const operate = async () => {
+      joins++
+      if (joins < 3) throw Object.assign(new Error('timeout:magnet_metadata_timeout_no_peers'), { code: 'MAGNET_TIMEOUT' })
+      return { status: 200, bytes: new TextEncoder().encode('d4:infod4:name1:xee') }
+    }
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    const served = await h.transport.servedOperation({ method: 'MAGNET', url: magnet, kind: 'magnet_metadata', operate })
+    assert.equal(await served.text(), 'd4:infod4:name1:xee')
+    const again = await h.transport.servedOperation({ method: 'MAGNET', url: magnet, kind: 'magnet_metadata', operate })
+    assert.equal(await again.text(), 'd4:infod4:name1:xee')
+    assert.equal(joins, 3, 'stored: the second ask joined no swarm')
+    const log = h.transport.takeOutOfRunTrace()
+    assert.deepEqual(log.requests.map(r => [r.method, r.transportMethod, r.attempts.length, r.store?.from]),
+      [['MAGNET', 'outOfRunOperation', 3, 'network'], ['MAGNET', 'outOfRunOperation', 1, 'run']])
+    assert.deepEqual(outOfRunTransportIssues(log, { policy: h.policy, requireStore: true }), [])
+    const forged = structuredClone(log)
+    forged.requests[0].url = 'magnet:?xt=urn:btih:abc&tr=http://tracker.example/announce?passkey=1'
+    assert.deepEqual(outOfRunTransportIssues(forged, { policy: h.policy }), ['out_of_run_transport_request_identity_invalid'])
+    // A UDP tracker that never answers: retried until patience runs out, then the row is deferred.
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    const silent = h.transport.servedOperation({ method: 'UDP', url: `udp://tracker.example.org:1337/scrape?info_hash=${'cd'.repeat(20)}`,
+      kind: 'announce_scrape', freshness: true, operate: async () => { throw new Error('network: udp timeout') } })
+    await assert.rejects(silent, /request_deferred:patience_exhausted/)
+    await assert.rejects(h.transport.servedOperation({ method: 'MAGNET', url: magnet, kind: 'magnet_metadata', operate }), /run_deferred/)
+    const deferred = h.transport.takeOutOfRunTrace()
+    assert.equal(deferred.deferred.requestId, 1)
+    assert.ok(deferred.requests[0].attempts.length > 3)
+    assert.deepEqual(outOfRunTransportIssues(deferred, { policy: h.policy }), [])
+    assert.ok(answerDrivenRowDeferred({ deferred: null, outOfRun: deferred }))
+    // Live mode: a measurement of now (freshness) from an earlier row is asked again; a magnet is not.
+    h.tick(60_000)
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    let udpAsks = 0
+    const udpOp = () => h.transport.servedOperation({ method: 'UDP', url: `udp://tracker.example.org:1337/scrape?info_hash=${'ef'.repeat(20)}`,
+      kind: 'announce_scrape', freshness: true, operate: async () => { udpAsks++; return { status: 200, bytes: new TextEncoder().encode('{"packets":[]}') } } })
+    await udpOp()
+    await udpOp()
+    assert.equal(udpAsks, 1, 'within one row the measurement is stored')
+    h.tick(60_000)
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    await udpOp()
+    await h.transport.servedOperation({ method: 'MAGNET', url: magnet, kind: 'magnet_metadata', operate })
+    assert.equal(udpAsks, 2, 'the next row measures again')
+    assert.equal(joins, 3, 'immutable metadata is never asked again')
+    store.close()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 await ok('R2/R8: a tracker scrape retried until served still binds to its receipt (profile v14)', async () => {

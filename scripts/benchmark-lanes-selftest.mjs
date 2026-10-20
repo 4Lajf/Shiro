@@ -10,7 +10,25 @@ import {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
+if (isLaneWorker() && process.env.LANES_SELFTEST_PAUSE) {
+  // A Retry-After one lane saw pauses that host for every lane (the coordinator's pacer).
+  const pacer = createRunHostPacer()
+  let first = true
+  for (let id = await nextLaneEntryId(); id != null; id = await nextLaneEntryId()) {
+    if (first && id === Number(process.env.LANES_SELFTEST_PAUSE)) {
+      pacer.noteOutcome('feed.animetosho.net', { failed: true, retryAfterMs: 300 })
+      await sleep(20)
+    }
+    first = false
+    const release = await pacer.acquire('feed.animetosho.net', null, { reportsStart: true })
+    const acquiredAt = Date.now()
+    release.started()
+    release()
+    sendLaneRow({ id, acquiredAt })
+    await reportLaneResult(id)
+  }
+  finishLaneWorker()
+} else if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
   // Every row makes paced (nyaa.si) and unpaced attempts at once, through the run's shared pacer.
   const pacer = createRunHostPacer()
   for (let id = await nextLaneEntryId(); id != null; id = await nextLaneEntryId()) {
@@ -102,10 +120,26 @@ if (isLaneWorker() && process.env.LANES_SELFTEST_PACING) {
   for (let i = 1; i < grants.length; i++) assert.ok(grants[i].at - grants[i - 1].at >= 20, `grant gap ${grants[i].at - grants[i - 1].at} ms`)
   assert.ok(new Set([...paced.values()].map(row => row.lane)).size > 1, 'more than one lane asked')
   assert.ok([...paced.values()].every(row => /^lane-[0-2]$/.test(row.lane)), 'each worker knows its lane (its store index file)')
-  assert.ok([...paced.values()].every(row => row.unpacedWait < 5), 'an unpaced host never waits for the pacer')
+  assert.ok([...paced.values()].every(row => row.unpacedWait < 100), 'an unpaced host that has not failed waits for no gap')
   // The gap holds between the attempts' actual sends across workers, however late a worker sends.
   const sends = [...paced.values()].flatMap(row => row.starts).sort((a, b) => a - b)
   assert.equal(sends.length, 9 * 3)
   for (let i = 1; i < sends.length; i++) assert.ok(sends[i] - sends[i - 1] >= 19, `send gap ${sends[i] - sends[i - 1]} ms`)
-  console.log('Probe lanes selftest passed: ids once, one cascade at a time, first row alone, rows before results, a dead worker fails the run, lanes share one host pacer.')
+
+  // A host's Retry-After, seen by one lane, holds every lane's next attempt to it until then.
+  process.env.LANES_SELFTEST_PAUSE = String(ids[0])
+  const pauses = []
+  const pausedRows = new Map()
+  const paused = await runProbeLanes({
+    lanes: 3, ids: ids.slice(0, 6), lockToken: 'selftest', onRow: (row) => pausedRows.set(row.id, row), onResult () {},
+    holdUntil: (id) => pausedRows.has(id),
+    onHostPause: (group, until) => pauses.push({ group, until })
+  })
+  delete process.env.LANES_SELFTEST_PAUSE
+  assert.equal(paused.failed, null)
+  assert.equal(pauses.length, 1, 'the pause reached the coordinator once')
+  assert.equal(pauses[0].group, 'host:feed.animetosho.net')
+  assert.equal(pausedRows.size, 6)
+  for (const row of pausedRows.values()) assert.ok(row.acquiredAt >= pauses[0].until - 20, `row ${row.id} asked ${pauses[0].until - row.acquiredAt} ms inside the pause`)
+  console.log('Probe lanes selftest passed: ids once, one cascade at a time, first row alone, rows before results, a dead worker fails the run, lanes share one host pacer and its Retry-After pauses.')
 }

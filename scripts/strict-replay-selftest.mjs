@@ -20,6 +20,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import http from 'node:http'
+import https from 'node:https'
+import dgram from 'node:dgram'
 import dns from 'node:dns'
 import { syncBuiltinESMExports } from 'node:module'
 import { spawnSync } from 'node:child_process'
@@ -146,8 +148,10 @@ globalThis.fetch = async (input, init = {}) => {
   Object.defineProperty(response, 'url', { value: url })
   return response
 }
-// Seeder-scrape-v4 asks trackers with node's own http client and UDP: answer HTTP from the world, fail every DNS lookup.
-http.get = (target, options, callback) => {
+// Seeder-scrape-v4 asks trackers with node's own http/https clients and UDP: answer HTTP(S) from the world; DNS
+// fails for every host but the local UDP trackers a test starts (`localUdpHosts`), so nothing reaches the network.
+const localUdpHosts = new Set()
+const fakeTrackerGet = (target, options, callback) => {
   const url = String(target)
   const done = typeof options === 'function' ? options : callback
   const request = new EventEmitter()
@@ -166,7 +170,12 @@ http.get = (target, options, callback) => {
   })
   return request
 }
-dns.promises.lookup = async (host) => { throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' }) }
+http.get = fakeTrackerGet
+https.get = fakeTrackerGet
+dns.promises.lookup = async (host) => {
+  if (localUdpHosts.has(host)) return { address: '127.0.0.1', family: 4 }
+  throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' })
+}
 syncBuiltinESMExports()
 
 const { openResponseStore, openResponseStoreArchive, RESPONSE_STORE_DIRECTORY, responseStoreKey } = await import('./strict-response-store.mjs')
@@ -210,11 +219,11 @@ try {
     const log = live.takeOutOfRunTrace()
     store.close()
     assert.deepEqual(log.requests.map(request => [request.status, request.attempts.at(-1).error ?? null, !!request.store]),
-      [[200, null, true], [403, 'HTTP 403', false], [null, 'caller_aborted', false]])
-    // 403 refusals are answers of their own kind: non-retryable, not stored, replayed as recorded.
+      [[200, null, true], [403, 'HTTP 403', true], [null, 'caller_aborted', false]])
+    // A 403 refusal is the host's answer: non-retryable, stored, replayed as recorded.
     const row = { strictReplay: { transport: { version: 'strict-autograb-transport-v11', requests: [], outOfRun: log } } }
     const plan = strictReplayPlan(row)
-    assert.deepEqual([...plan.values()].map(queue => queue.map(outcome => outcome.kind)), [['answer'], ['fail'], ['abandoned']])
+    assert.deepEqual([...plan.values()].map(queue => queue.map(outcome => outcome.kind)), [['answer'], ['answer'], ['abandoned']])
 
     const misses = []
     const blocked = async (url) => { replay.noteMiss({ url }); misses.push(String(url)); throw Object.assign(new Error('blocked'), { servedRetryable: false }) }
@@ -230,11 +239,11 @@ try {
     setTimeout(() => again.abort(new Error('caller_budget_again')), 30)
     await assert.rejects(waiting, /caller_budget_again/)
     await assert.rejects(offline.fetchPostCascadeVerification('https://example.test/never-recorded'), /blocked/)
-    assert.deepEqual(misses, ['https://example.test/never-recorded'])
+    assert.deepEqual(misses, [], 'a request the row has no answer for never reaches the network implementation')
     const replayedLog = offline.takeOutOfRunTrace()
     assert.deepEqual(replayedLog.requests.map(request => [request.status, request.attempts.at(-1).error ?? null]),
-      [[200, null], [403, 'HTTP 403'], [null, 'caller_aborted'], [null, 'blocked']])
-    assert.equal(replay.takeMisses().length, 1)
+      [[200, null], [403, 'HTTP 403'], [null, 'caller_aborted'], [null, 'strict_replay_network_blocked']])
+    assert.deepEqual(replay.takeMisses().map(miss => miss.url), ['https://example.test/never-recorded'], 'it is noted as missing')
     assert.equal(replayedLog.requests[0].store.bodySha256, log.requests[0].store.bodySha256)
     // An abandoned request nobody ends again is a miss, not a hang.
     replay.beginRow(row)
@@ -287,6 +296,30 @@ try {
     const key = announceScrapeStoreRequest({ hash: receipt.hashes[0], torrentSha256: receipt.torrentSha256, clientTrackers: receipt.clientTrackers }).key
     assert.equal(openResponseStoreArchive(path.join(progress, RESPONSE_STORE_DIRECTORY)).entriesFor(key)[0]?.bodySha256,
       sha256(Buffer.from(JSON.stringify(receipt))), 'a v4 receipt is stored as the answer it was')
+  }
+
+  // Pinned mode replays the source run's runtime clock (ranking freshness, airing date), not this process's.
+  {
+    const original = seams.strictRuntimeClockSnapshot()
+    const sourceClock = seams.createStrictRuntimeClock({ airingEvaluatedAt: original.airingEvaluatedAt - 10 * 3_600_000, airingTimeZone: 'UTC' })
+    const source = path.join(tmp, 'pinned-source')
+    fs.mkdirSync(path.join(source, RESPONSE_STORE_DIRECTORY), { recursive: true })
+    openResponseStore({ dir: path.join(source, RESPONSE_STORE_DIRECTORY) }).close()
+    assert.throws(() => seams.reuseSourceRuntimeClock(source), /no valid benchmark-manifest.json runtime clock/)
+    fs.writeFileSync(path.join(source, 'benchmark-manifest.json'), JSON.stringify({ runtimeClock: sourceClock }))
+    assert.deepEqual(seams.reuseSourceRuntimeClock(source), sourceClock)
+    assert.deepEqual(seams.reuseSourceRuntimeClock(path.join(source, RESPONSE_STORE_DIRECTORY)), sourceClock, 'the store directory resolves to its run')
+    const pinned = path.join(tmp, 'pinned-arm')
+    fs.mkdirSync(pinned, { recursive: true })
+    seams.installPinnedRuntimeClock({ reuseFrom: source, progress: pinned })
+    assert.deepEqual(seams.strictRuntimeClockSnapshot(), sourceClock, 'the pinned arm scores on the day of the source run')
+    fs.writeFileSync(path.join(pinned, 'benchmark-manifest.json'), JSON.stringify({ runtimeClock: original }))
+    assert.throws(() => seams.installPinnedRuntimeClock({ reuseFrom: source, progress: pinned }), /another runtime clock/)
+    const storeDir = path.join(pinned, RESPONSE_STORE_DIRECTORY)
+    openResponseStore({ dir: storeDir, reuseFrom: source, runtimeClock: sourceClock }).close()
+    assert.throws(() => openResponseStore({ dir: storeDir, reuseFrom: source, runtimeClock: original }), /runtime clock differs/)
+    seams.setStrictRuntimeClock(original)
+    console.log('  pinned mode: the runtime clock of the source run is installed, recorded and required on resume')
   }
 
   const hooks = pathToFileURL(path.join(ROOT, 'scripts', 'shiru-node-hooks.mjs')).href
@@ -345,7 +378,7 @@ try {
   record.store.key = target.store.key
   // The store holds that body under the other key only: re-key it as this request's answer.
   const archive = openResponseStoreArchive(storeDir)
-  const otherEntry = archive.entriesFor(other.store.key)[0]
+  const otherEntry = archive.fullEntry(archive.entriesFor(other.store.key)[0])
   fs.appendFileSync(path.join(storeDir, 'index-tamper.jsonl'), JSON.stringify({ ...otherEntry, key: target.store.key, indexFile: undefined, lane: 'tamper' }) + '\n')
   fs.writeFileSync(probeFile(910001), JSON.stringify(swapped, null, 2))
   const rebound = reexecute()
@@ -370,20 +403,31 @@ try {
   edited.productionSelection.deliverySelection.attempts[0].reason = 'edited_reason'
   assert.deepEqual(strictReexecutionIssues(edited, clean[String(910001)]).sort(), ['reexecution_pick_mismatch', 'reexecution_walk_mismatch'])
 
-  // (e) a v4 receipt the store no longer holds: the walk would have to ask the trackers.
+  // (e) a v4 receipt is built from each tracker's own stored answer (the receipt-level entry only
+  // saves the rebuild): without it the re-execution rebuilds the same measurement; without a
+  // tracker's answer too, that answer is missing.
   if (announceReceipts.length) {
     const receipt = announceReceipts[0]
     const key = announceScrapeStoreRequest({ hash: receipt.hashes[0], torrentSha256: receipt.torrentSha256, clientTrackers: receipt.clientTrackers }).key
-    const indexes = fs.readdirSync(storeDir).filter(name => name.startsWith('index-'))
-    const saved = Object.fromEntries(indexes.map(name => [name, fs.readFileSync(path.join(storeDir, name), 'utf8')]))
-    for (const name of indexes) {
-      fs.writeFileSync(path.join(storeDir, name), saved[name].split('\n').filter(line => !line.includes(key)).join('\n'))
-    }
-    const missingReceipt = reexecute()
-    for (const name of indexes) fs.writeFileSync(path.join(storeDir, name), saved[name])
     const owner = Object.values(rows).find(row => row.productionSelection.deliverySelection.attempts
       .some(attempt => attempt.selectedFileVerification?.seederScrape?.torrentSha256 === receipt.torrentSha256))
-    assert.ok(issuesOf(missingReceipt, owner.id).includes('reexecution_answer_missing'), 'a missing v4 receipt is a missing answer')
+    const trackerAnswer = owner.strictReplay.transport.outOfRun.requests
+      .find(request => request.request?.payload?.kind === 'announce_scrape' && request.method === 'GET' && request.store)
+    assert.ok(trackerAnswer, 'each tracker of the v4 receipt was asked as a served, stored answer')
+    const indexes = fs.readdirSync(storeDir).filter(name => name.startsWith('index-'))
+    const saved = Object.fromEntries(indexes.map(name => [name, fs.readFileSync(path.join(storeDir, name), 'utf8')]))
+    const without = (...keys) => {
+      for (const name of indexes) {
+        fs.writeFileSync(path.join(storeDir, name), saved[name].split('\n').filter(line => !keys.some(k => line.includes(k))).join('\n'))
+      }
+    }
+    without(key)
+    const rebuilt = reexecute()
+    without(key, trackerAnswer.store.key)
+    const missingTracker = reexecute()
+    for (const name of indexes) fs.writeFileSync(path.join(storeDir, name), saved[name])
+    assert.deepEqual(issuesOf(rebuilt, owner.id), [], 'the receipt rebuilt from the tracker answers is the same measurement')
+    assert.ok(issuesOf(missingTracker, owner.id).includes('reexecution_answer_missing'), 'a missing tracker answer is a missing answer')
   }
   // (f) the comparison itself: a missing or failed re-execution is never a pass.
   assert.deepEqual(strictReexecutionIssues(rows[910001], undefined), ['reexecution_missing'])
@@ -391,6 +435,114 @@ try {
   assert.deepEqual(strictReexecutionIssues(rows[910001], { version: 'other' }), ['reexecution_version_invalid'])
   assert.ok(responseStoreKey({ method: 'GET', url: target.url }) === target.store.key)
   console.log(`  tamper: altered body, rebound body, dropped record, edited pick/walk${announceReceipts.length ? ', dropped v4 receipt' : ''} each reported`)
+
+  // ---------------------------------------------------------------- 4. v4 receipts and magnets are answer-driven
+  networkOpen = true
+  {
+    const { fetchAnnounceScrape } = await import('../client/lib/announceScrape.js')
+    const { seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
+    const { outOfRunTransportIssues } = await import('./strict-transport-v11.mjs')
+    // Two local UDP trackers in the client's default list (unprivileged ports), the torrent's own.
+    const trackers = { 'tracker.opentrackr.org': { port: 1337, seeders: 4, delayMs: 10, asked: 0 }, 'exodus.desync.com': { port: 6969, seeders: 2, delayMs: 10, asked: 0 } }
+    const sockets = []
+    for (const [host, tracker] of Object.entries(trackers)) {
+      const socket = dgram.createSocket('udp4')
+      socket.on('message', (message, remote) => {
+        if (message.length < 16) return
+        tracker.asked++
+        const action = message.readUInt32BE(8)
+        const transaction = message.readUInt32BE(12)
+        let out = null
+        if (action === 0 && message.length === 16) {
+          out = Buffer.alloc(16); out.writeUInt32BE(0, 0); out.writeUInt32BE(transaction, 4); out.writeBigUInt64BE(0x0102030405060708n, 8)
+        } else if (action === 2 && message.length === 36) {
+          out = Buffer.alloc(20); out.writeUInt32BE(2, 0); out.writeUInt32BE(transaction, 4); out.writeUInt32BE(tracker.seeders, 8)
+        }
+        if (out) setTimeout(() => socket.send(out, remote.port, remote.address), tracker.delayMs)
+      })
+      await new Promise((resolve, reject) => { socket.once('error', reject); socket.bind(tracker.port, '127.0.0.1', resolve) })
+      sockets.push(socket)
+      localUdpHosts.add(host)
+    }
+    try {
+      const announce = Object.entries(trackers).map(([host, tracker]) => `udp://${host}:${tracker.port}/announce`)
+      const info = { name: 'Announce Show - 01.mkv', 'piece length': 1 << 20, pieces: Buffer.alloc(20), length: 1_000_000 }
+      const payload = new Uint8Array(bencode.encode({ announce: announce[0], 'announce-list': announce.map(url => [url]), info }))
+      const hash = sha1(Buffer.from(bencode.encode(info)))
+      const row = async (label, delayMs, dir) => {
+        for (const tracker of Object.values(trackers)) tracker.delayMs = delayMs
+        const runStore = openResponseStore({ dir: path.join(tmp, dir) })
+        seams.useStrictAnswerStore(runStore)
+        seams.transport.takeOutOfRunTrace({ rowStart: true })
+        const receipt = await seams.strictAnnounceScrape(payload, hash)
+        const log = seams.transport.takeOutOfRunTrace()
+        return { label, receipt, log, runStore, dir }
+      }
+      // Today's single 6 s window: the same answers, slower, are a different receipt.
+      for (const tracker of Object.values(trackers)) tracker.delayMs = 3_500
+      const windowed = await fetchAnnounceScrape(payload, hash)
+      assert.ok(windowed.trackers.some(r => r.reason === 'deadline'), 'the harness reproduces the timing-born receipt of a 6 s window')
+      const fast = await row('fast', 10, 'announce-fast')
+      const slow = await row('slow', 3_500, 'announce-slow')
+      const rowsOf = receipt => receipt.trackers.map(r => [r.announce, r.status, r.reason])
+      assert.deepEqual(rowsOf(slow.receipt), rowsOf(fast.receipt), 'the same answers make the same receipt, however slow')
+      assert.ok(!slow.receipt.trackers.some(r => r.reason === 'deadline'))
+      for (const { receipt } of [fast, slow]) {
+        const availability = await seederAvailability({ infoHash: hash }, receipt, payload, { asOfMs: Date.parse(receipt.finishedAt) })
+        assert.deepEqual([availability.status, availability.seeders], ['measured_live', 4])
+      }
+      assert.deepEqual(outOfRunTransportIssues(slow.log, { requireStore: true }), [])
+      assert.ok(slow.log.requests.some(r => r.method === 'UDP' && r.store?.from === 'network'))
+      // The definitive receipt is stored and served again within the row; the next row measures again.
+      const asked = () => Object.values(trackers).reduce((sum, t) => sum + t.asked, 0)
+      const before = asked()
+      seams.useStrictAnswerStore(slow.runStore)
+      const again = await seams.strictAnnounceScrape(payload, hash)
+      assert.equal(asked(), before, 'stored within the row')
+      assert.deepEqual(again, slow.receipt)
+      seams.transport.takeOutOfRunTrace({ rowStart: true })
+      await new Promise(resolve => setTimeout(resolve, 5))
+      for (const tracker of Object.values(trackers)) tracker.delayMs = 10
+      await seams.strictAnnounceScrape(payload, hash)
+      assert.ok(asked() > before, 'a live run measures the swarm again for a later row')
+      seams.transport.takeOutOfRunTrace()
+      slow.runStore.close(); fast.runStore.close()
+
+      // Magnet metadata: a swarm that answers on its second join is served, stored, and replayed.
+      const torrent = torrentOf('Magnet Show - 01.mkv', 1_234_567)
+      const magnet = `magnet:?xt=urn:btih:${torrent.hash}`
+      const magnetStore = openResponseStore({ dir: path.join(tmp, 'magnet') })
+      seams.useStrictAnswerStore(magnetStore)
+      seams.transport.takeOutOfRunTrace({ rowStart: true })
+      let joins = 0
+      const join = async () => {
+        if (++joins === 1) throw Object.assign(new Error('timeout:magnet_metadata_timeout_no_peers'), { code: 'MAGNET_TIMEOUT' })
+        return { status: 200, bytes: new Uint8Array(torrent.bytes) }
+      }
+      const budget = () => ({ signal: new AbortController().signal, deadlineAt: performance.now() + 600_000 })
+      const magnetProgress = path.join(tmp, 'magnet-progress')
+      fs.mkdirSync(magnetProgress, { recursive: true })
+      const fetched = await seams.strictMagnetManifest(torrent.hash, magnet, magnetProgress, budget(), { join })
+      assert.equal(fetched.fetchStatus, 'fetched')
+      assert.equal(joins, 2, 'a timed-out join is asked again, not a verdict')
+      const magnetLog = seams.transport.takeOutOfRunTrace()
+      assert.deepEqual(magnetLog.requests.map(r => [r.method, r.attempts.length, r.store?.from]), [['MAGNET', 2, 'network']])
+      assert.deepEqual(outOfRunTransportIssues(magnetLog, { requireStore: true }), [])
+      magnetStore.close()
+      const replayStore = createReplayAnswerStore(openResponseStoreArchive(path.join(tmp, 'magnet')))
+      replayStore.beginRow({ strictReplay: { transport: { version: 'strict-autograb-transport-v11', requests: [], outOfRun: magnetLog } } })
+      seams.useStrictAnswerStore(replayStore)
+      seams.transport.takeOutOfRunTrace({ rowStart: true })
+      const replayed = await seams.strictMagnetManifest(torrent.hash, magnet, magnetProgress, budget(), { join: async () => { throw new Error('joined a swarm in a replay') } })
+      assert.equal(replayed.manifestSha256, fetched.manifestSha256, 'the re-execution serves the stored metadata')
+      assert.deepEqual(replayStore.takeMisses(), [])
+      seams.transport.takeOutOfRunTrace()
+    } finally {
+      for (const socket of sockets) socket.close()
+      localUdpHosts.clear()
+    }
+    console.log('  answer-driven v4 receipts (no 6 s window over the trackers) and magnet metadata (retried, stored, replayed)')
+  }
   console.log(`strict-replay selftest passed (${asked.length} scripted answers; v4 receipts: ${announceReceipts.length})`)
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true })

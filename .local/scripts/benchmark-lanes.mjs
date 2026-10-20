@@ -21,7 +21,7 @@
 import { fork } from 'node:child_process'
 import os from 'node:os'
 import readline from 'node:readline'
-import { STRICT_HOST_PACING, createHostPacer, hostPacingGroup } from '../../scripts/strict-host-pacing.mjs'
+import { STRICT_HOST_PACING, createHostPacer, hostScheduleGroup } from '../../scripts/strict-host-pacing.mjs'
 
 export const LANE_WORKER_ENV = 'SHIRU_PROBE_LANE_WORKER'
 export const LANE_LOCK_TOKEN_ENV = 'SHIRU_PROBE_LANE_LOCK_TOKEN'
@@ -92,16 +92,19 @@ export async function withCascadeToken (operation) {
 }
 
 /**
- * The run's host pacer as seen from this process: in a lane worker every paced host's attempt
- * asks the coordinator's one pacer, so lanes share one per-host budget; elsewhere a local
- * pacer with the same policy. Unpaced hosts never wait and never send a message.
- * @returns {{ acquire: (host: string, signal?: AbortSignal | null) => Promise<() => void> }}
+ * The run's host pacer as seen from this process: in a lane worker every attempt asks the
+ * coordinator's one pacer, so lanes share one per-host budget, back-off and `Retry-After`
+ * pause; elsewhere a local pacer with the same policy.
+ * @param {typeof STRICT_HOST_PACING} [pacing]
+ * @param {Parameters<typeof createHostPacer>[1]} [opts] the local pacer's options (pauses carried between passes)
+ * @returns {{ acquire: (host: string, signal?: AbortSignal | null, opts?: { reportsStart?: boolean }) => Promise<() => void>,
+ *   noteOutcome: (host: string, outcome: { failed?: boolean, retryAfterMs?: number | null }) => void }}
  */
-export function createRunHostPacer (pacing = STRICT_HOST_PACING) {
-  if (!isLaneWorker()) return createHostPacer(pacing)
+export function createRunHostPacer (pacing = STRICT_HOST_PACING, opts = {}) {
+  if (!isLaneWorker()) return createHostPacer(pacing, opts)
   return {
     acquire (host, signal = null, { reportsStart = false } = {}) {
-      if (!hostPacingGroup(host, pacing)) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
+      if (!hostScheduleGroup(host, pacing)) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
       if (signal?.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('host_slot_aborted'))
       let abandoned = false
       const granted = workerRequest('host-acquire', { host: String(host), reportsStart: reportsStart === true }).then((reply) => {
@@ -120,6 +123,11 @@ export function createRunHostPacer (pacing = STRICT_HOST_PACING) {
         signal.addEventListener('abort', onAbort, { once: true })
         granted.then((release) => { signal.removeEventListener('abort', onAbort); if (release) resolve(release) }, reject)
       })
+    },
+    noteOutcome (host, { failed = false, retryAfterMs = null } = {}) {
+      if (!hostScheduleGroup(host, pacing) || !process.connected) return
+      process.send({ type: 'host-outcome', host: String(host), failed: failed === true,
+        retryAfterMs: Number.isFinite(retryAfterMs) ? retryAfterMs : null })
     }
   }
 }
@@ -164,11 +172,14 @@ export function finishLaneWorker () {
  *   script?: string,
  *   argv?: string[],
  *   hostPacing?: typeof STRICT_HOST_PACING,
- *   onHostGrant?: (group: string, at: number, inFlight: number) => void
+ *   onHostGrant?: (group: string, at: number, inFlight: number) => void,
+ *   hostPausedUntil?: Record<string, number>,
+ *   onHostPause?: (group: string, until: number) => void
  * }} opts `onResult` returning true stops dispatching (a stop condition such as a
  * retryable row in a non-complete scan). `holdUntil(id)` returning true releases the
  * other workers; until then only one row is in flight. `hostPacing` is the run's per-host
- * politeness, shared by every worker (`createRunHostPacer`); tests may shrink it.
+ * politeness, shared by every worker (`createRunHostPacer`); tests may shrink it. `hostPausedUntil`
+ * seeds the `Retry-After` pauses an earlier pass recorded, and `onHostPause` sees each new one.
  * @returns {Promise<{ failed: { lane: number, code: number|null, signal: string|null } | null }>}
  */
 export async function runProbeLanes ({
@@ -181,11 +192,13 @@ export async function runProbeLanes ({
   script = process.argv[1],
   argv = process.argv.slice(2),
   hostPacing = STRICT_HOST_PACING,
-  onHostGrant = () => {}
+  onHostGrant = () => {},
+  hostPausedUntil = {},
+  onHostPause = () => {}
 }) {
   const queue = ids.slice()
   // One pacer for the whole run: a paced host's attempts from every lane share its budget.
-  const pacer = createHostPacer(hostPacing, { onGrant: onHostGrant })
+  const pacer = createHostPacer(hostPacing, { onGrant: onHostGrant, pausedUntil: hostPausedUntil, onPause: onHostPause })
   /** @type {Map<number, { worker: any, release: () => void }>} */
   const slots = new Map()
   let nextSlot = 0
@@ -266,6 +279,9 @@ export async function runProbeLanes ({
       } else if (message?.type === 'host-started') {
         const held = slots.get(message.slot)
         if (held?.worker === worker) held.release.started?.()
+      } else if (message?.type === 'host-outcome') {
+        pacer.noteOutcome(String(message.host || ''), { failed: message.failed === true,
+          retryAfterMs: Number.isFinite(message.retryAfterMs) ? message.retryAfterMs : null })
       } else if (message?.type === 'host-release') {
         const held = slots.get(message.slot)
         if (held?.worker === worker) { slots.delete(message.slot); held.release() }
