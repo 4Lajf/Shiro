@@ -374,15 +374,20 @@ export async function searchNyaaTorrentResults (options) {
       { isAdult: !!media.isAdult, genres: media.genres || target.mediaGenres || [] },
       { adult: settings.adult || 'none' }
     )
-    // No NyaaCacheV2 fallback in the modal (see cascadeSearch's `nyaaCacheFallback`): it has
-    // no nyaa deletion check, and the cache lists torrents nyaa deleted under nyaa.si URLs.
+    // nyaa.si answers (retried with backoff in the client); no mirror ever stands in for it.
     const trackerOpts = mode === 'hentai'
-      ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1', cacheFallback: false }
-      : { trustedOnly: false, domain: 'nyaa.si', category: '1_2', cacheFallback: false }
+      ? { trustedOnly: false, domain: 'sukebei.nyaa.si', category: '1_1' }
+      : { trustedOnly: false, domain: 'nyaa.si', category: '1_2' }
     fallbackQueries = querySpecs.map((s) => s.q)
     nyaaLog('queries_fallback', querySpecs.map((s) => ({ q: s.q, role: s.role, wave: s.wave })))
     for (let i = 0; i < querySpecs.length; i++) {
       const res = await SEASONAL.searchNyaa(querySpecs[i].q, trackerOpts)
+      // A search that failed after the client's retries ends the fallback: every further
+      // query would retry a nyaa that is already failing.
+      if (!Array.isArray(res) && res?.ok === false) {
+        nyaaLog('queries_fallback_failed', { q: querySpecs[i].q, error: res.error || null })
+        break
+      }
       const hit = Array.isArray(res) ? res : res?.items
       if (hit?.length) items = mergeByHash(items, hit)
       if (items.length >= EARLY_STOP_HITS) break

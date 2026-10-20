@@ -153,6 +153,7 @@ const strictAutoGrabTransport = createStrictAutoGrabTransport({ deterministic: t
 const strictServedOutOfRunFetch = strictAutoGrabTransport.fetchPostCascadeVerification
 strictAutoGrabTransport.install(globalThis.window)
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
+const { cascadeNyaaUnavailable } = await import('../../common/modules/seasonal/grab/nyaaRetry.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
@@ -5331,9 +5332,13 @@ async function probeEntryStrictAutograb (entry, {
   const outOfRun = strictAutoGrabTransport.takeOutOfRunTrace()
   if (outOfRun && transport && typeof transport === 'object') transport.outOfRun = outOfRun
   const requestDeferred = answerDrivenRowDeferred(transport)
-  const verifiedDegradedDelivery = !requestDeferred && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
+  // The shared cascade's `nyaa_unavailable` (a nyaa search failed, so it picked nothing; the app
+  // waits for its next poll) is, here, a request the transport could not get served: the row is
+  // retried and then deferred like any unserved request, never given a verdict.
+  const nyaaUnavailable = cascadeNyaaUnavailable(cascade)
+  const verifiedDegradedDelivery = !requestDeferred && !nyaaUnavailable && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     discovery.verdict === 'optional_source_degraded'
-  const status = requestDeferred
+  const status = requestDeferred || nyaaUnavailable
     ? RETRYABLE_SOURCE_FAILURE_STATUS
     : strictProbeOutcomeStatus(sourceHealthy, productionSelection, verifiedDegradedDelivery)
   const missClass = status === 'ok'
@@ -7294,12 +7299,14 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/animetosho.js',
-  // Anime Tosho NEW's Torznab route, the NyaaCacheV2 error fallback and the nyaa deletion
-  // check: each decides which rows reach the picker or which release may be delivered.
+  // Anime Tosho NEW's Torznab route, the NyaaCacheV2 error fallback, nyaa's retry policy and
+  // the nyaa deletion check: each decides which rows reach the picker, whether the cascade
+  // defers, or which release may be delivered.
   'electron/src/main/seasonal/torznabParse.js',
   'electron/src/main/seasonal/nyaa.js',
   'common/modules/seasonal/grab/animetoshoHosts.js',
   'common/modules/seasonal/grab/nyaaCache.js',
+  'common/modules/seasonal/grab/nyaaRetry.js',
   'common/modules/seasonal/grab/nyaaExistence.js',
   'electron/src/main/seasonal/http.js',
   'electron/src/main/seasonal/ipc.js',

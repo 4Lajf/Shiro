@@ -7,8 +7,10 @@
  *   (`/json`, `/json/v1/*`) and the Torznab API (`/api`).
  * - `NYAA_CACHE_ORIGIN` is NyaaCacheV2, Anime Tosho's full nyaa.si / sukebei mirror. Same
  *   RSS format and query syntax as nyaa.si, answered in a fraction of the time, but its
- *   seeder counts are stale and it does not mark torrents nyaa deleted. It is only nyaa.si's
- *   error/timeout fallback (see nyaaCache.js), never the primary search.
+ *   seeder counts are stale and it does not mark torrents nyaa deleted. The app never asks it:
+ *   a failed nyaa.si search is retried and otherwise waits for the next poll (nyaaRetry.js).
+ *   Only the strict benchmark transport still uses it as nyaa.si's error fallback
+ *   (nyaaCache.js), until that transport drops it too.
  *
  * The original animetosho.org is a frozen archive whose content Anime Tosho NEW imported in
  * full (the extra `.org`-only rows were AniDB mis-tags), so nothing asks it any more.

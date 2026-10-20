@@ -19,6 +19,7 @@ import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches } from './pick.js'
 import { selectVerifiedRelease, screenNzbDelivery, privateTrackerOnlyOutcome } from './verifiedSelection.js'
 import { createNyaaExistenceChecker } from './nyaaExistence.js'
+import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
@@ -169,6 +170,48 @@ async function processTarget (target, settings, opts, stats) {
     if (cur?.anilistId === target.anilistId && cur?.episode === target.nextEpisode) {
       grabSearching.value = null
     }
+  }
+}
+
+/**
+ * Record a show whose nyaa search failed after its retries (`NYAA_UNAVAILABLE_REASON`).
+ *
+ * Nothing was picked, and nothing may be: the pool is missing nyaa's answer, so neither a
+ * partial-pool pick, the oversized tier nor "no release exists" is true. The event is a
+ * `failed` grab with the reason, like `nyaa_existence_unconfirmed`, so the next poll runs the
+ * show again and the poster says why it is waiting.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {{ nyaaFailures?: Array<{ host?: string, role?: string, error?: string }>, debug?: any }} cascade
+ * @param {{ skipped: number }} stats
+ * @param {any} dbg
+ */
+async function deferNyaaUnavailable (target, cascade, stats, dbg) {
+  stats.skipped++
+  const failures = (cascade.nyaaFailures || []).slice(0, 6).map(f => ({
+    host: f.host || 'nyaa', role: f.role || 'search', error: String(f.error || '').slice(0, 200)
+  }))
+  console.warn(`[AutoGrab] nyaa unavailable for ${target.anilistId}:${target.nextEpisode}, retrying next check`,
+    failures.map(f => `${f.role}: ${f.error}`).join('; '))
+  await SEASONAL.upsertGrab({
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    status: 'failed',
+    reason: NYAA_UNAVAILABLE_REASON,
+    detail: { cause: NYAA_UNAVAILABLE_REASON, message: 'Nyaa unavailable, retrying next check', failures },
+    // Nothing was picked: an earlier attempt's release must not read as this one's.
+    title: undefined,
+    hash: undefined,
+    displayTitle: target.displayTitle,
+    cover: target.cover,
+    updatedAt: Date.now()
+  })
+  if (dbg) {
+    dbg.outcome = NYAA_UNAVAILABLE_REASON
+    dbg.reason = 'Nyaa unavailable, retrying next check'
+    dbg.nyaaFailures = failures
+    if (cascade.debug) dbg.cascade = cascade.debug
+    activeDebugTargets?.push(dbg)
   }
 }
 
@@ -330,6 +373,14 @@ async function processTargetBody (target, settings, opts, stats) {
   }
   let cascade = await cascadeSearch(target, settings, cascadeOpts)
 
+  // A nyaa search failed after its retries: nothing is picked from the rest of the pool, and
+  // the show waits for the next poll (the same retry-next-check state as an unconfirmed nyaa
+  // listing). Neither the extended top-up nor the prior-episode probe runs on a broken nyaa.
+  if (nyaaUnavailable(cascade)) {
+    await deferNyaaUnavailable(target, cascade, stats, dbg)
+    return
+  }
+
   /**
    * Nothing usable from the anime-native hosts, so pay for the slow mirrors.
    *
@@ -344,6 +395,10 @@ async function processTargetBody (target, settings, opts, stats) {
     // cannot overwrite each other.
     const firstDebug = cascade.debug
     const topUp = await cascadeSearch(target, settings, { ...cascadeOpts, extendedOnly: true, debug: false })
+    if (nyaaUnavailable(topUp)) {
+      await deferNyaaUnavailable(target, topUp, stats, dbg)
+      return
+    }
     if (topUp.ok && topUp.item) {
       cascade = { ...topUp, debug: topUp.debug || firstDebug }
       if (dbg) dbg.extendedRecovered = true
@@ -387,11 +442,17 @@ async function processTargetBody (target, settings, opts, stats) {
   let activeTarget = target
 
   if (!pass.ok && pass.reason === 'no_result' && target.nextEpisode > 1 && stats.searched < MAX_SEARCHES_PER_SWEEP) {
+    // The probe asks nyaa.si only (no mirror answers it); a probe search that still failed
+    // after its retries means "no release" was never established.
+    /** @type {string[]} */
+    const probeFailures = []
     const probe = await tryPriorEpisodeProbe(target, settings, {
       searchNyaa: async (q) => {
         if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return { ok: false, items: [], error: 'budget' }
         stats.searched++
-        return SEASONAL.searchNyaa(q, { trustedOnly: false })
+        const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
+        if (res?.ok === false) probeFailures.push(String(res.error || 'nyaa search failed'))
+        return res
       },
       sleep,
       searchGapMs: SEARCH_GAP_MS
@@ -403,6 +464,12 @@ async function processTargetBody (target, settings, opts, stats) {
         queries: probe.probeQueries || [],
         inferred: probe.inferred || null
       }
+    }
+    if (probeFailures.length) {
+      await deferNyaaUnavailable(target, {
+        nyaaFailures: probeFailures.map(error => ({ host: 'nyaa', role: 'prior_episode_probe', error }))
+      }, stats, dbg)
+      return
     }
     if (probe.ok && probe.target) {
       activeTarget = target.userInitiated
@@ -419,6 +486,10 @@ async function processTargetBody (target, settings, opts, stats) {
         },
         debug: false
       })
+      if (nyaaUnavailable(retry)) {
+        await deferNyaaUnavailable(activeTarget, retry, stats, dbg)
+        return
+      }
       if (retry.ok && retry.item) {
         pass = { ok: true, reason: null, items: retry.items, result: retry, skips: retry.skips || [] }
         if (dbg) {

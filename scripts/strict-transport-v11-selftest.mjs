@@ -617,8 +617,8 @@ await ok('R3: two answer-driven runs over the same answers, with random latencie
     assert.ok(run.pool.length > 0, 'the fixture has releases')
     assert.ok(run.trace.requests.some(r => r.attempts.length > 1), 'the network really was flaky')
     assert.ok(run.trace.requests.every(r => !String(r.url || '').startsWith('https://cache.animetosho.net/')), 'R1: no cache route')
-    assert.ok(run.asked.length > 0 && run.asked.every(opts => opts.cacheFallback === false && opts.deadlineAt === undefined),
-      'every nyaa search the cascade makes asks for no cache and carries no deadline')
+    assert.ok(run.asked.length > 0 && run.asked.every(opts => !Object.hasOwn(opts, 'cacheFallback') && opts.deadlineAt === undefined),
+      'every nyaa search the cascade makes carries no cache flag (no mirror is asked) and no deadline')
     assert.ok(run.trace.requests.every(r => servedRequestIssue(r, { policy: run.trace.retryPolicy }) === null))
     assert.equal(run.trace.sourceHealth.verdict, 'healthy')
     assert.equal(run.trace.deferred, null)
@@ -638,7 +638,7 @@ await ok('R3 contrast: today\'s cascade and transport over the same harness do n
   const signature = run => JSON.stringify([run.pool, run.pick, run.queries])
   if (process.env.V11_DEBUG) for (const run of runs) console.log(signature(run), run.trace.requests.map(r => `${r.host}:${r.status}:${r.error}`).join(' '))
   assert.ok(new Set(runs.map(signature)).size > 1, 'timing changed the pool, the ladder or the pick')
-  assert.ok(runs.some(run => run.asked.some(opts => opts.cacheFallback !== false)), 'the default AutoGrab path still allows the cache fallback')
+  assert.ok(runs.every(run => run.asked.every(opts => !Object.hasOwn(opts, 'cacheFallback'))), 'the app path carries no cache flag either (it asks no mirror)')
   assert.ok(runs.every(run => run.trace.version === 'strict-autograb-transport-v10'))
 })
 
