@@ -1406,15 +1406,17 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!titleOk && !seadex && !titleVetoed && !namesPartSibling) {
     titleOk = franchiseNameWithOwnSeason(fileName || rawTitle, rawTitle, target, single, published)
   }
-  // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
-  // Magi - 05`) or a film's own title its film word splits (`Show Movie 20 - Subtitle`), passes the title gate as well; every
+  // A line the identity verifier proves is the target's (an own name the line spells, a head its airing week places: `[HorribleSubs]
+  // Magi - 05`, a film's own title its film word splits: `Show Movie 20 - Subtitle`) passes the title gate as well; every
   // gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
-  // with TVDB's own number for it; a season word or tag the verifier weighs (`Fairy Tail S2 - 05`, the catalog's own `Season 2`).
+  // with TVDB's own number for it, or one the target's own catalog names declare (`catalogOwnSeason`: `Ascendance of a Bookworm
+  // S04E04` of `… Season 4`, which TVDB numbers on in its season 1); a season word or tag the verifier weighs (`Fairy Tail S2 -
+  // 05`, the catalog's own `Season 2`).
   const bridgeSeason = seasonTokenFromReleaseTitle(fileName || rawTitle)
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, published, fileName || rawTitle) ||
-      filmTypography(fileName || rawTitle, target) !== (fileName || rawTitle)) &&
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling &&
       (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(fileName || rawTitle).replace(/_/g, ' ')) ||
-      (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)))) {
+      (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)) ||
+      (bridgeSeason > 1 && single === Number(target.nextEpisode) && catalogOwnSeason(target, bridgeSeason, single)))) {
     // Not on an alias other catalog works' titles open with too where the line's name runs on past it (`sharedOpening`: `Super
     // Robot Wars OG: The Animation - 05`, another work's title).
     const proof = verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target)

@@ -1618,6 +1618,9 @@ function siblingEvidence (releaseTitle, target, published = null) {
   const ownRuns = [...new Set(allTargetTitles(target).filter((own) => runOf(own) && related.some((relation) => (relation.titles || [])
     .some((title) => foldAlnum(title) === foldAlnum(own) && runOf(title) !== runOf(own)))).map(runOf))]
   for (const relatedTarget of named) {
+    // A work that premiered after the line went out is none the line names (`Show 2nd Season - 01` posted while the target,
+    // the second part, aired, years before the second season).
+    if (premieredAfter(relatedTarget, published)) continue
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
       const key = foldAlnum(alias)
