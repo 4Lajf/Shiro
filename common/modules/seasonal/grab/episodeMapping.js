@@ -1167,8 +1167,13 @@ export function episodeTitleKeys (mappings, episode) {
     .map(([, row]) => ({ at: Number(/\bEpisode\s+(\d{1,4}\.\d{1,2})\b/i.exec(String(row?.title?.en || ''))?.[1]), disc: day(row) > last + AIRDATE_MARGIN_MS }))
     .filter(({ at }) => at > 0 && at % 1 !== 0).sort((a, b) => a.at - b.at)
   const inserted = places.length ? { at: places.map(({ at }) => at), disc: places.filter(({ disc }) => disc).map(({ at }) => at) } : null
-  return own.length || other.length || split || extras.length || inserted
-    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}) }
+  // The last number the catalogue counts the entry to, its regular keys and the specials it numbers on from its first key
+  // (Clannad's 22 keys and specials 23 and 24): a pack running to it is the entry's own run.
+  const first = Number(rows['1']?.absoluteEpisodeNumber)
+  const through = Math.max(0, ...Object.entries(rows).map(([key, row]) => /^\d+$/.test(key) ? Number(key)
+    : /^S\d+$/i.test(key) && first > 0 ? Number(row?.absoluteEpisodeNumber) - first + 1 : 0).filter((n) => Number.isInteger(n) && n > 0))
+  return own.length || other.length || split || extras.length || inserted || through
+    ? { own, other, ...(split ? { split } : {}), ...(extras.length ? { extras } : {}), ...(inserted ? { inserted } : {}), ...(through ? { through } : {}) }
     : null
 }
 
