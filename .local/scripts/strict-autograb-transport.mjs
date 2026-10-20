@@ -565,7 +565,8 @@ export function strictSearchSourceHealth (trace) {
  *   random?: () => number,
  *   responseStore?: any,
  *   hostPacer?: { acquire: (host: string, signal?: AbortSignal | null) => Promise<() => void> } | null,
- *   egress?: { route: (host: string) => string | null, fetch: (request: any) => Promise<Response> } | null,
+ *   egress?: { choices?: (host: string) => (() => string[]) | null, route?: (host: string) => string | null,
+ *     noteOutcome?: (outcome: any) => void, fetch: (request: any) => Promise<Response> } | null,
  *   torrentCache?: { candidate: (url: string) => boolean, lookup: (url: string) => Promise<any>,
  *     remember: (url: string, bytes: Uint8Array) => Promise<boolean> } | null,
  *   seadexDatabase?: { handles: (url: string) => boolean, responseFor: (url: string) => Promise<Uint8Array> } | null
@@ -575,9 +576,10 @@ export function strictSearchSourceHealth (trace) {
  *   `responseStore` (scripts/strict-response-store.mjs) and `hostPacer`
  *   (scripts/strict-host-pacing.mjs) are v11 only; `useAnswerStore` sets them later.
  *   Benchmark egress pool (C2 of SPEC-CONCURRENCY.md, v11 only, `--egress-pool`): `egress` is one
- *   show's binding (`.local/scripts/strict-egress.mjs`): a network attempt to a pooled host goes
- *   out through `egress.route(host)` (its label is recorded as the request's `egress`) and takes
- *   that egress's pacing slot; `torrentCache` serves a `.torrent` from the cross-run store instead
+ *   show's view of the pool (`.local/scripts/strict-egress.mjs`): a network attempt to a pooled host
+ *   goes out through one of `egress.choices(host)`, the one the run's pacer grants first (speed pass
+ *   S1: any free IP; its label is recorded as the request's `egress`), and takes that egress's pacing
+ *   slot (an egress with only `route(host)` keeps a single binding); `torrentCache` serves a `.torrent` from the cross-run store instead
  *   of the network; `seadexDatabase` answers a per-show SeaDex request from the run's one listing.
  *   The egress and the SeaDex listing never change which requests are made or which answers are
  *   used. The torrent store is the one documented deviation: an immutable nyaa `/download/<id>.torrent`
@@ -1375,17 +1377,26 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
         if (caller?.aborted) throw callerError()
         const fromTorrentStore = number === 1 && torrentHit != null
-        // C2: the pool egress this attempt goes out through (the show's binding for a pooled host).
+        // C2: the pool egress this attempt goes out through. Speed pass S1: any free IP serves it: the
+        // egress names the IPs a pooled host's attempt may take (`choices`), and the run's pacer grants
+        // the one whose per-IP schedule can start it soonest (`releaseSlot.egress`). The IP is only the
+        // recorded label: it never decides an answer, a store key or a row. (An egress without
+        // `choices` keeps the older single binding, `route`.)
         let egressLabel = null
+        let egressChoices = null
         let egressError = null
         if (egress && egressRequest && pacingHost && !replayBlocked && !fromTorrentStore) {
-          try { egressLabel = egress.route(pacingHost) } catch (error) { egressError = error }
+          try {
+            if (typeof egress.choices === 'function') egressChoices = egress.choices(pacingHost)
+            else egressLabel = egress.route(pacingHost)
+          } catch (error) { egressError = error }
         }
         // R5: the run's per-host politeness (shared by every lane) gates each network attempt.
         let releaseSlot = null
         if (hostPacer && pacingHost && !fromTorrentStore && !egressError) {
           try {
-            releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true, ...(egressLabel ? { egress: egressLabel } : {}) })
+            const egressOption = egressChoices ? { egress: egressChoices } : egressLabel ? { egress: egressLabel } : {}
+            releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true, ...egressOption })
           } catch (error) { rethrowWake(error) }
           // The grant's `notBefore` is in the clock this trace records (strict-host-pacing.mjs), per schedule
           // group (one egress IP's, or the direct one): the pacer's own clock (another process's, in a lane run)
@@ -1401,11 +1412,19 @@ export function createStrictAutoGrabTransport (opts = {}) {
             throw callerError()
           }
         }
+        if (egressChoices && !egressError) {
+          // The pacer named the IP it granted; a pacer without per-egress choice (none, or a test's)
+          // leaves it to the first of the current choices.
+          const listed = typeof egressChoices === 'function' ? egressChoices() : egressChoices
+          egressLabel = typeof releaseSlot?.egress === 'string' ? releaseSlot.egress : (Array.isArray(listed) && listed.length ? String(listed[0]) : null)
+          if (!egressLabel) egressError = Object.assign(new Error('egress_failed:EGRESS_NO_CHOICE'), { servedRetryable: false })
+        }
         const attempt = servedAttempt(number)
         record.attempts.push(attempt)
         record.attemptCount = record.attempts.length
         state.attemptStarted = now()
         if (egressError) {
+          releaseSlot?.()
           if (egressError?.egressStop) egressStopped(attempt, egressError)
           Object.assign(attempt, { ok: false, error: errorMessage(egressError), retryable: false })
           finish(attempt)
@@ -1515,6 +1534,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
           try {
             hostPacer.noteOutcome(pacingHost, { failed, retryAfterMs: failed ? retryAfterMs : null, ...(egressLabel ? { egress: egressLabel } : {}) })
           } catch (_) {}
+        }
+        // Speed pass S4: a pooled attempt's answer (or timeout) feeds the run's adaptive back-off,
+        // which only changes how many IPs are in use and when attempts start.
+        if (egressLabel && typeof egress?.noteOutcome === 'function') {
+          try { egress.noteOutcome({ host: pacingHost, status: attempt.status ?? null, timeout: attempt.timeout === true }) } catch (_) {}
         }
         if (verdict.outcome === 'served' || verdict.outcome === 'answer') {
           attempt.ok = verdict.outcome === 'served'

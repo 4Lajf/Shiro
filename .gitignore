@@ -46,6 +46,8 @@ Shiru.iml
 # The benchmark egress pool (SPEC-CONCURRENCY.md C2): opt-in, benchmark only, never the app.
 !/.local/scripts/strict-egress.mjs
 !/.local/scripts/egress-pool.mjs
+# Speed pass S2: the multi-process probe coordinator (benchmark only, never the app).
+!/.local/scripts/benchmark-processes.mjs
 !/.local/scripts/torrent-store.mjs
 !/.local/scripts/strict-seadex-database.mjs
 !/.local/scripts/export-mal-user.mjs

@@ -53,12 +53,36 @@ export const STRICT_HOST_PACING = Object.freeze({
  * rate per IP, 1 req/s; perf REPORT 2026-10-19 §10-11). Every other host keeps today's pacing
  * (none until it fails, then the host-wide back-off). Pacing only changes when an attempt starts.
  */
+/**
+ * Polite caps for the hosts that are NOT pooled (speed pass S5): they all leave from the laptop's own
+ * IP, and with N shows in flight (and P probe processes, which share one budget through their
+ * coordinator, `benchmark-processes.mjs`) they were unbounded until they failed: ani.zip reached 8 in
+ * flight at N=8 (pooled smoke 50f40783). Each host now has at most `maxInFlight` attempts in flight
+ * and `startGapMs` between two attempt starts, per host (each `host:<name>` group keeps its own budget).
+ *
+ * Chosen from recorded traffic (`.local/determinism-2026-10-19/speed/tools/host-traffic-*.json`):
+ * - serial laptop run (smoke-4c59701d, 30 shows): ani.zip 1.07 requests per show, at most 2 in flight,
+ *   peak 3 per 10 s; releases.moe 1 per show, never 2 in flight, starts >= 4.7 s apart;
+ * - pooled N=8 (smoke-50f40783): ani.zip 8 in flight, peak 10 per 10 s.
+ * A fast run (P=2, N=12, K=20) targets about 1.5 shows/s, i.e. about 1.6 ani.zip requests/s: a 250 ms
+ * gap (4 starts/s at most) and 4 in flight leave it 2.5x headroom, so the cap bounds bursts without
+ * starving the run. Any other direct host (HTTP trackers, GitHub raw, a redirect hop) gets the same
+ * in-flight cap and a 100 ms gap. Pacing only changes when an attempt starts, never its answer.
+ */
+export const STRICT_DIRECT_HOST_CAPS = Object.freeze({
+  default: Object.freeze({ maxInFlight: 4, startGapMs: 100 }),
+  hosts: Object.freeze(Object.fromEntries([
+    'api.ani.zip', 'releases.moe', 'api.tsukihime.org', 'torrentio.strem.fun', 'storage.animetosho.org', 'storage.animetosho.net'
+  ].map(host => [host, Object.freeze({ maxInFlight: 4, startGapMs: 250 })])))
+})
+
 export const STRICT_CONCURRENT_HOST_PACING = Object.freeze({
   version: STRICT_HOST_PACING_VERSION,
   groups: Object.freeze({
     ...STRICT_HOST_PACING.groups,
     animetosho_feed: Object.freeze({ hosts: Object.freeze(['feed.animetosho.net']), maxInFlight: 3, startGapMs: 1000 })
-  })
+  }),
+  direct: STRICT_DIRECT_HOST_CAPS
 })
 
 /**
@@ -73,8 +97,20 @@ export const STRICT_CONCURRENT_HOST_PACING = Object.freeze({
 export const STRICT_EGRESS_HOST_PACING = Object.freeze({
   version: STRICT_HOST_PACING_VERSION,
   groups: STRICT_CONCURRENT_HOST_PACING.groups,
-  perEgress: Object.freeze(['nyaa', 'animetosho_feed'])
+  perEgress: Object.freeze(['nyaa', 'animetosho_feed']),
+  direct: STRICT_DIRECT_HOST_CAPS
 })
+
+/**
+ * Speed pass S1: a pooled attempt is not bound to one IP. It names the egresses it may go out
+ * through (`acquire(host, signal, { egress: ['dc-10001', 'dc-10002', ...] })`, or a function that
+ * returns them, re-read whenever the pacer looks), waits in ONE first-come queue per pooled group
+ * (`nyaa@*`), and is granted on the egress whose own schedule (`nyaa@dc-x`: its in-flight bound,
+ * start gap, back-off and Retry-After pause) lets it start soonest; ties go to the earlier label
+ * in the list. The grant names the egress (`release.egress`). Which IP carries a request is only
+ * the egress label: per-IP politeness still holds per `<group>@<egress>`, and nothing else changes.
+ */
+export const POOLED_EGRESS_CHOICE = '*'
 
 /** The separator between a group and its egress label in a per-egress schedule group. */
 const EGRESS_GROUP_SEPARATOR = '@'
@@ -87,6 +123,8 @@ const EGRESS_LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
 export function egressScheduleGroup (host, pacing = STRICT_HOST_PACING, egress = null) {
   const group = hostScheduleGroup(host, pacing)
   if (!group || egress == null || !Array.isArray(pacing?.perEgress) || !pacing.perEgress.includes(group)) return group
+  // S1: a list of egresses (or a function giving one) is a pooled choice, scheduled in `<group>@*`.
+  if (Array.isArray(egress) || typeof egress === 'function') return `${group}${EGRESS_GROUP_SEPARATOR}${POOLED_EGRESS_CHOICE}`
   const label = String(egress)
   if (!EGRESS_LABEL_PATTERN.test(label)) throw new Error('strict_host_pacing_egress_label_invalid')
   return `${group}${EGRESS_GROUP_SEPARATOR}${label}`
@@ -97,7 +135,10 @@ export function egressScheduleGroup (host, pacing = STRICT_HOST_PACING, egress =
  * the gap between two attempt starts to it grows from `baseMs`, doubling, up to `maxMs`.
  */
 export const STRICT_HOST_BACKOFF = Object.freeze({ baseMs: 1_000, maxMs: 60_000 })
-/** A host without a configured group gets its own: no in-flight bound and no gap until it fails. */
+/**
+ * A host without a configured group gets its own: no in-flight bound and no gap until it fails, unless
+ * the pacing caps direct hosts (`pacing.direct`, S5: `STRICT_DIRECT_HOST_CAPS`).
+ */
 const UNPACED = Object.freeze({ maxInFlight: Infinity, startGapMs: 0 })
 /** A `Retry-After` (or a seeded pause) never holds a host longer than this. */
 export const MAX_HOST_PAUSE_MS = 60 * 60_000
@@ -163,20 +204,85 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     }
     return entry
   }
+  /** S1: the pooled-choice queue of one per-egress base group (`nyaa` for `nyaa@*`). */
+  const pooledQueues = new Map()
+  const pooledState = (base) => {
+    let entry = pooledQueues.get(base)
+    if (!entry) pooledQueues.set(base, entry = { queue: [], timer: null, granted: 0 })
+    return entry
+  }
   /** A per-egress group (`nyaa@dc-10003`) takes its base group's budget. */
   const baseGroup = group => {
     const at = group.indexOf(EGRESS_GROUP_SEPARATOR)
     return at > 0 ? group.slice(0, at) : group
   }
-  const configOf = group => pacing.groups?.[baseGroup(group)] || UNPACED
+  const egressOf = group => {
+    const at = group.indexOf(EGRESS_GROUP_SEPARATOR)
+    return at > 0 ? group.slice(at + 1) : null
+  }
+  /** A configured group's budget; a `host:<name>` group takes the direct caps (S5) when the pacing has them. */
+  const configOf = (group) => {
+    const configured = pacing.groups?.[baseGroup(group)]
+    if (configured) return configured
+    if (pacing.direct && group.startsWith('host:')) return pacing.direct.hosts?.[group.slice(5)] || pacing.direct.default || UNPACED
+    return UNPACED
+  }
+  const gapOf = (config, entry) => config.startGapMs + entry.backoffMs
+  /** Whether the group can take one more attempt now or later (in-flight bound, held for a start report). */
+  const canGrant = (config, entry) => entry.inFlight < config.maxInFlight && (gapOf(config, entry) === 0 || entry.awaitingStart === 0)
+  /** The earliest time (pacer clock) the group's next attempt may start. */
+  const readyAt = (config, entry) => Math.max(entry.lastStart + gapOf(config, entry), entry.pausedUntil)
+
+  /** Grant one slot of `group` to `waiter` (it is already out of its queue). */
+  const grant = (group, waiter, chosenEgress = null) => {
+    const config = configOf(group)
+    const entry = groupState(group)
+    const gap = gapOf(config, entry)
+    waiter.cleanup()
+    entry.inFlight++
+    entry.granted++
+    entry.maxSeen = Math.max(entry.maxSeen, entry.inFlight)
+    entry.lastStart = now()
+    if (pacing.groups?.[baseGroup(group)]) onGrant(group, entry.lastStart, entry.inFlight)
+    // The earliest recorded millisecond this attempt may start (see the header): every earlier
+    // attempt of this schedule group (one egress's, or the direct one) that reported its recorded
+    // start has, with the reported-start hold above.
+    const notBefore = Math.max(gap > 0 ? entry.lastRecordedStart + gap : -Infinity,
+      Number.isFinite(config.maxInFlight) ? entry.lastRecordedEnd : -Infinity)
+    let released = false
+    let pendingStart = waiter.reportsStart === true
+    if (pendingStart) entry.awaitingStart++
+    /** @param {number} [atMs] the start the caller recorded */
+    const started = (atMs) => {
+      if (Number.isFinite(atMs)) entry.lastRecordedStart = Math.max(entry.lastRecordedStart, Number(atMs))
+      if (!pendingStart) return
+      pendingStart = false
+      entry.awaitingStart--
+      entry.lastStart = Math.max(entry.lastStart, now())
+      changed(group)
+    }
+    /** @param {number} [endMs] the end the caller recorded */
+    const release = (endMs) => {
+      if (released) return
+      released = true
+      if (Number.isFinite(endMs)) entry.lastRecordedEnd = Math.max(entry.lastRecordedEnd, Number(endMs))
+      started()
+      entry.inFlight--
+      changed(group)
+    }
+    release.started = started
+    release.notBefore = Number.isFinite(notBefore) ? notBefore : null
+    if (chosenEgress != null) release.egress = chosenEgress
+    waiter.resolve(release)
+  }
+
   const pump = (group) => {
     const config = configOf(group)
     const entry = groupState(group)
     if (entry.timer != null) return
-    const gap = config.startGapMs + entry.backoffMs
     // A gap holds between actual starts: the next grant waits for the last one's send report.
-    while (entry.queue.length && entry.inFlight < config.maxInFlight && (gap === 0 || entry.awaitingStart === 0)) {
-      const wait = Math.max(entry.lastStart + gap, entry.pausedUntil) - now()
+    while (entry.queue.length && canGrant(config, entry)) {
+      const wait = readyAt(config, entry) - now()
       if (wait > 0) {
         // Not unref'd: a queued attempt is work the process is waiting for. When every in-flight
         // request waits on a gap, a back-off or a pause, an unref'd timer let the event loop drain
@@ -185,49 +291,55 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
         entry.timer = setTimer(() => { entry.timer = null; pump(group) }, wait)
         return
       }
-      const waiter = entry.queue.shift()
-      waiter.cleanup()
-      entry.inFlight++
-      entry.granted++
-      entry.maxSeen = Math.max(entry.maxSeen, entry.inFlight)
-      entry.lastStart = now()
-      if (pacing.groups?.[baseGroup(group)]) onGrant(group, entry.lastStart, entry.inFlight)
-      // The earliest recorded millisecond this attempt may start (see the header): every earlier
-      // attempt of this schedule group (one egress's, or the direct one) that reported its recorded
-      // start has, with the reported-start hold above.
-      const notBefore = Math.max(gap > 0 ? entry.lastRecordedStart + gap : -Infinity,
-        Number.isFinite(config.maxInFlight) ? entry.lastRecordedEnd : -Infinity)
-      let released = false
-      let pendingStart = waiter.reportsStart === true
-      if (pendingStart) entry.awaitingStart++
-      /** @param {number} [atMs] the start the caller recorded */
-      const started = (atMs) => {
-        if (Number.isFinite(atMs)) entry.lastRecordedStart = Math.max(entry.lastRecordedStart, Number(atMs))
-        if (!pendingStart) return
-        pendingStart = false
-        entry.awaitingStart--
-        entry.lastStart = Math.max(entry.lastStart, now())
-        pump(group)
-      }
-      /** @param {number} [endMs] the end the caller recorded */
-      const release = (endMs) => {
-        if (released) return
-        released = true
-        if (Number.isFinite(endMs)) entry.lastRecordedEnd = Math.max(entry.lastRecordedEnd, Number(endMs))
-        started()
-        entry.inFlight--
-        pump(group)
-      }
-      release.started = started
-      release.notBefore = Number.isFinite(notBefore) ? notBefore : null
-      waiter.resolve(release)
+      grant(group, entry.queue.shift())
     }
+  }
+
+  /**
+   * S1: grant the head of a pooled queue on the egress that can start it soonest (ties: the earlier
+   * label in its list). An egress with attempts of its own queued (pinned to it) serves those first.
+   */
+  const pumpPooled = (base) => {
+    const pooled = pooledQueues.get(base)
+    if (!pooled) return
+    if (pooled.timer != null) { clearTimeout(pooled.timer); pooled.timer = null }
+    while (pooled.queue.length) {
+      const waiter = pooled.queue[0]
+      let labels = []
+      try { labels = waiter.choices() } catch (_) { labels = [] }
+      if (!labels.length) labels = waiter.fallback
+      let best = null
+      for (const label of labels) {
+        const group = `${base}${EGRESS_GROUP_SEPARATOR}${label}`
+        const config = configOf(group)
+        const entry = groupState(group)
+        if (entry.queue.length || !canGrant(config, entry)) continue
+        const at = readyAt(config, entry)
+        if (!best || at < best.at) best = { label, group, at }
+      }
+      // Every egress is full (or holds for a start report): a release or a report pumps again.
+      if (!best) return
+      const wait = best.at - now()
+      if (wait > 0) {
+        pooled.timer = setTimer(() => { pooled.timer = null; pumpPooled(base) }, wait)
+        return
+      }
+      pooled.queue.shift()
+      pooled.granted++
+      grant(best.group, waiter, best.label)
+    }
+  }
+
+  /** A group's state changed (a release, a start report, an outcome, a pause): pump it and its pooled queue. */
+  const changed = (group) => {
+    pump(group)
+    if (egressOf(group) != null) pumpPooled(baseGroup(group))
   }
   /** Re-arm a group's timer after its gap or pause changed. */
   const repump = (group) => {
     const entry = groupState(group)
     if (entry.timer != null) { clearTimeout(entry.timer); entry.timer = null }
-    pump(group)
+    changed(group)
   }
   const pause = (group, until) => {
     const entry = groupState(group)
@@ -242,14 +354,39 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     /**
      * @param {string} host
      * @param {AbortSignal | null} [signal]
-     * @param {{ reportsStart?: boolean, egress?: string | null }} [opts] the caller calls `release.started()`
-     *   when it sends; `egress` names the pool egress the attempt goes out through (per-egress budgets)
-     * @returns {Promise<(() => void) & { started?: () => void }>}
+     * @param {{ reportsStart?: boolean, egress?: string | string[] | (() => string[]) | null }} [opts] the caller
+     *   calls `release.started()` when it sends; `egress` names the pool egress the attempt goes out through
+     *   (per-egress budgets), or (S1) the egresses it may go out through: the grant's `release.egress` names
+     *   the one chosen
+     * @returns {Promise<(() => void) & { started?: () => void, notBefore?: number | null, egress?: string }>}
      */
     acquire (host, signal = null, { reportsStart = false, egress = null } = {}) {
       const group = egressScheduleGroup(host, pacing, egress)
       if (!group) return Promise.resolve(Object.assign(() => {}, { started: () => {} }))
       if (signal?.aborted) return Promise.reject(abortReason(signal))
+      if (egressOf(group) === POOLED_EGRESS_CHOICE) {
+        const base = baseGroup(group)
+        const listed = typeof egress === 'function' ? egress() : egress
+        const fallback = (Array.isArray(listed) ? listed : []).map(String)
+        if (!fallback.length) return Promise.reject(new Error('strict_host_pacing_no_egress'))
+        for (const label of fallback) if (!EGRESS_LABEL_PATTERN.test(label)) return Promise.reject(new Error('strict_host_pacing_egress_label_invalid'))
+        const choices = typeof egress === 'function'
+          ? () => { const list = egress(); return Array.isArray(list) ? list.map(String).filter(label => EGRESS_LABEL_PATTERN.test(label)) : [] }
+          : () => fallback
+        return new Promise((resolve, reject) => {
+          const pooled = pooledState(base)
+          const waiter = { resolve, reportsStart, choices, fallback, cleanup: () => signal?.removeEventListener?.('abort', onAbort) }
+          function onAbort () {
+            const index = pooled.queue.indexOf(waiter)
+            if (index >= 0) pooled.queue.splice(index, 1)
+            if (!pooled.queue.length && pooled.timer != null) { clearTimeout(pooled.timer); pooled.timer = null }
+            reject(abortReason(signal))
+          }
+          signal?.addEventListener?.('abort', onAbort, { once: true })
+          pooled.queue.push(waiter)
+          pumpPooled(base)
+        })
+      }
       return new Promise((resolve, reject) => {
         const entry = groupState(group)
         const waiter = { resolve, reportsStart, cleanup: () => signal?.removeEventListener?.('abort', onAbort) }
@@ -258,6 +395,8 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
           if (index >= 0) entry.queue.splice(index, 1)
           if (!entry.queue.length && entry.timer != null) { clearTimeout(entry.timer); entry.timer = null }
           reject(abortReason(signal))
+          // A pinned waiter that left lets the egress serve the pooled queue again.
+          if (egressOf(group) != null) pumpPooled(baseGroup(group))
         }
         signal?.addEventListener?.('abort', onAbort, { once: true })
         entry.queue.push(waiter)
@@ -291,9 +430,13 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
       if (typeof group !== 'string' || !group || !Number.isFinite(until)) return
       pause(group, until)
     },
-    stats: () => Object.fromEntries([...state].map(([group, entry]) => [group,
-      { inFlight: entry.inFlight, queued: entry.queue.length, granted: entry.granted, maxInFlight: entry.maxSeen,
-        backoffMs: entry.backoffMs, pausedUntil: Number.isFinite(entry.pausedUntil) ? entry.pausedUntil : null }])),
+    stats: () => Object.fromEntries([
+      ...[...state].map(([group, entry]) => [group,
+        { inFlight: entry.inFlight, queued: entry.queue.length, granted: entry.granted, maxInFlight: entry.maxSeen,
+          backoffMs: entry.backoffMs, pausedUntil: Number.isFinite(entry.pausedUntil) ? entry.pausedUntil : null }]),
+      ...[...pooledQueues].map(([base, pooled]) => [`${base}${EGRESS_GROUP_SEPARATOR}${POOLED_EGRESS_CHOICE}`,
+        { queued: pooled.queue.length, granted: pooled.granted }])
+    ]),
     /** Pauses still ahead (epoch ms per group), for the run to carry into its next pass. */
     pauses: () => Object.fromEntries([...state].filter(([, entry]) => entry.pausedUntil > now()).map(([group, entry]) => [group, entry.pausedUntil]))
   }

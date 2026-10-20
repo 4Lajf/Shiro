@@ -244,6 +244,17 @@ function validateCredentials (value) {
   })
 }
 
+/**
+ * The fixed-IP port range of a credential set, without any secret (S3: the port-block allocator needs
+ * it before a pool is opened). Tests pass `credentials` (fake values).
+ * @param {{ credentialsPath?: string, credentials?: object }} [opts]
+ * @returns {{ first: number, last: number, rotatingPort: number | null }}
+ */
+export function egressPortRange ({ credentialsPath, credentials } = {}) {
+  const checked = credentials ? validateCredentials(credentials) : loadCredentials(credentialsPath || defaultCredentialsPath())
+  return Object.freeze({ first: checked.stickyPorts.first, last: checked.stickyPorts.last, rotatingPort: checked.rotatingPort })
+}
+
 // ---------------------------------------------------------------- pure helpers
 
 /**
@@ -550,6 +561,7 @@ function createLane ({ policy, clock, egressState, meter, label }) {
  * @param {object} [opts]
  * @param {number} [opts.size]
  * @param {number} [opts.firstPort]
+ * @param {number[]} [opts.ports] explicit fixed-IP ports (S3: a leased block); overrides size and firstPort
  * @param {string} [opts.credentialsPath]
  * @param {{ host: string, username: string, password: string, stickyPorts: { first: number, last: number } }} [opts.credentials]
  * @param {Function} [opts.requestImpl]
@@ -567,6 +579,7 @@ function createLane ({ policy, clock, egressState, meter, label }) {
 export async function createEgressPool ({
   size = DEFAULT_EGRESS_SIZE,
   firstPort,
+  ports: portList,
   credentialsPath,
   credentials: injectedCredentials,
   requestImpl,
@@ -586,12 +599,18 @@ export async function createEgressPool ({
     : loadCredentials(credentialsPath || defaultCredentialsPath())
   const guard = createRedactor(credentials)
 
-  const first = firstPort ?? credentials.stickyPorts.first
+  // Speed pass S3: an explicit port list (a leased block, possibly wrapping around the range) instead of
+  // first..first+size-1. Either way every port is a fixed-IP port and never the rotating one.
+  const explicitPorts = Array.isArray(portList) ? portList.map(Number) : null
+  if (explicitPorts) size = explicitPorts.length
+  const first = explicitPorts ? explicitPorts[0] : firstPort ?? credentials.stickyPorts.first
   if (!Number.isSafeInteger(size) || size < 1) throw new EgressPoolError(EGRESS_BAD_REQUEST, 'size must be a positive integer')
-  if (!Number.isSafeInteger(first) || first < credentials.stickyPorts.first || first + size - 1 > credentials.stickyPorts.last) {
-    throw new EgressPoolError(EGRESS_BAD_REQUEST, `ports must lie within the fixed-IP range ${credentials.stickyPorts.first}-${credentials.stickyPorts.last}`)
+  const ports = explicitPorts || Array.from({ length: size }, (_, index) => first + index)
+  if (new Set(ports).size !== ports.length || ports.some(port => !Number.isSafeInteger(port) ||
+      port < credentials.stickyPorts.first || port > credentials.stickyPorts.last)) {
+    throw new EgressPoolError(EGRESS_BAD_REQUEST, `ports must be distinct and lie within the fixed-IP range ${credentials.stickyPorts.first}-${credentials.stickyPorts.last}`)
   }
-  if (credentials.rotatingPort != null && credentials.rotatingPort >= first && credentials.rotatingPort < first + size) {
+  if (credentials.rotatingPort != null && ports.includes(credentials.rotatingPort)) {
     throw new EgressPoolError(EGRESS_BAD_REQUEST, 'the rotating port is never part of the pool')
   }
   if (!Number.isSafeInteger(retireAfter) || retireAfter < 1) throw new EgressPoolError(EGRESS_BAD_REQUEST, 'retireAfter must be a positive integer')
@@ -610,7 +629,6 @@ export async function createEgressPool ({
   }
 
   const meter = createTrafficMeter({ capBytes: trafficCapBytes, usedBytes: trafficUsedBytes })
-  const ports = Array.from({ length: size }, (_, index) => first + index)
   const retired = new Set()
   const retirementOrder = []
 

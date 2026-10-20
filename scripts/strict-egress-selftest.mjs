@@ -1,13 +1,16 @@
 /**
  * The strict benchmark's egress pool wiring (SPEC-CONCURRENCY.md C2), with no network: a fake
  * origin stands behind the pool (`requestImpl`) and fake credentials stand in for the real ones.
- * Covers: the deterministic show -> egress binding; per-egress politeness through the transport
+ * Covers: the legacy show -> egress binding and (speed pass S1) any free IP serving the next pooled
+ * request, the one the pacer can start soonest; per-egress politeness through the transport
  * and the run's pacer (nyaa 2 in flight, 600 ms between starts on EACH egress); a Retry-After that
  * pauses one egress only; identical answers and store keys over K=1 and K=3; the cross-run torrent
  * store (by expected info hash and by an immutable nyaa URL; a body of another hash is never kept);
  * the traffic cap as a clean, resumable stop (the row deferred, no new show); a retired egress whose
  * show moves deterministically; no credential in any summary or trace; and the whole SeaDex
- * listing answering each show's request exactly as a per-show answer would.
+ * listing answering each show's request exactly as a per-show answer would. Speed pass: the next free
+ * port block per run (S3), the adaptive active-IP count (S4), child-process ledgers (S2) and the
+ * polite caps of direct hosts (S5).
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/strict-egress-selftest.mjs
  */
 import assert from 'node:assert/strict'
@@ -144,16 +147,18 @@ await ok('each egress carries the laptop\'s nyaa politeness: <= 2 in flight, >= 
   const { origin, egress, results } = await sixShows(3, 'k3')
   assert.equal(directCalls.length, before, 'nothing pooled went direct')
   assert.equal(origin.calls.length, 18)
+  // S1: any free IP serves the next pooled request (the one whose schedule starts it soonest); each IP
+  // still carries exactly the laptop's politeness, and every IP takes a share.
   for (const label of egress.labels) {
     const starts = origin.calls.filter(call => call.label === label).map(call => call.startedAt).sort((a, b) => a - b)
-    assert.equal(starts.length, 6, label)
+    assert.ok(starts.length >= 1, `${label} serves requests`)
     for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 590, `${label} gap ${starts[i] - starts[i - 1]} ms`)
     assert.ok(Math.max(...origin.calls.filter(call => call.label === label).map(call => call.inFlight)) <= 2, `${label} in flight`)
   }
   for (const { id, bodies, log } of results) {
     assert.deepEqual(bodies, [1, 2, 3].map(view => `<html><title>/view/${id * 10 + view}</title></html>`), 'gzip is decoded')
     for (const record of log.requests) {
-      assert.equal(record.egress, `dc-${10001 + (id % 3)}`)
+      assert.ok(egress.labels.includes(record.egress), `${record.egress} is one of the pool's IPs`)
       assert.equal(servedRequestIssue(record), null)
     }
   }
@@ -281,6 +286,8 @@ await ok('the traffic cap stops the run cleanly: the request ends unserved, its 
   assert.deepEqual(stops, ['EGRESS_TRAFFIC_CAP'])
   assert.equal(egress.stopped.code, 'EGRESS_TRAFFIC_CAP')
   assert.throws(() => egress.forShow(99).route('nyaa.si'), error => error.code === STRICT_EGRESS_STOP)
+  assert.throws(() => egress.forShow(99).choices('nyaa.si'), error => error.code === STRICT_EGRESS_STOP)
+  assert.equal(egress.forShow(99).choices('releases.moe'), null, 'a direct host has no egress choice')
   assert.equal(egress.forShow(99).route('releases.moe'), null, 'direct hosts are unaffected')
   // A resumed pass whose earlier passes used the cap up starts stopped.
   const resumed = await openEgress(origin, { trafficCapBytes: 200, trafficUsedBytes: 200 })
@@ -300,7 +307,7 @@ await ok('an egress that keeps failing at the proxy is retired; its show moves d
   const record = transport.takeOutOfRunTrace().requests[0]
   assert.equal(record.attempts.length, 2)
   assert.match(record.attempts[0].error, /^egress_failed:EGRESS_REQUEST_FAILED:ECONNREFUSED$/)
-  assert.equal(record.egress, 'dc-10003', '3 mod 2 live egresses (dc-10002, dc-10003)')
+  assert.equal(record.egress, 'dc-10002', 'the retry goes out through the first live egress that is free (S1)')
   assert.equal(servedRequestIssue(record), null)
   const summary = egress.summary()
   assert.deepEqual(summary.retired, ['dc-10001'])
@@ -419,13 +426,17 @@ await ok('a row-scoped (fresh) request never waits on another show\'s claim of t
       if (firstOnB) { firstOnB = false; return { status: 429, body: 'slow', headers: { 'retry-after': '1' } } } // show 3's IP: one 429
       return { status: 200, body: '<html>view</html>' }
     })
-    const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: origin.requestImpl,
+    // S1: a show is no longer bound to an IP, so each show here gets a one-IP pool of its own (show 2 on
+    // dc-10001, throttled throughout; show 3 on dc-10002), sharing the run's pacer, store and claims.
+    const open = (firstPort) => createStrictEgress({ kind: 'decodo-dc', size: 1, firstPort, credentials: FAKE, requestImpl: origin.requestImpl,
       dispatcherFactory: ({ label: dispatcherLabel }) => ({ label: dispatcherLabel }), rawFetch: directFetch, attemptTimeoutMs: 5000 })
+    const egresses = { 2: await open(10001), 3: await open(10002) }
+    const egress = { close: async () => { for (const pool of Object.values(egresses)) await pool.close() } }
     const store = openResponseStore({ dir: path.join(tmp, label), lane: 'main' })
     const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
     const storeInflight = new Map()
     const run = async (id) => {
-      const transport = policyTransport({ policy: { baseDelayMs: 50, maxDelayMs: 200, patienceMs: 2500 }, store, pacer, storeInflight, egress: egress.forShow(id) })
+      const transport = policyTransport({ policy: { baseDelayMs: 50, maxDelayMs: 200, patienceMs: 2500 }, store, pacer, storeInflight, egress: egresses[id].forShow(id) })
       transport.takeOutOfRunTrace({ rowStart: true, rowId: String(id) })
       let outcome
       try { outcome = (await transport.fetchPostCascadeVerification(url)).status } catch (error) { outcome = error?.code }
@@ -625,9 +636,15 @@ await ok('egress ports are leased machine-wide: a second pooled run on the same 
     dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, leaseDir, ...extra })
   const first = await open({ size: 2 })
   assert.deepEqual(first.leasedPorts, [10001, 10002])
-  await assert.rejects(open({ size: 3 }), /dc-10001 is in use by another pooled run/)
+  // An explicit range over a held port fails closed.
+  await assert.rejects(open({ size: 3, firstPort: 10001 }), /dc-10001 is in use by another pooled run/)
   const disjoint = await open({ size: 2, firstPort: 10003 })
   assert.deepEqual(disjoint.labels, ['dc-10003', 'dc-10004'])
+  // S3: without a range a run leases the NEXT free block (after the last block, skipping held ports).
+  const next = await open({ size: 2 })
+  assert.deepEqual(next.leasedPorts, [10005, 10006])
+  await next.close()
+  fs.rmSync(path.join(leaseDir, 'next-block.json'))
   // A lease left by a process that is gone is reclaimed.
   const dead = spawnSync(process.execPath, ['-e', '']).pid
   fs.writeFileSync(path.join(leaseDir, 'dc-10005.lease'), JSON.stringify({ version: 'strict-egress-lease-v1', port: 10005, pid: dead, token: 'a'.repeat(32) }))
@@ -641,12 +658,116 @@ await ok('egress ports are leased machine-wide: a second pooled run on the same 
   const again = await open({ size: 2 })
   assert.deepEqual(again.leasedPorts, [10001, 10002], 'a closed pool releases its ports')
   for (const pool of [again, disjoint, reclaimed]) await pool.close()
-  assert.deepEqual(fs.readdirSync(leaseDir).sort(), ['dc-10008.lease'])
+  assert.deepEqual(fs.readdirSync(leaseDir).sort(), ['dc-10008.lease', 'next-block.json'])
   // A test seam (fake credentials) without a lease directory takes no lease; the simulated pool never does.
   const seam = await createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
     dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch })
   assert.equal(seam.leasedPorts, null)
   await seam.close()
+})
+
+await ok('S1: the pacer grants a pooled attempt on the egress that can start soonest (ties by label order), per-IP politeness intact', async () => {
+  const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+  const labels = ['dc-10001', 'dc-10002', 'dc-10003']
+  assert.equal(egressScheduleGroup('nyaa.si', STRICT_EGRESS_HOST_PACING, labels), 'nyaa@*')
+  // Six at once: each IP is free, so the first three go to three IPs in label order; each IP's 600 ms gap then spaces its second.
+  const grants = []
+  const slots = await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
+    const release = await pacer.acquire('nyaa.si', null, { egress: () => labels })
+    grants.push({ egress: release.egress, at: Date.now() })
+    return release
+  }))
+  assert.deepEqual(grants.slice(0, 3).map(row => row.egress), labels, 'the first three go to three free IPs, in label order')
+  for (const label of labels) {
+    const starts = grants.filter(row => row.egress === label).map(row => row.at).sort((a, b) => a - b)
+    assert.equal(starts.length, 2, label)
+    assert.ok(starts[1] - starts[0] >= 595, `${label} gap ${starts[1] - starts[0]}`)
+  }
+  for (const release of slots) release()
+  // A paused IP is skipped; an aborted waiter leaves the pooled queue.
+  pacer.pauseUntil('nyaa@dc-10001', Date.now() + 60_000)
+  const skipped = await pacer.acquire('sukebei.nyaa.si', null, { egress: labels })
+  assert.notEqual(skipped.egress, 'dc-10001')
+  skipped()
+  const controller = new AbortController()
+  const pending = pacer.acquire('nyaa.si', controller.signal, { egress: ['dc-10001'] })
+  controller.abort()
+  await assert.rejects(pending)
+  assert.equal(pacer.stats()['nyaa@*'].queued, 0)
+  // A direct host (S5) is capped at 4 in flight, with a 250 ms gap for the named hosts.
+  const direct = []
+  const releases = await Promise.all([0, 1, 2, 3].map(() => pacer.acquire('api.ani.zip').then(release => { direct.push(Date.now()); return release })))
+  const fifth = pacer.acquire('api.ani.zip').then(release => { direct.push(Date.now()); return release })
+  await sleep(1200)
+  assert.equal(direct.length, 4, 'the fifth waits for a free slot')
+  assert.ok(direct[3] - direct[0] >= 3 * 245, `ani.zip starts ${direct.map(at => at - direct[0]).join(',')} ms`)
+  releases[0]()
+  ;(await fifth)()
+  for (const release of releases.slice(1)) release()
+  assert.equal(pacer.stats()['host:api.ani.zip'].maxInFlight, 4)
+})
+
+await ok('S3: each run leases the next free block of K ports, wrapping around; a child runs on its coordinator\'s held leases', async () => {
+  const { allocateEgressPortBlock, assertEgressPortLeasesHeld } = await import('../.local/scripts/strict-egress.mjs')
+  const dir = path.join(tmp, 'blocks')
+  const range = { first: 10001, last: 10010, rotatingPort: null }
+  const a = allocateEgressPortBlock({ dir, size: 4, range })
+  const b = allocateEgressPortBlock({ dir, size: 4, range })
+  assert.deepEqual([[...a.ports], [...b.ports]], [[10001, 10002, 10003, 10004], [10005, 10006, 10007, 10008]])
+  a.release()
+  // Wraps around past the end, skipping b's live ports.
+  const c = allocateEgressPortBlock({ dir, size: 4, range })
+  assert.deepEqual([...c.ports], [10009, 10010, 10001, 10002])
+  assert.throws(() => allocateEgressPortBlock({ dir, size: 3, range }), /only 2 of the 3 egress ports needed are free/)
+  assertEgressPortLeasesHeld({ dir, ports: [...c.ports], token: c.token, pid: process.pid })
+  assert.throws(() => assertEgressPortLeasesHeld({ dir, ports: [...c.ports], token: b.token, pid: process.pid }), /not leased by this run's live coordinator/)
+  b.release()
+  c.release()
+  assert.deepEqual(fs.readdirSync(dir).filter(name => name.endsWith('.lease')), [])
+})
+
+await ok('S4: nyaa throttling above the baseline lowers the active IPs step by step; a clean window raises them again', async () => {
+  const lines = []
+  const origin = scriptedPool(() => ({ status: 200, body: 'ok' }))
+  const egress = await createStrictEgress({ kind: 'decodo-dc', size: 8, credentials: FAKE, requestImpl: origin.requestImpl,
+    dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, log: line => lines.push(line) })
+  const active = () => egress.choices('nyaa.si')()
+  assert.equal(active().length, 8)
+  for (let i = 0; i < 20; i++) egress.noteOutcome({ host: 'nyaa.si', status: i % 4 === 0 ? 429 : 200 })
+  assert.equal(egress.adaptive.active, 6, '5/20 throttled (25 %) trips one step of 2')
+  assert.deepEqual(active(), ['dc-10001', 'dc-10002', 'dc-10003', 'dc-10004', 'dc-10005', 'dc-10006'])
+  for (let i = 0; i < 20; i++) egress.noteOutcome({ host: 'sukebei.nyaa.si', status: i % 3 === 0 ? null : 200, timeout: i % 3 === 0 })
+  assert.equal(egress.adaptive.active, 4, 'timeouts count too')
+  // The AT feed and proxy failures (no status) never count.
+  for (let i = 0; i < 40; i++) egress.noteOutcome({ host: 'feed.animetosho.net', status: 503 })
+  for (let i = 0; i < 40; i++) egress.noteOutcome({ host: 'nyaa.si', status: null })
+  assert.equal(egress.adaptive.active, 4)
+  for (let i = 0; i < 59; i++) egress.noteOutcome({ host: 'nyaa.si', status: 200 })
+  assert.equal(egress.adaptive.active, 4, 'only a full clean window raises it')
+  egress.noteOutcome({ host: 'nyaa.si', status: 200 })
+  assert.equal(egress.adaptive.active, 6)
+  assert.equal(lines.length, 3)
+  assert.match(lines[0], /^\[egress-adapt\] nyaa 429\/5xx\/timeout 5\/20 .*active IPs 8 -> 6 of 8$/)
+  assert.deepEqual(egress.summary().adaptive.changes.map(row => [row.from, row.to]), [[8, 6], [6, 4], [4, 6]])
+  await egress.close()
+})
+
+await ok('S2: a child process\'s ledger folds into the run\'s ledger; a crashed child still counts', async () => {
+  const { mergeProcessTrafficLedgers, openEgressTrafficLedger, processTrafficFile } = await import('../.local/scripts/strict-egress.mjs')
+  const run = path.join(tmp, 'merge-run')
+  const first = openEgressTrafficLedger(run, { capBytes: 1000 })
+  first.close(100, { egresses: [] })
+  const p0 = openEgressTrafficLedger(run, { capBytes: 450, file: processTrafficFile(0), runCapBytes: 1000 })
+  p0.close(300, { egresses: [] })
+  const p1 = openEgressTrafficLedger(run, { capBytes: 450, file: processTrafficFile(1), runCapBytes: 1000 })
+  p1.note(200, { force: true }) // killed before it closed
+  assert.deepEqual(mergeProcessTrafficLedgers(run), { totalWireBytes: 600, merged: 2 })
+  const ledger = readEgressTraffic(run, { strict: true })
+  assert.equal(ledger.totalWireBytes, 600)
+  assert.deepEqual(ledger.passes.map(pass => [pass.process ?? null, pass.wireBytes, pass.interrupted === true]),
+    [[null, 100, false], ['proc-0', 300, false], ['proc-1', 200, true]])
+  assert.deepEqual(fs.readdirSync(run).filter(name => name.startsWith('egress-traffic.proc-')), [])
+  assert.deepEqual(mergeProcessTrafficLedgers(run), { totalWireBytes: 600, merged: 0 })
 })
 
 fs.rmSync(tmp, { recursive: true, force: true })

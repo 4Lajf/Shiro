@@ -8,7 +8,8 @@
  * Then it asserts:
  * 1. no reachable file is a benchmark module: nothing under `.local/`, and none of the pool's
  *    files (`egress-pool.mjs`, `strict-egress.mjs`, `torrent-store.mjs`, `strict-seadex-database.mjs`,
- *    `strict-autograb-transport.mjs`, `strict-host-pacing.mjs`);
+ *    `strict-autograb-transport.mjs`, `strict-host-pacing.mjs`, the speed pass's multi-process
+ *    coordinator `benchmark-processes.mjs`);
  * 2. no reachable file names the proxy (`decodo`, `credentials-dc`, `egress-pool`, `strict-egress`,
  *    `ProxyAgent`), or a benchmark-only flag (`--egress-pool`);
  * 3. the graph is real (each entry reaches a known app module), so an empty walk cannot pass.
@@ -33,7 +34,7 @@ const ALIASES = [
 ]
 const EXTENSIONS = ['', '.js', '.mjs', '.cjs', '.ts', '.svelte', '.json', '/index.js', '/index.mjs', '/index.ts']
 const BENCHMARK_FILES = ['egress-pool.mjs', 'strict-egress.mjs', 'torrent-store.mjs', 'strict-seadex-database.mjs',
-  'strict-autograb-transport.mjs', 'strict-host-pacing.mjs']
+  'strict-autograb-transport.mjs', 'strict-host-pacing.mjs', 'benchmark-processes.mjs']
 const FORBIDDEN_TEXT = [/decodo/i, /credentials-dc/i, /egress-pool/i, /strict-egress/i, /ProxyAgent/, /--egress-pool/]
 const SPECIFIER = /(?:\bimport\s*(?:[\w*{}\s,$]+\s*from\s*)?|\bexport\s*(?:[\w*{}\s,$]+\s*)?from\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g
 
