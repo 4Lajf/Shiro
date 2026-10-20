@@ -462,6 +462,11 @@ export async function createStrictEgress ({
     })
   }
 
+  function poolSummary () {
+    const { version: poolVersion, kind: _poolKind, ...rest } = pool.summary()
+    return { version: STRICT_EGRESS_VERSION, poolVersion, kind, ...rest, stopped }
+  }
+
   return Object.freeze({
     kind,
     size,
@@ -470,7 +475,8 @@ export async function createStrictEgress ({
     get labels () { return pool.labels },
     get leasedPorts () { return leases ? leases.ports : null },
     forShow,
-    summary: () => ({ version: STRICT_EGRESS_VERSION, kind, ...pool.summary(), stopped }),
+    // The pool's own summary names its version (`poolVersion`) and real kind; this file's version and kind win.
+    summary: () => poolSummary(),
     get meter () { return pool.meter },
     /** The run's earlier passes' bytes and interrupted passes (from the ledger), for the log. */
     ledger: ledger ? Object.freeze({ file: ledger.file, earlierBytes: ledger.earlierBytes, interruptedPasses: ledger.interruptedPasses }) : null,
@@ -485,7 +491,7 @@ export async function createStrictEgress ({
       if (persistTimer) clearInterval(persistTimer)
       let written = null
       try {
-        if (ledger) written = ledger.close(pool.meter.totalBytes, { version: STRICT_EGRESS_VERSION, kind, ...pool.summary(), stopped, ...extra })
+        if (ledger) written = ledger.close(pool.meter.totalBytes, { ...poolSummary(), ...extra })
       } finally {
         leases?.release()
         await pool.close()
