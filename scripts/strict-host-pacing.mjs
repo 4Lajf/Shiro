@@ -129,8 +129,11 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
     while (entry.queue.length && entry.inFlight < config.maxInFlight && (gap === 0 || entry.awaitingStart === 0)) {
       const wait = Math.max(entry.lastStart + gap, entry.pausedUntil) - now()
       if (wait > 0) {
+        // Not unref'd: a queued attempt is work the process is waiting for. When every in-flight
+        // request waits on a gap, a back-off or a pause, an unref'd timer let the event loop drain
+        // and the probe exit mid-run (code 0) with its shows unfinished. The timer is cleared
+        // when its group's queue empties (an aborted waiter), so it never holds an idle process.
         entry.timer = setTimer(() => { entry.timer = null; pump(group) }, wait)
-        entry.timer?.unref?.()
         return
       }
       const waiter = entry.queue.shift()
@@ -193,6 +196,7 @@ export function createHostPacer (pacing = STRICT_HOST_PACING, {
         function onAbort () {
           const index = entry.queue.indexOf(waiter)
           if (index >= 0) entry.queue.splice(index, 1)
+          if (!entry.queue.length && entry.timer != null) { clearTimeout(entry.timer); entry.timer = null }
           reject(abortReason(signal))
         }
         signal?.addEventListener?.('abort', onAbort, { once: true })
