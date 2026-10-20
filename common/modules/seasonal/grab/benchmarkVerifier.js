@@ -2894,12 +2894,14 @@ export function packNumberingOffsets (target, paths, path) {
 /**
  * A run of numbers ending past the entry's count by exactly the specials AniDB keeps with no place, number or air date, two at least,
  * where it places none (`episodeTitles.unplaced`: Remy's DVD order 1-26, its 23 episodes and three never-aired ones counted in among
- * them): where those specials sit is unknown, so no number of the run says which key it is.
+ * them): where those specials sit is unknown, so no number of the run says which key it is. Not where a serial sequel runs that many
+ * episodes on (`consecutiveRunOffset`: the run is the two installments').
  */
 function unplacedRun (target, numbers) {
   const own = Number(target?.episodes)
   const unplaced = Number(target?.episodeTitles?.unplaced)
-  return own > 1 && serialFormat(target) && unplaced >= 2 && !target?.episodeTitles?.inserted && Math.max(0, ...numbers) === own + unplaced
+  return own > 1 && serialFormat(target) && unplaced >= 2 && !target?.episodeTitles?.inserted && Math.max(0, ...numbers) === own + unplaced &&
+    !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && Number(relation.episodes) === unplaced)
 }
 
 /**
