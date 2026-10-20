@@ -1647,13 +1647,14 @@ function siblingEvidence (releaseTitle, target, published = null) {
   const ownRuns = [...new Set(allTargetTitles(target).filter((own) => runOf(own) && related.some((relation) => (relation.titles || [])
     .some((title) => foldAlnum(title) === foldAlnum(own) && runOf(title) !== runOf(own)))).map(runOf))]
   for (const relatedTarget of named) {
-    // A work that premiered after the line went out is none the line names (`Show 2nd Season - 01` posted while the target,
-    // the second part, aired, years before the second season).
-    if (premieredAfter(relatedTarget, published)) continue
+    // A season-numbered name of a work that premiered after the line went out is none the line names (`Show 2nd Season - 01`
+    // posted while the target, the second part, aired, years before the second season).
+    const later = premieredAfter(relatedTarget, published)
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
       const key = foldAlnum(alias)
-      if (!key || !isStrongAlias(alias) || prequelNamesTarget.has(key) || ownNameKindAfterLine(alias, target, relatedTarget, published)) continue
+      if (!key || !isStrongAlias(alias) || prequelNamesTarget.has(key) || ownNameKindAfterLine(alias, target, relatedTarget, published) ||
+        (later && canonicalTitle(alias).season > 1)) continue
       if (ownRuns.some((run) => runOf(alias) !== run && namesClosedBy(releaseTitle, key, run))) continue
       // A common franchise head is not a sibling identity. Only a title that adds information
       // beyond every target alias can disqualify the candidate.
@@ -1699,9 +1700,15 @@ function siblingEvidence (releaseTitle, target, published = null) {
  * the sequel `Futabu!!`, `Futa-bu!! 02 END` for `Futabu!!`): the installment the line spells by marks. 0 for none.
  */
 function ownMarkRun (line, target) {
+  // A single closing mark is the line's only beside the target's native title closed so too (`ふた部! - Futabu! Ep._1-5`): a group
+  // drops a run's second mark as often (`Hataraku Maou-sama! - 01` may be `Hataraku Maou-sama!!`).
+  const nativeClosed = (mark) => (target?.nativeTitles || []).some((title) => {
+    const native = String(title || '').trim().normalize('NFKC')
+    return native.endsWith(mark) && !/[!?]$/.test(native.slice(0, -1)) && String(line).normalize('NFKC').includes(native)
+  })
   return Math.max(0, ...allTargetTitles(target).map((own) => {
     const run = /([!?]+)\s*$/.exec(String(own).trim())?.[1]
-    return run && foldAlnum(own).length >= 4 && namesClosedBy(line, foldAlnum(own), run) ? run.length : 0
+    return run && foldAlnum(own).length >= 4 && (run.length > 1 || nativeClosed(run)) && namesClosedBy(line, foldAlnum(own), run) ? run.length : 0
   }))
 }
 
@@ -1710,7 +1717,9 @@ function namesClosedBy (releaseTitle, base, run) {
   const line = String(releaseTitle || '').replace(/_/g, ' ')
   // A name spelled with spaces, the mark followed by a space, a bracket or nothing (not `Show.-.S01` scene dots).
   for (let at = line.indexOf(run); at > 0; at = line.indexOf(run, at + 1)) {
-    if (/^(?:\s|[\])]|$)/.test(line.slice(at + run.length)) && /[\p{L}\p{N}]/u.test(line[at - 1]) && / /.test(line.slice(0, at)) && foldAlnum(line.slice(0, at)).endsWith(base)) return true
+    // The name's own letters close on the mark: no other script between (`Show 名前! - 01` closes the native name).
+    if (/^(?:\s|[\])]|$)/.test(line.slice(at + run.length)) && /[\p{L}\p{N}]/u.test(line[at - 1]) && / /.test(line.slice(0, at)) &&
+      line.slice(0, at).normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').endsWith(base)) return true
   }
   return false
 }
