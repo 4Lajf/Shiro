@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v103'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v104'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v110'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v111'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -65,7 +65,7 @@ export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v110'
  * `ownEpisodeRenumbering`, owner rows without their numbering `reach` / `chain`, an `episodeTitles.through` counting
  * credits sequences before audit-target-v55), so measurement replays refuse it instead of verifying against it.
  */
-export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v56'
+export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v57'
 /**
  * The target's relation snapshot: its direct relations (`relatedTitles`, hashed as `relationSnapshotSha256`) and apart from
  * them the franchise's next parts past them (`sequelChain`). The one builder both the probe (`library-search-audit.mjs`) and
@@ -87,7 +87,9 @@ export const BENCHMARK_TARGET_BUILDER_VERSION = 'audit-target-v56'
  * extras (`extras`: each OVA, ONA or SPECIAL its media relates, dated as a relation is), which compete for the numbers counted on
  * past the parent's run (`parentCountedExtra`); a parent the resolver cannot return lists none (audit-target-v54). A film's serial
  * parent lists its films (`films`: each MOVIE the parent relates as its own, the film too), by which the film's place among them is a
- * count it answers to (`parentFilmPlace`: `Movie 2`) (audit-target-v56).
+ * count it answers to (`parentFilmPlace`: `Movie 2`) (audit-target-v56). A serial work's side-story extra (an OVA, ONA or SPECIAL,
+ * its media from `resolveMedia`) records its own serial parents (`parents`: its PREQUEL and PARENT ids) and its episode length
+ * (`duration`), by which a pack's surplus file is the target's own extra only (`ownSeasonRun`) (audit-target-v57).
  * @param {any} media frozen AniList media with `relations.edges`
  * @param {((id: number) => any) | null} [resolveMedia] the library's resolver (probe, app) or the frozen sequel graph's (report)
  * @returns {{ relatedTitles: any[], sequelChain: any[] }}
@@ -97,6 +99,10 @@ export function benchmarkRelatedTitleSnapshot (media, resolveMedia = null) {
   const resolve = typeof resolveMedia === 'function'
   const relatedTitles = (media?.relations?.edges || []).map((edge) => {
     const record = relationRecord(edge, edge?.relationType || null, seen, resolve && serialSequelEdge(edge) ? resolveMedia(Number(edge.node.id)) : null)
+    if (record && resolve && sideExtraEdge(media, edge)) {
+      const extra = resolveMedia(record.id)
+      return extra ? { ...record, parents: serialParentIds(extra), ...(Number(extra.duration) > 0 ? { duration: Number(extra.duration) } : {}) } : record
+    }
     const parent = record && resolve && extrasParentEdge(media, edge) ? resolveMedia(record.id) : null
     return !parent ? record : extrasFormat(media) ? { ...record, extras: parentExtras(parent, media) } : { ...record, films: parentFilms(parent) }
   }).filter(Boolean)
@@ -141,6 +147,12 @@ const extrasFormat = (work) => ['OVA', 'ONA', 'SPECIAL'].includes(String(work?.f
 const extrasParentEdge = (media, edge) => (extrasFormat(media) ? ['PREQUEL', 'PARENT'].includes(edge?.relationType)
   : String(media?.format || '').toUpperCase() === 'MOVIE' && edge?.relationType === 'PARENT') &&
   String(edge?.node?.type || '').toUpperCase() === 'ANIME' && serialFormat(edge.node)
+/** A serial work's side-story extra (an OVA, ONA or SPECIAL it relates as SIDE_STORY), whose own serial parents and length the snapshot records. */
+const sideExtraEdge = (media, edge) => serialFormat(media) && edge?.relationType === 'SIDE_STORY' &&
+  String(edge?.node?.type || '').toUpperCase() === 'ANIME' && extrasFormat(edge.node)
+/** A work's serial PREQUEL / PARENT ids, each once (`parents`). */
+const serialParentIds = (work) => [...new Set((work?.relations?.edges || []).filter((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
+  String(edge?.node?.type || '').toUpperCase() === 'ANIME' && serialFormat(edge.node)).map((edge) => Number(edge.node.id)).filter(Number.isFinite))].sort((a, b) => a - b)
 /** The other extras an extra's parent relates (`extras`), by id and premiere. */
 const parentExtras = (parent, media) => (parent?.relations?.edges || []).map((edge) => edge?.node)
   .filter((node) => String(node?.type || '').toUpperCase() === 'ANIME' && extrasFormat(node) && Number.isFinite(Number(node.id)) && Number(node.id) !== Number(media?.id))
@@ -169,7 +181,7 @@ function parentFilmPlace (target) {
 }
 /** The media a relation snapshot resolves: the direct serial sequels (the sequel chain), an extra's or a film's serial parents (`extras`, `films`). */
 export const snapshotMediaIds = (media) => [...new Set([...serialSequelIds(media),
-  ...(media?.relations?.edges || []).filter((edge) => extrasParentEdge(media, edge)).map((edge) => Number(edge.node.id)).filter(Number.isFinite)])]
+  ...(media?.relations?.edges || []).filter((edge) => extrasParentEdge(media, edge) || sideExtraEdge(media, edge)).map((edge) => Number(edge.node.id)).filter(Number.isFinite)])]
 /** Raw `.torrent` evidence is retained so reports can re-derive the saved file manifest. */
 export const BENCHMARK_TORRENT_EVIDENCE_VERSION = 'torrent-evidence-v1'
 
@@ -271,11 +283,11 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const phrase = marker ? episodePhrase(masked, marker) : null
   const ownTitles = (target?.episodeTitles?.own || []).filter((title) => title.length >= 4 && !/^(?:episode|ep)\d+$/.test(title))
   // A title in parts (`Beef Stew / Breakfast Special`) is named by its parts together too.
-  const titledPhrase = !!phrase && [...ownTitles, ...(ownTitles.length > 1 ? [ownTitles.join('')] : [])].some((title) => phraseNamesTitle(phrase, title))
+  const titledPhrase = !!phrase && [...ownTitles, ...(ownTitles.length > 1 ? [ownTitles.join('')] : [])].some((title) => phraseNamesTitle(phrase, title, target?.episodeTitles?.parts))
   const titled = (m) => titledPhrase && m.index >= phrase.start && m.index < phrase.end && foldAlnum(m[0]).length >= 4 &&
     !/[[(][^\])]*$/.test(masked.slice(0, m.index)) && ownTitles.some((title) => title.includes(foldAlnum(m[0])))
-  const bonus = extraNotes || !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
-  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0])) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
+  const bonus = !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
+  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0]) || bonus.includes(m)) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
   if (kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
@@ -355,9 +367,17 @@ const copyWord = (word) => COPY_WORD.test(word) || TECHNICAL_BRACKET_TOKEN.test(
 /**
  * A phrase naming an episode title (folded): most of the phrase is the title, most of the title is the phrase, or two or more
  * of its words are all the title's (`Song of Love` of `Song of Love: Goddess and Child`, `Singing a Love Song` of `I Will Sing
- * Love's Song`), a long word by its stem.
+ * Love's Song`), a long word by its stem. A phrase of an extra's or a note's words alone (`Behind the Scenes`, `Side Story Ver`,
+ * `Song`) names only a title it is the whole of, or a part the title sets off (`Side Story! Ichigo and the Magic Lamp`; `parts`),
+ * but for an article, a `TV` or a count (`The Documentary`, `TV Special`, `Movie 2`): inside a longer title (`Song of the Bugs`,
+ * `Battle Behind the Scenes`) or with a version word after it, it marks the extra sharing the number.
  */
-function phraseNamesTitle (phrase, title) {
+function phraseNamesTitle (phrase, title, parts = []) {
+  const rest = phrase.words.join(' ').replace(WORK_KIND, ' ').replace(BONUS_KIND, ' ').replace(LONE_EXTRA_NOUN, ' ')
+  if (rest.split(/\s+/).every((word) => !word || copyWord(word) || /^(?:the|an?)$/i.test(word))) {
+    const bare = (text) => text.replace(/^(?:the|tv)(?=\w{4})/, '').replace(/\d+$/, '')
+    return phrase.keys.some((key) => [title, ...parts].some((part) => bare(part) === bare(key)))
+  }
   const content = phrase.words.filter((word) => !copyWord(word)).map(foldAlnum).filter((word) => word.length >= 4)
     .map((word) => word.length >= 6 ? word.replace(/(?:ing|ed|es|s)$/, '') : word)
   return phrase.keys.some((key) => (key.includes(title) && title.length * 4 >= key.length * 3) || (title.includes(key) && key.length * 4 >= title.length * 3)) ||
@@ -538,11 +558,12 @@ const FILM_COUNT = /\bmovie\)?\s*0*(\d{1,2})\b(?!\s*[-~&+,]\s*\d)/gi
 const filmCounts = (text) => [...String(text || '').matchAll(FILM_COUNT)].map((m) => Number(m[1]))
 /**
  * The film counts a film answers to: those its own titles state, ani.zip's absolute and TVDB's number of it (`Movie 2`, S01E02).
- * A number among a series' specials (season 0) is its place in that list (Takagi-san's film is `S00E02`), a count only where the
- * films before it (`chainEpisodes`) agree (`Movie 3` after two films, S00E03).
+ * TVDB's number is the film's place in a season (Takagi-san's film is `S00E02`; a series' film filed as `S08E01` among its TV
+ * episodes), a count only where the films before it (`chainEpisodes`) agree (`Movie 3` after two films, S00E03). A film placed
+ * among its serial parent's films (`parentFilmPlace`) counts by that place: the catalogue's own numbers of it are another order's.
  */
-const ownFilmCounts = (target) => [...literalTitles(target).flatMap(filmCounts), Number(target?.absoluteEpisode),
-  Number(target?.mappedSeason) >= 1 || Number(target?.mappedEpisode) === Number(target?.chainEpisodes) + 1 ? Number(target?.mappedEpisode) : null]
+const ownFilmCounts = (target) => [...literalTitles(target).flatMap(filmCounts), ...(parentFilmPlace(target) ? [] : [Number(target?.absoluteEpisode),
+  Number(target?.mappedEpisode) === Number(target?.chainEpisodes) + 1 ? Number(target?.mappedEpisode) : null])]
   .filter((n) => n > 0)
 /** The film counts a `Movie N` line may state for a film: its own (`ownFilmCounts`) and its place among its serial parent's films. */
 const ownMovieCounts = (target) => [...ownFilmCounts(target), parentFilmPlace(target)].filter((n) => n > 0)
@@ -689,21 +710,42 @@ function spellingNames (target) {
   })
   // An own title `Head: Subtitle` spelled with the head of another own title (`Kuroko no Basket Would You Like To Chat` for
   // `Kuroko's Basketball: Would You Like To Chat`, the extra being `Kuroko no Basket: Oshaberi Demo Shimasen ka` too), an extra's
-  // with its own kind word put between (`Kuroko no Basket Special Would You Like To Chat`); the subtitle a name of its own, as above.
+  // with a kind word put between (`Kuroko no Basket Special Would You Like To Chat`); the subtitle a name of its own, as above.
   const split = (own) => /^(.*?\p{L}.*?)\s*[:：]\s+(?=\S)/u.exec(own)
-  const heads = [...new Set(owns.map((own) => split(own)?.[1].trim()).filter((head) => head && latin(head) && words(head).join('').length >= 4))]
-  // The kind word is the target's own (an OVA's `OVA`/`OAD`, a special's `Special`): another kind names another of the parent's extras.
-  const kinds = { OVA: ['', 'ova', 'oad'], SPECIAL: ['', 'special'] }[String(target?.format || '').toUpperCase()] || ['']
+  // Each `Head: Subtitle` title cut at its colon: its head and what the head leaves out.
+  const cuts = (titles) => titles.map((title) => ({ title, m: split(title) })).filter(({ title, m }) => m && latin(m[1].trim()) && words(m[1]).join('').length >= 4)
+    .map(({ title, m }) => ({ head: m[1].trim(), rest: title.slice(m[0].length) }))
+  const heads = cuts(owns)
+  // An extra's kind word or a sibling extra's (`Kuroko no Basket OVA Would You Like To Chat` for the special): the subtitle names
+  // the work; two kind words in a row name none (`unproven_work_kind`).
+  const kinds = ['OVA', 'SPECIAL'].includes(String(target?.format || '').toUpperCase()) ? ['', 'ova', 'oad', 'special'] : ['']
   const relatedWords = relatedTitleList(target).filter(latin).map(words)
+  // A numeral or a season word naming the season (`II`, `Season 2`, `S2`).
+  const installmentWords = (text) => words(text).filter((word) => /^(?:ii|iii|iv|vi|vii|viii|ix|season|s\d{1,2})$/.test(word))
+  // One head crossed with another title's subtitle, unless that leaves out a season the head's title or the other one states while
+  // another work's title carries that subtitle without it (`Show: Sub Season 2` and `Show 2: Arc` give no `Show Arc` beside the
+  // first season's `Show: Arc`).
+  const crossings = (cut, titles, others) => titles.flatMap(({ head, rest }) => {
+    const sub = words(rest)
+    const lost = installmentWords(`${cut.rest} ${head}`).filter((word) => others.some((title) => sub.every((w) => title.includes(w)) && !title.includes(word)))
+    return kinds.map((kind) => words(`${cut.head} ${kind} ${rest}`)).filter((name) => !lost.some((word) => !name.includes(word)))
+  })
+  // A related work's own names crossed so (`Show: Arc` and `Show Alt: Subtitle`, as `Show Arc`): that work's spelling, never the target's.
+  const ownWords = owns.map(words)
+  const relatedCrossed = new Set((target?.relatedTitles || []).flatMap((relation) => {
+    const own = cuts((relation?.titles || []).filter(latin))
+    return own.flatMap((cut) => crossings(cut, own, ownWords).map((name) => name.join(' ')))
+  }))
   const crossed = owns.flatMap((own) => {
     const m = split(own)
     const rest = m && own.slice(m[0].length)
     if (!rest || !words(rest.replace(/\([^()]*\)/g, ' ')).some((word) => /^\p{L}+$/u.test(word) && !ROMAN_WORD.test(word) && !SPELLING_FIXED_WORD.test(word) &&
       !GENERIC_TITLE_WORDS.has(word))) return []
-    // Not a spelling a related work's name runs into past the head (`SPY×FAMILY CODE White` of the film `SPY×FAMILY CODE: White`).
-    return heads.flatMap((head) => kinds.map((kind) => ({ words: words(`${head} ${kind} ${rest}`), as: own, headed: true, head: words(head).length })))
-      .filter((name) => name.words.join(' ') !== words(own).join(' ') && !relatedWords.some((other) => other.length > name.head &&
-        other.length <= name.words.length && other.every((word, k) => name.words[k] === word)))
+    // Not a spelling a related work's name runs into past the head (`SPY×FAMILY CODE White` of the film `SPY×FAMILY CODE: White`), nor
+    // one a related work's own names cross to.
+    return heads.flatMap((cut) => crossings(cut, [{ head: m[1], rest }], relatedWords).map((name) => ({ words: name, as: own, headed: true, head: words(cut.head).length })))
+      .filter((name) => name.words.join(' ') !== words(own).join(' ') && !relatedCrossed.has(name.words.join(' ')) &&
+        !relatedWords.some((other) => other.length > name.head && other.length <= name.words.length && other.every((word, k) => name.words[k] === word)))
       .map(({ head, ...name }) => name)
   })
   // Every spelling the target answers to as written (its search titles too) is read first: a line spelling one is not respelled.
@@ -3702,12 +3744,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // installment, not a run `1 - 01`.
   const firstCount = /[\p{L}!?.)\]]\s+0*1\s+[-–—]\s+0*\d/u.test(spaced.split('/').at(-1)) &&
     !allTargetTitles(target).some((alias) => /(?:^|\D)1$/.test(alias.trim())) ? 1 : null
-  // The season words of an own name the line spells (`(Show Seasons 1 & 2) Season 2 - 03`) are the name's, not the line's.
-  const ownMasked = maskLiteralTargetTitles(spaced, target)
+  // The season words of an own name the line spells (`(Show Seasons 1 & 2) Season 2 - 03`) are the name's, not the line's; so are
+  // those of an own name it spells in another romanization, whatever runs on past it (`Shou Season 3 S04` for `Show Season 3`).
+  const ownLine = respelledOwnTitle(spaced, target, true)
+  const ownMasked = maskLiteralTargetTitles(ownLine, target)
   let statedSeason = seasonTokenFromReleaseTitle(spaced) ?? (fileSeason ? Number(fileSeason) : null) ?? statedSeasonFromXNotation(title) ?? firstCount ??
     seasonTokenFromReleaseTitle(ownMasked)
   // Season words only inside an own name the line spells whole are the name's: the line states no season of its own.
-  if (Number.isFinite(statedSeason) && statedSeason !== targetInstallment(target) && seasonWordsOnlyInOwnName(title, ownMasked)) statedSeason = null
+  if (Number.isFinite(statedSeason) && statedSeason !== targetInstallment(target) && seasonWordsOnlyInOwnName(ownLine, ownMasked)) statedSeason = null
   // Season 1 of a name another installment holds, numbered on through its installments to the key (`BLEACH Thousand-Year
   // Blood War S01E37` for the third part's key 11): a streamer filing the parts as one series names the target so.
   const countedName = !evidence && statedSeason === 1 && nameSeasonOneCountsOn(target, title, episode)
@@ -3760,6 +3804,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // A separately named arc is affirmative identity, even when it is not a direct
   // relation in the frozen graph (later arcs are often several hops away).
   if (unownedNamedArc(identityHeadline, allTargetTitles(target))) conflicts.push('wrong_named_arc')
+  // An extra's or a film's line stating two kinds of work in a row beyond its own names (`Show TV OVA`, `Show (TV Special)`, `Show OVA
+  // Special`, `Show Movie Special Edition`): which of the two works it holds is not said.
+  if (['MOVIE', 'OVA', 'ONA', 'SPECIAL'].includes(format) &&
+    /\b(?:tv|ova|oad|ona|movie|film|specials?)[\s-]+(?:ova|oad|ona|movie|film|specials?)\b/i.test(ownMasked.split('/').at(-1).replace(/[()]/g, ' ')) &&
+    ![...allTargetTitles(target), ...(target?.nativeTitles || [])].some((alias) => /\b(?:tv|ova|oad|ona|movie|film|specials?)[\s-]+(?:ova|oad|ona|movie|film|specials?)\b/i.test(alias))) {
+    uncertainties.push('unproven_work_kind')
+  }
   const wantedYear = Number(target?.year)
   const releaseYears = explicitTitleYears(title)
   const candidateIsSeadex = !!candidate?.seadex
@@ -4363,10 +4414,12 @@ function normalizedManifestFiles (manifest) {
  * Movie)`, one collection listing its contents); kind words alone are no work's name (`Show + OVA`), nor is an own title holding
  * the joiner.
  */
-function listsSeveralWorks (segment, target) {
+const listsSeveralWorks = (segment, target) => !!listedWorks(segment, target)
+/** The work names a folder listing several works lists (`listsSeveralWorks`), each as written, or null. */
+function listedWorks (segment, target) {
   const text = String(segment || '')
   // A title joined so itself, own or a related work's (`Kekkai Sensen & Beyond`), is one work.
-  if ([...allTargetTitles(target), ...relatedTitleList(target)].some((title) => /\s[+&]\s/.test(title) && foldAlnum(text).includes(foldAlnum(title)))) return false
+  if ([...allTargetTitles(target), ...relatedTitleList(target)].some((title) => /\s[+&]\s/.test(title) && foldAlnum(text).includes(foldAlnum(title)))) return null
   const chars = [...text.replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')]
   const members = ['']
   let depth = 0
@@ -4375,9 +4428,11 @@ function listsSeveralWorks (segment, target) {
     if (!depth && /[+&]/.test(char) && /\s/.test(chars[i - 1] || '') && /\s/.test(chars[i + 1] || '')) members.push('')
     else members[members.length - 1] += char
   }
-  const names = members.map((member) => writtenAs(member.replace(/\[[^\]]*\]/g, ' ').replace(WORK_KIND, ' '))).filter((name) => /\p{L}{3}/u.test(name))
-  return new Set(names).size >= 2
+  const names = [...new Set(members.map(listedWorkName).filter((name) => /\p{L}{3}/u.test(name)))]
+  return names.length >= 2 ? names : null
 }
+/** A listed work's name, or a file's name before its number, as written, without tags or kind words (`Show OVA [BD]` -> `show`). */
+const listedWorkName = (name) => writtenAs(String(name).replace(/\[[^\]]*\]/g, ' ').replace(WORK_KIND, ' '))
 /**
  * A folder's work name without what trails it (`Show [Group]`, `Show BD [Group]`, `Show - Batch`,
  * `[Group] Show [720p].Mkv`, `Show (1-13) 720p`, `Show (Complete) v2`, `Show (Own Alias)`): a group
@@ -4708,8 +4763,9 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     .filter((segment, i, all) => i === all.length - 1 || !listsSeveralWorks(segment, target)).join('/')
   // The immutable directories above a file are part of its path: a single stated year there
   // (`Piano no Mori (2007) (BD)/Piano no Mori (BD).mkv`) is film-year proof for a file stating
-  // none. Two or more directory years (a `2007 + 2018` collection) name no single work.
-  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).flatMap(explicitTitleYears))]
+  // none. Two or more directory years (a `2007 + 2018` collection) name no single work, nor does a folder listing several works
+  // (`Show (2014) + Show/`).
+  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).filter((segment) => !listsSeveralWorks(segment, target)).flatMap(explicitTitleYears))]
   const contextOpts = directoryYears.length === 1 ? { ...opts, contextTitleYears: directoryYears } : opts
   const pathVerification = verifyBenchmarkCandidate(
     { title: ownPath, isPack: false, infoHash: infoHash || undefined },
@@ -5565,8 +5621,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const sequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'SEQUEL')
   // A package stating the target's own season by its titles and TVDB's alike, and no sequel's (`High School DxD Season 3/`
   // for the entry `High School DxD 3`, TVDB's third season), its files naming no work but the target's own name or a head of
-  // it, holds the target's run and, past it, the one catalogued side story of the target that count fills (its OVA as `- 13`),
-  // out by the line.
+  // it and stating no season, holds the target's run and, past it, the one catalogued side story of the target that count
+  // fills (its OVA as `- 13`), out by the line: only an extra of the target alone (its one serial parent or prequel) running an
+  // episode's length (half the target's, a quarter hour at least); a shorter extra or one shared with another series is no
+  // episode of this run, and the count stays a sequel's.
   const statedSeason = packageName ? seasonTokenFromReleaseTitle(packageName) : null
   const ownSeasonRun = (count) => {
     if (!(statedSeason > 0) || !statesOwnSeason(target, statedSeason, Number(target?.nextEpisode)) ||
@@ -5575,11 +5633,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     const surplus = count - Number(target?.episodes)
     const fills = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'SIDE_STORY' && extrasFormat(relation) &&
       Number(relation.year) > 0 && !premieredAfter(relation, publishedAt) && Number(relation.episodes) === surplus)
-    if (!(surplus >= 1) || fills.length !== 1) return false
+    if (!(surplus >= 1) || fills.length !== 1 || String(fills[0].parents) !== String(Number(target?.anilistId)) ||
+      !(Number(fills[0].duration) >= Math.max(15, Number(target?.duration || 0) / 2))) return false
     const titles = allTargetTitles(target).map((title) => canonicalAlias(title).base)
     return packEpisodeVideos(target, paths).main.every((path) => {
-      const base = canonicalAlias(nameBeforeEpisode(path.split('/').pop())).base
-      return base.length >= 3 && titles.some((own) => own.startsWith(base))
+      const name = path.split('/').pop()
+      const base = canonicalAlias(nameBeforeEpisode(name)).base
+      return base.length >= 3 && titles.some((own) => own.startsWith(base)) && [null, statedSeason].includes(seasonTokenFromReleaseTitle(name) ?? null)
     })
   }
   // The package's name is read as written and, when it spells an own title in another romanization (`Jujutu Kaisen 2&3/`),
@@ -5604,8 +5664,21 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         (reading.statedSeason == null || pkg.count > reading.statedSeason) &&
         runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))))
   }
+  // A folder inside the package listing several works (`Show S2 [BD] + Show [BD]/`, `Show After Story + Show Specials/`), one of
+  // them not the target, holds files whose name says which of them they are only when its files name more than one work
+  // (`Show - 03` beside `Show S2 - 03`); files all of one name (`Show - 01..24`) may be any member's.
+  const ownListed = new Set(allTargetTitles(target).map(listedWorkName))
+  const listingDoubt = selectedVideo.some((file) => {
+    const folders = file.path.split('/').slice(rootFolder ? 1 : 0, -1)
+    const at = folders.findLastIndex((segment) => !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
+    const members = at >= 0 && listedWorks(folders[at], target)
+    if (!members || members.every((member) => ownListed.has(member))) return false
+    const folder = [...(rootFolder ? [rootFolder] : []), ...folders.slice(0, at + 1)].join('/') + '/'
+    return new Set(paths.filter((path) => path.startsWith(folder) && isDeliveryVideoPath(path))
+      .map((path) => listedWorkName(nameBeforeEpisode(path.split('/').pop())))).size < 2
+  })
   const respelledPackage = packageName && respelledOwnTitle(packageName, target, true)
-  if (contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
+  if (listingDoubt || contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
     (respelledPackage && respelledPackage !== packageName && contextDoubt(respelledPackage))) {
     uncertainties.push('manifest_unproven_work_context_identity')
   }
