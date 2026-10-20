@@ -114,6 +114,11 @@ export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
 // retry-until-served policy (`scripts/strict-transport-v11.mjs`). nyaa.si is never answered by
 // NyaaCacheV2, no host deadline cuts a request, the Anime Tosho breaker is off, the TsukiHime
 // route proof lives for one run, and a request that runs out of patience defers its row.
+// A caller that bounds its own requests in time (a scrape receipt's window, the metadata
+// resolver's budget) first has each answer obtained with `prefetchAnswer` (recorded in the
+// out-of-run log, `payload.prefetch`), so its bounded request is a store hit. The report's
+// offline re-execution (scripts/strict-replay.mjs) runs this transport over a replay-only store:
+// each request gets what its row recorded, refusals and abandoned requests included.
 export { STRICT_AUTOGRAB_TRANSPORT_V11 }
 // v2 (transport v9 and v10): a `host_breaker_open` skip is a failed source, and a failed nyaa.si
 // search its NyaaCacheV2 fallback answered inside the host deadline is not.
@@ -1141,6 +1146,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (pending) claimKey()
         return null
       }
+      if (hit.replay) return replayRecordedOutcome(hit.replay)
       const response = storedResponse(hit.entry, hit.bytes, storeRequest.rawUrl)
       let verdict = null
       try { verdict = classify(response, hit.bytes) } catch (_) { verdict = null }
@@ -1160,6 +1166,51 @@ export function createStrictAutoGrabTransport (opts = {}) {
         from: hit.from, fetchedAt: hit.entry.fetchedAt }
       finish(attempt)
       return { value: verdict.value, response, attempt }
+    }
+    // R6: the report's offline re-execution (a replay-only store) reproduces how a recorded request
+    // that got no stored answer ended: the same refusal, or, for a request its caller (or the run's
+    // close) abandoned, waiting until that happens again. Never used by a probe.
+    const replayRecordedOutcome = async (outcome) => {
+      const attempt = servedAttempt(1)
+      record.attempts.push(attempt)
+      record.attemptCount = record.attempts.length
+      state.attemptStarted = now()
+      if (outcome.kind === 'abandoned') {
+        const waitMs = Number(responseStore.abandonedWaitMs) > 0 ? Number(responseStore.abandonedWaitMs) : 120_000
+        let timer = null
+        const unanswered = new Promise((resolve) => { timer = setTimeout(resolve, waitMs) })
+        try {
+          await abortable(unanswered, wakeSignal())
+        } catch (error) {
+          rethrowWake(error)
+        } finally {
+          clearTimeout(timer)
+        }
+        // Nobody ended it: the re-execution waits on an answer the row never got.
+        responseStore.noteMiss?.({ url: storeRequest.url, method: storeRequest.method, reason: 'abandoned_request_awaited' })
+        Object.assign(attempt, { ok: false, error: 'replay_abandoned_request_awaited', retryable: false })
+        finish(attempt)
+        throw Object.assign(new Error(attempt.error), { servedRetryable: false })
+      }
+      Object.assign(attempt, { finishedAt: attempt.startedAt, durationMs: 0, retryable: false })
+      if (Number.isSafeInteger(outcome.status) && outcome.status >= 200 && outcome.status <= 599) {
+        // A refusal (a 4xx kept as no answer) reaches the caller as it did: the same status,
+        // judged by the same `classify` (a search fails, a verification fetch gets the response).
+        const bytes = new Uint8Array(0)
+        const response = new Response([204, 205, 304].includes(outcome.status) ? null : bytes, { status: outcome.status })
+        let verdict = null
+        try { verdict = classify(response, bytes) } catch (_) { verdict = null }
+        Object.assign(attempt, { status: outcome.status, byteLength: 0, sha256: sha256Bytes(bytes) })
+        if (verdict && (verdict.outcome === 'served' || verdict.outcome === 'answer')) {
+          attempt.ok = verdict.outcome === 'served'
+          attempt.error = attempt.ok ? null : String(verdict.error || outcome.error || `HTTP ${outcome.status}`)
+          finish(attempt)
+          return { value: verdict.value, response, attempt }
+        }
+      }
+      Object.assign(attempt, { status: outcome.status ?? null, ok: false, error: String(outcome.error || 'replay_recorded_refusal') })
+      finish(attempt)
+      throw Object.assign(new Error(attempt.error), { servedRetryable: false })
     }
     const storeAnswer = (attempt, response, bytes, number) => {
       if (!storeRequest || !responseStore || !bytes || !storableAnswerStatus(attempt.status)) return
@@ -1539,8 +1590,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * after it): the served policy, recorded in the out-of-run log the probe takes and saves.
    * @param {unknown} input @param {any} init
    */
-  async function fetchOutOfRunServed (input, init) {
-    if (activeRunId) throw new Error('strict_transport_post_cascade_fetch_during_active_run')
+  async function fetchOutOfRunServed (input, init, { prefetch = false } = {}) {
+    if (activeRunId && !prefetch) throw new Error('strict_transport_post_cascade_fetch_during_active_run')
     const method = globalFetchMethod(input, init)
     if (method !== 'GET') throw new Error('strict_transport_post_cascade_fetch_get_required')
     const log = outOfRun
@@ -1553,10 +1604,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
       method,
       transportMethod: 'outOfRunFetch',
       source: 'out_of_run',
-      cascadeRunId: lastClosedRunId,
+      cascadeRunId: prefetch && activeRunId ? activeRunId : lastClosedRunId,
       url: redactUrl(rawUrl),
       request: {
-        payload: { kind: runtimeInputKind(rawUrl, method) },
+        payload: { kind: runtimeInputKind(rawUrl, method), ...(prefetch ? { prefetch: true } : {}) },
         options: traceGlobalFetchOptions(input, init)
       },
       startedAt: new Date(now()).toISOString(),
@@ -2327,6 +2378,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @param {unknown} input
    * @param {any} init
    */
+  /**
+   * v11 (R2): obtain one GET's answer before a caller that bounds its own requests in time asks
+   * for it (a scrape receipt's window, the metadata resolver's budget): retried until served,
+   * never cut by that caller, and stored, so the caller's own request is served from the store at
+   * once and its receipt depends on the answer alone. Recorded in the out-of-run log (bound to the
+   * active run, if any). Resolves false when there is no store to keep the answer in.
+   * @param {string} url
+   */
+  async function prefetchAnswer (url) {
+    if (!deterministic || !responseStore) return false
+    const response = await fetchOutOfRunServed(url, { method: 'GET' }, { prefetch: true })
+    try { await response?.body?.cancel?.() } catch (_) {}
+    return true
+  }
+
   async function fetchPostCascadeVerification (input, init) {
     // v11: the same boundary, under the served policy and recorded in the out-of-run log.
     if (deterministic) return fetchOutOfRunServed(input, init)
@@ -2346,6 +2412,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     getTrace,
     releaseRun,
     fetchPostCascadeVerification,
+    prefetchAnswer,
     takeOutOfRunTrace,
     useAnswerStore,
     get responseStore () { return responseStore },

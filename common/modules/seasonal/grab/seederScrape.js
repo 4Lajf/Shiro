@@ -86,6 +86,17 @@ function decodedCounts (bytes, hashes) {
   return counts
 }
 
+/**
+ * The scrape URLs `fetchSeederScrape` requests for these hashes, in order (one per batch). The
+ * strict benchmark obtains each answer first so the receipt's own bounded window only replays it.
+ * @param {string[]} values @param {{ source?: 'nyaa' | 'sukebei' }} [opts]
+ */
+export function seederScrapeRequestUrls (values, { source = 'nyaa' } = {}) {
+  const config = SOURCE_CONFIG[source]
+  if (!config) throw new Error('Invalid seeder scrape source')
+  return batchesFor(hashesFor(values), config.endpoint).map(batch => urlFor(batch, config.endpoint))
+}
+
 /** Seeder counts in one raw HTTP scrape body for the given hashes; throws when the body is not a scrape reply. */
 export const decodeScrapeCounts = (bytes, hashes) => decodedCounts(bytes, hashesFor(hashes))
 

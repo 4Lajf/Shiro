@@ -284,6 +284,34 @@ export function openResponseStoreReader (dir, { notBefore = null } = {}) {
 }
 
 /**
+ * Every answer of a store directory, all of them per key (R6: the report's offline re-execution
+ * serves each request the exact body its row recorded, even when two lanes stored two answers for
+ * one key). Read-only.
+ * @param {string} dir
+ */
+export function openResponseStoreArchive (dir) {
+  const root = path.resolve(String(dir))
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`response store missing: ${root}`)
+  /** @type {Map<string, any[]>} */
+  const byKey = new Map()
+  for (const entry of createIndexReader(root)()) {
+    const list = byKey.get(entry.key)
+    if (list) list.push(entry)
+    else byKey.set(entry.key, [entry])
+  }
+  let meta = null
+  try { meta = JSON.parse(fs.readFileSync(path.join(root, RESPONSE_STORE_META_FILE), 'utf8')) } catch (_) {}
+  return {
+    dir: root,
+    meta,
+    size: () => byKey.size,
+    /** @param {string} key */
+    entriesFor: key => byKey.get(key) || [],
+    readBody: sha => readStoredBody(root, sha)
+  }
+}
+
+/**
  * Create this run's store (or check a resumed one): its mode, `--reuse-from` and age bound are
  * fixed by the first call and written once to `store.json`, with the reuse age cutoff, so every
  * pass and every lane of the run sees the same answers. A lane coordinator calls this before it

@@ -298,8 +298,9 @@ export function privateTrackerOnlyOutcome (walk) {
  * The inspector owns metadata retrieval and full manifest verification; every result
  * is retained so callers can independently replay the decision, including failures.
  */
-export async function selectVerifiedRelease ({ items, target, settings, initialResult, fullPoolResult, ledger = {}, inspectCandidate, confirmExists = null, picker = pickAcceptableRelease }) {
+export async function selectVerifiedRelease ({ items, target, settings, initialResult, fullPoolResult, ledger = {}, inspectCandidate, confirmExists = null, picker = pickAcceptableRelease, availabilityAsOf = null }) {
   if (typeof inspectCandidate !== 'function') throw new TypeError('inspectCandidate is required')
+  if (availabilityAsOf != null && typeof availabilityAsOf !== 'function') throw new TypeError('availabilityAsOf must be a function')
   if (confirmExists != null && typeof confirmExists !== 'function') throw new TypeError('confirmExists must be a function')
   // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
   // walk cannot deliver still decide whether the size band has a survivor.
@@ -476,8 +477,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       }
     }
     const rawInspection = inspection
-    const availability = await seederAvailability(result.item, inspection?.seederScrape || result.item?.seederScrape,
-      inspection?.preparedPayload)
+    const availabilityReceipt = inspection?.seederScrape || result.item?.seederScrape
+    // `availabilityAsOf` (strict benchmark only): judge a stored tracker receipt as of when it was
+    // taken, so a resumed or pinned row reads the same swarm the receipt measured. The app passes
+    // nothing and judges every receipt against the clock.
+    const availabilityAt = availabilityAsOf ? availabilityAsOf(availabilityReceipt) : null
+    const availability = await seederAvailability(result.item, availabilityReceipt,
+      inspection?.preparedPayload, Number.isFinite(availabilityAt) ? { asOfMs: availabilityAt } : undefined)
     // seederAvailability validates and decodes the exact receipt. Repeating that
     // digest here doubled the work for every inspected candidate.
     if (inspection?.seederScrape && availability.status === 'invalid_evidence') {

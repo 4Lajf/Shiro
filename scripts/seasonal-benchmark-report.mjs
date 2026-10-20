@@ -14,7 +14,10 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import os from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { STRICT_REEXECUTION_VERSION, strictReexecutionIssues, strictRowReexecutable } from './strict-replay.mjs'
 import { sourceDeliveryHealth, tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
 import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import {
@@ -1865,6 +1868,10 @@ const summary = {
     strictReplayRuntimeClockMismatchIds: [],
     strictRelationsArtifactIssues: [],
     strictReplayCandidatePoolTraceMismatchIds: [],
+    // R6 (transport v11): the row's probe re-executed offline from its recorded answers did not
+    // reproduce its pool, pick, skips, walk or status, or asked for an answer the row lacks.
+    strictReexecutionMismatchIds: [],
+    strictReexecutionIssues: {},
     sourceHealthMismatchIds: [],
     unprovenSourceFailureIds: [],
     // Deletion safety (v9): nyaa could not confirm the chosen torrent, so nothing was delivered
@@ -5544,6 +5551,79 @@ function selectedMetadataResolverIssues (fileRecord, selected, progressDir) {
 const manifestPolicySha256 = strictRunManifest.manifest?.strictAutograbPolicy?.policySha256 || null
 const manifestRuntimeClock = strictRunManifest.manifest?.runtimeClock || null
 let canonicalPolicySha256 = null
+
+/**
+ * R6: re-execute every v11 row offline (`library-search-audit.mjs --strict-replay-probes`): the
+ * row's probe runs again with the network blocked, each request served what the row recorded
+ * for it, and must reproduce the row. Split over a few processes; each writes its own result.
+ * @param {number[]} ids
+ */
+async function runStrictReexecution (ids) {
+  const started = Date.now()
+  const lanes = Math.max(1, Math.min(ids.length,
+    Number(process.env.SHIRU_REEXECUTION_LANES) || Math.max(1, Math.min(4, os.cpus().length - 1))))
+  const workDir = path.join(path.dirname(path.resolve(args.out || args.dir)),
+    `.${path.basename(path.resolve(args.dir))}.reexecution-${process.pid}-${Date.now()}`)
+  fs.mkdirSync(workDir, { recursive: true })
+  const audit = path.join(root, '.local', 'scripts', 'library-search-audit.mjs')
+  const hooks = pathToFileURL(path.join(here, 'shiru-node-hooks.mjs')).href
+  const chunks = Array.from({ length: lanes }, () => [])
+  ids.forEach((id, index) => chunks[index % lanes].push(id))
+  /** @type {Record<string, any>} */
+  const rows = {}
+  const failures = []
+  try {
+    await Promise.all(chunks.map((chunk, lane) => new Promise((resolve) => {
+      const out = path.join(workDir, `lane-${lane}.json`)
+      const log = path.join(workDir, `lane-${lane}.log`)
+      const idsFile = path.join(workDir, `lane-${lane}-ids.json`)
+      fs.writeFileSync(idsFile, JSON.stringify(chunk))
+      const logFd = fs.openSync(log, 'w')
+      const child = spawn(process.execPath, ['--max-old-space-size=4096', '--import', hooks, '--experimental-default-type=module', audit,
+        '--strict-replay-probes', out, '--progress', path.resolve(args.dir), '--library', libraryPath,
+        '--replay-ids', idsFile, '--replay-scratch', path.join(workDir, `scratch-${lane}`)],
+      { cwd: root, stdio: ['ignore', logFd, logFd], env: { ...process.env } })
+      child.on('error', (error) => { failures.push(`lane_${lane}_spawn:${error.message}`); resolve() })
+      child.on('exit', (code, signal) => {
+        try { fs.closeSync(logFd) } catch {}
+        if (code !== 0) {
+          let tail = ''
+          try { tail = fs.readFileSync(log, 'utf8').slice(-600) } catch {}
+          failures.push(`lane_${lane}_exit_${signal || code}:${tail.replace(/\s+/g, ' ').trim().slice(-300)}`)
+        }
+        try { Object.assign(rows, JSON.parse(fs.readFileSync(out, 'utf8')).rows || {}) } catch {}
+        resolve()
+      })
+    })))
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true })
+  }
+  return { rows, failures, lanes, durationMs: Date.now() - started }
+}
+
+// Rows the re-execution covers: every v11 row (a cheap scan, the loop below reads each file).
+let strictReexecution = null
+summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'not_applicable', rows: 0 }
+{
+  const reexecutionIds = []
+  for (const entry of reportEntries) {
+    const probePath = probeFiles.get(Number(entry.id))
+    if (!probePath) continue
+    let text = ''
+    try { text = fs.readFileSync(probePath, 'utf8') } catch { continue }
+    if (!text.includes('strict-autograb-transport-v11')) continue
+    try { if (strictRowReexecutable(JSON.parse(text))) reexecutionIds.push(Number(entry.id)) } catch {}
+  }
+  if (reexecutionIds.length && !args.requireCurrentSource) {
+    // A historical checkout cannot re-execute another commit's rows; such a report never certifies.
+    summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'skipped_stale_source', rows: reexecutionIds.length }
+  } else if (reexecutionIds.length) {
+    reportProgress('reexecuting', { completed: 0, total: reexecutionIds.length }, true)
+    strictReexecution = await runStrictReexecution(reexecutionIds)
+    summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'offline_replay', rows: reexecutionIds.length,
+      lanes: strictReexecution.lanes, durationMs: strictReexecution.durationMs, failures: strictReexecution.failures }
+  }
+}
 reportProgress('replaying', { completed: 0, total: reportEntries.length }, true)
 for (const entry of reportEntries) {
   const id = Number(entry.id)
@@ -5584,6 +5664,13 @@ for (const entry of reportEntries) {
     summary.integrity.runManifestRowMismatchIds.push(id)
   }
   if (Number(row.id) !== id) summary.integrity.rowIdMismatchIds.push(id)
+  if (strictReexecution && strictRowReexecutable(row)) {
+    const reexecutionIssues = strictReexecutionIssues(row, strictReexecution.rows[String(id)])
+    if (reexecutionIssues.length) {
+      summary.integrity.strictReexecutionMismatchIds.push(id)
+      summary.integrity.strictReexecutionIssues[String(id)] = reexecutionIssues
+    }
+  }
   const libraryExclusion = exclusionStatus(entry)
   const rowExclusion = exclusionStatus(row)
   if (libraryExclusion !== rowExclusion) summary.integrity.exclusionMismatchIds.push(id)
@@ -6231,6 +6318,7 @@ const integrityFailures =
   summary.integrity.strictReplayRuntimeClockMismatchIds.length > 0 ||
   summary.integrity.strictRelationsArtifactIssues.length > 0 ||
   summary.integrity.strictReplayCandidatePoolTraceMismatchIds.length > 0 ||
+  summary.integrity.strictReexecutionMismatchIds.length > 0 ||
   summary.integrity.sourceHealthMismatchIds.length > 0 ||
   summary.integrity.unprovenSourceFailureIds.length > 0 ||
   summary.integrity.nyaaExistenceUnconfirmedIds.length > 0 ||
@@ -6351,6 +6439,7 @@ line('runtime-cache isolation failures', summary.integrity.strictReplayRuntimeCa
 line('runtime-clock replay failures', summary.integrity.strictReplayRuntimeClockMismatchIds.length)
 line('relations-artifact failures', summary.integrity.strictRelationsArtifactIssues.length)
 line('candidate-pool trace failures', summary.integrity.strictReplayCandidatePoolTraceMismatchIds.length)
+line('offline re-execution failures', `${summary.integrity.strictReexecutionMismatchIds.length} (${summary.run.strictReexecution.mode}, ${summary.run.strictReexecution.rows} rows)`)
 line('source-health receipt failures', summary.integrity.sourceHealthMismatchIds.length)
 line('metadata retry-status failures', summary.integrity.metadataFailureStatusMismatchIds.length)
 line('target-mutation trace failures', summary.integrity.strictReplayTargetMutationMismatchIds.length)
