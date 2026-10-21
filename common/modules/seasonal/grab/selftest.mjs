@@ -16666,4 +16666,30 @@ await okAsync('an own title as written beside a head, a particle and a plural, a
   assert.equal(await resolve(p4k4, '[Grp] Persaga 4 - 07 [720p].mkv', '2011-10-28T18:00:00.000Z'), false, 'twice the absolute less one')
 })
 
+await okAsync('review round 33 pass 2: S1 + 2 packs, completed-series noise, a counted catalog name, an underscored film count', async () => {
+  assert.deepEqual(releaseSeasonSpan('Lantern S1 + 2[Uncensored][Complete][DVD]'), { lo: 1, hi: 2 })
+  assert.equal(releaseSeasonSpan('Lantern S1/02 - Title.mkv'), null, 'a folder and its file')
+  assert.equal(stripTrailingMatchNoise('Lantern The Completed Series').trim(), 'Lantern')
+  const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok
+  // `LANTERN 2` after its one serial prequel `LANTERN` is the second season by its catalog name alone.
+  const second = tgt({ anilistId: 740, titles: ['LANTERN 2', 'Lantern 2nd Stage'], rawSearchTitles: ['LANTERN 2'], format: 'TV', episodes: 13, latestAired: 13,
+    nextEpisode: 1, chainEpisodes: 13, absoluteEpisode: 14, relatedTitles: [{ id: 741, relationType: 'PREQUEL', format: 'TV', episodes: 13, year: 2004, titles: ['LANTERN'] }] })
+  assert.equal(await resolve(second, '[Grp] Lantern Season 2 [English Dub][720x576]'), true, 'the catalog-named season')
+  assert.equal(await resolve(second, '[Grp] Lantern Season 3 [English Dub][720x576]'), false, 'another season')
+  // `Lantern_Movie_08` states the film count as `Lantern Movie 08` does.
+  const film = tgt({ anilistId: 742, titles: ['Lantern Movie 8: Sand Princess', 'Lantern Movie 08'], format: 'MOVIE', episodes: 1, latestAired: 1, nextEpisode: 1,
+    absoluteEpisode: 8, chainEpisodes: 7 })
+  assert.equal(await resolve(film, '[Grp]_Lantern_Movie_08_[9DB3BA85].mp4'), true, 'its count')
+  assert.equal(await resolve(film, '[Grp]_Lantern_Movie_07_[9DB3BA85].mp4'), false, "another film's count")
+})
+
+await okAsync('review round 33 pass 3: a run the title states, not a count before a padded episode', async () => {
+  const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok
+  const show = tgt({ anilistId: 750, titles: ['Lantern Road'], rawSearchTitles: ['Lantern Road'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 3 })
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 01 ~ 04 [1080p][Multiple Subtitle]'), true, 'key 3 inside the run')
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 01 - 07 [1080p][HEVC][AAC]'), true, 'a dashed run')
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 05 ~ 08 [1080p][Multiple Subtitle]'), false, 'a run past the key')
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 2 - 03 [1080p].mkv'), false, 'a count before the padded episode')
+})
+
 console.log(`\n${passed} assertions passed`)

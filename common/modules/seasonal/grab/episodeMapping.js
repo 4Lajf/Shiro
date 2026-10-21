@@ -137,9 +137,8 @@ export function resolveSeasonHint (media, mappings, episode) {
   }
   const edges = media?.relations?.edges || []
   const heads = new Set([romaji, english].map(foldAlnum).filter(Boolean))
-  // ani.zip's season is TVDB's split of the franchise, not AniList's. A direct serial sequel
-  // of the same name that AniList titles as a season at or below that number contradicts it:
-  // a 175-episode first run that TVDB cuts into seasons 1-4 is not "Season 2" when its
+  // ani.zip's season is TVDB's split of the franchise, not AniList's. A direct serial sequel of the same name that AniList titles as a
+  // season at or below that number contradicts it: a 175-episode first run that TVDB cuts into seasons 1-4 is not "Season 2" when its
   // sequel is the entry called `<Name> Season 2`.
   const mapContradicted = fromMap > 1 && edges.some((edge) => edge?.relationType === 'SEQUEL' && serialFormat(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english, ...(edge.node?.synonyms || [])].some((title) => {
@@ -162,12 +161,10 @@ export function resolveSeasonHint (media, mappings, episode) {
       heads.has(foldAlnum(stripSeasonWords(title).body))
     ))
   if (numberedSequel) return 1
-  // An explicitly recorded adaptation root is different from missing metadata.
-  // Finished TV adaptations with source material, a same-franchise sequel/alternate
-  // adaptation, and no predecessor form their own first run. This also covers
-  // named sequels such as Tokyo Ghoul Root A and alternate adaptations such as FMAB.
-  // Do not infer anything from absent/empty relations, an unnamed later arc with a
-  // predecessor, extras, or a source-less standalone title.
+  // An explicitly recorded adaptation root is different from missing metadata. Finished TV adaptations with source material, a
+  // same-franchise sequel/alternate adaptation, and no predecessor form their own first run. This also covers named sequels such as
+  // Tokyo Ghoul Root A and alternate adaptations such as FMAB. Do not infer anything from absent/empty relations, an unnamed later arc
+  // with a predecessor, extras, or a source-less standalone title.
   const hasSource = edges.some((edge) => edge?.relationType === 'SOURCE' &&
     ['MANGA', 'NOVEL', 'ONE_SHOT'].includes(String(edge?.node?.format || '').toUpperCase()))
   const relatedAdaptation = edges.some((edge) => ['SEQUEL', 'ALTERNATIVE'].includes(edge?.relationType) &&
@@ -360,16 +357,14 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
   } = opts
   const fmt = String(format || '').toUpperCase()
   const epCount = Number(episodes)
-  // Unknown length (null/0) is not a film. Airing TV_SHORT Part 2 entries ship
-  // `episodes: null` and must take the cour-offset path — treating them as movie-like
-  // made `Part 2` an installment index (abs=2) and refused continuous S01E13.
+  // Unknown length (null/0) is not a film. Airing TV_SHORT Part 2 entries ship `episodes: null` and must take the cour-offset path —
+  // treating them as movie-like made `Part 2` an installment index (abs=2) and refused continuous S01E13.
   const isMovieLike = fmt === 'MOVIE' || epCount === 1
   const fromMap = absoluteFromMappings(mappings, episode)
   if (!isMovieLike) {
-    // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5)
-    // are not season-relative and poison the installment / wrong_episode gates.
-    // Nothing downstream may guess in their place either — the point is that this
-    // entry's numbering is unknown, not that it is something else (a number TVDB merges included).
+    // Multi-ep OVA/ONA: ani.zip franchise absolutes (3x3 Eyes Seima Densetsu → 5) are not season-relative and poison the installment /
+    // wrong_episode gates. Nothing downstream may guess in their place either — the point is that this entry's numbering is unknown,
+    // not that it is something else (a number TVDB merges included).
     const stated = absoluteNumberOf(mappings?.episodes?.[episode])
     if (
       stated != null &&
@@ -386,9 +381,8 @@ export function resolveAbsoluteEpisodeForTarget (opts = {}) {
     // count would read a segment's number as a key.
     const absolutes = Object.entries(mappings?.episodes || {}).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => absoluteNumberOf(row))
     if (stated != null && absolutes.some((n, i) => i > 0 && n != null && absolutes[i - 1] != null && n - absolutes[i - 1] > 1)) return null
-    // Continuous numbering uses preceding episode counts, never the current season's
-    // length. Season/cour 3+ requires the complete chain: S2's length alone would point
-    // S3E01 back into an earlier season. Explicit mapping data above takes precedence.
+    // Continuous numbering uses preceding episode counts, never the current season's length. Season/cour 3+ requires the complete
+    // chain: S2's length alone would point S3E01 back into an earlier season. Explicit mapping data above takes precedence.
     const part = partSplitFromTitles(titles || [])
     const season = Number(seasonHint)
     const prior = Number(priorPartEpisodes)
@@ -650,16 +644,14 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
     if (!numbers.has(episode)) return null
   }
 
-  // The numbers alone fit a target-only pack that numbers its own extras on (N+1..N+P)
-  // just as well. What separates the shapes is whose title the files carry: the prequel's
-  // (`Tokyo Ghoul re - 13` for `:re 2`, whose prequel is `Tokyo Ghoul:re`), never one the
-  // target owns. A title both entries share proves neither, and bare `01.mkv` files prove
-  // nothing: the folder name alone is how a target-only pack is usually labelled too.
+  // The numbers alone fit a target-only pack that numbers its own extras on (N+1..N+P) just as well. What separates the shapes is whose
+  // title the files carry: the prequel's (`Tokyo Ghoul re - 13` for `:re 2`, whose prequel is `Tokyo Ghoul:re`), never one the target
+  // owns. A title both entries share proves neither, and bare `01.mkv` files prove nothing: the folder name alone is how a target-only
+  // pack is usually labelled too.
   //
-  // A target title read without its bracketed qualifier is still the target's: when
-  // `Mahou Gakuen (2020)` follows `Mahou Gakuen`, files named `Mahou Gakuen - 05` cannot say
-  // which entry they are, so the numbering is not re-read. Prequel titles keep their exact
-  // key only; dropping a qualifier there would widen what counts as the prequel.
+  // A target title read without its bracketed qualifier is still the target's: when `Mahou Gakuen (2020)` follows `Mahou Gakuen`, files
+  // named `Mahou Gakuen - 05` cannot say which entry they are, so the numbering is not re-read. Prequel titles keep their exact key
+  // only; dropping a qualifier there would widen what counts as the prequel.
   const list = (value) => Array.isArray(value) ? value : []
   const strings = (titles) => titles.filter(title => typeof title === 'string')
   const targetKeys = new Set(strings([target?.title, ...list(target?.titles), ...list(target?.rawSearchTitles)])
@@ -735,9 +727,8 @@ export function ownEpisodeRenumbering (number, episode, media) {
   if (!(n > (own > 0 ? own : Number(episode)))) return null
   const edges = media?.relations?.edges || []
   const serial = (edge) => serialFormat(edge?.node)
-  // A first part has no earlier part to number on from: a number past its own count is TVDB
-  // counting the franchise's specials into its absolute list (`Ai Tenchi Muyo! - 51-55` read
-  // as episodes 41-45), or, beside a serial sequel, the sequel's numbering.
+  // A first part has no earlier part to number on from: a number past its own count is TVDB counting the franchise's specials into its
+  // absolute list (`Ai Tenchi Muyo! - 51-55` read as episodes 41-45), or, beside a serial sequel, the sequel's numbering.
   const prequels = edges.filter((edge) => edge?.relationType === 'PREQUEL')
   const laterSeason = prequels.length > 0 && [media?.title?.romaji, media?.title?.english]
     .some((title) => (declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season) > 1)
@@ -858,21 +849,19 @@ export function sceneNumberingFromMappings (mappings, episode) {
   const season = Number(row?.seasonNumber)
   const number = Number(row?.episodeNumber)
   if (!Number.isInteger(season) || season < 0 || !Number.isInteger(number) || number < 1) return null
-  // A special (an AniDB `S#` key) TVDB counts among this season's regular episodes at this key's
-  // AniList number (`Outlaw Star`: S2 is TVDB's S01E23, key 23 its S01E25): a group numbering by
-  // TVDB names that special `- 23`. Only where TVDB runs ahead of AniList by exactly the specials it
-  // counts before this key (not extras TVDB files beside the episodes they came with).
+  // A special (an AniDB `S#` key) TVDB counts among this season's regular episodes at this key's AniList number (`Outlaw Star`: S2 is
+  // TVDB's S01E23, key 23 its S01E25): a group numbering by TVDB names that special `- 23`. Only where TVDB runs ahead of AniList by
+  // exactly the specials it counts before this key (not extras TVDB files beside the episodes they came with).
   const specials = Object.entries(rows).filter(([key, value]) => !/^\d+$/.test(key) && Number(value?.seasonNumber) === season)
   const counted = season >= 1 && number > k && specials.filter(([, value]) => Number(value?.episodeNumber) < number).length === number - k &&
     specials.find(([, value]) => Number(value?.episodeNumber) === k)
   if (counted) {
     return { season, episode: number, sameNumberKey: null, sameNumberSeason: season, sameNumberAirDate: episodeRowAirDate(counted[1]), shift: 'counted' }
   }
-  // TVDB counting broadcast slots that each hold several of AniList's episodes (half-episode
-  // pairs aired together, a week of daily shorts: `NEET Kunoichi`, `Onipan!`): most keys share
-  // their TVDB number with another, and a release numbered by the slot names a later key by any
-  // number. A lone merged pair (a double premiere TVDB lumps into one: `Tensei Shitara Ken Deshita`,
-  // `Ao no Hako`) is a filing choice the streams do not follow; their numbers stay AniList's.
+  // TVDB counting broadcast slots that each hold several of AniList's episodes (half-episode pairs aired together, a week of daily
+  // shorts: `NEET Kunoichi`, `Onipan!`): most keys share their TVDB number with another, and a release numbered by the slot names a
+  // later key by any number. A lone merged pair (a double premiere TVDB lumps into one: `Tensei Shitara Ken Deshita`, `Ao no Hako`) is
+  // a filing choice the streams do not follow; their numbers stay AniList's.
   const shared = numbered.filter((r) => numbered.some((o) => o.key !== r.key && o.season === r.season && o.episode === r.episode))
   const groups = new Set(shared.map((r) => `${r.season}|${r.episode}`))
   const slots = groups.size >= 2 && shared.length * 2 >= numbered.length
@@ -887,8 +876,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
   // The TVDB season a later key would carry this key's number in: this key's own, or for a key
   // TVDB files as a special, the season its regular episodes resume in.
   const laterSeason = season >= 1 ? season : later[0]?.season
-  // A key of the same broadcast (aired the same day: the other half of this key's slot) is this
-  // key's slot, not a later one.
+  // A key of the same broadcast (aired the same day: the other half of this key's slot) is this key's slot, not a later one.
   const aired = Date.parse(episodeRowAirDate(row) || '')
   const sameBroadcast = (r) => Number.isFinite(aired) && Math.abs(Date.parse(episodeRowAirDate(r.row) || '') - aired) <= DAY_MS
   // Where AniList counts the prologue TVDB files as a special, every later key carries the number before it, aired
@@ -928,11 +916,10 @@ export function targetCalendarFacts (media, mappings, episode, chain = null) {
   const next = Number.isInteger(Number(episode)) ? at(Number(episode) + 1) : null
   const startAirDate = mediaStartAirDate(media)
   const aired = row ? episodeRowAirDate(row) : null
-  // A stream running a broadcast week ahead of the channel ani.zip dates (AniList's premiere
-  // days before key 1's ani.zip date: `Jantama Pong` streamed from 2 April, TVDB and AniDB date
-  // its first episode 8 April) runs ahead by as much on every episode: the episode aired that
-  // much earlier than its row says. A lead beyond a week is a pre-premiere screening of the first
-  // episodes, not the stream's schedule, and moves nothing.
+  // A stream running a broadcast week ahead of the channel ani.zip dates (AniList's premiere days before key 1's ani.zip date: `Jantama
+  // Pong` streamed from 2 April, TVDB and AniDB date its first episode 8 April) runs ahead by as much on every episode: the episode
+  // aired that much earlier than its row says. A lead beyond a week is a pre-premiere screening of the first episodes, not the stream's
+  // schedule, and moves nothing.
   const first = at(1) ? Date.parse(episodeRowAirDate(at(1)) || '') : NaN
   const lead = Number.isFinite(first) && startAirDate ? first - Date.parse(startAirDate) : 0
   const episodeAirDate = aired && lead > AIRDATE_MARGIN_MS && lead <= STREAM_LEAD_MAX_MS
@@ -1355,13 +1342,11 @@ export function allowedSearchEpisodes (target) {
     if (!out.includes(v)) out.push(v)
   }
 
-  // Single-entry SPECIAL/OVA with a TV-slot synonym: seasonal `nextEpisode` is a
-  // placeholder 1. Accepting/searching it grabs parent-series ep 1 instead of the
-  // extras entry (`Momentary Lily - 01` ≠ `Episode 14`).
+  // Single-entry SPECIAL/OVA with a TV-slot synonym: seasonal `nextEpisode` is a placeholder 1. Accepting/searching it grabs
+  // parent-series ep 1 instead of the extras entry (`Momentary Lily - 01` ≠ `Episode 14`).
   //
-  // Written as "not more than one" rather than `<= 1`: a target assembled without
-  // `latestAired` compares NaN, `NaN <= 1` is false, and the whole guard would quietly
-  // switch itself off on the targets it exists to protect.
+  // Written as "not more than one" rather than `<= 1`: a target assembled without `latestAired` compares NaN, `NaN <= 1` is false, and
+  // the whole guard would quietly switch itself off on the targets it exists to protect.
   const tvSlotOnly = hasTvSlot && !isMultiEpisode(target)
 
   if (numbering === 'absolute') {
@@ -1411,8 +1396,7 @@ export function preferredSearchEpisode (target) {
   if (target.episodeNumbering === 'absolute' || target.episodeNumbering === 'offset') {
     return allowed[0]
   }
-  // TV-slot SPECIAL/OVA: Nyaa numbers the parent series episode (`Momentary Lily - 14`),
-  // not seasonal 01 of the AniList extras entry.
+  // TV-slot SPECIAL/OVA: Nyaa numbers the parent series episode (`Momentary Lily - 14`), not seasonal 01 of the AniList extras entry.
   const tvSlot = Number(target.tvSlotEpisode)
   if (Number.isFinite(tvSlot) && tvSlot > 0 && allowed.includes(tvSlot)) return tvSlot
   // Default: seasonal first (fansub S2 packs use 01/02). Absolute stays in allowedSearchEpisodes as fallback.

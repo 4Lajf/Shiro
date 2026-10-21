@@ -3837,8 +3837,8 @@ export function stripTrailingMatchNoise (title) {
     ' '
   )
   s = s.replace(/\s*[-–:~]\s*(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
-  // Bare pack tag with no dash (`Mobile Suit SD Gundam Batch`) — same noise as `- Batch`.
-  s = s.replace(/\s+(?:Batch|Complete|Int[eé]grale?)\s*$/i, ' ')
+  // Bare pack tag with no dash (`Mobile Suit SD Gundam Batch`, `Show The Completed Series`) — same noise as `- Batch`.
+  s = s.replace(/\s+(?:Batch|(?:the\s+)?Completed?\s+(?:Series|Collection)|Complete|Int[eé]grale?)\s*$/i, ' ')
   // Format tag after a dash: "Onboro Film (Broken Down Film) - Movie".
   s = s.replace(/\s+[-–—]\s+(?:Movies?|Films?)\s*$/i, ' ')
   // Pack "series + extras" suffixes: "+ OVAs", "+ Specials", "+ Movie + OVAs".
@@ -5783,6 +5783,9 @@ export function releaseSeasonSpan (title) {
   const seasons = [...t.matchAll(/\bS(?:eason)?\s*(\d{1,2})\b/gi)].map((m) => Number(m[1])).filter((n) => n > 0)
   const joined = /\bS(?:eason)?\s*\d{1,2}\s*[+&~]/i.test(t)
   if (joined && seasons.length >= 2) return { lo: Math.min(...seasons), hi: Math.max(...seasons) }
+  // "S1 + 2": the second number bare (a slash joins nothing here: `S1/02 - Title.mkv` is a folder and its file).
+  const sBare = t.match(/\bS\s*(\d{1,2})\s*[+&]\s*(\d{1,2})\b/i)
+  if (sBare && +sBare[2] > +sBare[1]) return { lo: +sBare[1], hi: +sBare[2] }
   return null
 }
 /**

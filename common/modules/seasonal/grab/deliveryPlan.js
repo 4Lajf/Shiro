@@ -138,11 +138,9 @@ function runtimeProofNumber (value, min = 0) {
 }
 
 const RUNTIME_PROOF_RELATED_LIMIT = 32
-// Relations the worker's file mapping reads structurally: prequelContinuousPackMapping needs
-// the one serial PREQUEL (and every serial SEQUEL, which makes the pack ambiguous), and the
-// manifest verifier reads PARENT (and PREQUEL / SEQUEL) as the target's own series. A
-// snapshot that dropped one past the cap would judge a file in the worker differently from
-// how inspection judged it on the full target.
+// Relations the worker's file mapping reads structurally: prequelContinuousPackMapping needs the one serial PREQUEL (and every serial
+// SEQUEL, which makes the pack ambiguous), and the manifest verifier reads PARENT (and PREQUEL / SEQUEL) as the target's own series. A
+// snapshot that dropped one past the cap would judge a file in the worker differently from how inspection judged it on the full target.
 const RUNTIME_PROOF_STRUCTURAL_RELATIONS = new Set(['PREQUEL', 'SEQUEL', 'PARENT'])
 
 /**
@@ -400,9 +398,8 @@ export function seasonalDeliveryPlan (target, releaseTitle, opts = {}) {
     // mixed pack. This is what keeps a split-cour selection from downloading its sibling too.
     : Number.isFinite(resolvedEpisode) && resolvedEpisode > 0
       ? [resolvedEpisode]
-    // `mappedEpisode` is the season-continuous number from ani.zip (a Part 2 entry's
-    // episode 1 is often file 13). The resolver already accepts it; omitting it here
-    // made a correctly matched release fall through to whole-pack selection at delivery.
+    // `mappedEpisode` is the season-continuous number from ani.zip (a Part 2 entry's episode 1 is often file 13). The resolver already
+    // accepts it; omitting it here made a correctly matched release fall through to whole-pack selection at delivery.
     : [target?.nextEpisode, target?.mappedEpisode, target?.absoluteEpisode, target?.tvSlotEpisode]
       .map(Number)
       .filter((n) => Number.isFinite(n) && n > 0)
@@ -555,9 +552,8 @@ function pathHasIncompatibleEpisodeLead (path, wanted) {
  * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[] }}
  */
 function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
-  // `Movies/` is a strong contradiction for S01E01, but it is the expected directory for
-  // a movie target. The worker carries a season hint, not a media-format snapshot, so apply
-  // package-partition vetoes only where a positive season gives that distinction meaning.
+  // `Movies/` is a strong contradiction for S01E01, but it is the expected directory for a movie target. The worker carries a season
+  // hint, not a media-format snapshot, so apply package-partition vetoes only where a positive season gives that distinction meaning.
   const seasonScoped = Number.isFinite(Number(opts.seasonHint)) && Number(opts.seasonHint) > 0
   if (opts.extrasTarget) {
     return { selectedFileIndexes: [...indexes], rejectedFileIndexes: [] }
@@ -598,9 +594,8 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
  * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[] }}
  */
 export function seasonalWantedFileSelection (names, episodes, opts = {}) {
-  // Only video files deliver an episode, and a file marked as the number's extra (`Ep 13 Epilogue`,
-  // `EP13 Commentary`) gives way to a plain file stating it; for an extra, the other way round (`OVA/Show OVA - 01`
-  // beside the series' `Show - 01`).
+  // Only video files deliver an episode, and a file marked as the number's extra (`Ep 13 Epilogue`, `EP13 Commentary`) gives way to a
+  // plain file stating it; for an extra, the other way round (`OVA/Show OVA - 01` beside the series' `Show - 01`).
   let selected = wantedEpisodeFileIndexes(
     names,
     episodes,
@@ -741,9 +736,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     targetTitles: [...(opts.target?.titles || []), ...(opts.target?.rawSearchTitles || [])]
   }
   const intentEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
-  // A later season in a pack numbered on from its direct prequel: its episode n is file
-  // P+n, and the local number n is the prequel's. The verifier vetoes the local file;
-  // asking for the offset number here is what lets delivery find the right one.
+  // A later season in a pack numbered on from its direct prequel: its episode n is file P+n, and the local number n is the prequel's.
+  // The verifier vetoes the local file; asking for the offset number here is what lets delivery find the right one.
   const continuousPack = opts.target && !selectionOpts.extrasTarget && intentEpisodes.length
     ? prequelContinuousPackMapping(opts.target, names,
       { headlines: [opts.candidate?.title, Array.isArray(manifest) ? null : manifest?.name] })
@@ -762,9 +756,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       opts.target?.tvSlotEpisode, continuousPack?.status === 'mapped' ? continuousPack.packEpisode : null].map(Number))
     if (wantedEpisodes.length && wantedEpisodes.every((episode) => keyNumbers.has(Number(episode))) &&
       filenameSelection.selectedFileIndexes.length > 1 && opts.target && opts.candidate) {
-      // A numbered interview or alternate cut can resemble the requested episode.
-      // Narrow only when exactly one file proves the entire target independently;
-      // duplicate valid encodes and multi-episode requests retain their ambiguity.
+      // A numbered interview or alternate cut can resemble the requested episode. Narrow only when exactly one file proves the entire
+      // target independently; duplicate valid encodes and multi-episode requests retain their ambiguity.
       const proofs = filenameSelection.selectedFileIndexes.map(index => ({ index, proof: proveFiles([index]) }))
         .filter(({ proof }) => proof.verdict === 'verified')
       // Of the files proving it, one stating the episode alone beats one stating a range holding it (`- 01-12`: a clip or a
@@ -803,9 +796,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         return true
       })
       if (contradicts) {
-        // A local episode number can point into the wrong season of an absolute
-        // batch. Remove contradicted choices before trying frozen alternatives;
-        // recovery below still requires one fully verified replacement file.
+        // A local episode number can point into the wrong season of an absolute batch. Remove contradicted choices before trying frozen
+        // alternatives; recovery below still requires one fully verified replacement file.
         filenameSelection.rejectedFileIndexes.push(...filenameSelection.selectedFileIndexes)
         filenameSelection.selectedFileIndexes = []
       }
@@ -845,12 +837,11 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
           selectionVetoed: false, usedFileIndexHint: false, fileIndexHintStatus: hint.fileIndexHintStatus }
       }
     }
-    // A torrent holding a single video has nothing else to deliver: when the filename reader finds
-    // no episode in it (a film, a four-digit episode), reads the requested one or the file states a
-    // range holding it (`- 376-377`), it is selected whenever the full manifest oracle proves it for
-    // the requested episode. Never turn an empty multi-episode selection or a multi-video pack into
-    // this fallback, nor a file the reader rejected with no number or read only another episode in
-    // (`White Album 2 - 07` for episode 4).
+    // A torrent holding a single video has nothing else to deliver: when the filename reader finds no episode in it (a film, a
+    // four-digit episode), reads the requested one or the file states a range holding it (`- 376-377`), it is selected whenever the
+    // full manifest oracle proves it for the requested episode. Never turn an empty multi-episode selection or a multi-video pack into
+    // this fallback, nor a file the reader rejected with no number or read only another episode in (`White Album 2 - 07` for episode
+    // 4).
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
     const movie = String(opts.target?.format || '').toUpperCase() === 'MOVIE'
     const onlyWork = (movie || Number(opts.target?.episodes) === 1) && Number(opts.target?.nextEpisode) === 1
@@ -1053,13 +1044,11 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       const unnumberedStandaloneExtra = ['OVA', 'ONA'].includes(String(proof?.target?.format || '').toUpperCase()) &&
         Number(proof?.target?.episodes) === 1 && Number(proof?.target?.nextEpisode) === 1 &&
         soleVideoIndex.length === 1
-      // A selector hint or candidate hash cannot stand in for the worker's actual
-      // torrent identity. Consider every video so duplicate target files still veto.
-      // Filter impossible episode labels first: the full oracle walks the manifest,
-      // so running it for every unrelated episode in a large pack would be quadratic.
-      // A target can allow both seasonal and absolute episode labels. The worker
-      // may only claim files for the numbering actually requested by this stage
-      // intent; the other allowed label is not a duplicate of the requested one.
+      // A selector hint or candidate hash cannot stand in for the worker's actual torrent identity. Consider every video so duplicate
+      // target files still veto. Filter impossible episode labels first: the full oracle walks the manifest, so running it for every
+      // unrelated episode in a large pack would be quadratic. A target can allow both seasonal and absolute episode labels. The worker
+      // may only claim files for the numbering actually requested by this stage intent; the other allowed label is not a duplicate of
+      // the requested one.
       const catalogEpisode = catalogProof?.episodeProof
       const owned = proof && validIntent && referenceMatched && actualHash === proof.candidate.infoHash
         ? files.flatMap((file, index) => isVideoFilePath(names[index]) &&
@@ -1086,9 +1075,8 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
     const normalMatches = seasonalWantedFileSelection(names, wanted, {
       seasonHint: intent?.seasonHint
     }).selectedFileIndexes
-    // `wantedEpisodeFileIndexes` has deliberate liveness fallbacks for extras. Never use a
-    // selector result alone as proof: a target mapping requires an explicitly parsed episode
-    // number from this exact filename as well.
+    // `wantedEpisodeFileIndexes` has deliberate liveness fallbacks for extras. Never use a selector result alone as proof: a target
+    // mapping requires an explicitly parsed episode number from this exact filename as well.
     const explicitSelected = normalMatches.filter((index) => {
       if (!selected.has(index) || !isVideoFilePath(names[index])) return false
       const episodes = episodesFromFileName(names[index])
@@ -1123,14 +1111,12 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
     }
     if (proof && String(proof.target?.format).toUpperCase() === 'ONA' &&
         !seasonalTargetIsExtra(proof.target)) {
-      // A primary ONA uses ordinary episode selection, but its worker mapping
-      // still needs the same work/season/file proof as the benchmark. A filename
-      // number alone can belong to a sibling ONA in a shared pack.
+      // A primary ONA uses ordinary episode selection, but its worker mapping still needs the same work/season/file proof as the
+      // benchmark. A filename number alone can belong to a sibling ONA in a shared pack.
       const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
       const catalogReference = opts.catalogReferences?.get(`${target.targetMediaId}:${target.targetEpisode}`)
-      // Unselected files the oracle would also prove for this episode still veto: a pack
-      // holding two of them does not say which one is the target's.
-      // (A continuous pack's local number names the prequel's file instead.)
+      // Unselected files the oracle would also prove for this episode still veto: a pack holding two of them does not say which one is
+      // the target's. (A continuous pack's local number names the prequel's file instead.)
       const pool = continuousPack?.status === 'mapped' ? explicitSelected
         : [...new Set([...explicitSelected, ...names.flatMap((name, index) => isVideoFilePath(name) &&
           episodesFromFileName(name).some((episode) => wanted.includes(episode)) ? [index] : [])])]
@@ -1151,10 +1137,9 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
     claims.push({ fileIndex: explicitSelected[0], ...target })
   }
 
-  // An AniList target is allowed to have exactly one literal file proof.  The same target
-  // can arrive through both reset and mapped/absolute numbering, and those two delivery
-  // intents may resolve to different files in a pack.  Picking whichever finishes first
-  // would make a wrong episode look ready, so suppress the target as a whole instead.
+  // An AniList target is allowed to have exactly one literal file proof. The same target can arrive through both reset and
+  // mapped/absolute numbering, and those two delivery intents may resolve to different files in a pack. Picking whichever finishes
+  // first would make a wrong episode look ready, so suppress the target as a whole instead.
   const byTarget = new Map()
   for (const claim of claims) {
     const key = `${claim.targetMediaId}:${claim.targetEpisode}`
@@ -1175,8 +1160,7 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       })
       continue
     }
-    // Repeated equivalent intents are harmless. Keep one deterministic claim for the
-    // later cross-target/file collision check.
+    // Repeated equivalent intents are harmless. Keep one deterministic claim for the later cross-target/file collision check.
     targetUniqueClaims.push(targetClaims[0])
   }
 

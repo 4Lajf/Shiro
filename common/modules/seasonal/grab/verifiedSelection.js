@@ -7,40 +7,29 @@ import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAt
 import { allowsUntrustedDownloads } from './filters.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 
-// v7: the picker it drives may now take a release above the size ceiling when nothing in
-// band survives — the smallest live one, or one within 1.25x of it for a named health reason
-// (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each re-pick
-// re-runs that override over the rows still alive, so a release the walk measured dead is
-// never re-picked and never the release it measures from. Once an in-band attempt ends
-// in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
-// with the strict ceiling. So do they when the pool holds an in-band row this walk can never
-// deliver (an NZB, or a torrent without a v1 infoHash) that the picker still accepts
-// (see bandSurvivesOutsideWalk). And a narrowed re-pick that lands on the RAW /
-// non-English pass keeps the oversized tier shut unless the full-pool pick itself came from
-// that pass (see fullPoolFallbackLanguage). Every result carries sizeBandHold, which says
-// whether (and why) the band was held, so an over_size_band ending gets accurate copy.
-// The oversized tier admits only rows the listing verifier calls `verified` for the target
-// (oversizeListingVerified in pick.js), proven from the catalog's literal titles
-// (rawSearchTitles, or a production target's oversizeIdentity), with the alias-ownership
-// ledger the target carries (aliasOwners: listAliasOwnershipIndex over the user's whole list
-// and its relation nodes, the definition the benchmark applies to its frozen library; the
-// ledgers are equal only when the list holds the library); every re-pick runs that same gate. No delivery was
-// recorded under v7 before the gate landed, so the version is unchanged.
-// v8: deletion safety. When the caller supplies `confirmExists`, every candidate whose identity
-// is a nyaa / sukebei torrent is checked against nyaa itself before it is inspected (see
-// nyaaExistence.js). A deleted torrent (404/410) is refused as `deleted_on_nyaa`, which proves
-// it unusable, and the walk moves on; an unconfirmed one (network error, timeout, any other
-// status) ends the walk with `existence_unconfirmed` and nothing delivered, so the next poll
-// retries it and no oversized release is ever taken in its place. Every attempt then carries
-// its `existence` receipt (null when the candidate has no nyaa identity). An unconfirmed
-// candidate after an earlier files-verified, availability-unknown one ends the walk on that
-// earlier one (`continuationReason: 'existence_unconfirmed'`), as running out of candidates would.
-// A deleted listing leaves the pool in every form (its NZBs too), so it never holds the band.
-// Where AutoGrab requires trust, a torrent its tracker does not mark trusted got past the gate
-// on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's `exists`
-// receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every
-// walk recorded under v8 ran with untrusted downloads allowed, so the version is unchanged.
-// v10: liveness and walk budget.
+// v7: the picker it drives may now take a release above the size ceiling when nothing in band survives — the smallest live one, or one
+// within 1.25x of it for a named health reason (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each
+// re-pick re-runs that override over the rows still alive, so a release the walk measured dead is never re-picked and never the release
+// it measures from. Once an in-band attempt ends in anything but a proven-unusable outcome (see IN_BAND_UNUSABLE_REASONS), re-picks run
+// with the strict ceiling. So do they when the pool holds an in-band row this walk can never deliver (an NZB, or a torrent without a v1
+// infoHash) that the picker still accepts (see bandSurvivesOutsideWalk). And a narrowed re-pick that lands on the RAW / non-English
+// pass keeps the oversized tier shut unless the full-pool pick itself came from that pass (see fullPoolFallbackLanguage). Every result
+// carries sizeBandHold, which says whether (and why) the band was held, so an over_size_band ending gets accurate copy. The oversized
+// tier admits only rows the listing verifier calls `verified` for the target (oversizeListingVerified in pick.js), proven from the
+// catalog's literal titles (rawSearchTitles, or a production target's oversizeIdentity), with the alias-ownership ledger the target
+// carries (aliasOwners: listAliasOwnershipIndex over the user's whole list and its relation nodes, the definition the benchmark applies
+// to its frozen library; the ledgers are equal only when the list holds the library); every re-pick runs that same gate. No delivery
+// was recorded under v7 before the gate landed, so the version is unchanged. v8: deletion safety. When the caller supplies
+// `confirmExists`, every candidate whose identity is a nyaa / sukebei torrent is checked against nyaa itself before it is inspected
+// (see nyaaExistence.js). A deleted torrent (404/410) is refused as `deleted_on_nyaa`, which proves it unusable, and the walk moves on;
+// an unconfirmed one (network error, timeout, any other status) ends the walk with `existence_unconfirmed` and nothing delivered, so
+// the next poll retries it and no oversized release is ever taken in its place. Every attempt then carries its `existence` receipt
+// (null when the candidate has no nyaa identity). An unconfirmed candidate after an earlier files-verified, availability-unknown one
+// ends the walk on that earlier one (`continuationReason: 'existence_unconfirmed'`), as running out of candidates would. A deleted
+// listing leaves the pool in every form (its NZBs too), so it never holds the band. Where AutoGrab requires trust, a torrent its
+// tracker does not mark trusted got past the gate on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's
+// `exists` receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every walk recorded under v8 ran with
+// untrusted downloads allowed, so the version is unchanged. v10: liveness and walk budget.
 // - A torrent whose `private` flag is set and that announces no public tracker (an Anime Tosho
 //   mirror of a BakaBT upload, its announce URL a personal passkey) is refused as
 //   `private_tracker_only`, which proves it unusable: nobody outside that tracker can download
@@ -70,10 +59,9 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 //   gate: an unspanned season pack the listing verifier calls ambiguous was delivered in band
 //   before, and must not become undeliverable for being measured more exactly. A pack-tier
 //   attempt never holds the band: by the listing it was above the ceiling all along.
-// Every result also carries `privatelyAvailable`: one record per release refused as
-// `private_tracker_only` (see privatelyAvailableRecord), so the app keeps the fact that the
-// episode exists on a private tracker without downloading it. No decision changes, so the
-// version is unchanged.
+// Every result also carries `privatelyAvailable`: one record per release refused as `private_tracker_only` (see
+// privatelyAvailableRecord), so the app keeps the fact that the episode exists on a private tracker without downloading it. No decision
+// changes, so the version is unchanged.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
@@ -336,10 +324,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   if (typeof inspectCandidate !== 'function') throw new TypeError('inspectCandidate is required')
   if (availabilityAsOf != null && typeof availabilityAsOf !== 'function') throw new TypeError('availabilityAsOf must be a function')
   if (confirmExists != null && typeof confirmExists !== 'function') throw new TypeError('confirmExists must be a function')
-  // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the
-  // walk cannot deliver still decide whether the size band has a survivor.
-  // A release nyaa deleted leaves the pool whole (see the deleted branch below), so both are
-  // recomputed there.
+  // `items` is the whole discovery pool the initial pick ranked, NZB rows included: rows the walk cannot deliver still decide whether
+  // the size band has a survivor. A release nyaa deleted leaves the pool whole (see the deleted branch below), so both are recomputed
+  // there.
   let pool = Array.isArray(items) ? items : []
   let undeliverable = pool.filter(item => !deliverableHash(item))
   let undeliverableProbed = false
@@ -353,23 +340,19 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let terminalResult = null
   let unknownFallback = null
   let holdSizeBand = false
-  // Why the band is held, for the failure copy: 'attempt' when an in-band release was tried
-  // and not proven unusable, 'undeliverable' when only an in-band row this walk can never
-  // attempt (an NZB, or a hashless torrent) keeps it alive. A walk that ends at
-  // over_size_band with this still null was not held: its in-band releases were proven
-  // unusable (or it never had one) and the picker refused the larger rows on its own terms.
+  // Why the band is held, for the failure copy: 'attempt' when an in-band release was tried and not proven unusable, 'undeliverable'
+  // when only an in-band row this walk can never attempt (an NZB, or a hashless torrent) keeps it alive. A walk that ends at
+  // over_size_band with this still null was not held: its in-band releases were proven unusable (or it never had one) and the picker
+  // refused the larger rows on its own terms.
   /** @type {'attempt' | 'undeliverable' | null} */
   let sizeBandHold = null
-  // Which language pass the full pool's pick came from. Every re-pick here is drawn from a
-  // narrower pool (deliverable rows minus attempted hashes), so once the English rows are
-  // gone it falls through to the RAW / non-English pass, which the full pool never reaches
-  // while it holds an accepted English row. Opening the oversized tier there would download
-  // a release the full-pool picker refuses outright (it reports no_seeders). Only when the
-  // full-pool pick itself came from that pass may a narrowed re-pick open it there. The
-  // caller's initialResult is the full-pool pick, unless the caller says otherwise with
-  // `fullPoolResult` (the NZB screen hands over a re-pick from an already narrowed pool);
-  // without either, the walk's own first pick is the reference only when it saw the whole
-  // pool (no undeliverable rows), else it holds.
+  // Which language pass the full pool's pick came from. Every re-pick here is drawn from a narrower pool (deliverable rows minus
+  // attempted hashes), so once the English rows are gone it falls through to the RAW / non-English pass, which the full pool never
+  // reaches while it holds an accepted English row. Opening the oversized tier there would download a release the full-pool picker
+  // refuses outright (it reports no_seeders). Only when the full-pool pick itself came from that pass may a narrowed re-pick open it
+  // there. The caller's initialResult is the full-pool pick, unless the caller says otherwise with `fullPoolResult` (the NZB screen
+  // hands over a re-pick from an already narrowed pool); without either, the walk's own first pick is the reference only when it saw
+  // the whole pool (no undeliverable rows), else it holds.
   const reference = fullPoolResult !== undefined ? fullPoolResult : initialResult
   let fullPoolFallbackLanguage = reference ? !!(reference.ok && reference.item?.fallbackLanguage) : null
   const trustRequired = !!target && !!settings && !allowsUntrustedDownloads(target, settings)
@@ -394,13 +377,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
       const learnt = { attemptedFamilies, overBand: [...sizeRefused.keys()],overBandVerified: sizeRefusedVerified, overBandBytes: sizeRefusedBytes }
-      // An in-band attempt failed without proving the release unusable (transient
-      // metadata failure, unproven manifest, unmeasured swarm). Unmeasured is not dead,
-      // so the band still has a survivor and the picker's oversized tier must not run:
-      // keep looking for a better-evidenced in-band copy, never an oversized one.
-      // The re-pick pool excludes rows the walk cannot deliver. If one of them is an in-band
-      // release the picker accepts, the band has a survivor all the same. Probed once, at the
-      // first re-pick that could otherwise open the oversized tier; a probe that throws holds.
+      // An in-band attempt failed without proving the release unusable (transient metadata failure, unproven manifest, unmeasured
+      // swarm). Unmeasured is not dead, so the band still has a survivor and the picker's oversized tier must not run: keep looking for
+      // a better-evidenced in-band copy, never an oversized one. The re-pick pool excludes rows the walk cannot deliver. If one of them
+      // is an in-band release the picker accepts, the band has a survivor all the same. Probed once, at the first re-pick that could
+      // otherwise open the oversized tier; a probe that throws holds.
       if (!holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
         undeliverableProbed = true
         try {
@@ -441,10 +422,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       if (gate) {
         attempts.push({ result, inspection: null, decision: gate.decision, reason: gate.reason, availability: null, existence })
         if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
-          // Transient, not a verdict on the release: stop here. No re-pick runs, so the
-          // oversized tier cannot open in its place; the band counts as held. Only the
-          // UNCONFIRMED torrent is refused: an earlier candidate that nyaa confirmed and whose
-          // files verified (swarm unmeasured) is delivered exactly as the end of the walk would.
+          // Transient, not a verdict on the release: stop here. No re-pick runs, so the oversized tier cannot open in its place; the
+          // band counts as held. Only the UNCONFIRMED torrent is refused: an earlier candidate that nyaa confirmed and whose files
+          // verified (swarm unmeasured) is delivered exactly as the end of the walk would.
           sizeBandHold = sizeBandHold || 'attempt'
           if (unknownFallback) {
             return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
@@ -452,12 +432,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           }
           return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult: null, finalAttemptIndex: null, continuationReason: null, sizeBandHold, privatelyAvailable }
         }
-        // Deleted: the listing is gone in every form. Drop each pool row naming it, or sharing
-        // the refused hash, NZBs included (as screenNzbDelivery does). Otherwise the listing's
-        // NZB twin stays in `undeliverable` and holds the size band for a release that can
-        // never be delivered, so the walk ended held every poll. A hold that came only from the
-        // undeliverable probe is re-derived from the pruned rows at the next re-pick; a hold an
-        // attempt set stands.
+        // Deleted: the listing is gone in every form. Drop each pool row naming it, or sharing the refused hash, NZBs included (as
+        // screenNzbDelivery does). Otherwise the listing's NZB twin stays in `undeliverable` and holds the size band for a release that
+        // can never be delivered, so the walk ended held every poll. A hold that came only from the undeliverable probe is re-derived
+        // from the pruned rows at the next re-pick; a hold an attempt set stands.
         refusedBeforeFetch++
         const deletedView = nyaaExistenceIdentity(result.item)?.viewUrl
         const refused = result.item
@@ -501,9 +479,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     }
     const rawInspection = inspection
     const availabilityReceipt = inspection?.seederScrape || result.item?.seederScrape
-    // `availabilityAsOf` (strict benchmark only): judge a stored tracker receipt as of when it was
-    // taken, so a resumed or pinned row reads the same swarm the receipt measured. The app passes
-    // nothing and judges every receipt against the clock.
+    // `availabilityAsOf` (strict benchmark only): judge a stored tracker receipt as of when it was taken, so a resumed or pinned row
+    // reads the same swarm the receipt measured. The app passes nothing and judges every receipt against the clock.
     const availabilityAt = availabilityAsOf ? availabilityAsOf(availabilityReceipt) : null
     const availability = await seederAvailability(result.item, availabilityReceipt,
       inspection?.preparedPayload, Number.isFinite(availabilityAt) ? { asOfMs: availabilityAt } : undefined)
@@ -555,9 +532,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
-    // Only an inspected manifest teaches us about naming similarity. Missing
-    // metadata and a measured dead swarm do not implicate a different torrent's
-    // file identity, so those failures retain the ordinary ranking order.
+    // Only an inspected manifest teaches us about naming similarity. Missing metadata and a measured dead swarm do not implicate a
+    // different torrent's file identity, so those failures retain the ordinary ranking order.
     if (!deadSwarm && !privateOnly && inspection?.manifest && ['ambiguous', 'contradicted'].includes(inspection?.verification?.verdict)) {
       const itemFamily = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (itemFamily) attemptedFamilies[itemFamily] = (attemptedFamilies[itemFamily] || 0) + 1
@@ -603,9 +579,8 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
   let result = initialResult
   const attempts = []
   const fullPoolFallbackLanguage = !!(initialResult?.ok && initialResult.item?.fallbackLanguage)
-  const repickLedger = !fullPoolFallbackLanguage && settings?.autoGrabSize && ledger.oversizeFallback !== false
-    ? { ...ledger, fallbackLanguageOversize: false }
-    : ledger
+  // The one re-pick ledger the walk and the report's replay build (`repickLedger`), for a narrowed pool.
+  const narrowedLedger = repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
   while (result?.ok && result.item?.kind === 'nzb') {
     if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
       return { ok: false, reason: 'delivery_attempt_limit', result: null, items: pool, attempts, terminalResult: null }
@@ -628,7 +603,7 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
     if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
     if (!pool.length) return { ok: false, reason: 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
-    result = await picker(pool, target, settings, repickLedger)
+    result = await picker(pool, target, settings, narrowedLedger)
   }
   if (!result?.ok || !result.item) {
     return { ok: false, reason: attempts.length ? 'candidate_pool_exhausted' : (result?.reason || 'no_acceptable_release'),
