@@ -103,11 +103,10 @@ export function releaseYearContradictsTarget (parsedYear, target, opts = {}) {
   if (!Number.isFinite(py) || py <= 0 || !Number.isFinite(ty) || ty <= 0) return false
   const tolerance = Number.isFinite(opts.toleranceYears) ? opts.toleranceYears : 2
   if (Math.abs(py - ty) <= tolerance) return false
-  // Brand / title-owned years are not production-year claims. Anitomy lifts `1951` from
-  // `Luger Code 1951` and `2010` from `MAICO 2010` as `anime_year`, which would otherwise
-  // refuse the entry's own releases against its real air year (2016 / 1998). Same shape as
-  // Yamato 2199 — the digit names the work. `Doraemon (2005)` against a 1973 target still
-  // contradicts because no target title owns 2005.
+  // Brand / title-owned years are not production-year claims. Anitomy lifts `1951` from `Luger Code 1951` and `2010` from `MAICO 2010`
+  // as `anime_year`, which would otherwise refuse the entry's own releases against its real air year (2016 / 1998). Same shape as
+  // Yamato 2199 — the digit names the work. `Doraemon (2005)` against a 1973 target still contradicts because no target title owns
+  // 2005.
   if (yearOwnedByTargetTitles(py, target?.titles || opts.titles || [])) return false
   return true
 }
@@ -184,9 +183,8 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
   // Season-zero packs are specials / theatrical pairs (GitS SAC `- S00`), never a TV series rip.
   // `\bS\d+\b` is stripped below for span digits, which would otherwise make S00 look unlabeled.
   if (/\bS00\b|\bSeason\s*0(?:\D|$)/i.test(t)) return false
-  // Theatrical specials named with a spelled episode (`Episode One`) have no digit for
-  // `explicitEpisodeFromTitle`, so without this veto they look like unlabeled series rips
-  // and soft-satisfy Conan ep 1000 (live YakuboEncodes miss).
+  // Theatrical specials named with a spelled episode (`Episode One`) have no digit for `explicitEpisodeFromTitle`, so without this veto
+  // they look like unlabeled series rips and soft-satisfy Conan ep 1000 (live YakuboEncodes miss).
   if (/\bEpisode\s+(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Zero|Eleven|Twelve)\b/i.test(t)) {
     return false
   }
@@ -198,15 +196,13 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
   // "+ OVA" / "& Specials" means series *plus* extras — still the series.
   const seriesPlusExtras = /[+&]\s*(?:OVA|ONA|Specials?|Movies?|SPs?)\b/i.test(t)
   const seasonPair = /\bS\d{1,2}\s*\+\s*S\d{1,2}\b/i.test(t)
-  // Named multi-work joins (`Film A + Film B`) are not whole-series rips. Checked on the
-  // raw title because long titles often live inside `[…]` brackets that are stripped below
-  // (JimmyThicc LoGH: `[My Conquest … + Overture …]`).
+  // Named multi-work joins (`Film A + Film B`) are not whole-series rips. Checked on the raw title because long titles often live
+  // inside `[…]` brackets that are stripped below (JimmyThicc LoGH: `[My Conquest … + Overture …]`).
   if (!seriesPlusExtras && !seasonPair && looksLikeNamedMultiWorkJoin(t)) return false
-  // The extras words say "this release is an extra of some *other* show". They cannot
-  // say that about a show whose own name carries the word: the whole AniList entry for
-  // `Puzzle & Dragons CM` is two commercials, and vetoing on "CM" rejected the one
-  // release that exists for it — the unnumbered compilation of both — as if it were a
-  // CM bundled with a series. Only the words the target does not claim still veto.
+  // The extras words say "this release is an extra of some *other* show". They cannot say that about a show whose own name carries the
+  // word: the whole AniList entry for `Puzzle & Dragons CM` is two commercials, and vetoing on "CM" rejected the one release that
+  // exists for it — the unnumbered compilation of both — as if it were a CM bundled with a series. Only the words the target does not
+  // claim still veto.
   const ownWords = new Set(
     (targetTitles || [])
       .flatMap((name) => String(name || '').toLowerCase().match(/[a-z]+/g) || [])
@@ -218,39 +214,33 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
     return false
   }
   const withoutTags = t.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ')
-  // Season / part / cour numbers name the *span* the release covers, not an episode
-  // inside it. Left in, the 2 of "Season 2 Part 2" reads as episode 2 and every cour
-  // box set gets rejected as if it were a numbered single.
+  // Season / part / cour numbers name the *span* the release covers, not an episode inside it. Left in, the 2 of "Season 2 Part 2"
+  // reads as episode 2 and every cour box set gets rejected as if it were a numbered single.
   const withoutSpan = withoutTags
     .replace(/\b(?:season|part|cour|vol\.?|volume)\s*\d{1,2}\b/gi, ' ')
-    // `No.` and `Sec.` sit where an episode number would and never mean one — they name
-    // an identity (`Attack No.1`, `NO.6`) or a disc section (`Polyphonica Sec. 1`).
-    // Groups space the dot out, so `Attack No. 1` leaves a standalone ` 1 ` for the scan
-    // below and the only unlabeled rip of a 104-episode series is refused as a numbered
-    // single. Anitomy already knows this shape — `correctTitleNumberFalseEpisode` gives
-    // the digit back to the title — and this is the same fact asked of the raw line,
-    // which is what this heuristic reads.
+    // `No.` and `Sec.` sit where an episode number would and never mean one — they name an identity (`Attack No.1`, `NO.6`) or a disc
+    // section (`Polyphonica Sec. 1`). Groups space the dot out, so `Attack No. 1` leaves a standalone ` 1 ` for the scan below and the
+    // only unlabeled rip of a 104-episode series is refused as a numbered single. Anitomy already knows this shape —
+    // `correctTitleNumberFalseEpisode` gives the digit back to the title — and this is the same fact asked of the raw line, which is
+    // what this heuristic reads.
     //
     // Restricted to abbreviations that are never episode words. `Ep.` / `E.` are exactly
     // the opposite claim and must keep reading as episodes.
     .replace(/\b(?:no|sec)\.\s*\d{1,3}\b/gi, ' ')
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+(?:season|cour|part)\b/gi, ' ')
     .replace(/\bS\d{1,2}(?!\s*E\d)\b/gi, ' ')
-    // A channel layout is not an episode. `DTS-HD MA 5.1` / `AAC 2.0` sit outside the
-    // brackets on scene names, and the scan below reads the `5` of `5.1` as episode 5 —
-    // which rejected the only 1080p remux of Mazinkaiser as if it were a numbered single.
+    // A channel layout is not an episode. `DTS-HD MA 5.1` / `AAC 2.0` sit outside the brackets on scene names, and the scan below reads
+    // the `5` of `5.1` as episode 5 — which rejected the only 1080p remux of Mazinkaiser as if it were a numbered single.
     .replace(/\b\d\.\d\b/g, ' ')
-  // Title-identity trailing digits ("Wild 7", "Macross 7") are part of the name. Left
-  // in, the scan below treats them as episode 7 and blocks soft-pack of unlabeled DVD
-  // rips that are the only public copies of those shows.
+  // Title-identity trailing digits ("Wild 7", "Macross 7") are part of the name. Left in, the scan below treats them as episode 7 and
+  // blocks soft-pack of unlabeled DVD rips that are the only public copies of those shows.
   let withoutTitleDigits = withoutSpan
   for (const name of targetTitles || []) {
     const m = String(name || '').match(/^(.*[A-Za-z])\s+(\d{1,2})$/)
     if (!m) continue
     const head = m[1].trim()
-    // Full literal ownership is independent of the number of words in the name.
-    // `Muteki Koujin Daitarn 3` is the same title-number grammar as `Daitarn 3`.
-    // Explicit episode forms were refused above and unowned numbers remain below.
+    // Full literal ownership is independent of the number of words in the name. `Muteki Koujin Daitarn 3` is the same title-number
+    // grammar as `Daitarn 3`. Explicit episode forms were refused above and unowned numbers remain below.
     if (/[:：]/.test(String(name))) continue
     const esc = head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     withoutTitleDigits = withoutTitleDigits.replace(
@@ -268,9 +258,8 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
     withoutTitleDigits = withoutTitleDigits.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'igu'),
       ` ${words.filter((_, index) => index !== at).join(' ')} `)
   }
-  // Leading title-identity digits ("6 Angels") are the same trap in reverse: the scan
-  // below reads the brand `6` as episode 6 and refuses the only whole-ONA rip on the
-  // index. Strip the digit only when it is glued to the rest of a target title.
+  // Leading title-identity digits ("6 Angels") are the same trap in reverse: the scan below reads the brand `6` as episode 6 and
+  // refuses the only whole-ONA rip on the index. Strip the digit only when it is glued to the rest of a target title.
   for (const name of targetTitles || []) {
     const lead = String(name || '').match(/^(\d{1,3})\s+(.+)$/)
     if (!lead) continue
@@ -282,9 +271,8 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
       ` ${rest} `
     )
   }
-  // Hyphen-glued title identity (`OME-1`, `EX-2`) is the same digit, not episode 1.
-  // `SF Lolita Fantasy Ome-1` is the 2-ep OVA's name; leaving ` -1 ` in the scan
-  // refuses the only unlabeled rip as a numbered single.
+  // Hyphen-glued title identity (`OME-1`, `EX-2`) is the same digit, not episode 1. `SF Lolita Fantasy Ome-1` is the 2-ep OVA's name;
+  // leaving ` -1 ` in the scan refuses the only unlabeled rip as a numbered single.
   for (const name of targetTitles || []) {
     const glued = String(name || '').match(/\b([A-Za-z]{2,})[-–](\d{1,2})\b/g)
     if (!glued) continue
@@ -293,9 +281,8 @@ function looksLikeWholeSeriesRelease (title, targetTitles = []) {
       withoutTitleDigits = withoutTitleDigits.replace(new RegExp(`\\b${esc}\\b`, 'ig'), ' ')
     }
   }
-  // "season 1 & 2": the first `season N` is stripped above, but the bare `& 2` remains
-  // and looks like episode 2. A declared multi-season span with no explicit episode is
-  // still a whole-series (multi-cour) rip — Kaiju Yi Zuo Shan shipped only this way.
+  // "season 1 & 2": the first `season N` is stripped above, but the bare `& 2` remains and looks like episode 2. A declared
+  // multi-season span with no explicit episode is still a whole-series (multi-cour) rip — Kaiju Yi Zuo Shan shipped only this way.
   if (releaseSeasonSpan(t) && !explicitEpisodeFromTitle(t)) return true
   // Whatever standalone digit run survives that is an episode number.
   if (/(?:^|[\s\-_])\d{1,3}(?:v\d)?(?:$|[\s\-_.])/.test(withoutTitleDigits)) return false
@@ -339,17 +326,14 @@ export function allowsSoftPackFallback (target, title) {
   // "season 1 & 2" / "S01-S04" declare coverage of several seasons — that is a pack,
   // even when no `01-12` / Batch token survives after season digits are stripped.
   if (releaseSeasonSpan(title)) return true
-  // Drop span markers before looking for an episode range: "Season 2 - 05" otherwise
-  // reads as the range 2–05 and a plain single episode passes as a batch. Stripping
-  // them also subsumes the old explicit Part/Cour alternatives — "Part 2 … 01-12"
-  // still matches on the range that survives.
+  // Drop span markers before looking for an episode range: "Season 2 - 05" otherwise reads as the range 2–05 and a plain single episode
+  // passes as a batch. Stripping them also subsumes the old explicit Part/Cour alternatives — "Part 2 … 01-12" still matches on the
+  // range that survives.
   const spanless = String(title || '').replace(/\b(?:season|part|cour)\s*\d{1,2}\b/gi, ' ')
-  // "Movies 1-2" / "Movie 1-2" is an installment index, not an episode batch. The
-  // range pattern below would otherwise soft-accept a 2-movie pack for episode 40
-  // (Legend of the Galactic Heroes). Whole-series "+ Movies" still passes above via
-  // looksLikeWholeSeriesRelease.
-  // Strip parentheticals first: `Eisei Gekijou` (satellite theater) in a encode note
-  // is not a movie-installment pack marker.
+  // "Movies 1-2" / "Movie 1-2" is an installment index, not an episode batch. The range pattern below would otherwise soft-accept a
+  // 2-movie pack for episode 40 (Legend of the Galactic Heroes). Whole-series "+ Movies" still passes above via
+  // looksLikeWholeSeriesRelease. Strip parentheticals first: `Eisei Gekijou` (satellite theater) in a encode note is not a
+  // movie-installment pack marker.
   const spanlessBare = spanless.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ')
   if (/\b(?:movies?|films?|gekijou)\b/i.test(spanlessBare)) return false
   return /\b(?:\d{1,3}\s*[~\-–]\s*\d{1,3}|batch|complete(?:\s+series)?|int[eé]grale|full\s*series|season\s+pack|BD\s*Box|DVD\s*Box|vol\.?\s*\d+\s*[~\-–]\s*\d+|S\d{1,2}\s*\+\s*S\d{1,2}(?:\s*\+\s*Movies?)?)\b/i.test(
@@ -594,9 +578,8 @@ const EXTRAS_MARKER_ALIASES = [
  * @param {{ lo: number|null, hi: number|null, single: number|null }} epField
  */
 function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
-  // Numbered singles *and* full-run packs of the parent: `Sweet Valerian 1-26` and
-  // `Smash Hit! … Batch` must not satisfy `… Specials` just because FORMAT_TAIL strips
-  // the marker and the range covers episode 1.
+  // Numbered singles *and* full-run packs of the parent: `Sweet Valerian 1-26` and `Smash Hit! … Batch` must not satisfy `… Specials`
+  // just because FORMAT_TAIL strips the marker and the range covers episode 1.
   const hasEp =
     epField?.single != null ||
     (epField?.lo != null && epField?.hi != null)
@@ -608,11 +591,9 @@ function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
   // Parenthetical alt titles (`Smash Hit! (Hit wo Nerae!)`) pad the fold so it no longer
   // equals the Specials head; still treat a head prefix as the parent brand.
   const relKeyStem = foldAlnum(String(rawTitle || '').replace(/\([^)]*\)/g, ' '))
-  // The release is named *exactly* one of the entry's own titles. A match bag holds both
-  // `Mini Dragon` and `Mini Dragon Specials`, and reading the second as proof that the
-  // first is "the parent" rejects the entry's own release — `[Erai-raws] Mini Dragon -
-  // 01 (Special)` is the thing itself. Verbatim identity outranks any inference drawn
-  // from a sibling spelling.
+  // The release is named *exactly* one of the entry's own titles. A match bag holds both `Mini Dragon` and `Mini Dragon Specials`, and
+  // reading the second as proof that the first is "the parent" rejects the entry's own release — `[Erai-raws] Mini Dragon - 01
+  // (Special)` is the thing itself. Verbatim identity outranks any inference drawn from a sibling spelling.
   if ((titles || []).some((t) => foldAlnum(t) === relKey || foldAlnum(t) === relKeyStem)) return false
   for (const t of titles || []) {
     const m = String(t || '').trim().match(EXTRAS_MARKER_TAIL_RE)
@@ -620,13 +601,11 @@ function releaseIsBareExtrasParent (rawTitle, fileName, titles, epField) {
     const head = String(t).slice(0, m.index).trim()
     const headFa = foldAlnum(head)
     if (headFa.length < 8) continue
-    // Exact parent brand only. A startsWith prefix would treat `Hellsing Ultimate
-    // Abridged` as the bare parent of synonym `Hellsing OVA` and hide the re-dub under
-    // `no_match` instead of `derivative_work`.
+    // Exact parent brand only. A startsWith prefix would treat `Hellsing Ultimate Abridged` as the bare parent of synonym `Hellsing
+    // OVA` and hide the re-dub under `no_match` instead of `derivative_work`.
     if (headFa !== relKey && headFa !== relKeyStem) continue
-    // `Mini Anime` and `Mini` are the same marker; match on the first word so a release
-    // saying either satisfies a target spelled the other way. Spelling variants of the
-    // same marker (OVA/OAV/OAD) all count as declaring it.
+    // `Mini Anime` and `Mini` are the same marker; match on the first word so a release saying either satisfies a target spelled the
+    // other way. Spelling variants of the same marker (OVA/OAV/OAD) all count as declaring it.
     const word = m[1].split(/\s+/)[0].replace(/s$/i, '')
     const group = EXTRAS_MARKER_ALIASES.find((re) => re.test(word))
     const alt = group ? String(group.source).replace(/^\^\(\?:|\)\$$/g, '') : word
@@ -871,9 +850,8 @@ function prequelNamedSeason (headline, target) {
 function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = null, publishedAt = null) {
   const relationKeys = new Set()
   const statedSeason = seasonTokenFromReleaseTitle(releaseTitle)
-  // A line stating the target's own year (`Fairy Tail (2014) - 03`) names no relation of
-  // another year; a torrent names no relation that premiered after it was published, nor,
-  // published while the target's episode aired, one then off the air.
+  // A line stating the target's own year (`Fairy Tail (2014) - 03`) names no relation of another year; a torrent names no relation that
+  // premiered after it was published, nor, published while the target's episode aired, one then off the air.
   const ownYear = Number(target?.year)
   const statesOwnYear = ownYear > 0 && explicitTitleYears(releaseTitle).includes(ownYear)
   const onAir = Number.isFinite(episode) && publishedWhileAiring(target, publishedAt, releaseTitle)
@@ -884,8 +862,7 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
         !ownerNumberingRunsOn(target, relation, episode)) continue
     if (statesOwnYear && Number(relation?.year) > 0 && Number(relation.year) !== ownYear) continue
     if (premieredAfter(relation, publishedAt) || (onAir && ownerOffAirAt(relation, Number(publishedAt)))) continue
-    // A line stating the target's own later season (`Solo Leveling S02E05`), which no sequel's title states, names no
-    // prequel series.
+    // A line stating the target's own later season (`Solo Leveling S02E05`), which no sequel's title states, names no prequel series.
     if (ownLaterSeason && relation?.relationType === 'PREQUEL' && serialFormat(relation)) continue
     // Nor, stating TVDB's own season and number of the target's key (`Show s03e01`), an extra or film of the name, which TVDB
     // files among its specials.
@@ -918,9 +895,8 @@ function releaseOnlyNamesSharedRelatedAlias (releaseTitle, target, episode = nul
     ![...literal].some((key) => specific.has(key))
 }
 
-// Strip a separately catalogued extras/movie pack's own numbering before asking whether
-// the same release explicitly carries normal-series coverage as well. `Movies 01-06` must
-// not masquerade as TV episodes 1-6; `0001-1071 + Movies` must remain eligible.
+// Strip a separately catalogued extras/movie pack's own numbering before asking whether the same release explicitly carries
+// normal-series coverage as well. `Movies 01-06` must not masquerade as TV episodes 1-6; `0001-1071 + Movies` must remain eligible.
 const RELATED_FORMAT_PACK_RE = /\b(?:movies?|films?|ovas?|oads?|oavs?|onas?|specials?)\b(?:\s*(?:episodes?|eps?|vol(?:ume)?\.?)?\s*\[?\d{1,4}\]?\s*(?:[~\-–—]\s*\[?\d{1,4}\]?)?)?/gi
 const RELATED_FORMAT_AFTER_RANGE_RE = /\b\d{1,4}\s*(?:[~\-–—]\s*\d{1,4})?\s*(?:movies?|films?|ovas?|oads?|oavs?|onas?|specials?)\b/gi
 
@@ -1007,9 +983,8 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     if (!ownedSuffixTitles.has(suffixKey(qualified[1])) || ownedSuffixTitles.has(suffixKey(segment)) ||
         ownedSuffixTitles.has(suffixKey(qualified[2])) || ownQualifier(qualified[1], qualified[2])) continue
     const tail = stripSeasonWords(stripReleaseNoise(qualified[2])).body.trim()
-    // A named continuation before episode numbering is work identity, not a
-    // subtitle of episode 01. Known bilingual aliases and pure season/technical
-    // suffixes remain eligible; a parent name cannot swallow a new title phrase.
+    // A named continuation before episode numbering is work identity, not a subtitle of episode 01. Known bilingual aliases and pure
+    // season/technical suffixes remain eligible; a parent name cannot swallow a new title phrase.
     if (/^[A-Za-z]/.test(tail) && (tail.match(/[A-Za-z]{2,}/g) || []).length >= 2) {
       return true
     }
@@ -1047,9 +1022,8 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
     const line = stripSeasonWords(stripped).body || stripped
     return literalTitles.some(alias => {
       const catalogHead = String(alias).split(/[:：]/)[0].match(/[\p{L}\p{N}]+/gu) || []
-      // A multiword catalog head may name a parent package (`Code Geass`), even
-      // when a short alternate alias is only its final word (`geass`). Existing
-      // installment checks and file proof still determine eligibility of that pack.
+      // A multiword catalog head may name a parent package (`Code Geass`), even when a short alternate alias is only its final word
+      // (`geass`). Existing installment checks and file proof still determine eligibility of that pack.
       if (/[:：]/.test(String(alias)) && catalogHead.length > 1 && opensWith(stripped, catalogHead)) return true
       const literalWords = String(alias).trim().match(/[\p{L}\p{N}]+/gu) || []
       // Preserve catalog-owned Roman numerals and other literal title words.
@@ -1136,13 +1110,11 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     return resolveReleaseToTarget({ ...parsed, animeTitle: ownSpelling(parsed?.animeTitle || '', target) }, target,
       { ...opts, spellingRead: true, releaseTitle: ownSpelling(asWritten, target) })
   }
-  // `host` and `seadex` change the outcome (they relax the episode/season gates), and the
-  // parsed title is what everything else keys off, so all three belong in the key.
-  // A trace asks *why* this row was decided, and a cache hit returns the verdict without
-  // running the body — so a traced call must miss the cache or the answer is "untagged" for
-  // every repeated row. That accounted for 378 of the unattributed rows in the histogram,
-  // which is a measurement artefact rather than a real path. Debug-only; production never
-  // sets `trace` and keeps the cache.
+  // `host` and `seadex` change the outcome (they relax the episode/season gates), and the parsed title is what everything else keys
+  // off, so all three belong in the key. A trace asks *why* this row was decided, and a cache hit returns the verdict without running
+  // the body — so a traced call must miss the cache or the answer is "untagged" for every repeated row. That accounted for 378 of the
+  // unattributed rows in the histogram, which is a measurement artefact rather than a real path. Debug-only; production never sets
+  // `trace` and keeps the cache.
   const cacheKey = RESOLVE_CACHE_OFF || opts.trace || !target || typeof target !== 'object'
     ? null
     // `episodeAddressed` belongs in the key: the same release can arrive both from the
@@ -1176,9 +1148,8 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
 
 /** @param {any} parsed @param {any} target @param {any} opts */
 async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
-  // Anitomy reads the count of `Show OVA 4 - 01` (the extras series) as the episode; the marker after it is.
-  // With no marker, it is the episode unless the target's own names carry that installment (`Show OVA 2`
-  // for the second OVA series).
+  // Anitomy reads the count of `Show OVA 4 - 01` (the extras series) as the episode; the marker after it is. With no marker, it is the
+  // episode unless the target's own names carry that installment (`Show OVA 2` for the second OVA series).
   const line = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''
   const extraSeries = extraSeriesEpisode(line)
   const installment = extraSeries?.installment ?? extraInstallmentNumber(line)
@@ -1187,26 +1158,22 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     parsed = { ...parsed, episodeNumber: extraSeries ? String(extraSeries.episode) : undefined }
   }
   const seadex = !!(opts.seadex || opts.host === 'seadex')
-  // AniDB episode ids pin the episode, so numbering drift is expected and safe to
-  // ignore. They do NOT prove the series: upstream id mappings can point at the
-  // wrong entry, so AnimeTosho still has to satisfy the title check.
+  // AniDB episode ids pin the episode, so numbering drift is expected and safe to ignore. They do NOT prove the series: upstream id
+  // mappings can point at the wrong entry, so AnimeTosho still has to satisfy the title check.
   //
-  // The flag is a property of the row, not of the host. It used to read
-  // `opts.host === 'animetosho'`, which was true only while that host was reachable
-  // exclusively through `?eid=`. It now also answers `?aid=` with every episode of the
-  // series at once, where a blanket waiver would let episode 3 satisfy a request for
-  // episode 7 — so only rows the index itself tied to the wanted episode carry it.
+  // The flag is a property of the row, not of the host. It used to read `opts.host === 'animetosho'`, which was true only while that
+  // host was reachable exclusively through `?eid=`. It now also answers `?aid=` with every episode of the series at once, where a
+  // blanket waiver would let episode 3 satisfy a request for episode 7 — so only rows the index itself tied to the wanted episode carry
+  // it.
   const episodeIdMatched = seadex || opts.episodeAddressed === true
   const rawTitle = parsed.animeTitle || ''
   // Caller-supplied Nyaa line wins: anitomy's file_name is often the parsed headline
   // without the parenthetical that actually names the work (ToonsHub / Gecko tails).
   //
-  // Decoded first, because that is the one thing anitomy's copy already did for us. Nyaa
-  // RSS entity-encodes, so the caller's line still says `Yokoo&#39;s 3 Animation Films`
-  // and `SP1-42 &amp; Chiyuki no Fashion Check` — folded, that is `yokoo39s…` against a
-  // synonym of `yokoos…`, and an `amp` token where the `&` that separates two works in one
-  // pack should be. Preferring the caller's line without decoding it traded three entries'
-  // only release for the parenthetical tails this reordering was written to reach.
+  // Decoded first, because that is the one thing anitomy's copy already did for us. Nyaa RSS entity-encodes, so the caller's line still
+  // says `Yokoo&#39;s 3 Animation Films` and `SP1-42 &amp; Chiyuki no Fashion Check` — folded, that is `yokoo39s…` against a synonym of
+  // `yokoos…`, and an `amp` token where the `&` that separates two works in one pack should be. Preferring the caller's line without
+  // decoding it traded three entries' only release for the parenthetical tails this reordering was written to reach.
   const fileName =
     decodeHtmlEntities(opts.releaseTitle || '') || parsed.raw?.file_name || parsed.fileName || ''
   // The single episode the parsed field states, and when the release was published.
@@ -1216,10 +1183,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const releasePartEarly = partSplitNumber(fileName || rawTitle)
 
   const titles = target.titles || []
-  // Passing the wanted episodes lets the title gate discount "- 05" and judge a
-  // leftover digit as a sequel marker instead ("Steins;Gate 0" for a Steins;Gate
-  // target). Without them it can only weigh word-shaped markers, since every episode
-  // number would otherwise look like one.
+  // Passing the wanted episodes lets the title gate discount "- 05" and judge a leftover digit as a sequel marker instead ("Steins;Gate
+  // 0" for a Steins;Gate target). Without them it can only weigh word-shaped markers, since every episode number would otherwise look
+  // like one.
   const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode]
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0)
@@ -1235,15 +1201,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     seasonHint: target.seasonHint,
     partHint: wantPart || undefined,
     wantedEpisodes,
-    // Which of `wantedEpisodes` is the season-relative one. The part gate's continuous
-    // waiver needs to tell a prior cour's own numbering apart from this cour's absolute,
-    // and both sit in the same list.
+    // Which of `wantedEpisodes` is the season-relative one. The part gate's continuous waiver needs to tell a prior cour's own
+    // numbering apart from this cour's absolute, and both sit in the same list.
     seasonalEpisode: Number(target.nextEpisode) || undefined,
     ownTitles: target.rawSearchTitles,
     relatedTitles,
-    // Read off the fullest text available. The title gate that needs it runs against
-    // `rawTitle`, which anitomy has already stripped of the "- 01 ~ 12" run the batch
-    // declares, so deriving it there would always come back empty.
+    // Read off the fullest text available. The title gate that needs it runs against `rawTitle`, which anitomy has already stripped of
+    // the "- 01 ~ 12" run the batch declares, so deriving it there would always come back empty.
     episodeSpan: releaseEpisodeSpan(fileName || rawTitle),
     // Same reason: anitomy folds `Season 3 Part 2` into `S3`, so the part is gone from
     // `rawTitle` and the gate that refuses a later cour has to be told what the line said.
@@ -1252,21 +1216,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   let titleOk =
     releaseMatchesTargetTitles(rawTitle, titles, matchOpts) ||
     (fileName && releaseMatchesTargetTitles(fileName, titles, matchOpts))
-  // The headline was the franchise head every sibling season shares, and the row's own
-  // tail names which sibling it is. If that is not this entry, the head matched a
-  // container. Runs before the recovery paths below on purpose: the one that reads the
-  // same tail (`releaseAliasNamesTarget`) is exact-equality, so a row this entry really
-  // owns comes back through it and is never left refused by the veto.
-  // A veto below (a sibling's or a later part's name) is the gate's own reading: no other proof overrides it.
+  // The headline was the franchise head every sibling season shares, and the row's own tail names which sibling it is. If that is not
+  // this entry, the head matched a container. Runs before the recovery paths below on purpose: the one that reads the same tail
+  // (`releaseAliasNamesTarget`) is exact-equality, so a row this entry really owns comes back through it and is never left refused by
+  // the veto. A veto below (a sibling's or a later part's name) is the gate's own reading: no other proof overrides it.
   let titleVetoed = false
   if (titleOk && !seadex && releaseAliasNamesSibling(fileName || rawTitle, rawTitle, titles)) {
     titleOk = false
     titleVetoed = true
   }
-  // Same veto, for the sibling AniList files as this entry's title with a part number
-  // glued on. That pair defeats every gate below — the titles contain one another, the
-  // two entries share a season, and the part rules only fire when the target states a
-  // part of its own, which the first cour never does.
+  // Same veto, for the sibling AniList files as this entry's title with a part number glued on. That pair defeats every gate below —
+  // the titles contain one another, the two entries share a season, and the part rules only fire when the target states a part of its
+  // own, which the first cour never does.
   const namesPartSibling =
     releaseNamesPartSibling(fileName || rawTitle, titles) ||
     releaseNamesPartSibling(partSiblingComparisonLine(fileName || rawTitle), titles)
@@ -1277,23 +1238,19 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     Number.isFinite(Number(target.absoluteEpisode)) &&
     Number(target.absoluteEpisode) > 1 &&
     Number(target.absoluteEpisode) === releasePartEarly
-  // A row named only in the original script is still this show. `titles` is latin because
-  // the queries have to be; the rows do not, and the ones that arrive named 镇魂街 or
-  // みちるレスキュー! were being thrown away with nothing else to match on.
+  // A row named only in the original script is still this show. `titles` is latin because the queries have to be; the rows do not, and
+  // the ones that arrive named 镇魂街 or みちるレスキュー! were being thrown away with nothing else to match on.
   if (!titleOk) {
     titleOk = releaseCarriesNativeTitle(fileName || rawTitle, target.nativeTitles)
   }
-  // Complete franchise boxes carry pack vocabulary the title gate treats as a
-  // different show (`Kara no Kyoukai Full Series` ≉ `Kara no Kyoukai`). Strip those
-  // markers and retry so chapter-film targets can accept the box that holds them.
+  // Complete franchise boxes carry pack vocabulary the title gate treats as a different show (`Kara no Kyoukai Full Series` ≉ `Kara no
+  // Kyoukai`). Strip those markers and retry so chapter-film targets can accept the box that holds them.
   //
-  // Only for numbered installment films — the same precondition the Chapter/Movie
-  // token block below carries. Without it the waiver degrades into a franchise-head
-  // wildcard: any complete box claims any entry sharing its head, whether or not the
-  // box holds it. `Detective Conan Movies 01-23` took `Haibara Ai Monogatari` (a
-  // compilation special that is not a numbered Conan film), and `Otome wa Boku ni
-  // Koishiteru [Complete]` — the 2006 TV run — took the 2020 `Mittsu no Kiraboshi` OVA.
-  // A box only demonstrably contains a target that is an installment of it.
+  // Only for numbered installment films — the same precondition the Chapter/Movie token block below carries. Without it the waiver
+  // degrades into a franchise-head wildcard: any complete box claims any entry sharing its head, whether or not the box holds it.
+  // `Detective Conan Movies 01-23` took `Haibara Ai Monogatari` (a compilation special that is not a numbered Conan film), and `Otome
+  // wa Boku ni Koishiteru [Complete]` — the 2006 TV run — took the 2020 `Mittsu no Kiraboshi` OVA. A box only demonstrably contains a
+  // target that is an installment of it.
   const packAbs = Number(target.absoluteEpisode)
   const packTargetIsInstallment = Number(target.latestAired) <= 1 && Number.isFinite(packAbs) && packAbs > 1
   if (!titleOk && packTargetIsInstallment && isFranchiseCompleteMoviePack(fileName || rawTitle)) {
@@ -1304,9 +1261,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titleOk =
       (!!strippedRaw && releaseMatchesTargetTitles(strippedRaw, packTitles, matchOpts)) ||
       (!!strippedFile && releaseMatchesTargetTitles(strippedFile, packTitles, matchOpts))
-    // Short franchise heads (`Tamayura`, 8 letters) fail containment in
-    // titlesLooselyMatch (<10). A complete pack that still carries the head as a
-    // token is enough — the pack marker already says it holds every installment.
+    // Short franchise heads (`Tamayura`, 8 letters) fail containment in titlesLooselyMatch (<10). A complete pack that still carries
+    // the head as a token is enough — the pack marker already says it holds every installment.
     if (!titleOk) {
       const hay = foldAlnum(`${strippedFile || ''} ${strippedRaw || ''}`)
       titleOk = packTitles.some((t) => {
@@ -1315,9 +1271,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       })
     }
   }
-  // Chapter/Movie installment tokens left on the parsed title (`Kara no Kyoukai Chapter`
-  // after anitomy takes the digit) likewise block franchise-head match. Only for
-  // numbered installment films — TV must keep "Chapter" as real title text.
+  // Chapter/Movie installment tokens left on the parsed title (`Kara no Kyoukai Chapter` after anitomy takes the digit) likewise block
+  // franchise-head match. Only for numbered installment films — TV must keep "Chapter" as real title text.
   {
     const absEarly = Number(target.absoluteEpisode)
     if (
@@ -1333,23 +1288,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         (!!strippedFile && releaseMatchesTargetTitles(strippedFile, titles, matchOpts))
     }
   }
-  // Set when the release matched only as an extras pack of a parent series. Those packs
-  // often carry the parent's franchise number as a fake episode (`Mob Psycho 100` → ep
-  // 100) or no episode at all; the extras marker is what identifies them, not the digit.
+  // Set when the release matched only as an extras pack of a parent series. Those packs often carry the parent's franchise number as a
+  // fake episode (`Mob Psycho 100` → ep 100) or no episode at all; the extras marker is what identifies them, not the digit.
   let extrasMatched = false
 
-  // An OVA/Special is published under its parent series' name, either alone
-  // ("Net-juu no Susume - Ova") or inside the season pack ("… S01 + OVA"), so the
-  // release never carries the extra's own AniList title. Accept the parent name — but
-  // only when the release itself says it holds an extra, or a plain episode of the
-  // parent would satisfy an extras target.
-  // Parent-plus-extra matching is only for AniList entries filed as extras. `Gaiden` is
-  // also a normal spin-off word: Sword Oratoria is a 12-episode TV series, so its name
-  // may yield a DanMachi parent but a `DanMachi S03 + OVA` pack is not Sword Oratoria.
+  // An OVA/Special is published under its parent series' name, either alone ("Net-juu no Susume - Ova") or inside the season pack ("…
+  // S01 + OVA"), so the release never carries the extra's own AniList title. Accept the parent name — but only when the release itself
+  // says it holds an extra, or a plain episode of the parent would satisfy an extras target. Parent-plus-extra matching is only for
+  // AniList entries filed as extras. `Gaiden` is also a normal spin-off word: Sword Oratoria is a 12-episode TV series, so its name may
+  // yield a DanMachi parent but a `DanMachi S03 + OVA` pack is not Sword Oratoria.
   const targetAllowsExtrasParent = targetCanUseExtrasParent(target)
-  // A one-entry extra often has no season in its own name. When its immediate AniList
-  // parent mapping established one, that fact is strong enough to distinguish `S01 + OVA`
-  // from `S02 + OVA` without narrowing the search query. Absent parent evidence remains
+  // A one-entry extra often has no season in its own name. When its immediate AniList parent mapping established one, that fact is
+  // strong enough to distinguish `S01 + OVA` from `S02 + OVA` without narrowing the search query. Absent parent evidence remains
   // unknown on purpose — a guessed Season 1 would reject legitimate late-franchise OVAs.
   const directTargetSeason = Number(target.seasonHint)
   const parentExtraSeason = Number(target.extrasParentSeasonHint)
@@ -1362,10 +1312,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     const parents = extrasParentTitles(titles)
     if (parents.length) {
       const line = `${fileName || ''} ${rawTitle || ''}`
-      // Pack notes write "Specials", "OVAs", "Serie + Ova", and TVDB S00E01. A lone
-      // "SP" token is too short to trust on its own inside a long scene name.
-      // Kind-specific: a mini target must see mini/Specials, not a bare OVA pack
-      // (Mob Psycho mini ≠ REIGEN OVA even though both live under the parent name).
+      // Pack notes write "Specials", "OVAs", "Serie + Ova", and TVDB S00E01. A lone "SP" token is too short to trust on its own inside
+      // a long scene name. Kind-specific: a mini target must see mini/Specials, not a bare OVA pack (Mob Psycho mini ≠ REIGEN OVA even
+      // though both live under the parent name).
       const kind = extrasKindFromTitles(titles)
       const declaresExtra = releaseMatchesExtrasKind(line, kind)
       if (declaresExtra) {
@@ -1379,19 +1328,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   // The mirror of the block above, and the reason it is not enough on its own.
   //
-  // An extras entry's AniList name is the parent's name plus a marker word — `Kabukichou
-  // Sherlock OVA`, `Munou na Nana: Mini Anime`, `Hyakushou Kizoku OVA`. That marker is
-  // 3-4 characters against a 15-20 character parent name, which puts it under every
-  // length threshold the title gate has: `titlesLooselyMatch` needs an 8-character
-  // difference before it reads a trailing addition as meaningful, so a plain
-  // `Kandagawa Jet Girls - 01` — an episode of the *TV series* — matches `Kandagawa JET
-  // GIRLS OVA` outright and never reaches the parent branch above at all.
+  // An extras entry's AniList name is the parent's name plus a marker word — `Kabukichou Sherlock OVA`, `Munou na Nana: Mini Anime`,
+  // `Hyakushou Kizoku OVA`. That marker is 3-4 characters against a 15-20 character parent name, which puts it under every length
+  // threshold the title gate has: `titlesLooselyMatch` needs an 8-character difference before it reads a trailing addition as
+  // meaningful, so a plain `Kandagawa Jet Girls - 01` — an episode of the *TV series* — matches `Kandagawa JET GIRLS OVA` outright and
+  // never reaches the parent branch above at all.
   //
-  // So the extras marker has to be required, not merely accepted: the entry is an extra,
-  // and a release that says nothing about holding one is the parent series. The kind
-  // vocabulary is the same one the parent branch uses, which keeps this from becoming a
-  // rule about short words in general — `Ghost in the Shell SAC` and `THE FIRST SLAM
-  // DUNK` end in short tags too and are not extras of anything.
+  // So the extras marker has to be required, not merely accepted: the entry is an extra, and a release that says nothing about holding
+  // one is the parent series. The kind vocabulary is the same one the parent branch uses, which keeps this from becoming a rule about
+  // short words in general — `Ghost in the Shell SAC` and `THE FIRST SLAM DUNK` end in short tags too and are not extras of anything.
   //
   // Two exemptions, both reading facts the target already carries:
   //   - A TV-slot extra is *broadcast as* a numbered parent episode (Honzuki's OVA aired
@@ -1399,21 +1344,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   //     marker by design. `tvSlotEpisode` is precisely that fact.
   //   - SeaDex rows are keyed by AniList id, so their title text proves nothing either way.
   //
-  // Placement: run only after every route to `titleOk` has had its say. Four recovery
-  // rules sit below the primary gate; asking the extras question while only the primary
-  // answer is known leaves those routes unguarded — a parent episode that fails the
-  // primary gate and then recovers via an alias/inventory rule would skip this check.
-  // Measured across the four coverage corpora the move is a no-op today; it ships with
-  // the comma-head match-key fix because that is what closes the known false accept.
+  // Placement: run only after every route to `titleOk` has had its say. Four recovery rules sit below the primary gate; asking the
+  // extras question while only the primary answer is known leaves those routes unguarded — a parent episode that fails the primary gate
+  // and then recovers via an alias/inventory rule would skip this check. Measured across the four coverage corpora the move is a no-op
+  // today; it ships with the comma-head match-key fix because that is what closes the known false accept.
 
-  // A franchise number *inside* the title costs the parser everything after it:
-  // "Mob Psycho 100 Reigen Shirarezaru Kiseki no Reinouryokusha" parses as episode 100
-  // of "Mob Psycho", so the title no longer matches and the episode is wrong by two
-  // orders of magnitude at once. `numberBelongsToTitle` settles it from the target's own
-  // titles — it only says yes when the release spells one of them out in full, number
-  // included — and the episode side of the same mistake is undone further down using the
-  // identical test. Erai-raws, FreakCrSuBuS and KiyoshiStar all carry this OVA and every
-  // one of them was rejected as `no_match`.
+  // A franchise number *inside* the title costs the parser everything after it: "Mob Psycho 100 Reigen Shirarezaru Kiseki no
+  // Reinouryokusha" parses as episode 100 of "Mob Psycho", so the title no longer matches and the episode is wrong by two orders of
+  // magnitude at once. `numberBelongsToTitle` settles it from the target's own titles — it only says yes when the release spells one of
+  // them out in full, number included — and the episode side of the same mistake is undone further down using the identical test.
+  // Erai-raws, FreakCrSuBuS and KiyoshiStar all carry this OVA and every one of them was rejected as `no_match`.
   if (!titleOk && !seadex) {
     if (single != null && numberBelongsToTitle(fileName || rawTitle, titles, single)) {
       titleOk = true
@@ -1454,41 +1394,35 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titleOk = true
   }
 
-  // Web-rip groups publish under the streamer's English name and carry the entry's own
-  // title as an alias tail — `… S01E16 … (Hokuto no Ken: Kenou-gun Zako-tachi no Banka
-  // Part 2, Multi-Subs)`. Anitomy hands the title gate the headline only, so the row is
-  // refused with the matching spelling written on it. Exact fold-equality against a full
-  // target title, so a tail that merely lists the franchise cannot stand in for it.
+  // Web-rip groups publish under the streamer's English name and carry the entry's own title as an alias tail — `… S01E16 … (Hokuto no
+  // Ken: Kenou-gun Zako-tachi no Banka Part 2, Multi-Subs)`. Anitomy hands the title gate the headline only, so the row is refused with
+  // the matching spelling written on it. Exact fold-equality against a full target title, so a tail that merely lists the franchise
+  // cannot stand in for it.
   //
-  // That exact identity also outranks the headline season tag: ToonsHub files Star Catch
-  // Tiniping as `Catch! Teenieping S02` with `(Shooting Star Catch! Tiniping)` in the
-  // tail. Wiki Star Catch is S5; the S02 is a container, not a claim about this work.
+  // That exact identity also outranks the headline season tag: ToonsHub files Star Catch Tiniping as `Catch! Teenieping S02` with
+  // `(Shooting Star Catch! Tiniping)` in the tail. Wiki Star Catch is S5; the S02 is a container, not a claim about this work.
   const namedByAlias = !seadex && releaseAliasNamesTarget(fileName || rawTitle, titles)
   // Whether the headline *names this entry*, asked blind to the season tag it carries.
   //
-  // Not `titleOk`: by this point the primary gate has already refused an `Attack on Titan
-  // S03E01` headline against a season-1 target — on the season, which is the very thing the
-  // waiver below is deciding — so reading `titleOk` here would answer the question with its
-  // own conclusion. Anitomy hands back `rawTitle` with the season tag already stripped, so
-  // a fold comparison against the entry's own names is exactly "is this headline this
-  // work's name, whatever season it claims". Anitomy keeps the tag *in* the title
-  // (`Attack on Titan S3`), so it comes off with `stripSeasonWords` first.
+  // Not `titleOk`: by this point the primary gate has already refused an `Attack on Titan S03E01` headline against a season-1 target —
+  // on the season, which is the very thing the waiver below is deciding — so reading `titleOk` here would answer the question with its
+  // own conclusion. Anitomy hands back `rawTitle` with the season tag already stripped, so a fold comparison against the entry's own
+  // names is exactly "is this headline this work's name, whatever season it claims". Anitomy keeps the tag *in* the title (`Attack on
+  // Titan S3`), so it comes off with `stripSeasonWords` first.
   //
   // Two ways a headline can name this entry, and both have to be asked.
   //
   // Exact first: the headline, minus its season words, folds to one of the entry's names.
   //
-  // Then the shape Judas writes — `Shingeki no Kyojin (Attack on Titan) (Season 3)`, both of
-  // the entry's names in one headline. No single fold matches that, so the waiver stayed open
-  // on the most popular entries in the library (418 rows, 109 entries, reaching rank 1). A
-  // headline carrying **two distinct names of this entry** is naming the work outright, and
-  // its season tag is a claim about the work rather than a container label.
+  // Then the shape Judas writes — `Shingeki no Kyojin (Attack on Titan) (Season 3)`, both of the entry's names in one headline. No
+  // single fold matches that, so the waiver stayed open on the most popular entries in the library (418 rows, 109 entries, reaching
+  // rank 1). A headline carrying **two distinct names of this entry** is naming the work outright, and its season tag is a claim about
+  // the work rather than a container label.
   //
-  // Deliberately not a parenthetical-stripping ladder, which was the first attempt: stripping
-  // `Fairy Tail (2014) | Fairy Tail S2` down to bare `Fairy Tail` matches the franchise head,
-  // and that headline is precisely the container case the waiver exists for — the entry's own
-  // year-disambiguated name is the season-free half. Requiring two *distinct* names keeps the
-  // year form on one side and the head on the other, so it stays waived.
+  // Deliberately not a parenthetical-stripping ladder, which was the first attempt: stripping `Fairy Tail (2014) | Fairy Tail S2` down
+  // to bare `Fairy Tail` matches the franchise head, and that headline is precisely the container case the waiver exists for — the
+  // entry's own year-disambiguated name is the season-free half. Requiring two *distinct* names keeps the year form on one side and the
+  // head on the other, so it stays waived.
   const headlineNamesTarget = (() => {
     const body = stripSeasonWords(rawTitle || '').body
     const own = new Set()
@@ -1499,14 +1433,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (!own.size) return false
     const bodyKey = foldAlnum(body)
     if (own.has(bodyKey)) return true
-    // …and when the headline is this entry's own name *followed by a sequel's subtitle*.
-    // AniList files `Nanatsu no Taizai: Fundo no Shinpan` as a separate work, so a release
-    // headlined `Nanatsu no Taizai - Fundo no Shinpan Season 5` has named the franchise this
-    // entry heads and then said which season of it this is. The tail alias repeating the
-    // head's name in another language adds nothing the headline did not already say, so it
-    // cannot be the thing that carries the identity. Measured as the largest remaining source
-    // of wrong-season accepts on the head population, reaching rank 23 (`Re ZERO - Starting
-    // Life in Another World S04`, `Shokugeki no Souma: Shin no Sara S4`, `DanMachi (S03+OVA)`).
+    // …and when the headline is this entry's own name *followed by a sequel's subtitle*. AniList files `Nanatsu no Taizai: Fundo no
+    // Shinpan` as a separate work, so a release headlined `Nanatsu no Taizai - Fundo no Shinpan Season 5` has named the franchise this
+    // entry heads and then said which season of it this is. The tail alias repeating the head's name in another language adds nothing
+    // the headline did not already say, so it cannot be the thing that carries the identity. Measured as the largest remaining source
+    // of wrong-season accepts on the head population, reaching rank 23 (`Re ZERO - Starting Life in Another World S04`, `Shokugeki no
+    // Souma: Shin no Sara S4`, `DanMachi (S03+OVA)`).
     //
     // Prefix, deliberately, rather than substring: the waiver's own motivating case is a
     // *suffix* — `Catch! Teenieping` sits inside `Star Catch! Teenieping` — and there the
@@ -1519,41 +1451,33 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     return named.size >= 2
   })()
   if (!titleOk && namedByAlias) titleOk = true
-  // Waive a headline S0N only when the matching alias names this work and does not
-  // itself declare a season (Star Catch Tiniping in parens, ToonsHub S02). An alias
-  // that *does* declare a season (`Jiu Cang Miao Wo Season 2.5`) still has to agree
-  // with the file's S03 / S02 tag.
+  // Waive a headline S0N only when the matching alias names this work and does not itself declare a season (Star Catch Tiniping in
+  // parens, ToonsHub S02). An alias that *does* declare a season (`Jiu Cang Miao Wo Season 2.5`) still has to agree with the file's S03
+  // / S02 tag.
   //
-  // …and only when the alias is *doing work the headline could not*. Measured: this waiver
-  // was the second-largest source of wrong-season accepts on the mal-top head population —
-  // 545 rows across 151 entries, reaching rank 1. `[LostYears] Attack on Titan S03E01 (38)
-  // … (Shingeki no Kyojin)` carries the franchise's romaji name in the tail; that alias
-  // folds to the season-1 entry's title, declares no season, and so switched off a
-  // perfectly good `S03` tag. The season-3 episode was then handed to a season-1 request.
+  // …and only when the alias is *doing work the headline could not*. Measured: this waiver was the second-largest source of
+  // wrong-season accepts on the mal-top head population — 545 rows across 151 entries, reaching rank 1. `[LostYears] Attack on Titan
+  // S03E01 (38) … (Shingeki no Kyojin)` carries the franchise's romaji name in the tail; that alias folds to the season-1 entry's
+  // title, declares no season, and so switched off a perfectly good `S03` tag. The season-3 episode was then handed to a season-1
+  // request.
   //
-  // The discriminator is whether the headline is this entry's own name. For Tiniping the
-  // headline (`Catch! Teenieping`) is the franchise umbrella, not the Star Catch entry —
-  // only the parenthetical names it, so the alias carries the identity and the container
-  // tag must yield to it. For Attack on Titan the headline *is* one of the entry's names
-  // and the tail is the same name in the other language: it adds nothing, so it cannot
-  // overrule the one piece of season evidence the release actually states.
-  // …and only when the headline is a *related* work. The waiver reads a headline that does not
-  // name this entry as a container the alias has to overrule, but `[Sylvar] WIND BREAKER Season
-  // 2 … | Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD` is no container of Highschool of the
-  // Dead: it is an unrelated show, and it carries this entry's romaji name only because Sylvar
-  // appends `| <romaji>` to every release it posts. The sibling row `[Sylvar] High School of
-  // the Dead Season 1 … | Gakuen Mokushiroku` is the one that actually belongs here.
+  // The discriminator is whether the headline is this entry's own name. For Tiniping the headline (`Catch! Teenieping`) is the
+  // franchise umbrella, not the Star Catch entry — only the parenthetical names it, so the alias carries the identity and the container
+  // tag must yield to it. For Attack on Titan the headline *is* one of the entry's names and the tail is the same name in the other
+  // language: it adds nothing, so it cannot overrule the one piece of season evidence the release actually states. …and only when the
+  // headline is a *related* work. The waiver reads a headline that does not name this entry as a container the alias has to overrule,
+  // but `[Sylvar] WIND BREAKER Season 2 … | Gakuen Mokushiroku: HIGHSCHOOL OF THE DEAD` is no container of Highschool of the Dead: it
+  // is an unrelated show, and it carries this entry's romaji name only because Sylvar appends `| <romaji>` to every release it posts.
+  // The sibling row `[Sylvar] High School of the Dead Season 1 … | Gakuen Mokushiroku` is the one that actually belongs here.
   //
-  // A genuine container shares vocabulary with the work it umbrellas — `Catch! Teenieping`
-  // over `Star Catch! Teenieping`, `Fairy Tail` over `Fairy Tail (2014)`. An unrelated headline
-  // shares none, which separates the two without needing to know the franchise tree.
+  // A genuine container shares vocabulary with the work it umbrellas — `Catch! Teenieping` over `Star Catch! Teenieping`, `Fairy Tail`
+  // over `Fairy Tail (2014)`. An unrelated headline shares none, which separates the two without needing to know the franchise tree.
   // Withdrawn only on positive evidence of unrelatedness, never on absence of evidence.
   const headlineLooksUnrelated = (() => {
     const words = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4)
     const head = new Set(words(stripSeasonWords(rawTitle || '').body))
-    // Only latin words compare this way. A CJK headline — `物語シリーズ セカンドシーズン 猫物語
-    // (白) 第一巻` for Monogatari Series: Second Season — tokenises to nothing at all, and
-    // reading "no shared words" as "unrelated" there refused the one BDMV that is the entry.
+    // Only latin words compare this way. A CJK headline — `物語シリーズ セカンドシーズン 猫物語 (白) 第一巻` for Monogatari Series: Second Season —
+    // tokenises to nothing at all, and reading "no shared words" as "unrelated" there refused the one BDMV that is the entry.
     if (!head.size) return false
     for (const t of titles || []) {
       for (const w of words(stripSeasonWords(String(t || '')).body)) if (head.has(w)) return false
@@ -1566,10 +1490,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !headlineLooksUnrelated &&
     matchingAliasDeclaresSeason(fileName || rawTitle, titles) == null
 
-  // English specials brand without the "Specials" marker: `Smash Hit!` for
-  // `Smash Hit Specials`. Only unnumbered packs — a numbered `Smash Hit! - 01` is the
-  // parent TV series and stays refused by the bare-extras-parent guard below.
-  // Full-run `Batch` / `Complete` lines without an extras marker are the parent too.
+  // English specials brand without the "Specials" marker: `Smash Hit!` for `Smash Hit Specials`. Only unnumbered packs — a numbered
+  // `Smash Hit! - 01` is the parent TV series and stays refused by the bare-extras-parent guard below. Full-run `Batch` / `Complete`
+  // lines without an extras marker are the parent too.
   if (!titleOk && !seadex) {
     const kind = extrasKindFromTitles(titles)
     const epField = parseEpisodeField(parsed.episodeNumber)
@@ -1605,9 +1528,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
-  // Title already matched the extras entry itself (`2.43 … Mini Anime` bookends, or an
-  // OVA-tagged short name), but the extras-parent branch above only runs when the primary
-  // gate fails — so `extrasMatched` stayed false and the episode gates then refused the
+  // Title already matched the extras entry itself (`2.43 … Mini Anime` bookends, or an OVA-tagged short name), but the extras-parent
+  // branch above only runs when the primary gate fails — so `extrasMatched` stayed false and the episode gates then refused the
   // unnumbered pack. An extras-kind release with no episode number *is* the pack.
   if (titleOk && !extrasMatched && !seadex) {
     const kind = extrasKindFromTitles(titles)
@@ -1626,9 +1548,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (bracketConflict) return { ok: false, reason: bracketConflict }
   }
 
-  // Part/Cour identity is symmetric once the target states it: Part 2 cannot satisfy Part 1
-  // any more than Part 1 can satisfy Part 2. Episode-addressed rows do not waive an explicit
-  // contradiction, just as they do not waive a release's explicit wrong season.
+  // Part/Cour identity is symmetric once the target states it: Part 2 cannot satisfy Part 1 any more than Part 1 can satisfy Part 2.
+  // Episode-addressed rows do not waive an explicit contradiction, just as they do not waive a release's explicit wrong season.
   if (
     Number.isFinite(wantPart) && wantPart > 0 &&
     Number.isFinite(releasePartEarly) && releasePartEarly > 0 &&
@@ -1658,12 +1579,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
 
-  // `One Piece` is both the TV series and the shared head of separately catalogued films.
-  // The title matcher correctly keeps that head broad for discovery, but AutoGrab must not
-  // turn a literal sibling identity (`One Piece (Movie)`) into TV episode 1. Direct AniList
-  // relation titles make that distinction affirmative rather than guessed. A collection that
-  // also states normal-series coverage remains eligible; its selected file is still checked
-  // by the delivery layer before it can be marked ready.
+  // `One Piece` is both the TV series and the shared head of separately catalogued films. The title matcher correctly keeps that head
+  // broad for discovery, but AutoGrab must not turn a literal sibling identity (`One Piece (Movie)`) into TV episode 1. Direct AniList
+  // relation titles make that distinction affirmative rather than guessed. A collection that also states normal-series coverage remains
+  // eligible; its selected file is still checked by the delivery layer before it can be marked ready.
   if (titleOk && !seadex) {
     const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
     const identityKey = title => foldAlnum(stripReleaseNoise(title).replace(/^the\s+/i, ''))
@@ -1676,9 +1595,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       const qualified = /^([^:：]+)[:：]\s*(.+)$/.exec(line)
       if (!qualified || /\|/.test(qualified[1]) || ownedNames.has(identityKey(line)) ||
           ['MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(String(target.format || '').toUpperCase())) continue
-      // `Sin: Nanatsu no Taizai` names a different title from `Nanatsu no Taizai`.
-      // A known bilingual alias (`English Title: Japanese Title`) remains valid;
-      // technical/group prefixes have already been removed by the noise parser.
+      // `Sin: Nanatsu no Taizai` names a different title from `Nanatsu no Taizai`. A known bilingual alias (`English Title: Japanese
+      // Title`) remains valid; technical/group prefixes have already been removed by the noise parser.
       if (ownedNames.has(identityKey(qualified[2])) && !ownedNames.has(identityKey(qualified[1]))) {
         return { ok: false, reason: 'no_match' }
       }
@@ -1731,11 +1649,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
 
-  // Creditless OP/ED / PV / menu singles parse as episode NCED 01 and look like the
-  // wanted TV episode. File selection already skips them inside packs; the release
-  // title itself must refuse them too — including SeaDex-best rows (live HxH 2011
-  // NCED 01v2 for ep 1). Season packs that merely *list* NCED among extras stay.
-  // Targets whose own AniList name is the junk word (Puzzle & Dragons CM) keep theirs.
+  // Creditless OP/ED / PV / menu singles parse as episode NCED 01 and look like the wanted TV episode. File selection already skips
+  // them inside packs; the release title itself must refuse them too — including SeaDex-best rows (live HxH 2011 NCED 01v2 for ep 1).
+  // Season packs that merely *list* NCED among extras stay. Targets whose own AniList name is the junk word (Puzzle & Dragons CM) keep
+  // theirs.
   {
     const releaseLine = fileName || rawTitle
     if (isDedicatedJunkExtraTitle(releaseLine) && !targetClaimsJunkExtraWord(titles)) {
@@ -1743,9 +1660,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
-  // An alternate cut can merge/reorder TV episodes while retaining the same catalog id.
-  // Reject its listing before staging, including curated rows. An explicit collection
-  // containing the original/broadcast version can still reach the per-file selector.
+  // An alternate cut can merge/reorder TV episodes while retaining the same catalog id. Reject its listing before staging, including
+  // curated rows. An explicit collection containing the original/broadcast version can still reach the per-file selector.
   if (['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) {
     const cut = /\b(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)\b/i
     const ownsCut = [...titles, ...(target.rawSearchTitles || [])].some(title => cut.test(String(title)))
@@ -1755,42 +1671,34 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (!ownsCut && cut.test(line) && !includesOriginal) return { ok: false, reason: 'alternate_cut' }
   }
 
-  // SeaDex rows are curated by AniList id, so the title-only derivative and era checks do
-  // not apply to them.
+  // SeaDex rows are curated by AniList id, so the title-only derivative and era checks do not apply to them.
   if (!seadex) {
-    // An explicit spin-off is a separate entry even when the frozen relation graph
-    // omits it. Scene dots and underscores are word separators, too. A target
-    // whose own catalog title claims that qualifier remains eligible.
+    // An explicit spin-off is a separate entry even when the frozen relation graph omits it. Scene dots and underscores are word
+    // separators, too. A target whose own catalog title claims that qualifier remains eligible.
     const spinOffMarker = /\bspin[\s._-]*off\b/i
     const ownsSpinOff = [...titles, ...(target.rawSearchTitles || [])].some(title => spinOffMarker.test(title))
     if (!ownsSpinOff && [fileName, rawTitle].some(title =>
       spinOffMarker.test(String(title || '').replace(/^\s*\[[^\]]+\]/, ' ')))) {
       return { ok: false, reason: 'derivative_work' }
     }
-    // A fan re-dub is a different work wearing the show's whole name, and its marker can
-    // sit anywhere on the row: inside the parsed title (`Hellsing Ultimate Abridged`) or
-    // in a bracket anitomy strips before the title gate ever sees it (`[TaruCha
-    // Productions] Minami-Ke 01 [FANDUB]`). `releaseMatchesTargetTitles` is asked about one
-    // spelling at a time and accepts on either, so a marker only the *other* spelling
-    // carries survives it — the veto has to be put to the whole line as well.
+    // A fan re-dub is a different work wearing the show's whole name, and its marker can sit anywhere on the row: inside the parsed
+    // title (`Hellsing Ultimate Abridged`) or in a bracket anitomy strips before the title gate ever sees it (`[TaruCha Productions]
+    // Minami-Ke 01 [FANDUB]`). `releaseMatchesTargetTitles` is asked about one spelling at a time and accepts on either, so a marker
+    // only the *other* spelling carries survives it — the veto has to be put to the whole line as well.
     //
-    // Its own reason code rather than `no_match`, because the two want opposite treatment
-    // downstream: a title that simply did not match is noise, while this one is a real
-    // release of a real thing that is merely not the tracked entry — AutoGrab must not
-    // commit to it unattended, but the modal still shows it, since someone choosing by
-    // hand may well want exactly that (or a bundle that carries the re-dub alongside the
-    // genuine episodes).
+    // Its own reason code rather than `no_match`, because the two want opposite treatment downstream: a title that simply did not match
+    // is noise, while this one is a real release of a real thing that is merely not the tracked entry — AutoGrab must not commit to it
+    // unattended, but the modal still shows it, since someone choosing by hand may well want exactly that (or a bundle that carries the
+    // re-dub alongside the genuine episodes).
     const derivative =
       unaccountedDerivativeMarker(fileName || '', titles) ||
       unaccountedDerivativeMarker(rawTitle || '', titles)
     if (derivative) return { ok: false, reason: 'derivative_work' }
-    // The release states its own production year (`Doraemon (2005)`, `Ghost in the
-    // Shell 1995`) and it contradicts the target's — measured live on real Nyaa
-    // uploads: `[Ommex] Doraemon (2005) Episode 926` satisfied a 1973 Doraemon target.
+    // The release states its own production year (`Doraemon (2005)`, `Ghost in the Shell 1995`) and it contradicts the target's —
+    // measured live on real Nyaa uploads: `[Ommex] Doraemon (2005) Episode 926` satisfied a 1973 Doraemon target.
     //
-    // Continuous-cour donghua are the exception: AniList stamps each cour with its own
-    // year while groups keep numbering from the first, so a 2021-dated pack of episodes
-    // 56–60 of a 2024-stamped season-5 target is the same production, not a remake.
+    // Continuous-cour donghua are the exception: AniList stamps each cour with its own year while groups keep numbering from the first,
+    // so a 2021-dated pack of episodes 56–60 of a 2024-stamped season-5 target is the same production, not a remake.
     {
       const epFieldForYear = parseEpisodeField(parsed.episodeNumber)
       if (
@@ -1803,49 +1711,39 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
   }
 
-  // An extras pack of the parent series is the release. Accept before the season/episode
-  // gates invent a conflict out of the parent's franchise number (`Mob Psycho 100` → ep
-  // 100) or a pack season tag that does not apply to the OVA entry.
+  // An extras pack of the parent series is the release. Accept before the season/episode gates invent a conflict out of the parent's
+  // franchise number (`Mob Psycho 100` → ep 100) or a pack season tag that does not apply to the OVA entry.
   //
-  // Do not require `allowsSoftPackFallback`: dedicated "Specials" / "mini" packs fail
-  // `looksLikeWholeSeriesRelease` because "Specials" is itself an extras veto word, and
-  // they rarely say "batch"/"01-06". The kind + parent match already identifies them.
+  // Do not require `allowsSoftPackFallback`: dedicated "Specials" / "mini" packs fail `looksLikeWholeSeriesRelease` because "Specials"
+  // is itself an extras veto word, and they rarely say "batch"/"01-06". The kind + parent match already identifies them.
   //
-  // …but only while the release does not say *which* extra it is. AniList numbers extras one
-  // entry per installment, and accepting on kind alone let each of them take all the others:
-  // `HELLSING OVA` (wanting the first) took `Hellsing Ultimate OVA III`, `OVA II` and `OVA X`,
-  // and `Shingeki no Kyojin Gaiden: Kuinaki` took `OAD - 06` and `OAD - 07`. 213 rows across
-  // 20 entries on the mal-top head.
+  // …but only while the release does not say *which* extra it is. AniList numbers extras one entry per installment, and accepting on
+  // kind alone let each of them take all the others: `HELLSING OVA` (wanting the first) took `Hellsing Ultimate OVA III`, `OVA II` and
+  // `OVA X`, and `Shingeki no Kyojin Gaiden: Kuinaki` took `OAD - 06` and `OAD - 07`. 213 rows across 20 entries on the mal-top head.
   //
-  // A stated index that is not the wanted one drops the shortcut rather than refusing
-  // outright — the ordinary gates below still get their say, so this can only ever be as
-  // strict as they are. An unnumbered extras pack (`Kandagawa JET GIRLS OVA`) is untouched,
+  // A stated index that is not the wanted one drops the shortcut rather than refusing outright — the ordinary gates below still get
+  // their say, so this can only ever be as strict as they are. An unnumbered extras pack (`Kandagawa JET GIRLS OVA`) is untouched,
   // which is the case the shortcut was written for.
   //
-  // …and the same for a stated *season*, which is the other half of the same fact. AniList
-  // files one extras entry per season, so `Yuru Camp△ SEASON 2 OVA` and `SEASON 3 OVA` are
-  // different entries, and a pack that names a season is naming which of them it carries.
-  // Without this the season 2 entry took `Season S1 + Movie + OVAs` and `Season S3 + OVAs`,
-  // the season 3 entry took both the others, and `Hyakushou Kizoku 2nd Season OVA` took the
-  // 3rd season's pack.
+  // …and the same for a stated *season*, which is the other half of the same fact. AniList files one extras entry per season, so `Yuru
+  // Camp△ SEASON 2 OVA` and `SEASON 3 OVA` are different entries, and a pack that names a season is naming which of them it carries.
+  // Without this the season 2 entry took `Season S1 + Movie + OVAs` and `Season S3 + OVAs`, the season 3 entry took both the others,
+  // and `Hyakushou Kizoku 2nd Season OVA` took the 3rd season's pack.
   //
-  // Only when the entry declares a season of its own. Most extras entries do not — their name
-  // is the parent's name plus a marker — and for those the season a pack states is not
-  // evidence about this entry either way. Reading a silent name as "season 1" would be a
-  // guess, and a wrong one often enough to matter: `Kaguya-sama … Zunousen OVA` spells the
-  // season 1 title but hangs off season 2, where all eleven of its recorded releases say S2.
+  // Only when the entry declares a season of its own. Most extras entries do not — their name is the parent's name plus a marker — and
+  // for those the season a pack states is not evidence about this entry either way. Reading a silent name as "season 1" would be a
+  // guess, and a wrong one often enough to matter: `Kaguya-sama … Zunousen OVA` spells the season 1 title but hangs off season 2, where
+  // all eleven of its recorded releases say S2.
   //
   // When the entry does declare one, this rule never disagreed with the parent AniList
   // records for it — 9 of 9 rows across the audited corpora.
   //
-  // When the release declares a season, it must match the target (default S1).
-  // Prevents "Dr. Stone S4 - 01" from satisfying season-1 Dr. STONE.
-  // Explicit matching Part/Cour on cour-2+ targets is more specific than S# drift.
+  // When the release declares a season, it must match the target (default S1). Prevents "Dr. Stone S4 - 01" from satisfying season-1
+  // Dr. STONE. Explicit matching Part/Cour on cour-2+ targets is more specific than S# drift.
   const parsedSeason = Number(parsed.animeSeason || parsed.raw?.anime_season)
-  // Anitomy keeps a bare scene-style `S3` in the title (e.g. `Bakuman_S3_-_01`)
-  // rather than lifting it to `animeSeason`, and the heuristic reader deliberately does
-  // not read that form. It is nevertheless an explicit claim, so make the token reader
-  // the final fallback for the season gate itself, not merely for its exemptions below.
+  // Anitomy keeps a bare scene-style `S3` in the title (e.g. `Bakuman_S3_-_01`) rather than lifting it to `animeSeason`, and the
+  // heuristic reader deliberately does not read that form. It is nevertheless an explicit claim, so make the token reader the final
+  // fallback for the season gate itself, not merely for its exemptions below.
   const statedSeasonToken = seasonTokenFromReleaseTitle(fileName || rawTitle)
   const sxeOnTheLine = (() => {
     const raw = String(fileName || rawTitle || '')
@@ -1860,12 +1758,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   if (!(Number.isFinite(releaseSeason) && releaseSeason > 0) && Number.isFinite(statedSeasonToken) && statedSeasonToken > 0) {
     releaseSeason = statedSeasonToken
   }
-  // Anitomy rewrites a headline `SxxEyy` to the parenthetical's "Nth Season" when both
-  // are present. `Classroom of the Elite S04E01 Assassin From the White Room … (… 2nd
-  // Season)` parses as season 2, and `Re ZERO … S03E01 Theatrical Malice … (… 2nd Season
-  // Part 2)` the same way. Those episode titles are season 4 and season 3; the tail is a
-  // stale alias. Only `SxxEyy` is trusted here — a worded "Season 2" in `(Includes season
-  // 2)` must not outrank a headline `S01` on a box that still holds season 1.
+  // Anitomy rewrites a headline `SxxEyy` to the parenthetical's "Nth Season" when both are present. `Classroom of the Elite S04E01
+  // Assassin From the White Room … (… 2nd Season)` parses as season 2, and `Re ZERO … S03E01 Theatrical Malice … (… 2nd Season Part 2)`
+  // the same way. Those episode titles are season 4 and season 3; the tail is a stale alias. Only `SxxEyy` is trusted here — a worded
+  // "Season 2" in `(Includes season 2)` must not outrank a headline `S01` on a box that still holds season 1.
   if (
     Number.isFinite(sxeOnTheLine) && sxeOnTheLine > 0 &&
     Number.isFinite(releaseSeason) && releaseSeason > 0 &&
@@ -1873,16 +1769,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   ) {
     releaseSeason = sxeOnTheLine
   }
-  // A multi-season pack ("S1 + S2 + OVA + Movie") declares several seasons at once and
-  // holds the wanted episode inside one of them, so a single-season comparison throws
-  // away a release that genuinely contains it.
+  // A multi-season pack ("S1 + S2 + OVA + Movie") declares several seasons at once and holds the wanted episode inside one of them, so
+  // a single-season comparison throws away a release that genuinely contains it.
   const span = releaseSeasonSpan(fileName || rawTitle)
   //
-  // A pack that spans several seasons is not naming one of them, and it plausibly carries
-  // every extras entry the franchise has, so this abstains rather than testing containment:
-  // ani.zip numbers extras among the seasons and hands them numbers no pack could span —
-  // `High School DxD OAD` arrives with `seasonHint` 15 on a four-season franchise, and
-  // `High School DxD S1 - S4 + OVAs + Specials` genuinely holds it.
+  // A pack that spans several seasons is not naming one of them, and it plausibly carries every extras entry the franchise has, so this
+  // abstains rather than testing containment: ani.zip numbers extras among the seasons and hands them numbers no pack could span —
+  // `High School DxD OAD` arrives with `seasonHint` 15 on a four-season franchise, and `High School DxD S1 - S4 + OVAs + Specials`
+  // genuinely holds it.
   const extrasSeason = effectiveExtrasSeason
   const packNamesAnotherSeason =
     !span &&
@@ -1902,21 +1796,18 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     return { ok: true, episode: Number.isFinite(Number(target.nextEpisode)) ? Number(target.nextEpisode) : 1 }
   }
 
-  // TVDB season-zero (S00E##) numbers the franchise extras slot. Once the release title
-  // already identified this single-entry OVA/Special, that slot is not AniList episode N
-  // of the entry — uba ships "S00E02 - OVA 2: The Rikka Wars" for the Ren OVA.
+  // TVDB season-zero (S00E##) numbers the franchise extras slot. Once the release title already identified this single-entry
+  // OVA/Special, that slot is not AniList episode N of the entry — uba ships "S00E02 - OVA 2: The Rikka Wars" for the Ren OVA.
   const seasonZeroLine = `${fileName || ''} ${rawTitle || ''}`
-  // A complete TV pack can list a bonus S00E01 alongside its real S01E01-E12 files.
-  // That is not a season-zero release; it still belongs to the normal TV target. The
-  // exclusion below is only for a line whose sole stated season/episode form is S00E##.
+  // A complete TV pack can list a bonus S00E01 alongside its real S01E01-E12 files. That is not a season-zero release; it still belongs
+  // to the normal TV target. The exclusion below is only for a line whose sole stated season/episode form is S00E##.
   const hasPositiveSeasonEpisode = /\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(seasonZeroLine)
   const seasonZero =
     (Number(parsed.animeSeason || parsed.raw?.anime_season) === 0 ||
       /\bS00E\d{1,3}\b/i.test(seasonZeroLine)) &&
     !hasPositiveSeasonEpisode
-  // Season zero is TVDB's extras slot. A normal TV/movie target reaching the ordinary
-  // episode gate below would otherwise accept `S00E01` as its own episode 1. SeaDex is
-  // id-addressed and remains the intentional exception.
+  // Season zero is TVDB's extras slot. A normal TV/movie target reaching the ordinary episode gate below would otherwise accept
+  // `S00E01` as its own episode 1. SeaDex is id-addressed and remains the intentional exception.
   if (seasonZero && !targetAllowsExtrasParent && !seadex) {
     return { ok: false, reason: 'wrong_episode' }
   }
@@ -1936,11 +1827,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     wantPart > 1 &&
     Number.isFinite(releasePartEarly) &&
     releasePartEarly === wantPart
-  // AniList often labels a cour as "Part 2" with no seasonHint, while groups ship it as
-  // `S02` / `2nd Season` (Liang Bu Yi Part 2 → "No Doubt in Us S02"). When the target has
-  // no separate season number of its own, that S{n} *is* the Part index — treating it as a
-  // foreign season refused the only releases of the cour. Leave alone when seasonHint is a
-  // real competing fact (Dr. Stone Season 3 Part 2 must not accept bare S2).
+  // AniList often labels a cour as "Part 2" with no seasonHint, while groups ship it as `S02` / `2nd Season` (Liang Bu Yi Part 2 → "No
+  // Doubt in Us S02"). When the target has no separate season number of its own, that S{n} *is* the Part index — treating it as a
+  // foreign season refused the only releases of the cour. Leave alone when seasonHint is a real competing fact (Dr. Stone Season 3 Part
+  // 2 must not accept bare S2).
   const seasonStandsInForPart =
     wantPart != null &&
     wantPart > 1 &&
@@ -1948,31 +1838,25 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     releaseSeason === wantPart &&
     !(Number.isFinite(wantSeason) && wantSeason > 1 && wantSeason !== wantPart)
   const spanCoversTarget = !!span && want >= span.lo && want <= span.hi
-  // `episodeIdMatched` exists to tolerate *numbering* drift on id-addressed rows — an
-  // AniDB eid pins the episode, so a release counting differently is still the right
-  // file. It must not extend to the wrong season. An explicit `S01`/`S02` token that the
-  // parser lifted into `animeSeason` is unambiguous, and a season-1 pack cannot contain a
-  // season-2 episode however the episodes are numbered. Observed on KonoSuba: AnimeTosho
-  // offered "KonoSuba … S01 … (Season 1 + OVA)" for the season 2 target and it was taken.
-  // The heuristic reading of a season out of the title text keeps the escape hatch, since
-  // that one does misfire on odd titles.
+  // `episodeIdMatched` exists to tolerate *numbering* drift on id-addressed rows — an AniDB eid pins the episode, so a release counting
+  // differently is still the right file. It must not extend to the wrong season. An explicit `S01`/`S02` token that the parser lifted
+  // into `animeSeason` is unambiguous, and a season-1 pack cannot contain a season-2 episode however the episodes are numbered.
+  // Observed on KonoSuba: AnimeTosho offered "KonoSuba … S01 … (Season 1 + OVA)" for the season 2 target and it was taken. The
+  // heuristic reading of a season out of the title text keeps the escape hatch, since that one does misfire on odd titles.
   const seasonIsExplicit = Number.isFinite(parsedSeason) && parsedSeason > 0
-  // `partAligned` waives the season check because some groups label what AniList calls a
-  // season as "Part N" — there the season reading is really a part number and overriding
-  // it is right. But when the release *declares* its season in words, the two are separate
-  // facts and both must hold: "Season 1 Part 2" is not "Season 2 Part 2". Without this,
-  // matching part numbers let a season 1 pack satisfy the Mushoku Tensei S2 Part 2 target.
+  // `partAligned` waives the season check because some groups label what AniList calls a season as "Part N" — there the season reading
+  // is really a part number and overriding it is right. But when the release *declares* its season in words, the two are separate facts
+  // and both must hold: "Season 1 Part 2" is not "Season 2 Part 2". Without this, matching part numbers let a season 1 pack satisfy the
+  // Mushoku Tensei S2 Part 2 target.
   const declaredSeason = explicitSeasonFromTitle(fileName || rawTitle)
   const releaseDeclaresSeason = Number.isFinite(declaredSeason) && declaredSeason > 0
-  // …and the same in the form the scene actually writes, which is the token rather than the
-  // word. `[Reaktor] Attack on Titan - S03 Part 2` states its season as plainly as any
-  // sentence does, and reading only the word let a season-3 part-2 pack satisfy the Final
-  // Season Part 2 target — the exact shape the paragraph above says must be refused.
+  // …and the same in the form the scene actually writes, which is the token rather than the word. `[Reaktor] Attack on Titan - S03 Part
+  // 2` states its season as plainly as any sentence does, and reading only the word let a season-3 part-2 pack satisfy the Final Season
+  // Part 2 target — the exact shape the paragraph above says must be refused.
   const releaseStatesSeason =
     releaseDeclaresSeason || (Number.isFinite(statedSeasonToken) && statedSeasonToken > 0)
-  // `Combattler V` / similar: the Roman numeral is the show's name, not season 5. When
-  // the target title carries the same Roman, a season reading drawn only from it is noise.
-  // Same for Arabic title-identity digits: `Macross 7` / `Wild 7` are not Season 7.
+  // `Combattler V` / similar: the Roman numeral is the show's name, not season 5. When the target title carries the same Roman, a
+  // season reading drawn only from it is noise. Same for Arabic title-identity digits: `Macross 7` / `Wild 7` are not Season 7.
   const romanIsName = romanSeasonIsTitleIdentity(fileName || rawTitle, titles)
   const arabicIsName = arabicSeasonIsTitleIdentity(fileName || rawTitle, titles, releaseSeason)
   const brandDigitIsName = compoundBrandDigitIsTitleIdentity(
@@ -1980,49 +1864,38 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     titles,
     releaseSeason
   )
-  // The same waiver the *episode* side of this mistake already applies (see
-  // `numberBelongsToTitle` above), asked about the digit the season reader lifted.
-  // `Teekyuu 4 Specials` is an AniList entry whose own name carries the 4; reading that
-  // as "season 4" made a season-1 default refuse the entry's only release — the show's
-  // own name used as evidence against it. The two identity helpers below decide from the
-  // digit's *position* (trailing, short head), so a franchise number sitting mid-title
-  // is invisible to them; this one decides from the evidence instead — some target title
-  // owns the number as a word, and the release spells that whole title out, number
-  // included. A release naming a *different* installment fails it and stays rejected.
+  // The same waiver the *episode* side of this mistake already applies (see `numberBelongsToTitle` above), asked about the digit the
+  // season reader lifted. `Teekyuu 4 Specials` is an AniList entry whose own name carries the 4; reading that as "season 4" made a
+  // season-1 default refuse the entry's only release — the show's own name used as evidence against it. The two identity helpers below
+  // decide from the digit's *position* (trailing, short head), so a franchise number sitting mid-title is invisible to them; this one
+  // decides from the evidence instead — some target title owns the number as a word, and the release spells that whole title out,
+  // number included. A release naming a *different* installment fails it and stays rejected.
   const seasonDigitIsName = numberBelongsToTitle(fileName || rawTitle, titles, releaseSeason) ||
     numberedNameOpensOwnTitle(fileName || rawTitle, target, releaseSeason, published)
-  // Numbered installment films / single-entry ONA parts: ani.zip stamps `absoluteEpisode`
-  // with the installment index, and donghua groups name that same index as `第N部` /
-  // `Season N` / `Ⅱ`. The season reader lifts it correctly; comparing it against the
-  // defaulted want=1 then rejects the only release of the entry (Lie Yang Tiandao II —
-  // `[GM-Team][国漫][烈阳天道 第2部][The Rule of Burning Sun Ⅱ][Movie]`). The release's
-  // "season" *is* the installment index.
+  // Numbered installment films / single-entry ONA parts: ani.zip stamps `absoluteEpisode` with the installment index, and donghua
+  // groups name that same index as `第N部` / `Season N` / `Ⅱ`. The season reader lifts it correctly; comparing it against the defaulted
+  // want=1 then rejects the only release of the entry (Lie Yang Tiandao II — `[GM-Team][国漫][烈阳天道 第2部][The Rule of Burning Sun
+  // Ⅱ][Movie]`). The release's "season" *is* the installment index.
   const absInstallment = Number(target.absoluteEpisode)
   const seasonNamesInstallment =
     Number.isFinite(releaseSeason) &&
     releaseSeason > 1 &&
     Number.isFinite(absInstallment) &&
     absInstallment === releaseSeason
-  // A standalone film / OVA / special has no season, so `want` here is the default 1 rather
-  // than a fact about the target — and the release states the *franchise's* season, which is
-  // a fact about something else. Two different questions; comparing them rejects the only
-  // release there is.
+  // A standalone film / OVA / special has no season, so `want` here is the default 1 rather than a fact about the target — and the
+  // release states the *franchise's* season, which is a fact about something else. Two different questions; comparing them rejects the
+  // only release there is.
   //
-  // …but "this target has no season of its own" does not license "accept any season". The
-  // waiver fires for every MOVIE / SPECIAL / OVA / ONA with one episode, which is the shape
-  // of every side entry in a franchise — and those are exactly the entries whose queries
-  // flood with the parent's TV run. Measured as the largest single source of wrong-season
-  // accepts: 754 rows across 49 entries on the mal-top head, 1,927 across 99 on the non-TV
-  // tail. `Dragon Ball Z: Ora no Gohan wo Kaese!!` took 258 bad rows of 403 accepted.
+  // …but "this target has no season of its own" does not license "accept any season". The waiver fires for every MOVIE / SPECIAL / OVA
+  // / ONA with one episode, which is the shape of every side entry in a franchise — and those are exactly the entries whose queries
+  // flood with the parent's TV run. Measured as the largest single source of wrong-season accepts: 754 rows across 49 entries on the
+  // mal-top head, 1,927 across 99 on the non-TV tail. `Dragon Ball Z: Ora no Gohan wo Kaese!!` took 258 bad rows of 403 accepted.
   //
-  // A release that states a season *and* a numbered episode inside it is a series episode,
-  // not this film — whatever numbering the film lacks. `S13E00` keeps the waiver, which is
-  // the case it was written for (`Star Blazers … S13E00 … Chronicle 2202` is a standalone
-  // film filed beside its parent series); `S03 - 45` does not.
-  // …and the digit has to actually be an episode. `[Hudie] Digimon Adventure 02 THE
-  // BEGINNING (BD)` states `02` as a word of the film's own name, and reading it as an
-  // episode withdrew the waiver from the one release that *is* the entry. Same shape as
-  // `Tenioha! 2`. `numberBelongsToTitle` is the question already asked of the season digit
+  // A release that states a season *and* a numbered episode inside it is a series episode, not this film — whatever numbering the film
+  // lacks. `S13E00` keeps the waiver, which is the case it was written for (`Star Blazers … S13E00 … Chronicle 2202` is a standalone
+  // film filed beside its parent series); `S03 - 45` does not. …and the digit has to actually be an episode. `[Hudie] Digimon Adventure
+  // 02 THE BEGINNING (BD)` states `02` as a word of the film's own name, and reading it as an episode withdrew the waiver from the one
+  // release that *is* the entry. Same shape as `Tenioha! 2`. `numberBelongsToTitle` is the question already asked of the season digit
   // two branches down; asked here of the episode digit it separates the two cleanly.
   const releaseStatesItsOwnEpisode = (() => {
     const f = parseEpisodeField(parsed.episodeNumber)
@@ -2031,65 +1904,51 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     return !numberBelongsToTitle(fileName || rawTitle, titles, n)
   })()
   const noOwnNumbering = targetHasNoNumberingOfItsOwn(target)
-  // Narrowed **for the season gate only**. `noOwnNumbering` is also the last-resort episode
-  // waiver at the end of this function, where it answers a different question — "this entry
-  // has one thing in it, so a number on the release belongs to the franchise's numbering".
-  // Narrowing the shared variable withdrew that too and refused `[Hudie] Digimon Adventure
-  // 02 THE BEGINNING (BD)`, whose `02` anitomy reads as an episode and whose title carries
-  // no season at all, so the season gate was never the branch refusing it.
+  // Narrowed **for the season gate only**. `noOwnNumbering` is also the last-resort episode waiver at the end of this function, where
+  // it answers a different question — "this entry has one thing in it, so a number on the release belongs to the franchise's
+  // numbering". Narrowing the shared variable withdrew that too and refused `[Hudie] Digimon Adventure 02 THE BEGINNING (BD)`, whose
+  // `02` anitomy reads as an episode and whose title carries no season at all, so the season gate was never the branch refusing it.
   //
-  // …and a release that *spells out* a season is naming a TV season, which a standalone film
-  // is not. This was the last large source of bad accepts on the head: 360 rows across 38
-  // entries. `Kimetsu no Yaiba: Mugen Ressha-hen` — one episode, no season of its own — took
-  // every season pack of the parent run: `(Season 2 Part 01)`, `(Season 4)`, `S3 -
-  // Entertainment District`, `S5 - Hashira Training Arc`. None carries an episode number, so
-  // the episode guard above never engaged.
+  // …and a release that *spells out* a season is naming a TV season, which a standalone film is not. This was the last large source of
+  // bad accepts on the head: 360 rows across 38 entries. `Kimetsu no Yaiba: Mugen Ressha-hen` — one episode, no season of its own —
+  // took every season pack of the parent run: `(Season 2 Part 01)`, `(Season 4)`, `S3 - Entertainment District`, `S5 - Hashira Training
+  // Arc`. None carries an episode number, so the episode guard above never engaged.
   //
-  // Keyed on what the release *states*, not on the heuristic season reading: a digit inferred
-  // from a trailing numeral or from a Roman numeral in the name is exactly the noise this
-  // waiver exists to absorb, while a stated season is a deliberate act by the group.
+  // Keyed on what the release *states*, not on the heuristic season reading: a digit inferred from a trailing numeral or from a Roman
+  // numeral in the name is exactly the noise this waiver exists to absorb, while a stated season is a deliberate act by the group.
   //
-  // The first cut read only the word — `Season 2`, `S02E04` — and so missed how the scene
-  // actually writes it. `Kimetsu no Yaiba S02`, `Sailor Moon Crystal S03`, `Cardcaptor Sakura
-  // S02` and `Gundam IBO - 2nd Season` all left the waiver standing, and the standalone films
-  // went on taking their parents' season packs: 752 rows across ~101 entries on the three
-  // audited corpora, four times the next population. `seasonTokenFromReleaseTitle` is the
-  // middle rung between the word and the guess, and it is what this reads now.
+  // The first cut read only the word — `Season 2`, `S02E04` — and so missed how the scene actually writes it. `Kimetsu no Yaiba S02`,
+  // `Sailor Moon Crystal S03`, `Cardcaptor Sakura S02` and `Gundam IBO - 2nd Season` all left the waiver standing, and the standalone
+  // films went on taking their parents' season packs: 752 rows across ~101 entries on the three audited corpora, four times the next
+  // population. `seasonTokenFromReleaseTitle` is the middle rung between the word and the guess, and it is what this reads now.
   //
-  // Donghua whose season *is* the installment index keep `seasonNamesInstallment`, and a
-  // number that is part of the name keeps `romanIsName` / `arabicIsName` / `brandDigitIsName`
-  // — separate terms of the same conjunction, so `Armitage III` and `Gundam 00` are still
-  // waived by the term that actually knows about them.
+  // Donghua whose season *is* the installment index keep `seasonNamesInstallment`, and a number that is part of the name keeps
+  // `romanIsName` / `arabicIsName` / `brandDigitIsName` — separate terms of the same conjunction, so `Armitage III` and `Gundam 00` are
+  // still waived by the term that actually knows about them.
   //
-  // Episode zero is the exception, and it is the waiver's own motivating case: `Star Blazers
-  // Space Battleship Yamato S13E00 … Chronicle 2202` spells out season 13, but the `E00` says
-  // this is a bonus filed *beside* the thirteenth season rather than an episode of it — which
-  // is exactly how a standalone film gets numbered next to its parent. A season pack naming
-  // no episode at all (`Kimetsu no Yaiba (Season 4)`) makes the opposite claim.
+  // Episode zero is the exception, and it is the waiver's own motivating case: `Star Blazers Space Battleship Yamato S13E00 … Chronicle
+  // 2202` spells out season 13, but the `E00` says this is a bonus filed *beside* the thirteenth season rather than an episode of it —
+  // which is exactly how a standalone film gets numbered next to its parent. A season pack naming no episode at all (`Kimetsu no Yaiba
+  // (Season 4)`) makes the opposite claim.
   const releaseStatesEpisodeZero = single === 0
-  // Unless the rest of the headline is this entry's name and nothing else, in which case the
-  // season is saying where the entry sits rather than which entry it is. `[Erai-raws] High
-  // Card 2nd Season - The Flowers Bloom` is the release of `HIGH CARD: THE FLOWERS BLOOM`, an
-  // ONA that shipped with the second season, and refusing it cost that entry every row it has.
+  // Unless the rest of the headline is this entry's name and nothing else, in which case the season is saying where the entry sits
+  // rather than which entry it is. `[Erai-raws] High Card 2nd Season - The Flowers Bloom` is the release of `HIGH CARD: THE FLOWERS
+  // BLOOM`, an ONA that shipped with the second season, and refusing it cost that entry every row it has.
   const seasonSitsBesideOwnName = releaseStatesSeason && releaseHeadlineNamesTarget(fileName || rawTitle, titles)
   const noOwnNumberingForSeason =
     noOwnNumbering &&
     !releaseStatesItsOwnEpisode &&
     !(releaseStatesSeason && !releaseStatesEpisodeZero && !seasonSitsBesideOwnName)
-  // Groups that file a whole franchise under one season and number straight through —
-  // `[Gecko] Muzik Tiger In the Forest - S01E14`, ToonsHub and geckyzz the same way —
-  // are stating a container, not a season. The release's own numbers say so:
-  // `absoluteEpisode` is every prior part's length plus the wanted episode, so an episode
-  // index equal to it necessarily runs past the end of season 1. "Season 1 episode 14" of
-  // a season 1 that ended at 13 does not exist, and the only self-consistent reading left
-  // is the one where the number is franchise-absolute and names exactly the episode
-  // wanted. Measured across the four corpora: 87 season-2+ entries accept the same
-  // release once `S01` is dropped from the title and refuse it while it is there.
+  // Groups that file a whole franchise under one season and number straight through — `[Gecko] Muzik Tiger In the Forest - S01E14`,
+  // ToonsHub and geckyzz the same way — are stating a container, not a season. The release's own numbers say so: `absoluteEpisode` is
+  // every prior part's length plus the wanted episode, so an episode index equal to it necessarily runs past the end of season 1.
+  // "Season 1 episode 14" of a season 1 that ended at 13 does not exist, and the only self-consistent reading left is the one where the
+  // number is franchise-absolute and names exactly the episode wanted. Measured across the four corpora: 87 season-2+ entries accept
+  // the same release once `S01` is dropped from the title and refuse it while it is there.
   //
-  // Narrow on purpose. Only `S01` — a release claiming `S02` for a season-4 target is
-  // making a real, wrong claim and stays refused. Only for season-2+ targets, and only
-  // when the episode field pins `absoluteEpisode` exactly or a batch range contains it;
-  // a neighbouring episode number is not evidence of anything.
+  // Narrow on purpose. Only `S01` — a release claiming `S02` for a season-4 target is making a real, wrong claim and stays refused.
+  // Only for season-2+ targets, and only when the episode field pins `absoluteEpisode` exactly or a batch range contains it; a
+  // neighbouring episode number is not evidence of anything.
   const seasonOneNumbersContinuously = (() => {
     if (releaseSeason !== 1 || want <= 1) return false
     const abs = Number(target.absoluteEpisode)
@@ -2098,9 +1957,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (field.single != null) return field.single === abs
     return field.lo != null && field.hi != null && abs >= field.lo && abs <= field.hi
   })()
-  // The season gate is a fourteen-term conjunction, and it reports one bit. That is why
-  // nobody could say which waiver was responsible when the corpus showed a season-3 episode
-  // satisfying a season-1 target: the gate says "not refused" and stops there.
+  // The season gate is a fourteen-term conjunction, and it reports one bit. That is why nobody could say which waiver was responsible
+  // when the corpus showed a season-3 episode satisfying a season-1 target: the gate says "not refused" and stops there.
   //
   // `opts.trace` turns it into an attributable record. Off by default and allocated only
   // when asked, so production pays nothing; the coverage harnesses pass it to build the
@@ -2159,18 +2017,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !seasonWordsAreName &&
     !catalogSeason
   ) {
-    // The season gate finally says so. Until now `SkipReason` had no season word at all, so
-    // a season mismatch was reported as `wrong_episode` and the defect was invisible from
-    // inside the resolver — the reason every measurement of it had to come from a checker
-    // re-deriving season independently.
+    // The season gate finally says so. Until now `SkipReason` had no season word at all, so a season mismatch was reported as
+    // `wrong_episode` and the defect was invisible from inside the resolver — the reason every measurement of it had to come from a
+    // checker re-deriving season independently.
     return { ok: false, reason: 'wrong_season' }
   }
 
-  // Franchises that number their seasons with repeated punctuation — "Hataraku Maou-sama!"
-  // then "!!" — have no other season signal at all, so the gate above cannot see them:
-  // neither title carries S2, a year or an ordinal. Checked here, after the season gate
-  // and under the same exemptions, because it is the same claim ("this is a different
-  // entry") drawn from a different piece of evidence.
+  // Franchises that number their seasons with repeated punctuation — "Hataraku Maou-sama!" then "!!" — have no other season signal at
+  // all, so the gate above cannot see them: neither title carries S2, a year or an ordinal. Checked here, after the season gate and
+  // under the same exemptions, because it is the same claim ("this is a different entry") drawn from a different piece of evidence.
   //
   // Skipped for spanning packs, which legitimately carry the earlier spelling while
   // containing the wanted season, and for id-addressed rows, where the id already pins it.
@@ -2205,23 +2060,20 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
             epField.hi != null &&
             seasonEp >= epField.lo &&
             seasonEp <= epField.hi))
-      // A complete run of the whole work is not the prior cour — it contains this part as
-      // well. `coversAbs` cannot see that: anitomy reads `The Beyond - 01 ~ 12` as the
-      // single episode 01, leaving `epField` with no range at all, which is also why the
-      // restart check above fires on it. Read the run off the title instead and ask
-      // whether it partitions into installments of this size and reaches this one.
-      // Measured on Fafner THE BEYOND Part 3/4: the only complete-run releases there are
-      // were refused here, so both entries missed with every episode of them on offer.
+      // A complete run of the whole work is not the prior cour — it contains this part as well. `coversAbs` cannot see that: anitomy
+      // reads `The Beyond - 01 ~ 12` as the single episode 01, leaving `epField` with no range at all, which is also why the restart
+      // check above fires on it. Read the run off the title instead and ask whether it partitions into installments of this size and
+      // reaches this one. Measured on Fafner THE BEYOND Part 3/4: the only complete-run releases there are were refused here, so both
+      // entries missed with every episode of them on offer.
       const packHoldsInstallment = !!installmentAbsoluteRange({
         installment: abs,
         episodesPerInstallment: target.episodes ?? target.latestAired,
         span: releaseEpisodeSpan(fileName || rawTitle),
         format: target.format
       })
-      // S3 - 01 / bare arc - 01 without Part/Cour → prior cour, not Part 2 ep 1.
-      // Cour-native arc titles (Awajishima) are the exception — same helper the title
-      // gate uses, so the two cannot disagree. S{n} that stands in for Part n is the
-      // other: the release already declared the cour via season tagging.
+      // S3 - 01 / bare arc - 01 without Part/Cour → prior cour, not Part 2 ep 1. Cour-native arc titles (Awajishima) are the exception
+      // — same helper the title gate uses, so the two cannot disagree. S{n} that stands in for Part n is the other: the release already
+      // declared the cour via season tagging.
       if (
         coversSeasonRestart &&
         !coversAbs &&
@@ -2244,60 +2096,49 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     return { ok: true, episode: 1 }
   }
 
-  // The "episode" is the show's own name. Numbered film series ("Break Blade 5") end in a
-  // digit that anitomy reports as the episode, so the correct release resolves to episode 5
-  // for a target whose only episode is 1 and is thrown out. Measured on Break Blade 5: this
-  // rejected both copies of the right film — including the only seeded one — and left a
-  // dead 0-seeder row that happened to omit the number.
+  // The "episode" is the show's own name. Numbered film series ("Break Blade 5") end in a digit that anitomy reports as the episode, so
+  // the correct release resolves to episode 5 for a target whose only episode is 1 and is thrown out. Measured on Break Blade 5: this
+  // rejected both copies of the right film — including the only seeded one — and left a dead 0-seeder row that happened to omit the
+  // number.
   //
-  // Once the digit is understood as title text the release states no episode at all. A
-  // single-entry work is fully identified by its title, so that is enough to resolve it;
-  // anything longer keeps the ordinary pack rules, because an unnumbered file from a
-  // 12-episode show really is ambiguous.
+  // Once the digit is understood as title text the release states no episode at all. A single-entry work is fully identified by its
+  // title, so that is enough to resolve it; anything longer keeps the ordinary pack rules, because an unnumbered file from a 12-episode
+  // show really is ambiguous.
   //
-  // Donghua season packs are the multi-ep cousin of the same mistake: anitomy reads the
-  // trailing season digit of `Wo Shi Da Shenxian 2` as episode 2, `numberBelongsToTitle`
-  // clears it, and the release then dies as an unnumbered 16-episode show. When that digit
-  // is also the season the target wants, the release has named the season — accept it.
-  // …unless the release *also* states that number as its own episode. `numberBelongsToTitle`
-  // answers "is this digit a word of the title", and its own comment names the assumption that
-  // makes it safe: "there the parsed episode is 5, which is not a word of the title at all."
-  // That holds only while the two numbers differ. When they coincide — `Boku no Hero Academia
-  // 2 - 02`, `No. 6 - 06` — the digit is doing both jobs, the waiver below wiped the episode,
-  // and the row was then handed over as *whatever episode was asked for*: want 1 returned
-  // episode 1, want 3 returned episode 3, from the same episode-2 file. 279 entries in the
-  // MAL-top corpus have a bare trailing number ≤ their episode count, several in the top 100.
+  // Donghua season packs are the multi-ep cousin of the same mistake: anitomy reads the trailing season digit of `Wo Shi Da Shenxian 2`
+  // as episode 2, `numberBelongsToTitle` clears it, and the release then dies as an unnumbered 16-episode show. When that digit is also
+  // the season the target wants, the release has named the season — accept it. …unless the release *also* states that number as its own
+  // episode. `numberBelongsToTitle` answers "is this digit a word of the title", and its own comment names the assumption that makes it
+  // safe: "there the parsed episode is 5, which is not a word of the title at all." That holds only while the two numbers differ. When
+  // they coincide — `Boku no Hero Academia 2 - 02`, `No. 6 - 06` — the digit is doing both jobs, the waiver below wiped the episode,
+  // and the row was then handed over as *whatever episode was asked for*: want 1 returned episode 1, want 3 returned episode 3, from
+  // the same episode-2 file. 279 entries in the MAL-top corpus have a bare trailing number ≤ their episode count, several in the top
+  // 100.
   //
   // The discriminator is a **dash-delimited** episode token equal to that number — the fansub
   // convention, and the only position where a standalone number unambiguously means "episode".
   //
-  // Narrow on purpose, in both directions it could have gone wrong. Asking
-  // `explicitEpisodeFromTitle` reads `3x3 Eyes` as season 3 episode 3 (an SxxExx shape) and
-  // refused the only rip of `3x3 EYES Seima Densetsu`. Counting delimited occurrences of the
-  // digit instead double-counts a bilingual release, because `… Wo Shi Da Shenxian 2 … (I Am a
-  // Great God 2)` states the season number once per language and neither is an episode.
-  // Requiring the dash form leaves both alone, along with every other case this branch exists
-  // for: the `[01-16]` pack (a range, not a dash-episode), `Break Blade 5`, `Towa no Quon 3`,
-  // `Digimon Adventure tri. 3`, and `Teekyuu 8 Specials - 01` (episode 1, not the 8 asked
-  // about). A missed detection just leaves the old behaviour; a false one refuses a legitimate
-  // release, so erring narrow is the safe direction.
+  // Narrow on purpose, in both directions it could have gone wrong. Asking `explicitEpisodeFromTitle` reads `3x3 Eyes` as season 3
+  // episode 3 (an SxxExx shape) and refused the only rip of `3x3 EYES Seima Densetsu`. Counting delimited occurrences of the digit
+  // instead double-counts a bilingual release, because `… Wo Shi Da Shenxian 2 … (I Am a Great God 2)` states the season number once
+  // per language and neither is an episode. Requiring the dash form leaves both alone, along with every other case this branch exists
+  // for: the `[01-16]` pack (a range, not a dash-episode), `Break Blade 5`, `Towa no Quon 3`, `Digimon Adventure tri. 3`, and `Teekyuu
+  // 8 Specials - 01` (episode 1, not the 8 asked about). A missed detection just leaves the old behaviour; a false one refuses a
+  // legitimate release, so erring narrow is the safe direction.
   //
   // Deliberately not folded into `numberBelongsToTitle`: the other callers ask about the
   // *season* digit, where `2` in `Boku no Hero Academia 2 - 02` really is the show's name and
   // must keep passing. This is only true of the episode question.
   //
-  // One thing the dash form alone cannot tell apart: a release that names the work by a
-  // subtitle *starting* with that number. `[AnimeBassMe] Detective Conan OVA 02 - 16
-  // Suspects!?` puts `- 16` where an episode goes, but the 16 opens the title of the entry
-  // being asked for (`Meitantei Conan: 16 Nin no Yougisha` / `16 Suspects!?`) — the episode
-  // is the `02` before it. So the word after the number decides: a real episode token is
-  // followed by a tag, a bracket or the end of the line, never by a word the entry's own
+  // One thing the dash form alone cannot tell apart: a release that names the work by a subtitle *starting* with that number.
+  // `[AnimeBassMe] Detective Conan OVA 02 - 16 Suspects!?` puts `- 16` where an episode goes, but the 16 opens the title of the entry
+  // being asked for (`Meitantei Conan: 16 Nin no Yougisha` / `16 Suspects!?`) — the episode is the `02` before it. So the word after
+  // the number decides: a real episode token is followed by a tag, a bracket or the end of the line, never by a word the entry's own
   // title carries next to that same number.
   const dashEpisode = epField.single == null
     ? null
-    // Letters only in the captured word — punctuation the release decorates it with
-    // (`16 Suspects!?`) is not in the AniList spelling (`Case Closed: 16 Suspects`), and
-    // carrying it into the comparison below made the phrase never match.
+    // Letters only in the captured word — punctuation the release decorates it with (`16 Suspects!?`) is not in the AniList spelling
+    // (`Case Closed: 16 Suspects`), and carrying it into the comparison below made the phrase never match.
     : new RegExp(`[\\s_.]-\\s*0*${epField.single}(?![\\dA-Za-z\\-~])(\\s+[A-Za-z]+)?`)
       .exec(String(fileName || rawTitle || ''))
   const wordAfterDashEpisode = dashEpisode?.[1]?.trim()
@@ -2307,57 +2148,45 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       `(?:^|[^\\dA-Za-z])0*${epField.single}\\s+${wordAfterDashEpisode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
       'i'
     ).test(String(t || '')))
-  // The episode written in the letter form, `S01E03`. Read once, for both halves of the
-  // question below.
+  // The episode written in the letter form, `S01E03`. Read once, for both halves of the question below.
   const sxeEpisode = (() => {
     const m = /(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})(?![0-9])/i.exec(String(fileName || rawTitle || ''))
     if (!m) return null
     const n = Number(m[1])
     return Number.isFinite(n) ? n : null
   })()
-  // `SxxEyy` is the second position where a standalone number unambiguously means
-  // "episode", and the round that wrote the dash form said so in as many words — it just
-  // had no reader for this one on the episode side.
+  // `SxxEyy` is the second position where a standalone number unambiguously means "episode", and the round that wrote the dash form
+  // said so in as many words — it just had no reader for this one on the episode side.
   //
-  // It matters when the entry's own name *ends* in the digit the release is numbering.
-  // `Thunder 3 S01E03`: the release carries the whole form `Thunder 3`, and the parsed
-  // episode 3 is also a word of that title, so `numberBelongsToTitle`'s stated assumption
-  // — "there the parsed episode is 5, which is not a word of the title at all" — does not
-  // hold, and the waiver below wiped the episode and handed the file over as episode 1.
-  // Ten rows of `Thunder 3` on one corpus, all of them `E03`; `E05` and `E09` were refused
+  // It matters when the entry's own name *ends* in the digit the release is numbering. `Thunder 3 S01E03`: the release carries the
+  // whole form `Thunder 3`, and the parsed episode 3 is also a word of that title, so `numberBelongsToTitle`'s stated assumption —
+  // "there the parsed episode is 5, which is not a word of the title at all" — does not hold, and the waiver below wiped the episode
+  // and handed the file over as episode 1. Ten rows of `Thunder 3` on one corpus, all of them `E03`; `E05` and `E09` were refused
   // correctly, which is what shows the digit rather than the episode count is the cause.
   //
-  // Keyed on the letter form only, for the reason the season half already records: reading
-  // the `NxN` shape as well takes `3x3 Eyes` for season 3 episode 3 and refuses the only
-  // rip of `3x3 EYES Seima Densetsu`. `3x3` carries no `S`/`E`, so it never matches here.
+  // Keyed on the letter form only, for the reason the season half already records: reading the `NxN` shape as well takes `3x3 Eyes` for
+  // season 3 episode 3 and refuses the only rip of `3x3 EYES Seima Densetsu`. `3x3` carries no `S`/`E`, so it never matches here.
   const digitIsAlsoAStatedEpisode =
     (!!dashEpisode && !numberOpensATitlePhrase) ||
     (epField.single != null && epField.single > 0 && sxeEpisode === epField.single)
 
-  // The other half of the same question, for the last-resort waiver at the end of this
-  // function. `digitIsAlsoAStatedEpisode` only recognises the fansub `- 05` form, so the
-  // whole `SxxExx` convention walked straight past it: after round 6 this single path was
-  // still 949 of the 1,454 bad accepts left across three corpora — 63%, more than every
-  // other gate combined — on 80 entries.
+  // The other half of the same question, for the last-resort waiver at the end of this function. `digitIsAlsoAStatedEpisode` only
+  // recognises the fansub `- 05` form, so the whole `SxxExx` convention walked straight past it: after round 6 this single path was
+  // still 949 of the 1,454 bad accepts left across three corpora — 63%, more than every other gate combined — on 80 entries.
   //
-  // `[Kirika] Shinseiki Evangelion (1995) - S01E16` was handed over for `Evangelion Movie:
-  // Air / Magokoro wo, Kimi ni`; `[SCY] Violet Evergarden (2018) - S01E13` for the Gaiden
-  // film; `[Judas] Youjo Senki - S02E06` for `Youjo Senki Movie`. A release that spells out
-  // `S01E16` is naming the sixteenth episode of a numbered run, and an entry with a single
-  // instalment has no sixteenth episode — the same sentence the season half already turned
-  // on, with one word changed.
+  // `[Kirika] Shinseiki Evangelion (1995) - S01E16` was handed over for `Evangelion Movie: Air / Magokoro wo, Kimi ni`; `[SCY] Violet
+  // Evergarden (2018) - S01E13` for the Gaiden film; `[Judas] Youjo Senki - S02E06` for `Youjo Senki Movie`. A release that spells out
+  // `S01E16` is naming the sixteenth episode of a numbered run, and an entry with a single instalment has no sixteenth episode — the
+  // same sentence the season half already turned on, with one word changed.
   //
-  // Keyed on the **letter form only**. `explicitEpisodeFromTitle` would also read the `NxN`
-  // shape, and that is the trap the round-6 comment records: it takes `3x3 Eyes` for season
-  // 3 episode 3 and refuses the only rip of `3x3 EYES Seima Densetsu`. The dashed form is
-  // already `digitIsAlsoAStatedEpisode`'s job.
+  // Keyed on the **letter form only**. `explicitEpisodeFromTitle` would also read the `NxN` shape, and that is the trap the round-6
+  // comment records: it takes `3x3 Eyes` for season 3 episode 3 and refuses the only rip of `3x3 EYES Seima Densetsu`. The dashed form
+  // is already `digitIsAlsoAStatedEpisode`'s job.
   //
-  // Episode zero keeps the waiver, and that carve-out is not a guess — it is the shape the
-  // waiver was written for. Crunchyroll files a standalone film as episode zero beside its
-  // parent season, and VARYG rips carry it through verbatim: `given S17E00 given The Movie
-  // To the Sea` really is `Given: Umi e`, `One Piece S36E00 ONE PIECE FAN LETTER` really is
-  // that special, and `Star Blazers … S13E00 … Chronicle 2202` is the motivating case
-  // itself. Ten such rows sit in the audit; the precision oracle counts them as season
+  // Episode zero keeps the waiver, and that carve-out is not a guess — it is the shape the waiver was written for. Crunchyroll files a
+  // standalone film as episode zero beside its parent season, and VARYG rips carry it through verbatim: `given S17E00 given The Movie
+  // To the Sea` really is `Given: Umi e`, `One Piece S36E00 ONE PIECE FAN LETTER` really is that special, and `Star Blazers … S13E00 …
+  // Chronicle 2202` is the motivating case itself. Ten such rows sit in the audit; the precision oracle counts them as season
   // violations because 17 != 1, but every one is a correct accept.
   //
   // Only the single-episode branch reaches here — a `S01E01-E12` batch parses as a range
@@ -2383,10 +2212,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     epField = parseEpisodeField(undefined)
   }
 
-  // Same shape when anitomy returns the CJK season counter as the episode field (`"2部"`).
-  // `parseEpisodeField` already clears it to "no episode", but a bare Arabic digit that
-  // equals the lifted season — and that season is this installment — is the same claim
-  // without the counter glyph. Consult the season reading before trusting the episode.
+  // Same shape when anitomy returns the CJK season counter as the episode field (`"2部"`). `parseEpisodeField` already clears it to "no
+  // episode", but a bare Arabic digit that equals the lifted season — and that season is this installment — is the same claim without
+  // the counter glyph. Consult the season reading before trusting the episode.
   if (
     epField.single != null &&
     Number.isFinite(releaseSeason) &&
@@ -2397,11 +2225,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     epField = parseEpisodeField(undefined)
   }
 
-  // "season 1 & 2" / "S01-S04": anitomy lifts one of the span digits as `episodeNumber`
-  // (Kaiju → ep 2, season 1). That digit names a season the pack covers, not an episode
-  // inside it. Clear it so the soft-pack path can accept for the wanted seasonal ep.
-  // A real episode range on the title (`01-24`) keeps its own meaning via
-  // `releaseEpisodeSpan` and is left alone.
+  // "season 1 & 2" / "S01-S04": anitomy lifts one of the span digits as `episodeNumber` (Kaiju → ep 2, season 1). That digit names a
+  // season the pack covers, not an episode inside it. Clear it so the soft-pack path can accept for the wanted seasonal ep. A real
+  // episode range on the title (`01-24`) keeps its own meaning via `releaseEpisodeSpan` and is left alone.
   if (
     epField.single != null &&
     span &&
@@ -2420,33 +2246,26 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   if (epField.single == null && epField.lo == null) {
     const packTitle = fileName || rawTitle || ''
-    // A single-entry work carries no episode number because there is only one thing to
-    // number — a film is identified by its title alone, which this release has already
-    // had to match to get here. Without this the only acceptances came from the SeaDex /
-    // AnimeTosho id-addressed tolerance above, so the *same* film offered by Nyaa was
-    // refused: on Break Blade 5 that left one dead 0-seeder AnimeTosho row standing while
-    // the seeded Nyaa copy of the identical release was discarded.
+    // A single-entry work carries no episode number because there is only one thing to number — a film is identified by its title
+    // alone, which this release has already had to match to get here. Without this the only acceptances came from the SeaDex /
+    // AnimeTosho id-addressed tolerance above, so the *same* film offered by Nyaa was refused: on Break Blade 5 that left one dead
+    // 0-seeder AnimeTosho row standing while the seeded Nyaa copy of the identical release was discarded.
     //
-    // Numbered film series are the exception. `Towa no Quon 3` is its own AniList entry
-    // with latestAired=1, but the franchise head matches every film — accepting any
-    // unnumbered / Movie-1 release for Movie 3 was the installment-head search's cost.
-    // `absoluteEpisode` carries the installment index; `Movie N` / `Movie 1-6` on the
-    // release must agree with it.
+    // Numbered film series are the exception. `Towa no Quon 3` is its own AniList entry with latestAired=1, but the franchise head
+    // matches every film — accepting any unnumbered / Movie-1 release for Movie 3 was the installment-head search's cost.
+    // `absoluteEpisode` carries the installment index; `Movie N` / `Movie 1-6` on the release must agree with it.
     //
-    // Only indexes **above 1** count. ani.zip stamps every single-entry film as
-    // absoluteEpisodeNumber=1 (Ojii-san no Lamp, Break Blade 1, …). Treating that as an
-    // installment gate refused every unnumbered Nyaa rip of those films while AnimeTosho
-    // id-addressed rows still passed — the exact Break Blade failure this branch was
-    // meant to fix, reintroduced for every non-franchise movie.
+    // Only indexes **above 1** count. ani.zip stamps every single-entry film as absoluteEpisodeNumber=1 (Ojii-san no Lamp, Break Blade
+    // 1, …). Treating that as an installment gate refused every unnumbered Nyaa rip of those films while AnimeTosho id-addressed rows
+    // still passed — the exact Break Blade failure this branch was meant to fix, reintroduced for every non-franchise movie.
     if (Number(target.latestAired) <= 1 && Number(seasonEp) <= 1) {
       const abs = Number(target.absoluteEpisode)
       const installmentFilm = Number.isFinite(abs) && abs > 1
       if (installmentFilm) {
-        // `Part N` / `Cour N` labels an installment exactly as `Movie N` does — recap
-        // films and split theatrical releases are shipped as "… - Recap Part 2", never
-        // as "Movie 2". Read only here, where `latestAired <= 1` and `abs > 1` have
-        // already established that this target *is* installment N of a franchise; on a
-        // TV season pack the same token means a cour and must keep its own meaning.
+        // `Part N` / `Cour N` labels an installment exactly as `Movie N` does — recap films and split theatrical releases are shipped
+        // as "… - Recap Part 2", never as "Movie 2". Read only here, where `latestAired <= 1` and `abs > 1` have already established
+        // that this target *is* installment N of a franchise; on a TV season pack the same token means a cour and must keep its own
+        // meaning.
         const partN = partSplitNumber(packTitle)
         if (Number.isFinite(partN) && partN > 0) {
           if (partN === abs) { if (opts.trace) opts.trace.episodeVia = 'exit_L1369'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
@@ -2477,22 +2296,19 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
           if (opts.trace) opts.trace.episodeVia = 'exit_L1392'
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
-        // `第N部` / `Season N` / `Ⅱ` name the installment the same way `Movie N` does —
-        // donghua groups put that marker inside a bracket anitomy never exposes as
-        // `Movie N`, and `romanSeasonIsTitleIdentity` cannot see titles that live entirely
-        // inside brackets. The season reader already lifted the right number.
+        // `第N部` / `Season N` / `Ⅱ` name the installment the same way `Movie N` does — donghua groups put that marker inside a bracket
+        // anitomy never exposes as `Movie N`, and `romanSeasonIsTitleIdentity` cannot see titles that live entirely inside brackets.
+        // The season reader already lifted the right number.
         if (Number.isFinite(releaseSeason) && releaseSeason === abs) {
           if (opts.trace) opts.trace.episodeVia = 'exit_L1399'
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
-        // Uniquely named single-entry work: ani.zip still stamps absoluteEpisode as the
-        // anthology / festival slot (Kaseki Dorobou… as film 4) even though the title is
-        // not a shared franchise head. A long distinctive name that already matched is
-        // the film; bare `Name N` / head-only hits stay refused above.
+        // Uniquely named single-entry work: ani.zip still stamps absoluteEpisode as the anthology / festival slot (Kaseki Dorobou… as
+        // film 4) even though the title is not a shared franchise head. A long distinctive name that already matched is the film; bare
+        // `Name N` / head-only hits stay refused above.
         //
-        // Short exact identities (`INTERIOR`) are the same shape when the release folds
-        // to the title itself — but only when that title is not a prefix of another
-        // title on the entry (`Towa no Quon` beside `Towa no Quon 3: …`).
+        // Short exact identities (`INTERIOR`) are the same shape when the release folds to the title itself — but only when that title
+        // is not a prefix of another title on the entry (`Towa no Quon` beside `Towa no Quon 3: …`).
         {
           const heads = franchiseHeadTitles(target.titles || [])
           const headSet = new Set(heads.map((h) => foldAlnum(h)).filter(Boolean))
@@ -2509,10 +2325,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
               return !!of && of !== fa && of.startsWith(fa) && of.length > fa.length + 1
             })
             if (sharedHead) return false
-            // Containment against a franchise head (`Robot Taekwon V` ⊂ Movie 2's
-            // full name) is exactly the installment collision this gate exists to
-            // refuse. The release must carry the unique title, not merely loosely
-            // match it via the shared head.
+            // Containment against a franchise head (`Robot Taekwon V` ⊂ Movie 2's full name) is exactly the installment collision this
+            // gate exists to refuse. The release must carry the unique title, not merely loosely match it via the shared head.
             if (fa.length >= 14) return packFa === fa || packFa.includes(fa)
             // Short: exact fold identity only (festival-slot INTERIOR, not "Show" crumbs).
             return fa.length >= 8 && packFa === fa
@@ -2529,11 +2343,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       if (opts.trace) opts.trace.episodeVia = 'film_installment'
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
     }
-    // Multi-ep OVA/ONA/SPECIAL: fansubs ship the whole extra as an unlabeled disc
-    // (`TWO ON THE ROAD`, `Macross 7 Dynamite OVA`) with no episode list. Soft-pack
-    // heuristics treat "OVA" as an extras veto word, so requiring that marker on the
-    // release refused every rip that simply used the entry's own name. Bare parent TV
-    // packs for extras-shaped targets are already refused above by
+    // Multi-ep OVA/ONA/SPECIAL: fansubs ship the whole extra as an unlabeled disc (`TWO ON THE ROAD`, `Macross 7 Dynamite OVA`) with no
+    // episode list. Soft-pack heuristics treat "OVA" as an extras veto word, so requiring that marker on the release refused every rip
+    // that simply used the entry's own name. Bare parent TV packs for extras-shaped targets are already refused above by
     // `releaseIsBareExtrasParent` before this path runs.
     {
       const fmt = String(target.format || '').toUpperCase()
@@ -2542,12 +2354,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         return { ok: true, episode: seasonEp }
       }
     }
-    // Donghua Part N / Season N whole-cour packs with no episode list
-    // (`[AniArchive] Shushan Qi Xian Lu 2` / `第2季`). Soft-pack heuristics see only the
-    // installment digit and refuse; the title/native gate already established this is
-    // the right work, and the season reading agrees with Part N (AniList Part ↔ fansub
-    // Season). Bare `Season 4 Part 2` for an S4E3 target must NOT take this path —
-    // that stays on the soft-pack Part/range gate below.
+    // Donghua Part N / Season N whole-cour packs with no episode list (`[AniArchive] Shushan Qi Xian Lu 2` / `第2季`). Soft-pack
+    // heuristics see only the installment digit and refuse; the title/native gate already established this is the right work, and the
+    // season reading agrees with Part N (AniList Part ↔ fansub Season). Bare `Season 4 Part 2` for an S4E3 target must NOT take this
+    // path — that stays on the soft-pack Part/range gate below.
     {
       const seasonAgrees =
         Number.isFinite(releaseSeason) &&
@@ -2566,11 +2376,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       }
     }
     if (allowsSoftPackFallback(target, packTitle)) {
-      // "Season 4 Part 2" looks like a whole-series rip once Part/Season digits are
-      // stripped for the pack heuristic, so it soft-accepted for S4E3. A Part N>1
-      // box only covers that cour: accept when the target asks for that part, or
-      // when the title itself still carries a range that covers the wanted episode
-      // ("Part 2 13-25" for ep 15).
+      // "Season 4 Part 2" looks like a whole-series rip once Part/Season digits are stripped for the pack heuristic, so it
+      // soft-accepted for S4E3. A Part N>1 box only covers that cour: accept when the target asks for that part, or when the title
+      // itself still carries a range that covers the wanted episode ("Part 2 13-25" for ep 15).
       const releasePart = partSplitNumber(packTitle)
       if (
         Number.isFinite(releasePart) &&
@@ -2593,9 +2401,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   let ep = epField.single
   if (ep != null) {
-    // Numbered film series: anitomy may report the movie index as the episode
-    // (`Towanoquon Movie 1-6` → range; some groups ship `Movie 3` as ep 3). Prefer that
-    // over relations when the target is a single-entry installment.
+    // Numbered film series: anitomy may report the movie index as the episode (`Towanoquon Movie 1-6` → range; some groups ship `Movie
+    // 3` as ep 3). Prefer that over relations when the target is a single-entry installment.
     const abs = Number(target.absoluteEpisode)
     if (Number(target.latestAired) <= 1 && Number.isFinite(abs) && abs > 0) {
       const mov = movieInstallmentFromRelease(fileName || rawTitle)
@@ -2650,9 +2457,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       if (opts.trace) opts.trace.episodeVia = 'single_ep_accept'
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : ep }
     }
-    // Donghua / continuous franchises: groups number from the first cour while AniList
-    // stamps `absoluteEpisode` as this arc's first franchise index. Ep 18–21 of a 4-ep
-    // arc with abs=18 are seasonal 1–4 — not a different show.
+    // Donghua / continuous franchises: groups number from the first cour while AniList stamps `absoluteEpisode` as this arc's first
+    // franchise index. Ep 18–21 of a 4-ep arc with abs=18 are seasonal 1–4 — not a different show.
     {
       const abs = Number(target.absoluteEpisode)
       const latest = Number(target.latestAired)
@@ -2666,18 +2472,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         ep < abs + latest
       ) {
         //
-        // Only the exact landing counts. `mappedSeason` is an index into *this entry's*
-        // episodes; `allowed` holds the numbers a release may **write down** to mean the
-        // episode we want — the season number, the absolute, the TV slot. Testing one
-        // against the other compares two numbering spaces, and the arithmetic makes the
-        // collision routine: `mappedSeason === abs` reduces to `ep === 2 * abs - 1`, and
-        // `abs` is in `allowed` on every entry ani.zip gives a franchise absolute to. So
-        // every release numbered one short of twice the offset walked in. That is the
-        // whole of it: `Cowboy Bebop - 07` with abs=4, `Guilty Crown - 03` and
-        // `Sankarea - 03` and `Nanbaka - 03` with abs=2, `Terra Formars - 05` with abs=3,
-        // `Fate Grand Order … - 09` with abs=5, `Mushoku Tensei … S01E23` with abs=12 —
-        // every one of the nineteen rows this gate produced across the audited corpora,
-        // fourteen of them TV, and every one of them offered as episode 1.
+        // Only the exact landing counts. `mappedSeason` is an index into *this entry's* episodes; `allowed` holds the numbers a release
+        // may **write down** to mean the episode we want — the season number, the absolute, the TV slot. Testing one against the other
+        // compares two numbering spaces, and the arithmetic makes the collision routine: `mappedSeason === abs` reduces to `ep === 2 *
+        // abs - 1`, and `abs` is in `allowed` on every entry ani.zip gives a franchise absolute to. So every release numbered one short
+        // of twice the offset walked in. That is the whole of it: `Cowboy Bebop - 07` with abs=4, `Guilty Crown - 03` and `Sankarea -
+        // 03` and `Nanbaka - 03` with abs=2, `Terra Formars - 05` with abs=3, `Fate Grand Order … - 09` with abs=5, `Mushoku Tensei …
+        // S01E23` with abs=12 — every one of the nineteen rows this gate produced across the audited corpora, fourteen of them TV, and
+        // every one of them offered as episode 1.
         //
         // `allowed.includes(ep)` was dead besides: the branch above returns on exactly
         // that test, so nothing reaching here can satisfy it.
@@ -2701,32 +2503,26 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         return { ok: true, episode: seasonEp }
       }
     }
-    // Same argument as the season gate: a single-entry work has one thing in it, so
-    // `seasonEp` is a placeholder 1 and the number on the release belongs to the
-    // franchise's numbering, not to this entry. `S13E00` is how a bonus film is filed
-    // next to its parent series, not a claim to be episode 0 of something we wanted.
+    // Same argument as the season gate: a single-entry work has one thing in it, so `seasonEp` is a placeholder 1 and the number on the
+    // release belongs to the franchise's numbering, not to this entry. `S13E00` is how a bonus film is filed next to its parent series,
+    // not a claim to be episode 0 of something we wanted.
     //
-    // …but "the number is not this entry's episode" is not the same as "any number will do",
-    // and read that way this was the single largest source of bad accepts left in the tree:
-    // 885 rows across 50 entries on the mal-top head, reaching rank 19. `Goblin Slayer:
-    // GOBLIN'S CROWN` — a film — took `[HorribleSubs] Goblin Slayer - 05`, and `Dragon Ball
-    // Z: Ora no Gohan wo Kaese!!` took 258 rows of the TV run the same way.
+    // …but "the number is not this entry's episode" is not the same as "any number will do", and read that way this was the single
+    // largest source of bad accepts left in the tree: 885 rows across 50 entries on the mal-top head, reaching rank 19. `Goblin Slayer:
+    // GOBLIN'S CROWN` — a film — took `[HorribleSubs] Goblin Slayer - 05`, and `Dragon Ball Z: Ora no Gohan wo Kaese!!` took 258 rows
+    // of the TV run the same way.
     //
-    // The discriminator is the one the season side already uses: a **dash-delimited** episode
-    // token is the fansub convention and the only position where a standalone number
-    // unambiguously means "episode". `- 05` is a claim about which episode this file is, and
-    // a film cannot satisfy it. `Digimon Adventure 02 THE BEGINNING` carries no dash and its
-    // 02 opens the work's own name, so the waiver still covers exactly what it was written
-    // for — including the `S13E00` bonus-film shape, where the episode is zero.
+    // The discriminator is the one the season side already uses: a **dash-delimited** episode token is the fansub convention and the
+    // only position where a standalone number unambiguously means "episode". `- 05` is a claim about which episode this file is, and a
+    // film cannot satisfy it. `Digimon Adventure 02 THE BEGINNING` carries no dash and its 02 opens the work's own name, so the waiver
+    // still covers exactly what it was written for — including the `S13E00` bonus-film shape, where the episode is zero.
     //
-    // …and the same for the `SxxExx` form, which the dash rule above does not see. See
-    // `releaseNumbersItselfIntoASeason`: after round 6 this was 63% of every bad accept
-    // left, and `E00` — the way a standalone film is filed beside its parent season — is
-    // the one spelling that still means what the waiver assumes.
-    // `SxxE00` means "a bonus beside this season", not "the first unrelated single-entry
-    // work sharing the franchise head". It remains valid when the release spells the target
-    // itself (Given: To the Sea / Yamato Chronicle 2202), but a generic DanMachi or Detective
-    // Conan bonus must not inherit the waiver merely because loose matching found the parent.
+    // …and the same for the `SxxExx` form, which the dash rule above does not see. See `releaseNumbersItselfIntoASeason`: after round 6
+    // this was 63% of every bad accept left, and `E00` — the way a standalone film is filed beside its parent season — is the one
+    // spelling that still means what the waiver assumes. `SxxE00` means "a bonus beside this season", not "the first unrelated
+    // single-entry work sharing the franchise head". It remains valid when the release spells the target itself (Given: To the Sea /
+    // Yamato Chronicle 2202), but a generic DanMachi or Detective Conan bonus must not inherit the waiver merely because loose matching
+    // found the parent.
     const zeroEpisodeIdentifiesTarget =
       !releaseStatesEpisodeZero || releaseCarriesFullTargetTitle(fileName || rawTitle, titles)
     if (
@@ -2741,8 +2537,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     return { ok: false, reason: 'wrong_episode' }
   }
 
-  // Episode range (batch): accept if target ep falls inside
-  // For installment films, also accept when the range covers absoluteEpisode
+  // Episode range (batch): accept if target ep falls inside For installment films, also accept when the range covers absoluteEpisode
   // (`Movie 1-6` for Quon 3) even though nextEpisode is always 1.
   if (episodeFieldCoversTarget(seasonEp, allowed, epField)) {
     if (opts.trace) opts.trace.episodeVia = 'episode_range'

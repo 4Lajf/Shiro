@@ -35,9 +35,8 @@ const CLOSING_COUNT = / ([1-9]\d?|ii|iii|iv|v|vi|vii|viii|ix|x) $/
 const FORMAT_WORD = / (movie|gekijou?ban|ova|oad|oav|ona|specials?)(?= )/
 const formatKind = (word) => /^(?:movie|gekijou?ban)$/.test(word) ? 'movie' : /^o(?:va|ad|av)$/.test(word) ? 'ova' : word.startsWith('special') ? 'special' : word
 
-// A Greek letter in a Latin title is read by its name (`Saiki Kusuo no Ψ-nan` is `Psi-nan`,
-// `Macross Δ` is `Macross Delta`): releases spell it so, and a work named with the letter must
-// answer to the spelled name to compete for it.
+// A Greek letter in a Latin title is read by its name (`Saiki Kusuo no Ψ-nan` is `Psi-nan`, `Macross Δ` is `Macross Delta`): releases
+// spell it so, and a work named with the letter must answer to the spelled name to compete for it.
 const GREEK_NAMES = { α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', ε: 'epsilon', ζ: 'zeta', η: 'eta', θ: 'theta', ι: 'iota', κ: 'kappa', λ: 'lambda', μ: 'mu', ν: 'nu', ξ: 'xi', ο: 'omicron', π: 'pi', ρ: 'rho', σ: 'sigma', ς: 'sigma', τ: 'tau', υ: 'upsilon', φ: 'phi', χ: 'chi', ψ: 'psi', ω: 'omega' }
 const greekNames = (s) => !/[α-ω]/.test(s) ? s : s
   .replace(/(\p{Script=Latin}[^\p{L}]*)([α-ω])/gu, (m, before, letter) => `${before} ${GREEK_NAMES[letter] || letter} `)
@@ -47,19 +46,17 @@ const fold = (s) => greekNames(String(s || '').normalize('NFKD').replace(/[̀-ͯ
 // Letters of every script: a Cyrillic or Greek title is a name, not the digits left over when
 // its letters are dropped (`Name 2` in Cyrillic must not read as the bare key `2`).
 const words = (s) => fold(s).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
-// One romanized name is spelled with and without its long vowels and with either spelling of
-// the object particle: `Mouretsu` / `Moretsu`, `Hakuouki` / `Hakuoki`, `Koi wo Suru` / `Koi o
-// Suru`. A word reads as its short spelling, so every spelling of a name answers to one key (on
-// the 12k-work library this joins only works that already share a name, such as `Saiyuuki` and
-// `Gensou Maden Saiyuki`).
+// One romanized name is spelled with and without its long vowels and with either spelling of the object particle: `Mouretsu` /
+// `Moretsu`, `Hakuouki` / `Hakuoki`, `Koi wo Suru` / `Koi o Suru`. A word reads as its short spelling, so every spelling of a name
+// answers to one key (on the 12k-work library this joins only works that already share a name, such as `Saiyuuki` and `Gensou Maden
+// Saiyuki`).
 const romajiSpelling = (word) => {
   if (word === 'wo') return 'o'
   let out = word
   for (let prev = ''; prev !== out;) { prev = out; out = out.replace(/o[ou]/g, 'o').replace(/uu/g, 'u') }
   return out
 }
-// Trailing qualifiers a title or a release headline may carry after its punctuation run:
-// `Show!! (TV)`, `Show!! (2021)`, `Show!! [BD]`.
+// Trailing qualifiers a title or a release headline may carry after its punctuation run: `Show!! (TV)`, `Show!! (2021)`, `Show!! [BD]`.
 const TRAILING_QUALIFIERS = /(?:\s*(?:\([^()]*\)|\[[^\]]*\]|（[^（）]*）))+\s*$/
 
 /**
@@ -88,9 +85,8 @@ const CANONICAL_CACHE_LIMIT = 50000
 
 /** @param {string} title */
 function canonicalReading (title) {
-  // `Show!!` is the second season of `Show!` in franchises that number with punctuation; a
-  // single closing mark is just part of the name. The run is read before any trailing
-  // qualifier: `Show!! (TV)` and `Show!! (2021)` end their name in `!!` too.
+  // `Show!!` is the second season of `Show!` in franchises that number with punctuation; a single closing mark is just part of the
+  // name. The run is read before any trailing qualifier: `Show!! (TV)` and `Show!! (2021)` end their name in `!!` too.
   const run = /([!?♪]+)\s*$/.exec(String(title || '').trim().replace(TRAILING_QUALIFIERS, ''))?.[1].length || 0
   const marks = run >= 2 ? run : 0
   // `Maji LOVE 2000%` is a name's count, not a year.
@@ -100,11 +96,10 @@ function canonicalReading (title) {
   let year = null
   const take = (re, f) => { const m = re.exec(w); if (m) { f(m); w = w.replace(m[0], ' ') } }
   take(/ (19[5-9]\d|20[0-3]\d) /, (m) => { year = Number(m[1]) })
-  // `Show Specials 2`, `Show OVA 3`, `Gekijouban Show 2`: a number closing a title named with a
-  // format word counts that kind of work of the name (the second set of specials, the second
-  // film), not a season of the series (`Show 2`, `Show S2`). It stays part of the name, spelled
-  // with its kind, so it answers neither to the series' season nor to the first extra of the
-  // name. (`Show 2 OVA`, the count before the word, is the OVA of the second season.)
+  // `Show Specials 2`, `Show OVA 3`, `Gekijouban Show 2`: a number closing a title named with a format word counts that kind of work of
+  // the name (the second set of specials, the second film), not a season of the series (`Show 2`, `Show S2`). It stays part of the
+  // name, spelled with its kind, so it answers neither to the series' season nor to the first extra of the name. (`Show 2 OVA`, the
+  // count before the word, is the OVA of the second season.)
   let index = ''
   const count = CLOSING_COUNT.exec(w)
   const kind = count && FORMAT_WORD.exec(w.slice(0, count.index + 1))
@@ -112,9 +107,8 @@ function canonicalReading (title) {
     index = `${formatKind(kind[1])}${Number(count[1]) || ROMAN[count[1]]}`
     w = `${w.slice(0, count.index)} `
   }
-  // Format words say how a work was released, not which work it is: `Show Specials`,
-  // `Gekijouban Show` and `Show (TV)` all answer to `Show`. A title that answers only through
-  // an extra's or a film's word is `formatted`; the `(TV)` / `The Animation` qualifiers are
+  // Format words say how a work was released, not which work it is: `Show Specials`, `Gekijouban Show` and `Show (TV)` all answer to
+  // `Show`. A title that answers only through an extra's or a film's word is `formatted`; the `(TV)` / `The Animation` qualifiers are
   // not, because a series' releases drop them.
   const unformat = (text) => text.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|ova|oad|oav|ona|specials?)(?= )/g, '')
   const unformatted = unformat(w)
@@ -457,10 +451,9 @@ export function closingSymbol (title) {
 const CLOSING_SYMBOL = /([^\p{L}\p{N}\p{M}\s!?♪.,:;'"‘’′´`%()[\]\-–—~&+/]+)\s*$/u
 
 const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$/i
-// Where a release line's work name ends: an episode or season marker, a bracket, or a
-// resolution / source tag. A bare number does not end it (`Mobile Suit Gundam 0083`).
-// A dashed number the name's own words run on from to a later dashed number is the name's (`Fairy Tail - 100 Years
-// Quest - 01`), and so is a four-digit one right before it (`Meiji Gekken - 1874 - 01`).
+// Where a release line's work name ends: an episode or season marker, a bracket, or a resolution / source tag. A bare number does not
+// end it (`Mobile Suit Gundam 0083`). A dashed number the name's own words run on from to a later dashed number is the name's (`Fairy
+// Tail - 100 Years Quest - 01`), and so is a four-digit one right before it (`Meiji Gekken - 1874 - 01`).
 const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?!\d{3}\s+[-–—~]\s*\d)|\bS\d{1,2}(?:E\d{1,4}(?:v\d)?)?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
 
 /**
@@ -724,9 +717,8 @@ function keysByBase (index) {
  */
 export function aliasOwnersFor (selfId, titles, index) {
   if (!index?.size) return []
-  // A mixed-script title answers to its Latin projection too: the identity fold matches a
-  // line by it, so the works owning that projected name compete for the line as well.
-  // So does its main name (`mainTitle`), which the verifier reads as a name of the target.
+  // A mixed-script title answers to its Latin projection too: the identity fold matches a line by it, so the works owning that
+  // projected name compete for the line as well. So does its main name (`mainTitle`), which the verifier reads as a name of the target.
   const bases = new Set((titles || []).flatMap((title) => [title, latinProjection(title), mainTitle(title)])
     .filter(Boolean).flatMap((title) => ownershipReadings(title).map((c) => c.base)).filter(Boolean))
   const out = []
@@ -1152,9 +1144,8 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (!headPresumed) continue
     for (const title of relation.titles || []) {
       const c = canonicalTitle(title)
-      // A parent series owns every season the line states of its name: an extra filed under
-      // it is not named by `Show S2 - 02`.
-      // A name spanning several seasons (`Show Seasons 1 & 2`) is a package's, no installment.
+      // A parent series owns every season the line states of its name: an extra filed under it is not named by `Show S2 - 02`. A name
+      // spanning several seasons (`Show Seasons 1 & 2`) is a package's, no installment.
       const head = ['PREQUEL', 'PARENT'].includes(relation.relationType) && !SEASON_SPAN.test(title) &&
         serialFormat(relation) && c.base.startsWith(base) &&
         (relation.relationType === 'PARENT' || `${c.season ?? 1}|${c.part ?? 1}` === installment.join('|'))
@@ -1212,9 +1203,8 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (n && Number.isFinite(episode) && episode > n && owner.continues && onAir) continue
     if (n && Number.isFinite(episode) && episode > n && !owner.continues && !seriesIndex &&
         !ownerNumberingRunsOn(target, owner, episode)) continue
-    // A range ending past the owner's count is no range of its: a one-episode OVA holds no
-    // `1-12` pack. The target's own franchise (a direct prequel or sequel, or a work whose
-    // chain runs through the target) may be packed with it, so it stays.
+    // A range ending past the owner's count is no range of its: a one-episode OVA holds no `1-12` pack. The target's own franchise (a
+    // direct prequel or sequel, or a work whose chain runs through the target) may be packed with it, so it stays.
     if (n && Number.isFinite(lastEpisode) && lastEpisode > n && !owner.continues && !seriesIndex &&
         !['PREQUEL', 'SEQUEL'].includes(String(owner.relationType || '')) &&
         !(owner.chain || []).map(Number).includes(selfId) && !ownerNumberingRunsOn(target, owner, lastEpisode)) continue
