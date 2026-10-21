@@ -2273,7 +2273,8 @@ export function elidedSegmentTitles (title) {
  * A spaced joiner whose second number opens words is an episode followed by its title, not a run: `- 05 - 12
  * Days Later`, `S01E05 - 12 Days Later`, and the `S06E01 - 114` absolute a season-numbered line appends. Over
  * every release name in the corpora each such span was wrong (`Kaguya-sama ... 2 - 12 END` included); a glued
- * run keeps its words (`16-20 Super Cut`, `176-178 Remastered`), and a closing tag keeps a spaced one.
+ * run keeps its words (`16-20 Super Cut`, `176-178 Remastered`), and so does a marked end (`E06 - E10 Dual Audio`) or a
+ * tag after it (`01 - 12 END`, `Full Batch`, `22 - 25 v2`, `21 - 24 DC`).
  *
  * @param {string} title
  * @param {string[]} [ownTitles] the target's own names
@@ -2291,12 +2292,12 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
   if (seasonRun && Number(seasonRun[1]) > 0 && Number(seasonRun[2]) > Number(seasonRun[1])) {
     return { lo: Number(seasonRun[1]), hi: Number(seasonRun[2]) }
   }
-  const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(\s*(?:~|-|–|—|to)\s*)(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
+  const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(\s*(?:~|-|–|—|to)\s*)((?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
   let best = null
   let m
   while ((m = re.exec(t)) !== null) {
     const lo = Number(m[1])
-    const hi = Number(m[3])
+    const hi = Number(m[4])
     const tail = t.slice(m.index + m[0].length)
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue
     // A descending pair is a numbered *name* meeting the range's first endpoint, not a range:
@@ -2311,7 +2312,7 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$/i.test(before) ||
       numeralNames.some((key) => foldAlnum(before + m[1]).endsWith(key)) ||
       pairNames.some((p) => p.lo === lo && p.hi === hi && p.head && foldAlnum(before).endsWith(p.head)) ||
-      (/\s/.test(m[2]) && /^\s+[A-Za-z]/.test(tail) && !/^\s+(?:end|fin|complete|batch)\b/i.test(tail))) {
+      (/\s/.test(m[2]) && !m[3] && /^\s+[A-Za-z]/.test(tail) && !/^\s+(?:v\d+|end|fin|complete|full|batch)\b/i.test(tail) && !/^\s+[A-Z][A-Z\d]{1,5}\b/.test(tail))) {
       re.lastIndex = m.index + 1
       continue
     }

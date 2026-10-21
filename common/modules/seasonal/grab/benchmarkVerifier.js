@@ -54,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v113'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v114'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v120'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v121'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -252,7 +252,8 @@ function unownedWorkKind (line, target, extraNotes = false) {
     if (masked === plain || EPISODE_MARKER.test(masked)) return null
     extraNotes = true
   }
-  const own = OWN_WORK_KIND[String(target?.format || '').toUpperCase()]
+  // A numbered extra's own format word names it (`- 18 - OVA`).
+  const own = OWN_WORK_KIND[String(target?.format || '').toUpperCase()] || (afterOnly ? OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()] : undefined)
   const listed = (before) => /[+&]$/.test(before) || /(?:^|[^A-Za-z])[+&]\s*(?:\S+\s+){0,3}$|[+&](?=[^\s+&])\S*\s+(?:\S+\s+){0,2}$/.test(before)
   // A word the target's own names hold (`Show Gaiden: Subtitle` spelled with other particles) is
   // its own; a word of another script, any own name holding it (`<native title>外伝`).
@@ -303,7 +304,7 @@ function unownedWorkKind (line, target, extraNotes = false) {
   if (!extraNotes && phrase?.lone && !titledPhrase && [target?.nextEpisode, target?.mappedEpisode,
     target?.absoluteEpisode, target?.tvSlotEpisode].map(Number).includes(phrase.number)) {
     const marks = [...kinds, ...masked.matchAll(LONE_EXTRA_NOUN)].filter((m) => m.index >= phrase.start && m.index < phrase.end)
-    if (extrasPhraseOpening(masked.slice(phrase.start, phrase.end), target)) return 'alone'
+    if (extrasPhraseOpening(masked.slice(phrase.start, phrase.end), target, own)) return 'alone'
     const last = marks.sort((a, b) => a.index - b.index).at(-1)
     if (last && (ownTitles.length || !(phrase.words.length === 1 && STORY_PART.test(last[0]))) &&
       words(masked.slice(last.index + last[0].length, phrase.end)).every((word) => copyWord(word) || EXTRA_NAME_TAIL.test(word))) return 'alone'
@@ -400,11 +401,11 @@ const CUT_ALONE = new RegExp(String.raw`^[\s\-–—~:.]*\b(?:compilations?|prol
  * that title (`- 07 - Special Training`, `- 05 Event` for `Event`; `- 05 Song` is no `Song of the Bugs`, `- 09 Behind The Scenes`
  * no `Revelations from Behind the Scenes`); where ani.zip titles none, only the word alone, never a story's part (`- 03 - Pilot`).
  */
-function extrasPhraseOpening (text, target) {
+function extrasPhraseOpening (text, target, ownKind = OWN_WORK_KIND[String(target?.format || '').toUpperCase()]) {
   const line = String(text || '').replace(/_/g, ' ')
   const kind = EXTRAS_OPENING.exec(line)
   const opening = kind || CUT_ALONE.exec(line)
-  if (!opening || OWN_WORK_KIND[String(target?.format || '').toUpperCase()]?.test(opening[0].replace(/^[\s\-–—~:.]+/, ''))) return false
+  if (!opening || ownKind?.test(opening[0].replace(/^[\s\-–—~:.]+/, ''))) return false
   const more = line.slice(opening.index + opening[0].length).split(/[\s.\-–—~:,!?]+/).some((w) => /\p{L}/u.test(w) && !copyWord(w) && !EXTRA_NAME_TAIL.test(w))
   if (!kind && more) return false
   const word = foldAlnum(opening[0])

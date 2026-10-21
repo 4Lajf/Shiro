@@ -115,7 +115,7 @@
 // by full titles only), strict-title-v112 / strict-file-v119 (review round 34, fix pass 1: rules later readings cover deleted; see
 // aliasOwnership.selftest.mjs), strict-title-v113 / strict-file-v120 (review round 34, fix pass 2: an episode title opening with a
 // number is no run, a counted alias claims its own season only, `Specials N` and pinyin seasons, a film's bare chain slot, a
-// numbered extra's lone phrase).
+// numbered extra's lone phrase), strict-title-v114 / strict-file-v121 (a marked or tagged run end, an extra's own format word).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -128,8 +128,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v113')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v120')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v114')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v121')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1534,7 +1534,8 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.equal(releaseEpisodeSpan('[ToonsHub] Ranma 1-2 2024 S01E01 1080p NF WEB-DL', ['Ranma 1/2 (2024)']), null, 'the name spells 1-2')
   assert.equal(releaseEpisodeSpan('[Grp] Show 2 - 12 END [1080p].mkv', ['Show 2']), null, 'an own numeral before a closing tag')
   for (const [name, span] of [['[Grp] Show - 01 - 12 END [1080p].mkv', { lo: 1, hi: 12 }], ['[Grp] Show - 16-20 Super Cut ENG SUB (720p)', { lo: 16, hi: 20 }],
-    ['Show - S01E01-02 [1080p]', { lo: 1, hi: 2 }], ['Show - S01E01 - E03 [1080p]', { lo: 1, hi: 3 }]]) assert.deepEqual(releaseEpisodeSpan(name), span, name)
+    ['Show - S01E01-02 [1080p]', { lo: 1, hi: 2 }], ['Show - S01E01 - E03 [1080p]', { lo: 1, hi: 3 }], ['Show S01 E06 - E10 Dual Audio 720P', { lo: 6, hi: 10 }],
+    ['[Grp] Show 01 - 12 Full Batch (BDRip 720p)', { lo: 1, hi: 12 }], ['Show (1995) Ep. 21 - 24 DC [1080p]', { lo: 21, hi: 24 }]]) assert.deepEqual(releaseEpisodeSpan(name), span, name)
   // A pinyin season is a season; a name counting its own season claims that one only; `Specials 3` is no season 3.
   assert.deepEqual(listing('[Grp] Example Saga Di Er Ji - 03 [1080p].mkv', tv).conflicts, ['wrong_season'])
   const counted = { ...tv, seasonHint: 2, rawSearchTitles: ['Example Saga: Willow Season 2', 'Example Saga: Overlord Season 4'], titles: ['Example Saga: Willow Season 2', 'Example Saga: Overlord Season 4'] }
@@ -1545,6 +1546,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const ova = { ...tv, format: 'OVA', episodes: 6, nextEpisode: 5, episodeTitles: { own: ['songofthebugs'], other: [] } }
   assert.ok(listing('[Grp] Example Saga - 05 - Song Ver [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'))
   assert.ok(!listing('[Grp] Example Saga - 05 - Song of the Bugs [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'))
+  assert.ok(!listing('[Grp] Example Saga - 05 - OVA [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'), 'its own format word')
   assert.equal(listing('[Grp] Example Saga - 03 [TV 480].mkv', tv).verdict, 'verified', 'a resolution')
 }
 // A tenth-size clip named as the key beside the episode named with words after it: the episode is delivered.
