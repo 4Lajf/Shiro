@@ -54,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v112'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v113'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v119'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v120'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -246,8 +246,10 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const masked = maskLiteralTargetTitles(plain, target)
   // An extra is judged by ownership, except that a line of a one-episode extra stating no number holds the extra itself or a note
   // beside it (`Show OVA (Interview)`, `[Bonus]`) when it names the extra: only the notes count there, as on an extra's file.
-  if (targetIsExtra(target) && !extraNotes) {
-    if (Number(target?.episodes) !== 1 || masked === plain || EPISODE_MARKER.test(masked)) return null
+  // A numbered extra's line is read only for a lone phrase after its number (`- 05 - Song Ver`: a bonus cut of an ONA's 5).
+  const afterOnly = targetIsExtra(target) && !extraNotes && Number(target?.episodes) !== 1
+  if (targetIsExtra(target) && !extraNotes && !afterOnly) {
+    if (masked === plain || EPISODE_MARKER.test(masked)) return null
     extraNotes = true
   }
   const own = OWN_WORK_KIND[String(target?.format || '').toUpperCase()]
@@ -286,13 +288,13 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const bonus = !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
   const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0]) || bonus.includes(m)) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
-  if (kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
+  if (!afterOnly && kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
   // A phrase set off right before the number opening with an extra's or a cut's word (`Show - Prologue - 02`, `[Oshi no Ko] 2nd
   // Season - Bonus - 02`) names the work the number is of, no episode title, unless the target's own names hold its words.
   const setOff = !extraNotes && marker ? /\s[-–—~]\s+([^-–—~[\]()]+?)\s*$/.exec(masked.slice(lead, marker.index))?.[1] : null
   const opening = setOff && (EXTRAS_OPENING.exec(setOff) || CUT_ALONE.exec(setOff))
-  if (opening && !own?.test(opening[0]) && !words(setOff).every(ownWord)) return 'named'
+  if (!afterOnly && opening && !own?.test(opening[0]) && !words(setOff).every(ownWord)) return 'named'
   // A lone phrase after the key's own number (a few words before the first tag) ending in such a word or a cut's noun, and
   // not the key's own title, is the extra sharing the number however it is set off (`- 05 - Commentary`, `- 05 - Uncut
   // Scene`, `Episode 5 Live Event`, `- 05 - Mini Episode`). Where ani.zip titles the key a short title (`- 12 - Epilogue`) is
@@ -311,7 +313,7 @@ function unownedWorkKind (line, target, extraNotes = false) {
   // A bracket after the episode is a note the word may be all of; outside one, only the words right
   // beside it tell an episode title from a bare marker; a note (`Epilogue`, `Pilot`) only with nothing
   // but tags after it, never set off by a dash (`- 12 - Epilogue` titles the episode).
-  return kinds.some((m) => {
+  return !afterOnly && kinds.some((m) => {
     if (/[[(][^\])]*$/.test(masked.slice(0, m.index))) return true
     const after = words(masked.slice(m.index + m[0].length).replace(/[[(][^]*$/, ''))
     return tag(words(masked.slice(marker.index + marker[0].length, m.index).replace(/^[^]*[\])]/, '')).at(-1)) &&
@@ -1520,7 +1522,9 @@ function titleEvidence (releaseTitle, target, published = null) {
       // `Target Show Season 2` can reduce to the shared `Target Show` base here. The stated S02 is useful search/selection context, but
       // it is not an independent work identity once a directly related entry explicitly owns that base too. A full, literal `Target
       // Show Season 2` spelling remains the target-specific proof.
-      if (!alias.bodyStrong || aliasBodyKey === aliasKey) continue
+      // A name counting its own season (`overDress Season 4` of `will+Dress Season 2`) claims that season only, not the target's.
+      const counted = stripSeasonWords(alias.title).season
+      if (!alias.bodyStrong || aliasBodyKey === aliasKey || (counted != null && counted !== wantSeason)) continue
       // `Example Saga: Side Story S02E01` contains its parent's base and correct season, but its identity is not `Example Saga`.
       // Containment is search evidence; exact residual identity is verification evidence.
       if (identityKey && identityKey === aliasBodyKey) {
@@ -4225,8 +4229,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && statedSecondNumber(title, episode) == null &&
       !chainCountDoubt(target, episode, published, title) && worksCounted
     // A one-episode work's TVDB number among a series' specials (season 0) is its place in that list, no count of the work
-    // (`ownFilmCounts`): a line closing on it bare (`<film> 3`) names another part; TVDB's syntax or a dash reads it (`- 03`).
-    const specialsSlot = !packKeys && !isMultiEpisode(target) && episode === Number(target?.mappedEpisode) && !ownFilmCounts(target).includes(episode) &&
+    // nor its chain count: a line closing on it bare (`<film> 3`) names another part unless an own title states it (`HxH Movie 2`);
+    // TVDB's syntax or a dash reads it (`- 03`).
+    const specialsSlot = !packKeys && !isMultiEpisode(target) && episode === Number(target?.mappedEpisode) && !literalTitles(target).flatMap(filmCounts).includes(episode) &&
       ![wanted, Number(target?.tvSlotEpisode)].includes(episode) && statedEpisode(title, target, false) == null
     // A single release stating TVDB's number for a prologue-counting entry's key must say which count it numbers by
     // (`prologueNumberSettled`); a pack file is read by its folder's convention.

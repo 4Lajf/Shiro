@@ -922,7 +922,7 @@ function releaseAlsoCarriesTargetSeries (releaseTitle, target) {
   const wantedEpisodes = [target?.nextEpisode, target?.absoluteEpisode, target?.tvSlotEpisode, target?.episode]
     .map(Number)
     .filter((episode) => Number.isFinite(episode) && episode > 0)
-  const episodes = releaseEpisodeSpan(withoutRelatedPack)
+  const episodes = releaseEpisodeSpan(withoutRelatedPack, target?.titles || [])
   if (episodes && wantedEpisodes.some((episode) => episode >= episodes.lo && episode <= episodes.hi)) return true
   return false
 }
@@ -1051,7 +1051,7 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
         // number a dash sets apart is the episode (`Show - 2`).
         const installment = /^[\s.!]*([2-9]|[1-9]\d)(?:\s+(?:ep\.?\s*)?\d|\s*:\s*\p{L})/iu.exec(first[2])
         if ((installment && Number(installment[1]) !== Number(target.seasonHint)) ||
-          (/^\s+[-–—]\s+(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|tv|subs?|dub(?:bed)?|s\d)\b|vol(?:ume)?\.?\s*\d)\p{L}{2,}/iu.test(first[2]) &&
+          (/^\s+[-–—]\s+(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad)\.?\s*\d|(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|tv|subs?|dub(?:bed)?|s\d)\b|vol(?:ume)?\.?\s*\d)\p{L}{2,}/iu.test(first[2]) &&
             !opensOwnWords(first[2].split(/[[(\d]/)[0]))) return false
         const tokens = rawSegment.match(/[\p{L}\p{N}]+/gu)
         for (let end = 2; end <= Math.min(tokens.length, 6); end++) {
@@ -1211,7 +1211,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     relatedTitles,
     // Read off the fullest text available. The title gate that needs it runs against `rawTitle`, which anitomy has already stripped of
     // the "- 01 ~ 12" run the batch declares, so deriving it there would always come back empty.
-    episodeSpan: releaseEpisodeSpan(fileName || rawTitle),
+    episodeSpan: releaseEpisodeSpan(fileName || rawTitle, titles),
     // Same reason: anitomy folds `Season 3 Part 2` into `S3`, so the part is gone from
     // `rawTitle` and the gate that refuses a later cour has to be told what the line said.
     statedPart: releaseStatedPartAnyForm(fileName || rawTitle)
@@ -2037,7 +2037,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       const packHoldsInstallment = !!installmentAbsoluteRange({
         installment: abs,
         episodesPerInstallment: target.episodes ?? target.latestAired,
-        span: releaseEpisodeSpan(fileName || rawTitle),
+        span: releaseEpisodeSpan(fileName || rawTitle, titles),
         format: target.format
       })
       // S3 - 01 / bare arc - 01 without Part/Cour → prior cour, not Part 2 ep 1. Cour-native arc titles (Awajishima) are the exception
@@ -2061,7 +2061,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   let epField = parseEpisodeField(parsed.episodeNumber)
   // Anitomy reads a run (`Show - 01 ~ 04`, `Show - Episodes 13 - 15`) as its first episode: the run the title states is the field. Not
   // a count before a padded episode (`Show - 2 - 03`).
-  const titleRun = epField.single != null && releaseEpisodeSpan(fileName || rawTitle)
+  const titleRun = epField.single != null && releaseEpisodeSpan(fileName || rawTitle, titles)
   if (titleRun && titleRun.lo === epField.single && titleRun.hi > titleRun.lo &&
     !new RegExp(String.raw`(?<!\d)${titleRun.lo}\s*[-–—~]\s*0\d`).test(fileName || rawTitle)) epField = { single: null, lo: titleRun.lo, hi: titleRun.hi }
   // `Show - 00` names a first key TVDB files as a special before its S01E01: the prologue a group numbers 0.
@@ -2205,7 +2205,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     span &&
     epField.single >= span.lo &&
     epField.single <= span.hi &&
-    !releaseEpisodeSpan(fileName || rawTitle)
+    !releaseEpisodeSpan(fileName || rawTitle, titles)
   ) {
     epField = parseEpisodeField(undefined)
   }

@@ -143,6 +143,7 @@ function cjkNumber (raw) {
  * @param {string} title
  * @returns {string}
  */
+const PINYIN_DIGITS = ['yi', 'er', 'san', 'si', 'wu', 'liu', 'qi', 'ba', 'jiu', 'shi']
 export function normalizeSeasonScript (title) {
   const text = String(title || '')
   return memoTitle(seasonScriptCache, text, () => text
@@ -165,6 +166,8 @@ export function normalizeSeasonScript (title) {
       const v = cjkNumber(n)
       return Number.isFinite(v) && v > 0 ? ` Season ${v} ` : m
     })
+    // The same in pinyin (`Gintama Di Si Ji`, 第四季).
+    .replace(/\bdi\s+(yi|er|san|si|wu|liu|qi|ba|jiu|shi)\s+ji\b/gi, (m, n) => ` Season ${PINYIN_DIGITS.indexOf(n.toLowerCase()) + 1} `)
     .replace(/\s{2,}/g, ' ')
     .trim())
 }
@@ -2264,7 +2267,13 @@ export function elidedSegmentTitles (title) {
  * range and onto the one the release states.
  *
  * A numeral one of `ownTitles` closes on is the name's, not a range start: `White Album 2 - 07`
- * and `Attack No. 1 - 009` state one episode each.
+ * and `Attack No. 1 - 009` state one episode each; nor is a pair the name spells (`Ranma 1-2 2024 S01E01`
+ * for `Ranma 1/2`).
+ *
+ * A spaced joiner whose second number opens words is an episode followed by its title, not a run: `- 05 - 12
+ * Days Later`, `S01E05 - 12 Days Later`, and the `S06E01 - 114` absolute a season-numbered line appends. Over
+ * every release name in the corpora each such span was wrong (`Kaguya-sama ... 2 - 12 END` included); a glued
+ * run keeps its words (`16-20 Super Cut`, `176-178 Remastered`), and a closing tag keeps a spaced one.
  *
  * @param {string} title
  * @param {string[]} [ownTitles] the target's own names
@@ -2274,18 +2283,21 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
   const t = String(title || '')
   if (!t) return null
   const numeralNames = ownTitles.map(foldAlnum).filter((key) => /\D\d{1,2}$/.test(key))
+  const pairNames = ownTitles.map((name) => /^(.*\D)(\d{1,3})\s*[/~-]\s*(\d{1,3})(?!\d)/.exec(name)).filter(Boolean)
+    .map((p) => ({ head: foldAlnum(p[1]), lo: Number(p[2]), hi: Number(p[3]) }))
   // Explicit season/episode ranges bind the first E to its season, unlike the
   // free-number grammar below. A range-ending codec/resolution is not an episode.
-  const seasonRun = /(?:^|[^A-Za-z0-9])(?:S\d{1,2}E|\d{1,2}x)(\d{1,3})(?:v\d{1,2})?\s*[-–—~]\s*E?(\d{1,3})(?:v\d{1,2})?(?=$|[^A-Za-z0-9])/i.exec(t)
+  const seasonRun = /(?:^|[^A-Za-z0-9])(?:S\d{1,2}E|\d{1,2}x)(\d{1,3})(?:v\d{1,2})?(?:[-–—~]E?|\s*[-–—~]\s*E)(\d{1,3})(?:v\d{1,2})?(?=$|[^A-Za-z0-9])/i.exec(t)
   if (seasonRun && Number(seasonRun[1]) > 0 && Number(seasonRun[2]) > Number(seasonRun[1])) {
     return { lo: Number(seasonRun[1]), hi: Number(seasonRun[2]) }
   }
-  const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?\s*(?:~|-|–|—|to)\s*(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
+  const re = /(?:^|[[(\s_-])(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(\s*(?:~|-|–|—|to)\s*)(?:(?:E|EP|Ep|ep)\.?)?\s?(\d{1,4})(?:v\d{1,2})?(?![\d.])/g
   let best = null
   let m
   while ((m = re.exec(t)) !== null) {
     const lo = Number(m[1])
-    const hi = Number(m[2])
+    const hi = Number(m[3])
+    const tail = t.slice(m.index + m[0].length)
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue
     // A descending pair is a numbered *name* meeting the range's first endpoint, not a range:
     // `Kiratto Pri☆chan Season 3 - 01 - 07` reads as 3→1 here and `Hakushon Daimaou 2020 - 01
@@ -2296,14 +2308,15 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     // So is a season's or part's count (`Show Season 1 - 15`, `Show Part 2 - 14`): it numbers no episode; nor is an airing date
     // (`[aired 03-05]`).
     const before = t.slice(0, m.index + m[0].indexOf(m[1]))
-    if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$/i.test(before) || (numeralNames.length && numeralNames.some((key) =>
-      foldAlnum(before + m[1]).endsWith(key)))) {
+    if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$/i.test(before) ||
+      numeralNames.some((key) => foldAlnum(before + m[1]).endsWith(key)) ||
+      pairNames.some((p) => p.lo === lo && p.hi === hi && p.head && foldAlnum(before).endsWith(p.head)) ||
+      (/\s/.test(m[2]) && /^\s+[A-Za-z]/.test(tail) && !/^\s+(?:end|fin|complete|batch)\b/i.test(tail))) {
       re.lastIndex = m.index + 1
       continue
     }
     // A pair of years ("2020-2026") and a resolution pair are not an episode range.
     if (lo >= 1900 && hi >= 1900) continue
-    const tail = t.slice(m.index + m[0].length)
     if (/^\s*(?:p\b|i\b|x\d)/i.test(tail)) continue
     // A number with letters glued on is a word of the name or subtitle, not an episode:
     // `Show 06 - 20min Walk From ...` is episode 6 with a duration in its subtitle.
@@ -4174,7 +4187,8 @@ export function seasonHintFromTrailingDigit (media) {
     const m = String(title || '').match(/^(.*[A-Za-z])\s+(\d{1,2})$/)
     if (!m) continue
     // "Hourou Musuko Episode 10" is a TV-slot synonym on a Specials entry — not S10.
-    if (/\b(?:episodes?|eps?)\s+\d{1,2}\s*$/i.test(String(title))) continue
+    // Nor is `Dou Po Cangqiong Specials 3` season 3: the number counts that kind's installments.
+    if (/\b(?:episodes?|eps?|specials?|ovas?|oads?|oavs?)\s+\d{1,2}\s*$/i.test(String(title))) continue
     const head = m[1].trim()
     const n = Number(m[2])
     if (!(Number.isFinite(n) && n > 1)) continue

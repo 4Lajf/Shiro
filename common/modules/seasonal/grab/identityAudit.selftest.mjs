@@ -113,7 +113,9 @@
 // folder, a counted parent's year), strict-title-v110 / strict-file-v117 (review round 33, fix pass 3: a short-form file, a season
 // its own names call the part), strict-title-v111 / strict-file-v118 (the gate fixes: the parent's year again a doubt, a part season
 // by full titles only), strict-title-v112 / strict-file-v119 (review round 34, fix pass 1: rules later readings cover deleted; see
-// aliasOwnership.selftest.mjs).
+// aliasOwnership.selftest.mjs), strict-title-v113 / strict-file-v120 (review round 34, fix pass 2: an episode title opening with a
+// number is no run, a counted alias claims its own season only, `Specials N` and pinyin seasons, a film's bare chain slot, a
+// numbered extra's lone phrase).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -126,8 +128,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v112')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v119')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v113')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v120')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1526,6 +1528,23 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
     ['[Grp] Show - 08 - The Day It Aired 2 [720p].mkv', null], ['[Grp] Show - 1088 - Broadcast 30th [1080p].mkv', null],
     ['[Grp] Show (TV 01) - 05 [BD 720p].mkv', null], ['[Grp] Show - Kotobuki Broadcast 1 (US BD, 1080p).mkv', null]]) assert.equal(broadcastOrderEpisode(name), n, name)
   assert.equal(releaseEpisodeSpan('[Grp] Show - 07 [aired 03-05] [720p].mkv'), null, 'an airing date')
+  // An episode and its title opening with a number (spaced joiner, words after it), a season episode's absolute, a pair the name spells.
+  for (const name of ['[Grp] Show - 05 - 12 Days Later [1080p].mkv', 'Show - S01E05 - 12 Days Later [1080p].mkv', '[Grp] Show - 05 - 10 Seconds to Midnight (1080p).mkv',
+    '[Vanilla] Show - S06E14 - 127 (WEB-DL 1080p) [Dual-Audio]']) assert.equal(releaseEpisodeSpan(name), null, name)
+  assert.equal(releaseEpisodeSpan('[ToonsHub] Ranma 1-2 2024 S01E01 1080p NF WEB-DL', ['Ranma 1/2 (2024)']), null, 'the name spells 1-2')
+  assert.equal(releaseEpisodeSpan('[Grp] Show 2 - 12 END [1080p].mkv', ['Show 2']), null, 'an own numeral before a closing tag')
+  for (const [name, span] of [['[Grp] Show - 01 - 12 END [1080p].mkv', { lo: 1, hi: 12 }], ['[Grp] Show - 16-20 Super Cut ENG SUB (720p)', { lo: 16, hi: 20 }],
+    ['Show - S01E01-02 [1080p]', { lo: 1, hi: 2 }], ['Show - S01E01 - E03 [1080p]', { lo: 1, hi: 3 }]]) assert.deepEqual(releaseEpisodeSpan(name), span, name)
+  // A pinyin season is a season; a name counting its own season claims that one only; `Specials 3` is no season 3.
+  assert.deepEqual(listing('[Grp] Example Saga Di Er Ji - 03 [1080p].mkv', tv).conflicts, ['wrong_season'])
+  const counted = { ...tv, seasonHint: 2, rawSearchTitles: ['Example Saga: Willow Season 2', 'Example Saga: Overlord Season 4'], titles: ['Example Saga: Willow Season 2', 'Example Saga: Overlord Season 4'] }
+  assert.notEqual(listing('[Grp] Example Saga: Overlord S2 - 03 [1080p].mkv', counted).verdict, 'verified', 'another count of seasons')
+  assert.equal(listing('[Grp] Example Saga: Willow S2 - 03 [1080p].mkv', counted).verdict, 'verified', 'its own count')
+  assert.equal(resolveSeasonHint({ format: 'ONA', episodes: 13, title: { romaji: 'Example Saga: Three Years' }, synonyms: ['Example Saga Specials 3'] }, null, 1), null)
+  // A numbered extra's lone phrase after its number (`Song Ver`) is a bonus cut sharing it, not its episode.
+  const ova = { ...tv, format: 'OVA', episodes: 6, nextEpisode: 5, episodeTitles: { own: ['songofthebugs'], other: [] } }
+  assert.ok(listing('[Grp] Example Saga - 05 - Song Ver [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'))
+  assert.ok(!listing('[Grp] Example Saga - 05 - Song of the Bugs [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'))
   assert.equal(listing('[Grp] Example Saga - 03 [TV 480].mkv', tv).verdict, 'verified', 'a resolution')
 }
 // A tenth-size clip named as the key beside the episode named with words after it: the episode is delivered.
@@ -2467,7 +2486,9 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.equal(listing('[Grp] Lantern Ledger - Winter Gate - Movie 2 [BD 1080p].mkv', { ...film, mappedSeason: 1, chainEpisodes: 1 }).verdict, 'verified', 'a numbered film season')
   assert.ok(listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', film).conflicts.includes('wrong_episode'), 'closing bare on a specials-list number')
   assert.ok(listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', { ...film, mappedSeason: 1 }).conflicts.includes('wrong_episode'), 'a numbered season slot alone')
-  assert.ok(!listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', { ...film, mappedSeason: 1, chainEpisodes: 1 }).conflicts.includes('wrong_episode'))
+  // Round 34: a bare closing number counts the film only where an own title states it (`Movie 2` above reads the chain count).
+  assert.ok(listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', { ...film, mappedSeason: 1, chainEpisodes: 1 }).conflicts.includes('wrong_episode'))
+  assert.ok(!listing('[Grp] Lantern Ledger Winter Gate 2 [1080p].mkv', { ...film, mappedSeason: 1, chainEpisodes: 1, rawSearchTitles: [...film.rawSearchTitles, 'Lantern Ledger Movie 2'] }).conflicts.includes('wrong_episode'))
 }
 // ---- review round 28, fix pass 2 (strict-title-v92 / strict-file-v98) -------------------------------------------------
 // An extra's name no related work opens with (or its primary title whole beside one-off extensions no longer than it) is its
