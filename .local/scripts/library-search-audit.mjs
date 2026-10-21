@@ -2534,16 +2534,28 @@ function destroyMetadataOnlyClient (client) {
   try { client?.destroy?.(() => {}) } catch (_) {}
 }
 
+/** The one WebTorrent runtime load of this process (shared by every concurrent row). */
+let metadataRuntimeLoad = null
+
 async function metadataOnlyWebTorrentRuntime () {
-  const [{ default: WebTorrent }, memoryStore] = await Promise.all([
-    import('webtorrent'),
-    import('memory-chunk-store')
-  ])
-  const MemoryChunkStore = memoryStore.default || memoryStore
-  if (typeof WebTorrent !== 'function' || typeof MemoryChunkStore !== 'function') {
-    throw new Error('webtorrent_metadata_runtime_invalid')
+  // Loaded once per process and in sequence: importing webtorrent (ESM, whose graph loads queue-microtask)
+  // concurrently with memory-chunk-store (CJS, which require()s queue-microtask) crashed a live probe
+  // process with Node 22's ERR_INTERNAL_ASSERTION in ModuleJob.runSync (fix pass 3 live arm, 4db23c8e).
+  metadataRuntimeLoad ||= (async () => {
+    const { default: WebTorrent } = await import('webtorrent')
+    const memoryStore = await import('memory-chunk-store')
+    const MemoryChunkStore = memoryStore.default || memoryStore
+    if (typeof WebTorrent !== 'function' || typeof MemoryChunkStore !== 'function') {
+      throw new Error('webtorrent_metadata_runtime_invalid')
+    }
+    return { WebTorrent, MemoryChunkStore }
+  })()
+  try {
+    return await metadataRuntimeLoad
+  } catch (error) {
+    metadataRuntimeLoad = null
+    throw error
   }
-  return { WebTorrent, MemoryChunkStore }
 }
 
 /**
@@ -8195,6 +8207,12 @@ async function main () {
     // request that already holds a pacer slot); an egress not learned is taken out of service, and none
     // learned stops the pool. A pinned rerun (--reuse-from) is served from its store and sends nothing.
     if (strictEgress && !args.reuseFrom && !strictEgress.stopped) await strictEgress.learnExitAddresses()
+    // Fix pass 3: load the WebTorrent runtime once before any show runs, so no row's dynamic import of it
+    // races another module graph loading the same CommonJS dependency (a Node 22 ERR_INTERNAL_ASSERTION
+    // crashed a probe process of the live arm at 4db23c8e). A failure here is retried by the first magnet.
+    if (!processCoordinator) {
+      try { await metadataOnlyWebTorrentRuntime() } catch (_) {}
+    }
     if (processWorker) {
       // S2: this child's IPs are its own (paced here); the laptop's own IP is paced by the coordinator's one pacer.
       // A throttle another child saw holds this child's pooled queue too, and steps its S4 down once (no rotation).
