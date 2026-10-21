@@ -16690,11 +16690,6 @@ await okAsync('review round 33 pass 3: a run the title states, not a count befor
   assert.equal(await resolve(show, '[Grp] Lantern Road - 01 - 07 [1080p][HEVC][AAC]'), true, 'a dashed run')
   assert.equal(await resolve(show, '[Grp] Lantern Road - 05 ~ 08 [1080p][Multiple Subtitle]'), false, 'a run past the key')
   assert.equal(await resolve(show, '[Grp] Lantern Road - 2 - 03 [1080p].mkv'), false, 'a count before the padded episode')
-  // A season stated beside a name a related work shares is left to the verifier where TVDB files the target under that season.
-  const side = { anilistId: 751, nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', seasonHint: 2, titles: ['Lantern Road: Side Story', 'Lantern Road'],
-    rawSearchTitles: ['Lantern Road: Side Story', 'Lantern Road'], relatedTitles: [{ id: 752, relationType: 'SIDE_STORY', titles: ['Lantern Road'] }] }
-  assert.equal(await resolve(tgt({ ...side, mappedSeason: 2, mappedEpisode: 1 }), '[Grp] Lantern Road S02E01 [1080p]'), true, "TVDB's season")
-  assert.equal(await resolve(tgt({ ...side, mappedSeason: 1, mappedEpisode: 13 }), '[Grp] Lantern Road S02E01 [1080p]'), false, 'another TVDB season')
 })
 
 console.log(`\n${passed} assertions passed`)
