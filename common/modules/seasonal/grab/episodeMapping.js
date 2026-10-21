@@ -108,7 +108,7 @@ function broadcastSlots (numbers) {
  * @returns {number | null}
  */
 export function resolveSeasonHint (media, mappings, episode) {
-  const format = String(media?.format || '').toUpperCase()
+  const format = formatOf(media)
   const eps = Number(media?.episodes)
   if (format === 'MOVIE' || eps === 1) return null
   const fromMap = seasonHintFromMappings(mappings, episode)
@@ -153,7 +153,7 @@ export function resolveSeasonHint (media, mappings, episode) {
   // season. Mere absence of a number does not: named later arcs must stay unresolved.
   if (!['TV', 'TV_SHORT'].includes(format) ||
       edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
-        !['OVA', 'SPECIAL', 'MUSIC'].includes(String(edge?.node?.format || '').toUpperCase())) ||
+        !['OVA', 'SPECIAL', 'MUSIC'].includes(formatOf(edge?.node))) ||
       partSplitFromTitles([romaji, english]) > 1) return null
   const numberedSequel = edges.some((edge) => edge?.relationType === 'SEQUEL' && serialFormat(edge.node) &&
     [edge.node?.title?.romaji, edge.node?.title?.english].some((title) =>
@@ -166,7 +166,7 @@ export function resolveSeasonHint (media, mappings, episode) {
   // Tokyo Ghoul Root A and alternate adaptations such as FMAB. Do not infer anything from absent/empty relations, an unnamed later arc
   // with a predecessor, extras, or a source-less standalone title.
   const hasSource = edges.some((edge) => edge?.relationType === 'SOURCE' &&
-    ['MANGA', 'NOVEL', 'ONE_SHOT'].includes(String(edge?.node?.format || '').toUpperCase()))
+    ['MANGA', 'NOVEL', 'ONE_SHOT'].includes(formatOf(edge?.node)))
   const relatedAdaptation = edges.some((edge) => ['SEQUEL', 'ALTERNATIVE'].includes(edge?.relationType) &&
     serialFormat(edge?.node) && [edge.node?.title?.romaji, edge.node?.title?.english].some((title) => {
       const key = foldAlnum(stripSeasonWords(title || '').body)
@@ -187,7 +187,7 @@ export function resolveSeasonHint (media, mappings, episode) {
  * @returns {any | null}
  */
 export function extrasParentMedia (media) {
-  const format = String(media?.format || '').toUpperCase()
+  const format = formatOf(media)
   if (!['OVA', 'ONA', 'SPECIAL'].includes(format)) return null
   const parents = (media?.relations?.edges || [])
     .filter((edge) => edge?.relationType === 'PARENT')
@@ -196,7 +196,7 @@ export function extrasParentMedia (media) {
       if (!node?.id) return false
       // Older cached AniList objects omit `type`; their format is still enough to exclude
       // a novel/manga source relation. Never infer a season from a non-anime parent.
-      return node.type === 'ANIME' || ['TV', 'TV_SHORT', 'ONA', 'OVA', 'SPECIAL'].includes(String(node.format || '').toUpperCase())
+      return node.type === 'ANIME' || ['TV', 'TV_SHORT', 'ONA', 'OVA', 'SPECIAL'].includes(formatOf(node))
     })
   const unique = new Map(parents.map((node) => [Number(node.id), node]))
   return unique.size === 1 ? [...unique.values()][0] : null
@@ -433,7 +433,7 @@ export function isMultiEpisode (target) {
  * @returns {number | null}
  */
 export function resolveTvSlotEpisodeForTarget (opts = {}) {
-  const fmt = String(opts.format || '').toUpperCase()
+  const fmt = formatOf(opts)
   if (fmt !== 'SPECIAL' && fmt !== 'OVA' && fmt !== 'ONA') return null
   const epCount = Number(opts.episodes)
   if (Number.isFinite(epCount) && epCount > 1) return null
@@ -483,7 +483,15 @@ export function installmentAbsoluteRange ({ installment, episodesPerInstallment,
 
 const SERIAL_FORMATS = new Set(['TV', 'TV_SHORT', 'ONA'])
 /** A work AniList files as a series (TV, TV short, ONA), not an extra or a film. */
-export const serialFormat = (work) => SERIAL_FORMATS.has(String(work?.format || '').toUpperCase())
+/** A work's format word, upper-cased (`TV`, `MOVIE`; empty when it states none). */
+export const formatOf = (work) => String(work?.format || '').toUpperCase()
+export const serialFormat = (work) => SERIAL_FORMATS.has(formatOf(work))
+/** The target's related works (`relatedTitles`), or none. */
+export const relatedOf = (target) => target?.relatedTitles || []
+/** A work's titles, or none. */
+export const titlesOf = (work) => work?.titles || []
+/** A direct serial prequel among the target's related works. */
+export const serialPrequel = (relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation)
 const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
 // The file oracle re-reads the same manifest once per candidate file; parse each path once.
 const continuousPackPathReadings = new Map()
@@ -603,14 +611,14 @@ function continuousPackPathReading (name, statesSeason) {
  * @returns {{ status: 'mapped' | 'ambiguous', prequelEpisodes: number, episodes: number, span: { lo: number, hi: number }, localEpisode: number, packEpisode: number } | null}
  */
 export function prequelContinuousPackMapping (target, paths, opts = {}) {
-  const format = String(target?.format || '').toUpperCase()
+  const format = formatOf(target)
   if (!SERIAL_FORMATS.has(format)) return null
   const episodes = Number(target?.episodes)
   const local = Number(target?.nextEpisode)
   if (!Number.isInteger(episodes) || episodes < 1) return null
   if (!Number.isInteger(local) || local < 1 || local > episodes) return null
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
-  const prequels = related.filter(relation => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+  const prequels = related.filter(relation => serialPrequel(relation))
   if (prequels.length !== 1) return null
   const prequelEpisodes = Number(prequels[0].episodes)
   // A very short prequel is indistinguishable from a season's own bonus numbers: a
@@ -723,7 +731,7 @@ export function ownEpisodeRenumbering (number, episode, media) {
   const n = Number(number)
   if (number == null || !Number.isFinite(n) || n < 1) return null
   const own = Number(media?.episodes)
-  if (n === Number(episode) || String(media?.format || '').toUpperCase() === 'MOVIE' || own === 1) return n
+  if (n === Number(episode) || formatOf(media) === 'MOVIE' || own === 1) return n
   if (!(n > (own > 0 ? own : Number(episode)))) return null
   const edges = media?.relations?.edges || []
   const serial = (edge) => serialFormat(edge?.node)
@@ -1445,7 +1453,7 @@ export function applyEpisodeRules (target, rules = {}) {
   if (rules.titleStem) {
     const stem = String(rules.titleStem).trim()
     if (stem) {
-      next.titles = [...new Set([stem, ...(next.titles || [])])]
+      next.titles = [...new Set([stem, ...titlesOf(next)])]
       const seasonNum = Number(next.seasonHint)
       // Prefer season-tagged search stem when we already know this is a sequel.
       const searchStem = Number.isFinite(seasonNum) && seasonNum > 1 && !/\bs\d+\b/i.test(stem)
