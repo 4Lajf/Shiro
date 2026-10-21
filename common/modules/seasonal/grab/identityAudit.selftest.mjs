@@ -1552,6 +1552,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const walk = { ...tv, rawSearchTitles: ['Example Saga: Night Walk'], titles: ['Example Saga: Night Walk'], seasonHint: null, nextEpisode: 2, episodes: 4 }
   assert.ok(listing('[Grp] Example Saga Night Walk 2 - 02 [1080p].mkv', walk).uncertainties.includes('unproven_title_qualifier'))
   assert.equal(listing('[Grp] Example Saga Night Walk - 02 [1080p].mkv', walk).verdict, 'verified')
+  assert.equal(listing('[Grp] Example Saga Night Walk 1 - 02 [1080p].mkv', walk).verdict, 'verified', 'a first work is its own first installment')
   assert.ok(!listing('[Grp] Example Saga Night Walk 2 - 02 [1080p].mkv', { ...walk, seasonHint: 2 }).uncertainties.includes('unproven_title_qualifier'), 'its own season')
   assert.equal(listing('[Grp] Example Saga - 03 [TV 480].mkv', tv).verdict, 'verified', 'a resolution')
 }
