@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v110'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v111'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v117'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v118'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2431,18 +2431,6 @@ function parentCountedExtra (target, line, episode, published) {
   return (!parentNamed || owners.some(closes)) && owners.every((row) => Number(row.id) === Number(target?.anilistId) || closes(row)) ? parent : null
 }
 
-/**
- * Whether a year a line states is the premiere year of the one serial parent an extra is numbered on from (`parentCountedExtra`:
- * `Show (2012) [BD]`, the 2012 series' disc pack holding the 2013 OVA as its `- 13`), on a line stating no number (a pack, left to
- * its files) or the extra's counted one.
- */
-function countedParentYear (target, year, episode, numbered) {
-  if (!targetIsExtra(target)) return false
-  const parents = (target?.relatedTitles || []).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
-  if (parents.length !== 1 || Number(parents[0].year) !== Number(year) || !(Number(parents[0].episodes) > 0)) return false
-  return episode == null ? !numbered : Number(episode) === Number(parents[0].episodes) + Number(target?.nextEpisode)
-}
-
 function extraRunOutrunsName (target, files, selected, published) {
   const count = Number(target?.episodes)
   if (!targetIsExtra(target) || !(count > 0) || !selected.length) return false
@@ -4164,8 +4152,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const prequelYear = Math.max(0, ...(target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL').map((relation) => Number(relation.year) || 0))
   if ((Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 &&
       releaseYears.some((year) => year !== wantedYear && !targetTitleOwnsYear(year, target) &&
-        !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode }) &&
-        !countedParentYear(target, year, fileEpisodes || span ? null : episode, !!fileEpisodes || !!span))) ||
+        !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode }))) ||
       (!(wantedYear > 0) && releaseYears.some((year) => year < prequelYear))) {
     // A release title's year can sometimes be a re-encode year rather than production year,
     // so it is not a contradiction. It is still too strong a remake signal to certify.
@@ -4365,9 +4352,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const namesOwnPart = evidence?.kind === 'literal_alias' && !(partSplitNumber(evidence.alias) > 0) &&
     !(target?.relatedTitles || []).some((relation) => (relation.titles || []).some((title) => canonicalAlias(title).base === canonicalAlias(evidence.alias).base))
   if (wantedPart > 1 && !Number.isFinite(releasePart) && episode != null && Number(episode) === Number(target?.nextEpisode) && !namesOwnPart &&
-    !(statedSeason === wantedPart && catalogOwnSeason(target, statedSeason, episode))) {
+    !(statedSeason === wantedPart && catalogOwnSeason(target, statedSeason, episode) &&
+      catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, statedSeason) && !/^[a-z0-9]+ s\d+$/.test(alias.title)))) {
     // A Part 2 entry's plain `- 01` is the prior cour's restart unless the line names the part (or the season its own names call it
-    // too: `Komi-san S2 - 11` of `Komi Can't Communicate Part 2` / `Season 2`) or numbers on from the prior cour.
+    // too, a full title rather than a short catalog key: `Komi-san S2 - 11` of `Komi Can't Communicate Part 2` / `Season 2`) or numbers
+    // on from the prior cour.
     uncertainties.push('unproven_part_restart_episode')
   }
 

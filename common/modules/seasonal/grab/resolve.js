@@ -1017,6 +1017,12 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
   }
   const opensWith = (text, words) => opensBy(text, words, identityKey) || opensBy(text, words, wordKey)
   const relatedKeys = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(identityKey))
+  // A phrase a dash opens whose words are mostly the target's own (`Ebiten - Koritsu Ebisugawa Koukou Tenmon-Bu`, the own subtitle respelled).
+  const ownWords = new Set(literalTitles.flatMap((title) => String(title).match(/\p{L}+/gu) || []).map(identityKey))
+  const opensOwnWords = (phrase) => {
+    const words = (phrase.match(/\p{L}+/gu) || []).slice(0, 3).map(identityKey)
+    return words.length > 0 && words.filter((word) => ownWords.has(word)).length * 2 >= words.length
+  }
   return !segments.some(segment => {
     const stripped = stripReleaseNoise(segment).trim()
     const line = stripSeasonWords(stripped).body || stripped
@@ -1045,8 +1051,8 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
         // number a dash sets apart is the episode (`Show - 2`).
         const installment = /^[\s.!]*([2-9]|[1-9]\d)(?:\s+(?:ep\.?\s*)?\d|\s*:\s*\p{L})/iu.exec(first[2])
         if ((installment && Number(installment[1]) !== Number(target.seasonHint)) ||
-          (/^\s+[-–—]\s+(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|vol(?:ume)?|s\d)\b)\p{L}{2,}/iu.test(first[2]) &&
-            !literalTitles.some((title) => identityKey(title).includes((first[2].split(/[[(\d]/)[0].match(/\p{L}+/gu) || []).slice(0, 3).map(identityKey).join(''))))) return false
+          (/^\s+[-–—]\s+(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|tv|subs?|dub(?:bed)?|s\d)\b|vol(?:ume)?\.?\s*\d)\p{L}{2,}/iu.test(first[2]) &&
+            !opensOwnWords(first[2].split(/[[(\d]/)[0]))) return false
         const tokens = rawSegment.match(/[\p{L}\p{N}]+/gu)
         for (let end = 2; end <= Math.min(tokens.length, 6); end++) {
           const key = tokens.slice(0, end).map(identityKey).join('')
