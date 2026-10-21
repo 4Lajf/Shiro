@@ -1046,7 +1046,7 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
         const installment = /^[\s.!]*([2-9]|[1-9]\d)(?:\s+(?:ep\.?\s*)?\d|\s*:\s*\p{L})/iu.exec(first[2])
         if ((installment && Number(installment[1]) !== Number(target.seasonHint)) ||
           (/^\s+[-–—]\s+(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|vol(?:ume)?|s\d)\b)\p{L}{2,}/iu.test(first[2]) &&
-            !literalTitles.some((title) => identityKey(title).includes((first[2].match(/\p{L}+/gu) || []).slice(0, 3).map(identityKey).join(''))))) return false
+            !literalTitles.some((title) => identityKey(title).includes((first[2].split(/[[(\d]/)[0].match(/\p{L}+/gu) || []).slice(0, 3).map(identityKey).join(''))))) return false
         const tokens = rawSegment.match(/[\p{L}\p{N}]+/gu)
         for (let end = 2; end <= Math.min(tokens.length, 6); end++) {
           const key = tokens.slice(0, end).map(identityKey).join('')
@@ -1574,7 +1574,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const packLine = single == null && !isVideoFilePath(fileName || rawTitle)
   if (titleOk && !extrasMatched && !seadex && !packLine && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, single, published) &&
       (single == null || (weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: lineSeason }, published) != null &&
-        (lineSeason != null || releaseStatedPartAnyForm(releaseTitlePrefix(fileName || rawTitle)) != null || discSourced(fileName || rawTitle) ||
+        (releaseStatedPartAnyForm(releaseTitlePrefix(fileName || rawTitle)) != null || discSourced(fileName || rawTitle) ||
           verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict !== 'verified')))) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
@@ -2091,6 +2091,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const seasonEp = Number(target.nextEpisode)
   const allowed = allowedSearchEpisodes(target)
   let epField = parseEpisodeField(parsed.episodeNumber)
+  // Anitomy reads a run (`Show - 01 ~ 04`, `Show - Episodes 13 - 15`) as its first episode: the run the title states is the field. Not
+  // a count before a padded episode (`Show - 2 - 03`).
+  const titleRun = epField.single != null && releaseEpisodeSpan(fileName || rawTitle)
+  if (titleRun && titleRun.lo === epField.single && titleRun.hi > titleRun.lo &&
+    !new RegExp(String.raw`(?<!\d)${titleRun.lo}\s*[-–—~]\s*0\d`).test(fileName || rawTitle)) epField = { single: null, lo: titleRun.lo, hi: titleRun.hi }
   // `Show - 00` names a first key TVDB files as a special before its S01E01: the prologue a group numbers 0.
   if (epField.single === 0 && prologueFirstKey(target)) {
     if (opts.trace) opts.trace.episodeVia = 'prologue_zero'

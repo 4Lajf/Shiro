@@ -16683,4 +16683,13 @@ await okAsync('review round 33 pass 2: S1 + 2 packs, completed-series noise, a c
   assert.equal(await resolve(film, '[Grp]_Lantern_Movie_07_[9DB3BA85].mp4'), false, "another film's count")
 })
 
+await okAsync('review round 33 pass 3: a run the title states, not a count before a padded episode', async () => {
+  const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok
+  const show = tgt({ anilistId: 750, titles: ['Lantern Road'], rawSearchTitles: ['Lantern Road'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 3 })
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 01 ~ 04 [1080p][Multiple Subtitle]'), true, 'key 3 inside the run')
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 01 - 07 [1080p][HEVC][AAC]'), true, 'a dashed run')
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 05 ~ 08 [1080p][Multiple Subtitle]'), false, 'a run past the key')
+  assert.equal(await resolve(show, '[Grp] Lantern Road - 2 - 03 [1080p].mkv'), false, 'a count before the padded episode')
+})
+
 console.log(`\n${passed} assertions passed`)

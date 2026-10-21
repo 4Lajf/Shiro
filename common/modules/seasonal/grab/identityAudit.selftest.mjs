@@ -110,7 +110,8 @@
 // strict-title-v107 / strict-file-v114 (a native title a related work shares names neither), strict-title-v108 / strict-file-v115
 // (review round 33, fix pass 1: one listing reader, listed works after a complete title, technical tags joined, short-key seasons),
 // strict-title-v109 / strict-file-v116 (review round 33, fix pass 2: a counted catalog season on a pack, a torrent name as its videos'
-// folder, a counted parent's year); see aliasOwnership.selftest.mjs).
+// folder, a counted parent's year), strict-title-v110 / strict-file-v117 (review round 33, fix pass 3: a short-form file, a season
+// its own names call the part); see aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -123,8 +124,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v109')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v116')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v110')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v117')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3269,3 +3270,23 @@ console.log('identity audit round 33 pass 1: listed works after a complete title
   assert.ok(year('Lamp Sister (2012) - 05 [Doki][1920x1080 BD FLAC]'), "the parent's year on its own episode")
 }
 console.log('identity audit round 33 pass 2: a counted catalog season on a pack, a torrent name as the folder, a counted parent year')
+// ---- review round 33, fix pass 3 (strict-title-v110 / strict-file-v117) --------------------------------------------------------------
+// A torrent's sole video filed under a short form of the name it verified by (`[Grp] Lantern - S02E04.mkv` in `[Grp] Lantern Road
+// (The Lantern) - S02E04 [1080p]`) is that name's video; a file stating another number or another head is not.
+{
+  const second = { ...tv, anilistId: 751, rawSearchTitles: ['Lantern Road 2nd Season'], titles: ['Lantern Road 2nd Season'], seasonHint: 2, mappedSeason: 2,
+    nextEpisode: 4, mappedEpisode: 4, relatedTitles: [{ id: 752, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2010, titles: ['Lantern Road'] }] }
+  const name = '[Grp] Lantern Road 2nd Season (The Lantern) - S02E04 [1080p][HEVC x265 10bit][Multi-Subs]'
+  const proof = (file) => manifestProof(name, second, { infoHash: hash, name: file, files: [{ path: file, length: 4e8 }] }).verdict
+  assert.equal(proof('[Grp] Lantern - S02E04.mkv'), 'verified', 'the short form')
+  assert.notEqual(proof('[Grp] Lantern - S02E05.mkv'), 'verified', 'another number')
+  assert.notEqual(proof('[Grp] Beacon - S02E04.mkv'), 'verified', 'another head')
+}
+// An entry its own names call both Part 2 and Season 2 (`Lantern Part 2`, `Lantern Season 2`): `Lantern S2 - 11` names the part.
+{
+  const part = { ...tv, anilistId: 753, rawSearchTitles: ['Lantern 2', 'Lantern Part 2', 'Lantern Season 2'], titles: ['Lantern 2', 'Lantern Part 2', 'Lantern Season 2'],
+    seasonHint: 1, mappedSeason: 1, nextEpisode: 11, episodes: 12, relatedTitles: [{ id: 754, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2010, titles: ['Lantern'] }] }
+  assert.ok(!listing('[Grp] Lantern S2 - 11.mkv', part).uncertainties.includes('unproven_part_restart_episode'), 'the season its names call it')
+  assert.ok(listing('[Grp] Lantern - 11.mkv', part).uncertainties.includes('unproven_part_restart_episode'), 'no part stated')
+}
+console.log('identity audit round 33 pass 3: a short-form file, a season its names call the part')
