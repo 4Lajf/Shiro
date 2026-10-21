@@ -938,8 +938,10 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   const whole = [...new Set(stating.map((line) => new RegExp(String.raw`^(.+)\s[-–—~]\s*0*${episode}(?:v\d+)?(?=\s|[[(.]|$)`)
     .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name))
     .filter((c) => c.base).map(ownershipKey))]
-  // The target's own catalog titles as written, not a head one of them leads with (`Dragon Ball Z Kai` of `… Kai: The Final Chapters`).
-  const ownName = (target?.rawSearchTitles?.length ? target.rawSearchTitles : ownTitleList(target)).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))
+  // The target's own names, not a head before a subtitle no catalog title of its own is (`Dragon Ball Z Kai` of `… Kai: The Final Chapters`).
+  const keyOf = (title) => ownershipKey(canonicalTitle(title))
+  const subtitled = new Set((target?.rawSearchTitles || []).map(mainTitle).filter(Boolean).map(keyOf))
+  const ownName = ownTitleList(target).some((title) => whole.includes(keyOf(title)) && !(subtitled.has(keyOf(title)) && !(target?.rawSearchTitles || []).some((raw) => keyOf(raw) === keyOf(title))))
   const homonym = (owner) => !ownName && serialFormat(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && ((owner.keys || []).some((key) => whole.includes(key)) || (owner?.titles || []).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
     !(owner.chain || []).map(Number).includes(Number(target?.anilistId)) && !(['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner)) &&
     !(Number(owner.episodes) > 0 && Number(owner.episodes) < episode) && !(statedYears.length && !statedYears.includes(Number(owner.year)))

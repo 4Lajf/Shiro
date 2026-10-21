@@ -3229,4 +3229,12 @@ console.log('identity audit round 32 pass 3: a shared native title')
   assert.ok(!catalogOwnSeason(fist(['Lamp Fist Season 2', 'lampfist s3']), 3, 1), 'a short key')
   assert.ok(catalogOwnSeason(fist(['Lamp Fist Season 2', 'Lamp Fist Season 3']), 3, 1), 'a title')
 }
-console.log('identity audit round 33 pass 1: listed works after a complete title, technical tags joined, short-key seasons')
+// A count closing an own title that states a part of its own (`Lamp Saga Part 3: Wick 2 - 02`) is no installment the catalog gives the
+// target, unless it restates the target's own part (`Lamp Saga Part 2 2 - 02` for the second part).
+{
+  const titles = ['Lamp Saga Part 3: Wick Crusaders']
+  const third = { ...tv, anilistId: 735, nextEpisode: 2, title: titles[0], rawSearchTitles: titles, titles }
+  assert.notEqual(listing('[Grp] Lamp Saga Part 3 Wick Crusaders 2 - 02 [1080p].mkv', third).verdict, 'verified', 'an appended count')
+  assert.equal(listing('[Grp] Lamp Saga Part 3 Wick Crusaders - 02 [1080p].mkv', third).verdict, 'verified', 'the own title')
+}
+console.log('identity audit round 33 pass 1: listed works after a complete title, technical tags joined, short-key seasons, appended counts')

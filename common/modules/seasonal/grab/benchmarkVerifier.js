@@ -2026,6 +2026,7 @@ export function catalogOwnSeason (target, season, episode) {
   // is no season of the target's.
   const mapped = Number(target?.mappedSeason)
   if (mapped >= 1 && mapped !== Number(season) && aliases.some((alias) => aliasDeclaresSeason(alias.title, mapped)) &&
+    aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) &&
     aliases.every((alias) => !aliasDeclaresSeason(alias.title, season) || /^[a-z0-9]+ s\d+$/.test(alias.title))) return false
   return (aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
     (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode))
@@ -4027,8 +4028,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const ownNumeral = named.numeral && !stating.season && literalTitles(target).some((own) => canonicalTitle(own).numeral && foldAlnum(own) === spelled)
     const keys = claimKeys(ownNumeral ? { ...named, base: named.base + named.numeral, season: null, numeral: null } : named, stating)
     // A bare closing numeral the target spells only as an explicit season may be the name's own (`White Album 2` beside `WHITE ALBUM
-    // 2nd Season`): the works answering to the name with its numeral compete too.
-    const counted = !stating.season && !stating.part && numeralNameOpen(target, named, statedName)
+    // 2nd Season`), past a part or season the own title states too (`Show Part 3: Sub 2`; not its own part restated): its works compete.
+    const counted = [null, named.season].includes(stating.season) && [null, named.part].includes(stating.part) && numeralNameOpen(target, named, statedName) &&
+      !((stating.season || stating.part) && [targetPart(target), benchmarkSeasonHint(target)].includes(Number(statedNameCount(named, statedName))))
     const numeralName = counted || bracketClosedCount(title, target)
     if (counted || (claim.base && !canonicalTitle(identityHeadline).base.includes(claim.base) && statedName.base)) {
       keys.push(...claimKeys(statedName, stating))
