@@ -2919,7 +2919,7 @@ function checkParallelReport () {
     if (!ok) console.log(label, run.status, run.stderr.slice(-600))
     check(`--workers 2 ${label}, publishing nothing`, ok)
   }
-  failed('fails when a worker dies mid-run', { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'crash' } }, /report_worker_failed:/)
+  failed('fails when a worker dies mid-run', { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'crash' } }, /report_worker_failed:\d+:exit_13/)
   failed('fails when a worker recorded other replay steps', { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'diverge' } },
     /report_worker_replay_divergence:/)
   failed('fails when a worker read other bytes of a file', { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'read' } },

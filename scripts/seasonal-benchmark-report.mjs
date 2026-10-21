@@ -5797,6 +5797,8 @@ async function runReplayWorkers (entries, workers, signal) {
   const workerArgs = [...process.argv.slice(2), REPORT_WORKER_FLAG]
   const children = []
   const stopAll = () => { for (const child of children) if (child.exitCode == null && child.signalCode == null) child.kill() }
+  // The first worker failure is the cause; the others it stops fail after it.
+  let firstFailure = null
   reportProgress('replay_workers', { workers: count, completed: 0, total: entries.length }, true)
   const runs = shares.map((ids, worker) => new Promise((resolve, reject) => {
     const assigned = new Set(ids)
@@ -5807,6 +5809,7 @@ async function runReplayWorkers (entries, workers, signal) {
       if (failure) return
       const tail = stderrTail.replace(/\s+/g, ' ').trim().slice(-800)
       failure = error || new Error(`report_worker_failed:${worker}:${reason}${tail ? ` (worker stderr: ${tail})` : ''}`)
+      firstFailure ||= failure
       stopAll()
     }
     const child = fork(script, workerArgs, {
@@ -5861,8 +5864,7 @@ async function runReplayWorkers (entries, workers, signal) {
   signal.addEventListener('abort', onAbort, { once: true })
   try {
     const settled = await Promise.allSettled(runs)
-    const failed = settled.find((result) => result.status === 'rejected')
-    if (failed) throw failed.reason
+    if (settled.some((result) => result.status === 'rejected')) throw firstFailure
     if (signal.aborted) throw new Error('report_worker_aborted')
   } finally {
     signal.removeEventListener('abort', onAbort)
