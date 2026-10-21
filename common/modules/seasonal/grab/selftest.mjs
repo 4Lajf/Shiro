@@ -138,7 +138,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia, listingContradiction } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -231,6 +231,18 @@ function tgt (o = {}) {
  * @param {Partial<import('./types.js').NyaaItem>} [o]
  * @returns {import('./types.js').NyaaItem}
  */
+/**
+ * The picker's refusal of a row: the resolver's reason, else the listing verifier's contradiction it consults
+ * (`listingContradiction`), else null (admitted).
+ * @param {string} title
+ * @param {any} target
+ * @param {any} [opts]
+ */
+async function pickRefusal (title, target, opts = {}) {
+  const resolved = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title, ...opts })
+  return resolved.ok ? listingContradiction({ title, pubDate: opts.pubDate }, target) : resolved.reason
+}
+
 function nyaa (o = {}) {
   return {
     title: 'x',
@@ -3390,22 +3402,16 @@ await okAsync('explicit Part and Cour mismatches are symmetric', async () => {
   const resolve = async (title, target = partOne) =>
     resolveReleaseToTarget(await parseReleaseTitle(title), target, { releaseTitle: title })
 
-  assert.deepEqual(
-    await resolve('[Group] Example Show Part 2 - 01 [1080p]'),
-    { ok: false, reason: 'no_match' }
-  )
-  assert.deepEqual(
-    await resolve('[Group] Example Show S01E01 [Part 2] [1080p]'),
-    { ok: false, reason: 'no_match' }
-  )
-  assert.deepEqual(
-    await resolve('[Group] Example Show Cour 2 - 01 [1080p]'),
-    { ok: false, reason: 'no_match' }
-  )
+  // The title gate's later part, else the listing verifier's `wrong_part`, which the picker consults (`listingContradiction`).
+  for (const title of ['[Group] Example Show Part 2 - 01 [1080p]', '[Group] Example Show S01E01 [Part 2] [1080p]', '[Group] Example Show Cour 2 - 01 [1080p]']) {
+    assert.ok(['no_match', 'wrong_part'].includes(await pickRefusal(title, partOne, { host: undefined })), title)
+    assert.equal(listingContradiction({ title }, partOne), 'wrong_part', title)
+  }
   assert.deepEqual(
     await resolve('[Group] Example Show Part 1 - 01 [1080p]'),
     { ok: true, episode: 1 }
   )
+  assert.equal(listingContradiction({ title: '[Group] Example Show Part 1 - 01 [1080p]' }, partOne), null)
 })
 
 ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
@@ -8218,7 +8224,7 @@ await okAsync('a spanning pack keeps the earlier spelling and is still accepted'
   assert.equal(r.ok, true)
 })
 
-await okAsync('a literal related movie pack cannot win a TV episode, while mixed packs remain eligible', async () => {
+await okAsync('a literal related movie pack cannot win a TV episode; a mixed pack resolves and is held on its listing contradiction', async () => {
   // The production picker used the broad franchise head `One Piece` to treat Judas's six
   // films as TV episode 1. The relation title is positive evidence that this is a sibling,
   // not a fuzzy-name guess. Conversely, a pack that explicitly covers S01-S20 as well as
@@ -8255,13 +8261,15 @@ await okAsync('a literal related movie pack cannot win a TV episode, while mixed
     { ok: true, episode: 1 }
   )
 
+  // The listing verifier reads the film word heading the mixed pack's line as naming the films (`work_kind_for_series`), a
+  // contradiction its delivery check carries too: the picker consults it (`listingContradiction`) and holds neither row.
   const picked = await pickAcceptableRelease([
     nyaa({ title: siblingOnly, seeders: 50, infoHash: 'a'.repeat(40), host: 'nyaa' }),
     nyaa({ title: mixed, seeders: 1, infoHash: 'b'.repeat(40), host: 'nyaa', isBatch: true })
   ], target, settings({ allowUntrustedDownloads: true }), {})
-  assert.equal(picked.ok, true)
-  assert.equal(picked.pick.winner.title, mixed)
+  assert.equal(picked.ok, false)
   assert.ok(picked.skips.some((row) => row.title === siblingOnly && row.reason === 'wrong_sibling'))
+  assert.ok(picked.skips.some((row) => row.title === mixed && row.reason === 'work_kind_for_series'))
 })
 
 console.log('seadex outranks the score but not the user')
@@ -10879,13 +10887,15 @@ await okAsync('the oversize size key sits below identity: a smaller wrong-season
   const contradicting = ['Ga', 'Gb', 'Gc'].map((g, i) =>
     nyaa({ title: `[${g}] Some Show S01E16 [1080p]`, infoHash: `sc${i}`, seeders: 90, size: (2000 + i * 10) * MB }))
   const cfg = (autoGrabSize) => settings({ autoGrabSize, allowUntrustedDownloads: true })
-  // The contradicting rows resolve (in band they are reachable), but the listing verifier
-  // contradicts them, so the oversized tier never admits one: alone, it is the strict refusal.
-  const alone = await pickAcceptableRelease([contradicting[0]], s2, cfg('standard'), {})
-  assert.equal(alone.ok, false, `S01E16 must not enter the oversized tier, got ${alone.item?.title}`)
-  assert.equal(alone.reason, 'over_size_band')
-  assert.equal((await pickAcceptableRelease([contradicting[0]], s2, cfg('huge'), {})).ok, true,
-    'precondition: S01E16 resolves for the absolute-16 target in band')
+  // The contradicting rows resolve, but the listing verifier contradicts them, and the picker consults that
+  // (`listingContradiction`): no tier, in band or above it, holds one.
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(contradicting[0].title), s2, { host: 'nyaa', releaseTitle: contradicting[0].title })).ok, true,
+    'precondition: S01E16 resolves for the absolute-16 target')
+  assert.ok(listingContradiction(contradicting[0], s2))
+  for (const band of ['standard', 'huge']) {
+    const alone = await pickAcceptableRelease([contradicting[0]], s2, cfg(band), {})
+    assert.equal(alone.ok, false, `S01E16 must not be picked, got ${alone.item?.title}`)
+  }
   for (const pool of [[...contradicting, right], [right, ...contradicting]]) {
     const res = await pickAcceptableRelease(pool, s2, cfg('standard'), {})
     assert.equal(res.ok, true)
@@ -12617,11 +12627,8 @@ await okAsync('a TV gaiden does not inherit its parent\'s OVA packs', async () =
 await okAsync('season-zero releases stay inside extras targets', async () => {
   const line = '[Group] Example Series S00E01 - OVA [1080p]'
   const tv = tgt({ nextEpisode: 1, latestAired: 1, format: 'TV', titles: ['Example Series'] })
-  assert.equal(
-    (await resolveReleaseToTarget(await parseReleaseTitle(line), tv, { host: 'nyaa', releaseTitle: line })).ok,
-    false,
-    'TV ep 1 must not inherit a TVDB season-zero OVA'
-  )
+  // The listing verifier's `season_zero_for_non_extra`, which the picker consults (`listingContradiction`).
+  assert.equal(await pickRefusal(line, tv), 'season_zero_for_non_extra', 'TV ep 1 must not inherit a TVDB season-zero OVA')
 
   const ova = tgt({ nextEpisode: 1, latestAired: 1, format: 'OVA', titles: ['Example Series'] })
   assert.deepEqual(
@@ -15368,16 +15375,14 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
 
 await okAsync('live benchmark wrong movie and transitive arc picks are rejected before delivery', async () => {
   // The arc (`Hashira Geiko Hen` of the TV series) is the title qualifier's: the resolver refuses it as one, the verifier leaves it unproven.
+  // The film pack is the listing verifier's `movie_for_tv_target`, which the picker consults (`listingContradiction`).
   for (const [titles, release, reason, conflict] of [
     [['Naruto'], '[Judas] Naruto - Movies 01-03 [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]', 'movie_for_tv_target', 'movie_for_tv_target'],
     [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', 'wrong_title_qualifier', null]
   ]) {
     const target = tgt({ anilistId: 1, format: 'TV', nextEpisode: 1, latestAired: 26, episodes: 26,
       titles, rawSearchTitles: titles, relatedTitles: [] })
-    const parsed = await parseReleaseTitle(release)
-    const resolved = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: release })
-    assert.equal(resolved.ok, false, release)
-    assert.equal(resolved.reason, reason)
+    assert.equal(await pickRefusal(release, target), reason, release)
     const oracle = verifyBenchmarkCandidate({ title: release }, target)
     assert.notEqual(oracle.verdict, 'verified', release)
     if (!conflict) continue

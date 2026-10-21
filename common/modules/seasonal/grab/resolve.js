@@ -1445,9 +1445,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const bracketConflict = titleOk && bracketedWorkConflict(release, target)
   if (bracketConflict) return { ok: false, reason: bracketConflict }
 
-  // Part/Cour identity is symmetric once the target states it: Part 2 cannot satisfy Part 1 any more than Part 1 can satisfy Part 2.
-  // Episode-addressed rows do not waive an explicit contradiction, just as they do not waive a release's explicit wrong season.
-  if (wantPart > 0 && releasePartEarly > 0 && releasePartEarly !== wantPart) return { ok: false, reason: 'no_match' }
   // Standalone specials/films are themselves often numbered as Part N. Their frozen
   // absolute installment is positive ownership evidence, not a sibling contradiction.
   if (titleOk && !seadex && namesPartSibling && !(installmentFilm && abs === releasePartEarly)) return { ok: false, reason: 'no_match' }
@@ -1516,10 +1513,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   const ownTitles = [...titles, ...(target.rawSearchTitles || [])]
   const tvTarget = ['TV', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase())
-  // Movie numbering is not TV episode numbering. This must also work without a
-  // direct movie relation in the target snapshot; mixed series packs remain eligible.
-  if (titleOk && tvTarget && /\b(?:movies?|films?)\b/i.test(stripReleaseNoise(release)) && !ownTitles.some((title) => /\b(?:movies?|films?)\b/i.test(title)) &&
-      !releaseAlsoCarriesTargetSeries(release, target)) return { ok: false, reason: 'movie_for_tv_target' }
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
 
@@ -1625,9 +1618,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // to the normal TV target. The exclusion below is only for a line whose sole stated season/episode form is S00E##.
   const seasonZero = (Number(parsed.animeSeason || parsed.raw?.anime_season) === 0 || /\bS00E\d{1,3}\b/i.test(bothLines)) &&
     !/\bS(?:0?[1-9]|[1-9]\d)\s*(?:E|[-–—:]\s*(?:E(?:P(?:ISODE)?)?\.?\s*)?)\d{1,3}\b/i.test(bothLines)
-  // Season zero is TVDB's extras slot. A normal TV/movie target reaching the ordinary episode gate below would otherwise accept
-  // `S00E01` as its own episode 1. SeaDex is id-addressed and remains the intentional exception.
-  if (seasonZero && !targetAllowsExtrasParent && !seadex) return { ok: false, reason: 'wrong_episode' }
   if (seasonZero && targetAllowsExtrasParent && Number(target.latestAired) <= 1) return accept()
 
   const wantSeason = targetAllowsExtrasParent ? effectiveExtrasSeason : Number(target.seasonHint)

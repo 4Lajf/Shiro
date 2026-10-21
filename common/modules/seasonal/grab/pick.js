@@ -333,6 +333,26 @@ function oversizeProofTarget (target) {
 }
 
 /**
+ * The listing verifier's contradiction of a row the resolver admitted, or null: the one cheap check the search ladder
+ * (`hasAcceptableRelease`), the picker and the modal ask after `resolveReleaseToTarget`, before a row may stop discovery or
+ * be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
+ * verdict, so such a row can never deliver; only a sibling's name may be set aside there, by a pack's own files
+ * (`resolvedPackageSiblingConflicts`), and is left to that check. Every resolver pre-filter this check stands in for (a film
+ * for a series, a season-zero slot, another part) is the verifier's conflict of the same name.
+ *
+ * @param {import('./types.js').NyaaItem} item
+ * @param {import('./types.js').GrabTarget} target
+ * @returns {string | null}
+ */
+export function listingContradiction (item, target) {
+  try {
+    return verifyBenchmarkCandidate(item, target).conflicts.find((conflict) => !/^wrong_sibling\b/.test(conflict)) ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Foreign / RAW rows that still resolve to this target.
  *
  * Prefer English when it exists. When the English-translated category is empty,
@@ -361,7 +381,7 @@ export async function listForeignMatches (items, target) {
       releaseTitle: item.title,
       pubDate: item.pubDate
     })
-    if (!resolved.ok) continue
+    if (!resolved.ok || listingContradiction(item, target)) continue
     out.push({
       item,
       languageLabel: String(item.languageLabel || 'Non-English')
@@ -403,7 +423,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
     const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok) continue
+    if (!resolved.ok || listingContradiction(item, target)) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
@@ -547,14 +567,15 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         releaseTitle: item.title,
         pubDate: item.pubDate
       })
-      if (!resolved.ok) {
+      const refusal = resolved.ok ? listingContradiction(item, target) : resolved.reason
+      if (!resolved.ok || refusal) {
         rejected++
-        reasons[resolved.reason] = (reasons[resolved.reason] || 0) + 1
+        reasons[refusal] = (reasons[refusal] || 0) + 1
         skips.push({
           anilistId: target.anilistId,
           episode: target.nextEpisode,
           status: 'skipped',
-          reason: resolved.reason,
+          reason: refusal,
           title: item.title,
           group: parsed.releaseGroup,
           updatedAt: Date.now()
