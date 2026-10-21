@@ -14,8 +14,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, fork, spawn } from 'node:child_process'
 import os from 'node:os'
+import v8 from 'node:v8'
 import { pathToFileURL } from 'node:url'
 import { STRICT_REEXECUTION_VERSION, strictReexecutionIssues, strictRowReexecutable } from './strict-replay.mjs'
 import { RESPONSE_STORE_DIRECTORY, readStoredBody } from './strict-response-store.mjs'
@@ -442,6 +443,9 @@ const STRICT_CATALOG_STRESS_WORKLOAD = {
   content: 'all_including_hentai'
 }
 
+const REPORT_MAX_WORKERS = 32
+const REPORT_WORKER_FLAG = '--report-worker'
+
 /** Independent replay of the producer's bounded retry classification. */
 function selectedMetadataFailureIsTransient (fileRecord) {
   if (!fileRecord || fileRecord.manifest || fileRecord.fetchStatus === 'fetched') return false
@@ -480,7 +484,13 @@ function parseArgs (argv) {
     currentSourceExplicit: false,
     // User/year libraries share the certified entry schema but have no ranked MAL source
     // universe.  Top-MAL launchers opt into this stronger, exhaustive partition contract.
-    requireMalUniverse: false
+    requireMalUniverse: false,
+    // Processes for the per-row replay (`--workers N`): 1 is the single-process report; above
+    // 1 the rows' replay computations run in N child processes and this process merges them in
+    // row order (see "Parallel replay" below). The published report is the same either way.
+    workers: 1,
+    // Internal: this process is one of those children (set only by the report itself).
+    reportWorker: false
   }
   const valueAfter = (flag, index) => {
     if (index + 1 >= argv.length || String(argv[index + 1]).startsWith('--')) {
@@ -522,6 +532,15 @@ function parseArgs (argv) {
       if (out.format !== 'TV') throw new Error('Only --format TV is supported for the current remediation cohort')
     }
     else if (arg === '--require-mal-universe') out.requireMalUniverse = true
+    else if (arg === '--workers') {
+      const raw = valueAfter(arg, i)
+      if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > REPORT_MAX_WORKERS) {
+        throw new Error(`--workers requires an integer from 1 to ${REPORT_MAX_WORKERS}`)
+      }
+      out.workers = Number(raw)
+      i++
+    }
+    else if (arg === REPORT_WORKER_FLAG) out.reportWorker = true
     else throw new Error(`Unknown argument: ${arg}`)
   }
   if (!out.dir) throw new Error('usage: --dir <benchmark directory> [--library <path>] [--require-mal-universe --expect N] [--allow-stale-source]')
@@ -534,6 +553,9 @@ function parseArgs (argv) {
   if (out.fastRead && (!out.readOnly || !out.allowStaleSource)) {
     throw new Error('--fast-read requires --read-only --allow-stale-source')
   }
+  if (out.reportWorker && typeof process.send !== 'function') {
+    throw new Error(`${REPORT_WORKER_FLAG} is internal: only the report starts its own replay workers`)
+  }
   delete out.currentSourceExplicit
   return out
 }
@@ -545,16 +567,25 @@ function sha256 (value) {
 // Every byte the report reads directly is pinned until publish. The corpus lock excludes
 // cooperating writers; this receipt also fails closed on an accidental or rogue mutation.
 const reportReadReceipts = new Map()
+// A replay worker (--workers) also lists every sealed read of the row it is replaying, so the
+// merging process pins the same bytes as if it had read them itself.
+/** @type {Array<[string, number, string]> | null} */
+let replayWorkerReadLog = null
 
-function sealedReadFile (file, encoding = null) {
-  const absolute = path.resolve(file)
-  const bytes = fs.readFileSync(absolute)
-  const receipt = { bytes: bytes.byteLength, sha256: sha256(bytes) }
+/** Record a read receipt; a second read of the same file with other bytes fails the report. */
+function pinReportRead (absolute, receipt) {
   const prior = reportReadReceipts.get(absolute)
   if (prior && (prior.bytes !== receipt.bytes || prior.sha256 !== receipt.sha256)) {
     throw new Error(`report_input_changed_during_generation:${absolute}`)
   }
   reportReadReceipts.set(absolute, receipt)
+  if (replayWorkerReadLog) replayWorkerReadLog.push([absolute, receipt.bytes, receipt.sha256])
+}
+
+function sealedReadFile (file, encoding = null) {
+  const absolute = path.resolve(file)
+  const bytes = fs.readFileSync(absolute)
+  pinReportRead(absolute, { bytes: bytes.byteLength, sha256: sha256(bytes) })
   return encoding ? bytes.toString(encoding) : bytes
 }
 
@@ -731,6 +762,61 @@ function gitOutput (args) {
     return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   } catch {
     return null
+  }
+}
+
+/**
+ * --workers: the code this process runs, as the bytes on disk right after its imports. Every
+ * local module reachable from this script by its static and literal dynamic imports (relative
+ * and `@/` specifiers), plus every file the run manifest lists as the run's source
+ * (sources.files), each by sha256, and the checkout's git HEAD and whether it is clean. The
+ * report and each of its replay workers take it at start and must agree
+ * (report_worker_source_changed): a worker never replays with code other than what its parent
+ * loaded, which brings the window back to the single-process report's, between its imports
+ * and this digest.
+ * @param {string} dir
+ */
+function reportLoadedCodeDigest (dir) {
+  const files = new Map()
+  const importPattern = /\b(?:import|export)\s*(?:[\w$*{}\s,]*?\sfrom\s*)?['"]([^'"\n]+)['"]|\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g
+  const queue = [fileURLToPath(import.meta.url)]
+  const visit = (file, parse) => {
+    if (files.has(file)) return
+    let bytes = null
+    try { bytes = fs.readFileSync(file) } catch {}
+    files.set(file, bytes ? sha256(bytes) : 'missing')
+    if (!parse || !bytes || !/\.(?:m?js|cjs)$/i.test(file)) return
+    for (const match of bytes.toString('utf8').matchAll(importPattern)) {
+      const specifier = match[1] || match[2]
+      let target = null
+      if (specifier.startsWith('./') || specifier.startsWith('../')) target = path.resolve(path.dirname(file), specifier)
+      else if (specifier.startsWith('@/')) target = path.resolve(root, 'common', ...specifier.slice(2).split('/'))
+      if (target && target.startsWith(`${root}${path.sep}`) && !target.includes(`${path.sep}node_modules${path.sep}`)) queue.push(target)
+    }
+  }
+  while (queue.length) visit(queue.pop(), true)
+  let manifestSha256 = null
+  try {
+    const bytes = fs.readFileSync(path.join(dir, 'benchmark-manifest.json'))
+    manifestSha256 = sha256(bytes)
+    const listed = parseJsonBytes(bytes.toString('utf8'))?.sources?.files
+    for (const file of Array.isArray(listed) ? listed : []) {
+      const relative = String(file?.path || '').replace(/\\/g, '/')
+      if (!relative || path.isAbsolute(relative) || relative.split('/').some((part) => !part || part === '.' || part === '..')) continue
+      visit(path.resolve(root, ...relative.split('/')), false)
+    }
+  } catch {}
+  const hash = createHash('sha256')
+  for (const file of [...files.keys()].sort()) hash.update(`${path.relative(root, file)}\0${files.get(file)}\0`)
+  // Whether the checkout is clean, not its raw status: the code itself is bound by the digest,
+  // and the parent's own outputs beside the corpus must not tell the two processes apart.
+  const gitStatus = gitOutput(['status', '--porcelain=v1'])
+  return {
+    sha256: hash.digest('hex'),
+    files: files.size,
+    manifestSha256,
+    gitHead: gitOutput(['rev-parse', 'HEAD']),
+    gitClean: gitStatus == null ? null : gitStatus === ''
   }
 }
 
@@ -913,7 +999,10 @@ function rankBand (rank) {
 
 const reportStartedAt = Date.now()
 let reportProgressAt = 0
+// A replay worker stays silent: its parent reports the progress of the whole report.
+let reportProgressMuted = false
 function reportProgress (phase, details = {}, force = false) {
+  if (reportProgressMuted) return
   const now = Date.now()
   if (!force && now - reportProgressAt < 5000) return
   reportProgressAt = now
@@ -922,6 +1011,9 @@ function reportProgress (phase, details = {}, force = false) {
     rssBytes: process.memoryUsage().rss, ...details }))
 }
 const args = parseArgs(process.argv.slice(2))
+reportProgressMuted = args.reportWorker
+// --workers: the code this process loaded, taken before anything else (reportWorkerBinding).
+const reportLoadedCode = args.workers > 1 || args.reportWorker ? reportLoadedCodeDigest(args.dir) : null
 /** A body of the corpus's response store (R5), by its sha256, or null: what a recorded answer actually said. */
 const reportStoredBody = (sha) => readStoredBody(path.join(path.resolve(args.dir || '.'), RESPONSE_STORE_DIRECTORY), sha)
 reportProgress('startup', { input: args.dir }, true)
@@ -930,7 +1022,9 @@ reportProgress('startup', { input: args.dir }, true)
 // rather than reading a mixture of checkpoints from different instants.
 if (args.readOnly && !args.allowStaleSource) throw new Error('--read-only requires --allow-stale-source; it never issues a current-production certificate')
 if (args.readOnly && args.out && pathInsideDirectory(args.dir, args.out)) throw new Error('read_only_report_output_inside_corpus')
-const reportDirectoryLease = args.readOnly ? { release () {} } : acquireReportDirectoryLease(args.dir)
+// A replay worker runs inside its parent's lease and corpus lock, and never seals or publishes:
+// the parent does both, exactly as a single-process report does.
+const reportDirectoryLease = args.readOnly || args.reportWorker ? { release () {} } : acquireReportDirectoryLease(args.dir)
 let reportLeasesReleased = false
 let reportCorpusLock = null
 const releaseReportLeases = () => {
@@ -940,7 +1034,7 @@ const releaseReportLeases = () => {
   reportDirectoryLease.release()
 }
 process.once('exit', releaseReportLeases)
-reportCorpusLock = args.readOnly ? null : acquireStrictBenchmarkLock(args.dir, {
+reportCorpusLock = args.readOnly || args.reportWorker ? null : acquireStrictBenchmarkLock(args.dir, {
   command: process.argv.join(' '),
   mode: 'verification-report'
 })
@@ -948,8 +1042,8 @@ const benchmarkRunLockPresent = args.readOnly && ['benchmark-run.lock', 'benchma
 if (benchmarkRunLockPresent) throw new Error('read_only_report_requires_quiescent_corpus')
 const libraryPath = resolveLibrary(args.dir, args.library)
 reportProgress('initial_corpus_seal', {}, true)
-const initialCorpusSeal = args.fastRead ? null : reportCorpusRootSeal(args.dir, libraryPath, args.out)
-const reportLockReceipts = (args.readOnly ? [] : [reportDirectoryLease.lockPath, reportCorpusLock.lockPath]).map((lockPath) => {
+const initialCorpusSeal = args.fastRead || args.reportWorker ? null : reportCorpusRootSeal(args.dir, libraryPath, args.out)
+const reportLockReceipts = (args.readOnly || args.reportWorker ? [] : [reportDirectoryLease.lockPath, reportCorpusLock.lockPath]).map((lockPath) => {
   const bytes = fs.readFileSync(lockPath)
   return { path: lockPath, bytes: bytes.byteLength, sha256: sha256(bytes) }
 })
@@ -5605,16 +5699,381 @@ const manifestPolicySha256 = strictRunManifest.manifest?.strictAutograbPolicy?.p
 const manifestRuntimeClock = strictRunManifest.manifest?.runtimeClock || null
 let canonicalPolicySha256 = null
 
+// ---- Parallel replay (--workers N) ---------------------------------------------------------
+// A row's replay has two parts. The replay steps (`replayStep`: the production picker and the
+// delivery walk replayed, the selected file's torrent evidence and inspection, the target
+// evidence, cascade and runtime-cache replays) are pure functions of the row's own bytes and of
+// the report's read-only inputs, and they are nearly all of the cost. Filing the row (counters,
+// issue lists, its verdict) is cheap and depends on the rows before it.
+//
+// With --workers N the report starts N child processes. Each loads the same inputs as this one
+// (no lease, no seal, no output: this process holds and does those), runs the row loop below over
+// its share of the rows (row i of the canonical order to worker i mod N) and sends back, per row,
+// every replay step's result, serialised the moment it was computed, and every file it read
+// through sealedReadFile. This process then runs the very same loop over every row in canonical
+// order and takes each step's result from that recording instead of computing it, so everything
+// filed, and so the report, is what the single-process report files. Checks:
+// - the steps this process asks for must be exactly the worker's, label by label, and all of them
+//   (otherwise report_worker_replay_divergence);
+// - each file a worker read is pinned here as if read here, so another byte anywhere fails the
+//   report (report_input_changed_during_generation), and the final seal covers it;
+// - an error a step threw in a worker is thrown here at the same step; a worker that dies, exits
+//   early, or fails outside a step fails the report (report_worker_failed / _row_failed); never
+//   a partial report.
+
+/**
+ * The current row's replay steps: recorded by a worker, played back by its parent, or null (a
+ * single-process report, where a step simply runs).
+ * @type {{ mode: 'record', steps: any[], fatal: any } | { mode: 'playback', id: number, steps: any[], next: number, error: any, reads: any[] } | null}
+ */
+let replayStepLog = null
+const replayingFromWorkers = () => replayStepLog?.mode === 'playback'
+
+/**
+ * A step's result must survive the worker's serialisation unchanged: plain data, arrays, Map, Set,
+ * Date and byte arrays only. Anything else (a function, a class instance) fails the report.
+ */
+function assertReplayTransferable (value, label, seen = new Set()) {
+  if (typeof value === 'function' || typeof value === 'symbol') throw new Error(`report_worker_step_untransferable:${label}:${typeof value}`)
+  if (value === null || typeof value !== 'object' || seen.has(value)) return
+  seen.add(value)
+  if (Array.isArray(value)) {
+    for (const item of value) assertReplayTransferable(item, label, seen)
+    return
+  }
+  if (value instanceof Map) {
+    for (const [key, item] of value) { assertReplayTransferable(key, label, seen); assertReplayTransferable(item, label, seen) }
+    return
+  }
+  if (value instanceof Set) {
+    for (const item of value) assertReplayTransferable(item, label, seen)
+    return
+  }
+  if (value instanceof Date || (ArrayBuffer.isView(value) && !Buffer.isBuffer(value))) return
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    throw new Error(`report_worker_step_untransferable:${label}:${proto?.constructor?.name || 'object'}`)
+  }
+  for (const key of Object.keys(value)) assertReplayTransferable(value[key], label, seen)
+}
+
+function playBackReplayStep (label) {
+  const log = replayStepLog
+  const step = log.steps[log.next]
+  if (!step || step.label !== label) {
+    // The worker's own row error, when it has one, is what made its recording stop short.
+    throw new Error(`report_worker_replay_divergence:${log.id}:${label}:${step?.label ?? 'none'}${log.error ? ` (worker row error: ${log.error.message})` : ''}`)
+  }
+  log.next++
+  if (step.error) {
+    const error = new Error(step.error.message)
+    if (step.error.stack) error.stack = step.error.stack
+    throw error
+  }
+  return v8.deserialize(step.value)
+}
+
+function recordReplayStepError (label, error) {
+  replayStepLog.steps.push({ label, error: { message: String(error?.message ?? error), stack: String(error?.stack || '') } })
+}
+
+function recordReplayStep (label, value) {
+  try {
+    // Selftest-only: a step value that is not plain data, as a regression in a replay would return.
+    if (process.env.SHIRU_REPORT_SELFTEST_WORKER_FAULT === 'untransferable' && !replayStepLog.steps.length) {
+      value = { value, at: new URL('https://selftest.invalid/untransferable') }
+    }
+    assertReplayTransferable(value, label)
+    replayStepLog.steps.push({ label, value: v8.serialize(value) })
+  } catch (error) {
+    // Recorded as this step's error, and fatal for the whole report whatever the row does with
+    // it: the parent fails with this error as soon as the row arrives.
+    recordReplayStepError(label, error)
+    replayStepLog.fatal ||= { message: String(error?.message ?? error) }
+    throw error
+  }
+  return value
+}
+
+/** Run (or record, or play back) one of a row's replay steps; `compute` may be async. */
+async function replayStep (label, compute) {
+  if (replayStepLog?.mode === 'playback') return playBackReplayStep(label)
+  if (replayStepLog?.mode !== 'record') return compute()
+  let value
+  try {
+    value = await compute()
+  } catch (error) {
+    recordReplayStepError(label, error)
+    throw error
+  }
+  return recordReplayStep(label, value)
+}
+
+/** replayStep for a synchronous `compute`. */
+function replayStepSync (label, compute) {
+  if (replayStepLog?.mode === 'playback') return playBackReplayStep(label)
+  if (replayStepLog?.mode !== 'record') return compute()
+  let value
+  try {
+    value = compute()
+  } catch (error) {
+    recordReplayStepError(label, error)
+    throw error
+  }
+  return recordReplayStep(label, value)
+}
+
+const REPORT_WORKER_ORPHAN_EXIT = 70
+
+/** A replay worker: replays the rows its parent assigns, sends each row's recording, exits. */
+async function runReplayWorker () {
+  process.on('disconnect', () => process.exit(REPORT_WORKER_ORPHAN_EXIT))
+  const send = (message) => new Promise((resolve, reject) => {
+    process.send(message, (error) => error ? reject(error) : resolve())
+  })
+  const assigned = new Promise((resolve) => process.once('message', resolve))
+  // Deterministic fault injection used only by benchmark-report-selftest: the parent must fail.
+  const fault = String(process.env.SHIRU_REPORT_SELFTEST_WORKER_FAULT || '')
+  const binding = reportWorkerBindingHere
+  if (fault === 'source') binding.code = { ...binding.code, sha256: '0'.repeat(64) }
+  if (fault === 'relations') binding.relationsArtifact = { ...binding.relationsArtifact, artifactSha256: '0'.repeat(64) }
+  await send({ type: 'ready', binding, reads: [...reportReadReceipts].map(([file, receipt]) => [file, receipt.bytes, receipt.sha256]) })
+  const assignment = await assigned
+  if (assignment?.type !== 'assign' || !Number.isSafeInteger(assignment.worker) || !Array.isArray(assignment.indexes)) {
+    throw new Error('report_worker_assignment_invalid')
+  }
+  // `crash:<k>`: worker k dies after its first row while every other worker stays alive until
+  // it is stopped, so the report must name worker k, not a worker it stopped.
+  const crashOnly = /^crash:(\d+)$/.exec(fault)
+  for (const index of assignment.indexes) {
+    // Rows by canonical index, never by id: a library listing an id twice files both rows.
+    const entry = Number.isSafeInteger(index) ? reportEntries[index] : null
+    if (!entry) throw new Error(`report_worker_row_unknown:${index}`)
+    replayStepLog = { mode: 'record', steps: [], fatal: null }
+    replayWorkerReadLog = []
+    let error = null
+    try {
+      await replayReportRows([entry])
+    } catch (thrown) {
+      error = { message: String(thrown?.message ?? thrown), stack: String(thrown?.stack || '') }
+    }
+    const message = { type: 'row', index, id: Number(entry.id), steps: replayStepLog.steps, reads: replayWorkerReadLog, error,
+      fatal: replayStepLog.fatal }
+    replayStepLog = null
+    replayWorkerReadLog = null
+    if (fault === 'crash' || (crashOnly && Number(crashOnly[1]) === assignment.worker)) process.exit(13)
+    if (fault === 'diverge' && message.steps.length) message.steps[0] = { ...message.steps[0], label: `${message.steps[0].label}:forged` }
+    if (fault === 'read' && message.reads.length) message.reads[0] = [message.reads[0][0], message.reads[0][1], '0'.repeat(64)]
+    await send(message)
+    // As in one process, nothing after a row that threw is replayed.
+    if (error || message.fatal) break
+  }
+  if (crashOnly) {
+    setInterval(() => {}, 1000)
+    await new Promise(() => {})
+  }
+  await send({ type: 'done', maxRssBytes: process.resourceUsage().maxRSS * 1024 })
+  process.exit(0)
+}
+
+/**
+ * --workers: what a replay worker must share with its parent before it is given a row. Taken in
+ * each process at the same point (all inputs loaded, before the parent forks), compared field by
+ * field when the worker is ready:
+ * - `code`: the source this process loaded (reportLoadedCodeDigest), git HEAD and whether the checkout is clean;
+ * - `currentSourceProvenanceIssues`: its own --require-current-source verdict;
+ * - the library and run manifest, the relations artifact every row is judged against (state,
+ *   path, sha256), the alias-ownership index, the rows and probe files it would replay;
+ * - `summary`: everything filed before the first row (generatedAt aside).
+ * A worker that differs fails the report: report_worker_source_changed (code or provenance) or
+ * report_worker_inputs_changed (anything else).
+ */
+function reportWorkerBinding () {
+  const digest = (value) => {
+    try { return sha256(v8.serialize(value)) } catch { return 'unserializable' }
+  }
+  return {
+    code: reportLoadedCode,
+    currentSourceProvenanceIssues: currentSourceProvenance.issues,
+    librarySha256,
+    manifestFingerprint: strictRunManifest.manifest?.fingerprint || null,
+    manifestIssues: strictRunManifest.issues,
+    relationsArtifact: { state: strictRelationsArtifact.state, relativePath: strictRelationsArtifact.relativePath || null,
+      artifactSha256: strictRelationsArtifact.artifactSha256 || null },
+    aliasOwnership: digest(aliasOwnership),
+    rows: sha256(JSON.stringify(reportEntries.map((entry) => entry?.id ?? null))),
+    probeFiles: sha256(JSON.stringify([...probeFiles])),
+    summary: sha256(JSON.stringify({ ...summary, generatedAt: null }))
+  }
+}
+
+/** The fields of a worker's binding that differ from this process's, or [] when it is bound. */
+function reportWorkerBindingDiff (own, theirs) {
+  if (!theirs || typeof theirs !== 'object') return ['binding']
+  const keys = new Set([...Object.keys(own), ...Object.keys(theirs)])
+  return [...keys].filter((key) => JSON.stringify(own[key] ?? null) !== JSON.stringify(theirs[key] ?? null))
+}
+
+/**
+ * Start `workers` replay workers over `entries` (row i to worker i mod N) and collect every
+ * row's recording. Rejects, after stopping every worker, if any worker fails.
+ * @param {any[]} entries
+ * @param {number} workers
+ * @param {AbortSignal} signal
+ */
+async function runReplayWorkers (entries, workers, signal) {
+  const started = Date.now()
+  const count = Math.max(1, Math.min(workers, entries.length))
+  const shares = Array.from({ length: count }, () => [])
+  entries.forEach((entry, index) => shares[index % count].push(index))
+  /** Each row's recording, by its canonical index. */
+  const rows = new Map()
+  /** Each worker's peak resident memory, for the progress log. */
+  const peakRss = Array(count).fill(null)
+  const script = fileURLToPath(import.meta.url)
+  const workerArgs = [...process.argv.slice(2), REPORT_WORKER_FLAG]
+  const children = []
+  const stopAll = () => { for (const child of children) if (child.exitCode == null && child.signalCode == null) child.kill() }
+  // The first worker failure is the cause; the others it stops fail after it.
+  let firstFailure = null
+  reportProgress('replay_workers', { workers: count, completed: 0, total: entries.length }, true)
+  const runs = shares.map((indexes, worker) => new Promise((resolve, reject) => {
+    const assigned = new Set(indexes)
+    let stderrTail = ''
+    let done = false
+    let failure = null
+    const fail = (reason, error = null) => {
+      if (failure) return
+      const tail = stderrTail.replace(/\s+/g, ' ').trim().slice(-800)
+      failure = error || new Error(`report_worker_failed:${worker}:${reason}${tail ? ` (worker stderr: ${tail})` : ''}`)
+      firstFailure ||= failure
+      stopAll()
+    }
+    const child = fork(script, workerArgs, {
+      cwd: process.cwd(),
+      execArgv: process.execArgv,
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc']
+    })
+    children.push(child)
+    child.stderr.on('data', (chunk) => { stderrTail = (stderrTail + chunk).slice(-8000) })
+    child.on('message', (message) => {
+      if (failure) return
+      try {
+        if (message?.type === 'ready') {
+          // The worker runs the code this process loaded, over the inputs it loaded (see
+          // reportWorkerBinding), before it is given a row.
+          const differs = reportWorkerBindingDiff(reportWorkerBindingHere, message.binding)
+          if (differs.length) {
+            const source = differs.some((key) => ['binding', 'code', 'currentSourceProvenanceIssues'].includes(key))
+            throw new Error(`report_worker_${source ? 'source' : 'inputs'}_changed:${worker}:${differs.join(',')}`)
+          }
+          // The worker read the inputs this process read: pinned here, a different byte fails.
+          for (const [file, bytes, digest] of message.reads) pinReportRead(file, { bytes, sha256: digest })
+          child.send({ type: 'assign', worker, indexes })
+        } else if (message?.type === 'row') {
+          if (!assigned.has(message.index) || rows.has(message.index) || message.id !== Number(entries[message.index]?.id)) {
+            throw new Error(`report_worker_row_unexpected:${worker}:${message.index}:${message.id}`)
+          }
+          // A step value that is not plain data fails the report as soon as the row arrives.
+          if (message.fatal) throw new Error(`${message.fatal.message} (row ${message.id}, worker ${worker})`)
+          rows.set(message.index, message)
+          reportProgress('replay_workers', { workers: count, completed: rows.size, total: entries.length })
+        } else if (message?.type === 'done') {
+          done = true
+          peakRss[worker] = message.maxRssBytes
+        } else {
+          throw new Error(`report_worker_message_invalid:${worker}`)
+        }
+      } catch (error) {
+        fail(error.message, error)
+      }
+    })
+    // Settled once the process has exited AND its message channel has closed: every message it
+    // sent has been delivered by then, whichever of the two events Node emits first.
+    let exited = null
+    let disconnected = false
+    const settle = () => {
+      if (!exited || !disconnected) return
+      if (!done) fail(`exit_${exited.signal || exited.code}`)
+      else if (exited.code !== 0) fail(`exit_${exited.signal || exited.code}_after_done`)
+      if (failure) reject(failure)
+      else resolve()
+    }
+    child.on('error', (error) => {
+      fail(`spawn:${error.message}`)
+      // Never started: no exit and no channel will follow.
+      if (child.pid == null) { exited = { code: null, signal: 'spawn_failed' }; disconnected = true; settle() }
+    })
+    child.on('disconnect', () => { disconnected = true; settle() })
+    child.on('exit', (code, exitSignal) => { exited = { code, signal: exitSignal }; settle() })
+  }))
+  const onAbort = () => stopAll()
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    const settled = await Promise.allSettled(runs)
+    if (settled.some((result) => result.status === 'rejected')) throw firstFailure
+    if (signal.aborted) throw new Error('report_worker_aborted')
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    stopAll()
+  }
+  reportProgress('replay_workers', { workers: count, completed: rows.size, total: entries.length, durationMs: Date.now() - started,
+    workerPeakRssBytes: peakRss }, true)
+  return { rows, played: 0 }
+}
+
+/**
+ * After a played-back row: pin every file its worker read (after this process's own reads of the
+ * row, so a probe that changed between the two reads fails as report_input_changed_during_generation),
+ * then require that the row asked for every step its worker recorded.
+ */
+function endParallelPlaybackRow () {
+  const log = replayStepLog
+  if (log?.mode !== 'playback') return
+  replayStepLog = null
+  for (const [file, bytes, digest] of log.reads) pinReportRead(file, { bytes, sha256: digest })
+  if (log.next !== log.steps.length) {
+    throw new Error(`report_worker_replay_divergence:${log.id}:unplayed:${log.steps.slice(log.next).map((step) => step.label).join(',')}`)
+  }
+  // The worker's row failed outside any step, yet here the same row did not: never file it.
+  if (log.error) throw new Error(`report_worker_row_failed:${log.id}:${log.error.message}`)
+}
+
+/**
+ * Load the recording of the next row in canonical order (row `id`) before the loop files it. The
+ * loop files every row in canonical order, so the next row is the one at index `played`.
+ */
+function beginParallelPlaybackRow (parallel, id) {
+  endParallelPlaybackRow()
+  const index = parallel.played
+  const record = parallel.rows.get(index)
+  if (!record) throw new Error(`report_worker_row_missing:${index}:${id}`)
+  if (record.id !== id) throw new Error(`report_worker_row_order:${index}:${id}:${record.id}`)
+  parallel.rows.delete(index)
+  parallel.played++
+  replayStepLog = { mode: 'playback', id, steps: record.steps, next: 0, error: record.error, reads: record.reads }
+}
+
+function finishParallelPlayback (parallel, entries) {
+  endParallelPlaybackRow()
+  if (parallel.played !== entries.length || parallel.rows.size) throw new Error('report_worker_rows_unplayed')
+}
+
 /**
  * R6: re-execute every v11 row offline (`library-search-audit.mjs --strict-replay-probes`): the
  * row's probe runs again with the network blocked, each request served what the row recorded
  * for it, and must reproduce the row. Split over a few processes; each writes its own result.
+ * With --workers N above the default lane count, N lanes (SHIRU_REEXECUTION_LANES still wins);
+ * `signal` stops every lane when a parallel report fails elsewhere.
  * @param {number[]} ids
+ * @param {{ signal?: AbortSignal }} [options]
  */
-async function runStrictReexecution (ids) {
+async function runStrictReexecution (ids, { signal } = {}) {
   const started = Date.now()
+  const defaultLanes = Math.max(1, Math.min(4, os.cpus().length - 1))
   const lanes = Math.max(1, Math.min(ids.length,
-    Number(process.env.SHIRU_REEXECUTION_LANES) || Math.max(1, Math.min(4, os.cpus().length - 1))))
+    Number(process.env.SHIRU_REEXECUTION_LANES) || Math.max(defaultLanes, args.workers)))
   const workDir = path.join(path.dirname(path.resolve(args.out || args.dir)),
     `.${path.basename(path.resolve(args.dir))}.reexecution-${process.pid}-${Date.now()}`)
   fs.mkdirSync(workDir, { recursive: true })
@@ -5635,7 +6094,7 @@ async function runStrictReexecution (ids) {
       const child = spawn(process.execPath, ['--max-old-space-size=4096', '--import', hooks, '--experimental-default-type=module', audit,
         '--strict-replay-probes', out, '--progress', path.resolve(args.dir), '--library', libraryPath,
         '--replay-ids', idsFile, '--replay-scratch', path.join(workDir, `scratch-${lane}`)],
-      { cwd: root, stdio: ['ignore', logFd, logFd], env: { ...process.env } })
+      { cwd: root, stdio: ['ignore', logFd, logFd], env: { ...process.env }, ...(signal ? { signal } : {}) })
       child.on('error', (error) => { failures.push(`lane_${lane}_spawn:${error.message}`); resolve() })
       child.on('exit', (code, signal) => {
         try { fs.closeSync(logFd) } catch {}
@@ -5657,6 +6116,15 @@ async function runStrictReexecution (ids) {
 // Rows the re-execution covers: every v11 row (a cheap scan, the loop below reads each file).
 let strictReexecution = null
 summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'not_applicable', rows: 0 }
+/** Rows the replay workers replayed (--workers N > 1), by id; the loop below plays them back. */
+let parallelReplay = null
+/** Rows whose answers a pinned run reused from another run (R5/R7): a pinned replay, not a live certificate. */
+let pinnedReplayRows = 0
+// --workers: taken here in the parent and in each worker alike, with every input loaded and
+// nothing replayed yet; a worker whose binding differs is never given a row.
+const reportWorkerBindingHere = args.workers > 1 || args.reportWorker ? reportWorkerBinding() : null
+// A replay worker replays the rows its parent hands it and exits here (see runReplayWorker).
+if (args.reportWorker) await runReplayWorker()
 {
   const reexecutionIds = []
   for (const entry of reportEntries) {
@@ -5670,18 +6138,45 @@ summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'no
   if (reexecutionIds.length && !args.requireCurrentSource) {
     // A historical checkout cannot re-execute another commit's rows; such a report never certifies.
     summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'skipped_stale_source', rows: reexecutionIds.length }
-  } else if (reexecutionIds.length) {
-    reportProgress('reexecuting', { completed: 0, total: reexecutionIds.length }, true)
+  }
+  const reexecute = reexecutionIds.length > 0 && args.requireCurrentSource
+  if (reexecute) reportProgress('reexecuting', { completed: 0, total: reexecutionIds.length }, true)
+  if (args.workers > 1) {
+    // The re-execution lanes and the replay workers run side by side: both are per-row work,
+    // and a re-execution lane spends much of its time waiting. Either failing stops the other.
+    const abort = new AbortController()
+    const replaying = runReplayWorkers(reportEntries, args.workers, abort.signal)
+    const reexecuting = reexecute ? runStrictReexecution(reexecutionIds, { signal: abort.signal }) : null
+    for (const task of [replaying, reexecuting]) task?.catch(() => abort.abort())
+    try {
+      ;[parallelReplay, strictReexecution] = await Promise.all([replaying, reexecuting])
+    } catch (error) {
+      abort.abort()
+      await Promise.allSettled([replaying, reexecuting])
+      throw error
+    }
+  } else if (reexecute) {
     strictReexecution = await runStrictReexecution(reexecutionIds)
+  }
+  if (strictReexecution) {
     summary.run.strictReexecution = { version: STRICT_REEXECUTION_VERSION, mode: 'offline_replay', rows: reexecutionIds.length,
       lanes: strictReexecution.lanes, durationMs: strictReexecution.durationMs, failures: strictReexecution.failures }
   }
 }
 reportProgress('replaying', { completed: 0, total: reportEntries.length }, true)
-/** Rows whose answers a pinned run reused from another run (R5/R7): a pinned replay, not a live certificate. */
-let pinnedReplayRows = 0
-for (const entry of reportEntries) {
+await replayReportRows(reportEntries)
+if (parallelReplay) finishParallelPlayback(parallelReplay, reportEntries)
+
+/**
+ * Replay each row and file it in `summary`, in the order given. With --workers N the replay
+ * steps (replayStep) were already computed by the workers and are played back here, so the
+ * same code files every row in the same order either way.
+ * @param {any[]} rowEntries
+ */
+async function replayReportRows (rowEntries) {
+for (const entry of rowEntries) {
   const id = Number(entry.id)
+  if (parallelReplay) beginParallelPlaybackRow(parallelReplay, id)
   reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id })
   let row = null
   const probePath = probeFiles.get(id)
@@ -5879,12 +6374,12 @@ for (const entry of reportEntries) {
   const verifiedDeliveryProfile = Object.hasOwn(VERIFIED_DELIVERY_PROFILES, row.benchmarkPolicy?.profileVersion)
   const initialSelection = verifiedDeliveryProfile ? initialDeliverySelection(selection, row.strictReplay) : selection
   let effectiveTarget = target
-  const targetEvidenceReplay = target ? replayTargetEvidence(target, entry, {
+  const targetEvidenceReplay = target ? replayStepSync('target_evidence', () => replayTargetEvidence(target, entry, {
     shortTitleYearsSource: args.requireCurrentSource
       ? currentSourceProvenance.manifest?.sources?.shortTitleYears || null
       : null,
     aliasOwnership
-  }) : null
+  })) : null
   if (!target) summary.integrity.missingTargetSnapshotIds.push(id)
   else if (Number(target.anilistId) !== id || Number(target.nextEpisode) !== Number(row.episode)) {
     summary.integrity.targetSnapshotMismatchIds.push(id)
@@ -5911,7 +6406,7 @@ for (const entry of reportEntries) {
   if (!isRecord(row.strictReplay)) {
     summary.integrity.missingStrictReplayIds.push(id)
   } else {
-    const replayIssues = strictCascadeReplayIssues(row.strictReplay, initialSelection, id, manifestRuntimeClock)
+    const replayIssues = replayStepSync('cascade_replay', () => strictCascadeReplayIssues(row.strictReplay, initialSelection, id, manifestRuntimeClock))
     if (replayIssues.cascade.length) {
       summary.integrity.strictReplayCascadeMismatchIds.push(id)
       summary.integrity.strictReplayIssues[String(id)] = replayIssues.cascade
@@ -5940,11 +6435,11 @@ for (const entry of reportEntries) {
       const existing = summary.integrity.strictReplayIssues[String(id)] || []
       summary.integrity.strictReplayIssues[String(id)] = [...existing, ...replayIssues.runtimeClock]
     }
-    const runtimeArtifactIssues = strictRuntimeCacheArtifactIssues(
+    const runtimeArtifactIssues = replayStepSync('runtime_cache_artifact', () => strictRuntimeCacheArtifactIssues(
       row.strictReplay,
       strictRelationsArtifact,
       strictRelationsArtifactContext
-    )
+    ))
     if (runtimeArtifactIssues.length) {
       if (!summary.integrity.strictReplayRuntimeCacheMismatchIds.includes(id)) {
         summary.integrity.strictReplayRuntimeCacheMismatchIds.push(id)
@@ -6011,11 +6506,11 @@ for (const entry of reportEntries) {
   const initialSeederReceipts = VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes
     ? row.strictReplay.cascade.pick?.seederScrapes || []
     : null
-  const pickerReplay = await replayStrictPicker(pool, effectiveTarget, initialSelection, {
+  const pickerReplay = await replayStep('picker', () => replayStrictPicker(pool, effectiveTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
   }, initialSeederReceipts, null, null, profileOversizeFallback(selection.policy), true, profileConfirmsListingZeros(selection.policy),
-  profilePickerSize(selection.policy))
+  profilePickerSize(selection.policy)))
   if (pickerReplay.kind !== 'ok') {
     const ids = pickerReplay.kind === 'unproven'
       ? summary.integrity.strictPickerReplayUnprovenIds
@@ -6028,10 +6523,21 @@ for (const entry of reportEntries) {
   if (verifiedDeliveryProfile && selection.deliverySelection) {
     /** @type {{ records: any[], held: () => boolean, seenAt: string | null }} */
     const privateOut = { records: [], held: () => false, seenAt: typeof row.probedAt === 'string' ? row.probedAt : null }
-    const deliveryIssues = await replayVerifiedDeliverySelection(selection, row.strictReplay, effectiveTarget, {
-      relationsArtifact: strictRelationsArtifact.artifact,
-      curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-    }, args.dir, pickerReplay, finalInspection, privateOut)
+    // The walk also fills `finalInspection` and `privateOut`; a worker sends those with its issues.
+    const walk = await replayStep('delivery_walk', async () => {
+      const issues = await replayVerifiedDeliverySelection(selection, row.strictReplay, effectiveTarget, {
+        relationsArtifact: strictRelationsArtifact.artifact,
+        curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
+      }, args.dir, pickerReplay, finalInspection, privateOut)
+      return { issues, finalInspection: Object.hasOwn(finalInspection, 'value') ? [finalInspection.value] : [],
+        privateRecords: privateOut.records, held: privateOut.held() }
+    })
+    if (replayingFromWorkers()) {
+      if (walk.finalInspection.length) finalInspection.value = walk.finalInspection[0]
+      privateOut.records = walk.privateRecords
+      privateOut.held = () => walk.held
+    }
+    const deliveryIssues = walk.issues
     if (deliveryIssues.length) {
       summary.integrity.strictPickerReplayMismatchIds.push(id)
       summary.integrity.strictPickerReplayIssues[String(id)] = deliveryIssues
@@ -6169,7 +6675,7 @@ for (const entry of reportEntries) {
   }
   const validatedInspection = finalInspection.value?.inputKey && finalInspection.value.inputKey === jsonSha256([selected, effectiveTarget, fileRecord])
     ? finalInspection.value : null
-  const evidenceReplay = validatedInspection?.evidence || await replayTorrentEvidence(args.dir, fileRecord)
+  const evidenceReplay = validatedInspection?.evidence || await replayStep('torrent_evidence', () => replayTorrentEvidence(args.dir, fileRecord))
   if (!evidenceReplay.ok) {
     const issueList = {
       missing: summary.integrity.missingSelectedTorrentEvidenceIds,
@@ -6191,7 +6697,7 @@ for (const entry of reportEntries) {
     continue
   }
   const replayedInspection = validatedInspection ? null
-    : manifestInspection(inspectedItem, effectiveTarget, fileRecord.manifest, { catalogReference })
+    : replayStepSync('file_inspection', () => manifestInspection(inspectedItem, effectiveTarget, fileRecord.manifest, { catalogReference }))
   if (catalogReference && !catalogReceiptValid(catalogReference, inspectedItem, effectiveTarget, fileRecord.manifest,
     validatedInspection?.ordinaryProof || replayedInspection.ordinaryProof)) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
@@ -6249,8 +6755,8 @@ for (const entry of reportEntries) {
   if (postCascadeTransportIssues.length || metadataResolverIssues.length) continue
   if (fileReplay.verdict === 'verified') {
     summary.counts.selectedFileManifestVerified++
-    const runtimeMapping = replaySeasonalRuntimeFileMapping(selected, effectiveTarget, fileRecord.manifest, delivery,
-      fileRecord.runtimeOwnershipCatalogReference ?? catalogReference)
+    const runtimeMapping = replayStepSync('runtime_file_mapping', () => replaySeasonalRuntimeFileMapping(selected, effectiveTarget, fileRecord.manifest, delivery,
+      fileRecord.runtimeOwnershipCatalogReference ?? catalogReference))
     if (!runtimeMapping.ok) {
       // The metadata/filename oracle and worker placement answer different questions. A
       // verified release remains a verified picker result even if the worker cannot establish
@@ -6300,6 +6806,7 @@ for (const entry of reportEntries) {
       ...(rowPrivatelyAvailable ? { privatelyAvailable: rowPrivatelyAvailable } : {}) })
     reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id }, summary.rows.length % 25 === 0)
   }
+}
 }
 
 summary.metrics = {
