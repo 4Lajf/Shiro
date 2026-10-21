@@ -1564,14 +1564,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Unless, for a single episode, the week it went out places it: the target's episode aired then and no other work of the name could
   // have (`weeklyAiringDoubt`); or, a broadcast release stating no season, nor a part or cour in its name (no disc rip, which a week
   // cannot date), the identity verifier proves the name the target's, every other work answering to it set aside. A stated installment
-  // (`Show? Cour 1 - 01`) is one the shared name's other works may hold as well; a part in the episode's title (`- 06 - Song, Part 2`) is none.
+  // (`Show? Cour 1 - 01`) is one the shared name's other works may hold as well, unless it is the season TVDB files the target under
+  // (`ReZero - S02E03` for the second season) or one its own catalog names declare (`catalogOwnSeason`); a part in the episode's title (`- 06 - Song, Part 2`) is none.
   // A torrent stating no episode and named as no single video (`Show (01-13)`, `Show (BD 720p)`) is left to the manifest
   // verifier: its files' own names and its count (`countClosedPack`) settle which work of the shared name it holds, or none.
   const lineSeason = seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null
   const packLine = single == null && !isVideoFilePath(fileName || rawTitle)
   if (titleOk && !extrasMatched && !seadex && !packLine && releaseOnlyNamesSharedRelatedAlias(fileName || rawTitle, target, single, published) &&
       (single == null || (weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: single, season: lineSeason }, published) != null &&
-        (releaseStatedPartAnyForm(releaseTitlePrefix(fileName || rawTitle)) != null || discSourced(fileName || rawTitle) ||
+        ((lineSeason != null && lineSeason !== Number(target.mappedSeason) && !catalogOwnSeason(target, lineSeason, single)) || releaseStatedPartAnyForm(releaseTitlePrefix(fileName || rawTitle)) != null || discSourced(fileName || rawTitle) ||
           verifyBenchmarkCandidate({ title: fileName || rawTitle, pubDate: opts.pubDate }, target).verdict !== 'verified')))) {
     return { ok: false, reason: 'shared_relation_alias' }
   }
