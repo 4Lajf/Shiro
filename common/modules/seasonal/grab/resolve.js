@@ -10,7 +10,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, filmTypography, ownDeclaredSeason, ownSpelling, prequelSeasonNames, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
+import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -1041,6 +1041,7 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
     return false
   }
   const opensWith = (text, words) => opensBy(text, words, identityKey) || opensBy(text, words, wordKey)
+  const relatedKeys = new Set((target.relatedTitles || []).flatMap((relation) => relation?.titles || []).map(identityKey))
   return !segments.some(segment => {
     const stripped = stripReleaseNoise(segment).trim()
     const line = stripSeasonWords(stripped).body || stripped
@@ -1058,11 +1059,27 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
       if (words.length === 1) {
         if (identityKey(label) && identityKey(line) === identityKey(label)) return true
         // Scene metadata and episode subtitles follow an explicit boundary.
-        // A plain next title word (`Monster Eater`) does not create one. The line's leading group tags, bracketed or in
-        // parentheses, and a dash after them are no part of its name (`(Group)_Show_-_06`, `[Group] - Show 02`).
-        const rawSegment = String(segment).replace(/_/g, ' ').replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)))+\s*(?:[-–—]\s+)?/, '').trim()
+        // A plain next title word (`Monster Eater`) does not create one. The line's leading group tags, bracketed or one in
+        // parentheses before them, and a dash after them are no part of its name (`(Group)_Show_-_06`, `[Group] - Show 02`); a
+        // parenthesis after a tag is (`[Group] (Other) Show 02`).
+        const rawSegment = String(segment).replace(/_/g, ' ').replace(/^(?:\s*\([^)]*\))?(?:\s*\[[^\]]*\])*\s*(?:[-–—]\s+)?/, '').trim()
         const first = rawSegment.match(/^([\p{L}\p{N}]+)(.*)$/u)
         if (!first || identityKey(first[1]) !== identityKey(label)) return false
+        // Nor where it runs on into another work's name: a number before another number or a subtitle (`Tensura 2 02`, `Show 2
+        // Ep.6`: an installment, unless the target's season), a phrase a dash opens no own title spells (`Tsurune - The Linking Shot -
+        // 02`), or a related work's title or a name the shared index gives other works only (`Tensura 2 - 02`, `DMDP Part 2 02`); a
+        // number a dash sets apart is the episode (`Show - 2`).
+        const installment = /^[\s.!]*([2-9]|[1-9]\d)(?:\s+(?:ep\.?\s*)?\d|\s*:\s*\p{L})/iu.exec(first[2])
+        if ((installment && Number(installment[1]) !== Number(target.seasonHint)) ||
+          (/^\s*[-–—]\s*(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|batch|complete|season|part|vol(?:ume)?|s\d)\b)\p{L}{2,}/iu.test(first[2]) &&
+            !literalTitles.some((title) => opensWith(first[2], String(title).match(/[\p{L}\p{N}]+/gu) || [])))) return false
+        const tokens = rawSegment.match(/[\p{L}\p{N}]+/gu)
+        for (let end = 2; end <= Math.min(tokens.length, 6); end++) {
+          const key = tokens.slice(0, end).map(identityKey).join('')
+          const owners = sharedNameIndex().get(`${key}|1|1`) || []
+          if (!(end === 2 && /^\d+$/.test(tokens[1]) && /^\s*[-–—]/.test(first[2])) && (relatedKeys.has(key) ||
+            (owners.length && !owners.some((owner) => owner.id === Number(target.anilistId))))) return false
+        }
         return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|Ep\.?\s*\d|episodes?\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
       }
       return words.length > 1 && opensWith(line, words)

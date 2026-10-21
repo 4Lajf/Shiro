@@ -603,9 +603,8 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
   let result = initialResult
   const attempts = []
   const fullPoolFallbackLanguage = !!(initialResult?.ok && initialResult.item?.fallbackLanguage)
-  const repickLedger = !fullPoolFallbackLanguage && settings?.autoGrabSize && ledger.oversizeFallback !== false
-    ? { ...ledger, fallbackLanguageOversize: false }
-    : ledger
+  // The one re-pick ledger the walk and the report's replay build (`repickLedger`), for a narrowed pool.
+  const narrowedLedger = repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
   while (result?.ok && result.item?.kind === 'nzb') {
     if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
       return { ok: false, reason: 'delivery_attempt_limit', result: null, items: pool, attempts, terminalResult: null }
@@ -628,7 +627,7 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
     if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
     if (!pool.length) return { ok: false, reason: 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
-    result = await picker(pool, target, settings, repickLedger)
+    result = await picker(pool, target, settings, narrowedLedger)
   }
   if (!result?.ok || !result.item) {
     return { ok: false, reason: attempts.length ? 'candidate_pool_exhausted' : (result?.reason || 'no_acceptable_release'),

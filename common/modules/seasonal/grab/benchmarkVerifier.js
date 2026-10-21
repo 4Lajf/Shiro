@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v107'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v108'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v114'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v115'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -899,7 +899,9 @@ export function prequelSeasonNames (target, line, season = Number(target?.season
         .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
         // A name its year sets apart (`Show (2020)`) names that version only beside the year.
         .filter((title) => explicitTitleYears(title).every((year) => explicitTitleYears(line).includes(year)))
-      return names.some(runsOn) ? names : []
+      // Not the subtitled title (`Show: Prequel Subtitle`) the target's names do not run on from of a prequel itself a later season.
+      const later = (relation.titles || []).some((title) => canonicalTitle(title).season > 1)
+      return names.some(runsOn) ? names.filter((title) => !later || runsOn(title) || mainTitle(title) == null) : []
     })
 }
 
@@ -2054,6 +2056,11 @@ export function catalogOwnSeason (target, season, episode) {
     .flatMap((relation) => relation.titles || []).map(foldAlnum).filter(Boolean))
   const closesPrequel = (title) => { const m = /^(.*\S)\s+0*([2-9]|[1-9]\d)$/.exec(String(title).trim()); return !!m && Number(m[2]) === Number(season) && prequelNames.has(foldAlnum(m[1])) }
   const aliases = catalogAliases(target)
+  // A short key's season (`showname s3`, AniDB's count) beside names declaring TVDB's own season of the target (`Show Season 2`)
+  // is no season of the target's.
+  const mapped = Number(target?.mappedSeason)
+  if (mapped >= 1 && mapped !== Number(season) && aliases.some((alias) => aliasDeclaresSeason(alias.title, mapped)) &&
+    aliases.every((alias) => !aliasDeclaresSeason(alias.title, season) || /^[a-z0-9]+ s\d+$/.test(alias.title))) return false
   return (aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
     (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode))
 }
@@ -3753,26 +3760,6 @@ function listPositionDropped (line, target, opts = {}) {
   const rest = line.slice(0, cut) + line.slice(cut + place[0].length)
   return titleEvidence(rest.slice(cut), target)?.kind === 'literal_alias' ? rest : line
 }
-/**
- * An extra's line joining a name and a kind word (`Show X + OVA - 01`, `Show (TV+OVA) - 01`, `Show, OVA - 01`, `Show ｜ SPECIAL
- * - 01`, `Show + (OVA) - 01`, `Show・OVA - 01`: any of `+ & | , / ; ・` or a spaced `~`, fullwidth, halfwidth or small forms read on the
- * NFKC form, the kind word bracketed or quoted too) lists the name's work and its extras as one run:
- * its number proves no file of the extra, unless the name is the extra's own and no related work's (`Extra Title + Specials - 01`).
- */
-function joinedExtraKind (line, target) {
-  if (!targetIsExtra(target)) return false
-  // A path's folders end at a bare `/`; a spaced one joins.
-  const text = String(line).normalize('NFKC').replace(/_/g, ' ').split(/(?<!\s)\/(?!\s)/).at(-1)
-  const m = /^((?:\s*\[[^\]]*\])*)(.*?)(?:\s*[+&|,/;・]|\s+~(?=\s))\s*[(["'“‘「『【〈《]?\s*(ova|oad|oav|ona|specials?|sp|extras?)s?\b/iu.exec(text)
-  // Bonus extras joined to the name with the extra's own kind word (`Show (2010) - OVA + EXTRAS`) list the extra and its bonus cuts.
-  const ownKind = /^extras?$/i.test(m?.[3] || '') && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]
-  const name = m?.[2].replace(ownKind ? new RegExp(String.raw`[\s-]*${ownKind.source}\s*$`, 'i') : /$^/, '')
-    .replace(ownKind ? /\s*\((?:19|20)\d{2}\)\s*$/ : /$^/, '').replace(/[\s([]*\bTV\s*$|[\s([]+$/iu, '').trim()
-  if (!name || !/\p{L}/u.test(name)) return false
-  const written = (value) => String(value).normalize('NFKC').toLocaleLowerCase('en-US').replace(/[\s\p{P}\p{S}]+/gu, '')
-  const names = (titles) => (titles || []).some((title) => written(title) === written(name))
-  return !names(allTargetTitles(target)) || (target?.relatedTitles || []).some((relation) => names(relation?.titles))
-}
 const LIST_PLACE = /^\d{1,2}[.)]\s+(?=\S)/
 /** The file's name after its leading place is another video's of its folder too: the places number one title's episodes. */
 function placesNumberEpisodes (paths, path) {
@@ -4006,7 +3993,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     uncertainties.push('unproven_extra_identity')
   }
   // Read as written: a respelling (`ownSpelling`) takes the joiner out with the name.
-  if (Number.isFinite(episode) && joinedExtraKind(candidate?.title, target)) uncertainties.push('unproven_joined_listing')
+  if (Number.isFinite(episode) && readListing(candidate?.title, target).kindJoined) uncertainties.push('unproven_joined_listing')
   // Two seasons and one number after them (`Show Season 1 + 2 - 03`, `Show S1+S2 - 05`) say of neither which one it numbers (a
   // folder's seasons joined to its file's number are left to the folder's reading).
   if (!opts.contextualReading && /\b(?:seasons?\s*|s)0*\d{1,2}\s*[+&,]\s*(?:seasons?\s*|s)?0*\d{1,2}\s+[-–—]\s+0*\d{1,4}(?:v\d+)?(?!\s*[-–~]\s*\d)(?=[\s.[(]|$)/i.test(spaced.split('/').at(-1))) {
@@ -4482,38 +4469,50 @@ function normalizedManifestFiles (manifest) {
 }
 
 /**
- * The work names a folder listing several works lists, each as written, or null: each by its own name and tags, joined by a
- * spaced `+` or `&` outside any bracket (`[Grp] Show 2 [BD] + Show [BD]`, `Show (2014) & Show`, `Show ∬ + Show`: names as written,
- * symbols and all; not `Show Collection (S1 + S2 + Movie)`, one collection listing its contents); kind words alone are no work's
- * name (`Show + OVA`), nor is an own title holding the joiner.
+ * The one listing reader. `works`: the work names a listing of several works lists, each as written, or null: each by its own name and
+ * tags, joined by a spaced `+` or `&` outside any bracket (`[Grp] Show 2 [BD] + Show [BD]`, `Show (2014) & Show`; not `Show Collection
+ * (S1 + S2 + Movie)`). A joiner a title, own or a related work's, is spelled whole across joins no works (`Kekkai Sensen & Beyond`, `Baka
+ * & Test` for `Baka and Test`, `I''S + Pure`), unless the title has no joiner there and the text before it is a complete title itself
+ * (`Shakugan no Shana + Second`). Kind words (`Show + OVA`), technical tags (`Dub[EN] & Sub[EN]`), bonus contents (`+ OST [MP3] ...`)
+ * or credits alone are no work. `kindJoined`: an extra's line joining a name and a kind word (`Show X + OVA - 01`, `Show (TV+OVA) - 01`,
+ * `Show, OVA - 01`, `Show ｜ SPECIAL - 01`, `Show・OVA - 01`: any of `+ & | , / ; ・` or a spaced `~`, the kind word bracketed or quoted
+ * too) lists the name's work and its extras as one run, unless the name is the extra's own and no related work's (`Extra + Specials`).
  */
-function listedWorks (segment, target) {
+function readListing (segment, target) {
   const text = String(segment || '')
-  // A joiner between two words of a title, own or a related work's, spelled whole across it, joins no works: the title holds it
-  // (`Kekkai Sensen & Beyond`), or the joiner stands for its `and` (`Baka & Test` for `Baka and Test`) or for a space (`I''S + Pure`).
-  const titleWords = [...allTargetTitles(target), ...relatedTitleList(target)].flatMap((title) => [title, String(title).replace(/\band\b/gi, ' ')])
-    .map((title) => String(title).split(/[\s+&]+/).map(foldAlnum).filter(Boolean)).filter((words) => words.length >= 2 && words.join('').length >= 5)
-  const inTitle = (before, after) => titleWords.some((words) => words.some((word, at) => {
-    if (!at) return false
-    const head = words.slice(0, at).join('')
-    return before.endsWith(head) && after.startsWith(words.slice(at).join(''))
-  }))
+  const titles = [...allTargetTitles(target), ...relatedTitleList(target)]
+  const complete = new Set(titles.map(listedWorkName))
+  const whole = (member) => complete.has(listedWorkName(member)) || sharedNameIndex().has(`${foldAlnum(member)}|1|1`)
+  const titleWords = titles.flatMap((title) => [[title, /\s[+&]\s/.test(title)], [String(title).replace(/\band\b/gi, ' '), /\band\b/i.test(title)]])
+    .map(([title, joined]) => ({ joined, words: String(title).split(/[\s+&]+/).map(foldAlnum).filter(Boolean) }))
+    .filter(({ words }) => words.length >= 2 && words.join('').length >= 5)
+  const inTitle = (member, after) => titleWords.some(({ joined, words }) => (joined || !whole(member)) &&
+    words.some((word, at) => at && foldAlnum(member).endsWith(words.slice(0, at).join('')) && after.startsWith(words.slice(at).join(''))))
   const chars = [...text.replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')]
   const members = ['']
   let depth = 0
   for (const [i, char] of chars.entries()) {
     depth = Math.max(0, depth + ('([（【'.includes(char) ? 1 : ')]）】'.includes(char) ? -1 : 0))
     if (!depth && /[+&]/.test(char) && /\s/.test(chars[i - 1] || '') && /\s/.test(chars[i + 1] || '') &&
-      !inTitle(foldAlnum(members.at(-1)), foldAlnum(chars.slice(i + 1).join('')))) members.push('')
+      !inTitle(members.at(-1), foldAlnum(chars.slice(i + 1).join('')))) members.push('')
     else members[members.length - 1] += char
   }
-  // A member led by a bonus or content word (`+ OST [MP3] ... [Batch] Own Romaji`) lists what the package holds beside its work, and the
-  // name trailing its tags is the package's other name, no work of the listing.
-  const lead = (member) => /^[^\p{L}]*(\p{L}+)/u.exec(member.replace(/\[[^\]]*\]/g, ' '))?.[1] || ''
-  const credits = (member) => LEADING_CREDIT.test(member.replace(/\[[^\]]*\]/g, ' ').trim())
-  const names = [...new Set(members.filter((member) => !(NOTE_WORD.test(lead(member)) || PACKAGE_CONTENT_WORD.test(lead(member)) || credits(member)))
+  const bare = (member) => member.replace(/\[[^\]]*\]/g, ' ')
+  const lead = (member) => /^[^\p{L}]*(\p{L}+)/u.exec(bare(member))?.[1] || ''
+  const names = [...new Set(members.filter((member) => !(NOTE_WORD.test(lead(member)) || PACKAGE_CONTENT_WORD.test(lead(member)) ||
+    LEADING_CREDIT.test(bare(member).trim()) || (bare(member).match(/\p{L}+/gu) || []).every((word) => TECHNICAL_BRACKET_TOKEN.test(word))))
     .map(listedWorkName).filter((name) => /\p{L}{3}/u.test(name)))]
-  return names.length >= 2 ? names : null
+  // A path's folders end at a bare `/`; a spaced one joins. Bonus extras joined to the name with the extra's own kind word (`Show
+  // (2010) - OVA + EXTRAS`) list the extra and its bonus cuts.
+  const m = targetIsExtra(target) && /^((?:\s*\[[^\]]*\])*)(.*?)(?:\s*[+&|,/;・]|\s+~(?=\s))\s*[(["'“‘「『【〈《]?\s*(ova|oad|oav|ona|specials?|sp|extras?)s?\b/iu
+    .exec(text.normalize('NFKC').replace(/_/g, ' ').split(/(?<!\s)\/(?!\s)/).at(-1))
+  const ownKind = /^extras?$/i.test(m?.[3] || '') && OWN_FORMAT_WORD[String(target?.format || '').toUpperCase()]
+  const name = m ? m[2].replace(ownKind ? new RegExp(String.raw`[\s-]*${ownKind.source}\s*$`, 'i') : /$^/, '')
+    .replace(ownKind ? /\s*\((?:19|20)\d{2}\)\s*$/ : /$^/, '').replace(/[\s([]*\bTV\s*$|[\s([]+$/iu, '').trim() : ''
+  const written = (value) => writtenAs(value).replace(/\p{S}+/gu, '')
+  const named = (list) => (list || []).some((title) => written(title) === written(name))
+  return { works: names.length >= 2 ? names : null,
+    kindJoined: /\p{L}/u.test(name) && (!named(allTargetTitles(target)) || (target?.relatedTitles || []).some((relation) => named(relation?.titles))) }
 }
 /** A listed work's name, or a file's name before its number, as written, without tags or kind words, plural ones too (`Show OVA [BD]`,
  * `Show OVAs` -> `show`). */
@@ -4845,18 +4844,14 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   // As written: each reading below respells its own line (`ownSpelling`), and reads the group's listing by the line as written.
   const fullPath = sourceReleaseTypography(path, target, false)
   const basename = fullPath.split('/').pop() || fullPath
-  // The torrent's top folder is its package name, read as the pack line it is; the file's own
-  // reading starts below it.
+  // The torrent's top folder is its package name, read as the pack line it is; the file's own reading starts below it.
   const root = opts.rootFolder || opts.manifestName ? sourceReleaseTypography(opts.rootFolder || opts.manifestName, target, false) : null
-  // A folder listing works by their names (`Show 2 [BD] + Show [BD]/`, `listedWorks`) names no one of them: the file's
-  // reading leaves it out, as it does the root's.
+  // A folder listing works (`readListing`: `Show 2 [BD] + Show [BD]/`) names no one of them: the file's reading leaves it out.
   const ownPath = (root && fullPath.startsWith(`${root}/`) ? fullPath.slice(root.length + 1) : fullPath).split('/')
-    .filter((segment, i, all) => i === all.length - 1 || !listedWorks(segment, target)).join('/')
-  // The immutable directories above a file are part of its path: a single stated year there
-  // (`Piano no Mori (2007) (BD)/Piano no Mori (BD).mkv`) is film-year proof for a file stating
-  // none. Two or more directory years (a `2007 + 2018` collection) name no single work, nor does a folder listing several works
-  // (`Show (2014) + Show/`).
-  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).filter((segment) => !listedWorks(segment, target)).flatMap(explicitTitleYears))]
+    .filter((segment, i, all) => i === all.length - 1 || !readListing(segment, target).works).join('/')
+  // A single year the folders above a file state is film-year proof for a file stating none (`Piano no Mori (2007) (BD)/Piano no
+  // Mori (BD).mkv`); two or more (a `2007 + 2018` collection) name no single work, nor does a listing (`Show (2014) + Show/`).
+  const directoryYears = [...new Set(fullPath.split('/').slice(0, -1).filter((segment) => !readListing(segment, target).works).flatMap(explicitTitleYears))]
   const contextOpts = directoryYears.length === 1 ? { ...opts, contextTitleYears: directoryYears } : opts
   const pathVerification = verifyBenchmarkCandidate(
     { title: ownPath, isPack: false, infoHash: infoHash || undefined },
@@ -4869,23 +4864,19 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   if (localSeason.context?.directories.some(directory => directory.seasons.length > 1) &&
       !localSeason.context.directories.some(directory => directory.seasons.length === 1) &&
       localSeason.context.basenameSeasons.length !== 1 && basenameVerification?.verdict !== 'verified') {
-    // A container listing S01 + S02 cannot assign its bare episode 01 to either
-    // season. Require an independently proven basename or a single-season owner;
-    // the full path's broad season span must not clear the basename's uncertainty.
+    // A container listing S01 + S02 cannot assign its bare episode 01 to either season: an independently proven basename or a
+    // single-season owner is required; the full path's broad season span must not clear the basename's uncertainty.
     localSeason.uncertainties.push('unproven_path_season_context')
   }
-  // A season folder and its file carry complementary facts. Read them together
-  // only when the basename is the same literal series base or conventional SxxExx
-  // episode-title syntax; an arbitrary different work cannot borrow the folder.
+  // A season folder and its file carry complementary facts, read together only when the basename is the same literal series base
+  // or conventional SxxExx episode-title syntax; an arbitrary different work cannot borrow the folder.
   const directories = fullPath.split('/').slice(0, -1)
-  // Video/Disc containers and season-only folders add no work name. Season
-  // claims are retained by localSeason; never cross unknown/extra/credit folders.
+  // Video/Disc containers and season-only folders add no work name (season claims stay with localSeason).
   const parentSegment = [...directories].reverse().find(segment =>
     !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
-  // Scene encodes append the same release group to the folder after codec tags.
-  // Bind that suffix to the observed leading group, never discard arbitrary text.
-  // Nor does a folder listing works by their names: the file's own name says which.
-  const parent = parentSegment && !listedWorks(parentSegment, target) && seasonFolderIdentity(folderWorkName(parentSegment, target), target)
+  // Scene encodes append the same release group to the folder after codec tags: that suffix is bound to the observed leading group,
+  // never arbitrary text. A folder listing works names none of them: the file's own name says which.
+  const parent = parentSegment && !readListing(parentSegment, target).works && seasonFolderIdentity(folderWorkName(parentSegment, target), target)
   const parentIdentity = parent && titleEvidence(parent, target)
   const basenameKey = releaseIdentityKeyForTarget(basename, target)
   const episodeBasename = basename.replace(/^\s*\[[^\]]+\]\s*/, '')
@@ -5733,8 +5724,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       return base.length >= 3 && titles.some((own) => own.startsWith(base)) && [null, statedSeason].includes(seasonTokenFromReleaseTitle(name) ?? null)
     })
   }
-  // The package's name is read as written and, when it spells an own title in another romanization (`Jujutu Kaisen 2&3/`),
-  // with that title in its place (`ownSpelling`): either reading's work context leaves the files' work open.
+  // The work context the package and its folders give leaves the files' work open: the package's name read as written and, when it
+  // spells an own title in another romanization (`Jujutu Kaisen 2&3/`), with that title in its place (`ownSpelling`); a folder inside
+  // the package listing several works (`readListing`: `Show S2 [BD] + Show [BD]/`), one of them not the target, whose files all bear one
+  // name (`Show - 01..24` may be any member's; `Show - 03` beside `Show S2 - 03` says which).
+  const ownListed = new Set(allTargetTitles(target).map(listedWorkName))
   const contextDoubt = (packageRead) => {
     const pkgName = packageRead && (packageWorkName(packageRead, target) || packageRead)
     const pkg = packageRead && folderStanding(pkgName, target, true)
@@ -5753,23 +5747,18 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         // A file stating a season before the one the package counts (`Show 2nd Season 3/Show 2nd Season - 01`) settles nothing either.
         file.verification?.basenameVerification].some((reading) => reading?.matchedAlias &&
         (reading.statedSeason == null || pkg.count > reading.statedSeason) &&
-        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))))
+        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))) ||
+      selectedVideo.some((file) => {
+        const folders = file.path.split('/').slice(rootFolder ? 1 : 0, -1)
+        const at = folders.findLastIndex((segment) => !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
+        const members = at >= 0 && readListing(folders[at], target).works
+        const folder = [...(rootFolder ? [rootFolder] : []), ...folders.slice(0, at + 1)].join('/') + '/'
+        return members && !members.every((member) => ownListed.has(member)) && new Set(paths.filter((path) => path.startsWith(folder) &&
+          isDeliveryVideoPath(path)).map((path) => listedWorkName(nameBeforeEpisode(path.split('/').pop())))).size < 2
+      }))
   }
-  // A folder inside the package listing several works (`Show S2 [BD] + Show [BD]/`, `Show After Story + Show Specials/`), one of
-  // them not the target, holds files whose name says which of them they are only when its files name more than one work
-  // (`Show - 03` beside `Show S2 - 03`); files all of one name (`Show - 01..24`) may be any member's.
-  const ownListed = new Set(allTargetTitles(target).map(listedWorkName))
-  const listingDoubt = selectedVideo.some((file) => {
-    const folders = file.path.split('/').slice(rootFolder ? 1 : 0, -1)
-    const at = folders.findLastIndex((segment) => !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
-    const members = at >= 0 && listedWorks(folders[at], target)
-    if (!members || members.every((member) => ownListed.has(member))) return false
-    const folder = [...(rootFolder ? [rootFolder] : []), ...folders.slice(0, at + 1)].join('/') + '/'
-    return new Set(paths.filter((path) => path.startsWith(folder) && isDeliveryVideoPath(path))
-      .map((path) => listedWorkName(nameBeforeEpisode(path.split('/').pop())))).size < 2
-  })
   const respelledPackage = packageName && respelledOwnTitle(packageName, target, true)
-  if (listingDoubt || contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
+  if (contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
     (respelledPackage && respelledPackage !== packageName && contextDoubt(respelledPackage))) {
     uncertainties.push('manifest_unproven_work_context_identity')
   }

@@ -905,7 +905,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   if (lines.some((line) => explicitTitleYears(line).some((year) => !years.includes(year) && !yearNamesOwnLine(target, year, { season, episode })))) return 'year'
   const owners = new Map()
   for (const owner of related) owners.set(Number(owner?.id), owner)
-  for (const owner of target?.aliasOwners || []) owners.set(Number(owner?.id), { ...owner, ...owners.get(Number(owner?.id)), named: true })
+  for (const owner of target?.aliasOwners || []) owners.set(Number(owner?.id), { ...owner, ...owners.get(Number(owner?.id)), named: true, keys: [...(owners.get(Number(owner?.id))?.keys || []), owner.key] })
   owners.delete(Number(target?.anilistId))
   // An owner's episode of the number aired within its start year moved on by a week (a series) or a month per episode before
   // it; a series of the name counting on as the target does, at any time it was on the air.
@@ -946,8 +946,9 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   const whole = [...new Set(stating.map((line) => new RegExp(String.raw`^(.+)\s[-–—~]\s*0*${episode}(?:v\d+)?(?=\s|[[(.]|$)`)
     .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name))
     .filter((c) => c.base).map(ownershipKey))]
-  const ownName = ownTitleList(target).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))
-  const homonym = (owner) => !ownName && serialFormat(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && (whole.includes(String(owner?.key || '')) || (owner?.titles || []).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
+  // The target's own catalog titles as written, not a head one of them leads with (`Dragon Ball Z Kai` of `… Kai: The Final Chapters`).
+  const ownName = (target?.rawSearchTitles?.length ? target.rawSearchTitles : ownTitleList(target)).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))
+  const homonym = (owner) => !ownName && serialFormat(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && ((owner.keys || []).some((key) => whole.includes(key)) || (owner?.titles || []).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
     !(owner.chain || []).map(Number).includes(Number(target?.anilistId)) && !(['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner)) &&
     !(Number(owner.episodes) > 0 && Number(owner.episodes) < episode) && !(statedYears.length && !statedYears.includes(Number(owner.year)))
   if ([...owners.values()].some(homonym)) return 'homonym'

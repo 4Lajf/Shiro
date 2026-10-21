@@ -107,7 +107,8 @@
 // by closing marks, a first season numbered on into its sequel OVA run, an extra's kind word with its extras, one-work listings),
 // strict-title-v106 / strict-file-v113 (review round 32, fix pass 3: a single closing mark beside the native title only, later works'
 // season names, a prequel's franchise subtitle with the own numeral, catalog-declared seasons, an extra's own kind words),
-// strict-title-v107 / strict-file-v114 (a native title a related work shares names neither); see
+// strict-title-v107 / strict-file-v114 (a native title a related work shares names neither), strict-title-v108 / strict-file-v115
+// (review round 33, fix pass 1: one listing reader, listed works after a complete title, technical tags joined, short-key seasons); see
 // aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
@@ -121,8 +122,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v107')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v114')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v108')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v115')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3198,3 +3199,34 @@ console.log('identity audit round 32 pass 3: single marks beside the native titl
   assert.notEqual(listing('[Grp] Lamp Densetsu Urotsukidouji 超神伝説うろつき童子 - 01 [1080p].mkv', ova).verdict, 'verified', 'a shared native title')
 }
 console.log('identity audit round 32 pass 3: a shared native title')
+
+// ---- review round 33, fix pass 1 (strict-title-v108 / strict-file-v115) --------------------------------------------------------------
+// One listing reader (`readListing`): a joiner after a complete title of its own lists two works (`Lamp + Second`, the first season and
+// the second), whatever title spells the two across it: files all of the first's name prove no key of the second, while beside the
+// second's own files the first's are its own. Technical tags joined (`Dub[EN] & Sub[EN]`) list no work.
+{
+  const first = { ...tv, anilistId: 730, title: 'Lampyre', rawSearchTitles: ['Lampyre'], titles: ['Lampyre'], nextEpisode: 2,
+    relatedTitles: [{ id: 731, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2012, titles: ['Lampyre Second'] }] }
+  const second = { ...tv, anilistId: 731, title: 'Lampyre Second', rawSearchTitles: ['Lampyre Second'], titles: ['Lampyre Second'], nextEpisode: 2, seasonHint: 2,
+    year: 2012, relatedTitles: [{ id: 730, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2011, titles: ['Lampyre'] }] }
+  const root = '[Grp] Lampyre Collection [BD 1080p]'
+  const ep = (name, n) => ({ path: `${root}/[Grp] Lampyre + Second [BD 1080p]/[Grp] ${name} - ${String(n).padStart(2, '0')} [BD 1080p].mkv`, length: 4e8 })
+  const firstOnly = Array.from({ length: 12 }, (_, i) => ep('Lampyre', i + 1))
+  assert.notEqual(manifestProof(root, second, { infoHash: hash, name: root, files: firstOnly }).verdict, 'verified', "the first's files at the second")
+  const both = [...firstOnly, ...Array.from({ length: 12 }, (_, i) => ep('Lampyre Second', i + 1))]
+  const proof = manifestProof(root, first, { infoHash: hash, name: root, files: both })
+  assert.deepEqual([proof.verdict, proof.selectedFileIndexes], ['verified', [1]], "the first's own file beside the second's")
+  const dub = '[Grp] Lantern Cast - Dub[EN,JP] & Sub[EN,ES]'
+  const cast = { ...tv, anilistId: 732, title: 'Lantern Cast', rawSearchTitles: ['Lantern Cast'], titles: ['Lantern Cast'], episodes: 4, nextEpisode: 2 }
+  const files = Array.from({ length: 4 }, (_, i) => ({ path: `${dub}/[Grp] Lantern Cast - 0${i + 1}.mkv`, length: 3e8 }))
+  assert.equal(manifestProof(dub, cast, { infoHash: hash, name: dub, files }).verdict, 'verified', 'dub and sub tags')
+}
+// A short key's season (`lampfist s3`, AniDB's count) beside names declaring TVDB's season of the target is none of the target's; a
+// title stating it (`Lamp Fist Season 3`) is.
+{
+  const fist = (titles) => ({ ...tv, anilistId: 733, nextEpisode: 1, seasonHint: 2, mappedSeason: 2, title: titles[0], rawSearchTitles: titles, titles,
+    relatedTitles: [{ id: 734, relationType: 'PREQUEL', format: 'ONA', episodes: 12, year: 2019, titles: ['Lamp Fist Part 2'] }] })
+  assert.ok(!catalogOwnSeason(fist(['Lamp Fist Season 2', 'lampfist s3']), 3, 1), 'a short key')
+  assert.ok(catalogOwnSeason(fist(['Lamp Fist Season 2', 'Lamp Fist Season 3']), 3, 1), 'a title')
+}
+console.log('identity audit round 33 pass 1: listed works after a complete title, technical tags joined, short-key seasons')
