@@ -5641,8 +5641,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       return base.length >= 3 && titles.some((own) => own.startsWith(base)) && [null, statedSeason].includes(seasonTokenFromReleaseTitle(name) ?? null)
     })
   }
-  // The work context the package gives leaves the files' work open: the package's name read as written and, when it spells an own
-  // title in another romanization (`Jujutu Kaisen 2&3/`), with that title in its place (`ownSpelling`).
+  // The work context the package and its folders give leaves the files' work open: the package's name read as written and, when it
+  // spells an own title in another romanization (`Jujutu Kaisen 2&3/`), with that title in its place (`ownSpelling`); a folder inside
+  // the package listing several works (`readListing`: `Show S2 [BD] + Show [BD]/`), one of them not the target, whose files all bear one
+  // name (`Show - 01..24` may be any member's; `Show - 03` beside `Show S2 - 03` says which).
+  const ownListed = new Set(allTargetTitles(target).map(listedWorkName))
   const contextDoubt = (packageRead) => {
     const pkgName = packageRead && (packageWorkName(packageRead, target) || packageRead)
     const pkg = packageRead && folderStanding(pkgName, target, true)
@@ -5661,7 +5664,15 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         // A file stating a season before the one the package counts (`Show 2nd Season 3/Show 2nd Season - 01`) settles nothing either.
         file.verification?.basenameVerification].some((reading) => reading?.matchedAlias &&
         (reading.statedSeason == null || pkg.count > reading.statedSeason) &&
-        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))))
+        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))) ||
+      selectedVideo.some((file) => {
+        const folders = file.path.split('/').slice(rootFolder ? 1 : 0, -1)
+        const at = folders.findLastIndex((segment) => !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
+        const members = at >= 0 && readListing(folders[at], target).works
+        const folder = [...(rootFolder ? [rootFolder] : []), ...folders.slice(0, at + 1)].join('/') + '/'
+        return members && !members.every((member) => ownListed.has(member)) && new Set(paths.filter((path) => path.startsWith(folder) &&
+          isDeliveryVideoPath(path)).map((path) => listedWorkName(nameBeforeEpisode(path.split('/').pop())))).size < 2
+      }))
   }
   const respelledPackage = packageName && respelledOwnTitle(packageName, target, true)
   if (contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
