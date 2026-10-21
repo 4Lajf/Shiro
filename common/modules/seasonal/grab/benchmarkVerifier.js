@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v108'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v109'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v115'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v116'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1998,7 +1998,7 @@ function benchmarkSeasonHint (target) {
  * The season this entry is: its frozen season, or 1 for a series with no serial prequel, or 2 for one whose catalog name is its one
  * serial prequel's title closed by a 2 (`GANTZ 2` after `GANTZ`), that prequel the whole chain before it.
  */
-function targetInstallment (target) {
+export function targetInstallment (target) {
   const hint = benchmarkSeasonHint(target)
   if (hint != null || targetIsExtra(target)) return hint
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
@@ -2012,7 +2012,7 @@ function targetInstallment (target) {
  * Whether a season a line states is one the target's own catalog names declare (`Fairy Tail Season 2` of `FAIRY TAIL (2014)`,
  * TVDB's season 5) and, where the target's season is known, the target's own (`ownNameSeason`). A name closing a serial
  * prequel's whole title with the number declares it too (`Haikyuu!! TO THE TOP 2` after `Haikyuu!! TO THE TOP`), and is the
- * target's own on those terms alone.
+ * target's own on those terms alone; a line stating no episode (`GANTZ Season 2`, a pack) is left to its files.
  * @param {any} target
  * @param {number} season
  * @param {number | null} episode
@@ -2029,7 +2029,7 @@ export function catalogOwnSeason (target, season, episode) {
     aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) &&
     aliases.every((alias) => !aliasDeclaresSeason(alias.title, season) || /^[a-z0-9]+ s\d+$/.test(alias.title))) return false
   return (aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
-    (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode))
+    (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode ?? Number(target?.nextEpisode)))
 }
 
 /**
@@ -2429,6 +2429,18 @@ function parentCountedExtra (target, line, episode, published) {
   const owners = ownershipReadings(prefix).flatMap((reading) => sharedNameIndex().get(ownershipKey(reading)) || [])
   const closes = (row) => Number(row.id) === Number(parent.id) && Number(row.reach || row.episodes) === own && !(row.chain || []).length
   return (!parentNamed || owners.some(closes)) && owners.every((row) => Number(row.id) === Number(target?.anilistId) || closes(row)) ? parent : null
+}
+
+/**
+ * Whether a year a line states is the premiere year of the one serial parent an extra is numbered on from (`parentCountedExtra`:
+ * `Show (2012) [BD]`, the 2012 series' disc pack holding the 2013 OVA as its `- 13`), on a line stating no number (a pack, left to
+ * its files) or the extra's counted one.
+ */
+function countedParentYear (target, year, episode, numbered) {
+  if (!targetIsExtra(target)) return false
+  const parents = (target?.relatedTitles || []).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
+  if (parents.length !== 1 || Number(parents[0].year) !== Number(year) || !(Number(parents[0].episodes) > 0)) return false
+  return episode == null ? !numbered : Number(episode) === Number(parents[0].episodes) + Number(target?.nextEpisode)
 }
 
 function extraRunOutrunsName (target, files, selected, published) {
@@ -4152,7 +4164,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const prequelYear = Math.max(0, ...(target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL').map((relation) => Number(relation.year) || 0))
   if ((Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 &&
       releaseYears.some((year) => year !== wantedYear && !targetTitleOwnsYear(year, target) &&
-        !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode }))) ||
+        !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode }) &&
+        !countedParentYear(target, year, fileEpisodes || span ? null : episode, !!fileEpisodes || !!span))) ||
       (!(wantedYear > 0) && releaseYears.some((year) => year < prequelYear))) {
     // A release title's year can sometimes be a re-encode year rather than production year,
     // so it is not a contradiction. It is still too strong a remake signal to certify.
@@ -4812,13 +4825,17 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   // A season folder and its file carry complementary facts, read together only when the basename is the same literal series base
   // or conventional SxxExx episode-title syntax; an arbitrary different work cannot borrow the folder.
   const directories = fullPath.split('/').slice(0, -1)
-  // Video/Disc containers and season-only folders add no work name (season claims stay with localSeason).
+  // Video/Disc containers and season-only folders add no work name (season claims stay with localSeason). The videos of a torrent
+  // listed without its folder (`S02E01 - Title.mkv` in `Show [BD]`) sit in the folder its name is.
   const parentSegment = [...directories].reverse().find(segment =>
-    !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
+    !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim())) ||
+    (!directories.length && opts.multiVideo && !opts.rootFolder && root ? root : undefined)
   // Scene encodes append the same release group to the folder after codec tags: that suffix is bound to the observed leading group,
   // never arbitrary text. A folder listing works names none of them: the file's own name says which.
   const parent = parentSegment && !readListing(parentSegment, target).works && seasonFolderIdentity(folderWorkName(parentSegment, target), target)
-  const parentIdentity = parent && titleEvidence(parent, target)
+  // A file stating its season (`S02E01 - Title.mkv`) names the folder's work in that season (`Gantz/` of `GANTZ 2`).
+  const fileSeason = /^S(\d{1,2})E\d{1,3}(?!\d)/i.exec(basename.replace(/^\s*\[[^\]]+\]\s*/, ''))?.[1]
+  const parentIdentity = parent && (titleEvidence(parent, target) || (fileSeason && titleEvidence(`${parent} S${fileSeason}`, target)))
   const basenameKey = releaseIdentityKeyForTarget(basename, target)
   const episodeBasename = basename.replace(/^\s*\[[^\]]+\]\s*/, '')
   const sameBase = targetAliases(target).some(alias => alias.bodyStrong &&

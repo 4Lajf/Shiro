@@ -9,7 +9,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, installmentAbsoluteRange, isMultiEpisode, prologueFirstKey, serialFormat } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, ownDeclaredSeason, ownSpelling, prequelSeasonNames, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, targetInstallment, ownDeclaredSeason, ownSpelling, prequelSeasonNames, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 
 /**
@@ -1971,9 +1971,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const seasonWordsAreName = Number.isFinite(releaseSeason) && releaseSeason !== want &&
     seasonWordsOnlyInOwnName(fileName || rawTitle, maskLiteralTargetTitles(String(fileName || rawTitle).replace(/_/g, ' '), target))
   // `Fairy Tail S2 - 05` (TVDB's season 5): a season the target's own catalog names declare, with one of its keys (`catalogOwnSeason`),
-  // where the target's own season is known (a name's `S3` beside a target of no known season names no key of it).
-  const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && Number(target.seasonHint) > 0 &&
-    catalogOwnSeason(target, releaseSeason, single)
+  // where the target's own season is known (a name's `S3` beside a target of no known season names no key of it), or the installment
+  // the catalog name alone gives it (`targetInstallment`: `GANTZ Season 2` of `GANTZ 2`, its one serial prequel `GANTZ`).
+  const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && (Number(target.seasonHint) > 0
+    ? catalogOwnSeason(target, releaseSeason, single) : releaseSeason > 1 && releaseSeason === targetInstallment(target))
   if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
     opts.trace.season = {
       releaseSeason,
@@ -2271,7 +2272,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
           if (partN === abs) { if (opts.trace) opts.trace.episodeVia = 'exit_L1369'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
           return { ok: false, reason: 'wrong_episode' }
         }
-        const mov = movieInstallmentFromRelease(packTitle)
+        // Underscores stand for spaces (`One_Piece_Movie_08`).
+        const mov = movieInstallmentFromRelease(packTitle.replace(/_/g, ' '))
         if (mov.single != null) {
           if (mov.single === abs) { if (opts.trace) opts.trace.episodeVia = 'exit_L1374'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
           return { ok: false, reason: 'wrong_episode' }
