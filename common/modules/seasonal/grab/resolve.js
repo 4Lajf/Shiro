@@ -1045,7 +1045,7 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
         // number a dash sets apart is the episode (`Show - 2`).
         const installment = /^[\s.!]*([2-9]|[1-9]\d)(?:\s+(?:ep\.?\s*)?\d|\s*:\s*\p{L})/iu.exec(first[2])
         if ((installment && Number(installment[1]) !== Number(target.seasonHint)) ||
-          (/^\s*[-–—]\s*(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|vol(?:ume)?|s\d)\b)\p{L}{2,}/iu.test(first[2]) &&
+          (/^\s+[-–—]\s+(?!(?:ep(?:isodes?)?|sp|specials?|ova|oad|(?:the\s+)?(?:movie|film)s?|gekijou?ban|batch|complete|season|part|vol(?:ume)?|s\d)\b)\p{L}{2,}/iu.test(first[2]) &&
             !literalTitles.some((title) => identityKey(title).includes((first[2].match(/\p{L}+/gu) || []).slice(0, 3).map(identityKey).join(''))))) return false
         const tokens = rawSegment.match(/[\p{L}\p{N}]+/gu)
         for (let end = 2; end <= Math.min(tokens.length, 6); end++) {

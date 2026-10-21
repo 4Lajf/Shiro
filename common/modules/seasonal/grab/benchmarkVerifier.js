@@ -2752,7 +2752,7 @@ function bracketClosedCount (line, target) {
   // The whole line: a name can hold a slash (`Ranma 1/2 (2024) II - 03`), and a folder can close in the count.
   const text = String(line || '').replace(/_/g, ' ')
   const m = BRACKET_CLOSED_COUNT.exec(text)
-  const count = m && (Number(m[3]) || ROMAN_COUNT[m[3].toLowerCase()])
+  const count = m && romanCount(m[3])
   if (!count || allTargetTitles(target).some((title) => title.includes(`${m[1].trim()} ${m[3]}`))) return false
   const head = canonicalAlias(releaseTitlePrefix(text.slice(0, m.index + 1)))
   const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL')
@@ -2769,6 +2769,7 @@ function bracketClosedCount (line, target) {
   return !(franchiseName && [benchmarkSeasonHint(target), targetPart(target)].includes(count))
 }
 const ROMAN_COUNT = { ii: 2, iii: 3, iv: 4, vi: 6, vii: 7, viii: 8, ix: 9 }
+const romanCount = (word) => Number(word) || ROMAN_COUNT[String(word || '').toLowerCase()] || null
 // Name text, one or more brackets (one level nested: `(Show (2019))`), a 2-99, II-IX or `S2` count, tags, then an episode or pack word.
 const BRACKET_CLOSED_COUNT = /[^\s[\](){}]\s*((?:(?:\((?:[^()]|\([^()]*\))+\)|\[[^\]]+\])\s*)+?)\s*(S0*)?0*([2-9]|[1-9]\d|iii?|iv|vi{1,3}|ix)(?:\s*\[[^\]]*\])*\s+[-–—~]\s+(?:\d|batch\b|complete\b)/i
 
@@ -4008,11 +4009,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     const nameEpisode = fileEpisodes || span ? (basename !== title && !releaseEpisodeSpan(basename, allTargetTitles(target)) ? statedEpisode(basename, target) : null) : statedNumber
     const statedName = canonicalTitle(releaseTitlePrefix(title, { episode: nameEpisode }))
     // A year in a square bracket is a group's or an encode's, unless it stands alone there as the target's own after the
-    // name (`Show [2001] - 01`); a single year stated by the directories holding a file counts when the file states none.
+    // name or right after the group's tag (`Show [2001] - 01`, `[Grp] [2001] Show - 01`); a single year stated by the directories
+    // holding a file counts when the file states none.
     const leadingTags = /^(?:\s*\[[^\]]*\])*/.exec(title)[0].length
     // The year of the target's own line, on a line placing the target (`yearNamesOwnLine`), states the target.
     const years = (releaseYears.length
-      ? explicitTitleYears(title.replace(/\[([^\]]*)\]/g, (all, inner, at) => at >= leadingTags && inner.trim() === String(target?.year) ? `(${inner.trim()})` : ' '))
+      ? explicitTitleYears(title.replace(/\[([^\]]*)\]/g, (all, inner, at) => (at >= leadingTags || /^\s*\[[^\]]*\]\s*$/.test(title.slice(0, at))) &&
+        inner.trim() === String(target?.year) ? `(${inner.trim()})` : ' '))
       : contextYears).map((year) => yearNamesOwnLine(target, year, { season: statedSeason, episode: statedNumber }) ? Number(target.year) : year)
     const marks = canonicalTitle(identityHeadline).marks
     // `Show (TV)` on a series target: the line states the target's own format qualifier.
@@ -4030,7 +4033,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A bare closing numeral the target spells only as an explicit season may be the name's own (`White Album 2` beside `WHITE ALBUM
     // 2nd Season`), past a part or season the own title states too (`Show Part 3: Sub 2`; not its own part restated): its works compete.
     const counted = [null, named.season].includes(stating.season) && [null, named.part].includes(stating.part) && numeralNameOpen(target, named, statedName) &&
-      !((stating.season || stating.part) && [targetPart(target), benchmarkSeasonHint(target)].includes(Number(statedNameCount(named, statedName))))
+      !((stating.season || stating.part) && [targetPart(target), benchmarkSeasonHint(target)].includes(romanCount(statedNameCount(named, statedName))))
     const numeralName = counted || bracketClosedCount(title, target)
     if (counted || (claim.base && !canonicalTitle(identityHeadline).base.includes(claim.base) && statedName.base)) {
       keys.push(...claimKeys(statedName, stating))
@@ -4541,7 +4544,7 @@ function folderStanding (segment, target, withBase = false) {
   const count = /^(.*?[^\s\-–—])[\s._]+(0*[1-9]\d?|ii|iii|iv|vi|vii|viii|ix)$/i.exec(name)
   const closing = count && ((c.season == null && c.part == null && /\d/.test(count[2])) ||
     (!/[+&,~]$/.test(count[1]) && titles.some((title) => foldAlnum(title) === foldAlnum(count[1])))) ? count : null
-  const n = closing ? { ...canonicalAlias(closing[1]), season: Number(closing[2]) || ROMAN_COUNT[closing[2].toLowerCase()] } : c
+  const n = closing ? { ...canonicalAlias(closing[1]), season: romanCount(closing[2]) } : c
   // A first part stating no season is the target's own unless the target is a later season of the name (`Show Part 1`
   // beside the second season `Show.`, whose name folds to the first's).
   const firstPartOther = n.part === 1 && n.season == null && targetPart(target) == null && targetInstallment(target) > 1
