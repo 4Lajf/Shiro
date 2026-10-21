@@ -2911,6 +2911,16 @@ function checkParallelReport () {
   }, { verifiedDelivery: true, seederProfile: true, v5Profile: true })
   same('a malformed probe', null, { probeText: '{' })
   same('an outside-corpus probe', ({ dir }) => fs.writeFileSync(path.join(dir, 'probe-999999.json'), '{}'), {})
+  // Three rows, so two workers really run: rows 0 and 2 on worker 0, row 1 on worker 1, played
+  // back interleaved. The two rows without a probe are filed as missing either way.
+  const threeRows = (library) => {
+    const [first] = library.entries
+    library.entries.push({ ...first, id: first.id + 1000, malRank: 2 }, { ...first, id: first.id + 2000, malRank: 3 })
+  }
+  same('three rows sharded over two workers', null, { libraryMutator: threeRows })
+  same('three rows, one of them proven, sharded over two workers', null, { ...v6, libraryMutator: threeRows })
+  // A library listing one id twice is invalid, and both rows are filed as one process files them.
+  same('a library listing one id twice', null, { libraryMutator: (library) => library.entries.push({ ...library.entries[0] }) })
 
   const sentinel = '{"sentinel":true}'
   const failed = (label, opts, pattern) => {
@@ -2926,6 +2936,17 @@ function checkParallelReport () {
     /report_input_changed_during_generation:/)
   failed('still rejects a corpus changed before publication', { mutateBeforePublish: true },
     /report_(?:corpus|input)_changed_during_generation/)
+  // Worker 1 dies while worker 0 is still alive: the report names worker 1 (the cause), never
+  // worker 0, which it stopped because of it.
+  failed('names the worker that died, not a worker it stopped',
+    { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'crash:1' }, libraryMutator: threeRows },
+    /^(?![\s\S]*report_worker_failed:0:)[\s\S]*report_worker_failed:1:exit_13/)
+  failed('fails, naming the step, when a step value is not plain data',
+    { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'untransferable' } }, /Error: report_worker_step_untransferable:[a-z_]+:URL \(row 1, worker 0\)/)
+  failed('fails when a worker loaded other code than its parent',
+    { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'source' } }, /report_worker_source_changed:0:code/)
+  failed('fails when a worker loaded another relations artifact than its parent',
+    { env: { SHIRU_REPORT_SELFTEST_WORKER_FAULT: 'relations' } }, /report_worker_inputs_changed:0:relationsArtifact/)
   const manual = spawnSync(process.execPath, [reportPath, '--dir', os.tmpdir(), '--report-worker'], { encoding: 'utf8' })
   check('--report-worker is internal: refused without a parent report', manual.status !== 0 && /--report-worker is internal/.test(manual.stderr))
   const zero = spawnSync(process.execPath, [reportPath, '--dir', os.tmpdir(), '--workers', '0'], { encoding: 'utf8' })
