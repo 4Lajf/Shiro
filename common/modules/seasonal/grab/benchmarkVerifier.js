@@ -54,7 +54,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v114'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v115'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
 export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v121'
 /**
@@ -4125,6 +4125,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       unownedClosingPeriod(title, target) || unownedNativeQualifier(title, target)) uncertainties.push('unproven_title_qualifier')
     if (formatWordNamesSibling(title, target, canonicalTitle(evidence.alias))) uncertainties.push('unproven_format_sibling')
     if (!sibling && relatedBracketClaim(title, target)) uncertainties.push('unproven_related_bracket')
+    // A bare count between a whole own name and the episode (`Black Jack Specials ... 2 - 02`, `Show Season 3 2 - 02`) counts the
+    // installment: the one the name states, else the target's own, unless an own title spells the name with it.
+    const counted = !span && /^(.*\S)\s+([1-9]\d?)\s+[-–—]\s*\d/.exec(title.split('/').at(-1).replace(/^(?:\s*\[[^\]]*\])+\s*/, ''))
+    if (counted && !/\b(?:seasons?|parts?|cours?|vol(?:ume)?|ep(?:isode)?|s)\.?$/i.test(counted[1]) && ['literal_alias', 'literal_base_plus_season'].includes(titleEvidence(counted[1], target)?.kind) &&
+      !allTargetTitles(target).some((own) => foldAlnum(own) === foldAlnum(`${counted[1]} ${counted[2]}`))) {
+      const stated = seasonTokenFromReleaseTitle(counted[1]) ?? partSplitNumber(counted[1])
+      if (stated != null ? Number(counted[2]) !== stated : ![benchmarkSeasonHint(target), targetPart(target)].includes(Number(counted[2]))) uncertainties.push('unproven_title_qualifier')
+    }
   }
   const numberingEnd = ownNumberingEnd(target)
   if (numberingEnd && span && !seasonSpan && span.lo <= Number(target?.nextEpisode) && span.hi > numberingEnd && !overflowIsOwnRun(target, span.hi - numberingEnd)) {

@@ -115,7 +115,8 @@
 // by full titles only), strict-title-v112 / strict-file-v119 (review round 34, fix pass 1: rules later readings cover deleted; see
 // aliasOwnership.selftest.mjs), strict-title-v113 / strict-file-v120 (review round 34, fix pass 2: an episode title opening with a
 // number is no run, a counted alias claims its own season only, `Specials N` and pinyin seasons, a film's bare chain slot, a
-// numbered extra's lone phrase), strict-title-v114 / strict-file-v121 (a marked or tagged run end, an extra's own format word).
+// numbered extra's lone phrase), strict-title-v114 / strict-file-v121 (a marked or tagged run end, an extra's own format word),
+// strict-title-v115 (a bare count between a whole own name and the episode).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -128,7 +129,7 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v114')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v115')
 assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v121')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
@@ -1547,6 +1548,11 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.ok(listing('[Grp] Example Saga - 05 - Song Ver [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'))
   assert.ok(!listing('[Grp] Example Saga - 05 - Song of the Bugs [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'))
   assert.ok(!listing('[Grp] Example Saga - 05 - OVA [1080p].mkv', ova).uncertainties.includes('unproven_work_kind'), 'its own format word')
+  // A bare count between the whole own name and the episode is an installment: none of the target's (`Black Jack Specials ... 2 - 02`).
+  const walk = { ...tv, rawSearchTitles: ['Example Saga: Night Walk'], titles: ['Example Saga: Night Walk'], seasonHint: null, nextEpisode: 2, episodes: 4 }
+  assert.ok(listing('[Grp] Example Saga Night Walk 2 - 02 [1080p].mkv', walk).uncertainties.includes('unproven_title_qualifier'))
+  assert.equal(listing('[Grp] Example Saga Night Walk - 02 [1080p].mkv', walk).verdict, 'verified')
+  assert.ok(!listing('[Grp] Example Saga Night Walk 2 - 02 [1080p].mkv', { ...walk, seasonHint: 2 }).uncertainties.includes('unproven_title_qualifier'), 'its own season')
   assert.equal(listing('[Grp] Example Saga - 03 [TV 480].mkv', tv).verdict, 'verified', 'a resolution')
 }
 // A tenth-size clip named as the key beside the episode named with words after it: the episode is delivered.
