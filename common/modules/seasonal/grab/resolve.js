@@ -1644,14 +1644,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       return { ok: false, reason: 'movie_for_tv_target' }
     }
   }
-  // A later named arc may be absent from the immediate relation list. Never let a
-  // parent-title prefix alone swallow an explicit, unowned arc subtitle.
-  if (titleOk) {
-    const headline = stripReleaseNoise(String(fileName || rawTitle).split('|')[0])
-      .replace(/\s[-–—]\s*\d{1,3}(?:v\d+)?\s*$/i, '').trim()
-    if (unownedNamedArc(headline, [...(target.rawSearchTitles || []), ...titles])) return { ok: false, reason: 'wrong_named_arc' }
-  }
-
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
 

@@ -112,7 +112,8 @@
 // strict-title-v109 / strict-file-v116 (review round 33, fix pass 2: a counted catalog season on a pack, a torrent name as its videos'
 // folder, a counted parent's year), strict-title-v110 / strict-file-v117 (review round 33, fix pass 3: a short-form file, a season
 // its own names call the part), strict-title-v111 / strict-file-v118 (the gate fixes: the parent's year again a doubt, a part season
-// by full titles only); see aliasOwnership.selftest.mjs).
+// by full titles only), strict-title-v112 / strict-file-v119 (review round 34, fix pass 1: rules later readings cover deleted; see
+// aliasOwnership.selftest.mjs).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -125,8 +126,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v111')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v118')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v112')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v119')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -2757,9 +2758,8 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
 {
   const second = { ...tv, seasonHint: 2, mappedSeason: 2, nextEpisode: 3, mappedEpisode: 3, title: 'Example Saga 2', rawSearchTitles: ['Example Saga 2'], titles: ['Example Saga 2'] }
   for (const line of ['[Grp] Example Saga Season 1 + 2 - 03 [1080p].mkv', '[Grp] Example Saga S1+S2 - 03 [1080p].mkv']) {
-    assert.ok(listing(line, second).uncertainties.includes('unproven_season_span_episode'), line)
+    assert.notEqual(listing(line, second).verdict, 'verified', line)
   }
-  assert.ok(!listing('[Grp] Example Saga Season 2 - 03 [1080p].mkv', second).uncertainties.includes('unproven_season_span_episode'), 'one season')
 }
 // A package closing an own title stating a season in another count (`Lantern 2nd Season 3/` holding `Lantern 2nd Season - 03`) is
 // that installment's.

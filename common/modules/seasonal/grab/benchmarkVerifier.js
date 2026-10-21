@@ -18,8 +18,7 @@ import {
   seasonTokenFromReleaseTitle,
   seasonWordsOnlyInOwnName,
   stripReleaseNoise,
-  stripSeasonWords,
-  unownedNamedArc
+  stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine } from './aliasOwnership.js'
@@ -55,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v111'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v112'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v118'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v119'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -3812,15 +3811,6 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A `(TV)` qualifier names the series, never its film or extra.
     conflicts.push('tv_for_non_tv_target')
   }
-  if (format === 'MOVIE' &&
-      /\b(?:oav|ova|oad)\b/i.test(identityHeadline) &&
-      !/\b(?:movies?|films?)\b/i.test(identityHeadline) &&
-      !allTargetTitles(target).some(alias => /\b(?:oav|ova|oad)\b/i.test(alias))) {
-    conflicts.push('extra_for_movie_target')
-  }
-  // A separately named arc is affirmative identity, even when it is not a direct
-  // relation in the frozen graph (later arcs are often several hops away).
-  if (unownedNamedArc(identityHeadline, allTargetTitles(target))) conflicts.push('wrong_named_arc')
   // An extra's or a film's line stating two kinds of work in a row beyond its own names (`Show OVA Special`, `Show Movie Special
   // Edition`): which of the two works it holds is not said. (`TV` before a kind word says whose extra it is: `Show - TV OAD`.)
   if (['MOVIE', 'OVA', 'ONA', 'SPECIAL'].includes(format) &&
@@ -3918,12 +3908,6 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     uncertainties.push('unproven_stated_numbering')
   }
   if (
-    Number.isFinite(wantedSeason) && wantedSeason > 0 &&
-    seasonSpan && (wantedSeason < seasonSpan.lo || wantedSeason > seasonSpan.hi)
-  ) {
-    conflicts.push('wrong_season_span')
-  }
-  if (
     Number.isFinite(wantedPart) && wantedPart > 0 &&
     Number.isFinite(releasePart) && releasePart > 0 && releasePart !== wantedPart
   ) {
@@ -3950,11 +3934,6 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // Read as written: a respelling (`ownSpelling`) takes the joiner out with the name.
   if (Number.isFinite(episode) && readListing(candidate?.title, target).kindJoined) uncertainties.push('unproven_joined_listing')
-  // Two seasons and one number after them (`Show Season 1 + 2 - 03`, `Show S1+S2 - 05`) say of neither which one it numbers (a
-  // folder's seasons joined to its file's number are left to the folder's reading).
-  if (!opts.contextualReading && /\b(?:seasons?\s*|s)0*\d{1,2}\s*[+&,]\s*(?:seasons?\s*|s)?0*\d{1,2}\s+[-–—]\s+0*\d{1,4}(?:v\d+)?(?!\s*[-–~]\s*\d)(?=[\s.[(]|$)/i.test(spaced.split('/').at(-1))) {
-    uncertainties.push('unproven_season_span_episode')
-  }
   const filmWord = ['OVA', 'SPECIAL'].includes(format) &&
     /\b(?:movies?|films?|gekijou?ban)\b/i.test(maskLiteralTargetTitles(identityHeadline, target)) &&
     /^(.*?)\b(?:movies?|films?|gekijou?ban)\b(.*)$/i.exec(identityHeadline)
@@ -4245,13 +4224,6 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       episode - Number(target.chainEpisodes) === wanted && own > 0 && episode > own && !target?.sceneNumbering && Number(target?.mappedEpisode) > 0 &&
       (target?.absoluteEpisode == null || Number(target.absoluteEpisode) === episode) && statedSecondNumber(title, episode) == null &&
       !chainCountDoubt(target, episode, published, title) && worksCounted
-    // Every count of the key on past its own run (ani.zip's absolute: `BEASTARS - 13` for the second season's key 1, AniList's chain
-    // count, the prequels' sum) is read only where a chain count may be (`chainCountOpen`), on the line as written (a respelling
-    // puts in the own name's year).
-    if (!packKeys && own > 0 && episode > own && countedOnKey(target, episode, statedSeason) &&
-      !chainCountOpen(target, candidate?.title, episode, published)) {
-      uncertainties.push('unproven_counted_on_number')
-    }
     // A one-episode work's TVDB number among a series' specials (season 0) is its place in that list, no count of the work
     // (`ownFilmCounts`): a line closing on it bare (`<film> 3`) names another part; TVDB's syntax or a dash reads it (`- 03`).
     const specialsSlot = !packKeys && !isMultiEpisode(target) && episode === Number(target?.mappedEpisode) && !ownFilmCounts(target).includes(episode) &&
@@ -4761,21 +4733,11 @@ function pathLocalSeasonVerification (path, target) {
   if (Number.isFinite(wantedSeason) && wantedSeason > 0 && claimedSeasons.some((season) => season !== wantedSeason)) {
     conflicts.push('wrong_path_season')
   }
-  if (claimedSeasons.length > 1) {
-    // Two nested single-season folders cannot both own one file, even if one matches target.
-    conflicts.push('conflicting_path_season_labels')
-  }
   if (context.basenameSeasons.length === 1) {
     const basenameSeason = context.basenameSeasons[0]
     if (claimedSeasons.some((season) => season !== basenameSeason)) {
       conflicts.push('conflicting_path_season_labels')
     }
-  }
-  // A root such as `Season 1 & 2/` remains valid when a selected filename names one of its declared seasons. An out-of-span basename is
-  // not a hard wrong-season assertion but is too inconsistent to become positive proof.
-  const broadClaims = context.directories.filter((directory) => directory.seasons.length > 1)
-  if (context.basenameSeasons.length === 1 && broadClaims.some((directory) => !directory.seasons.includes(context.basenameSeasons[0]))) {
-    uncertainties.push('unproven_path_season_context')
   }
   return { context, conflicts, uncertainties }
 }
@@ -5679,11 +5641,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       return base.length >= 3 && titles.some((own) => own.startsWith(base)) && [null, statedSeason].includes(seasonTokenFromReleaseTitle(name) ?? null)
     })
   }
-  // The work context the package and its folders give leaves the files' work open: the package's name read as written and, when it
-  // spells an own title in another romanization (`Jujutu Kaisen 2&3/`), with that title in its place (`ownSpelling`); a folder inside
-  // the package listing several works (`readListing`: `Show S2 [BD] + Show [BD]/`), one of them not the target, whose files all bear one
-  // name (`Show - 01..24` may be any member's; `Show - 03` beside `Show S2 - 03` says which).
-  const ownListed = new Set(allTargetTitles(target).map(listedWorkName))
+  // The work context the package gives leaves the files' work open: the package's name read as written and, when it spells an own
+  // title in another romanization (`Jujutu Kaisen 2&3/`), with that title in its place (`ownSpelling`).
   const contextDoubt = (packageRead) => {
     const pkgName = packageRead && (packageWorkName(packageRead, target) || packageRead)
     const pkg = packageRead && folderStanding(pkgName, target, true)
@@ -5702,15 +5661,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         // A file stating a season before the one the package counts (`Show 2nd Season 3/Show 2nd Season - 01`) settles nothing either.
         file.verification?.basenameVerification].some((reading) => reading?.matchedAlias &&
         (reading.statedSeason == null || pkg.count > reading.statedSeason) &&
-        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))) ||
-      selectedVideo.some((file) => {
-        const folders = file.path.split('/').slice(rootFolder ? 1 : 0, -1)
-        const at = folders.findLastIndex((segment) => !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
-        const members = at >= 0 && readListing(folders[at], target).works
-        const folder = [...(rootFolder ? [rootFolder] : []), ...folders.slice(0, at + 1)].join('/') + '/'
-        return members && !members.every((member) => ownListed.has(member)) && new Set(paths.filter((path) => path.startsWith(folder) &&
-          isDeliveryVideoPath(path)).map((path) => listedWorkName(nameBeforeEpisode(path.split('/').pop())))).size < 2
-      }))
+        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))))
   }
   const respelledPackage = packageName && respelledOwnTitle(packageName, target, true)
   if (contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||

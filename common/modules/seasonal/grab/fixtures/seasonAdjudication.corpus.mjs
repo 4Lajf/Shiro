@@ -2176,7 +2176,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21804-87",
-    "why": "TV_SHORT|wantNone|relS3|multi|refuse:wrong_named_arc",
+    "why": "TV_SHORT|wantNone|relS3|multi|refuse:wrong_season",
     "releaseTitle": "[RAI] Saiki Kusuo no Psi-nan - Kanketsu-hen (WEB 1080p x264 E-AC-3) | The Disastrous Life of Saiki K. | Season 3 | Final Arc",
     "target": {
       "titles": [
@@ -2195,7 +2195,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "wrong_named_arc"
+    "expectReason": "wrong_season"
   },
   {
     "id": "20799-88",
@@ -5821,7 +5821,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "11737-235",
-    "why": "MOVIE|wantNone|relS3|single|refuse:wrong_named_arc",
+    "why": "MOVIE|wantNone|relS3|single|refuse:wrong_season",
     "releaseTitle": "[Yameii] Blue Exorcist - S03E01 v2 [English Dub] [CR WEB-DL 1080p] [95F16A93] (Ao no Exorcist: Shimane Illuminati Hen | Shimane Illuminati Saga)",
     "target": {
       "titles": [
@@ -5842,7 +5842,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2012
     },
     "expect": "refuse",
-    "expectReason": "wrong_named_arc"
+    "expectReason": "wrong_season"
   },
   {
     "id": "528-236",

@@ -562,15 +562,9 @@ assert.notEqual(yearAliasProof('Princess Forest (1997)', { ...mappedFilm, format
   'verified', 'non-film extras still require their mapped episode identity')
 assert.notEqual(yearAliasProof('Princess Forest (1997)', { ...mappedFilm, partHint: 2 }).verdict,
   'verified', 'a later theatrical part still requires its installment proof')
-assert.ok(verifyBenchmarkCandidate({ title: 'Princess Forest OAV [BD]' }, mappedFilm)
-  .conflicts.includes('extra_for_movie_target'))
-assert.ok(verifyBenchmarkCandidate({ title: 'Princess Forest OVA [BD]' }, mappedFilm)
-  .conflicts.includes('extra_for_movie_target'))
-assert.ok(!verifyBenchmarkCandidate({ title: 'Princess Forest OVA [BD]' }, {
-  ...mappedFilm, titles: ['Princess Forest OVA'], rawSearchTitles: ['Princess Forest OVA']
-}).conflicts.includes('extra_for_movie_target'), 'title-owned OVA marker remains eligible')
-assert.ok(!verifyBenchmarkCandidate({ title: 'Princess Forest Movie + OVA [BD]' }, mappedFilm)
-  .conflicts.includes('extra_for_movie_target'), 'mixed film-and-extra packages need file adjudication')
+// The film's OVA, however spelled, is another work: never the film.
+assert.notEqual(verifyBenchmarkCandidate({ title: 'Princess Forest OAV [BD]' }, mappedFilm).verdict, 'verified')
+assert.notEqual(verifyBenchmarkCandidate({ title: 'Princess Forest OVA [BD]' }, mappedFilm).verdict, 'verified')
 const moviePartsTarget = { ...yearAliasTarget, rawSearchTitles: ['Princess Forest'], titles: ['Princess Forest'] }
 const namedMovieTarget = { ...moviePartsTarget, title: 'Starlight Saga: Dawn Promise',
   rawSearchTitles: ['Starlight Saga: Dawn Promise', 'Starlight Saga the Movie: Dawn Promise'],
