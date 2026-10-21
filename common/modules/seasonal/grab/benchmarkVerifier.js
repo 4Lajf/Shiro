@@ -4940,13 +4940,13 @@ function shortFormOf (path, name, target) {
 const groupingFolderNumber = (segment) => Number(/(?:^|[\s_[(-])(?:part|cour|arc)[\s_.-]*0*(\d{1,2})(?=$|[\s_\])-])/i.exec(String(segment || ''))?.[1]) || null
 
 /** A package title may name a sibling while genuinely contain more than one season. */
-function onlySiblingConflicts (verification) {
+export function onlySiblingConflicts (verification) {
   const conflicts = Array.isArray(verification?.conflicts) ? verification.conflicts : []
   return conflicts.length > 0 && conflicts.every((conflict) => /^wrong_sibling(?::\d+)?$/.test(conflict))
 }
 
 /** A broad pack is not itself proof, but it is the only scope in which a sibling can coexist. */
-function multiSeasonPackCoversTarget (verification, target) {
+export function multiSeasonPackCoversTarget (verification, target) {
   const wantedSeason = benchmarkSeasonHint(target)
   const span = verification?.seasonSpan
   const extrasBundle = /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(verification?.title || '') &&

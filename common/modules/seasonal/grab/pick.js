@@ -21,7 +21,7 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { multiSeasonPackCoversTarget, onlySiblingConflicts, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -336,9 +336,9 @@ function oversizeProofTarget (target) {
  * The listing verifier's contradiction of a row the resolver admitted, or null: the one cheap check the search ladder
  * (`hasAcceptableRelease`), the picker and the modal ask after `resolveReleaseToTarget`, before a row may stop discovery or
  * be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
- * verdict, so such a row can never deliver; only a sibling's name may be set aside there, by a pack's own files
- * (`resolvedPackageSiblingConflicts`), and is left to that check. Every resolver pre-filter this check stands in for (a film
- * for a series, a season-zero slot, another part) is the verifier's conflict of the same name.
+ * verdict, so such a row can never deliver; only sibling names on a pack spanning the target's season may be set aside there,
+ * by its own files (`resolvedPackageSiblingConflicts`), and that pack is left to that check. Every resolver pre-filter this
+ * check stands in for (a film for a series, a season-zero slot, another part) is the verifier's conflict of the same name.
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target
@@ -346,7 +346,9 @@ function oversizeProofTarget (target) {
  */
 export function listingContradiction (item, target) {
   try {
-    return verifyBenchmarkCandidate(item, target).conflicts.find((conflict) => !/^wrong_sibling\b/.test(conflict)) ?? null
+    const listing = verifyBenchmarkCandidate(item, target)
+    if (onlySiblingConflicts(listing) && multiSeasonPackCoversTarget(listing, target)) return null
+    return listing.conflicts.find((conflict) => !/^wrong_sibling\b/.test(conflict)) ?? listing.conflicts[0] ?? null
   } catch {
     return null
   }
