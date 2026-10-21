@@ -132,6 +132,7 @@ const {
   announceScrapeStoreBody,
   magnetMetadataStoreRequest,
   createReplayAnswerStore,
+  createReplayPacingClock,
   strictReplayPlan,
   strictReexecutionSummary,
   strictRowReexecutable
@@ -155,6 +156,15 @@ const strictReplayBlockedNetwork = async (input, init) => {
 if (STRICT_REPLAY_PROCESS) globalThis.fetch = strictReplayBlockedNetwork
 /** The run's per-host pacer (R5), shared by every show's transport; set with the store (`useStrictAnswerStore`). */
 let strictHostPacer = null
+/**
+ * Whether this process is re-executing rows (R6): its answer store is the replay-only one, so
+ * every request is served what its row recorded and none reaches a host. The probe's own
+ * request-spacing waits (the cascade's serial start gaps, the metadata slot and retry delays, the
+ * scrape batch gap) then run on a virtual clock (scripts/strict-replay.mjs
+ * `createReplayPacingClock`): they space nothing and decide nothing (R3), so they would only cost
+ * wall time. A probe (live or pinned) always waits them in real time.
+ */
+const strictReplayPacing = () => strictAnswerStore?.replayOnly === true
 // Transport v11 (answer-driven): every probe request is retried until served, nyaa.si is never
 // answered by NyaaCacheV2, no host deadline or breaker decides a request, and a request that
 // runs out of patience defers its row (scripts/strict-transport-v11.mjs).
@@ -1801,9 +1811,9 @@ function metadataBudgetExhausted (budget) {
   return !budget || budget.signal?.aborted || remainingMetadataBudgetMs(budget) <= 0
 }
 
-/** Sleep without ever crossing the one resolver deadline. */
+/** Sleep without ever crossing the one resolver deadline. A re-execution (R6) does not wait: see `strictReplayPacing`. */
 function waitWithinMetadataBudget (delayMs, budget) {
-  if (delayMs <= 0) return Promise.resolve(!metadataBudgetExhausted(budget))
+  if (delayMs <= 0 || strictReplayPacing()) return Promise.resolve(!metadataBudgetExhausted(budget))
   const remaining = remainingMetadataBudgetMs(budget)
   if (remaining <= 0) return Promise.resolve(false)
   return new Promise((resolve) => {
@@ -2894,7 +2904,9 @@ async function strictMagnetManifest (expected, magnet, progressDir, budget,
  * @param {string[]} hashes @param {{ source?: 'nyaa' | 'sukebei', fetchImpl?: typeof fetch }} [opts]
  */
 async function strictSeederScrape (hashes, { source = 'nyaa', fetchImpl } = {}) {
-  const scrape = () => fetchSeederScrape(hashes, { source, ...(fetchImpl ? { fetchImpl } : {}) })
+  // A re-execution (R6) keeps the gap between batches on a virtual clock (`strictReplayPacing`).
+  const scrape = () => fetchSeederScrape(hashes, { source, ...(fetchImpl ? { fetchImpl } : {}),
+    ...(strictReplayPacing() ? { pacing: createReplayPacingClock() } : {}) })
   if (!(strictAnswerStore && strictAutoGrabTransport.deterministic === true)) return scrape()
   let prefetched = true
   for (const url of seederScrapeRequestUrls(hashes, { source })) {
@@ -4918,6 +4930,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
           serial: true,
           // The pool is a function of the hosts' answers alone (cascadeSearch.js).
           answerDriven: strictAutoGrabTransport.deterministic === true,
+          // A re-execution (R6) keeps the serial start gaps on a virtual clock (`strictReplayPacing`).
+          ...(strictReplayPacing() ? { pacing: createReplayPacingClock() } : {}),
           // Neutral ledger is deliberate: a historical local queue must never make the
           // public corpus appear to have no candidate.
           ledger: {
@@ -8923,7 +8937,8 @@ async function closeStrictEgress () {
 /** The probe and its answer store, for scripts/strict-replay-selftest.mjs (no network: the test's own fetch). */
 const strictReplaySelftestSeams = Object.freeze({ probeEntryStrictAutograb, useStrictAnswerStore, reuseSourceRuntimeClock,
   installPinnedRuntimeClock, strictRuntimeClockSnapshot, createStrictRuntimeClock, setStrictRuntimeClock,
-  strictAnnounceScrape, strictMagnetManifest, transport: strictAutoGrabTransport })
+  strictAnnounceScrape, strictMagnetManifest, transport: strictAutoGrabTransport,
+  createMetadataResolverBudget, closeMetadataResolverBudget, waitWithinMetadataBudget, waitForTorrentMetadataSlot, withStrictProbeShow })
 
 export { verifySelectedTorrentFiles, normalizeTorrentManifest, installTrackerAbortGuard, strictReplayProbes, strictReplaySelftestSeams }
 

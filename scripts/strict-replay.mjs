@@ -28,6 +28,35 @@ export const STRICT_REEXECUTION_VERSION = 'strict-reexecution-v1'
 /** How long a replayed request whose row recorded it as abandoned waits for its caller (or the run) to end it. */
 export const REPLAY_ABANDONED_WAIT_MS = 120_000
 
+/**
+ * The pacing clock of a re-executed row (cascadeSearch.js `opts.pacing`, and the probe's other
+ * request-spacing waits). In a re-execution every answer is served from the row's recording, so
+ * a start gap only spaces requests that never reach a host: it decides nothing (R3) and costs
+ * only wall time. This clock keeps the gaps' arithmetic (a paced start is still `gap` after the
+ * last one, in the same order) on virtual time: a wait advances the clock by its length and
+ * resumes at once, after one turn of the event loop. Recorded outcomes are not timed by it: a
+ * stored silence or refusal is served from the store as recorded, and an abandoned request still
+ * waits for whatever ended it (`REPLAY_ABANDONED_WAIT_MS`). Never used by a probe.
+ * @param {number} [startMs]
+ * @returns {{ virtual: true, now: () => number, sleep: (ms: number) => Promise<void>, waitedMs: () => number }}
+ */
+export function createReplayPacingClock (startMs = Date.now()) {
+  let at = Number(startMs) || 0
+  let waited = 0
+  return Object.freeze({
+    virtual: /** @type {const} */ (true),
+    now: () => at,
+    sleep: (/** @type {number} */ ms) => {
+      const step = Math.max(0, Number(ms) || 0)
+      at += step
+      waited += step
+      return new Promise(resolve => setImmediate(() => resolve(undefined)))
+    },
+    /** Virtual milliseconds this clock skipped. */
+    waitedMs: () => waited
+  })
+}
+
 const sha256Hex = value => createHash('sha256').update(value).digest('hex')
 
 /**

@@ -58,8 +58,10 @@ const PHASE_ONE_MAX_MS = 1200
  * @param {number} limit
  * @param {(item: T) => Promise<any>} fn
  * @param {number} [gapMs] Minimum interval between request starts across the pool.
+ * @param {PacingClock} [pacing] The clock the gap is kept on (the wall clock unless a strict
+ *   benchmark cascade was handed another, `cascadeSearch` `opts.pacing`).
  */
-export async function runPooled (list, limit, fn, gapMs = 0) {
+export async function runPooled (list, limit, fn, gapMs = 0, pacing = WALL_PACING) {
   let cursor = 0
   let lastStart = 0
   let startQueue = Promise.resolve()
@@ -67,8 +69,8 @@ export async function runPooled (list, limit, fn, gapMs = 0) {
     const slot = startQueue.then(async () => {
       // Pace request starts, not response completions. Two slow responses may
       // overlap without turning the configured gap into a burst of requests.
-      while (Date.now() < lastStart + gapMs) await sleep(lastStart + gapMs - Date.now())
-      lastStart = Date.now()
+      while (pacing.now() < lastStart + gapMs) await pacing.sleep(lastStart + gapMs - pacing.now())
+      lastStart = pacing.now()
     })
     startQueue = slot
     return slot
@@ -199,14 +201,40 @@ function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/**
+ * The clock request pacing (the serial start gaps below) waits on.
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} PacingClock
+ */
+
+/** The wall clock: what the app, and every live benchmark probe, paces on. */
+const WALL_PACING = Object.freeze({ now: () => Date.now(), sleep })
+
+/**
+ * A strict benchmark cascade's own pacing clock (`cascadeSearch` `opts.pacing`, answer-driven
+ * only). The strict report's offline re-execution hands it a virtual one
+ * (scripts/strict-replay.mjs `createReplayPacingClock`): every answer comes from the row's
+ * recording, so a start gap there only costs wall time. The requests still start in the same
+ * order, at the same paced points; only the waiting between them is gone.
+ * @param {any} value
+ * @returns {value is PacingClock}
+ */
+function isPacingClock (value) {
+  return !!value && typeof value.now === 'function' && typeof value.sleep === 'function'
+}
+
+/** The pacing clock of a host context: its cascade's own one, else the wall clock. @param {any} ctx @returns {PacingClock} */
+function pacingOf (ctx) {
+  return isPacingClock(ctx?.pacing) ? ctx.pacing : WALL_PACING
+}
+
 // Extended hosts have independent inputs. Keep their request starts paced and
 // the in-flight count bounded, but do not make one mirror wait for the other's
 // full response. Promise.all preserves source order for merging and ranking.
-export async function runPacedExtendedHosts (hosts, { serial, requestGapMs, launch }) {
+export async function runPacedExtendedHosts (hosts, { serial, requestGapMs, launch, pacing = WALL_PACING }) {
   const jobs = []
   for (let i = 0; i < hosts.length; i++) {
     if (i >= 2) await jobs[i - 2]
-    if (serial && i > 0 && requestGapMs) await sleep(requestGapMs)
+    if (serial && i > 0 && requestGapMs) await pacing.sleep(requestGapMs)
     jobs.push(Promise.resolve().then(() => launch(hosts[i])))
   }
   return Promise.all(jobs)
@@ -544,13 +572,16 @@ function mediaStub (target) {
  *   retryHosts?: string[],
  *   serial?: boolean,
  *   requestGapMs?: number,
- *   answerDriven?: boolean
+ *   answerDriven?: boolean,
+ *   pacing?: PacingClock
  * }} [opts]  `modal: true` fetches hosts in parallel (excl. extended mirrors).
  *   `answerDriven: true` (strict benchmark only; ignored by the modal) makes the AutoGrab
  *   pool a function of the hosts' answers alone: no host budget, deadline or partial salvage
  *   decides which requests are sent or which answers are used, no NyaaCacheV2 fallback is
  *   asked, no breaker state is kept, and a paced breadth pass merges in query order rather
  *   than completion order. Its transport is expected to retry every request until served.
+ *   `pacing` (answer-driven only, ignored otherwise): the clock the serial start gaps are kept
+ *   on instead of the wall clock. The gaps themselves (and so concurrency) are unchanged.
  *   `extendedOnly` = top-up pass: extended mirrors + AnimeTosho + whatever `retryHosts`
  *   names (the hosts that timed out first time round). Never re-runs the Nyaa ladder.
  *   `serial: true` (automatic polls) preserves per-host query pacing while overlapping
@@ -572,6 +603,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const answerDriven = !modal && opts.answerDriven === true
   // Only answer-driven runs pass a fourth argument; every other call is exactly as before.
   const hostTiming = answerDriven ? [{ answerDriven: true }] : []
+  // Only an answer-driven run may pace on its own clock; every other run paces on the wall clock.
+  const pacing = answerDriven && isPacingClock(opts.pacing) ? opts.pacing : null
   // Automatic polls retain paced queries and bounded host concurrency.
   const serial = !modal && !!opts.serial
   const requestGapMs = serial
@@ -652,6 +685,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     queryHitLog,
     serial,
     requestGapMs,
+    ...(pacing ? { pacing } : {}),
     // Answer-driven: the picker's curated-size reads start no timer of their own (curatedSize.js).
     ledger: answerDriven ? { ...(opts.ledger || {}), answerDriven: true } : (opts.ledger || {})
   }
@@ -975,7 +1009,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
 
   // Revive dead torrents via Newznab info_hash= (same release as NZB). One pass now
   // covers both host families, since they no longer run in separate waves.
-  items = await rematchDeadHashes(items, hosts, usenet, waves, 'A', { serial, requestGapMs })
+  items = await rematchDeadHashes(items, hosts, usenet, waves, 'A', { serial, requestGapMs, pacing: pacingOf(hostCtx) })
   items = tagForeignReleases(items)
   const waveE = hostsInWave(hosts, 'E')
   const primaryEnglish = englishOnly(items)
@@ -1018,7 +1052,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // —— Wave E (extended / TsukiHime) — unless the primary final pick is deliverable ——
   if (waveE.length && !waveEGate.pickable) {
     const results = await runPacedExtendedHosts(waveE, {
-      serial, requestGapMs,
+      serial, requestGapMs, pacing: pacingOf(hostCtx),
       launch: host => timedFetchHost(host,
         (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, partial, deadlineAt }), hostTimeoutMs, ...hostTiming)
     })
@@ -1110,7 +1144,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
  * @param {any} usenet
  * @param {any[]} waves
  * @param {string} phase
- * @param {{ serial?: boolean, requestGapMs?: number }} [opts]
+ * @param {{ serial?: boolean, requestGapMs?: number, pacing?: PacingClock }} [opts]
  */
 async function rematchDeadHashes (items, hosts, usenet, waves, phase, opts = {}) {
   const indexers = /** @type {('amenzb'|'aninzb')[]} */ ([])
@@ -1159,7 +1193,7 @@ async function rematchDeadHashes (items, hosts, usenet, waves, phase, opts = {})
     let first = true
     for (const hash of hashes) {
       for (const indexer of indexers) {
-        if (!first && requestGapMs) await sleep(requestGapMs)
+        if (!first && requestGapMs) await pacingOf(opts).sleep(requestGapMs)
         first = false
         const v = await lookupOne(hash, indexer)
         total += v.count || 0
@@ -1686,7 +1720,7 @@ export async function fetchFansubFollowUp (items, target, ctx) {
     /** @type {import('./types.js').NyaaItem[]} */
     let answered = []
     for (const [i, spec] of specs.entries()) {
-      if (i > 0 && gap) await sleep(gap)
+      if (i > 0 && gap) await pacingOf(ctx).sleep(gap)
       if (nyaaFailed(ctx)) break
       const hit = await askNyaa(ctx, 'searchNyaa', spec.q, { domain: 'nyaa.si', category: '1_2' }, 'fansub-followup', () => false)
       if (hit == null) {
@@ -1705,7 +1739,7 @@ export async function fetchFansubFollowUp (items, target, ctx) {
   let found = []
   const runQueries = async () => {
     for (const [i, spec] of specs.entries()) {
-      if (i > 0 && gap) await sleep(gap)
+      if (i > 0 && gap) await pacingOf(ctx).sleep(gap)
       // A failed nyaa search ends the follow-up: the show is deferred anyway.
       if (deadlineExpired() || nyaaFailed(ctx)) break
       // The deadline bounds the client's retries (nyaaRetry.js); a failure lands in the
@@ -1754,7 +1788,7 @@ async function fetchNewznab (indexer, target, ctx) {
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
 
   for (let i = 0; i < Math.max(1, queries.length); i++) {
-    if (i > 0 && gap) await sleep(gap)
+    if (i > 0 && gap) await pacingOf(ctx).sleep(gap)
     if (Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt) break
     const res = await SEASONAL.searchNewznab({
       indexer,
@@ -1933,7 +1967,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
 
   if (!mergeAll) {
     for (let i = 0; i < specs.length; i++) {
-      if (i > 0 && gap) await sleep(gap)
+      if (i > 0 && gap) await pacingOf(ctx).sleep(gap)
       if (halted()) break
       await runOne(specs[i])
       if (merged.length) {
@@ -1986,10 +2020,10 @@ async function fetchTracker (target, ctx, trackerOpts) {
         } catch (e) {
           answers[index] = { e }
         }
-      }, gap)
+      }, gap, pacingOf(ctx))
       for (const [index, spec] of specs.entries()) settleAnswer(spec, answers[index])
     } else {
-      await runPooled(specs, concurrency, runOne, gap)
+      await runPooled(specs, concurrency, runOne, gap, pacingOf(ctx))
     }
     if (saturatedSpecs.length) {
       // The HTML listing is 5–10× slower than RSS — measured 4.6s and 7.2s against
@@ -2006,7 +2040,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
           if (typeof ctx.deadlineAt === 'number' && Date.now() > ctx.deadlineAt) return
           await escalateSaturated(spec)
           publishPartial()
-        }, gap)
+        }, gap, pacingOf(ctx))
       }
     }
   } else {
@@ -2015,7 +2049,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
       await hasAcceptableRelease(merged, target, ladderProbeSettings, ledgerOpts, stillSearching)
 
     for (let i = 1; i < specs.length && !acceptable; i++) {
-      if (gap) await sleep(gap)
+      if (gap) await pacingOf(ctx).sleep(gap)
       if (halted()) break
       console.log(`[cascade] nyaa OR ${listAll ? 'breadth' : 'escalate'} → ${specs[i].role}`)
       await runOne(specs[i])
@@ -2036,7 +2070,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   // seeder-first is cheaper than the hybrid stems and hits a different failure mode.
   if (!acceptable && !ctx.listAll) {
     for (const hitLog of queryHits.filter((h) => h.count >= NYAA_FEED_CAP)) {
-      if (gap) await sleep(gap)
+      if (gap) await pacingOf(ctx).sleep(gap)
       if (halted()) break
       await escalateSaturated(hitLog)
       publishPartial()
@@ -2051,7 +2085,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
     if (hybrid.length) {
       console.log(`[cascade] nyaa hybrid fallback → ${hybrid.map((s) => s.role).join(',')}`)
       for (const spec of hybrid) {
-        if (gap) await sleep(gap)
+        if (gap) await pacingOf(ctx).sleep(gap)
         if (halted()) break
         await runOne({ q: spec.q, role: `hybrid_${spec.role}`, wave: 'hybrid' })
         acceptable = await hasAcceptableRelease(merged, target, ladderProbeSettings, ledgerOpts)
@@ -2066,7 +2100,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   // (`buildLanguageFallbackQueries`) so coverage numbers match what AutoGrab can grab.
   if (!acceptable && trackerOpts.category === '1_2') {
     for (const { q, role } of buildLanguageFallbackQueries(target, specs)) {
-      if (gap) await sleep(gap)
+      if (gap) await pacingOf(ctx).sleep(gap)
       if (halted()) break
       try {
         const rows = await ask('searchNyaa', q, { ...rssOpts, category: '1_0' }, role)
@@ -2100,7 +2134,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
   if (merged.length === 0) {
     const stems = parentSearchStems(target.titles || []).slice(0, MAX_PARENT_STEM_QUERIES)
     for (const stem of stems) {
-      if (gap) await sleep(gap)
+      if (gap) await pacingOf(ctx).sleep(gap)
       if (halted()) break
       try {
         // Unparenthesised phrase, the `or_bare` shape. The parentheses are not optional
@@ -2140,7 +2174,7 @@ async function fetchTracker (target, ctx, trackerOpts) {
     SUKEBEI_ESCALATION_FORMATS.has(String(target.format || '').toUpperCase())
   ) {
     for (const spec of specs.slice(0, SUKEBEI_ESCALATION_MAX_QUERIES)) {
-      if (gap) await sleep(gap)
+      if (gap) await pacingOf(ctx).sleep(gap)
       if (halted()) break
       try {
         const rows = await ask('searchNyaa', spec.q, { ...rssOpts, domain: 'sukebei.nyaa.si', category: '1_1' }, `sukebei_${spec.role}`)

@@ -289,6 +289,34 @@ try {
   const { strictReplaySelftestSeams: seams } = await import('../.local/scripts/library-search-audit.mjs')
   const store = openResponseStore({ dir: path.join(progress, RESPONSE_STORE_DIRECTORY) })
   seams.useStrictAnswerStore(store)
+  // R6 pacing: a probe waits the metadata slot and retry delays in real time; a re-execution (a
+  // replay-only store) answers them at once with what a zero wait would (scripts/replay-pacing-selftest.mjs
+  // covers the cascade's start gaps and the scrape batch gap).
+  {
+    const budget = seams.createMetadataResolverBudget(60_000)
+    try {
+      let started = performance.now()
+      assert.equal(await seams.waitWithinMetadataBudget(150, budget), true)
+      assert.ok(performance.now() - started >= 145, 'a probe waits a metadata retry delay in real time')
+      await seams.withStrictProbeShow(910900, async () => {
+        assert.equal(await seams.waitForTorrentMetadataSlot(budget), true)
+        started = performance.now()
+        assert.equal(await seams.waitForTorrentMetadataSlot(budget), true)
+        assert.ok(performance.now() - started >= 200, 'a probe waits its metadata pacing slot in real time')
+      })
+      seams.useStrictAnswerStore(createReplayAnswerStore({ entriesFor: () => [], readBody: () => null }))
+      started = performance.now()
+      assert.equal(await seams.waitWithinMetadataBudget(10 * 60_000, budget), true)
+      await seams.withStrictProbeShow(910901, async () => {
+        for (let slot = 0; slot < 5; slot++) assert.equal(await seams.waitForTorrentMetadataSlot(budget), true)
+      })
+      assert.ok(performance.now() - started < 1_000, 'a re-execution waits neither')
+    } finally {
+      seams.closeMetadataResolverBudget(budget)
+      seams.useStrictAnswerStore(store)
+    }
+    console.log('  pacing: a probe waits the metadata slot and retry delay in real time; a re-execution does not')
+  }
   const mediaById = new Map(libraryEntries.map(entry => [entry.id, entry]))
   const aliasOwnership = listAliasOwnershipIndex(libraryEntries)
   for (const entry of entries) {

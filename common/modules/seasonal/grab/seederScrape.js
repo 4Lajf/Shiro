@@ -103,8 +103,11 @@ export const decodeScrapeCounts = (bytes, hashes) => decodedCounts(bytes, hashes
 /** Same HTTP scrape protocol as the worker, with one deadline across all batches.
  * The default keeps existing Nyaa receipts byte-for-byte compatible. Explicit
  * Sukebei receipts use a separately versioned, allowlisted tracker endpoint.
+ * `pacing` (the strict report's offline re-execution only, scripts/strict-replay.mjs
+ * `createReplayPacingClock`): the clock the gap between batches is kept on instead of the wall
+ * clock. Every other caller waits the gap in real time, as before.
  */
-export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch, signal, source = 'nyaa' } = {}) {
+export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch, signal, source = 'nyaa', pacing } = {}) {
   const config = SOURCE_CONFIG[source]
   if (!config) throw new Error('Invalid seeder scrape source')
   const hashes = hashesFor(values)
@@ -121,7 +124,9 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
   const requests = []
   try {
     for (const batch of batchesFor(hashes, config.endpoint)) {
-      if (requests.length && !controller.signal.aborted) {
+      if (requests.length && !controller.signal.aborted && typeof pacing?.sleep === 'function') {
+        await pacing.sleep(200)
+      } else if (requests.length && !controller.signal.aborted) {
         await new Promise(resolve => {
           const done = () => { clearTimeout(wait); controller.signal.removeEventListener('abort', done); resolve() }
           const wait = setTimeout(done, 200)
