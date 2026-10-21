@@ -63,6 +63,7 @@ import {
   STRICT_REFUSED_REASON,
   STRICT_REFUSAL_KINDS,
   servedRefusalError,
+  servedNoReplyAttempt,
   answerDrivenSearchCounted,
   answerDrivenSearchFailureReason,
   NYAA_QUERY_REFUSED_STATUSES,
@@ -1565,16 +1566,21 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // every new pooled request until this IP may start again; S4 steps the active IPs down at once).
         const throttled = notServed && (attempt.status === 429 || (Number.isFinite(retryAfterMs) && retryAfterMs > 0))
         // The origin (not the proxy) left this attempt unserved: the request stays on this IP from now on.
-        const proxyLevel = thrown != null && thrown.egressCode != null && thrown.egressCode !== STRICT_EGRESS_IP_IN_ANSWER_CODE
-        if (egressLabel && notServed && !proxyLevel) pinnedEgress = egressLabel
-        // F1: an opted-in tracker operation (bounded by its window: at most two attempts per row for a refusal
-        // or a silence, whatever the host's back-off) that got no reply at all (a refused connection, a
-        // timeout, a lost packet) is `neutral` for the host's back-off: it neither grows nor resets it. The
-        // back-off cannot lower how often such a tracker is asked (served time decides that, never pacer
-        // waits); it only queued every row behind a 60 s gap (live 360 at 47b1f666: up to 253 s for a silent
-        // exodus.desync.com, 29 minutes for a refusing anidex.moe). The direct caps (in flight, start gap)
-        // still hold, and an HTTP answer that is a 429 / 5xx / Retry-After still backs the host off.
-        const noReply = refusalIsOutcome && unansweredAfterMs != null && thrown != null && attempt.status == null
+        // Fix pass 3: an answer refused only because it held one of the pool's own exit addresses
+        // (EGRESS_IP_IN_ANSWER) is a property of that egress, not of the origin, so it does not pin the
+        // request, unless that answer was itself a throttle (a 429 / 5xx / Retry-After block page naming
+        // the IP: `egressThrottle`), which keeps the no-rotation rule.
+        const ipInAnswer = thrown != null && thrown.egressCode === STRICT_EGRESS_IP_IN_ANSWER_CODE
+        const proxyLevel = thrown != null && thrown.egressCode != null && !ipInAnswer
+        if (egressLabel && notServed && !proxyLevel && (!ipInAnswer || thrown.egressThrottle === true)) pinnedEgress = egressLabel
+        // F1: an opted-in tracker operation whose attempt got no reply at all (a definitive refusal or a
+        // timeout: `servedNoReplyAttempt`) is `neutral` for the host's back-off: it neither grows nor resets
+        // it. Its window bounds how often it is asked (served time, never pacer waits); the back-off only
+        // queued every row behind a 60 s gap (live 360 at 47b1f666: up to 253 s for a silent
+        // exodus.desync.com, 29 minutes for a refusing anidex.moe). Any other failure (a fast reset, a
+        // broken pipe, a lost route, a 429 / 5xx / Retry-After) still backs the host off, and the direct
+        // caps (in flight, start gap) always hold.
+        const noReply = refusalIsOutcome && unansweredAfterMs != null && thrown != null && servedNoReplyAttempt(attempt, record.method)
         if (hostPacer?.noteOutcome && pacingHost && !fromTorrentStore) {
           try {
             hostPacer.noteOutcome(pacingHost, { failed: notServed, neutral: noReply, retryAfterMs: notServed ? retryAfterMs : null,
@@ -1632,12 +1638,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // delays, `servedChainMs`): a wait for the host's cross-row back-off is not this request
         // going unanswered, so it never decides whether an answer is used (R4).
         const servedMs = servedChainMs(record.attempts)
-        // F1: every attempt so far a definitive connection-level refusal, after exactly the minimum
-        // attempts and inside the window: the refusal is the outcome (no further retry, no deferral).
-        const refusedOutcome = refusalIsOutcome && unansweredAfterMs != null && number === STRICT_UNANSWERED_MIN_ATTEMPTS &&
-          servedMs <= unansweredAfterMs &&
+        // F1 (fix pass 3): a refusal must persist across the same served window as a silence; when the
+        // window ends and every attempt was a definitive connection-level refusal, the stored outcome is
+        // labelled `tracker_refused` (a tracker refusing for a second is asked again and its answer used).
+        const refusedOutcome = refusalIsOutcome && unansweredAfterMs != null &&
           record.attempts.every(each => each.terminal == null && each.status == null && servedRefusalError(each.error, record.method))
-        if (unansweredAfterMs != null && number >= STRICT_UNANSWERED_MIN_ATTEMPTS && (refusedOutcome || servedMs + delay.delayMs > unansweredAfterMs) &&
+        if (unansweredAfterMs != null && number >= STRICT_UNANSWERED_MIN_ATTEMPTS && servedMs + delay.delayMs > unansweredAfterMs &&
             storeRequest && responseStore && !responseStore.replayOnly) {
           // An opted-in operation (a v4 tracker) that never answered within its window: the
           // silence itself is recorded and stored as this request's outcome (`unanswered`), so a

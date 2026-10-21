@@ -659,22 +659,33 @@ await ok('R4: a v4 tracker that answers its second attempt is served whatever th
   assert.deepEqual(backedOff, fresh, 'the back-off changed when attempt 2 was sent, never whether its answer is used')
 })
 
-await ok('F1: a refused tracker connection is its outcome after two attempts; no reply never grows the host back-off, a 5xx does; search hosts unchanged', async () => {
+await ok('F1: a refused tracker is labelled so only after the same 20 s window as a silence; only a refusal or a timeout is neutral for the host back-off; search hosts unchanged', async () => {
   const fs = await import('node:fs')
   const os = await import('node:os')
   const path = await import('node:path')
   const { openResponseStore } = await import('./strict-response-store.mjs')
   const { createHostPacer } = await import('./strict-host-pacing.mjs')
   const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
-  const { servedRefusalError, STRICT_REFUSED_REASON } = v11
-  // The classifier: connection-level, definitive failures only.
+  const { servedRefusalError, servedNoReplyAttempt, STRICT_REFUSED_REASON } = v11
+  // The classifier: connection-level, definitive failures only. A lost route is this machine's own network
+  // (never a refusal); a UDP reset never reaches Node on Windows (a closed UDP port is a silence there).
   for (const [error, method, refused] of [
-    ['network: http ECONNREFUSED', 'GET', true], ['network: http EHOSTUNREACH', 'GET', true], ['network: http ENETUNREACH', 'GET', true],
+    ['network: http ECONNREFUSED', 'GET', true], ['network: http EHOSTUNREACH', 'GET', false], ['network: http ENETUNREACH', 'GET', false],
+    ['network: udp send ENETUNREACH 198.51.100.9:6969', 'UDP', false],
     ['network: http ERR_TLS_CERT_ALTNAME_INVALID', 'GET', true], ['network: http CERT_HAS_EXPIRED', 'GET', true], ['network: http EPROTO', 'GET', true],
-    ['network: udp recvmsg ECONNRESET', 'UDP', true], ['network: udp send ECONNREFUSED', 'UDP', true],
+    ['network: udp recvmsg ECONNRESET', 'UDP', false], ['network: udp send ECONNREFUSED', 'UDP', true],
     ['network: http ECONNRESET', 'GET', false], ['network: http ETIMEDOUT', 'GET', false], ['network: udp deadline', 'UDP', false],
     ['network: dns EAI_AGAIN', 'UDP', false], ['HTTP 521', 'GET', false], ['timeout:10000ms', 'GET', false], ['ECONNREFUSED', 'GET', false]
   ]) assert.equal(servedRefusalError(error, method), refused, `${error} (${method})`)
+  // No reply: a refusal or a timeout only (these alone are neutral for the host back-off).
+  for (const [attempt, method, noReply] of [
+    [{ error: 'network: http ECONNREFUSED' }, 'GET', true], [{ error: 'network: udp deadline' }, 'UDP', true],
+    [{ error: 'network: http ABORT_ERR' }, 'GET', true], [{ error: 'network: http TimeoutError' }, 'GET', true],
+    [{ error: 'network: http ETIMEDOUT' }, 'GET', true], [{ error: 'timeout:30000ms', timeout: true }, 'GET', true],
+    [{ error: 'network: http ECONNRESET' }, 'GET', false], [{ error: 'network: http EPIPE' }, 'GET', false],
+    [{ error: 'network: http fetch_failed' }, 'GET', false], [{ error: 'network: udp send ENETUNREACH' }, 'UDP', false],
+    [{ error: 'HTTP 521', status: 521 }, 'GET', false], [{ error: 'network: http ECONNREFUSED', status: 200 }, 'GET', false]
+  ]) assert.equal(servedNoReplyAttempt(attempt, method), noReply, `${attempt.error} (${method})`)
   const run = async ({ errors, priorFailures = 0 }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-tracker-refused-'))
     try {
@@ -701,7 +712,7 @@ await ok('F1: a refused tracker connection is its outcome after two attempts; no
         operate: async () => {
           const error = errors[Math.min(n, errors.length - 1)]
           n++
-          clock += error === 'network: http ETIMEDOUT' ? 10_000 : 2_600
+          clock += error === 'network: http ETIMEDOUT' ? 10_000 : /ECONNREFUSED|ECONNRESET|ENETUNREACH/.test(String(error)) ? 3 : 2_600
           // A number is an HTTP answer with that status (a 5xx: the tracker answered, overloaded).
           if (typeof error === 'number') return { status: error, bytes: new TextEncoder().encode('busy') }
           throw new Error(error)
@@ -717,11 +728,27 @@ await ok('F1: a refused tracker connection is its outcome after two attempts; no
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }
+  // A tracker refusing every connection (anidex.moe live): labelled `tracker_refused` when the same served
+  // window as a silence ends (fast refusals: 1+2+4+8 s of delays, five asks), never after two asks.
   const refused = await run({ errors: ['network: http ECONNREFUSED'] })
-  assert.deepEqual(refused, { attempts: 2, silence: true, reason: STRICT_REFUSED_REASON, backoffBefore: 0, backoffAfter: 0 })
+  assert.deepEqual(refused, { attempts: 5, silence: true, reason: STRICT_REFUSED_REASON, backoffBefore: 0, backoffAfter: 0 })
   const refusedAfterBackoff = await run({ errors: ['network: http ECONNREFUSED'], priorFailures: 4 })
   assert.equal(refusedAfterBackoff.backoffAfter, refusedAfterBackoff.backoffBefore, 'a refusal neither grows nor resets the back-off')
   assert.equal(refusedAfterBackoff.reason, STRICT_REFUSED_REASON)
+  // A tracker that refuses for about a second (a restart) and then answers: its answer is used.
+  const restart = await run({ errors: ['network: http ECONNREFUSED', 'network: http ECONNREFUSED', 200] })
+  assert.deepEqual({ attempts: restart.attempts, silence: restart.silence, reason: restart.reason }, { attempts: 3, silence: false, reason: undefined })
+  // This machine losing its route for a second is no refusal, and the tracker's later answer is used.
+  const blip = await run({ errors: ['network: http ENETUNREACH', 'network: http ENETUNREACH', 200] })
+  assert.deepEqual({ attempts: blip.attempts, silence: blip.silence }, { attempts: 3, silence: false })
+  const lostRoute = await run({ errors: ['network: http ENETUNREACH'] })
+  assert.equal(lostRoute.reason, REQUEST_DEFERRED_REASON, 'a lost route is a silence, never a refusal')
+  // An overloaded tracker resetting connections fast still backs its host off (politeness), every row.
+  const resetting = await run({ errors: ['network: http ECONNRESET'] })
+  assert.equal(resetting.reason, REQUEST_DEFERRED_REASON)
+  assert.ok(resetting.backoffAfter > resetting.backoffBefore, 'a fast ECONNRESET grows the back-off')
+  const resettingAfterBackoff = await run({ errors: ['network: http ECONNRESET'], priorFailures: 3 })
+  assert.ok(resettingAfterBackoff.backoffAfter > resettingAfterBackoff.backoffBefore, 'a fast ECONNRESET keeps growing the back-off')
   // A silence first, then refusals: not a refusal; the silence window decides (served time, 20 s).
   const mixed = await run({ errors: ['network: http ETIMEDOUT', 'network: http ECONNREFUSED'] })
   assert.equal(mixed.reason, REQUEST_DEFERRED_REASON)

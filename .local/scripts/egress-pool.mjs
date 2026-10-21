@@ -235,6 +235,8 @@ const EXIT_LOOKUP = Symbol('egressExitAddressLookup')
 export const EXIT_ADDRESS_LOOKUP_URL = 'https://ip.decodo.com/json'
 /** How often one egress's exit-address lookup is tried before its answers keep the strict check. */
 export const EXIT_ADDRESS_LOOKUP_TRIES = 3
+/** The pause between two tries of one egress's exit-address lookup. */
+export const EXIT_ADDRESS_LOOKUP_RETRY_MS = 1000
 
 /**
  * The exit addresses an ip.decodo.com answer names: every string value of its JSON that is a usable
@@ -905,6 +907,10 @@ export async function createEgressPool ({
         continue
       }
       record.causeCode = outcome.causeCode
+      // Fix pass 3: the pool's own exit-address lookup never books a proxy failure (it would count toward
+      // retirement and raise the egress's proxy back-off, so the first real request would wait for it);
+      // a lookup that keeps failing only leaves the egress unlearned (taken out of service by its caller).
+      if (spec?.[EXIT_LOOKUP] === true) continue
       record.backoffMs = onProxyFailure(state, key)
       if (state.retired) record.retired = true
     }
@@ -937,8 +943,9 @@ export async function createEgressPool ({
 
   /**
    * Ask ip.decodo.com, through each live egress, which address it leaves from (at most
-   * `EXIT_ADDRESS_LOOKUP_TRIES` tries per egress). Resolves the labels learned and the labels still
-   * unknown (their answers keep the strict check: no IP literal at all). Counts as pool traffic.
+   * `EXIT_ADDRESS_LOOKUP_TRIES` tries per egress, `EXIT_ADDRESS_LOOKUP_RETRY_MS` apart). Resolves the labels
+   * learned and the labels still unknown (a live run takes those out of service: `retireEgress`). Counts as
+   * pool traffic, but a failed lookup never books a proxy failure or back-off on the egress.
    * @param {{ signal?: AbortSignal | null, tries?: number }} [opts]
    * @returns {Promise<{ learned: string[], unknown: string[] }>}
    */
@@ -947,6 +954,8 @@ export async function createEgressPool ({
     await Promise.all(labels.map(async (label) => {
       for (let attempt = 0; attempt < tries && !exitAddresses.has(label); attempt++) {
         if (signal?.aborted) return
+        // A short pause between one egress's tries (a lookup failure books no proxy back-off).
+        if (attempt > 0) await new Promise((resolve) => clock.setTimeout(resolve, EXIT_ADDRESS_LOOKUP_RETRY_MS))
         try {
           const result = await request({ url: EXIT_ADDRESS_LOOKUP_URL, egress: label, maxAttempts: 1, kind: 'text', signal,
             [EXIT_LOOKUP]: true })
@@ -960,6 +969,17 @@ export async function createEgressPool ({
       }
     }))
     return { learned: labels.filter((label) => exitAddresses.has(label)), unknown: labels.filter((label) => !exitAddresses.has(label)) }
+  }
+
+  /**
+   * Fix pass 3: take one egress out of service for this run (an egress whose exit address could not be
+   * learned is never used: its answers could not be checked for its own address). Only the label is kept.
+   * @param {string} label
+   */
+  function retireEgress (label) {
+    const state = byLabel.get(String(label))
+    if (!state) throw new EgressPoolError(EGRESS_BAD_REQUEST, 'unknown egress label')
+    retire(state)
   }
 
   /**
@@ -1024,6 +1044,7 @@ export async function createEgressPool ({
     /** Whether a string holds no credential, proxy host or IP literal. */
     isClean: guard.isClean,
     learnExitAddresses,
+    retireEgress,
     answerCarriesAddress,
     /** Whether the exit address of `label` is known (F2): its answers get the exact-address check. */
     exitAddressKnown: (label) => exitAddresses.has(String(label)),

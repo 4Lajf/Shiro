@@ -781,7 +781,7 @@ try {
     }
   })
 
-  await ok('F1: a tracker that refuses the connection is a stored refusal after two attempts: validated, replayed pinned and in re-execution', async () => {
+  await ok('F1: a tracker that refuses the connection across its 20 s window is a stored refusal: validated, replayed pinned and in re-execution', async () => {
     const { STRICT_UNANSWERED_WINDOWS, STRICT_AUTOGRAB_TRANSPORT_V11 } = await import('./strict-transport-v11.mjs')
     const { createReplayAnswerStore } = await import('./strict-replay.mjs')
     const { openResponseStoreArchive } = await import('./strict-response-store.mjs')
@@ -805,7 +805,7 @@ try {
         asks++
         if (behaviour === 'never') throw Object.assign(new Error('a replayed row asked the network'), { servedRetryable: false })
         clock += 2_600
-        throw new Error(method === 'UDP' ? 'network: udp recvmsg ECONNRESET' : 'network: http ECONNREFUSED')
+        throw new Error(method === 'UDP' ? 'network: udp send ECONNREFUSED' : 'network: http ECONNREFUSED')
       } })
     const read = async (response) => isUnansweredOutcome(response.status, new Uint8Array(await response.clone().arrayBuffer())) ? 'refused' : `answer ${response.status}`
     let liveLog
@@ -814,9 +814,10 @@ try {
       const live = transportOver(store)
       live.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
       assert.equal(await read(await ask(live, 'GET', 'refuses')), 'refused')
-      assert.equal(asks, 2, 'exactly two attempts, not retry-until-patience')
-      assert.equal(await read(await ask(live, 'UDP', 'refuses')), 'refused', 'a UDP port unreachable (ECONNRESET) too')
-      assert.equal(asks, 4)
+      // 2.6 s per attempt plus 1, 2 and 4 s of delays: the fourth attempt ends the 20 s window (never after two).
+      assert.equal(asks, 4, 'the same served window as a silence, not two attempts and not retry-until-patience')
+      assert.equal(await read(await ask(live, 'UDP', 'refuses')), 'refused', 'a UDP refusal (ECONNREFUSED) too')
+      assert.equal(asks, 8)
       assert.equal(await read(await ask(live, 'GET', 'never')), 'refused', 'the row asks again: its stored outcome')
       liveLog = live.takeOutOfRunTrace()
       store.close()
@@ -824,14 +825,15 @@ try {
     const [httpRecord, udpRecord, again] = liveLog.requests
     for (const record of [httpRecord, udpRecord]) {
       assert.equal(record.unanswered.reason, 'tracker_refused')
-      assert.equal(record.attempts.length, 2)
+      assert.equal(record.attempts.length, 4)
       assert.equal(record.unanswered.patienceMs, STRICT_UNANSWERED_WINDOWS.announce_scrape)
-      assert.ok(record.unanswered.elapsedMs < STRICT_UNANSWERED_WINDOWS.announce_scrape)
+      assert.ok(record.unanswered.elapsedMs + record.unanswered.nextDelayMs > STRICT_UNANSWERED_WINDOWS.announce_scrape)
     }
     assert.equal(again.store.from, 'run')
     assert.equal(liveLog.deferred, null, 'a refusing tracker never defers the row')
     assert.deepEqual(outOfRunTransportIssues(liveLog, { requireStore: true }), [], 'the report accepts it with the production window')
-    // Forgeries the report refuses: a refusal after a silence, a third attempt, another kind, a padded window.
+    // Forgeries the report refuses: a refusal after a silence, a refusal decided before its window ended,
+    // another kind, a padded window.
     const forged = (mutate) => { const log = structuredClone(liveLog); mutate(log.requests[0]); return outOfRunTransportIssues(log, { requireStore: true }) }
     const refusedInvalid = ['out_of_run_transport_request_unanswered_invalid']
     assert.deepEqual(forged(r => { r.attempts[0].error = 'network: http ETIMEDOUT' }), refusedInvalid)
@@ -839,9 +841,12 @@ try {
     assert.deepEqual(forged(r => { r.unanswered.elapsedMs += 1 }), refusedInvalid)
     assert.deepEqual(forged(r => { r.unanswered.patienceMs = 60_000 }), refusedInvalid)
     assert.deepEqual(forged(r => {
-      r.attempts.splice(1, 0, { ...r.attempts[0], attempt: 2, retryDelayMs: 2000, backoffMs: 2000 })
-      r.attempts[2].attempt = 3
-      r.attemptCount = 3
+      // Decided after three attempts (14.8 s served, next delay 4 s): the window had not ended (fix pass 3).
+      r.attempts.pop()
+      const last = r.attempts.at(-1)
+      r.unanswered.nextDelayMs = last.retryDelayMs
+      last.retryDelayMs = null
+      r.attemptCount = r.attempts.length
       r.unanswered.elapsedMs = r.attempts.reduce((sum, a) => sum + a.durationMs + (a.retryDelayMs || 0), 0)
     }), refusedInvalid)
     const liveAsks = asks

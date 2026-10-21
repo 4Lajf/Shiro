@@ -387,6 +387,8 @@ function scriptedPool (script) {
     calls.push({ url, label, at: Date.now(), headers })
     await sleep(15)
     const answer = script({ url, label, n }) || { status: 200, body: 'ok' }
+    // A failure before any HTTP answer (the tunnel through the proxy): the pool books it at the egress level.
+    if (answer.proxyFailure) throw Object.assign(new Error('tunnel failed'), { code: 'ECONNRESET' })
     const body = Buffer.isBuffer(answer.body) ? answer.body : Buffer.from(String(answer.body ?? ''))
     return { statusCode: answer.status ?? 200, headers: { 'content-type': 'text/html', ...(answer.headers || {}) }, body: (async function * () { yield body })() }
   }
@@ -644,7 +646,7 @@ await ok('F2: with the exit addresses learned, only the pool\'s own exit address
   const lookups = origin.calls.filter(call => call.url === 'https://ip.decodo.com/json')
   assert.deepEqual([...new Set(lookups.map(call => call.label))].sort(), ['dc-10001', 'dc-10002', 'dc-10003'], 'one lookup per egress')
   assert.equal(lookups.filter(call => call.label === 'dc-10001').length, 1, 'a learned egress is asked once')
-  assert.equal(lookups.filter(call => call.label === 'dc-10002').length, 3, 'an unknown one is tried three times, then keeps the strict check')
+  assert.equal(lookups.filter(call => call.label === 'dc-10002').length, 3, 'an unknown one is tried three times, then taken out of service')
   assert.equal((await fetchVia('dc-10001', 'https://nyaa.si/view/901')).record.attempts.length, 1, 'other addresses and versions are ordinary text')
   assert.equal((await fetchVia('dc-10001', 'https://nyaa.si/view/904')).record.attempts.length, 1, 'only a whole token is an address')
   for (const [label, url] of [['dc-10001', 'https://nyaa.si/view/902'], ['dc-10001', 'https://nyaa.si/view/903'], ['dc-10003', 'https://nyaa.si/view/905']]) {
@@ -653,12 +655,17 @@ await ok('F2: with the exit addresses learned, only the pool\'s own exit address
     assert.equal(record.attempts[0].error, 'egress_failed:EGRESS_IP_IN_ANSWER')
     assert.equal(servedRequestIssue(record), null)
   }
-  // dc-10002's exit address is unknown: the strict check (any IP literal in a non-2xx body) still applies there.
-  const strict = await fetchVia('dc-10002', 'https://nyaa.si/view/906')
-  assert.equal(strict.record.attempts.length, 2)
+  // Fix pass 3 (fail closed): dc-10002's exit address is unknown, so it is never used: taken out of service
+  // before any pooled request, with no proxy failure booked for its lookups.
+  assert.equal(egress.forShow(1).isLive('dc-10002'), false)
+  assert.deepEqual(egress.summary().retired, ['dc-10002'])
+  assert.equal(egress.summary().egresses.find(each => each.egress === 'dc-10002').proxyFailures, 0, 'a failed lookup books no proxy failure')
+  assert.equal(origin.calls.filter(call => call.label === 'dc-10002' && call.url !== 'https://ip.decodo.com/json').length, 0, 'nothing is sent through it')
+  const strict = await fetchVia('dc-10001', 'https://nyaa.si/view/906')
+  assert.equal(strict.record.attempts.length, 1, 'a learned egress: another address in a 404 is ordinary text')
   // No exit address anywhere: not in the log lines, the summary, the traces or the store.
   const exits = Object.values(EXIT)
-  assert.ok(lines.some(line => /exit addresses learned for 2\/3 egress\(es\).*dc-10002/.test(line)), lines.join('\n'))
+  assert.ok(lines.some(line => /exit addresses learned for 2\/3 egress\(es\).*taken out of service: dc-10002/.test(line)), lines.join('\n'))
   for (const text of [lines.join('\n'), JSON.stringify(egress.summary()), JSON.stringify([nyaa404.log, strict.log])]) {
     for (const exit of exits) assert.ok(!text.includes(exit), 'no exit address leaves the pool')
   }
@@ -673,6 +680,101 @@ await ok('F2: with the exit addresses learned, only the pool\'s own exit address
     for (const exit of exits) assert.ok(!tokens.has(exit), `${path.basename(file)} holds no exit address`)
   }
   await egress.close()
+})
+
+await ok('fix pass 3: an unlearned egress is never used (a first grant on it moves), none learned stops the pool, lookups book no proxy failure, and only a throttle refused for its address pins', async () => {
+  const EXIT = { 'dc-10001': '203.0.113.31', 'dc-10002': '203.0.113.32' }
+  const NYAA_404 = '<html><head><title>404 Not Found :: Nyaa</title></head></html>'
+  const LOOKUP = 'https://ip.decodo.com/json'
+  // (a) dc-10002's lookup fails; a request whose first grant lands on dc-10002 (as a given schedule may)
+  // moves to the learned egress and is answered at once: no deferral, nothing sent through dc-10002.
+  {
+    const origin = scriptedPool(({ url, label }) => {
+      if (url === LOOKUP) return label === 'dc-10002' ? { status: 503, body: 'busy' } : { status: 200, body: JSON.stringify({ proxy: { ip: EXIT[label] } }) }
+      return { status: 404, body: NYAA_404 }
+    })
+    const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: origin.requestImpl,
+      dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, learnExitAddresses: true })
+    await egress.learnExitAddresses() // as the probe does before its first show
+    const store = openResponseStore({ dir: path.join(tmp, 'unlearned-first-grant'), lane: 'main' })
+    const view = egress.forShow(1)
+    let picked = false
+    const firstOnUnlearned = { ...view, choices: (host) => { if (!picked) { picked = true; return ['dc-10002'] } return view.choices(host) } }
+    const transport = policyTransport({ policy: FAST_POLICY, store, pacer: createHostPacer(STRICT_EGRESS_HOST_PACING), egress: firstOnUnlearned })
+    transport.takeOutOfRunTrace({ rowStart: true, rowId: '1' })
+    assert.equal((await transport.fetchPostCascadeVerification('https://nyaa.si/view/92')).status, 404)
+    const record = transport.takeOutOfRunTrace().requests[0]
+    assert.deepEqual(record.egressAttempts, ['dc-10002', 'dc-10001'])
+    assert.equal(record.attempts[0].error, 'egress_failed:EGRESS_RETIRED')
+    assert.equal(servedRequestIssue(record), null)
+    assert.equal(origin.calls.filter(call => call.label === 'dc-10002' && call.url !== LOOKUP).length, 0, 'nothing is sent through an unlearned egress')
+    store.close()
+    await egress.close()
+  }
+  // (b) No exit address learned at all: the pool is stopped (resumable), nothing is sent.
+  {
+    const origin = scriptedPool(({ url }) => (url === LOOKUP ? { status: 503, body: 'busy' } : { status: 200, body: 'ok' }))
+    const lines = []
+    const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: origin.requestImpl,
+      dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, learnExitAddresses: true, log: line => lines.push(line) })
+    await egress.learnExitAddresses()
+    assert.equal(egress.stopped?.code, 'EGRESS_POOL_EXHAUSTED', lines.join('\n'))
+    await assert.rejects(egress.forShow(1).fetch({ url: 'https://nyaa.si/view/1', label: 'dc-10001' }), new RegExp(STRICT_EGRESS_STOP.toLowerCase()))
+    assert.throws(() => egress.choices('nyaa.si'))
+    assert.equal(origin.calls.filter(call => call.url !== LOOKUP).length, 0)
+    await egress.close()
+  }
+  // (c) Lookups that fail at the proxy (twice, then answer) book no proxy failure or back-off: the first
+  // real request is sent at once, and the egress is two proxy failures further from retirement than before.
+  {
+    const origin = scriptedPool(({ url, label, n }) => {
+      if (url === LOOKUP) return n <= 2 ? { proxyFailure: true } : { status: 200, body: JSON.stringify({ proxy: { ip: EXIT[label] } }) }
+      return { status: 200, body: 'ok' }
+    })
+    const egress = await createStrictEgress({ kind: 'decodo-dc', size: 1, credentials: FAKE, requestImpl: origin.requestImpl,
+      dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, learnExitAddresses: true })
+    await egress.learnExitAddresses()
+    const started = Date.now()
+    assert.equal((await egress.forShow(1).fetch({ url: 'https://nyaa.si/view/1', label: 'dc-10001' })).status, 200)
+    assert.ok(Date.now() - started < 1000, `the first pooled request waited ${Date.now() - started} ms`)
+    const row = egress.summary().egresses[0]
+    assert.deepEqual({ proxyFailures: row.proxyFailures, consecutive: row.consecutiveProxyFailures, retired: row.retired }, { proxyFailures: 0, consecutive: 0, retired: false })
+    await egress.close()
+  }
+  // (d) An answer refused only for naming the egress's own exit address does not pin the request (the next
+  // attempt may take another IP); one that was a throttle (a 429 block page naming it) keeps it on its IP.
+  {
+    const origin = scriptedPool(({ url, label, n }) => {
+      if (url === LOOKUP) return { status: 200, body: JSON.stringify({ proxy: { ip: EXIT[label] } }) }
+      const path_ = new URL(url).pathname
+      if (path_ === '/view/910') return label === 'dc-10001' ? { status: 200, body: `<p>You are ${EXIT[label]}</p>` } : { status: 200, body: 'clean' }
+      if (path_ === '/view/911') return n === 1 ? { status: 429, body: `rate limited: ${EXIT[label]}`, headers: { 'retry-after': '0' } } : { status: 200, body: 'clean' }
+      return { status: 200, body: 'ok' }
+    })
+    const egress = await createStrictEgress({ kind: 'decodo-dc', size: 2, credentials: FAKE, requestImpl: origin.requestImpl,
+      dispatcherFactory: ({ label }) => ({ label }), rawFetch: directFetch, attemptTimeoutMs: 5000, learnExitAddresses: true })
+    const store = openResponseStore({ dir: path.join(tmp, 'ip-in-answer-pin'), lane: 'main' })
+    const pacer = createHostPacer(STRICT_EGRESS_HOST_PACING)
+    let row = 0
+    const attemptsOf = async (url) => {
+      const view = egress.forShow(1)
+      let picks = 0
+      // The first grant goes to dc-10001, every later one would go to dc-10002 unless the request is pinned.
+      const steered = { ...view, choices: () => (picks++ === 0 ? ['dc-10001'] : ['dc-10002']) }
+      const transport = policyTransport({ policy: FAST_POLICY, store, pacer, egress: steered })
+      transport.takeOutOfRunTrace({ rowStart: true, rowId: String(++row) })
+      assert.equal((await transport.fetchPostCascadeVerification(url)).status, 200)
+      const record = transport.takeOutOfRunTrace().requests[0]
+      assert.equal(servedRequestIssue(record), null)
+      return { egresses: record.egressAttempts, errors: record.attempts.map(each => each.error) }
+    }
+    assert.deepEqual(await attemptsOf('https://nyaa.si/view/910'),
+      { egresses: ['dc-10001', 'dc-10002'], errors: ['egress_failed:EGRESS_IP_IN_ANSWER', null] })
+    assert.deepEqual(await attemptsOf('https://nyaa.si/view/911'),
+      { egresses: ['dc-10001', 'dc-10001'], errors: ['egress_failed:EGRESS_IP_IN_ANSWER:throttle', null] })
+    store.close()
+    await egress.close()
+  }
 })
 
 await ok('the traffic ledger is persisted as the meter grows: a killed pass still counts, a corrupt ledger fails closed, the true total is kept', async () => {

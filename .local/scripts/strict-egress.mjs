@@ -54,7 +54,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   createEgressPool, routeFor, defaultCredentialsPath, egressPortRange, EGRESS_POOL_KIND, EGRESS_TRAFFIC_CAP, EGRESS_POOL_EXHAUSTED,
-  EGRESS_BAD_REQUEST, EGRESS_ABORTED, EGRESS_RESPONSE_TOO_LARGE, DEFAULT_TRAFFIC_CAP_BYTES
+  EGRESS_BAD_REQUEST, EGRESS_ABORTED, EGRESS_RESPONSE_TOO_LARGE, EGRESS_RETIRED, DEFAULT_TRAFFIC_CAP_BYTES
 } from './egress-pool.mjs'
 import { createTorrentStore, torrentInfoHashes, immutableTorrentUrl } from './torrent-store.mjs'
 
@@ -630,9 +630,13 @@ export async function createStrictEgress ({
   // Fix pass 2 (F2): learn each egress's exit address once (one ip.decodo.com request through it), in
   // memory only, so an answer is refused only when it holds one of the pool's own exit addresses. A real
   // pool learns by default; a test pool (injected credentials) only when asked; the simulated pool never
-  // (it has no exit). It happens before the first pooled request, so a pass that never needs the pool (a
-  // pinned rerun served from its store) sends nothing. Only labels and counts are logged; an egress left
-  // unknown keeps the strict check.
+  // (it has no exit). The probe learns eagerly before its first show (`learnExitAddresses`); otherwise it
+  // happens before the first pooled request, so a pass that never needs the pool (a pinned rerun served
+  // from its store) sends nothing. Only labels and counts are logged.
+  // Fix pass 3: fail closed. An egress whose exit address could not be learned is taken out of service
+  // before any pooled request (its answers could not be checked for its own address); when none was
+  // learned, or the lookup itself failed, the pool is stopped (EGRESS_POOL_EXHAUSTED, resumable). The
+  // strict any-IP-literal check remains only for pools that never learn (test pools, the simulator).
   const learn = (learnExitAddresses ?? (kind === EGRESS_POOL_KIND && !credentials)) && kind !== 'simulated'
   /** @type {Promise<void> | null} */
   let exitLearning = null
@@ -641,11 +645,19 @@ export async function createStrictEgress ({
     exitLearning ||= (async () => {
       try {
         const { learned, unknown } = await pool.learnExitAddresses()
+        for (const label of unknown) pool.retireEgress(label)
         log(`[egress] exit addresses learned for ${learned.length}/${learned.length + unknown.length} egress(es) (in memory only)` +
-          (unknown.length ? `; unknown, strict address check kept: ${unknown.join(',')}` : ''))
+          (unknown.length ? `; not learned, taken out of service: ${unknown.join(',')}` : ''))
+        if (!learned.length) {
+          log('[egress] no egress exit address could be learned: the pool is stopped')
+          markStop(EGRESS_POOL_EXHAUSTED)
+        }
       } catch (error) {
         if (error?.code === EGRESS_TRAFFIC_CAP) markStop(EGRESS_TRAFFIC_CAP)
-        else log(`[egress] exit-address lookup failed (${/^[A-Z_]{3,40}$/.test(String(error?.code || '')) ? error.code : 'EGRESS_UNKNOWN'}): the strict address check is kept`)
+        else {
+          log(`[egress] exit-address lookup failed (${/^[A-Z_]{3,40}$/.test(String(error?.code || '')) ? error.code : 'EGRESS_UNKNOWN'}): the pool is stopped`)
+          markStop(EGRESS_POOL_EXHAUSTED)
+        }
       }
     })()
     return exitLearning
@@ -680,8 +692,9 @@ export async function createStrictEgress ({
    * Whether a pooled answer would carry a pool exit address (or a credential) into the store. Fix pass 2
    * (F2): once the egress's exit address is known, only the pool's own exit addresses count, as whole
    * tokens, in the stored headers and in the body of ANY status (nyaa's "404 Not Found :: Nyaa" title, a
-   * tracker URL or a version string is an ordinary answer). An egress whose exit address is unknown keeps
-   * the strict check (any IP literal in a stored header or a non-2xx body).
+   * tracker URL or a version string is an ordinary answer). A pool that learns never sends through an
+   * egress it has not learned (fix pass 3: taken out of service); a pool that never learns (a test pool,
+   * the simulator) keeps the strict check (any IP literal in a stored header or a non-2xx body).
    * @param {any} result @param {string} label
    */
   function carriesAddress (result, label) {
@@ -779,13 +792,23 @@ export async function createStrictEgress ({
       async fetch ({ url, method = 'GET', headers = {}, redirect = 'follow', signal, label, maxResponseBytes, onStart, directHop }) {
         await ensureExitAddresses()
         if (stopped) throw stopError(stopped.code)
+        // Fix pass 3 (fail closed): a learning pool never sends through an egress it has not learned (the
+        // learning phase retired it; a request granted it before then moves, like any retired egress).
+        if (learn && !pool.exitAddressKnown(String(label))) {
+          throw Object.assign(new Error(`egress_failed:${EGRESS_RETIRED}`), { servedRetryable: true, egressCode: EGRESS_RETIRED })
+        }
         let current = String(url)
         for (let hop = 0; ; hop++) {
           const result = await send({ url: current, method, headers, signal, label, maxResponseBytes, onStart })
           const location = result.headers?.location
           if (redirect === 'manual' || !REDIRECT_STATUSES.has(Number(result.status)) || !location) {
             if (carriesAddress(result, label)) {
-              throw Object.assign(new Error(`egress_failed:${STRICT_EGRESS_IP_IN_ANSWER}`), { servedRetryable: true, egressCode: STRICT_EGRESS_IP_IN_ANSWER })
+              // Fix pass 3: whether the refused answer was itself a throttle (a 429 / 5xx / Retry-After page
+              // naming the IP): the transport then keeps the request on this IP (no rotation around a throttle).
+              const code = Number(result.status)
+              const egressThrottle = code === 429 || code >= 500 || result.headers?.['retry-after'] != null
+              throw Object.assign(new Error(`egress_failed:${STRICT_EGRESS_IP_IN_ANSWER}${egressThrottle ? ':throttle' : ''}`), { servedRetryable: true,
+                egressCode: STRICT_EGRESS_IP_IN_ANSWER, egressThrottle })
             }
             return toResponse(result, current)
           }
