@@ -398,6 +398,27 @@ controller.abort()
 assert.equal((await fetchCatalogReference(candidate, { signal: controller.signal, fetchImpl: async (_, init) => {
   init.signal.throwIfAborted()
 } })).reason, 'timeout_or_aborted')
+// The app keeps its window (6 s here): an answer arriving after it is `timeout_or_aborted`. The strict
+// benchmark's answer-driven transport passes `untimed`: no window of its own, the same answer is used
+// (its caller signal still applies). Timers are scaled down 1000x for the test.
+{
+  const realSetTimeout = globalThis.setTimeout
+  const slowAnswer = async () => { await new Promise(resolve => realSetTimeout(resolve, 60)); return respond(html()) }
+  globalThis.setTimeout = (callback, ms, ...args) => realSetTimeout(callback, Math.ceil(Number(ms) / 1000), ...args)
+  try {
+    assert.equal((await fetchCatalogReference(candidate, { fetchImpl: slowAnswer })).reason, 'timeout_or_aborted', 'app: the window decides')
+    const untimed = await fetchCatalogReference(candidate, { fetchImpl: slowAnswer, untimed: true })
+    assert.equal(untimed.status, 'fetched', 'benchmark: the answer decides')
+    assert.equal(untimed.sha256, reference.sha256)
+    const aborted = new AbortController()
+    aborted.abort()
+    assert.equal((await fetchCatalogReference(candidate, { untimed: true, signal: aborted.signal, fetchImpl: async (_, init) => {
+      init.signal.throwIfAborted()
+    } })).reason, 'timeout_or_aborted', 'the caller signal still applies')
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+  }
+}
 
 // Exercise the actual worker method without constructing a desktop client or opening
 // network discovery. Its shared proof normalizer and oracle are real; only fetch is mocked.

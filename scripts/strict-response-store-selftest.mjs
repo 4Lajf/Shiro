@@ -500,6 +500,29 @@ try {
 
   console.log('per-host politeness (R5)')
 
+  await ok('the pacer keeps a gap timer referenced while attempts wait on it, and clears it when its queue empties', async () => {
+    // An unref'd timer let the event loop drain (the probe exited 0 mid-run) when every show
+    // waited on a gap, a back-off or a pause.
+    const timers = []
+    const setTimer = (fn, ms) => { const timer = setTimeout(fn, ms); timers.push({ timer, unrefCalls: 0 }); const t = timers.at(-1); timer.unref = () => { t.unrefCalls++; return timer }; return timer }
+    const pacing = { groups: { nyaa: { hosts: ['nyaa.si'], maxInFlight: 1, startGapMs: 30 } } }
+    const pacer = createHostPacer(pacing, { setTimer })
+    const first = await pacer.acquire('nyaa.si')
+    first()
+    const second = pacer.acquire('nyaa.si')
+    assert.equal(timers.length, 1, 'the second attempt waits on the gap timer')
+    ;(await second)()
+    assert.ok(timers.every(t => t.unrefCalls === 0), 'the gap timer is never unref-ed')
+    // A waiter that aborts leaves an empty queue: its timer is cleared, so an idle process is never held.
+    const held = pacer.acquire('nyaa.si')
+    ;(await held)()
+    const aborted = new AbortController()
+    const waiting = pacer.acquire('nyaa.si', aborted.signal)
+    aborted.abort(new Error('row_closed'))
+    await assert.rejects(waiting, /row_closed/)
+    assert.equal(pacer.stats().nyaa.queued, 0)
+  })
+
   await ok('the pacer: nyaa at most 2 in flight with a start gap, FIFO, unpaced hosts never wait, an abandoned wait leaves the queue', async () => {
     assert.equal(hostPacingGroup('nyaa.si'), 'nyaa')
     assert.equal(hostPacingGroup('sukebei.nyaa.si'), 'nyaa')
@@ -756,6 +779,125 @@ try {
       const key = responseStoreKey({ method: 'UDP', url })
       assert.ok(reader.get(key, 'A'), 'an unscoped answer is shared')
     }
+  })
+
+  await ok('F1: a tracker that refuses the connection across its 20 s window is a stored refusal: validated, replayed pinned and in re-execution', async () => {
+    const { STRICT_UNANSWERED_WINDOWS, STRICT_AUTOGRAB_TRANSPORT_V11 } = await import('./strict-transport-v11.mjs')
+    const { createReplayAnswerStore } = await import('./strict-replay.mjs')
+    const { openResponseStoreArchive } = await import('./strict-response-store.mjs')
+    const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
+    const liveDir = path.join(fresh('refused-live'), 'responses')
+    const pinDir = path.join(fresh('refused-pinned'), 'responses')
+    let clock = Date.UTC(2026, 9, 21, 12)
+    const now = () => clock
+    const transportOver = (store) => {
+      const t = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+      t.useAnswerStore({ store })
+      return t
+    }
+    const httpUrl = `http://refusing.tracker.example:6969/scrape?info_hash=${'%AB'.repeat(20)}`
+    const udpUrl = `udp://refusing.tracker.example:6969/scrape?info_hash=${'ab'.repeat(20)}`
+    let asks = 0
+    const ask = (t, method, behaviour) => t.servedOperation({ method, url: method === 'UDP' ? udpUrl : httpUrl, kind: 'announce_scrape',
+      freshness: true, unansweredAfterMs: STRICT_UNANSWERED_WINDOWS.announce_scrape, refusalIsOutcome: true,
+      operate: async () => {
+        asks++
+        if (behaviour === 'never') throw Object.assign(new Error('a replayed row asked the network'), { servedRetryable: false })
+        clock += 2_600
+        throw new Error(method === 'UDP' ? 'network: udp send ECONNREFUSED' : 'network: http ECONNREFUSED')
+      } })
+    const read = async (response) => isUnansweredOutcome(response.status, new Uint8Array(await response.clone().arrayBuffer())) ? 'refused' : `answer ${response.status}`
+    let liveLog
+    {
+      const store = openResponseStore({ dir: liveDir, now })
+      const live = transportOver(store)
+      live.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(live, 'GET', 'refuses')), 'refused')
+      // 2.6 s per attempt plus 1, 2 and 4 s of delays: the fourth attempt ends the 20 s window (never after two).
+      assert.equal(asks, 4, 'the same served window as a silence, not two attempts and not retry-until-patience')
+      assert.equal(await read(await ask(live, 'UDP', 'refuses')), 'refused', 'a UDP refusal (ECONNREFUSED) too')
+      assert.equal(asks, 8)
+      assert.equal(await read(await ask(live, 'GET', 'never')), 'refused', 'the row asks again: its stored outcome')
+      liveLog = live.takeOutOfRunTrace()
+      store.close()
+    }
+    const [httpRecord, udpRecord, again] = liveLog.requests
+    for (const record of [httpRecord, udpRecord]) {
+      assert.equal(record.unanswered.reason, 'tracker_refused')
+      assert.equal(record.attempts.length, 4)
+      assert.equal(record.unanswered.patienceMs, STRICT_UNANSWERED_WINDOWS.announce_scrape)
+      assert.ok(record.unanswered.elapsedMs + record.unanswered.nextDelayMs > STRICT_UNANSWERED_WINDOWS.announce_scrape)
+    }
+    assert.equal(again.store.from, 'run')
+    assert.equal(liveLog.deferred, null, 'a refusing tracker never defers the row')
+    assert.deepEqual(outOfRunTransportIssues(liveLog, { requireStore: true }), [], 'the report accepts it with the production window')
+    // Forgeries the report refuses: a refusal after a silence, a refusal decided before its window ended,
+    // another kind, a padded window.
+    const forged = (mutate) => { const log = structuredClone(liveLog); mutate(log.requests[0]); return outOfRunTransportIssues(log, { requireStore: true }) }
+    const refusedInvalid = ['out_of_run_transport_request_unanswered_invalid']
+    assert.deepEqual(forged(r => { r.attempts[0].error = 'network: http ETIMEDOUT' }), refusedInvalid)
+    assert.deepEqual(forged(r => { r.request.payload.kind = 'magnet_metadata' }), refusedInvalid)
+    assert.deepEqual(forged(r => { r.unanswered.elapsedMs += 1 }), refusedInvalid)
+    assert.deepEqual(forged(r => { r.unanswered.patienceMs = 60_000 }), refusedInvalid)
+    assert.deepEqual(forged(r => {
+      // Decided after three attempts (14.8 s served, next delay 4 s): the window had not ended (fix pass 3).
+      r.attempts.pop()
+      const last = r.attempts.at(-1)
+      r.unanswered.nextDelayMs = last.retryDelayMs
+      last.retryDelayMs = null
+      r.attemptCount = r.attempts.length
+      r.unanswered.elapsedMs = r.attempts.reduce((sum, a) => sum + a.durationMs + (a.retryDelayMs || 0), 0)
+    }), refusedInvalid)
+    const liveAsks = asks
+    {
+      // Pinned: the refusal replays from the source run's store; no network attempt.
+      const store = openResponseStore({ dir: pinDir, reuseFrom: liveDir, now })
+      const pinned = transportOver(store)
+      pinned.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(pinned, 'GET', 'never')), 'refused')
+      assert.equal(await read(await ask(pinned, 'UDP', 'never')), 'refused')
+      const log = pinned.takeOutOfRunTrace()
+      assert.deepEqual(log.requests.map(r => r.store.from), ['reuse', 'reuse'])
+      store.close()
+    }
+    {
+      // Re-execution (the report's replay-only store): the row's own recorded refusal, nothing asked.
+      const replay = createReplayAnswerStore(openResponseStoreArchive(liveDir))
+      replay.beginRow({ strictReplay: { transport: { version: STRICT_AUTOGRAB_TRANSPORT_V11, requests: [], outOfRun: liveLog, responseStore: liveLog.responseStore } } })
+      const t = transportOver(replay)
+      t.takeOutOfRunTrace({ rowStart: true, rowId: 'A' })
+      assert.equal(await read(await ask(t, 'GET', 'never')), 'refused')
+      assert.equal(await read(await ask(t, 'UDP', 'never')), 'refused')
+      assert.equal(replay.takeMisses().length, 0)
+      t.takeOutOfRunTrace()
+    }
+    assert.equal(asks, liveAsks, 'pinned and re-executed rows asked nothing')
+  })
+
+  await ok('a nyaa Elasticsearch-backend 400 is never kept as an answer, and one an older store kept is never served', async () => {
+    const ES_TIMEOUT = 'Elasticsearch has encountered an error: ConnectionTimeout caused by - ReadTimeoutError(Read timed out. (read timeout=10))'
+    const bytes = new TextEncoder().encode(ES_TIMEOUT)
+    const url = 'https://nyaa.si/?page=rss&c=1_2&f=0&q=strained'
+    const key = responseStoreKey({ url })
+    const dir = fresh('backend-error')
+    const store = openResponseStore({ dir, lane: 'main' })
+    assert.throws(() => store.put({ key, method: 'GET', url, status: 400, bytes, attempts: 1 }), /response_store_entry_backend_error/)
+    assert.equal(store.lookup(key), null)
+    store.close()
+    // An older store kept one (written by hand here, as a9a31872..f6e4cf33 did): a miss, so the network is asked.
+    const sha = createHash('sha256').update(bytes).digest('hex')
+    fs.mkdirSync(path.join(dir, 'bodies', sha.slice(0, 2)), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'bodies', sha.slice(0, 2), `${sha}.gz`), (await import('node:zlib')).gzipSync(bytes))
+    fs.appendFileSync(path.join(dir, 'index-old.jsonl'), JSON.stringify({ v: 1, key, method: 'GET', url, status: 400, headers: {}, finalUrl: null,
+      bodySha256: sha, byteLength: bytes.byteLength, fetchedAt: new Date(realNow()).toISOString(), attempts: 1, origin: 'network', lane: 'old' }) + '\n')
+    const again = openResponseStore({ dir, lane: 'main' })
+    assert.equal(again.lookup(key), null, 'never served from the run store')
+    again.close()
+    const pinnedDir = path.join(fresh('backend-error-pinned'), 'responses')
+    const pinned = openResponseStore({ dir: pinnedDir, lane: 'main', reuseFrom: dir })
+    assert.equal(pinned.lookup(key), null, 'never served from a --reuse-from store')
+    pinned.close()
   })
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true })

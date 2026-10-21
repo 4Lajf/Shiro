@@ -76,6 +76,7 @@ function parseBaseSeriesMapping (reference, candidate, target, manifest) {
     baseAnilistId: prequel.id, baseAnidbAid: row.mappings.anidb_id }
 }
 
+/** `options`: `{ fetchImpl, signal, untimed }` as `fetchCatalogReference`. */
 export async function enrichBaseSeriesMapping (reference, candidate, target, manifest, options = {}) {
   if (reference?.baseSeriesMapping || (!needsBaseSeriesMapping(reference, candidate, target, manifest) &&
       !needsPrequelBaseMapping(reference, candidate, target, manifest))) return reference
@@ -173,13 +174,13 @@ export function needsRuntimeOwnershipCatalogReference (candidate, target, manife
     verification?.verdict === 'verified' && verification.infoHashMatches === true &&
     verification.selectedFileIndexes?.length === 1 && verification.conflicts?.length === 0
 }
-export async function fetchRuntimeOwnershipCatalogReference (candidate, { target, manifest, fetchImpl = globalThis.fetch, signal } = {}) {
+export async function fetchRuntimeOwnershipCatalogReference (candidate, { target, manifest, fetchImpl = globalThis.fetch, signal, untimed = false } = {}) {
   if (!runtimeOwnershipCatalogReferenceEligible(candidate, target, manifest)) return null
   const source = runtimeSourceEligible(candidate, target, manifest)
   const url = source ? animetoshoCatalogReferenceUrl(candidate) : nyaaCatalogReferenceUrl(candidate)
   return fetchReferenceBody({ version: source ? ANIMETOSHO_CATALOG_REFERENCE_VERSION : CATALOG_REFERENCE_VERSION, url },
     source ? 'json' : 'html', source ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES,
-    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal })
+    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal, untimed })
 }
 
 /** Parse the site-owned hash header and uploader description, excluding comments. */
@@ -242,24 +243,29 @@ export function catalogReferenceTarget (reference, candidate, target, manifest) 
   } }
 }
 
-/** One bounded GET after ordinary file verification. A failure remains visible evidence. */
-export async function fetchCatalogReference (candidate, { target, fetchImpl = globalThis.fetch, signal } = {}) {
+/**
+ * One bounded GET after ordinary file verification. A failure remains visible evidence.
+ * `untimed` (the strict benchmark's answer-driven transport only; the app never passes it): no
+ * wall-clock window of its own, because the transport owns every timeout and retry, so whether an
+ * answer is used never depends on how busy the process was. The caller's `signal` still applies.
+ */
+export async function fetchCatalogReference (candidate, { target, fetchImpl = globalThis.fetch, signal, untimed = false } = {}) {
   const source = sourceCatalogTargetEligible(target)
   const url = source ? animetoshoCatalogReferenceUrl(candidate) : nyaaCatalogReferenceUrl(candidate)
   if (!url) return null
   const base = { version: source ? ANIMETOSHO_CATALOG_REFERENCE_VERSION : CATALOG_REFERENCE_VERSION, url }
   const maxBytes = source ? ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES : CATALOG_REFERENCE_MAX_BYTES
   return fetchReferenceBody(base, source ? 'json' : 'html', maxBytes,
-    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal })
+    source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal, untimed })
 }
 
-async function fetchReferenceBody (base, bodyKey, maxBytes, timeoutMs, { fetchImpl = globalThis.fetch, signal } = {}) {
+async function fetchReferenceBody (base, bodyKey, maxBytes, timeoutMs, { fetchImpl = globalThis.fetch, signal, untimed = false } = {}) {
   const url = base.url
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
   if (signal?.aborted) abort()
-  const timer = setTimeout(abort, timeoutMs)
+  const timer = untimed === true ? null : setTimeout(abort, timeoutMs)
   let reader
   try {
     controller.signal.throwIfAborted()

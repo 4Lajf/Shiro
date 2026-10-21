@@ -98,7 +98,7 @@ export async function withCascadeToken (operation) {
  * @param {typeof STRICT_HOST_PACING} [pacing]
  * @param {Parameters<typeof createHostPacer>[1]} [opts] the local pacer's options (pauses carried between passes)
  * @returns {{ acquire: (host: string, signal?: AbortSignal | null, opts?: { reportsStart?: boolean }) => Promise<() => void>,
- *   noteOutcome: (host: string, outcome: { failed?: boolean, retryAfterMs?: number | null }) => void }}
+ *   noteOutcome: (host: string, outcome: { failed?: boolean, neutral?: boolean, retryAfterMs?: number | null }) => void }}
  */
 export function createRunHostPacer (pacing = STRICT_HOST_PACING, opts = {}) {
   if (!isLaneWorker()) return createHostPacer(pacing, opts)
@@ -134,9 +134,9 @@ export function createRunHostPacer (pacing = STRICT_HOST_PACING, opts = {}) {
         granted.then((release) => { signal.removeEventListener('abort', onAbort); if (release) resolve(release) }, reject)
       })
     },
-    noteOutcome (host, { failed = false, retryAfterMs = null } = {}) {
+    noteOutcome (host, { failed = false, neutral = false, retryAfterMs = null } = {}) {
       if (!hostScheduleGroup(host, pacing) || !process.connected) return
-      process.send({ type: 'host-outcome', host: String(host), failed: failed === true,
+      process.send({ type: 'host-outcome', host: String(host), failed: failed === true, neutral: neutral === true,
         retryAfterMs: Number.isFinite(retryAfterMs) ? retryAfterMs : null })
     }
   }
@@ -290,7 +290,7 @@ export async function runProbeLanes ({
         const held = slots.get(message.slot)
         if (held?.worker === worker) held.release.started?.(Number.isFinite(message.atMs) ? message.atMs : undefined)
       } else if (message?.type === 'host-outcome') {
-        pacer.noteOutcome(String(message.host || ''), { failed: message.failed === true,
+        pacer.noteOutcome(String(message.host || ''), { failed: message.failed === true, neutral: message.neutral === true,
           retryAfterMs: Number.isFinite(message.retryAfterMs) ? message.retryAfterMs : null })
       } else if (message?.type === 'host-release') {
         const held = slots.get(message.slot)

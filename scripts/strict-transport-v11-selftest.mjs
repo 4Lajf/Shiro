@@ -270,6 +270,50 @@ await ok('R1: nyaa.si is never answered by NyaaCacheV2 in benchmark mode; a defi
   assert.ok(answerDrivenTraceIssues(withBreaker, { policy: h.policy }).includes('transport_skip_reason_invalid'))
 })
 
+await ok('a nyaa 400 that is its Elasticsearch backend failing (not the query refused) is retried until served; the report refuses one kept as final', async () => {
+  // The live body (speed pass, 33 of 450 searches at ~6 nyaa starts/s): nyaa's search backend timed out.
+  const ES_TIMEOUT = "Elasticsearch has encountered an error: ConnectionTimeout caused by - ReadTimeoutError(HTTPConnectionPool(host='localhost', port=9200): Read timed out. (read timeout=10))"
+  const ES_REFUSED = "Elasticsearch has encountered an error: RequestError(400, 'search_phase_execution_exception', 'Failed to parse query')"
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: nyaaUrl('x'), status: 400, bytes: new TextEncoder().encode(ES_TIMEOUT) }), true)
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: nyaaUrl('x'), status: 400, bytes: new TextEncoder().encode(ES_REFUSED) }), false, 'the query itself refused')
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: nyaaUrl('x'), status: 400, bytes: new TextEncoder().encode('<h1>Bad Request</h1>') }), false)
+  assert.equal(v11.nyaaBackendErrorAnswer({ url: 'https://releases.moe/x', status: 400, bytes: new TextEncoder().encode(ES_TIMEOUT) }), false, 'nyaa and sukebei only')
+  const url = nyaaUrl('Strained Show')
+  const h = servedHarness({ answer: (u, n) => u === url ? (n === 1 ? reply(400, ES_TIMEOUT, { 'content-type': 'text/html' }) : reply(200, ONE_ROW)) : reply(404) })
+  const run = h.transport.beginRun({ targetId: 7 })
+  const searched = await h.transport.seasonal.searchNyaa('Strained Show', { domain: 'nyaa.si', category: '1_2' })
+  const trace = await h.transport.endRun(run)
+  assert.equal(searched.ok, true)
+  assert.equal(searched.items.length, 1, 'the rows nyaa serves once its backend answers, never "no rows"')
+  assert.deepEqual(h.seen, [url, url])
+  const [record] = trace.requests
+  assert.deepEqual(record.attempts.map(a => [a.status, a.retryable]), [[400, true], [200, false]])
+  assert.match(record.attempts[0].error, /nyaa_backend_error/)
+  assert.equal(servedRequestIssue(record, { policy: h.policy }), null)
+  assert.equal(nyaaSearchQueryRefused(record), false)
+  assert.equal(trace.sourceHealth.verdict, 'healthy')
+  // A real refusal (the query itself) stays nyaa's answer: no rows, not retried.
+  const hr = servedHarness({ answer: () => reply(400, ES_REFUSED) })
+  const runR = hr.transport.beginRun({ targetId: 8 })
+  const refused = await hr.transport.seasonal.searchNyaa('Odd Query', { domain: 'nyaa.si', category: '1_2' })
+  const refusedTrace = await hr.transport.endRun(runR)
+  assert.deepEqual(refused, { ok: true, items: [] })
+  assert.equal(hr.seen.length, 1)
+  assert.equal(nyaaSearchQueryRefused(refusedTrace.requests[0]), true)
+  // The report reads the stored body of a final refusal: a backend failure kept as final is refused.
+  const bodies = new Map([[createHash('sha256').update(ES_REFUSED).digest('hex'), new TextEncoder().encode(ES_REFUSED)],
+    [createHash('sha256').update(ES_TIMEOUT).digest('hex'), new TextEncoder().encode(ES_TIMEOUT)]])
+  const storedBody = sha => bodies.get(sha) || null
+  assert.deepEqual(answerDrivenTraceIssues(refusedTrace, { policy: hr.policy, storedBody }), [])
+  const forged = structuredClone(refusedTrace)
+  const esSha = createHash('sha256').update(ES_TIMEOUT).digest('hex')
+  Object.assign(forged.requests[0], { sha256: esSha, byteLength: ES_TIMEOUT.length })
+  Object.assign(forged.requests[0].attempts[0], { sha256: esSha, byteLength: ES_TIMEOUT.length })
+  assert.ok(answerDrivenTraceIssues(forged, { policy: hr.policy, storedBody }).includes('transport_nyaa_backend_error_final'))
+  assert.ok(answerDrivenTraceIssues(forged, { policy: hr.policy, storedBody: () => null }).includes('transport_nyaa_refusal_body_missing'),
+    'a refusal whose body cannot be read is not accepted on trust')
+})
+
 await ok('report: a v11 row given a verdict although its cascade ended nyaa_unavailable (or a request was deferred) is flagged', async () => {
   const v11Row = (status, { cascade = {}, deferred = null } = {}) => ({ status, strictReplay: {
     transport: { version: STRICT_AUTOGRAB_TRANSPORT_V11, deferred, outOfRun: { deferred: null } }, cascade } })
@@ -613,6 +657,119 @@ await ok('R4: a v4 tracker that answers its second attempt is served whatever th
   const backedOff = await outcome(6)
   assert.deepEqual(fresh, { attempts: 2, outcome: 'answer 200' })
   assert.deepEqual(backedOff, fresh, 'the back-off changed when attempt 2 was sent, never whether its answer is used')
+})
+
+await ok('F1: a refused tracker is labelled so only after the same 20 s window as a silence; only a refusal or a timeout is neutral for the host back-off; search hosts unchanged', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { openResponseStore } = await import('./strict-response-store.mjs')
+  const { createHostPacer } = await import('./strict-host-pacing.mjs')
+  const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
+  const { servedRefusalError, servedNoReplyAttempt, STRICT_REFUSED_REASON } = v11
+  // The classifier: connection-level, definitive failures only. A lost route is this machine's own network
+  // (never a refusal); a UDP reset never reaches Node on Windows (a closed UDP port is a silence there).
+  for (const [error, method, refused] of [
+    ['network: http ECONNREFUSED', 'GET', true], ['network: http EHOSTUNREACH', 'GET', false], ['network: http ENETUNREACH', 'GET', false],
+    ['network: udp send ENETUNREACH 198.51.100.9:6969', 'UDP', false],
+    ['network: http ERR_TLS_CERT_ALTNAME_INVALID', 'GET', true], ['network: http CERT_HAS_EXPIRED', 'GET', true], ['network: http EPROTO', 'GET', true],
+    ['network: udp recvmsg ECONNRESET', 'UDP', false], ['network: udp send ECONNREFUSED', 'UDP', true],
+    ['network: http ECONNRESET', 'GET', false], ['network: http ETIMEDOUT', 'GET', false], ['network: udp deadline', 'UDP', false],
+    ['network: dns EAI_AGAIN', 'UDP', false], ['HTTP 521', 'GET', false], ['timeout:10000ms', 'GET', false], ['ECONNREFUSED', 'GET', false]
+  ]) assert.equal(servedRefusalError(error, method), refused, `${error} (${method})`)
+  // No reply: a refusal or a timeout only (these alone are neutral for the host back-off).
+  for (const [attempt, method, noReply] of [
+    [{ error: 'network: http ECONNREFUSED' }, 'GET', true], [{ error: 'network: udp deadline' }, 'UDP', true],
+    [{ error: 'network: http ABORT_ERR' }, 'GET', true], [{ error: 'network: http TimeoutError' }, 'GET', true],
+    [{ error: 'network: http ETIMEDOUT' }, 'GET', true], [{ error: 'timeout:30000ms', timeout: true }, 'GET', true],
+    [{ error: 'network: http ECONNRESET' }, 'GET', false], [{ error: 'network: http EPIPE' }, 'GET', false],
+    [{ error: 'network: http fetch_failed' }, 'GET', false], [{ error: 'network: udp send ENETUNREACH' }, 'UDP', false],
+    [{ error: 'HTTP 521', status: 521 }, 'GET', false], [{ error: 'network: http ECONNREFUSED', status: 200 }, 'GET', false]
+  ]) assert.equal(servedNoReplyAttempt(attempt, method), noReply, `${attempt.error} (${method})`)
+  const run = async ({ errors, priorFailures = 0 }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-tracker-refused-'))
+    try {
+      let clock = Date.UTC(2026, 9, 21, 12)
+      const now = () => clock
+      const pacer = createHostPacer(undefined, { now, setTimer: (fn, ms) => { clock += Math.max(0, ms); return setTimeout(fn, 0) } })
+      const host = 'refusing.tracker.example'
+      for (let i = 0; i < priorFailures; i++) {
+        const release = await pacer.acquire(host, null, { reportsStart: true })
+        release.started()
+        release()
+        pacer.noteOutcome(host, { failed: true })
+      }
+      const before = pacer.stats()[`host:${host}`]?.backoffMs ?? 0
+      const transport = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+      const store = openResponseStore({ dir })
+      transport.useAnswerStore({ store, hostPacer: pacer })
+      transport.takeOutOfRunTrace({ rowStart: true, rowId: 1 })
+      let n = 0
+      const response = await transport.servedOperation({
+        method: 'GET', url: `http://${host}:6969/scrape?info_hash=${'%CD'.repeat(20)}`, kind: 'announce_scrape', pacingHost: host,
+        freshness: true, unansweredAfterMs: STRICT_UNANSWERED_WINDOWS.announce_scrape, refusalIsOutcome: true,
+        operate: async () => {
+          const error = errors[Math.min(n, errors.length - 1)]
+          n++
+          clock += error === 'network: http ETIMEDOUT' ? 10_000 : /ECONNREFUSED|ECONNRESET|ENETUNREACH/.test(String(error)) ? 3 : 2_600
+          // A number is an HTTP answer with that status (a 5xx: the tracker answered, overloaded).
+          if (typeof error === 'number') return { status: error, bytes: new TextEncoder().encode('busy') }
+          throw new Error(error)
+        }
+      })
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      const log = transport.takeOutOfRunTrace()
+      store.close()
+      assert.deepEqual(outOfRunTransportIssues(log, { requireStore: true }), [])
+      return { attempts: n, silence: isUnansweredOutcome(response.status, bytes), reason: log.requests[0].unanswered?.reason,
+        backoffBefore: before, backoffAfter: pacer.stats()[`host:${host}`].backoffMs }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  // A tracker refusing every connection (anidex.moe live): labelled `tracker_refused` when the same served
+  // window as a silence ends (fast refusals: 1+2+4+8 s of delays, five asks), never after two asks.
+  const refused = await run({ errors: ['network: http ECONNREFUSED'] })
+  assert.deepEqual(refused, { attempts: 5, silence: true, reason: STRICT_REFUSED_REASON, backoffBefore: 0, backoffAfter: 0 })
+  const refusedAfterBackoff = await run({ errors: ['network: http ECONNREFUSED'], priorFailures: 4 })
+  assert.equal(refusedAfterBackoff.backoffAfter, refusedAfterBackoff.backoffBefore, 'a refusal neither grows nor resets the back-off')
+  assert.equal(refusedAfterBackoff.reason, STRICT_REFUSED_REASON)
+  // A tracker that refuses for about a second (a restart) and then answers: its answer is used.
+  const restart = await run({ errors: ['network: http ECONNREFUSED', 'network: http ECONNREFUSED', 200] })
+  assert.deepEqual({ attempts: restart.attempts, silence: restart.silence, reason: restart.reason }, { attempts: 3, silence: false, reason: undefined })
+  // This machine losing its route for a second is no refusal, and the tracker's later answer is used.
+  const blip = await run({ errors: ['network: http ENETUNREACH', 'network: http ENETUNREACH', 200] })
+  assert.deepEqual({ attempts: blip.attempts, silence: blip.silence }, { attempts: 3, silence: false })
+  const lostRoute = await run({ errors: ['network: http ENETUNREACH'] })
+  assert.equal(lostRoute.reason, REQUEST_DEFERRED_REASON, 'a lost route is a silence, never a refusal')
+  // An overloaded tracker resetting connections fast still backs its host off (politeness), every row.
+  const resetting = await run({ errors: ['network: http ECONNRESET'] })
+  assert.equal(resetting.reason, REQUEST_DEFERRED_REASON)
+  assert.ok(resetting.backoffAfter > resetting.backoffBefore, 'a fast ECONNRESET grows the back-off')
+  const resettingAfterBackoff = await run({ errors: ['network: http ECONNRESET'], priorFailures: 3 })
+  assert.ok(resettingAfterBackoff.backoffAfter > resettingAfterBackoff.backoffBefore, 'a fast ECONNRESET keeps growing the back-off')
+  // A silence first, then refusals: not a refusal; the silence window decides (served time, 20 s).
+  const mixed = await run({ errors: ['network: http ETIMEDOUT', 'network: http ECONNREFUSED'] })
+  assert.equal(mixed.reason, REQUEST_DEFERRED_REASON)
+  assert.ok(mixed.attempts > 2)
+  // No reply at all (a silence) is neutral for the back-off too: the window, not the back-off, bounds the asks.
+  const silent = await run({ errors: ['network: http ETIMEDOUT'], priorFailures: 2 })
+  assert.equal(silent.reason, REQUEST_DEFERRED_REASON)
+  assert.equal(silent.backoffAfter, silent.backoffBefore, 'a silent tracker neither grows nor resets the back-off')
+  // A tracker that answers 5xx (overloaded) still backs its host off.
+  const busy = await run({ errors: [521] })
+  assert.equal(busy.reason, REQUEST_DEFERRED_REASON)
+  assert.ok(busy.backoffAfter > busy.backoffBefore, 'an HTTP 5xx answer grows the back-off')
+  // Only the tracker kinds opt in; a search, a magnet or an existence check keeps retry-until-served.
+  const h = servedHarness({ answer: () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }),
+    policy: { patienceMs: 5_000 } })
+  await assert.rejects(h.transport.servedOperation({ method: 'MAGNET', url: `magnet:?xt=urn:btih:${'12'.repeat(20)}`, kind: 'magnet_metadata',
+    unansweredAfterMs: 60_000, refusalIsOutcome: true, operate: async () => { throw new Error('network: http ECONNREFUSED') } }), /strict_transport_refusal_outcome_invalid/)
+  h.transport.takeOutOfRunTrace({ rowStart: true })
+  await assert.rejects(h.transport.fetchPostCascadeVerification('https://nyaa.si/view/1'), /request_deferred:patience_exhausted/)
+  const searchLog = h.transport.takeOutOfRunTrace()
+  assert.ok(searchLog.requests[0].attempts.length > 2 && searchLog.requests[0].unanswered == null, 'nyaa keeps retry-until-served')
 })
 
 await ok('R2/R8: a tracker scrape retried until served still binds to its receipt (profile v14)', async () => {

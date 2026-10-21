@@ -5,18 +5,24 @@
 import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
 import { parseEpisodeField, allowSingleFileEpisodeFallback } from '@/modules/seasonal/grab/episodeField.js'
 import { status } from '@/modules/networking.js'
+import { scopedState } from '@/modules/scopedState.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seadex')
 const SEADEX_ENTRIES = 'https://releases.moe/api/collections/entries/records'
 const CACHE_TTL_MS = 60 * 60 * 1000
 
-/** @type {Map<number, { at: number, torrents: SeaDexTorrentMeta[] }>} */
-const cache = new Map()
-// A host-level timeout can abandon a fetch while its production parser continues in the
-// background. Resetting an audit row must therefore invalidate eventual writes as well as
-// clearing the values already present.
-let cacheRevision = 0
+/**
+ * The response cache and its revision. A host-level timeout can abandon a fetch while its
+ * production parser continues in the background. Resetting an audit row must therefore
+ * invalidate eventual writes (`revision`) as well as clearing the values already present.
+ * The app keeps one per process; the strict benchmark keeps one per show (scopedState.js).
+ * @typedef {{ cache: Map<number, { at: number, torrents: SeaDexTorrentMeta[] }>, revision: number }} SeadexCacheState
+ */
+/** @type {SeadexCacheState} */
+const processCache = { cache: new Map(), revision: 0 }
+/** @returns {SeadexCacheState} */
+const cacheState = () => scopedState('seadex', () => ({ cache: new Map(), revision: 0 }), processCache)
 
 /**
  * Clear the process-local SeaDex response cache.
@@ -28,8 +34,9 @@ let cacheRevision = 0
  * here avoids a benchmark reaching into module internals.
  */
 export function resetSeadexCacheForTest () {
-  cacheRevision++
-  cache.clear()
+  const state = cacheState()
+  state.revision++
+  state.cache.clear()
 }
 
 /**
@@ -96,9 +103,10 @@ export async function fetchSeadexTorrents (anilistId) {
   const id = Number(anilistId)
   if (!Number.isFinite(id) || id <= 0) return []
   if (status.value === 'offline') return []
-  const startedAtRevision = cacheRevision
+  const state = cacheState()
+  const startedAtRevision = state.revision
 
-  const cached = cache.get(id)
+  const cached = state.cache.get(id)
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.torrents
 
   try {
@@ -120,13 +128,13 @@ export async function fetchSeadexTorrents (anilistId) {
     // A stale continuation must not repopulate an entry that an independent strict replay
     // just cleared. Returning an empty old result is safer than smuggling its SeaDex facts
     // into the next target without a trace.
-    if (startedAtRevision !== cacheRevision) return []
-    cache.set(id, { at: Date.now(), torrents })
+    if (startedAtRevision !== state.revision) return []
+    state.cache.set(id, { at: Date.now(), torrents })
     debug(`SeaDex alID=${id}: ${torrents.length} public torrents`)
     return torrents
   } catch (e) {
     debug(`SeaDex fetch failed for alID=${id}`, e?.message || e)
-    if (startedAtRevision !== cacheRevision) return []
+    if (startedAtRevision !== state.revision) return []
     return cached?.torrents || []
   }
 }

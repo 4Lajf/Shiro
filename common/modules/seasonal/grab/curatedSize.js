@@ -14,6 +14,7 @@ import parseTorrent from 'parse-torrent'
 import { sizeToBytes } from './rankCandidates.js'
 import { isHttpTorrentMetadataUrl } from './torrentId.js'
 import Debug from 'debug'
+import { scopedState } from '../../scopedState.js'
 
 const debug = Debug('ui:seasonal:curatedSize')
 
@@ -55,7 +56,7 @@ const CURATED_SIZE_REPLAY_OUTCOME_SET = new Set(CURATED_SIZE_REPLAY_OUTCOMES)
  * 404s or times out will do it again, and retrying on every poll is how a 4-second timeout
  * turns into a permanent tax on grabbing.
  *
- * @type {Map<string, {
+ * @type {{ cache: Map<string, {
  *   cacheKey: string,
  *   metadataUrl: string,
  *   basename: string,
@@ -63,18 +64,21 @@ const CURATED_SIZE_REPLAY_OUTCOME_SET = new Set(CURATED_SIZE_REPLAY_OUTCOMES)
  *   outcome: string,
  *   status: number | null,
  *   parsedBytes: number
- * }>}
+ * }>, revision: number }}
  */
-const sizeCache = new Map()
+const processSizes = { cache: new Map(), revision: 0 }
 // A timed-out/aborted hydrate can still settle after a benchmark has moved to its next
-// independent row. Revision-guard every eventual write so a late zero failure cannot poison
-// that later row's restored preflight state.
-let sizeCacheRevision = 0
+// independent row. Revision-guard every eventual write (`revision`) so a late zero failure
+// cannot poison that later row's restored preflight state. The app keeps one cache per
+// process; the strict benchmark keeps one per show (scopedState.js).
+/** @returns {typeof processSizes} */
+const sizeState = () => scopedState('curated_size', () => ({ cache: new Map(), revision: 0 }), processSizes)
 
 /** Test seam — the cache is process-lifetime and would leak between cases otherwise. */
 export function resetCuratedSizeCacheForTest () {
-  sizeCacheRevision++
-  sizeCache.clear()
+  const sizes = sizeState()
+  sizes.revision++
+  sizes.cache.clear()
 }
 
 /**
@@ -187,7 +191,7 @@ function canonicalCuratedSizeCacheSnapshot (value) {
 export function snapshotCuratedSizeCacheForReplay () {
   return canonicalCuratedSizeCacheSnapshot({
     version: CURATED_SIZE_REPLAY_SNAPSHOT_VERSION,
-    entries: [...sizeCache.values()]
+    entries: [...sizeState().cache.values()]
   })
 }
 
@@ -203,9 +207,10 @@ export function installCuratedSizeCacheSnapshotForReplay (snapshot) {
   const canonical = canonicalCuratedSizeCacheSnapshot(snapshot)
   if (!canonical) return { ok: false, reason: 'curated_size_snapshot_invalid' }
   const next = new Map(canonical.entries.map((entry) => [entry.cacheKey, entry]))
-  sizeCacheRevision++
-  sizeCache.clear()
-  for (const [key, entry] of next) sizeCache.set(key, entry)
+  const sizes = sizeState()
+  sizes.revision++
+  sizes.cache.clear()
+  for (const [key, entry] of next) sizes.cache.set(key, entry)
   return { ok: true, snapshot: canonical }
 }
 
@@ -304,9 +309,10 @@ async function sizeFromTorrentUrl (url, title, opts = {}) {
   const basename = basenameKey(title)
   if (!doFetch || !metadataUrl) return 0
   const cacheKey = curatedSizeCacheKey(metadataUrl, basename)
-  const cached = sizeCache.get(cacheKey)
+  const sizes = sizeState()
+  const cached = sizes.cache.get(cacheKey)
   if (cached) return cached.parsedBytes
-  const startedAtRevision = sizeCacheRevision
+  const startedAtRevision = sizes.revision
   const remember = (outcome, status, parsedBytes) => {
     const entry = curatedSizeReplayEntry({
       metadataUrl,
@@ -315,7 +321,7 @@ async function sizeFromTorrentUrl (url, title, opts = {}) {
       status,
       parsedBytes: Number.isFinite(parsedBytes) && parsedBytes > 0 ? parsedBytes : 0
     })
-    if (startedAtRevision === sizeCacheRevision) sizeCache.set(cacheKey, entry)
+    if (startedAtRevision === sizes.revision) sizes.cache.set(cacheKey, entry)
     return entry.parsedBytes
   }
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null

@@ -60,9 +60,15 @@ import {
   STRICT_OUT_OF_RUN_TRANSPORT_VERSION,
   STRICT_SOURCE_HEALTH_V3,
   STRICT_UNANSWERED_MIN_ATTEMPTS,
+  STRICT_REFUSED_REASON,
+  STRICT_REFUSAL_KINDS,
+  servedRefusalError,
+  servedNoReplyAttempt,
   answerDrivenSearchCounted,
   answerDrivenSearchFailureReason,
   NYAA_QUERY_REFUSED_STATUSES,
+  NYAA_BACKEND_ERROR,
+  nyaaBackendErrorAnswer,
   isServedRetryableError,
   isServedRetryableStatus,
   parseRetryAfterMs,
@@ -101,9 +107,13 @@ export const STRICT_TRANSPORT_RETRY_DELAY_MS = 400
 export const STRICT_TRANSPORT_SHUTDOWN_WAIT_MS = 2_000
 /** v11: the status a recorded non-answer is stored and served with (see `servedOperation`'s `unansweredAfterMs`). */
 export const UNANSWERED_STATUS = 410
-/** The stored body of a recorded non-answer: what the last attempt saw. @param {unknown} lastError */
-export function unansweredBody (lastError) {
-  return new TextEncoder().encode(JSON.stringify({ unanswered: REQUEST_DEFERRED_REASON, lastError: String(lastError || 'not_served').slice(0, 200) }))
+/**
+ * The stored body of a recorded non-answer: what the last attempt saw, and (a refusal, F1) why it ended.
+ * @param {unknown} lastError @param {string | null} [reason] `STRICT_REFUSED_REASON` for a refused tracker
+ */
+export function unansweredBody (lastError, reason = null) {
+  return new TextEncoder().encode(JSON.stringify({ unanswered: REQUEST_DEFERRED_REASON, ...(reason ? { reason: String(reason) } : {}),
+    lastError: String(lastError || 'not_served').slice(0, 200) }))
 }
 /** Whether a served operation's Response is a recorded non-answer. @param {Uint8Array} bytes @param {number} status */
 export function isUnansweredOutcome (status, bytes) {
@@ -112,6 +122,11 @@ export function isUnansweredOutcome (status, bytes) {
 }
 /** v11: how often a lane waiting on another lane's claimed key looks for its stored answer. */
 const STORE_CLAIM_POLL_MS = 100
+/**
+ * The egress pool's code for an origin answer it would not keep (an IP literal in it: strict-egress.mjs
+ * `STRICT_EGRESS_IP_IN_ANSWER`). The origin DID answer, so it is not a proxy-level failure.
+ */
+const STRICT_EGRESS_IP_IN_ANSWER_CODE = 'EGRESS_IP_IN_ANSWER'
 // v9: nyaa.si stays the primary search and NyaaCacheV2 answers only a failed nyaa.si request
 // (the failed record names its fallback in `recoveredBy`); Anime Tosho NEW's Torznab route by
 // MAL id runs first; the `.org` archive route is gone; the Anime Tosho hosts sit behind the
@@ -231,6 +246,15 @@ function settleWithin (promises, ms) {
     const timer = setTimeout(() => finish(false), ms)
     Promise.allSettled(promises).then(() => finish(true))
   })
+}
+
+/**
+ * The in-flight and run-claim key of a stored request: its store key, or, for a row-scoped answer,
+ * sha256 of (store key, scope), so rows never wait on each other's measurements.
+ * @param {string} key @param {unknown} scope
+ */
+function scopedClaimKey (key, scope) {
+  return typeof scope === 'string' && scope ? createHash('sha256').update(`${key}\u0000scope\u0000${scope}`).digest('hex') : key
 }
 
 /** @param {Uint8Array} bytes */
@@ -555,12 +579,30 @@ export function strictSearchSourceHealth (trace) {
  *   sleepImpl?: (ms: number) => Promise<void>,
  *   random?: () => number,
  *   responseStore?: any,
- *   hostPacer?: { acquire: (host: string, signal?: AbortSignal | null) => Promise<() => void> } | null
+ *   hostPacer?: { acquire: (host: string, signal?: AbortSignal | null) => Promise<() => void> } | null,
+ *   egress?: { choices?: (host: string) => (() => string[]) | null, route?: (host: string) => string | null,
+ *     noteOutcome?: (outcome: any) => void, fetch: (request: any) => Promise<Response> } | null,
+ *   torrentCache?: { candidate: (url: string) => boolean, lookup: (url: string) => Promise<any>,
+ *     remember: (url: string, bytes: Uint8Array) => Promise<boolean> } | null,
+ *   seadexDatabase?: { handles: (url: string) => boolean, responseFor: (url: string) => Promise<Uint8Array> } | null
  * }} [opts]  `deterministic: true` records transport v11 (answer-driven, see the version
  *   notes above); without it the transport is exactly v10. `servedRetryPolicy`, `sleepImpl`
  *   and `random` are test seams for v11 (a certified trace must carry the default policy).
  *   `responseStore` (scripts/strict-response-store.mjs) and `hostPacer`
  *   (scripts/strict-host-pacing.mjs) are v11 only; `useAnswerStore` sets them later.
+ *   Benchmark egress pool (C2 of SPEC-CONCURRENCY.md, v11 only, `--egress-pool`): `egress` is one
+ *   show's view of the pool (`.local/scripts/strict-egress.mjs`): a network attempt to a pooled host
+ *   goes out through one of `egress.choices(host)`, the one the run's pacer grants first (speed pass
+ *   S1: any free IP; its label is recorded as the request's `egress`), and takes that egress's pacing
+ *   slot (an egress with only `route(host)` keeps a single binding); `torrentCache` serves a `.torrent` from the cross-run store instead
+ *   of the network; `seadexDatabase` answers a per-show SeaDex request from the run's one listing.
+ *   The egress and the SeaDex listing never change which requests are made or which answers are
+ *   used. The torrent store is the one documented deviation: an immutable nyaa `/download/<id>.torrent`
+ *   is answered with the bytes an earlier run was served for that URL (verified against their info
+ *   hash), even if nyaa has deleted the torrent since; such an answer is recorded with
+ *   `store.from: 'torrent-store'` and `torrentStore.infoHash`, stored in this run's response store
+ *   (so a resume, a pinned rerun and the re-execution read the same bytes), and whether the torrent
+ *   still exists is the delivery walk's own fresh nyaa view check, which is never answered from it.
  */
 export function createStrictAutoGrabTransport (opts = {}) {
   // Capture both before `install()` wraps global fetch. Adapter calls deliberately keep this
@@ -592,8 +634,17 @@ export function createStrictAutoGrabTransport (opts = {}) {
   if (!deterministic && (opts.responseStore || opts.hostPacer)) throw new Error('strict_transport_answer_store_requires_v11')
   let responseStore = opts.responseStore || null
   let hostPacer = opts.hostPacer || null
-  /** Network requests of this process in flight per store key (identical requests wait for the first). */
-  const storeInflight = new Map()
+  if (!deterministic && (opts.egress || opts.torrentCache || opts.seadexDatabase)) throw new Error('strict_transport_egress_requires_v11')
+  const egress = opts.egress || null
+  const torrentCache = opts.torrentCache || null
+  const seadexDatabase = opts.seadexDatabase || null
+  /**
+   * Network requests of this process in flight per store key (identical requests wait for the
+   * first). One map per process: the in-process concurrent benchmark gives every show its own
+   * transport and passes them all the run's one map (`opts.storeInflight`), so two shows asking
+   * the same key at once still get exactly one network answer.
+   */
+  const storeInflight = opts.storeInflight instanceof Map ? opts.storeInflight : new Map()
   // v11: requests made outside a cascade run (ani.zip before it, verification after it), until
   // the probe takes them with `takeOutOfRunTrace()`.
   let outOfRun = null
@@ -625,12 +676,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
   // fresh implicit trace (or, worse, send a second invisible request).
   let acceptingRequests = true
   let nextRun = 0
+  /** The run number in a run id: this transport's own counter, or the process's (`opts.nextRunNumber`, one per show transport). */
+  const nextRunNumber = typeof opts.nextRunNumber === 'function' ? opts.nextRunNumber : () => ++nextRun
   let installedGlobalFetch = null
   let globalFetchWrapper = null
 
   function beginRun (meta = {}) {
     if (activeRunId) throw new Error(`strict_transport_run_already_active:${activeRunId}`)
-    const id = String(meta?.runId || `strict-${now()}-${++nextRun}`)
+    const id = String(meta?.runId || `strict-${now()}-${nextRunNumber()}`)
     if (runs.has(id)) throw new Error(`strict_transport_duplicate_run_id:${id}`)
     const trace = {
       version: transportVersion,
@@ -1094,9 +1147,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
     })
   }
 
-  /** @param {any} log a run trace or the out-of-run log @param {any} record */
-  function markDeferred (log, record) {
-    if (!log.deferred) log.deferred = { requestId: record.id, host: record.host, reason: REQUEST_DEFERRED_REASON }
+  /** @param {any} log a run trace or the out-of-run log @param {any} record @param {string} [reason] */
+  function markDeferred (log, record, reason = REQUEST_DEFERRED_REASON) {
+    if (!log.deferred) log.deferred = { requestId: record.id, host: record.host, reason }
   }
 
   function newRequestState (record, runId) {
@@ -1131,7 +1184,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @returns {Promise<{ value: any, response: any, attempt: any }>}
    */
   async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null,
-    storeRequest = null, pacingHost = '', unansweredAfterMs = null }) {
+    storeRequest = null, pacingHost = '', unansweredAfterMs = null, refusalIsOutcome = false, egressRequest = null }) {
     const { record } = state
     const caller = callerSignal && typeof callerSignal.addEventListener === 'function' ? callerSignal : null
     // A caller's own abort reaches it with its own reason, exactly as a v10 forwarded fetch
@@ -1168,21 +1221,25 @@ export function createStrictAutoGrabTransport (opts = {}) {
     // Identical requests of this process in flight at once: the first claims the key and asks
     // the network; the others wait for it, then take its stored answer (or ask themselves when
     // it was not served). The claim is taken synchronously, before anything awaits.
+    // A request whose answer is row-scoped (an answer about the present, `freshLookup`) can never
+    // be served another row's answer, so it never waits for another row's request of the same URL:
+    // its in-flight and run claims are keyed by (store key, scope).
+    const inflightKey = storeRequest ? scopedClaimKey(storeRequest.key, storeRequest.lookup?.scope) : null
     let claim = null
     const claimKey = () => {
-      if (!storeRequest || !responseStore || storeInflight.has(storeRequest.key)) return
+      if (!storeRequest || !responseStore || storeInflight.has(inflightKey)) return
       let done = () => {}
       const settled = new Promise(resolve => { done = resolve })
       claim = { settled, done }
-      storeInflight.set(storeRequest.key, settled)
+      storeInflight.set(inflightKey, settled)
     }
     const releaseClaim = () => {
       if (!claim) return
-      if (storeInflight.get(storeRequest.key) === claim.settled) storeInflight.delete(storeRequest.key)
+      if (storeInflight.get(inflightKey) === claim.settled) storeInflight.delete(inflightKey)
       claim.done()
       claim = null
     }
-    const pending = storeRequest && responseStore ? storeInflight.get(storeRequest.key) || null : null
+    const pending = storeRequest && responseStore ? storeInflight.get(inflightKey) || null : null
     if (!pending) claimKey()
     // Across processes (lanes, R5): the run-wide claim on asking the network for this key. A
     // lane that misses a key another lane is asking waits for that lane's stored answer, so a
@@ -1198,18 +1255,18 @@ export function createStrictAutoGrabTransport (opts = {}) {
         checkWake()
         const hit = responseStore.lookup(storeRequest.key, storeRequest.lookup)
         if (hit || !runClaims || runClaimHeld) return hit
-        if (responseStore.claim(storeRequest.key)) {
+        if (responseStore.claim(inflightKey)) {
           runClaimHeld = true
           // Indexed between the miss and the claim: the other writer's answer is the key's.
           const late = responseStore.lookup(storeRequest.key, storeRequest.lookup)
           if (late) {
-            responseStore.releaseClaim(storeRequest.key)
+            responseStore.releaseClaim(inflightKey)
             runClaimHeld = false
           }
           return late
         }
         // Another live writer is asking: wait for its answer (or for its claim to go away).
-        while (responseStore.claimHeld(storeRequest.key) && !responseStore.lookup(storeRequest.key, storeRequest.lookup)) {
+        while (responseStore.claimHeld(inflightKey) && !responseStore.lookup(storeRequest.key, storeRequest.lookup)) {
           try { await abortable(sleep(STORE_CLAIM_POLL_MS), wakeSignal()) } catch (error) { rethrowWake(error) }
           checkWake()
         }
@@ -1292,7 +1349,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       finish(attempt)
       throw Object.assign(new Error(attempt.error), { servedRetryable: false })
     }
-    const storeAnswer = (attempt, response, bytes, number) => {
+    const storeAnswer = (attempt, response, bytes, number, from = 'network') => {
       if (!storeRequest || !responseStore || !bytes || !storableAnswerStatus(attempt.status)) return
       let finalUrl = null
       try { if (response?.url && response.url !== storeRequest.rawUrl) finalUrl = redactUrl(response.url) } catch (_) {}
@@ -1300,7 +1357,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         status: attempt.status, headers: storableResponseHeaders(response?.headers), finalUrl, bytes, attempts: number, fetchedAt: attempt.finishedAt,
         ...storeScope(storeRequest) })
       record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
-        from: 'network', fetchedAt: entry.fetchedAt }
+        from, fetchedAt: entry.fetchedAt }
     }
     // R6: a replay-only store (the report's re-execution) answers from the row's record or not
     // at all. A request it has no answer for never reaches a host, whatever carries it (fetch,
@@ -1310,16 +1367,65 @@ export function createStrictAutoGrabTransport (opts = {}) {
       responseStore.noteMiss?.({ url: storeRequest?.url || record.url, method: storeRequest?.method || record.method })
       throw Object.assign(new Error('strict_replay_network_blocked'), { servedRetryable: false })
     }
+    // C2: the run's pool stopped (traffic cap, every egress retired) while this request needed it:
+    // the request ends unserved and its row is deferred (resumable), never decided without it.
+    const egressStopped = (attempt, error) => {
+      Object.assign(attempt, { ok: false, timeout: false, error: `egress_stopped:${error.egressStop}`, retryable: false })
+      record.egressStop = error.egressStop
+      finish(attempt)
+      onDeferred(record, `egress_${String(error.egressStop).toLowerCase()}`)
+      throw Object.assign(requestDeferredError(record), { egressStop: error.egressStop })
+    }
+    // C2: an immutable `.torrent` URL (a nyaa download) this run has not stored, but the cross-run
+    // torrent store holds (the bytes it served before, verified against their info hash), is served
+    // from there on the first attempt instead of the network.
+    let torrentHit = null
+    const torrentCandidate = !!torrentCache && !!storeRequest && storeRequest.method === 'GET' && !replayBlocked &&
+      torrentCache.candidate(storeRequest.rawUrl)
     const loop = async () => {
+      // Patience runs from this request's own first network attempt: time spent waiting on another
+      // request's claim of the same key (another show asking, maybe over a throttled egress) is not
+      // this request going unanswered, so it never decides whether this request is served.
+      state.patienceStarted = now()
+      if (torrentCandidate) torrentHit = await torrentCache.lookup(storeRequest.rawUrl)
+      // No IP rotation around a throttle (owner's rule): once an attempt reached the origin through an
+      // egress and was not served (a 429, a 5xx, a challenge, a Retry-After, a backend error, a timeout),
+      // every later attempt of this request goes out on that same egress, after its back-off and pause,
+      // for as long as it is live. Only a proxy-level failure (no answer from the origin) leaves the
+      // choice free; a retired egress releases the pin.
+      let pinnedEgress = null
       for (let number = 1; ; number++) {
         if (state.shutdown.signal.aborted) throw state.shutdown.signal.reason || cascadeDeadlineAbort()
         if (caller?.aborted) throw callerError()
+        const fromTorrentStore = number === 1 && torrentHit != null
+        // C2: the pool egress this attempt goes out through. Speed pass S1: any free IP serves it: the
+        // egress names the IPs a pooled host's attempt may take (`choices`), and the run's pacer grants
+        // the one whose per-IP schedule can start it soonest (`releaseSlot.egress`). The IP is only the
+        // recorded label: it never decides an answer, a store key or a row. (An egress without
+        // `choices` keeps the older single binding, `route`.)
+        let egressLabel = null
+        let egressChoices = null
+        let egressError = null
+        if (egress && egressRequest && pacingHost && !replayBlocked && !fromTorrentStore) {
+          try {
+            if (typeof egress.choices === 'function') egressChoices = egress.choices(pacingHost)
+            else egressLabel = egress.route(pacingHost)
+            if (egressChoices && pinnedEgress && (typeof egress.isLive !== 'function' || egress.isLive(pinnedEgress))) {
+              egressLabel = pinnedEgress
+              egressChoices = null
+            }
+          } catch (error) { egressError = error }
+        }
         // R5: the run's per-host politeness (shared by every lane) gates each network attempt.
         let releaseSlot = null
-        if (hostPacer && pacingHost) {
-          try { releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true }) } catch (error) { rethrowWake(error) }
-          // The grant's `notBefore` is in the clock this trace records (strict-host-pacing.mjs): the pacer's own clock
-          // (another process's, in a lane run) may run a millisecond apart, so the start waits for this clock too.
+        if (hostPacer && pacingHost && !fromTorrentStore && !egressError) {
+          try {
+            const egressOption = egressChoices ? { egress: egressChoices } : egressLabel ? { egress: egressLabel } : {}
+            releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true, ...egressOption })
+          } catch (error) { rethrowWake(error) }
+          // The grant's `notBefore` is in the clock this trace records (strict-host-pacing.mjs), per schedule
+          // group (one egress IP's, or the direct one): the pacer's own clock (another process's, in a lane run)
+          // may run a millisecond apart, so the start waits for this clock too.
           const notBefore = Number(releaseSlot?.notBefore)
           for (let waits = 0; Number.isFinite(notBefore) && now() < notBefore && waits < 1000 &&
               !state.shutdown.signal.aborted && !caller?.aborted; waits++) {
@@ -1331,10 +1437,33 @@ export function createStrictAutoGrabTransport (opts = {}) {
             throw callerError()
           }
         }
+        if (egressChoices && !egressError) {
+          // The pacer named the IP it granted; a pacer without per-egress choice (none, or a test's)
+          // leaves it to the first of the current choices.
+          const listed = typeof egressChoices === 'function' ? egressChoices() : egressChoices
+          egressLabel = typeof releaseSlot?.egress === 'string' ? releaseSlot.egress : (Array.isArray(listed) && listed.length ? String(listed[0]) : null)
+          if (!egressLabel) egressError = Object.assign(new Error('egress_failed:EGRESS_NO_CHOICE'), { servedRetryable: false })
+        }
         const attempt = servedAttempt(number)
         record.attempts.push(attempt)
         record.attemptCount = record.attempts.length
         state.attemptStarted = now()
+        if (egressError) {
+          releaseSlot?.()
+          if (egressError?.egressStop) egressStopped(attempt, egressError)
+          Object.assign(attempt, { ok: false, error: errorMessage(egressError), retryable: false })
+          finish(attempt)
+          throw Object.assign(egressError, { servedRetryable: false })
+        }
+        if (egressLabel) record.egress = egressLabel
+        // S1: each attempt may go out on another IP, so the label of every attempt is kept too (aligned
+        // with `attempts`; null for one the pool did not carry): the per-IP politeness gate attributes each
+        // attempt to the IP that sent it. Labels only; the decision canonicaliser drops them like `egress`.
+        if (egressLabel || record.egressAttempts) {
+          record.egressAttempts ||= record.attempts.slice(0, -1).map(() => null)
+          record.egressAttempts.push(egressLabel)
+        }
+        if (fromTorrentStore) record.torrentStore = { version: 'strict-torrent-store-v1', infoHash: torrentHit.infoHash }
         const controller = new AbortController()
         state.attemptController = controller
         const abortForShutdown = () => controller.abort(state.shutdown.signal.reason || cascadeDeadlineAbort())
@@ -1343,7 +1472,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
         caller?.addEventListener('abort', abortForCaller, { once: true })
         // The pacer's gap runs from here: the attempt is sent now, not when the slot was granted. The start
         // this trace recorded goes with the report, so the next grant's `notBefore` counts from it.
-        releaseSlot?.started?.(Date.parse(attempt.startedAt))
+        // Over the egress pool the pool reports the start itself (`onStart`), when its per-IP lane
+        // lets the wire attempt begin, so the run pacer's gap holds between real sends on that IP;
+        // the start it reports is still the one this trace recorded.
+        const recordedStartMs = Date.parse(attempt.startedAt)
+        if (!egressLabel) releaseSlot?.started?.(recordedStartMs)
         const timer = setTimeout(() => controller.abort(Object.assign(
           new Error(`timeout:${servedPolicy.attemptTimeoutMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), servedPolicy.attemptTimeoutMs)
         timer.unref?.()
@@ -1352,8 +1485,24 @@ export function createStrictAutoGrabTransport (opts = {}) {
         let retryAfterMs = null
         let thrown = null
         let bytes = null
+        /** The pooled send in flight: its pacer slot is held until it has settled, never released while the pool still holds the IP. */
+        let pooledSend = null
         try {
-          response = await abortable(Promise.resolve().then(() => replayBlocked ? blockedInReplay() : doFetch(controller.signal)), controller.signal)
+          const send = () => {
+            if (replayBlocked) return blockedInReplay()
+            if (fromTorrentStore) {
+              const stored = new Response(torrentHit.bytes, { status: 200, headers: { 'content-type': 'application/x-bittorrent' } })
+              Object.defineProperty(stored, 'url', { value: storeRequest.rawUrl })
+              return stored
+            }
+            if (egressLabel) {
+              pooledSend = egress.fetch({ ...egressRequest, signal: controller.signal, label: egressLabel, maxResponseBytes: maxBytes,
+                onStart: () => releaseSlot?.started?.(recordedStartMs), directHop: pacedDirectHop })
+              return pooledSend
+            }
+            return doFetch(controller.signal)
+          }
+          response = await abortable(Promise.resolve().then(send), controller.signal)
           if (state.sealed) throw cascadeDeadlineAbort()
           attempt.status = Number.isSafeInteger(Number(response?.status)) ? Number(response.status) : null
           retryAfterMs = parseRetryAfterMs(response?.headers?.get?.('retry-after'), now())
@@ -1376,8 +1525,15 @@ export function createStrictAutoGrabTransport (opts = {}) {
             attempt.durationMs = Math.max(0, Math.round(now() - state.attemptStarted))
           }
           // After the attempt's end is recorded: a trace never shows the next grant's attempt
-          // starting before this one finished (the in-flight bound holds in the record too). The recorded
-          // end goes with the release, so a later grant's `notBefore` is never before it.
+          // starting before this one finished (the in-flight bound holds in the record too).
+          // A pooled attempt that timed out (or was aborted) keeps its slot until the pool has let
+          // go of the IP too (the abort reaches the pool at once; its own timeout bounds the rest).
+          if (pooledSend) {
+            try { await pooledSend } catch (_) {}
+          }
+          // The recorded start (a pooled attempt the pool never sent still has one in the trace) and the
+          // recorded end go with the release, so a later grant's `notBefore` is never before either.
+          releaseSlot?.started?.(recordedStartMs)
           releaseSlot?.(attempt.finishedAt ? Date.parse(attempt.finishedAt) : undefined)
         }
         if (state.sealed) throw cascadeDeadlineAbort()
@@ -1392,6 +1548,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
             finish(attempt)
             throw callerError()
           }
+          if (thrown?.egressStop) egressStopped(attempt, thrown)
           attempt.timeout = thrown?.code === 'ATTEMPT_TIMEOUT'
           attempt.error = errorMessage(thrown)
           if (!isServedRetryableError(thrown)) {
@@ -1404,16 +1561,52 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // The host as a whole (every request, every lane): an attempt it has not answered grows
         // the gap before anyone's next attempt to it, an answer resets it, and a Retry-After
         // pauses it. Only when attempts start changes, never which answers are used.
-        if (hostPacer?.noteOutcome && pacingHost) {
-          const failed = verdict.outcome === 'retry'
-          try { hostPacer.noteOutcome(pacingHost, { failed, retryAfterMs: failed ? retryAfterMs : null }) } catch (_) {}
+        const notServed = verdict.outcome === 'retry'
+        // A 429 or a Retry-After: the host throttling this IP. Run-wide signal over the pool (the pacer holds
+        // every new pooled request until this IP may start again; S4 steps the active IPs down at once).
+        const throttled = notServed && (attempt.status === 429 || (Number.isFinite(retryAfterMs) && retryAfterMs > 0))
+        // The origin (not the proxy) left this attempt unserved: the request stays on this IP from now on.
+        // Fix pass 3: an answer refused only because it held one of the pool's own exit addresses
+        // (EGRESS_IP_IN_ANSWER) is a property of that egress, not of the origin, so it does not pin the
+        // request, unless that answer was itself a throttle (a 429 / 5xx / Retry-After block page naming
+        // the IP: `egressThrottle`), which keeps the no-rotation rule.
+        const ipInAnswer = thrown != null && thrown.egressCode === STRICT_EGRESS_IP_IN_ANSWER_CODE
+        const proxyLevel = thrown != null && thrown.egressCode != null && !ipInAnswer
+        if (egressLabel && notServed && !proxyLevel && (!ipInAnswer || thrown.egressThrottle === true)) pinnedEgress = egressLabel
+        // F1: an opted-in tracker operation whose attempt got no reply at all (a definitive refusal or a
+        // timeout: `servedNoReplyAttempt`) is `neutral` for the host's back-off: it neither grows nor resets
+        // it. Its window bounds how often it is asked (served time, never pacer waits); the back-off only
+        // queued every row behind a 60 s gap (live 360 at 47b1f666: up to 253 s for a silent
+        // exodus.desync.com, 29 minutes for a refusing anidex.moe). Any other failure (a fast reset, a
+        // broken pipe, a lost route, a 429 / 5xx / Retry-After) still backs the host off, and the direct
+        // caps (in flight, start gap) always hold.
+        const noReply = refusalIsOutcome && unansweredAfterMs != null && thrown != null && servedNoReplyAttempt(attempt, record.method)
+        if (hostPacer?.noteOutcome && pacingHost && !fromTorrentStore) {
+          try {
+            hostPacer.noteOutcome(pacingHost, { failed: notServed, neutral: noReply, retryAfterMs: notServed ? retryAfterMs : null,
+              ...(egressLabel ? { egress: egressLabel, throttled } : {}) })
+          } catch (_) {}
+        }
+        // Speed pass S4: a pooled attempt's answer (or timeout) feeds the run's adaptive back-off,
+        // which only changes how many IPs are in use and when attempts start. `served: false` with a status
+        // is the origin not answering yet (429, 5xx, a backend-error 400, a challenge, an unparsable 200).
+        if (egressLabel && typeof egress?.noteOutcome === 'function') {
+          try {
+            egress.noteOutcome({ host: pacingHost, status: attempt.status ?? null, timeout: attempt.timeout === true,
+              served: !notServed, throttled })
+          } catch (_) {}
         }
         if (verdict.outcome === 'served' || verdict.outcome === 'answer') {
           attempt.ok = verdict.outcome === 'served'
           attempt.error = attempt.ok ? null : String(verdict.error || `HTTP ${attempt.status ?? 0}`)
           attempt.retryable = false
+          if (torrentCandidate && !fromTorrentStore && attempt.ok && bytes) {
+            // Kept under its own info hash, by its URL, for every later run.
+            await torrentCache.remember(storeRequest.rawUrl, bytes)
+          }
           try {
-            storeAnswer(attempt, response, bytes, number)
+            // A cross-run torrent-store answer keeps its own provenance (`torrent-store`), never `network`.
+            storeAnswer(attempt, response, bytes, number, fromTorrentStore ? 'torrent-store' : 'network')
           } catch (error) {
             // An answer that cannot be made durable is not served: the row must not depend on it.
             Object.assign(attempt, { ok: false, error: `response_store_write_failed:${errorMessage(error)}` })
@@ -1440,20 +1633,26 @@ export function createStrictAutoGrabTransport (opts = {}) {
         const delay = servedRetryDelay(servedPolicy, number, retryAfterMs, random)
         attempt.backoffMs = delay.backoffMs
         attempt.retryAfterMs = delay.retryAfterMs
-        const elapsedMs = Math.max(0, Math.round(now() - state.started))
+        const elapsedMs = Math.max(0, Math.round(now() - (state.patienceStarted ?? state.started)))
         // The opted-in window counts served time only (attempt durations and the policy's own
         // delays, `servedChainMs`): a wait for the host's cross-row back-off is not this request
         // going unanswered, so it never decides whether an answer is used (R4).
         const servedMs = servedChainMs(record.attempts)
+        // F1 (fix pass 3): a refusal must persist across the same served window as a silence; when the
+        // window ends and every attempt was a definitive connection-level refusal, the stored outcome is
+        // labelled `tracker_refused` (a tracker refusing for a second is asked again and its answer used).
+        const refusedOutcome = refusalIsOutcome && unansweredAfterMs != null &&
+          record.attempts.every(each => each.terminal == null && each.status == null && servedRefusalError(each.error, record.method))
         if (unansweredAfterMs != null && number >= STRICT_UNANSWERED_MIN_ATTEMPTS && servedMs + delay.delayMs > unansweredAfterMs &&
             storeRequest && responseStore && !responseStore.replayOnly) {
           // An opted-in operation (a v4 tracker) that never answered within its window: the
           // silence itself is recorded and stored as this request's outcome (`unanswered`), so a
           // resumed row, a pinned rerun and the re-execution get the same outcome, and a dead
           // tracker cannot defer every row that needs its count.
-          record.unanswered = { reason: REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs, elapsedMs: servedMs, nextDelayMs: delay.delayMs }
+          record.unanswered = { reason: refusedOutcome ? STRICT_REFUSED_REASON : REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs,
+            elapsedMs: servedMs, nextDelayMs: delay.delayMs }
           finish(attempt)
-          const bytes = unansweredBody(attempt.error)
+          const bytes = unansweredBody(attempt.error, refusedOutcome ? STRICT_REFUSED_REASON : null)
           const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
             status: UNANSWERED_STATUS, bytes, attempts: number, fetchedAt: attempt.finishedAt, ...storeScope(storeRequest) })
           record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
@@ -1491,7 +1690,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       }
       throw error
     } finally {
-      if (runClaimHeld) responseStore.releaseClaim(storeRequest.key)
+      if (runClaimHeld) responseStore.releaseClaim(inflightKey)
       releaseClaim()
     }
   }
@@ -1560,6 +1759,62 @@ export function createStrictAutoGrabTransport (opts = {}) {
   }
 
   /**
+   * C2: a redirect hop that leaves the egress pool (another host, or a downgrade to http) is a
+   * direct request from this machine: it takes its own host's pacing slot, as any direct request
+   * does, before it is sent. @param {string} url @param {any} init
+   */
+  async function pacedDirectHop (url, init) {
+    const host = pacingHostOf(url)
+    const release = hostPacer && host ? await hostPacer.acquire(host, init?.signal || null, { reportsStart: true }) : null
+    try {
+      // The hop is not an attempt of its own in the trace, but its start and end are reported in this
+      // clock like one, so the direct group's `notBefore` (strict-host-pacing.mjs) counts from them too.
+      const notBefore = Number(release?.notBefore)
+      for (let waits = 0; Number.isFinite(notBefore) && now() < notBefore && waits < 1000 && !init?.signal?.aborted; waits++) {
+        await sleepImpl(Math.max(1, notBefore - now()))
+      }
+      release?.started?.(Math.ceil(now()))
+      return await rawFetchImpl.call(globalThis, url, init)
+    } finally {
+      release?.(Math.ceil(now()))
+    }
+  }
+
+  /** The headers of a v11 search GET (direct or through the egress pool). */
+  function SEARCH_REQUEST_HEADERS () {
+    return { 'User-Agent': userAgent, Accept: 'application/json, application/rss+xml, application/xml, text/plain, */*' }
+  }
+
+  /**
+   * C2: what the egress pool needs to send a GET/HEAD itself (its URL, method, headers and redirect
+   * mode), or null when this transport has no egress or the request cannot be pooled (a body, another
+   * method). Whether it is pooled is decided per attempt by the host (`egress.route`).
+   * @param {string} rawUrl @param {string} method @param {any} headers @param {string} [redirect]
+   */
+  function egressRequestFor (rawUrl, method, headers, redirect = undefined) {
+    if (!egress) return null
+    const verb = String(method || 'GET').toUpperCase()
+    if (verb !== 'GET' && verb !== 'HEAD') return null
+    // The pool carries https only (its tunnel); an http URL on a pooled host stays direct, exactly
+    // as it is without the pool, so which egress carries a request never changes its answer.
+    let protocol = ''
+    try { protocol = new URL(String(rawUrl)).protocol } catch (_) {}
+    if (protocol !== 'https:') return null
+    const plain = {}
+    const add = (name, value) => { if (value != null) plain[String(name).toLowerCase()] = String(value) }
+    if (headers && typeof headers.forEach === 'function' && !Array.isArray(headers)) headers.forEach((value, name) => add(name, value))
+    else for (const [name, value] of Array.isArray(headers) ? headers : Object.entries(headers || {})) add(name, value)
+    if (!plain['user-agent']) plain['user-agent'] = userAgent
+    return { url: String(rawUrl), method: verb, headers: plain, ...(redirect ? { redirect: String(redirect) } : {}) }
+  }
+
+  /** The request's own init/Request field (`headers`, `redirect`), for the pooled copy of a fetch. */
+  function fetchField (input, init, name) {
+    if (init && typeof init === 'object' && init[name] != null) return init[name]
+    return input && typeof input === 'object' ? input[name] ?? null : null
+  }
+
+  /**
    * v11's `getText`: one served GET whose 2xx body must pass `parse` (when given) to count as
    * served. Resolves `{ text, record, parsed }`; a TsukiHime 404 (`allowHttp404`) resolves with
    * its body for the route-proof requester to judge.
@@ -1603,12 +1858,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
       evidenceFromClone: false,
       storeRequest: storeRequestFor('GET', url, null, null, { fresh: payload?.routeProofControl === true }),
       pacingHost: pacingHostOf(url),
+      egressRequest: egressRequestFor(url, 'GET', SEARCH_REQUEST_HEADERS()),
       doFetch: (signal) => fetchImpl(url, {
         method: 'GET',
-        headers: {
-          'User-Agent': userAgent,
-          Accept: 'application/json, application/rss+xml, application/xml, text/plain, */*'
-        },
+        headers: SEARCH_REQUEST_HEADERS(),
         signal
       }),
       classify: (response, bytes) => {
@@ -1624,11 +1877,16 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         if (isServedRetryableStatus(status, response?.headers)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
         if (allowHttp404 && status === 404) return { outcome: 'answer', error: 'HTTP 404', value: { text: new TextDecoder().decode(bytes) } }
+        // nyaa's search BACKEND failing (its Elasticsearch error page, sent as a 400) has not answered the
+        // query yet: retried like a 5xx, never kept as "no rows" (it grows with the load on nyaa).
+        if (refusedStatuses.length && nyaaBackendErrorAnswer({ url, status, bytes })) {
+          return { outcome: 'retry', error: `HTTP ${status}:${NYAA_BACKEND_ERROR}` }
+        }
         // A host's answer about this one request (nyaa refusing a query): stored, and read by the caller.
         if (refusedStatuses.includes(status)) return { outcome: 'answer', error: `HTTP ${status}`, value: { text: '', parsed: undefined, refused: status } }
         return { outcome: 'fail', error: `HTTP ${status || 0}` }
       },
-      onDeferred: (deferredRecord) => markDeferred(trace, deferredRecord)
+      onDeferred: (deferredRecord, reason) => markDeferred(trace, deferredRecord, reason)
     })
     pendingByRun.get(trace.runId)?.set(record.id, state)
     try {
@@ -1696,15 +1954,34 @@ export function createStrictAutoGrabTransport (opts = {}) {
       throw runDeferredError()
     }
     const kind = record.runtimeInput.kind
+    const fromSeadexDatabase = kind === 'seadex_api' && !!seadexDatabase && record.method === 'GET' && seadexDatabase.handles(rawUrl)
+    if (fromSeadexDatabase) record.seadexDatabase = { version: 'strict-seadex-database-v1' }
     const state = newRequestState(record, trace.runId)
     state.promise = servedExchange({
       state,
       maxBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
       evidenceFromClone: true,
       storeRequest: storeRequestFor(record.method, rawUrl, input, init, { fresh: kind === 'seeder_scrape' }),
-      pacingHost: pacingHostOf(rawUrl),
+      // A per-show SeaDex request answered from the run's whole listing (C2) asks no host itself.
+      pacingHost: fromSeadexDatabase ? '' : pacingHostOf(rawUrl),
+      egressRequest: fromSeadexDatabase || (input && typeof input === 'object' && input.body != null) || init?.body != null
+        ? null
+        : egressRequestFor(rawUrl, record.method, fetchField(input, init, 'headers'), fetchField(input, init, 'redirect')),
       callerSignal: init?.signal || (input && typeof input === 'object' ? input.signal : null),
-      doFetch: (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
+      doFetch: fromSeadexDatabase
+        ? async () => {
+          let bytes
+          try {
+            bytes = await seadexDatabase.responseFor(rawUrl)
+          } catch (error) {
+            // A listing page not served yet: this request is retried (and deferred past patience).
+            throw Object.assign(new Error(`seadex_database_unavailable:${errorMessage(error)}`), { servedRetryable: true })
+          }
+          const response = new Response(bytes, { status: 200, headers: { 'content-type': 'application/json' } })
+          Object.defineProperty(response, 'url', { value: rawUrl })
+          return response
+        }
+        : (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
       classify: (response, bytes) => {
         const status = Number(response?.status)
         if (response?.ok) {
@@ -1716,7 +1993,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (isServedRetryableStatus(status, response?.headers)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
         return { outcome: 'answer', error: `HTTP ${status || 0}`, value: response }
       },
-      onDeferred: (deferredRecord) => markDeferred(trace, deferredRecord)
+      onDeferred: (deferredRecord, reason) => markDeferred(trace, deferredRecord, reason)
     })
     pendingByRun.get(trace.runId)?.set(record.id, state)
     try {
@@ -1734,7 +2011,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
     try { ({ hostname: host, pathname } = new URL(rawUrl)) } catch (_) {}
     host = host.toLowerCase()
     const json = (host === 'api.ani.zip' && pathname === '/mappings') ||
-      (host === 'feed.animetosho.net' && pathname.startsWith('/json'))
+      (host === 'feed.animetosho.net' && pathname.startsWith('/json')) ||
+      // The whole SeaDex listing (C2, `--seadex-whole-db`): a page that does not parse is not served.
+      (host === 'releases.moe' && pathname.startsWith('/api/'))
     if (json) {
       try { JSON.parse(Buffer.from(bytes).toString('utf8')) } catch (_) { return 'parse:invalid_json' }
       return null
@@ -1797,6 +2076,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
       evidenceFromClone: true,
       storeRequest: storeRequestFor(method, rawUrl, input, init, { fresh: freshnessUrl(rawUrl) }),
       pacingHost: pacingHostOf(rawUrl),
+      egressRequest: (input && typeof input === 'object' && input.body != null) || init?.body != null
+        ? null
+        : egressRequestFor(rawUrl, method, fetchField(input, init, 'headers'), fetchField(input, init, 'redirect')),
       callerSignal: init?.signal || (input && typeof input === 'object' ? input.signal : null),
       doFetch: (signal) => rawFetchImpl.call(globalThis, input, { ...(init && typeof init === 'object' ? init : {}), signal }),
       classify: (response, bytes) => {
@@ -1809,7 +2091,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // A nyaa view 404 is "deleted", a redirect is the host's own answer: the caller judges it.
         return { outcome: 'answer', error: `HTTP ${status || 0}`, value: response }
       },
-      onDeferred: (deferredRecord) => markDeferred(log, deferredRecord)
+      onDeferred: (deferredRecord, reason) => markDeferred(log, deferredRecord, reason)
     })
     return (await state.promise).value
   }
@@ -1832,7 +2114,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
    *   (a v4 tracker that never replies).
    */
   async function servedOperation ({ method, url, kind, pacingHost = '', operate, validate = () => null, callerSignal = null, freshness = false,
-    unansweredAfterMs = null }) {
+    unansweredAfterMs = null, refusalIsOutcome = false }) {
+    // F1: a refusal is an outcome only for the kinds the report accepts it for (trackers), inside a window.
+    if (refusalIsOutcome && (unansweredAfterMs == null || !STRICT_REFUSAL_KINDS.includes(String(kind)))) {
+      throw new Error('strict_transport_refusal_outcome_invalid')
+    }
     if (unansweredAfterMs != null && !(Number.isSafeInteger(unansweredAfterMs) && unansweredAfterMs > 0 && unansweredAfterMs <= servedPolicy.patienceMs)) {
       throw new Error('strict_transport_unanswered_window_invalid')
     }
@@ -1882,6 +2168,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       pacingHost,
       callerSignal,
       unansweredAfterMs,
+      refusalIsOutcome,
       doFetch: async (signal) => {
         const answer = await operate(signal)
         const status = Number(answer?.status)
@@ -1900,7 +2187,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
         if (isServedRetryableStatus(status, response?.headers)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
         return { outcome: 'answer', error: `HTTP ${status || 0}`, value: response }
       },
-      onDeferred: (deferredRecord) => markDeferred(log, deferredRecord)
+      onDeferred: (deferredRecord, reason) => markDeferred(log, deferredRecord, reason)
     })
     return (await state.promise).value
   }
@@ -2638,6 +2925,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
     getTrace,
     releaseRun,
     fetchPostCascadeVerification,
+    /** The traced global-fetch wrapper `install` puts on globalThis (the in-process show facade calls it). */
+    globalFetch: deterministic ? tracedGlobalFetchServed : tracedGlobalFetch,
     prefetchAnswer,
     servedOperation,
     freshLookup,

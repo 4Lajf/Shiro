@@ -33,6 +33,39 @@
   metadata and retry waits overlapping it. Rows, evidence and verdicts do not depend on N; it only pays
   when the machine has spare CPU (the cascade holder keeps normal priority, the others run below it).
 
+  -Concurrency N (1-16, default 1) probes up to N shows at once in ONE process (one copy of the
+  modules and the library; each show in its own AsyncLocalStorage context, scripts/strict-show-context.mjs).
+  nyaa keeps the run's one politeness budget and Anime Tosho's feed is bounded to 1 attempt/s; rows,
+  evidence and verdicts do not depend on N. Use either -Lanes or -Concurrency, not both.
+
+  -EgressPool decodo-dc (benchmark only, opt-in) sends nyaa, sukebei and feed.animetosho.net through
+  -EgressSize K (1-100, default 20) fixed Decodo datacenter IPs (credentials from the gitignored
+  .local\decodo\credentials-dc.json, never printed), each IP at the laptop's own politeness (nyaa: at most
+  2 in flight and 600 ms between starts per IP); each request goes out on the IP that can start it soonest,
+  and a run (and each resumed pass) leases the NEXT free block of K ports, so consecutive runs use
+  different IPs. If nyaa's not-served rate (429, 5xx, its search backend's error 400, timeouts) rises clearly
+  above its baseline the run lowers the number of active IPs (and shows in flight) step by step, and raises
+  it again after a clean window (logged as [egress-adapt]); a 429 or Retry-After steps down at once and holds
+  every IP's new nyaa requests until the throttled IP may start again (a throttled request never moves to
+  another IP). -EgressNyaaRate (1-20, default 5) caps nyaa starts per second across ALL IPs of the run. It runs with -Concurrency (not -Lanes), keeps a run traffic cap
+  (-EgressTrafficCapMB, default 300; the probe exits 76 when it is reached and the run resumes with
+  -Resume and a higher cap), keeps each .torrent in the cross-run store D:\Projekty\Shiru\.local\torrent-store
+  and lists SeaDex once per run. Rows and verdicts do not depend on it. The Electron app never uses a proxy.
+  The traffic ledger (<Progress>\egress-traffic.json) is written as the meter grows, so a pass that dies
+  (out of heap, killed) still counts toward the cap. Each fixed-IP port is leased machine-wide
+  (.local\decodo\leases): a second pooled run at the same time simply takes the next free block (an
+  explicit -EgressFirstPort range fails closed on a held port). -TorrentStore <dir> gives the run family
+  its own .torrent store.
+
+  -Processes P (1-8) probes with P processes, each a full engine with -Concurrency shows at once and its
+  own disjoint block of the run's IPs (.local/scripts/benchmark-processes.mjs): the pending IDs are split
+  once (position i goes to process i mod P), one coordinator keeps the derived views and paces the hosts
+  that leave from this machine's own IP (ani.zip, trackers, releases.moe, TsukiHime, Torrentio, AT
+  storage: at most 4 in flight per host, with a start gap) for every process at once. A crashed process
+  never stops the others; the pass exits 75 and the next pass resumes the pending rows. With -EgressPool
+  and no explicit -Processes/-Concurrency/-EgressSize the measured fast defaults apply (P=2,
+  N=12 per process, K=20).
+
   -ReuseFrom <dir> (pinned mode) answers every probe request from an earlier run's response store
   (<that run's Progress>, or its responses\ directory) before asking the network, so a rerun on any
   commit sees identical answers; -MaxResponseAge (e.g. 7d, 12h, 90m) reuses only answers younger than
@@ -75,6 +108,21 @@ param(
     # non-search work (target build, delivery walk, metadata, scrapes, retry waits) while
     # search cascades still run one at a time; rows and verdicts do not depend on it.
     [ValidateRange(1, 4)][int]$Lanes = 1,
+    # Shows probed at once in one process (library-search-audit.mjs --concurrency); rows and verdicts do not depend on it.
+    [ValidateRange(1, 16)][int]$Concurrency = 1,
+    # Probe processes (speed pass S2): each a full engine with -Concurrency shows at once and its own IPs.
+    [ValidateRange(1, 8)][int]$Processes = 1,
+    # Benchmark-only egress pool (library-search-audit.mjs --egress-pool): '' (none, the default) or decodo-dc.
+    [ValidateSet('', 'decodo-dc')][string]$EgressPool = '',
+    [ValidateRange(1, 100)][int]$EgressSize = 20,
+    [ValidateRange(1, 100000)][int]$EgressTrafficCapMB = 300,
+    # The run-wide ceiling on nyaa/sukebei starts per second across every egress IP (nyaa's search backend is one).
+    [ValidateRange(1, 20)][int]$EgressNyaaRate = 5,
+    # The first fixed-IP port of this run's range (default: the credentials' first). Each port is leased
+    # machine-wide, so a second pooled run at once must use a disjoint range (e.g. 10011 for K=10).
+    [ValidateRange(0, 65535)][int]$EgressFirstPort = 0,
+    # The cross-run .torrent store (default: SHIRU_TORRENT_STORE, else D:\Projekty\Shiru\.local\torrent-store).
+    [string]$TorrentStore = '',
     # Pinned mode: an earlier run's progress directory (or its responses\ store) answers first.
     [string]$ReuseFrom = '',
     # With -ReuseFrom: reuse only answers younger than this (an integer with ms, s, m, h or d).
@@ -109,6 +157,19 @@ if (-not $Ids) {
 $Ids = [IO.Path]::GetFullPath($Ids)
 if ($ParentLedger) { $ParentLedger = [IO.Path]::GetFullPath($ParentLedger) }
 if ($MaxResponseAge -and -not $ReuseFrom) { throw '-MaxResponseAge needs -ReuseFrom' }
+# Speed pass S6: the measured fast defaults of a pooled run (see .local/determinism-2026-10-19/speed).
+$fastProcesses = 2
+$fastConcurrency = 12
+if ($EgressPool -and -not $PSBoundParameters.ContainsKey('Processes') -and -not $PSBoundParameters.ContainsKey('Concurrency') -and $Lanes -le 1) {
+    $Processes = $fastProcesses
+    $Concurrency = $fastConcurrency
+}
+if ($Lanes -gt 1 -and $Concurrency -gt 1) { throw 'Choose -Lanes or -Concurrency, not both' }
+if ($Lanes -gt 1 -and $Processes -gt 1) { throw 'Choose -Lanes or -Processes, not both' }
+if ($EgressPool -and $EgressSize -lt $Processes) { throw "-EgressSize $EgressSize is smaller than -Processes $($Processes): each process needs its own IPs" }
+if ($EgressPool -and $Lanes -gt 1) { throw '-EgressPool runs in one process: use -Concurrency, not -Lanes' }
+if (-not $EgressPool -and ($PSBoundParameters.ContainsKey('EgressSize') -or $PSBoundParameters.ContainsKey('EgressTrafficCapMB') -or $PSBoundParameters.ContainsKey('EgressNyaaRate') -or $EgressFirstPort -or $TorrentStore)) { throw '-EgressSize, -EgressTrafficCapMB, -EgressNyaaRate, -EgressFirstPort and -TorrentStore need -EgressPool' }
+if ($TorrentStore) { $TorrentStore = [IO.Path]::GetFullPath($TorrentStore) }
 if ($MaxResponseAge -and $MaxResponseAge -notmatch '^\d+(ms|s|m|h|d)?$') { throw "-MaxResponseAge must be an integer with ms, s, m, h or d: $MaxResponseAge" }
 $reuseStore = ''
 if ($ReuseFrom) {
@@ -232,7 +293,8 @@ try {
         Write-Output "  scope      $Scope"
         Write-Output "  ids        $Ids ($idCount IDs$(if ($idsBuilt) { '; built on launch' }))"
         Write-Output "  progress   $Progress$(if ($Resume) { ' (resume)' })"
-        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s)"
+        Write-Output "  probe      up to $MaxProbeAttempts passes, heap $ProbeHeapMb MB, $Lanes lane(s), $Processes process(es) x $Concurrency show(s) at once"
+        if ($EgressPool) { Write-Output "  egress     $EgressPool, $EgressSize IP(s) ($(if ($EgressFirstPort) { "from dc-$EgressFirstPort" } else { 'the next free block' })), traffic cap $EgressTrafficCapMB MB, nyaa at most $EgressNyaaRate starts/s run-wide (benchmark only)" }
         if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
         else { Write-Output '  answers    live (stored in <Progress>\responses)' }
         Write-Output "  report     $reportPath"
@@ -251,8 +313,11 @@ if (-not $WorkerWindow) {
     $launchArgs = @('-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', (& $quote $PSCommandPath), '-WorkerWindow',
         '-Workspace', (& $quote $Workspace), '-Library', (& $quote $Library), '-Ids', (& $quote $Ids), '-Progress', (& $quote $Progress),
         '-Scope', $Scope, '-MaxProbeAttempts', $MaxProbeAttempts, '-ProbeHeapMb', $ProbeHeapMb, '-LibrarySha256', $LibrarySha256,
-        '-Lanes', $Lanes)
+        '-Lanes', $Lanes, '-Concurrency', $Concurrency, '-Processes', $Processes)
     if ($ParentLedger) { $launchArgs += @('-ParentLedger', (& $quote $ParentLedger)) }
+    if ($EgressPool) { $launchArgs += @('-EgressPool', $EgressPool, '-EgressSize', $EgressSize, '-EgressTrafficCapMB', $EgressTrafficCapMB, '-EgressNyaaRate', $EgressNyaaRate) }
+    if ($EgressFirstPort) { $launchArgs += @('-EgressFirstPort', $EgressFirstPort) }
+    if ($TorrentStore) { $launchArgs += @('-TorrentStore', (& $quote $TorrentStore)) }
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
     if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
     if ($Resume) { $launchArgs += '-Resume' }
@@ -288,11 +353,21 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
         '--require-mal-universe', '--certified-probe-ids', $Ids)
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
+    if ($Concurrency -gt 1) { $probeArgs += @('--concurrency', $Concurrency) }
+    if ($Processes -gt 1) { $probeArgs += @('--processes', $Processes) }
+    if ($EgressPool) { $probeArgs += @('--egress-pool', $EgressPool, '--egress-size', $EgressSize, '--egress-traffic-cap-mb', $EgressTrafficCapMB, '--egress-nyaa-rate', $EgressNyaaRate) }
+    if ($EgressFirstPort) { $probeArgs += @('--egress-first-port', $EgressFirstPort) }
+    if ($TorrentStore) { $probeArgs += @('--torrent-store', $TorrentStore) }
     if ($ReuseFrom) { $probeArgs += @('--reuse-from', $ReuseFrom) }
     if ($MaxResponseAge) { $probeArgs += @('--max-response-age', $MaxResponseAge) }
     $probeCode = Invoke-Logged $probeLog $probeArgs -Watch $heapExhausted
     $passHeapExhausted = $script:LoggedPassMatched
     if ($probeCode -eq 0 -or $probeCode -eq 2) { break }   # traversed: 0 all PASS-able, 2 misses remain
+    if ($probeCode -eq 76) {
+        # The egress pool stopped the run (its traffic cap, or every egress retired): no further pass helps.
+        "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
+        throw "The egress pool stopped the probe (exit 76: traffic cap reached or every egress retired; see $Progress\egress-traffic.json). Rerun with -Resume (and a higher -EgressTrafficCapMB) to continue."
+    }
     if ($passHeapExhausted) { Write-Host "probe pass $attempt ran out of heap (V8 FATAL ERROR in this pass)" }
     if ($probeCode -ne 75 -and -not $passHeapExhausted -and (Get-PassTail) -notmatch $transient) {
         "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii

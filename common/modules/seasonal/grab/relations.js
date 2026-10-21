@@ -3,6 +3,7 @@
  * Ported ideas from MoeDownloader — not the full SQLite manager.
  */
 import Debug from 'debug'
+import { scopedState } from '../../scopedState.js'
 
 const debug = Debug('ui:seasonal:relations')
 const RELATIONS_URL = 'https://raw.githubusercontent.com/erengy/anime-relations/master/anime-relations.txt'
@@ -17,19 +18,28 @@ const MAX_REPLAY_RULES = 250_000
 const MAX_REPLAY_TITLES = 100_000
 const MAX_REPLAY_TITLE_LENGTH = 2_048
 
-/** @type {{ rules: Record<string, Array<{ source: any, destination: any }>>, titles: Record<string, string>, fetchedAt: number } | null} */
-let cache = null
-let fetchPromise = null
-// The raw body is retained only for the cache entry that was fetched by this process. A
-// localStorage hit and an explicitly-installed replay snapshot deliberately have no raw
-// provenance to export: treating either as freshly fetched evidence would make a strict
-// replay look more independent than it is.
-let fetchedSourceText = null
-// A saved replay must remain self-contained even when its original fetchedAt is old. This
-// is set only through the explicit installer below; ordinary production cache expiry keeps
-// its existing twelve-hour refresh behavior.
-let replayCacheInstalled = false
-let cacheRevision = 0
+/**
+ * The module's relations state. The app keeps one per process; the strict benchmark keeps one
+ * per show (scopedState.js), so concurrent shows never share a graph, an in-flight fetch or a
+ * captured source body.
+ * - `cache`: the parsed graph.
+ * - `fetchPromise`: the in-flight load, shared by concurrent callers of the same state.
+ * - `fetchedSourceText`: the raw body, retained only for the cache entry that was fetched by
+ *   this state. A localStorage hit and an explicitly-installed replay snapshot deliberately
+ *   have no raw provenance to export: treating either as freshly fetched evidence would make a
+ *   strict replay look more independent than it is.
+ * - `replayCacheInstalled`: a saved replay must remain self-contained even when its original
+ *   fetchedAt is old. This is set only through the explicit installer below; ordinary
+ *   production cache expiry keeps its existing twelve-hour refresh behavior.
+ * - `cacheRevision`: guards late writes after a reset or an install.
+ * @typedef {{ cache: { rules: Record<string, Array<{ source: any, destination: any }>>, titles: Record<string, string>, fetchedAt: number } | null,
+ *   fetchPromise: Promise<any> | null, fetchedSourceText: string | null, replayCacheInstalled: boolean, cacheRevision: number }} RelationsState
+ */
+/** @returns {RelationsState} */
+const freshRelationsState = () => ({ cache: null, fetchPromise: null, fetchedSourceText: null, replayCacheInstalled: false, cacheRevision: 0 })
+const processRelations = freshRelationsState()
+/** @returns {RelationsState} */
+const relationsState = () => scopedState('relations', freshRelationsState, processRelations)
 
 /**
  * Clear process-local anime-relations state for a deterministic audit/test invocation.
@@ -39,11 +49,12 @@ let cacheRevision = 0
  * this small module seam.
  */
 export function resetRelationsCacheForTest () {
-  cacheRevision++
-  cache = null
-  fetchPromise = null
-  fetchedSourceText = null
-  replayCacheInstalled = false
+  const r = relationsState()
+  r.cacheRevision++
+  r.cache = null
+  r.fetchPromise = null
+  r.fetchedSourceText = null
+  r.replayCacheInstalled = false
 }
 
 const RELATION_ID_TOKEN = '(?:\\d+|[?~])'
@@ -342,11 +353,12 @@ function relationsCacheFromReplaySnapshot (snapshot) {
  * localStorage. `null` means there is no active parsed dataset to save yet.
  */
 export function snapshotRelationsForReplay () {
-  if (!cache) return null
+  const r = relationsState()
+  if (!r.cache) return null
   return canonicalRelationsReplaySnapshot({
     version: RELATIONS_REPLAY_SNAPSHOT_VERSION,
-    rules: cache.rules,
-    titles: cache.titles
+    rules: r.cache.rules,
+    titles: r.cache.titles
   })
 }
 
@@ -374,7 +386,8 @@ export function relationsReplaySnapshotFromText (text) {
  * is proof of a fresh, traced source request.
  */
 export function snapshotRelationsSourceTextForReplay () {
-  return cache && typeof fetchedSourceText === 'string' ? fetchedSourceText : null
+  const r = relationsState()
+  return r.cache && typeof r.fetchedSourceText === 'string' ? r.fetchedSourceText : null
 }
 
 /**
@@ -388,11 +401,12 @@ export function snapshotRelationsSourceTextForReplay () {
 export function installRelationsSnapshotForReplay (snapshot) {
   const canonical = canonicalRelationsReplaySnapshot(snapshot)
   if (!canonical) return { ok: false, reason: 'relations_snapshot_invalid' }
-  cacheRevision++
-  cache = relationsCacheFromReplaySnapshot(canonical)
-  fetchPromise = null
-  fetchedSourceText = null
-  replayCacheInstalled = true
+  const r = relationsState()
+  r.cacheRevision++
+  r.cache = relationsCacheFromReplaySnapshot(canonical)
+  r.fetchPromise = null
+  r.fetchedSourceText = null
+  r.replayCacheInstalled = true
   // `canonical` and the cache have no shared nested objects, so a caller cannot mutate a
   // live replay after installation through the object it passed in or receives back.
   return { ok: true, snapshot: canonical }
@@ -430,21 +444,22 @@ function saveLocalCache (data) {
  * Ensure relations data is loaded (cached 12h).
  */
 export async function ensureRelations () {
-  if (cache && (replayCacheInstalled || Date.now() - cache.fetchedAt < CACHE_TTL_MS)) return cache
+  const r = relationsState()
+  if (r.cache && (r.replayCacheInstalled || Date.now() - r.cache.fetchedAt < CACHE_TTL_MS)) return r.cache
   const local = loadLocalCache()
   if (local && Date.now() - (local.fetchedAt || 0) < CACHE_TTL_MS) {
-    cache = local
-    fetchedSourceText = null
-    replayCacheInstalled = false
-    return cache
+    r.cache = local
+    r.fetchedSourceText = null
+    r.replayCacheInstalled = false
+    return r.cache
   }
-  if (fetchPromise) return fetchPromise
+  if (r.fetchPromise) return r.fetchPromise
 
-  const startedAtRevision = cacheRevision
+  const startedAtRevision = r.cacheRevision
   // The old body belongs to the now-expired cache. Do not let a caller capture it while a
   // replacement request is in flight, then mistakenly bind the new graph to stale bytes.
-  fetchedSourceText = null
-  fetchPromise = (async () => {
+  r.fetchedSourceText = null
+  r.fetchPromise = (async () => {
     try {
       const res = await fetch(RELATIONS_URL, { cache: 'no-cache' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -454,35 +469,35 @@ export async function ensureRelations () {
       // An offline replay may be installed while this request is still in flight. Its saved
       // relation graph is the authority for that run; a late production response must never
       // overwrite it and make two adjacent replay rows see different rules.
-      if (startedAtRevision !== cacheRevision) return cache || loaded
-      cache = loaded
-      fetchedSourceText = text
-      replayCacheInstalled = false
-      saveLocalCache(cache)
+      if (startedAtRevision !== r.cacheRevision) return r.cache || loaded
+      r.cache = loaded
+      r.fetchedSourceText = text
+      r.replayCacheInstalled = false
+      saveLocalCache(r.cache)
       debug(`relations loaded (${Object.keys(parsed.rules).length} sources)`)
-      return cache
+      return r.cache
     } catch (e) {
       debug('fetch failed', e)
-      if (startedAtRevision !== cacheRevision) {
-        return cache || { rules: {}, titles: {}, fetchedAt: Date.now() }
+      if (startedAtRevision !== r.cacheRevision) {
+        return r.cache || { rules: {}, titles: {}, fetchedAt: Date.now() }
       }
       if (local) {
-        cache = local
-        fetchedSourceText = null
-        replayCacheInstalled = false
-        return cache
+        r.cache = local
+        r.fetchedSourceText = null
+        r.replayCacheInstalled = false
+        return r.cache
       }
-      cache = { rules: {}, titles: {}, fetchedAt: Date.now() }
-      fetchedSourceText = null
-      replayCacheInstalled = false
-      return cache
+      r.cache = { rules: {}, titles: {}, fetchedAt: Date.now() }
+      r.fetchedSourceText = null
+      r.replayCacheInstalled = false
+      return r.cache
     } finally {
       // Do not clear a newer request/installed replay's slot from this stale completion.
-      if (startedAtRevision === cacheRevision) fetchPromise = null
+      if (startedAtRevision === r.cacheRevision) r.fetchPromise = null
     }
   })()
 
-  return fetchPromise
+  return r.fetchPromise
 }
 
 /**
