@@ -1542,6 +1542,9 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   const counted = { ...tv, seasonHint: 2, rawSearchTitles: ['Example Saga: Willow Season 2', 'Example Saga: Overlord Season 4'], titles: ['Example Saga: Willow Season 2', 'Example Saga: Overlord Season 4'] }
   assert.notEqual(listing('[Grp] Example Saga: Overlord S2 - 03 [1080p].mkv', counted).verdict, 'verified', 'another count of seasons')
   assert.equal(listing('[Grp] Example Saga: Willow S2 - 03 [1080p].mkv', counted).verdict, 'verified', 'its own count')
+  // ...unless no other own name states the target's season (TVDB's season 4 of a work also called `Season 2`).
+  const tvdb4 = { ...tv, seasonHint: 4, rawSearchTitles: ['Example Saga Darkness 2nd', 'Example Saga Season 2'], titles: ['Example Saga Darkness 2nd', 'Example Saga Season 2'] }
+  assert.equal(listing('[Grp] Example Saga S4 - 03 [1080p].mkv', tvdb4).verdict, 'verified', 'no other name states season 4')
   assert.equal(resolveSeasonHint({ format: 'ONA', episodes: 13, title: { romaji: 'Example Saga: Three Years' }, synonyms: ['Example Saga Specials 3'] }, null, 1), null)
   // A numbered extra's lone phrase after its number (`Song Ver`) is a bonus cut sharing it, not its episode.
   const ova = { ...tv, format: 'OVA', episodes: 6, nextEpisode: 5, episodeTitles: { own: ['songofthebugs'], other: [] } }

@@ -1397,6 +1397,8 @@ function sourceBoundOwnInstallment (alias, target) {
 }
 
 /** @param {number | null} [published] epoch ms: the line's publication, for the readings counted on (`chainCountOpen`) */
+/** The season a name states in words (`Season 4`, `4th Season`), else null. */
+const seasonWorded = (title) => { const m = /\bseason\s*0*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/i.exec(title); return m ? Number(m[1] || m[2]) : null }
 function titleEvidence (releaseTitle, target, published = null) {
   releaseTitle = ownParenthesesOpened(sourceReleaseTypography(releaseTitle, target, false), target)
   const aliases = targetAliases(target)
@@ -1523,9 +1525,10 @@ function titleEvidence (releaseTitle, target, published = null) {
       // `Target Show Season 2` can reduce to the shared `Target Show` base here. The stated S02 is useful search/selection context, but
       // it is not an independent work identity once a directly related entry explicitly owns that base too. A full, literal `Target
       // Show Season 2` spelling remains the target-specific proof.
-      // A name counting its own season (`overDress Season 4` of `will+Dress Season 2`) claims that season only, not the target's.
-      const counted = stripSeasonWords(alias.title).season
-      if (!alias.bodyStrong || aliasBodyKey === aliasKey || (counted != null && counted !== wantSeason)) continue
+      // A name counting another season in words (`overDress Season 4` of `will+Dress Season 2`) claims the target's season only
+      // where no other own name states it (`To Loveru Season 2` of TVDB's season 4 does); a closing numeral is the name's.
+      if (!alias.bodyStrong || aliasBodyKey === aliasKey || (![null, wantSeason].includes(seasonWorded(alias.title)) &&
+        aliases.some((other) => other.bodyKey !== alias.bodyKey && seasonWorded(other.title) === wantSeason))) continue
       // `Example Saga: Side Story S02E01` contains its parent's base and correct season, but its identity is not `Example Saga`.
       // Containment is search evidence; exact residual identity is verification evidence.
       if (identityKey && identityKey === aliasBodyKey) {
