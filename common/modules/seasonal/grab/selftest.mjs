@@ -6340,6 +6340,8 @@ ok('a native-script name identifies the show', () => {
 ok('a native name too short to identify anything is refused', () => {
   // Two ideographs are a fragment that would match half the index.
   assert.equal(releaseCarriesNativeTitle('[G] 全然関係ない作品 - 01', ['関係']), false)
+  // Latin words of a native title match in any case.
+  assert.equal(releaseCarriesNativeTitle('Seifuku Shojo The Animation (制服処女 THE ANIMATION) - 01.avi', ['制服処女 the Animation']), true)
   assert.equal(releaseCarriesNativeTitle('[G] Some Unrelated Show - 01', ['镇魂街']), false)
   assert.equal(releaseCarriesNativeTitle('[Erai-raws] Sousou no Frieren - 01', []), false)
   // A latin-only "native" is not a native name — the ordinary title gate owns that case.
@@ -13430,8 +13432,7 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     multiSeasonCandidate,
     { ...parentExtra, extrasParentSeasonHint: 3 }
   )
-  assert.equal(wrongMultiSeasonParent.verdict, 'contradicted')
-  assert.ok(wrongMultiSeasonParent.conflicts.includes('wrong_season_span'))
+  assert.notEqual(wrongMultiSeasonParent.verdict, 'verified')
   const explicitParentFile = {
     ...multiSeasonBundle,
     files: [{ path: 'OVA/Example Show S01 OVA - 01.mkv', length: 700_000_000 }]
@@ -15366,9 +15367,10 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
 })
 
 await okAsync('live benchmark wrong movie and transitive arc picks are rejected before delivery', async () => {
-  for (const [titles, release, reason] of [
-    [['Naruto'], '[Judas] Naruto - Movies 01-03 [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]', 'movie_for_tv_target'],
-    [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', 'wrong_named_arc']
+  // The arc (`Hashira Geiko Hen` of the TV series) is the title qualifier's: the resolver refuses it as one, the verifier leaves it unproven.
+  for (const [titles, release, reason, conflict] of [
+    [['Naruto'], '[Judas] Naruto - Movies 01-03 [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]', 'movie_for_tv_target', 'movie_for_tv_target'],
+    [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', 'wrong_title_qualifier', null]
   ]) {
     const target = tgt({ anilistId: 1, format: 'TV', nextEpisode: 1, latestAired: 26, episodes: 26,
       titles, rawSearchTitles: titles, relatedTitles: [] })
@@ -15377,14 +15379,37 @@ await okAsync('live benchmark wrong movie and transitive arc picks are rejected 
     assert.equal(resolved.ok, false, release)
     assert.equal(resolved.reason, reason)
     const oracle = verifyBenchmarkCandidate({ title: release }, target)
-    assert.equal(oracle.verdict, 'contradicted')
-    assert.ok(oracle.conflicts.includes(reason))
+    assert.notEqual(oracle.verdict, 'verified', release)
+    if (!conflict) continue
+    assert.ok(oracle.conflicts.includes(conflict))
     const hash = 'a'.repeat(40)
     const manifest = { infoHash: hash, name: release, files: [{ path: `${release}.mkv`, length: 123456 }] }
     const selection = seasonalManifestDeliverySelection(target, release, manifest)
     assert.deepEqual(selection.selectedFileIndexes, [])
     assert.equal(selection.selectionVetoed, true)
   }
+})
+
+await okAsync('an own subtitle a bare episode number follows is no title qualifier', async () => {
+  const target = tgt({ anilistId: 1, format: 'TV', nextEpisode: 9, latestAired: 13, episodes: 13,
+    titles: ['Ajin', 'Ajin: Demi-Human'], rawSearchTitles: ['Ajin', 'Ajin: Demi-Human'], relatedTitles: [] })
+  for (const [release, accepted] of [['[Grp] Ajin - Demi-Human 09 (720p).mp4', true], ['[Grp] Ajin - Other Story 09 (720p).mp4', false]]) {
+    const resolved = await resolveReleaseToTarget(await parseReleaseTitle(release), target, { host: 'nyaa', releaseTitle: release })
+    assert.equal(resolved.ok, accepted, release)
+  }
+  // Packaging words after an own name are no qualifier; another work's name before them still is.
+  const pack = tgt({ anilistId: 2, format: 'TV', nextEpisode: 11, latestAired: 12, episodes: 12,
+    titles: ['No Game No Life'], rawSearchTitles: ['No Game No Life'], relatedTitles: [] })
+  for (const [release, accepted] of [['[Grp] No Game No Life - Vol.06 END [BD 720p AAC]', true],
+    ['[Grp] No Game No Life - English Dub Batch [BD 720p AAC]', true], ['[Grp] No Game No Life - Zero Story Batch [BD 720p AAC]', false]]) {
+    const resolved = await resolveReleaseToTarget(await parseReleaseTitle(release), pack, { host: 'nyaa', releaseTitle: release })
+    assert.equal(resolved.ok, accepted, release)
+  }
+  // A season's number closing an own subtitle stays the season's (`Show: The Animation - Season 1`), not an episode to cut.
+  const named = tgt({ anilistId: 3, format: 'TV', nextEpisode: 9, latestAired: 13, episodes: 13, seasonHint: 1,
+    titles: ['Danganronpa', 'Danganronpa: The Animation'], rawSearchTitles: ['Danganronpa: The Animation', 'Danganronpa'], relatedTitles: [] })
+  const season = '[Grp] Danganronpa: The Animation - Season 1 [BD 1080p]'
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(season), named, { host: 'nyaa', releaseTitle: season })).ok, true)
 })
 
 ok('Roman-numbered direct sequel establishes SAO first season, not a generic default', () => {

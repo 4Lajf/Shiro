@@ -25,7 +25,8 @@ try {
     '(Group)_Monster_2 2_-_02_[1080p]',
     '[Group] - Monster 2 Ep.2 [1080p]',
     '(Group) Monster - The Other Doctor - 01 [1080p]',
-    '[Group] (Other Doctor) Monster 01 [1080p]'
+    '[Group] (Other Doctor) Monster 01 [1080p]',
+    '[Group] Monster vs Aliens - 01 [1080p]'
   ]) {
     const picked = await pickAcceptableRelease([makeItem(title)], target, settings, {})
     assert.equal(picked.ok, false, title)
@@ -38,7 +39,12 @@ try {
     '[Group] モンスター | Monster - 01 [1080p]',
     '[Group] Another + Monster S01E01 [1080p]',
     '(Group)_Monster_-_01_[1080p]',
-    '[Group] - Monster 01 [1080p]'
+    '[Group] - Monster 01 [1080p]',
+    // An episode label glued to its number after a dash is copy, no phrase of another work's.
+    '[Group] Monster - EP01 [1080p]',
+    '[Group] Monster - Ep.01 VOSTFR (1080p)',
+    // A version tag after the name is copy as well.
+    '[Group] Monster v2 - 01 [1080p]'
   ]) {
     const picked = await pickAcceptableRelease([makeItem(title)], target, settings, {})
     assert.equal(picked.ok, true, title)
