@@ -1111,11 +1111,8 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
       { ...opts, spellingRead: true, releaseTitle: ownSpelling(asWritten, target) })
   }
   // `host` and `seadex` change the outcome (they relax the episode/season gates), and the parsed title is what everything else keys
-  // off, so all three belong in the key. A trace asks *why* this row was decided, and a cache hit returns the verdict without running
-  // the body — so a traced call must miss the cache or the answer is "untagged" for every repeated row. That accounted for 378 of the
-  // unattributed rows in the histogram, which is a measurement artefact rather than a real path. Debug-only; production never sets
-  // `trace` and keeps the cache.
-  const cacheKey = RESOLVE_CACHE_OFF || opts.trace || !target || typeof target !== 'object'
+  // off, so all three belong in the key.
+  const cacheKey = RESOLVE_CACHE_OFF || !target || typeof target !== 'object'
     ? null
     // `episodeAddressed` belongs in the key: the same release can arrive both from the
     // episode endpoint and from the series one, and the two get different answers.
@@ -1792,7 +1789,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !(statedExtra != null && statedExtra !== wantedExtra) &&
     !packNamesAnotherSeason
   ) {
-    if (opts.trace) opts.trace.episodeVia = 'extras_pack_accept'
     return { ok: true, episode: Number.isFinite(Number(target.nextEpisode)) ? Number(target.nextEpisode) : 1 }
   }
 
@@ -1957,12 +1953,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (field.single != null) return field.single === abs
     return field.lo != null && field.hi != null && abs >= field.lo && abs <= field.hi
   })()
-  // The season gate is a fourteen-term conjunction, and it reports one bit. That is why nobody could say which waiver was responsible
-  // when the corpus showed a season-3 episode satisfying a season-1 target: the gate says "not refused" and stops there.
-  //
-  // `opts.trace` turns it into an attributable record. Off by default and allocated only
-  // when asked, so production pays nothing; the coverage harnesses pass it to build the
-  // waiver histogram that ranks which term to scope first.
   // `To Be Hero X S01E01`: season 1 of one of the target's own unshared titles (`ownTitleSeasonOne`).
   // `BLEACH Thousand-Year Blood War S01E37`: season 1 of a name numbered on through its installments to the key (`nameSeasonOneCountsOn`).
   const ownTitleSeasonOneWaived = releaseSeason === 1 && want > 1 && (ownTitleSeasonOne(target, rawTitle) ||
@@ -1975,29 +1965,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // the catalog name alone gives it (`targetInstallment`: `GANTZ Season 2` of `GANTZ 2`, its one serial prequel `GANTZ`).
   const catalogSeason = Number.isFinite(releaseSeason) && releaseSeason !== want && (Number(target.seasonHint) > 0
     ? catalogOwnSeason(target, releaseSeason, single) : releaseSeason > 1 && releaseSeason === targetInstallment(target))
-  if (opts.trace && Number.isFinite(releaseSeason) && releaseSeason > 0 && releaseSeason !== want) {
-    opts.trace.season = {
-      releaseSeason,
-      want,
-      waivedBy: Object.entries({
-        noOwnNumbering: noOwnNumberingForSeason,
-        partAligned: partAligned && !releaseStatesSeason,
-        spanCoversTarget,
-        episodeIdMatched: episodeIdMatched && !seasonIsExplicit,
-        romanIsName,
-        arabicIsName,
-        brandDigitIsName,
-        seasonDigitIsName,
-        seasonNamesInstallment,
-        seasonStandsInForPart,
-        seasonOneNumbersContinuously,
-        aliasOwnsSeason,
-        ownTitleSeasonOne: ownTitleSeasonOneWaived,
-        seasonWordsAreName,
-        catalogSeason
-      }).filter(([, on]) => !!on).map(([name]) => name)
-    }
-  }
   if (
     Number.isFinite(releaseSeason) &&
     releaseSeason > 0 &&
@@ -2098,7 +2065,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !new RegExp(String.raw`(?<!\d)${titleRun.lo}\s*[-–—~]\s*0\d`).test(fileName || rawTitle)) epField = { single: null, lo: titleRun.lo, hi: titleRun.hi }
   // `Show - 00` names a first key TVDB files as a special before its S01E01: the prologue a group numbers 0.
   if (epField.single === 0 && prologueFirstKey(target)) {
-    if (opts.trace) opts.trace.episodeVia = 'prologue_zero'
     return { ok: true, episode: 1 }
   }
 
@@ -2206,13 +2172,12 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     !digitIsAlsoAStatedEpisode &&
     numberBelongsToTitle(fileName || rawTitle, target.titles, epField.single)
   ) {
-    if (Number(target.latestAired) <= 1) { if (opts.trace) opts.trace.episodeVia = 'exit_L1293'; return { ok: true, episode: seasonEp } }
+    if (Number(target.latestAired) <= 1) return { ok: true, episode: seasonEp }
     if (
       Number.isFinite(releaseSeason) &&
       epField.single === releaseSeason &&
       releaseSeason === want
     ) {
-      if (opts.trace) opts.trace.episodeVia = 'exit_L1299'
       return { ok: true, episode: seasonEp }
     }
     epField = parseEpisodeField(undefined)
@@ -2227,7 +2192,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     epField.single === releaseSeason &&
     seasonNamesInstallment
   ) {
-    if (Number(target.latestAired) <= 1) { if (opts.trace) opts.trace.episodeVia = 'exit_L1314'; return { ok: true, episode: seasonEp } }
+    if (Number(target.latestAired) <= 1) return { ok: true, episode: seasonEp }
     epField = parseEpisodeField(undefined)
   }
 
@@ -2246,7 +2211,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   // SeaDex / AnimeTosho batch rows often omit a single episode token.
   if (seadexAllowsMissingEpisode(epField, { seadex, host: opts.host, episodeAddressed: opts.episodeAddressed, seasonEp })) {
-    if (opts.trace) opts.trace.episodeVia = 'exit_L1335'
     return { ok: true, episode: seasonEp }
   }
 
@@ -2274,40 +2238,36 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         // meaning.
         const partN = partSplitNumber(packTitle)
         if (Number.isFinite(partN) && partN > 0) {
-          if (partN === abs) { if (opts.trace) opts.trace.episodeVia = 'exit_L1369'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
+          if (partN === abs) return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
           return { ok: false, reason: 'wrong_episode' }
         }
         // Underscores stand for spaces (`One_Piece_Movie_08`).
         const mov = movieInstallmentFromRelease(packTitle.replace(/_/g, ' '))
         if (mov.single != null) {
-          if (mov.single === abs) { if (opts.trace) opts.trace.episodeVia = 'exit_L1374'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
+          if (mov.single === abs) return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
           return { ok: false, reason: 'wrong_episode' }
         }
         if (mov.lo != null && mov.hi != null) {
-          if (abs >= mov.lo && abs <= mov.hi) { if (opts.trace) opts.trace.episodeVia = 'exit_L1378'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
+          if (abs >= mov.lo && abs <= mov.hi) return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
           return { ok: false, reason: 'wrong_episode' }
         }
         // Full-series / intégrale boxes cover every chapter film under the franchise head.
         if (isFranchiseCompleteMoviePack(packTitle)) {
-          if (opts.trace) opts.trace.episodeVia = 'exit_L1383'
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
         // Named chapter rip ("… Epilogue", "Kara no Kyoukai 8: Shuushou") — not a bare head.
         if (releaseNamesInstallmentFilm(packTitle, target.titles, abs)) {
-          if (opts.trace) opts.trace.episodeVia = 'exit_L1387'
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
         // CJK lines number the film inside the title itself (`…法米拉2`), so the installment
         // label and the name are the same string and neither check above can see it.
         if (releaseCarriesNativeInstallmentTitle(packTitle, target.nativeTitles, abs)) {
-          if (opts.trace) opts.trace.episodeVia = 'exit_L1392'
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
         // `第N部` / `Season N` / `Ⅱ` name the installment the same way `Movie N` does — donghua groups put that marker inside a bracket
         // anitomy never exposes as `Movie N`, and `romanSeasonIsTitleIdentity` cannot see titles that live entirely inside brackets.
         // The season reader already lifted the right number.
         if (Number.isFinite(releaseSeason) && releaseSeason === abs) {
-          if (opts.trace) opts.trace.episodeVia = 'exit_L1399'
           return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         }
         // Uniquely named single-entry work: ani.zip still stamps absoluteEpisode as the anthology / festival slot (Kaseki Dorobou… as
@@ -2339,7 +2299,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
             return fa.length >= 8 && packFa === fa
           })
           if (matchedUnique) {
-            if (opts.trace) opts.trace.episodeVia = 'exit_L1434'
             return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
           }
         }
@@ -2347,7 +2306,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         // accept Movie 1's unlabeled rip for the Movie 3 target.
         return { ok: false, reason: 'wrong_episode' }
       }
-      if (opts.trace) opts.trace.episodeVia = 'film_installment'
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
     }
     // Multi-ep OVA/ONA/SPECIAL: fansubs ship the whole extra as an unlabeled disc (`TWO ON THE ROAD`, `Macross 7 Dynamite OVA`) with no
@@ -2357,7 +2315,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     {
       const fmt = String(target.format || '').toUpperCase()
       if ((fmt === 'OVA' || fmt === 'ONA' || fmt === 'SPECIAL') && Number(target.latestAired) > 1) {
-        if (opts.trace) opts.trace.episodeVia = 'multi_ep_extras_pack'
         return { ok: true, episode: seasonEp }
       }
     }
@@ -2378,7 +2335,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         seasonAgrees &&
         packsAreAcceptable(target)
       ) {
-        if (opts.trace) opts.trace.episodeVia = 'donghua_season_pack'
         return { ok: true, episode: seasonEp }
       }
     }
@@ -2400,7 +2356,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
           seasonEp <= range.hi
         if (!covered) return { ok: false, reason: 'wrong_episode' }
       }
-      if (opts.trace) opts.trace.episodeVia = 'soft_pack_fallback'
       return { ok: true, episode: seasonEp }
     }
     return { ok: false, reason: 'wrong_episode' }
@@ -2414,11 +2369,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (Number(target.latestAired) <= 1 && Number.isFinite(abs) && abs > 0) {
       const mov = movieInstallmentFromRelease(fileName || rawTitle)
       if (mov.single != null) {
-        if (mov.single === abs) { if (opts.trace) opts.trace.episodeVia = 'exit_L1515'; return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 } }
+        if (mov.single === abs) return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
         return { ok: false, reason: 'wrong_episode' }
       }
       if (ep === abs || allowed.includes(ep)) {
-        if (opts.trace) opts.trace.episodeVia = 'exit_L1519'
         return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : ep }
       }
     }
@@ -2426,7 +2380,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // Another count of the key (ani.zip's absolute counting the specials, AniList's chain count), out before any key numbered so
     // aired (`countedKeyNumber`: `Ai Tenchi Muyo! - 37` for key 30, `Swallowed Star - 135` for the fourth season's key 50): the key's.
     if (Number.isFinite(seasonEp) && ep !== seasonEp && countedKeyNumber(target, ep, published)) {
-      if (opts.trace) opts.trace.episodeVia = 'counted_key'
       return { ok: true, episode: seasonEp }
     }
     // The key's own number that only keys aired a month before count to as well (`weeklyRelease.earlier`: `Sengoku Youko -
@@ -2434,7 +2387,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // the name aired (`weeklyAiringDoubt`): the week's release is the key's, ahead of anime-relations reading it as the earlier key.
     if (ep === seasonEp && (target.weeklyRelease?.earlier || []).includes(ep) &&
         !weeklyAiringDoubt(target, { lines: [fileName || rawTitle], episode: ep, season: seasonTokenFromReleaseTitle(fileName || rawTitle) ?? null }, published)) {
-      if (opts.trace) opts.trace.episodeVia = 'own_week'
       return { ok: true, episode: seasonEp }
     }
     // Forward map: continuous numbering on this id
@@ -2457,11 +2409,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     const tvSlotGates = Number.isFinite(tvSlot) && tvSlot > 1 && !isMultiEpisode(target)
     if (tvSlotGates) {
       if (ep === tvSlot || allowed.includes(ep)) {
-        if (opts.trace) opts.trace.episodeVia = 'exit_L1543'
         return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
       }
     } else if (ep === seasonEp || allowed.includes(ep)) {
-      if (opts.trace) opts.trace.episodeVia = 'single_ep_accept'
       return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : ep }
     }
     // Donghua / continuous franchises: groups number from the first cour while AniList stamps `absoluteEpisode` as this arc's first
@@ -2494,7 +2444,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
         // for key 4, absolute 4, once the title's 4 reads as no season).
         const mappedSeason = ep - abs + 1
         if (mappedSeason === seasonEp && abs !== seasonEp) {
-          if (opts.trace) opts.trace.episodeVia = 'anizip_mapped_season'
           return { ok: true, episode: seasonEp }
         }
       }
@@ -2506,7 +2455,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       const chain = Number(countsOn(target))
       const abs = Number(target.absoluteEpisode)
       if (chain > 0 && Number.isFinite(seasonEp) && ep - chain === seasonEp && ep > Number(target.episodes) && Number(target.mappedEpisode) > 0 && !(abs > 0 && abs !== ep)) {
-        if (opts.trace) opts.trace.episodeVia = 'chain_counted'
         return { ok: true, episode: seasonEp }
       }
     }
@@ -2538,7 +2486,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       !releaseNumbersItselfIntoASeason &&
       zeroEpisodeIdentifiesTarget
     ) {
-      if (opts.trace) opts.trace.episodeVia = 'noOwnNumbering_last_resort'
       return { ok: true, episode: Number.isFinite(seasonEp) && seasonEp > 0 ? seasonEp : 1 }
     }
     return { ok: false, reason: 'wrong_episode' }
@@ -2547,7 +2494,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Episode range (batch): accept if target ep falls inside For installment films, also accept when the range covers absoluteEpisode
   // (`Movie 1-6` for Quon 3) even though nextEpisode is always 1.
   if (episodeFieldCoversTarget(seasonEp, allowed, epField)) {
-    if (opts.trace) opts.trace.episodeVia = 'episode_range'
     return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : (epField.lo || 0) }
   }
   const abs = Number(target.absoluteEpisode)
@@ -2560,7 +2506,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     abs >= epField.lo &&
     abs <= epField.hi
   ) {
-    if (opts.trace) opts.trace.episodeVia = 'final_fallthrough'
     return { ok: true, episode: Number.isFinite(seasonEp) ? seasonEp : 1 }
   }
 
