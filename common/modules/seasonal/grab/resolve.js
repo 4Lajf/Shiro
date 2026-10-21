@@ -927,6 +927,8 @@ function releaseAlsoCarriesTargetSeries (releaseTitle, target) {
   return false
 }
 
+const PACKAGING_WORD = /^(?:batch|complete|series|collection|tv|dub(?:bed)?|english|eng|dual|audio|multi|subs?|subbed|unofficial|vol(?:ume)?s?|bd|bdrip|dvd|web|rips?|episodes?|end|fin)$/i
+
 function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   if (!['TV', 'TV_SHORT'].includes(String(target.format || '').toUpperCase())) return false
   const titles = target.titles || []
@@ -960,7 +962,12 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   // The subtitles after an own title's colon (`Sword Oratoria` of `… Gaiden: Sword Oratoria`).
   const ownSubtitles = new Set(literalTitles.map((title) => /[:：]\s*(.+)$/.exec(String(title))?.[1]).filter(Boolean).map(suffixKey).filter(Boolean))
   const ownQualifier = (head, tail) => {
-    const name = tail.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]/i)[0].trim()
+    const named = tail.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]|\s+(?:[-–—~]\s*)?vol(?:ume)?s?\.?\s*\d/i)[0].trim()
+    // An episode number or run set after the name with no other episode label (`Ajin - Demi-Human 09`, `Show - Sub TV 01-02`) is
+    // no part of the name; an installment's number is (`Season 1`).
+    const name = /\s[-–—]\s*\d|\bS\d{1,2}E\d|\b(?:Episode|Ep\.?)\s*\d/i.test(tail) ? named
+      : named.replace(/(?:\s+(?:TV|\d{1,4}(?:\s*[-~]\s*\d{1,4})?(?:v\d+)?))+$/i, (run, at) =>
+        /\b(?:seasons?|part|cour|vol(?:ume)?|series|chapter)\s*$/i.test(named.slice(0, at)) ? run : '')
     if (!name) return false
     if ([`${head}: ${name}`, `${name}: ${head}`].some((title) => ownedSuffixTitles.has(suffixKey(title)))) return true
     // Both halves the target's own: a name it answers to (checked by the caller) and one of its titles' subtitles
@@ -979,15 +986,14 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     if (segment.includes('|')) continue
     const qualified = /^(.+?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(segment)
     if (!qualified || /\bS\d+E\d+|\bEP?\d+|\d\s*$/i.test(qualified[1]) ||
-        /^\s*(?:\d|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episode|Season)\b)/i.test(qualified[2])) continue
+        /^\s*(?:\d|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episodes?|Season)\b|vol(?:ume)?s?\.?\s*\d|batch\b|complete\b)/i.test(qualified[2])) continue
     if (!ownedSuffixTitles.has(suffixKey(qualified[1])) || ownedSuffixTitles.has(suffixKey(segment)) ||
         ownedSuffixTitles.has(suffixKey(qualified[2])) || ownQualifier(qualified[1], qualified[2])) continue
     const tail = stripSeasonWords(stripReleaseNoise(qualified[2])).body.trim()
     // A named continuation before episode numbering is work identity, not a subtitle of episode 01. Known bilingual aliases and pure
     // season/technical suffixes remain eligible; a parent name cannot swallow a new title phrase.
-    if (/^[A-Za-z]/.test(tail) && (tail.match(/[A-Za-z]{2,}/g) || []).length >= 2) {
-      return true
-    }
+    // Packaging words (`Batch`, `English Dub`, `Vol`) name no work.
+    if (/^[A-Za-z]/.test(tail) && (tail.match(/[A-Za-z]{2,}/g) || []).filter((word) => !PACKAGING_WORD.test(word)).length >= 2) return true
   }
   return false
 }
@@ -1060,7 +1066,8 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
           if (!(end === 2 && /^\d+$/.test(tokens[1]) && /^\s*[-–—]/.test(first[2])) && (relatedKeys.has(key) ||
             (owners.length && !owners.some((owner) => owner.id === Number(target.anilistId))))) return false
         }
-        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|Ep\.?\s*\d|episodes?\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
+        // A version tag after the name is copy too (`Akira v2 [BDRip]`).
+        return /^(?:\s*[-–—|[(]|[\s.!]*\d|[\s.!]+(?:S\d|E\d|EP\b|Ep\.?\s*\d|v\d{1,2}\b|episodes?\b|seasons?\b|parts?\b|cour\b|complete\b|batch\b|collection\b|OVA\b))/i.test(first[2])
       }
       return words.length > 1 && opensWith(line, words)
     })

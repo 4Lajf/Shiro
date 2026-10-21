@@ -116,7 +116,8 @@
 // aliasOwnership.selftest.mjs), strict-title-v113 / strict-file-v120 (review round 34, fix pass 2: an episode title opening with a
 // number is no run, a counted alias claims its own season only, `Specials N` and pinyin seasons, a film's bare chain slot, a
 // numbered extra's lone phrase), strict-title-v114 / strict-file-v121 (a marked or tagged run end, an extra's own format word),
-// strict-title-v115 (a bare count between a whole own name and the episode).
+// strict-title-v115 (a bare count between a whole own name and the episode), strict-title-v116 / strict-file-v122 (review round 34,
+// fix pass 3: the target's native title in brackets is its own name).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -129,8 +130,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v115')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v121')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v116')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v122')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -139,6 +140,14 @@ const tv = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example 
 const listing = (title, target) => verifyBenchmarkCandidate({ title }, target)
 const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifest({ title, infoHash: hash }, target, manifest,
   seasonalManifestDeliverySelection(target, title, manifest))
+
+// The target's native title in brackets beside its Latin name is its own name, in any case; another native name is not.
+{
+  const ova = { ...tv, rawSearchTitles: ['Example Saga the Animation'], titles: ['Example Saga the Animation'], nativeTitles: ['例題物語 the Animation'],
+    format: 'OVA', nextEpisode: 1, episodes: 2, latestAired: 2 }
+  assert.equal(listing('Example Saga The Animation (例題物語 THE ANIMATION) - 01.avi', ova).verdict, 'verified')
+  assert.notEqual(listing('Example Saga The Animation (別作品 THE MOVIE) - 01.avi', ova).verdict, 'verified')
+}
 
 // A bracketed CRC32 is a checksum, never an `E6` episode label.
 {

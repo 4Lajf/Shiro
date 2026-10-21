@@ -54,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v115'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v116'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v121'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v122'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2842,7 +2842,8 @@ function unexplainedNameQualifier (line, target) {
   // Braces hold a release's notes (`{OP & ED Lyrics}`, `{Finale}`), never a name.
   const s = basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/\{[^{}]*\}/g, ' ')
   const m = /^\s*[^[(（【\]]+?\s*[(（[]([^()（）[\]]+)[)）\]]([^[(（【\]]*?)\s*(?:[-–—~]\s*\d|#\d|(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/i.exec(s)
-  const own = new Set(allTargetTitles(target).flatMap(titleWords))
+  // The target's native title written beside its Latin one (`Show (<native> THE ANIMATION) - 01`) is its own name too.
+  const own = new Set([...allTargetTitles(target), ...(target?.nativeTitles || [])].flatMap(titleWords))
   if (!m) return unownedFilmSubtitle(s, target, own)
   // Title text resumed after the bracket (`Show [Tag] Other Work - 01`) is part of the name.
   // Text after a separator (`Show (Season 1) - Part Name`) is a subtitle the other gates read.

@@ -6433,7 +6433,8 @@ export function missingTitleIdentityNumber (releaseTitle, targetTitles) {
  */
 export function releaseCarriesNativeTitle (releaseTitle, nativeTitles) {
   if (!releaseTitle || !nativeTitles?.length) return false
-  const strip = (s) => String(s || '').replace(/[\s　_.,~・:：\-–—/|[\]()【】「」『』]/g, '')
+  // Latin words inside a native title are matched in any case (`制服処女 THE ANIMATION` for `制服処女 the Animation`).
+  const strip = (s) => String(s || '').toLowerCase().replace(/[\s　_.,~・:：\-–—/|[\]()【】「」『』]/g, '')
   const hay = strip(releaseTitle)
   if (!hay) return false
   return nativeTitles.some((t) => {
