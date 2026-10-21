@@ -63,6 +63,7 @@ try {
     "import fs from 'node:fs'",
     'const args = process.argv.slice(2)',
     "if (!args.includes('--require-current-source') || !args.includes('--ids-file')) process.exit(9)",
+    "fs.writeFileSync(args[args.indexOf('--dir') + 1] + '/stub-report-args.json', JSON.stringify(args))",
     "fs.writeFileSync(args[args.indexOf('--out') + 1], JSON.stringify({ strictReady: false, rows: [",
     "  { id: 102, verdict: 'PASS', verdictReason: 'certified' },",
     "  { id: 103, verdict: 'NOT_PASS', verdictReason: 'over_size_band', verdictGroup: 'blocked_by_size' }] }))",
@@ -106,6 +107,9 @@ try {
       assert.match(ok.stdout, /CHECK OK - nothing created or started/)
       assert.match(ok.stdout, /\(2 IDs\)/)
       assert.match(ok.stdout, /reconcile .*targets-v1-reconcile\.json/)
+      // The report's worker processes default to the logical CPUs minus 1, at most 8.
+      const defaultWorkers = Math.max(1, Math.min(8, os.cpus().length - 1))
+      assert.ok(ok.stdout.includes(`targets-v1-report.json (${defaultWorkers} worker process(es))`), ok.stdout)
       assert.equal(fs.existsSync(progress), false, '-Check creates no progress directory')
       assert.equal(fs.existsSync(`${progress}-reconcile.json`), false, '-Check writes no template')
     })
@@ -120,6 +124,13 @@ try {
       } finally { teardown() }
     }
     refuse('a library that is not the frozen one', { LibrarySha256: '0'.repeat(64) }, /is not the frozen/)
+    const reportWorkers = launch({ ReportWorkers: '3' })
+    check(`${label}: -Check shows -ReportWorkers`, () => {
+      assert.equal(reportWorkers.status, 0, reportWorkers.stderr || reportWorkers.stdout)
+      assert.match(reportWorkers.stdout, /report {5}.*\(3 worker process\(es\)\)/)
+    })
+    refuse('-ReportWorkers 0', { ReportWorkers: '0' }, /ReportWorkers/)
+    refuse('-ReportWorkers 33', { ReportWorkers: '33' }, /ReportWorkers/)
     // Pinned mode: -ReuseFrom names an earlier run (its progress directory or its responses\ store).
     const armOne = path.join(dir, 'arm-1')
     fs.mkdirSync(path.join(armOne, 'responses'), { recursive: true })
@@ -147,7 +158,8 @@ try {
     // transient probe error, the report, the headline, and the reconcile template.
     const worker = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
       '-WorkerWindow', '-Workspace', workspace, '-Library', libraryPath, '-Ids', idsPath, '-Progress', progress,
-      '-ParentLedger', ledgerPath, '-LibrarySha256', librarySha, '-ReuseFrom', path.join(dir, 'arm-1'), '-MaxResponseAge', '12h'],
+      '-ParentLedger', ledgerPath, '-LibrarySha256', librarySha, '-ReuseFrom', path.join(dir, 'arm-1'), '-MaxResponseAge', '12h',
+      '-ReportWorkers', '3'],
     { encoding: 'utf8', timeout: 300_000, windowsHide: true })
     try {
       check(`${label}: every probe pass gets -ReuseFrom and -MaxResponseAge`, () => {
@@ -174,6 +186,11 @@ try {
         assert.equal(config.library, path.join(progress, 'library-all.json'))
         assert.deepEqual(JSON.parse(fs.readFileSync(config.scope, 'utf8')).ids, [102, 103])
         assert.match(worker.stdout, /benchmark-targeted-ledger-reconcile\.mjs/)
+      })
+      check(`${label}: the strict report gets --workers from -ReportWorkers`, () => {
+        const args = JSON.parse(fs.readFileSync(path.join(progress, 'stub-report-args.json'), 'utf8'))
+        assert.equal(args[args.indexOf('--workers') + 1], '3')
+        assert.match(worker.stdout, /strict report attempt 1\/3 \(3 worker process\(es\)\)/)
       })
       const again = launch({})
       check(`${label}: a finished run is never re-launched over its report`, () => {
@@ -225,6 +242,9 @@ try {
         assert.deepEqual(JSON.parse(fs.readFileSync(config.scope, 'utf8')).ids, [101, 102, 103])
         assert.match(fullWorker.stdout, /full_run: every mapped row from this run/)
         assert.match(fullWorker.stdout, /status --progress/)
+        // Not given: the default worker count reaches the report.
+        const args = JSON.parse(fs.readFileSync(path.join(fullProgress, 'stub-report-args.json'), 'utf8'))
+        assert.equal(args[args.indexOf('--workers') + 1], String(Math.max(1, Math.min(8, os.cpus().length - 1))))
       })
       const scopedProgress = path.join(dir, 'runs', 'full-v2')
       const scoped = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
