@@ -4953,14 +4953,17 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
 /**
  * Whether a file name is a short form of a torrent's name (`[Judas] Yofukashi - S02E04.mkv` of `[Judas] Yofukashi no Uta (Call of
  * the Night) - S02E04 [1080p]`): the same group tag, a head whose words open the name's head, and the same number after the dash.
+ * Not a head another work answers to (`Show - 05.mkv` in `Show Sequel - 05`, `Show` the related first season).
  */
-function shortFormOf (path, name) {
+function shortFormOf (path, name, target) {
   const read = (line) => /^(\[[^\]]*\])?\s*(.+?)\s+-\s+(S\d{1,2}E\d{1,4}|\d{1,4})(?=v\d|[\s.[(]|$)/i.exec(String(line || '').replace(/_/g, ' '))
   const words = (head) => head.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
   const file = !String(path).includes('/') && read(path); const torrent = read(name)
   if (!file || !torrent || String(file[1]) !== String(torrent[1]) || file[3].toLowerCase() !== torrent[3].toLowerCase()) return false
   const short = words(file[2]); const long = words(torrent[2])
-  return short.length > 0 && short.length < long.length && short.every((word, i) => word === long[i])
+  return short.length > 0 && short.length < long.length && short.every((word, i) => word === long[i]) &&
+    !ownershipReadings(file[2]).some((c) => (sharedNameIndex().get(ownershipKey(c)) || []).some((row) => row.id !== Number(target?.anilistId))) &&
+    !relatedTitleList(target).some((title) => foldAlnum(title) === foldAlnum(file[2]))
 }
 
 /** The number a grouping folder's label gives it (`Part 2`, `Cour 02`, `Arc 3`), else null. */
@@ -5593,7 +5596,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
           evidence: [...pathReading.evidence.filter(value => value !== 'missing_explicit_episode'),
             'catalog_exact_hash_episode'] } }
     } else if (videoFileCount === 1 && candidateVerification.verdict === 'verified' && verification?.verdict === 'ambiguous' &&
-      !verification.conflicts.length && !verification.uncertainties.length && shortFormOf(file.path, candidate?.title)) {
+      !verification.conflicts.length && !verification.uncertainties.length && shortFormOf(file.path, candidate?.title, originalTarget)) {
       // A torrent's sole video filed under a short form of the name it verified by is the video that name names.
       verification = { ...verification, verdict: 'verified' }
     }
