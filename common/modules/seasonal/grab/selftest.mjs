@@ -16722,4 +16722,33 @@ await okAsync('review round 33 pass 3: a run the title states, not a count befor
   assert.equal(await resolve(show, '[Grp] Lantern Road - 2 - 03 [1080p].mkv'), false, 'a count before the padded episode')
 })
 
+await okAsync('round 35 pass 2: a title qualifier past every separator, own pairs and copy, another kind of work', async () => {
+  const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const tv = tgt({ anilistId: 760, titles: ['Lantern Tail (2014)', 'Lantern Tail'], rawSearchTitles: ['Lantern Tail (2014)', 'Lantern Tail'], format: 'TV', episodes: 51,
+    latestAired: 51, nextEpisode: 3 })
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - 100-nen Quest - 03 [1080p]')).reason, 'wrong_title_qualifier', 'a subtitle past the parenthetical')
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - Episode of Sparks - 03 [1080p]')).reason, 'wrong_title_qualifier', 'an episode label naming no number')
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - OVA Series - 03 [1080p]')).reason, 'wrong_title_qualifier', 'another kind of work')
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - 03 [1080p]')).ok, true, 'the plain line')
+  const c3 = tgt({ anilistId: 761, titles: ['L3'], rawSearchTitles: ['L3'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 3 })
+  assert.equal((await resolve(c3, '[Grp] L3 - Special TV - 03 [1080p]')).reason, 'wrong_title_qualifier', 'a head an own title closes on a number')
+  assert.equal((await resolve(c3, '[Grp] L3 - 03 [1080p]')).ok, true)
+  // A bilingual pair and a packaging bracket before an own count are own names; an ONA's qualifier after its own parenthetical is not.
+  const pair = tgt({ anilistId: 762, titles: ['Lantern Dalu', 'Soul Lamp', 'Lantern Dalu: Moon Pact'], rawSearchTitles: ['Lantern Dalu', 'Soul Lamp', 'Lantern Dalu: Moon Pact'],
+    format: 'TV', episodes: 52, latestAired: 52, nextEpisode: 9 })
+  assert.equal((await resolve(pair, '[Grp] Lantern Dalu - Soul Lamp - Episode 9 Eng Sub [1080p]')).ok, true, 'a bilingual pair')
+  assert.equal((await resolve(pair, '[Grp] Lantern Dalu: Moon Pact (English Dub) - 09 [1080p]')).ok, true, 'a packaging bracket')
+  const ona = tgt({ anilistId: 764, titles: ['Lantern Dalu (ONA)', 'Lantern Dalu'], rawSearchTitles: ['Lantern Dalu (ONA)'], format: 'ONA', episodes: 12, latestAired: 12, nextEpisode: 9 })
+  assert.equal((await resolve(ona, '[Grp] Lantern Dalu (ONA) - 0 Meeting Time - 09 [1080p]')).ok, false, 'a number opening words')
+  assert.equal((await resolve(ona, '[Grp] Lantern Dalu (ONA) - 09 [1080p]')).ok, true)
+  const ova = tgt({ anilistId: 763, titles: ['Lantern Patrol: NEW OVA', 'Lantern Patrol'], rawSearchTitles: ['Lantern Patrol: NEW OVA'], format: 'OVA', episodes: 16, latestAired: 16, nextEpisode: 1 })
+  assert.equal((await resolve(ova, '[Grp] Lantern Patrol: NEW OVA + Specials - 01 [1080p].mkv')).ok, true, 'an added bundle')
+  // A spaced run closes on copy, a closing bracket or (a tilde run) any bracket; title text after a dashed one is the episode's title.
+  assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - (Season 1) [BD] (Complete Episode 1 - 25) - Title {Batch}'), { lo: 1, hi: 25 })
+  assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - 01 ~ 04 (GP Version) [720p]'), { lo: 1, hi: 4 })
+  for (const line of ['[Grp] Lantern Road - 05 - 12 (Days Later) [720p]', '[Grp] Lantern Road - 05 - 12 DAYS LATER [720p]', '[Grp] Lantern Road - 05 - 12月の雪 [720p]',
+    "[Grp] Lantern Road - 05 - 12's Song [720p]", '[Grp] Lantern Road Season 1 + 2 - 03 [1080p]']) assert.equal(releaseEpisodeSpan(line), null, line)
+  assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - 01 - 12 END [720p]'), { lo: 1, hi: 12 })
+})
+
 console.log(`\n${passed} assertions passed`)

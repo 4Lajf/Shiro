@@ -2238,6 +2238,12 @@ export function elidedSegmentTitles (title) {
   return [out]
 }
 
+// What may close a spaced run (`- 01 - 12`): the line's end, an extension, a tag, a joiner, or copy words (`END`, `v2`, `BD`,
+// `DC`, `(1080p)`). Any other text after it is the episode's title (`- 05 - 12 Days Later`, `- 05 - 12 (Days Later)`, `- 05 - 12
+// DAYS LATER`, `- 05 - 12 'Days'`). A tilde never sets a title off, so only words close its run (`- 01 ~ 04 (GP Version)`).
+const RUN_COPY = String.raw`(?:v\d+|end|fin|final|complete|full|batch|bd|bdrip|blu-?ray|dvd|dvdrip|web|web-?dl|webrip|hdtv|tv|dc|hd|sd|\d{3,4}p|4k|hevc|avc|av1|x26[45]|h\.?26[45]|aac|ac3|flac|opus|dual|multi|raw|eng|jpn|sub(?:bed|s)?|dub(?:bed)?|uncut|uncensored|remux|\d{1,2}bit|hi10p?)`
+const SPACED_RUN_CLOSE = new RegExp(String.raw`^(?:\s*(?:$|\.[a-z0-9]{2,4}$|[[【)\]】}]|[-–—~+&]|\(\s*${RUN_COPY}(?:[\s,.+-]+${RUN_COPY})*\s*\))|\s+${RUN_COPY}(?![\p{L}\d'’]))`, 'iu')
+
 /**
  * The episode range a pack declares in its own name.
  *
@@ -2306,13 +2312,13 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     // starts there — the trailing `- 07` alone then looks like the only episode stated, and a
     // seven-episode batch reads as a single file of episode 7. Resume one character in so the
     // second number gets to be a range start in its own right.
-    // So is a season's or part's count (`Show Season 1 - 15`, `Show Part 2 - 14`): it numbers no episode; nor is an airing date
-    // (`[aired 03-05]`).
+    // So is a season's or part's count (`Show Season 1 - 15`, `Show Part 2 - 14`, the last of a list `Show Season 1 + 2 - 03`): it
+    // numbers no episode; nor is an airing date (`[aired 03-05]`).
     const before = t.slice(0, m.index + m[0].indexOf(m[1]))
-    if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$/i.test(before) ||
+    if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$|\b(?:seasons?\s*|s)\d{1,2}\s*[+&,]\s*$/i.test(before) ||
       numeralNames.some((key) => foldAlnum(before + m[1]).endsWith(key)) ||
       pairNames.some((p) => p.lo === lo && p.hi === hi && p.head && foldAlnum(before).endsWith(p.head)) ||
-      (/\s/.test(m[2]) && !m[3] && /^\s+[A-Za-z]/.test(tail) && !/^\s+(?:v\d+|end|fin|complete|full|batch)\b/i.test(tail) && !/^\s+[A-Z][A-Z\d]{1,5}\b/.test(tail))) {
+      (/\s/.test(m[2]) && !m[3] && !SPACED_RUN_CLOSE.test(tail) && (/[-–—]/.test(m[2]) || /^\s+\p{L}/u.test(tail)))) {
       re.lastIndex = m.index + 1
       continue
     }
@@ -2323,7 +2329,7 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     // `Show 06 - 20min Walk From ...` is episode 6 with a duration in its subtitle.
     // (A CJK counter glued on, `01-12話`, is the range's own episode word, and `1-4of4` states
     // the range's total.)
-    if (/^[A-Za-z]/.test(tail) && !/^of\s*\d/i.test(tail)) continue
+    if (/^(?:['’]s\b|(?![話话集回巻])\p{L})/u.test(tail) && !/^of\s*\d/i.test(tail)) continue
     // Nor is a pair opening the name before its words (`2-5 Jigen no Ririsa - 01`): the name's own numbers.
     if (!t.slice(0, m.index).replace(/^(?:\s*\[[^\]]*\])+/, '').trim() && /^\s+[A-Za-z]/.test(tail)) continue
     if (!best || hi - lo > best.hi - best.lo) best = { lo, hi }

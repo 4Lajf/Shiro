@@ -54,9 +54,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v116'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v117'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v122'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v123'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -908,7 +908,8 @@ export function prequelSeasonNames (target, line, season = Number(target?.season
  * A line naming the target by a serial prequel's name (`titleEvidence`): with the target's own season stated (`prequelSeasonNames`,
  * by the line's identity or its leading base), or, no season stated, numbered past AniList's whole chain on to the key (`Kanojo,
  * Okarishimasu - 37`, the fourth season's key 1 after 36) under the base the target's own titles and the prequel's share (no prequel
- * runs that far under it; the number reading, `chainCounted`, weighs the count). Returns the alias read, or null.
+ * runs that far under it; the number reading, `chainCounted`, weighs the count), or past the run of the one prequel it names alone
+ * where ani.zip's absolute counts the key so too (`Hanyou no Yashahime - 25`, `Ni no Shou` key 1 after 24). Returns the alias read, or null.
  */
 function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, published) {
   const leadBase = canonicalTitle(releaseTitlePrefix(releaseTitle)).base
@@ -921,11 +922,12 @@ function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, publ
     return name ? { alias: name, aliasKey: foldAlnum(name) } : null
   }
   const counted = /(?:\s[-–—]\s*|\s(?:ep(?:isode)?\.?\s*))0*(\d{1,4})(?:v\d+)?(?=[\s.[(]|$)/i.exec(releaseTitle.replace(/_/g, ' '))
-  if (!counted || statedSeason != null || !countsOn(target) || Number(counted[1]) - Number(target.chainEpisodes) !== Number(target.nextEpisode) ||
-      !(Number(counted[1]) > Number(target.episodes)) || !chainCountOpen(target, releaseTitle, Number(counted[1]), published)) return null
+  const n = Number(counted?.[1]) - Number(target.nextEpisode)
+  if (!counted || statedSeason != null || !(Number(counted[1]) > Number(target.episodes)) || !chainCountOpen(target, releaseTitle, Number(counted[1]), published)) return null
   const based = (titles) => (titles || []).some((title) => latinProjection(title) == null && canonicalTitle(title).base === leadBase)
-  const prequel = leadBase && based(target.rawSearchTitles) && relatedOf(target)
-    .find((relation) => serialPrequel(relation) && based(relation.titles))
+  const prequel = leadBase && relatedOf(target).find((relation) => serialPrequel(relation) && based(relation.titles) &&
+    (countsOn(target) && n === Number(target.chainEpisodes) ? based(target.rawSearchTitles)
+      : n === Number(relation.episodes) && n === Number(target.absoluteEpisode) - Number(target.nextEpisode)))
   return prequel ? { alias: leadBase, aliasKey: leadBase } : null
 }
 
@@ -1836,9 +1838,12 @@ function statedEpisode (title, target, bare = true) {
   return bareNumberClaim(line, target)?.episode ?? null
 }
 
-/** `Show - 3 - 06`, `Show (2022) - 2 - 01v2`: a season numeral (2-19) and the episode after it, each set off by spaced dashes (`- 01 - 12` is a range). */
+/**
+ * `Show - 3 - 06`, `Show (2022) - 2 - 01v2`: a season numeral (2-19, written unpadded) and the episode after it, each set off by
+ * spaced dashes (`- 01 - 12` is a range, `- 05 - 12 (Title)` an episode and its title).
+ */
 function seasonDashPair (line) {
-  const m = /\s[-–—]\s*0*([2-9]|1\d)\s+[-–—]\s+0*(\d{1,4})(?:v\d+)?(?=\s*(?:[[(]|$|\.(?:mkv|mp4|m4v|avi|mov|webm)\b))/i.exec(String(line || ''))
+  const m = /\s[-–—]\s*([2-9]|1\d)\s+[-–—]\s+0*(\d{1,4})(?:v\d+)?(?=\s*(?:[[(]|$|\.(?:mkv|mp4|m4v|avi|mov|webm)\b))/i.exec(String(line || ''))
   return m && Number(m[2]) > 0 && Number(m[1]) !== Number(m[2]) ? { season: Number(m[1]), episode: Number(m[2]) } : null
 }
 
@@ -2838,27 +2843,39 @@ const PACKAGING_WORD = /^(?:of|ep|eps|epi|vol|vols|volume|volumes|disc|discs|dis
  * or edition the target's names do not explain.
  */
 function unexplainedNameQualifier (line, target) {
-  const basename = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ')
-  // Braces hold a release's notes (`{OP & ED Lyrics}`, `{Finale}`), never a name.
-  const s = basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/\{[^{}]*\}/g, ' ')
-  const m = /^\s*[^[(（【\]]+?\s*[(（[]([^()（）[\]]+)[)）\]]([^[(（【\]]*?)\s*(?:[-–—~]\s*\d|#\d|(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/i.exec(s)
-  // The target's native title written beside its Latin one (`Show (<native> THE ANIMATION) - 01`) is its own name too.
-  const own = new Set([...allTargetTitles(target), ...(target?.nativeTitles || [])].flatMap(titleWords))
+  const basename = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ').normalize('NFKC')
+  // Braces hold a release's notes (`{OP & ED Lyrics}`, `{Finale}`), never a name. The target's native title written whole beside its
+  // Latin one, up to a bracket, a dash or the end (`Show (<native> THE ANIMATION) - 01`), is its own name too; not one a count or a
+  // mark runs on (`(<native> 2)`, `(<native>!)` for `<native>`), a sequel's name.
+  const s = (target?.nativeTitles || []).filter((title) => String(title).trim()).reduce((rest, title) => rest.replace(new RegExp(String.raw`(?<=^|[\s([【])` +
+    normalizeReleaseBrackets(title).normalize('NFKC').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + String.raw`(?=\s*(?:$|[)\]】]|[-–—~]))`, 'giu'), ' '),
+  basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/\{[^{}]*\}/g, ' '))
+  // One bracket, or several in a row of which only those in native script are read (`Show (2016) (<native> 2) - 05`; Latin ones among
+  // several are a group's or copy: `Show [Simuldub] [Funi-DL] - 10`); several after a name that states its episode already are its copy
+  // (`Show - S02E09 (BD) (Dual Audio) | Other - 09`).
+  const m = /^\s*([^[(（【\]]+?)((?:\s*[(（[][^()（）[\]]+[)）\]])+)([^[(（【\]]*?)\s*(?:[-–—~]\s*\d|#\d|(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/i.exec(s)
+  const own = new Set(allTargetTitles(target).flatMap(titleWords))
   if (!m) return unownedFilmSubtitle(s, target, own)
+  const several = /[(（[][^(（[]*[(（[]/.test(m[2])
+  if (several && /\bS\d{1,2}E\d|\s[-–—~]\s*\d/i.test(m[1])) return null
   // Title text resumed after the bracket (`Show [Tag] Other Work - 01`) is part of the name.
   // Text after a separator (`Show (Season 1) - Part Name`) is a subtitle the other gates read.
   // A season marker after it (`Show (TV) S03 - 20`, `Show (2022) 1st Season - 23`) is the season gates' to read.
-  const resumed = /^\s*[-–—~:|]/.test(m[2]) ? [] : titleWords(m[2].replace(/\b(?:S\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season|season\s*\d{1,2})\b/gi, ' '))
+  const resumed = /^\s*[-–—~:|]/.test(m[3]) || several ? [] : titleWords(m[3].replace(/\b(?:S\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season|season\s*\d{1,2})\b/gi, ' '))
     .filter((word) => /\p{L}/u.test(word))
-  if (resumed.some((word) => !own.has(word))) return m[2].trim()
-  const text = m[1].trim()
-  // `(S01 + S02 + Movie)` lists a package's contents, not a name; a two-letter capital code
-  // (`(CA)`, `(JP)`) is a group's language or region tag.
-  if (!/\p{L}/u.test(text) || /[+&]/.test(text) || /^[A-Z]{2}$/.test(text) || isTechnicalBracketContent(text)) return null
-  if (seasonTokenFromReleaseTitle(text) != null || partSplitNumber(text) > 0) return null
-  // Packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
-  const words = titleWords(text).filter((word) => /\p{L}/u.test(word) && !PACKAGING_WORD.test(word))
-  return words.length && !words.every((word) => own.has(word)) ? text : null
+  if (resumed.some((word) => !own.has(word))) return m[3].trim()
+  return [...m[2].matchAll(/[(（[]([^()（）[\]]+)[)）\]]/g)].map((group) => group[1].trim()).find((text) => {
+    if (several && !HAS_CJK.test(text)) return false
+    // `(S01 + S02 + Movie)` lists a package's contents, not a name; a two-letter capital code
+    // (`(CA)`, `(JP)`) is a group's language or region tag.
+    if (!/\p{L}/u.test(text) || /\s[+&]|[+&]\s*\d/.test(text) || /^[A-Z]{2}$/.test(text) || isTechnicalBracketContent(text)) return false
+    if (seasonTokenFromReleaseTitle(text) != null || releaseSeasonSpan(text) || partSplitNumber(text) > 0) return false
+    // Packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
+    const words = titleWords(text).filter((word) => /\p{L}/u.test(word) && !PACKAGING_WORD.test(word))
+    // Own words in native script that no title of the target's spells whole (`(バクマン。2)`, `(けいおん!!)`): a sequel's name.
+    return words.length > 0 && (!words.every((word) => own.has(word)) || (HAS_CJK.test(text) &&
+      ![...allTargetTitles(target), ...(target?.nativeTitles || [])].some((title) => wholeNative(title) === wholeNative(text))))
+  }) ?? null
 }
 
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
@@ -2895,8 +2912,10 @@ function ownNativeNamed (line, target) {
   const name = nameBeforeEpisode(line)
   if (!/\p{Script=Latin}{2}/u.test(name) || !(name.match(CJK_CHAR)?.length >= 2)) return null
   const native = nativeKey(name.replace(/\p{Script=Latin}+/gu, ' '))
-  return native && (target?.nativeTitles || []).some((title) => nativeKey(title) === native) ? native : null
+  return native && (target?.nativeTitles || []).some((title) => wholeNative(title) === wholeNative(name)) ? native : null
 }
+/** A native title whole, as NFKC writes it: a count or a repeated mark it does not end in (`バクマン。2`, `けいおん!!`) names a sequel. */
+const wholeNative = (text) => String(text).normalize('NFKC').replace(/[([]\s*(?:19|20)\d{2}\s*[)\]]|\p{Script=Latin}+|[\s()[\]{}【】「」『』・:\-–—~.,、。'"/]+/gu, '')
 
 // Notes on a film's cut or picture, not its name: `(Widescreen)`, `(Director's Cut)`.
 const FILM_COPY_WORD = /^(?:widescreen|fullscreen|full|screen|letterbox(?:ed)?|uncut|cut|directors?|theatrical|extended|version|edition|remaster(?:ed)?|restored|digital|dubbed|subbed|original|japanese|english|audio|high|quality|hq)$/i
@@ -3910,11 +3929,15 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     uncertainties.push('unproven_numeral_season')
   }
   // A single line stating two seasons (`Show 1st Season - S2 - 03`) besides its own names', no span of them, states
-  // none the season reader can settle: one of them not the target's leaves the line open.
+  // none the season reader can settle: one of them not the target's leaves the line open. A span of seasons and one number
+  // after it (`Show S1+S2 - 03`) says of neither which one it numbers (a folder's seasons joined to its file's number are left
+  // to the folder's reading).
   const lineSeasons = explicitSegmentSeasons(ownMasked.split('/').at(-1))
-  if (episode != null && !span && !fileEpisodes && !releaseSeasonSpan(ownMasked) && !Number.isFinite(statedSeason) && Number.isFinite(installment) &&
-      lineSeasons.length > 1 && lineSeasons.some((season) => season !== installment)) {
-    uncertainties.push('unproven_stated_numbering')
+  const lineSpan = releaseSeasonSpan(ownMasked.split('/').at(-1))
+  if (episode != null && !span && !fileEpisodes && (lineSpan ? lineSpan.lo < lineSpan.hi && !opts.contextualReading
+    : !releaseSeasonSpan(ownMasked) && !Number.isFinite(statedSeason) && Number.isFinite(installment) && lineSeasons.length > 1 &&
+      lineSeasons.some((season) => season !== installment))) {
+    uncertainties.push(lineSpan ? 'unproven_season_span_episode' : 'unproven_stated_numbering')
   }
   if (
     Number.isFinite(wantedPart) && wantedPart > 0 &&
@@ -4132,8 +4155,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A bare count between a whole own name and the episode (`Black Jack Specials ... 2 - 02`, `Show Season 3 2 - 02`) counts the
     // installment: the one the name states, else the target's own, unless an own title spells the name with it. After a bracket it
     // counts discs (`Show (BD) 1 - 01`); after a dash it is the episode (`Show - 11 - 720p`). A folder-and-file reading states none.
-    const counted = !span && !opts.contextualReading && /^(.*[^\s\-–—])\s+([1-9]\d?)\s+[-–—]\s*\d{1,4}(?:v\d+)?(?![\dp])/i.exec(title.split('/').at(-1).replace(/^(?:\s*\[[^\]]*\])+\s*/, ''))
-    if (counted && !/\b(?:seasons?|parts?|cours?|vol(?:ume)?|ep(?:isode)?|s)\.?$|[)\]]$/i.test(counted[1]) && ['literal_alias', 'literal_base_plus_season'].includes(titleEvidence(counted[1], target)?.kind) &&
+    // So does one after an ordinal season (`Show Third Season 2 Episode 05`): the season is the ordinal's.
+    const counted = !span && !opts.contextualReading && /^(.*[^\s\-–—])\s+([1-9]\d?)\s+(?:[-–—]\s*|(?:Episode|Ep\.?)\s*)\d{1,4}(?:v\d+)?(?![\dp])/i.exec(title.split('/').at(-1).replace(/^(?:\s*\[[^\]]*\])+\s*/, ''))
+    if (counted && !/(?<!\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+)\b(?:seasons?|parts?|cours?|vol(?:ume)?|ep(?:isode)?|s)\.?$|[)\]]$/i.test(counted[1]) && ['literal_alias', 'literal_base_plus_season'].includes(titleEvidence(counted[1], target)?.kind) &&
       !allTargetTitles(target).some((own) => foldAlnum(own) === foldAlnum(`${counted[1]} ${counted[2]}`))) {
       const stated = seasonTokenFromReleaseTitle(counted[1]) ?? partSplitNumber(counted[1])
       if (stated != null ? Number(counted[2]) !== stated : ![targetInstallment(target), targetPart(target)].includes(Number(counted[2]))) uncertainties.push('unproven_title_qualifier')

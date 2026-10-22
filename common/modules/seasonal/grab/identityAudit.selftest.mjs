@@ -117,7 +117,8 @@
 // number is no run, a counted alias claims its own season only, `Specials N` and pinyin seasons, a film's bare chain slot, a
 // numbered extra's lone phrase), strict-title-v114 / strict-file-v121 (a marked or tagged run end, an extra's own format word),
 // strict-title-v115 (a bare count between a whole own name and the episode), strict-title-v116 / strict-file-v122 (review round 34,
-// fix pass 3: the target's native title in brackets is its own name).
+// fix pass 3: the target's native title in brackets is its own name), strict-title-v117 / strict-file-v123 (review round 35, fix pass
+// 2: a season span's episode, a native title whole, a spaced run's title text, a qualifier past every separator).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -130,8 +131,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v116')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v122')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v117')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v123')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
