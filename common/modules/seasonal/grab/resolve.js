@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, punctuationSeasonMismatch, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities, unownedNamedArc } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseNamesPartSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, seasonWordsOnlyInOwnName, releaseNamesCourNativePart, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities, unownedNamedArc } from './titleNormalize.js'
 import { explicitEpisodeFromTitle, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -1352,15 +1352,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       prequelNameNumbersOn(rawTitle, target, single, release, published) ||
       (!titleVetoed && !namesPartSibling && franchiseNameWithOwnSeason(release, rawTitle, target, single, published))
   }
-  // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
-  // Magi - 05`) or a film's own title its film word splits (`Show Movie 20 - Subtitle`), passes the title gate as well; every
-  // gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
+  // A line the identity verifier proves is the target's (a head its airing week places: `[HorribleSubs] Magi - 05`, a film's own
+  // title its film word splits: `Show Movie 20 - Subtitle`, an own title the title gate reads otherwise) passes the title gate as
+  // well; every gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
   // with TVDB's own number for it, or one the target's own catalog names declare (`catalogOwnSeason`: `Ascendance of a Bookworm
   // S04E04` of `… Season 4`, which TVDB numbers on in its season 1); a season word or tag the verifier weighs (`Fairy Tail S2 -
   // 05`, the catalog's own `Season 2`).
   const bridgeSeason = statedSeasonToken
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, published, release) ||
-      filmTypography(release, target) !== release) &&
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling &&
       (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(release).replace(/_/g, ' ')) ||
       (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)) ||
       (bridgeSeason > 1 && single === seasonEp && catalogOwnSeason(target, bridgeSeason, single)))) {
@@ -1774,14 +1773,6 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // checker re-deriving season independently.
     return { ok: false, reason: 'wrong_season' }
   }
-
-  // Franchises that number their seasons with repeated punctuation — "Hataraku Maou-sama!" then "!!" — have no other season signal at
-  // all, so the gate above cannot see them: neither title carries S2, a year or an ordinal. Checked here, after the season gate and
-  // under the same exemptions, because it is the same claim ("this is a different entry") drawn from a different piece of evidence.
-  //
-  // Skipped for spanning packs, which legitimately carry the earlier spelling while
-  // containing the wanted season, and for id-addressed rows, where the id already pins it.
-  if (!spanCoversTarget && !episodeIdMatched && punctuationSeasonMismatch(rawTitle, target.titles)) return { ok: false, reason: 'wrong_episode' }
 
   // Cour 2+ (New World Part 2): unmarked "New World - 01" / "S3 - 01" are prior cour. Require Part/Cour N on the release, or an
   // absolute continuous ep (not seasonal 1); an explicit Part/Cour N on the release makes seasonal ep 1 the cour restart.

@@ -1769,14 +1769,13 @@ await okAsync('a series-wide AnimeTosho response cannot cross-serve episodes', a
   // could satisfy a request for episode 7. The waiver is now carried per row.
   // The waiver's real reach is the *season* gates, not the episode number. A franchise
   // whose sequel is spelled with extra punctuation has no other season signal at all, so
-  // the season-1 release is refused for a season-2 target — unless the row is id-addressed,
-  // where the id has already settled which entry it belongs to.
+  // the season-1 release is refused for a season-2 target: the listing verifier's
+  // `wrong_punctuation_season`, which the picker consults (`pickRefusal`), id-addressed or not.
   const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Hataraku Maou-sama!!'] })
   const title = '[Group] Hataraku Maou-sama! - 01 [1080p]'
   const parsed = await parseReleaseTitle(title)
 
-  const seriesWide = await resolveReleaseToTarget(parsed, target, { host: 'animetosho', releaseTitle: title })
-  assert.equal(seriesWide.ok, false, 'a series-wide row gets no season waiver')
+  assert.equal(await pickRefusal(title, target, { host: 'animetosho' }), 'wrong_punctuation_season', 'a series-wide row gets no season waiver')
 
   const pinned = await resolveReleaseToTarget(parsed, target, {
     host: 'animetosho',
@@ -16659,6 +16658,17 @@ await okAsync('a subtitle the catalog titles lack is placed by the key\'s airing
   assert.equal(await resolve(line, `${day(3)}T18:00:00.000Z`), true)
   assert.equal(await resolve(line, '2022-06-01T18:00:00.000Z'), false, 'out of its week')
   assert.equal(await resolve('[Grp] Hanyou no Example - Ni no Shou - 03 [1080p].mkv', `${day(3)}T18:00:00.000Z`), false, 'a related work\'s own title')
+})
+
+await okAsync('a line the identity verifier proves passes the title gate out of its airing week as well', async () => {
+  const second = tgt({ nextEpisode: 5, latestAired: 12, seasonHint: 2, format: 'TV', episodes: 12, year: 2012, mappedSeason: 2, mappedEpisode: 5, absoluteEpisode: 5,
+    titles: ['Example Saga Second Season'], rawSearchTitles: ['Example Saga Second Season'],
+    episodeAirDate: '2012-02-01T15:00:00.000Z', followingAirDate: '2012-02-08T15:00:00.000Z',
+    relatedTitles: [{ id: 505, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2010, titles: ['Example Saga'] }] })
+  const resolve = async (title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), second, { host: 'nyaa', releaseTitle: title, pubDate: '2016-06-01T18:00:00.000Z' })).ok
+  assert.equal(await resolve('[Grp] Example Saga - SECOND SEASON 05 [1080p]'), true)
+  assert.equal(await resolve('[Grp] Example Saga - THIRD SEASON 05 [1080p]'), false, 'another season')
+  assert.equal(await resolve('[Grp] Example Saga - 05 [1080p]'), false, 'the prequel\'s bare name')
 })
 
 await okAsync('an own title as written beside a head, a particle and a plural, a prequel name numbered on in its week', async () => {
