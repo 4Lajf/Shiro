@@ -16660,17 +16660,6 @@ await okAsync('a subtitle the catalog titles lack is placed by the key\'s airing
   assert.equal(await resolve('[Grp] Hanyou no Example - Ni no Shou - 03 [1080p].mkv', `${day(3)}T18:00:00.000Z`), false, 'a related work\'s own title')
 })
 
-await okAsync('a line the identity verifier proves passes the title gate out of its airing week as well', async () => {
-  const second = tgt({ nextEpisode: 5, latestAired: 12, seasonHint: 2, format: 'TV', episodes: 12, year: 2012, mappedSeason: 2, mappedEpisode: 5, absoluteEpisode: 5,
-    titles: ['Example Saga Second Season'], rawSearchTitles: ['Example Saga Second Season'],
-    episodeAirDate: '2012-02-01T15:00:00.000Z', followingAirDate: '2012-02-08T15:00:00.000Z',
-    relatedTitles: [{ id: 505, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2010, titles: ['Example Saga'] }] })
-  const resolve = async (title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), second, { host: 'nyaa', releaseTitle: title, pubDate: '2016-06-01T18:00:00.000Z' })).ok
-  assert.equal(await resolve('[Grp] Example Saga - SECOND SEASON 05 [1080p]'), true)
-  assert.equal(await resolve('[Grp] Example Saga - THIRD SEASON 05 [1080p]'), false, 'another season')
-  assert.equal(await resolve('[Grp] Example Saga - 05 [1080p]'), false, 'the prequel\'s bare name')
-})
-
 await okAsync('an own title as written beside a head, a particle and a plural, a prequel name numbered on in its week', async () => {
   const resolve = async (target, title, pubDate) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title, pubDate })).ok
   // `Gintama - 3-nen Z-gumi …`: the noise parser's ` - 3` is no episode of the owned title.

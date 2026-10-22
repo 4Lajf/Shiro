@@ -2849,7 +2849,7 @@ function unexplainedNameQualifier (line, target) {
   // mark runs on (`(<native> 2)`, `(<native>!)` for `<native>`), a sequel's name.
   const s = (target?.nativeTitles || []).filter((title) => String(title).trim()).reduce((rest, title) => rest.replace(new RegExp(String.raw`(?<=^|[\s([【])` +
     normalizeReleaseBrackets(title).normalize('NFKC').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + String.raw`(?=\s*(?:$|[)\]】]|[-–—~]))`, 'giu'), ' '),
-  basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/\{[^{}]*\}/g, ' '))
+  basename.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').replace(/\{[^{}]*\}/g, ' ').replace(KANA_GLOSS, ''))
   // One bracket, or several in a row of which only those in native script are read (`Show (2016) (<native> 2) - 05`; Latin ones among
   // several are a group's or copy: `Show [Simuldub] [Funi-DL] - 10`); several after a name that states its episode already are its copy
   // (`Show - S02E09 (BD) (Dual Audio) | Other - 09`).
@@ -2914,8 +2914,10 @@ function ownNativeNamed (line, target) {
   const native = nativeKey(name.replace(/\p{Script=Latin}+/gu, ' '))
   return native && (target?.nativeTitles || []).some((title) => wholeNative(title) === wholeNative(name)) ? native : null
 }
-/** A native title whole, as NFKC writes it: a count or a repeated mark it does not end in (`バクマン。2`, `けいおん!!`) names a sequel. */
-const wholeNative = (text) => String(text).normalize('NFKC').replace(/[([]\s*(?:19|20)\d{2}\s*[)\]]|\p{Script=Latin}+|[\s()[\]{}【】「」『』・:\-–—~.,、。'"/]+/gu, '')
+/** A native title whole, as NFKC writes it: a count or a repeated mark it does not end in (`バクマン。2`, `けいおん!!`) names a sequel; a
+ * kana reading glossed in angle brackets (`新妹魔王の契約者〈テスタメント〉`) is no word of it. */
+const KANA_GLOSS = /[〈《][\p{Script=Katakana}\p{Script=Hiragana}ー・]+[〉》]/gu
+const wholeNative = (text) => String(text).normalize('NFKC').replace(KANA_GLOSS, '').replace(/[([]\s*(?:19|20)\d{2}\s*[)\]]|\p{Script=Latin}+|[\s()[\]{}【】「」『』・:\-–—~.,、。'"/]+/gu, '')
 
 // Notes on a film's cut or picture, not its name: `(Widescreen)`, `(Director's Cut)`.
 const FILM_COPY_WORD = /^(?:widescreen|fullscreen|full|screen|letterbox(?:ed)?|uncut|cut|directors?|theatrical|extended|version|edition|remaster(?:ed)?|restored|digital|dubbed|subbed|original|japanese|english|audio|high|quality|hq)$/i
@@ -4158,9 +4160,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     // A bare count between a whole own name and the episode (`Black Jack Specials ... 2 - 02`, `Show Season 3 2 - 02`) counts the
     // installment: the one the name states, else the target's own, unless an own title spells the name with it. After a bracket it
     // counts discs (`Show (BD) 1 - 01`); after a dash it is the episode (`Show - 11 - 720p`). A folder-and-file reading states none.
-    // So does one after an ordinal season (`Show Third Season 2 Episode 05`): the season is the ordinal's.
+    // So does one after an ordinal season (`Show Third Season 2 Episode 05`): the season is the ordinal's; a 1 there opens its run (`Show
+    // 2nd Season 1 - 12`).
     const counted = !span && !opts.contextualReading && /^(.*[^\s\-–—])\s+([1-9]\d?)\s+(?:[-–—]\s*|(?:Episode|Ep\.?)\s*)\d{1,4}(?:v\d+)?(?![\dp])/i.exec(title.split('/').at(-1).replace(/^(?:\s*\[[^\]]*\])+\s*/, ''))
-    if (counted && !/(?<!\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+)\b(?:seasons?|parts?|cours?|vol(?:ume)?|ep(?:isode)?|s)\.?$|[)\]]$/i.test(counted[1]) && ['literal_alias', 'literal_base_plus_season'].includes(titleEvidence(counted[1], target)?.kind) &&
+    if (counted && !/(?<!\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+)\b(?:seasons?|parts?|cours?|vol(?:ume)?|ep(?:isode)?|s)\.?$|[)\]]$/i.test(counted[1]) &&
+      !(counted[2] === '1' && /\bseasons?$/i.test(counted[1]) && /\s[-–—]/.test(counted[0].slice(counted[1].length))) && ['literal_alias', 'literal_base_plus_season'].includes(titleEvidence(counted[1], target)?.kind) &&
       !ownTitles.some((own) => foldAlnum(own) === foldAlnum(`${counted[1]} ${counted[2]}`))) {
       const stated = seasonTokenFromReleaseTitle(counted[1]) ?? partSplitNumber(counted[1])
       if (stated != null ? Number(counted[2]) !== stated : ![targetInstallment(target), targetPart(target)].includes(Number(counted[2]))) uncertainties.push('unproven_title_qualifier')

@@ -2238,11 +2238,12 @@ export function elidedSegmentTitles (title) {
   return [out]
 }
 
-// What may close a spaced run (`- 01 - 12`): the line's end, an extension, a tag, a joiner, or copy words (`END`, `v2`, `BD`,
+// What may close a spaced run (`- 01 - 12`): the line's end, an extension, a tag, a bar before another name, a joiner, or copy words (`END`, `v2`, `BD`,
 // `DC`, `(1080p)`). Any other text after it is the episode's title (`- 05 - 12 Days Later`, `- 05 - 12 (Days Later)`, `- 05 - 12
-// DAYS LATER`, `- 05 - 12 'Days'`). A tilde never sets a title off, so only words close its run (`- 01 ~ 04 (GP Version)`).
-const RUN_COPY = String.raw`(?:v\d+|end|fin|final|complete|full|batch|bd|bdrip|blu-?ray|dvd|dvdrip|web|web-?dl|webrip|hdtv|tv|dc|hd|sd|\d{3,4}p|4k|hevc|avc|av1|x26[45]|h\.?26[45]|aac|ac3|flac|opus|dual|multi|raw|eng|jpn|sub(?:bed|s)?|dub(?:bed)?|uncut|uncensored|remux|\d{1,2}bit|hi10p?)`
-const SPACED_RUN_CLOSE = new RegExp(String.raw`^(?:\s*(?:$|\.[a-z0-9]{2,4}$|[[【)\]】}]|[-–—~+&]|\(\s*${RUN_COPY}(?:[\s,.+-]+${RUN_COPY})*\s*\))|\s+${RUN_COPY}(?![\p{L}\d'’]))`, 'iu')
+// DAYS LATER`, `- 05 - 12 'Days'`). A tilde never sets a title off, so only words close its run (`- 01 ~ 04 (GP Version)`); nor does
+// an episode label before it (`Episodes 01 - 12 (Alias)`, `Ep 14 - 26 | Alias`): a bracket or a bar after a labelled run closes it.
+const RUN_COPY = String.raw`(?:v\d+|end|fin|final|complete|full|batch|bd|bdrip|blu-?ray|dvd|dvdrip|web|web-?dl|webrip|hdtv|tv|dc|hd|sd|\d{3,4}p|\d{3,4}x\d{3,4}|4k|hevc|avc|av1|x26[45]|h\.?26[45]|aac|ac3|flac|opus|dual|multi|raw|eng|jpn|sub(?:bed|s)?|dub(?:bed)?|uncut|uncensored|remux|\d{1,2}bit|hi10p?)`
+const SPACED_RUN_CLOSE = new RegExp(String.raw`^(?:\s*(?:$|\.[a-z0-9]{2,4}$|[[【)\]】}|]|[-–—~+&]|\(\s*${RUN_COPY}(?:[\s,.+-]+${RUN_COPY})*\s*\))|\s+${RUN_COPY}(?![\p{L}\d'’]))`, 'iu')
 
 /**
  * The episode range a pack declares in its own name.
@@ -2318,7 +2319,8 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
     if (hi <= lo || /\b(?:seasons?|saison|stagione|temporada|staffel|part|cour|aired|on\s?air)\s*$|\b(?:seasons?\s*|s)\d{1,2}\s*[+&,]\s*$/i.test(before) ||
       numeralNames.some((key) => foldAlnum(before + m[1]).endsWith(key)) ||
       pairNames.some((p) => p.lo === lo && p.hi === hi && p.head && foldAlnum(before).endsWith(p.head)) ||
-      (/\s/.test(m[2]) && !m[3] && !SPACED_RUN_CLOSE.test(tail) && (/[-–—]/.test(m[2]) || /^\s+\p{L}/u.test(tail)))) {
+      (/\s/.test(m[2]) && !m[3] && !SPACED_RUN_CLOSE.test(tail) && !(/\b(?:ep|eps|episodes?)\.?\s*$/i.test(before) && /^\s*[([{|]/.test(tail)) &&
+        (/[-–—]/.test(m[2]) || /^\s+\p{L}/u.test(tail)))) {
       re.lastIndex = m.index + 1
       continue
     }

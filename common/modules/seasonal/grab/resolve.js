@@ -966,15 +966,17 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   const ownKind = { OVA: /^(?:ova|oad|oav)$/i, ONA: /^ona$/i, SPECIAL: /^specials?$/i }[formatOf(target)]
   const copyWord = (word) => PACKAGING_WORD.test(word) || /^v\d+$/i.test(word) || !!ownKind?.test(word)
   // The name a qualifier states up to its episode, a bracket or an added bundle (`+ Specials`), and that name less the copy closing it.
+  // The name as written (its `+` and closing count kept: `Norn + Nonette`, `World! 3`) is read too: an own title so written is own.
   const namesOf = (text) => {
-    const named = text.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]|\s+(?:[-–—~]\s*)?vol(?:ume)?s?\.?\s*\d|\s\+\s/i)[0].trim()
+    const whole = text.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]|\s+(?:[-–—~]\s*)?vol(?:ume)?s?\.?\s*\d/i)[0].trim()
+    const named = whole.split(/\s\+\s/)[0].trim()
     // An episode number or run set after the name with no other episode label (`Ajin - Demi-Human 09`, `Show - Sub TV 01-02`) is
     // no part of the name; an installment's number is (`Season 1`).
     const names = [/\s[-–—]\s*\d|\bS\d{1,2}E\d|\b(?:Episode|Ep\.?)\s*\d/i.test(text) ? named
       : named.replace(/(?:\s+(?:TV|\d{1,4}(?:\s*[-~]\s*\d{1,4})?(?:v\d+)?))+$/i, (run, at) =>
         /\b(?:seasons?|part|cour|vol(?:ume)?|series|chapter)\s*$/i.test(named.slice(0, at)) ? run : '')]
     for (let m; (m = /\s*[-–—]?\s*([\p{L}\d]+)$/u.exec(names.at(-1))) && m.index > 0 && copyWord(m[1]);) names.push(names.at(-1).slice(0, m.index))
-    return names
+    return whole === names[0] ? names : [whole, ...names]
   }
   const ownQualifier = (head, tail) => {
     // A bracket of packaging words holds no name: the name runs on past it (`Show: Sub (English Dub) 2 - 03`), save a disc's count
@@ -1352,14 +1354,15 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
       prequelNameNumbersOn(rawTitle, target, single, release, published) ||
       (!titleVetoed && !namesPartSibling && franchiseNameWithOwnSeason(release, rawTitle, target, single, published))
   }
-  // A line the identity verifier proves is the target's (a head its airing week places: `[HorribleSubs] Magi - 05`, a film's own
-  // title its film word splits: `Show Movie 20 - Subtitle`, an own title the title gate reads otherwise) passes the title gate as
-  // well; every gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
+  // A line the identity verifier proves is the target's, out while the key aired (a head its airing week places: `[HorribleSubs]
+  // Magi - 05`) or a film's own title its film word splits (`Show Movie 20 - Subtitle`), passes the title gate as well; every
+  // gate below still runs, and delivery verifies again. A season stated in `SxxEyy` must be the one TVDB files the key under,
   // with TVDB's own number for it, or one the target's own catalog names declare (`catalogOwnSeason`: `Ascendance of a Bookworm
   // S04E04` of `… Season 4`, which TVDB numbers on in its season 1); a season word or tag the verifier weighs (`Fairy Tail S2 -
   // 05`, the catalog's own `Season 2`).
   const bridgeSeason = statedSeasonToken
-  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling &&
+  if (!titleOk && !seadex && !titleVetoed && !namesPartSibling && (publishedWhileAiring(target, published, release) ||
+      filmTypography(release, target) !== release) &&
       (!Number.isFinite(bridgeSeason) || !/(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(release).replace(/_/g, ' ')) ||
       (bridgeSeason === Number(target.mappedSeason) && single === Number(target.mappedEpisode)) ||
       (bridgeSeason > 1 && single === seasonEp && catalogOwnSeason(target, bridgeSeason, single)))) {
