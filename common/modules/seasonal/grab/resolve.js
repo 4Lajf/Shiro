@@ -977,9 +977,12 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     return names
   }
   const ownQualifier = (head, tail) => {
-    // A bracket of packaging words holds no name: the name may run on past it (`Show: Sub (English Dub) 2 - 03`), or end at it.
-    const text = tail.replace(/\s*[([]([^()[\]]*)[)\]]/g, (group, inner) => inner.trim() && inner.split(/[\s,.+&-]+/).filter(Boolean).every((word) => PACKAGING_WORD.test(word)) ? '' : group)
-    const names = [...namesOf(text), ...(text !== tail ? namesOf(tail) : [])]
+    // A bracket of packaging words holds no name: the name runs on past it (`Show: Sub (English Dub) 2 - 03`), save a disc's count
+    // closing it before the episode (`Show: Sub (BD) 1 - 03`).
+    const packaging = (inner) => inner.trim() && inner.split(/[\s,.+&-]+/).filter(Boolean).every((word) => PACKAGING_WORD.test(word))
+    const text = tail.replace(/\s*[([]([^()[\]]*)[)\]]/g, (group, inner) => packaging(inner) ? '' : group)
+    const discless = tail.replace(/\s*[([]([^()[\]]*)[)\]]\s*\d{1,2}(?=\s[-–—]\s*\d)/g, (group, inner) => packaging(inner) ? '' : group)
+    const names = [...namesOf(text), ...(discless !== tail ? namesOf(discless) : [])]
     const name = namesOf(text).at(-1)
     if (!name) return false
     // The name alone an own title (a bilingual pair: `Douluo Dalu - Soul Land`), or joined to the head, with or without its copy.
