@@ -16738,6 +16738,7 @@ await okAsync('round 35 pass 2: a title qualifier past every separator, own pair
     format: 'TV', episodes: 52, latestAired: 52, nextEpisode: 9 })
   assert.equal((await resolve(pair, '[Grp] Lantern Dalu - Soul Lamp - Episode 9 Eng Sub [1080p]')).ok, true, 'a bilingual pair')
   assert.equal((await resolve(pair, '[Grp] Lantern Dalu: Moon Pact (English Dub) - 09 [1080p]')).ok, true, 'a packaging bracket')
+  assert.equal((await resolve(pair, '[Grp] Lantern Dalu: Moon Pact (BD) 1 - 09 [1080p]')).ok, true, "a disc's count after a packaging bracket")
   const ona = tgt({ anilistId: 764, titles: ['Lantern Dalu (ONA)', 'Lantern Dalu'], rawSearchTitles: ['Lantern Dalu (ONA)'], format: 'ONA', episodes: 12, latestAired: 12, nextEpisode: 9 })
   assert.equal((await resolve(ona, '[Grp] Lantern Dalu (ONA) - 0 Meeting Time - 09 [1080p]')).ok, false, 'a number opening words')
   assert.equal((await resolve(ona, '[Grp] Lantern Dalu (ONA) - 09 [1080p]')).ok, true)

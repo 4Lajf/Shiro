@@ -965,9 +965,8 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   // Copy closing a name: packaging words, a version, the target's own kind (`Battle Angel Alita OVA v3` for the OVA).
   const ownKind = { OVA: /^(?:ova|oad|oav)$/i, ONA: /^ona$/i, SPECIAL: /^specials?$/i }[formatOf(target)]
   const copyWord = (word) => PACKAGING_WORD.test(word) || /^v\d+$/i.test(word) || !!ownKind?.test(word)
-  const ownQualifier = (head, tail) => {
-    // A bracket of packaging words (`(English Dub)`) holds no name; an added bundle (`+ Specials`) is no part of it.
-    const text = tail.replace(/\s*[([]([^()[\]]*)[)\]]/g, (group, inner) => inner.trim() && inner.split(/[\s,.+&-]+/).filter(Boolean).every((word) => PACKAGING_WORD.test(word)) ? '' : group)
+  // The name a qualifier states up to its episode, a bracket or an added bundle (`+ Specials`), and that name less the copy closing it.
+  const namesOf = (text) => {
     const named = text.split(/\s[-–—]\s*\d|\s*\bS\d{1,2}E\d|\s+(?:Episode|Ep\.?)\s*\d|\s*[[({]|\s+(?:[-–—~]\s*)?vol(?:ume)?s?\.?\s*\d|\s\+\s/i)[0].trim()
     // An episode number or run set after the name with no other episode label (`Ajin - Demi-Human 09`, `Show - Sub TV 01-02`) is
     // no part of the name; an installment's number is (`Season 1`).
@@ -975,7 +974,13 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
       : named.replace(/(?:\s+(?:TV|\d{1,4}(?:\s*[-~]\s*\d{1,4})?(?:v\d+)?))+$/i, (run, at) =>
         /\b(?:seasons?|part|cour|vol(?:ume)?|series|chapter)\s*$/i.test(named.slice(0, at)) ? run : '')]
     for (let m; (m = /\s*[-–—]?\s*([\p{L}\d]+)$/u.exec(names.at(-1))) && m.index > 0 && copyWord(m[1]);) names.push(names.at(-1).slice(0, m.index))
-    const name = names.at(-1)
+    return names
+  }
+  const ownQualifier = (head, tail) => {
+    // A bracket of packaging words holds no name: the name may run on past it (`Show: Sub (English Dub) 2 - 03`), or end at it.
+    const text = tail.replace(/\s*[([]([^()[\]]*)[)\]]/g, (group, inner) => inner.trim() && inner.split(/[\s,.+&-]+/).filter(Boolean).every((word) => PACKAGING_WORD.test(word)) ? '' : group)
+    const names = [...namesOf(text), ...(text !== tail ? namesOf(tail) : [])]
+    const name = namesOf(text).at(-1)
     if (!name) return false
     // The name alone an own title (a bilingual pair: `Douluo Dalu - Soul Land`), or joined to the head, with or without its copy.
     // (A name the noise reading drops whole, `Special TV`, adds nothing to the head: no own title for that.)
