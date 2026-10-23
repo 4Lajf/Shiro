@@ -138,7 +138,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia, listingContradiction } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia, listingContradiction, listingRefusal, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -8933,10 +8933,11 @@ await okAsync('AutoGrab with standard preference refuses a curated huge when a s
 
 await okAsync('NZB is skipped when Usenet has no download client', async () => {
   // Indexer-on alone used to let aniNZB claim the episode while nothing could enqueue it.
-  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'] })
+  // An NZB is delivered on its listing alone, so it names the episode (`listingRefusal`).
+  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'], rawSearchTitles: ['Nekomonogatari (Black)'] })
   const items = [
     {
-      title: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]',
+      title: '[project-gxs] Nekomonogatari (Black) - 01 [10bit BD 1080p]',
       kind: 'nzb',
       seeders: 0,
       nzbUrl: 'https://aninzb.example/nzb/1',
@@ -16749,6 +16750,51 @@ await okAsync('round 35 pass 2: a title qualifier past every separator, own pair
   for (const line of ['[Grp] Lantern Road - 05 - 12 (Days Later) [720p]', '[Grp] Lantern Road - 05 - 12 DAYS LATER [720p]', '[Grp] Lantern Road - 05 - 12月の雪 [720p]',
     "[Grp] Lantern Road - 05 - 12's Song [720p]", '[Grp] Lantern Road Season 1 + 2 - 03 [1080p]']) assert.equal(releaseEpisodeSpan(line), null, line)
   assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - 01 - 12 END [720p]'), { lo: 1, hi: 12 })
+})
+
+await okAsync('round 35 finish: an NZB is delivered on a verified listing only; a torrent keeps its walk', async () => {
+  const { screenNzbDelivery } = await import('./verifiedSelection.js')
+  const usenet = settings({ allowUntrustedDownloads: true, usenet: { enabled: true, aninzb: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'key' } })
+  const target = tgt({ anilistId: 766, nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
+  const nzb = (/** @type {string} */ title, /** @type {number} */ n) => ({ title, kind: 'nzb', seeders: 0, nzbUrl: `https://aninzb.example/nzb/${n}`, host: 'aninzb', trusted: true })
+  const verified = nzb('[Grp] Lantern Gate - 01 [1080p]', 1)
+  // The listing verifier only doubts a volume (no episode stated) and contradicts a season-zero slot; the resolver admits both.
+  const doubted = nzb('[Grp] Lantern Gate Volume 01 [BD 1080p]', 2)
+  const contradicted = nzb('[Grp] Lantern Gate S00E01 [1080p]', 3)
+  assert.equal(listingRefusal(verified, target), null)
+  assert.equal(listingRefusal(doubted, target), UNREAD_DELIVERY_UNVERIFIED)
+  assert.equal(listingRefusal(contradicted, target), 'season_zero_for_non_extra')
+  // A torrent's doubt is its delivery walk's to settle by the files: the picker still ranks it.
+  assert.equal(listingRefusal({ ...doubted, kind: 'torrent' }, target), null)
+  // Without the catalog's literal titles nothing is proven, so no NZB is delivered.
+  assert.equal(listingRefusal(verified, { ...target, rawSearchTitles: undefined }), UNREAD_DELIVERY_UNVERIFIED)
+  for (const row of [doubted, contradicted]) {
+    assert.equal((await pickAcceptableRelease([row], target, usenet, {})).ok, false, row.title)
+    assert.equal(await hasAcceptableRelease([row], target, usenet, {}), false, row.title)
+  }
+  assert.equal((await pickAcceptableRelease([doubted, verified], target, usenet, {})).item?.title, verified.title)
+  // Delivery screens every NZB pick with the same check, before nyaa is asked about it.
+  /** @type {string[]} */
+  const asked = []
+  const confirmExists = async (/** @type {any} */ item) => { asked.push(item.title); return null }
+  const noRepick = async () => ({ ok: false, reason: 'no_acceptable_release' })
+  for (const [row, reason] of /** @type {Array<[any, string]>} */ ([[doubted, UNREAD_DELIVERY_UNVERIFIED], [contradicted, 'season_zero_for_non_extra']])) {
+    const screened = await screenNzbDelivery({ items: [row], target, settings: usenet, initialResult: { ok: true, item: row }, confirmExists, picker: noRepick })
+    assert.equal(screened.ok, false, row.title)
+    assert.equal(screened.attempts[0].reason, reason)
+  }
+  assert.deepEqual(asked, [])
+  const delivered = await screenNzbDelivery({ items: [verified], target, settings: usenet, initialResult: { ok: true, item: verified }, confirmExists, picker: noRepick })
+  assert.equal(delivered.ok, true)
+  assert.equal(delivered.result.item, verified)
+  assert.deepEqual(asked, [verified.title])
+})
+
+await okAsync('round 35 finish: a one-letter own title is a head a qualifier follows', async () => {
+  const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const q = tgt({ anilistId: 767, titles: ['Q'], rawSearchTitles: ['Q'], format: 'TV', episodes: 13, latestAired: 13, nextEpisode: 1 })
+  assert.equal((await resolve(q, '[Grp] Q - Return of Lanterns - 01 [720p].mkv')).reason, 'wrong_title_qualifier')
+  assert.equal((await resolve(q, '[Grp] Q - 01 [720p].mkv')).ok, true)
 })
 
 console.log(`\n${passed} assertions passed`)

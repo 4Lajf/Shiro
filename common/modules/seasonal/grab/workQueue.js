@@ -192,7 +192,7 @@ export async function buildGrabWorkQueue (opts = {}) {
       || String(media.id)
     const behind = Math.max(0, latestAired - progress)
     // The catalog's literal titles, read only by the oversized tier's identity gate
-    // (`oversizeListingVerified`): the expanded `titles` hold parent-series search stems
+    // (`listingVerified`): the expanded `titles` hold parent-series search stems
     // that cannot prove a larger-than-asked download is this entry, and an alias another
     // list entry also owns proves only the shared spelling.
     const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)

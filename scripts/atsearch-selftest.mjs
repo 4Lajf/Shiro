@@ -1102,11 +1102,13 @@ await ok('delivery walk without a checker is unchanged (no receipts)', async () 
 
 const nzbOf = (torrent, n) => ({ ...withNzbVariants([{ ...torrent, nzbUrl: `https://feed.animetosho.net/nzb/${n}` }])[1] })
 const nzbPool = (() => {
-  const t1 = { title: 'Example 1', infoHash: '1'.repeat(40), guid: '11', host: 'animetosho', nyaaUrl: 'https://nyaa.si/view/1', kind: 'torrent' }
-  const t2 = { title: 'Example 2', infoHash: '2'.repeat(40), guid: '22', host: 'animetosho', nyaaUrl: 'https://nyaa.si/view/2', kind: 'torrent' }
-  const t3 = { title: 'Example 3', infoHash: '3'.repeat(40), guid: '33', host: 'animetosho', kind: 'torrent' }
+  const t1 = { title: '[G1] Example - 01 [1080p]', infoHash: '1'.repeat(40), guid: '11', host: 'animetosho', nyaaUrl: 'https://nyaa.si/view/1', kind: 'torrent' }
+  const t2 = { title: '[G2] Example - 01 [720p]', infoHash: '2'.repeat(40), guid: '22', host: 'animetosho', nyaaUrl: 'https://nyaa.si/view/2', kind: 'torrent' }
+  const t3 = { title: '[G3] Example - 01 [480p]', infoHash: '3'.repeat(40), guid: '33', host: 'animetosho', kind: 'torrent' }
   return { t1, n1: nzbOf(t1, 1), t2, n2: nzbOf(t2, 2), t3, n3: nzbOf(t3, 3) }
 })()
+// An NZB is delivered on its listing alone (`listingRefusal`): these rows name the target's episode.
+const nzbTarget = { anilistId: 1, titles: ['Example'], rawSearchTitles: ['Example'], nextEpisode: 1, episodes: 12, latestAired: 12, format: 'TV' }
 const countingExistence = statuses => {
   const asked = []
   const check = existence.createNyaaExistenceChecker({ request: async url => {
@@ -1121,7 +1123,7 @@ const countingExistence = statuses => {
 await ok('NZB delivery: its source listing passes the deletion check before the Usenet downloader gets it (200)', async () => {
   const { n1, t1 } = nzbPool
   const { asked, check } = countingExistence({ 1: 200 })
-  const screened = await screenNzbDelivery({ items: [n1, t1], initialResult: { ok: true, item: n1 }, confirmExists: check,
+  const screened = await screenNzbDelivery({ target: nzbTarget, items: [n1, t1], initialResult: { ok: true, item: n1 }, confirmExists: check,
     picker: async () => { throw new Error('a confirmed NZB is not re-picked') } })
   assert.equal(screened.ok, true)
   assert.equal(screened.result.item, n1)
@@ -1133,7 +1135,7 @@ await ok('NZB delivery: a deleted source refuses the NZB and its torrent, and th
   const { n1, t1, n2, t2 } = nzbPool
   const picks = []
   const { asked, check } = countingExistence({ 1: 404, 2: 200 })
-  const screened = await screenNzbDelivery({ items: [n1, t1, n2, t2], initialResult: { ok: true, item: n1 }, confirmExists: check,
+  const screened = await screenNzbDelivery({ target: nzbTarget, items: [n1, t1, n2, t2], initialResult: { ok: true, item: n1 }, confirmExists: check,
     picker: async pool => { picks.push(pool.map(row => row.guid)); return { ok: true, item: pool[0] } } })
   assert.equal(screened.ok, true)
   assert.equal(screened.result.item, n2, 'the next NZB is screened in turn')
@@ -1141,13 +1143,13 @@ await ok('NZB delivery: a deleted source refuses the NZB and its torrent, and th
   assert.deepEqual(screened.attempts.map(a => [a.decision, a.reason]), [['rejected', 'deleted_on_nyaa'], ['accepted', 'nzb_delivery']])
   assert.deepEqual(asked, ['https://nyaa.si/view/1', 'https://nyaa.si/view/2'])
   // A torrent re-pick is handed back for the verified walk, with the narrowed pool.
-  const toTorrent = await screenNzbDelivery({ items: [n1, t1, t2], initialResult: { ok: true, item: n1 },
+  const toTorrent = await screenNzbDelivery({ target: nzbTarget, items: [n1, t1, t2], initialResult: { ok: true, item: n1 },
     confirmExists: countingExistence({ 1: 410 }).check, picker: async pool => ({ ok: true, item: pool[0] }) })
   assert.equal(toTorrent.ok, true)
   assert.equal(toTorrent.result.item, t2)
   assert.deepEqual(toTorrent.items, [t2])
   // Nothing left: refused, never delivered.
-  const exhausted = await screenNzbDelivery({ items: [n1, t1], initialResult: { ok: true, item: n1 },
+  const exhausted = await screenNzbDelivery({ target: nzbTarget, items: [n1, t1], initialResult: { ok: true, item: n1 },
     confirmExists: countingExistence({ 1: 404 }).check, picker: async () => { throw new Error('nothing to re-pick') } })
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.reason, 'candidate_pool_exhausted')
@@ -1158,7 +1160,7 @@ await ok('NZB delivery: an unconfirmed source waits for the next poll - no re-pi
   const { n1, t1, t2 } = nzbPool
   for (const failure of [new Error('fetch failed'), 503]) {
     const repicks = []
-    const screened = await screenNzbDelivery({ items: [n1, t1, t2], initialResult: { ok: true, item: n1 },
+    const screened = await screenNzbDelivery({ target: nzbTarget, items: [n1, t1, t2], initialResult: { ok: true, item: n1 },
       settings: { autoGrabSize: 'standard' }, confirmExists: countingExistence({ 1: failure }).check,
       picker: async (pool, target, settings, ledger) => { repicks.push(ledger); return { ok: true, item: pool[0], pick: { sizeFallback: { overCeiling: 1 } } } } })
     assert.equal(screened.ok, false)
@@ -1182,7 +1184,7 @@ await ok('NZB delivery: a deleted English NZB never turns an oversized RAW row i
     return { ok: true, item: { ...raw, fallbackLanguage: true }, pick: { sizeFallback: { overCeiling: 1 } } }
   }
   const settings = { autoGrabSize: 'standard' }
-  const screened = await screenNzbDelivery({ items: [n1, t1, raw], initialResult: { ok: true, item: n1 }, settings,
+  const screened = await screenNzbDelivery({ target: nzbTarget, items: [n1, t1, raw], initialResult: { ok: true, item: n1 }, settings,
     ledger: { isSeenHash: () => false }, confirmExists: countingExistence({ 1: 404 }).check, picker })
   assert.equal(screened.ok, false, 'the RAW oversized row is refused, not delivered')
   assert.equal(ledgers.length, 1)
@@ -1190,12 +1192,12 @@ await ok('NZB delivery: a deleted English NZB never turns an oversized RAW row i
   assert.equal(typeof ledgers[0].isSeenHash, 'function', 'the caller ledger is kept')
   // The full-pool pick came from the RAW pass itself: the re-pick may open it there.
   ledgers.length = 0
-  await screenNzbDelivery({ items: [n1, t1, raw], initialResult: { ok: true, item: { ...n1, fallbackLanguage: true } }, settings,
+  await screenNzbDelivery({ target: nzbTarget, items: [n1, t1, raw], initialResult: { ok: true, item: { ...n1, fallbackLanguage: true } }, settings,
     confirmExists: countingExistence({ 1: 404 }).check, picker })
   assert.equal(ledgers[0].fallbackLanguageOversize, undefined)
   // No size preference: no oversized tier to keep shut.
   ledgers.length = 0
-  await screenNzbDelivery({ items: [n1, t1, raw], initialResult: { ok: true, item: n1 },
+  await screenNzbDelivery({ target: nzbTarget, items: [n1, t1, raw], initialResult: { ok: true, item: n1 },
     confirmExists: countingExistence({ 1: 404 }).check, picker })
   assert.equal(ledgers[0].fallbackLanguageOversize, undefined)
   // The walk is handed the full-pool pick as the language reference, not the screen's re-pick.
@@ -1217,10 +1219,10 @@ await ok('NZB delivery: a deleted English NZB never turns an oversized RAW row i
 await ok('NZB delivery: an NZB with no nyaa source and a torrent pick pass through unasked', async () => {
   const { n3, t3, t1 } = nzbPool
   const { asked, check } = countingExistence({})
-  const fromNeko = await screenNzbDelivery({ items: [n3, t3], initialResult: { ok: true, item: n3 }, confirmExists: check })
+  const fromNeko = await screenNzbDelivery({ target: nzbTarget, items: [n3, t3], initialResult: { ok: true, item: n3 }, confirmExists: check })
   assert.equal(fromNeko.ok, true)
   assert.equal(fromNeko.result.item, n3)
-  const torrent = await screenNzbDelivery({ items: [t1], initialResult: { ok: true, item: t1 }, confirmExists: check })
+  const torrent = await screenNzbDelivery({ target: nzbTarget, items: [t1], initialResult: { ok: true, item: t1 }, confirmExists: check })
   assert.equal(torrent.ok, true)
   assert.deepEqual(torrent.attempts, [])
   assert.deepEqual(asked, [])

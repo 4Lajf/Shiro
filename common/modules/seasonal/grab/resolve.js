@@ -1021,9 +1021,10 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
       // (A number opening words is a name's: `- 100-nen Quest - 03`, `- 0 Deai no Jikan - 03`; so is an episode label naming no
       // number: `- Episode of Bardock - 03`, `- episode EX - Title - 03`.)
       // A head closing on a number is an episode's or an installment's, unless an own title closes on it as a name (`C3 - Special TV - 03`).
+      // A one-letter own title is a head as any other (`K - Return of Kings - 01` for `K`).
       if (!head || !rest || /\bS\d+E\d+|\bEP?\d+/i.test(head) || (/\d\s*$/.test(head) && (!literal(head) || /\b(?:seasons?|parts?|cours?|s)\s*\d+\s*$/i.test(head))) ||
         /^\s*(?:\d(?![\d.,]*-\p{L})(?!\d*\s+\p{L}[^-–—]*\s[-–—]\s*\d)|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episodes?(?!\s+\p{L})|Season)\b|vol(?:ume)?s?\.?\s*\d|batch\b|complete\b)/iu.test(rest) ||
-        suffixKey(head).length < 2 || !ownedSuffixTitles.has(suffixKey(head)) || ownedSuffixTitles.has(suffixKey(rest)) || ownQualifier(head, rest)) return false
+        !ownedSuffixTitles.has(suffixKey(head)) || ownedSuffixTitles.has(suffixKey(rest)) || ownQualifier(head, rest)) return false
       const tail = stripSeasonWords(stripReleaseNoise(rest)).body.trim()
       // A named continuation before episode numbering is work identity, not a subtitle of episode 01. Known bilingual aliases and pure
       // season/technical suffixes remain eligible; a parent name cannot swallow a new title phrase.

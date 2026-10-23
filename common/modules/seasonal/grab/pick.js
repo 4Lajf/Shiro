@@ -87,42 +87,6 @@ export const OVERSIZE_HEALTHY_SEEDERS = 20
 export const AUTOGRAB_MIN_SEEDERS = 6
 
 /**
- * The oversized tier's identity gate: a row above the size ceiling may be taken only when the
- * listing verifier (`verifyBenchmarkCandidate`, the same title-only check the benchmark and
- * its report replay record as the listing verdict) proves it is this target: `verified`.
- * `ambiguous`, `unproven` and `contradicted` rows never enter the tier.
- *
- * The in-band tier is drawn from rows the resolver accepted and nothing more; that is enough
- * where the size preference itself is met. The oversized tier exists only to download
- * something rather than nothing, and inside it smallest-first, the seeder floor and the
- * health override all choose by size and swarm, not identity. Between a sequel's own season
- * and a bare prequel-named pack the resolver lets through, that hands the pick to whichever
- * is smaller or healthier (a Sword Art Offline II target took the 11.2 GiB Ordinal Scale
- * movie that way). So a larger-than-asked download needs positive proof of what it is; when
- * no oversized row has it, the result is the strict `over_size_band` refusal. Because every
- * row in the tier is verified, the health override only ever chooses between verified rows.
- *
- * The verifier proves identity from the catalog's literal titles (`rawSearchTitles`, `title`,
- * `english`). Without them it falls back to the expanded `titles`, which hold search stems
- * cut down to a parent series (`Ghost in the Shell Stand Alone Complex` on Tachikoma na
- * Hibi), and would verify the parent's pack. The benchmark target carries those literal
- * fields; a production target carries the same set as `oversizeIdentity` (built by
- * `oversizeIdentityFromMedia`, read only here, so the matcher sees nothing new). A target
- * with neither has no literal identity to prove against, and the oversized tier stays shut.
- *
- * The verifier also needs `aliasOwners`, the other library works answering to this entry's
- * names (`aliasOwnersFor` over `listAliasOwnershipIndex`): a row named by a name another work
- * that could hold the episode also owns is `ambiguous` (`unproven_alias_ownership`), not
- * `verified`. Every builder uses that one definition (AniList titles and synonyms of each
- * entry and of its direct anime relation nodes, no ani.zip titles): the benchmark over its
- * frozen library, production over the user's whole list whatever each entry's status. A
- * work neither the list nor its relations reach is not visible to it, so the verifier's
- * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
- *
- * @param {any} c a ranked candidate (its `item` is the listing row)
- * @param {import('./types.js').GrabTarget} target
- */
-/**
  * The size-band unit system a pick bands in: the ledger's `sizeBandUnits` when it names one
  * (`decimal` replays benchmark profiles recorded before binary units), else the default.
  *
@@ -266,11 +230,49 @@ function selectedFilesMeasuredBytes (ledger) {
   return out
 }
 
-export function oversizeListingVerified (c, target) {
+/**
+ * The oversized tier's identity gate: a row above the size ceiling may be taken only when the
+ * listing verifier (`verifyBenchmarkCandidate`, the same title-only check the benchmark and
+ * its report replay record as the listing verdict) proves it is this target: `verified`.
+ * `ambiguous`, `unproven` and `contradicted` rows never enter the tier.
+ *
+ * The in-band tier is drawn from rows the resolver accepted and nothing more; that is enough
+ * where the size preference itself is met. The oversized tier exists only to download
+ * something rather than nothing, and inside it smallest-first, the seeder floor and the
+ * health override all choose by size and swarm, not identity. Between a sequel's own season
+ * and a bare prequel-named pack the resolver lets through, that hands the pick to whichever
+ * is smaller or healthier (a Sword Art Offline II target took the 11.2 GiB Ordinal Scale
+ * movie that way). So a larger-than-asked download needs positive proof of what it is; when
+ * no oversized row has it, the result is the strict `over_size_band` refusal. Because every
+ * row in the tier is verified, the health override only ever chooses between verified rows.
+ *
+ * The verifier proves identity from the catalog's literal titles (`rawSearchTitles`, `title`,
+ * `english`). Without them it falls back to the expanded `titles`, which hold search stems
+ * cut down to a parent series (`Ghost in the Shell Stand Alone Complex` on Tachikoma na
+ * Hibi), and would verify the parent's pack. The benchmark target carries those literal
+ * fields; a production target carries the same set as `oversizeIdentity` (built by
+ * `oversizeIdentityFromMedia`, read only here, so the matcher sees nothing new). A target
+ * with neither has no literal identity to prove against, and the oversized tier stays shut.
+ *
+ * The verifier also needs `aliasOwners`, the other library works answering to this entry's
+ * names (`aliasOwnersFor` over `listAliasOwnershipIndex`): a row named by a name another work
+ * that could hold the episode also owns is `ambiguous` (`unproven_alias_ownership`), not
+ * `verified`. Every builder uses that one definition (AniList titles and synonyms of each
+ * entry and of its direct anime relation nodes, no ani.zip titles): the benchmark over its
+ * frozen library, production over the user's whole list whatever each entry's status. A
+ * work neither the list nor its relations reach is not visible to it, so the verifier's
+ * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
+ *
+ * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB.
+ *
+ * @param {import('./types.js').NyaaItem} item the listing row
+ * @param {import('./types.js').GrabTarget} target
+ */
+export function listingVerified (item, target) {
   const proofTarget = oversizeProofTarget(target)
   if (!proofTarget) return false
   try {
-    return verifyBenchmarkCandidate(c?.item, proofTarget)?.verdict === 'verified'
+    return verifyBenchmarkCandidate(item, proofTarget)?.verdict === 'verified'
   } catch {
     return false
   }
@@ -333,9 +335,9 @@ function oversizeProofTarget (target) {
 }
 
 /**
- * The listing verifier's contradiction of a row the resolver admitted, or null: the one cheap check the search ladder
- * (`hasAcceptableRelease`), the picker and the modal ask after `resolveReleaseToTarget`, before a row may stop discovery or
- * be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
+ * The listing verifier's contradiction of a row the resolver admitted, or null: the one cheap check the modal and (through
+ * `listingRefusal`) the search ladder (`hasAcceptableRelease`) and the picker ask after `resolveReleaseToTarget`, before a row
+ * may stop discovery or be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
  * verdict, so such a row can never deliver; only sibling names on a pack spanning the target's season may be set aside there,
  * by its own files (`resolvedPackageSiblingConflicts`), and that pack is left to that check. Every resolver pre-filter this
  * check stands in for (a film for a series, a season-zero slot, another part) is the verifier's conflict of the same name.
@@ -352,6 +354,23 @@ export function listingContradiction (item, target) {
   } catch {
     return null
   }
+}
+
+/** The refusal of a row delivered without its files ever being read (an NZB: the Usenet downloader owns its delivery). */
+export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
+
+/**
+ * Why the search ladder, the picker and NZB delivery may not take a row the resolver admitted, or null: the listing
+ * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing reads before it is delivered
+ * (an NZB), any listing verdict short of `verified` for the target (`listingVerified`). A torrent's doubt is settled by
+ * the files its delivery walk reads; an NZB's never is, so a doubted NZB waits for a release whose files can prove it.
+ *
+ * @param {import('./types.js').NyaaItem} item
+ * @param {import('./types.js').GrabTarget} target
+ * @returns {string | null}
+ */
+export function listingRefusal (item, target) {
+  return listingContradiction(item, target) ?? (item?.kind === 'nzb' && !listingVerified(item, target) ? UNREAD_DELIVERY_UNVERIFIED : null)
 }
 
 /**
@@ -425,7 +444,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
     const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok || listingContradiction(item, target)) continue
+    if (!resolved.ok || listingRefusal(item, target)) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
@@ -569,7 +588,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         releaseTitle: item.title,
         pubDate: item.pubDate
       })
-      const refusal = resolved.ok ? listingContradiction(item, target) : resolved.reason
+      const refusal = resolved.ok ? listingRefusal(item, target) : resolved.reason
       if (!resolved.ok || refusal) {
         rejected++
         reasons[refusal] = (reasons[refusal] || 0) + 1
@@ -870,7 +889,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   *size* is acceptable. Resolution rungs, the seeder scrape and the 6-seeder floor apply
    *   within each tier exactly as before.
    * - **The second tier needs positive identity.** Only rows the listing verifier calls
-   *   `verified` for this target are eligible (`oversizeListingVerified`). Smallest-first,
+   *   `verified` for this target are eligible (`listingVerified`). Smallest-first,
    *   the seeder floor and the health override choose by size and swarm, so an `ambiguous`
    *   prequel-named pack must never reach them; with no verified oversized row the result
    *   is the strict `over_size_band` refusal. The proof uses the catalog's literal titles
@@ -980,7 +999,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       ? oversized.filter((c) => {
         if (c.kind === 'nzb') return false
         const hash = String(c.item?.infoHash || '').trim().toLowerCase()
-        return (measuredOverBand.has(hash) && manifestVerifiedOver.has(hash)) || oversizeListingVerified(c, target)
+        return (measuredOverBand.has(hash) && manifestVerifiedOver.has(hash)) || listingVerified(c.item, target)
       })
       : []
     if (!inBand.length && !fallbackRows.length && !packRows.length) {
