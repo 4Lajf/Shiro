@@ -132,8 +132,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v120')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v126')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v121')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v127')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -2675,9 +2675,10 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
 }
 // A digit inside the target's title spelled whole is the name's, not an episode: the numberless pack is the target's to prove.
 {
-  const titled = { ...tv, titles: ['Lantern Survivor 2: The Animation', 'Lantern Survivor 2 The Animation'] }
-  assert.ok(!listing('[Grp] Lantern Survivor 2 the Animation (BD 720p) [Dual Audio]', titled).conflicts.length, "the title's digit")
-  assert.ok(listing('[Grp] Lantern Survivor 2 the Animation 05 [720p]', titled).conflicts.includes('wrong_episode'), 'an episode after it')
+  const titled = { ...tv, titles: ['Lantern Survivor 2: The Animation', 'Lantern Survivor 2 The Animation'],
+    rawSearchTitles: ['Lantern Survivor 2: The Animation', 'Lantern Survivor 2 The Animation'] }
+  assert.equal(listing('[Grp] Lantern Survivor 2 the Animation (BD 720p) [Dual Audio]', titled).statedEpisode ?? null, null, "the title's digit")
+  assert.equal(listing('[Grp] Lantern Survivor 2 the Animation 05 [720p]', titled).statedEpisode, 5, 'an episode after it')
 }
 // A film's package with commercials and a special in folders of their own: the one video the oracle proves is the feature.
 {
