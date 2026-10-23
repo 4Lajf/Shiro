@@ -119,7 +119,8 @@
 // strict-title-v115 (a bare count between a whole own name and the episode), strict-title-v116 / strict-file-v122 (review round 34,
 // fix pass 3: the target's native title in brackets is its own name), strict-title-v117 / strict-file-v123 (review round 35, fix pass
 // 2: a season span's episode, a native title whole, a spaced run's title text, a qualifier past every separator), strict-title-v118 /
-// strict-file-v124 (review round 35, fix pass 3: a codec spelled with a digit is copy).
+// strict-file-v124 (review round 35, fix pass 3: a codec spelled with a digit is copy), strict-title-v119 / strict-file-v125 (review round
+// 36, fix pass 1: a non-hex hash bracket, a bare shared name for a shorter target, season zero in every spelling, a year further off).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -132,8 +133,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v118')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v124')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v119')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v125')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -157,6 +158,23 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.equal(listing(line, tv).verdict, 'verified')
   assert.ok(listing(line, { ...tv, nextEpisode: 6 }).conflicts.includes('wrong_episode'))
   assert.ok(listing('[Grp] Example Saga E06 [1080p].mkv', tv).conflicts.includes('wrong_episode'), 'a real E06 label still counts')
+  // So is any other eight-character hash (`[E2PDGTEG]`): the line states its dashed episode 4, never `E2`.
+  const hashed = '[Grp] Example Saga - 04 (1080p) [ESP - ENG] [E2PDGTEG].mkv'
+  assert.equal(listing(hashed, { ...tv, nextEpisode: 2 }).statedEpisode, 4)
+  assert.ok(listing(hashed, { ...tv, nextEpisode: 2 }).conflicts.includes('wrong_episode'))
+  assert.equal(listing(hashed, { ...tv, nextEpisode: 4 }).verdict, 'verified')
+}
+
+// A bare title a longer work also owns names that work for a shorter target (the film), unless it is the target's own primary
+// name: `Example Saga (BD 1080p)` is the 70-episode series' pack, not its film; the film's own name still verifies.
+{
+  const film = { anilistId: 2, title: 'Example Saga Movie', english: 'Example Saga: The Movie', rawSearchTitles: ['Example Saga Movie', 'Example Saga'],
+    titles: ['Example Saga Movie', 'Example Saga'], format: 'MOVIE', seasonHint: null, nextEpisode: 1, episodes: 1, latestAired: 1, year: 1999,
+    relatedTitles: [], aliasOwners: [{ key: 'examplesaga|1|1', id: 1, episodes: 70, year: 1998, format: 'TV', spellings: ['0'] }] }
+  assert.equal(listing('[Grp] Example Saga (BD 1080p) (Dual-Audio)', film).verdict, 'ambiguous')
+  assert.ok(listing('[Grp] Example Saga (BD 1080p) (Dual-Audio)', film).uncertainties.includes('unproven_alias_ownership'))
+  assert.equal(listing('[Grp] Example Saga Movie [BD 1080p].mkv', film).verdict, 'verified')
+  assert.equal(listing('[Grp] Example Saga [BD 1080p].mkv', { ...film, title: 'Example Saga' }).verdict, 'verified', 'its own primary name')
 }
 
 // ani.zip renumbering is evidence only where it cannot name another episode of the entry.
@@ -1391,7 +1409,7 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
 }
 // A disc's bonus features are notes beside an extra's feature (`Documentary`, `Easter Egg`, `Menu`), never its episode.
 {
-  const ova = { ...tv, format: 'OVA', nextEpisode: 1, episodes: 1, rawSearchTitles: ['Example Saga OVA'], titles: ['Example Saga OVA'] }
+  const ova = { ...tv, format: 'OVA', nextEpisode: 1, episodes: 1, year: 1987, rawSearchTitles: ['Example Saga OVA'], titles: ['Example Saga OVA'] }
   const files = ['Example Saga OVA (1987) - DVD Easter Egg (BD 480p).mkv', 'Example Saga OVA (1987) (BD 1080p).mkv',
     'Example Saga OVA (1987) - Weapons Documentary (BD 480p).mkv', 'Example Saga OVA (1987) - Menu (BD 1080p).mkv']
   const manifest = { files: files.map((path, i) => ({ path, length: i === 1 ? 2e9 : 1e8 })) }
@@ -3314,7 +3332,8 @@ console.log('identity audit round 33 pass 1: listed works after a complete title
     relatedTitles: [{ id: 744, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2012, titles: ['Lamp Sister'], extras: [] }] }
   const year = (name) => listing(name, ova).uncertainties.includes('unproven_title_year')
   assert.ok(year('Lamp Sister (2012) [Doki][1920x1080 BD FLAC]'), "the parent's year on its pack")
-  assert.ok(year('Lamp Sister (2010) [Doki][1920x1080 BD FLAC]'), 'another year')
+  assert.ok(year('Lamp Sister (2014) [Doki][1920x1080 BD FLAC]'), 'another year')
+  assert.ok(listing('Lamp Sister (2009) [Doki][1920x1080 BD FLAC]', ova).conflicts.includes('release_year_mismatch'), 'a year further off')
   assert.ok(year('Lamp Sister (2012) - 05 [Doki][1920x1080 BD FLAC]'), "the parent's year on its own episode")
 }
 console.log('identity audit round 33 pass 2: a counted catalog season on a pack, a torrent name as the folder, a counted parent year')

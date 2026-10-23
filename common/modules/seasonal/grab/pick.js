@@ -340,7 +340,9 @@ function oversizeProofTarget (target) {
  * may stop discovery or be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
  * verdict, so such a row can never deliver; only sibling names on a pack spanning the target's season may be set aside there,
  * by its own files (`resolvedPackageSiblingConflicts`), and that pack is left to that check. Every resolver pre-filter this
- * check stands in for (a film for a series, a season-zero slot, another part) is the verifier's conflict of the same name.
+ * check stands in for (a film for a series, a season-zero slot, another part, a year further off) is the verifier's conflict of the
+ * same name; the ones it only doubts (an extra's parent, a part sibling, a cour, a pack stating no episode, a qualified head) are
+ * ranked and left to their files, and never delivered unread (`listingRefusal`).
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target

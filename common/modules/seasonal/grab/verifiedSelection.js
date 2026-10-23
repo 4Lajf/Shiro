@@ -64,7 +64,8 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // changes, so the version is unchanged.
 // An NZB is screened (screenNzbDelivery) only on a listing the verifier calls `verified` for the target (`listingRefusal`): its
 // files are never read, so a row the verifier only doubts, which the walk settles by its files, is refused for Usenet. The walk
-// itself, the only delivery a benchmark records, decides as before, so the version is unchanged.
+// itself, the only delivery a benchmark records, decides as before, so the version is unchanged. A screen ending on a listing refusal
+// reports that refusal, not a deletion (round 36); no decision changes.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
@@ -613,12 +614,14 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     const deleted = !refusal && nyaaExistenceIdentity(result.item)?.viewUrl
     const before = pool.length
     pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
-    if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
-    if (!pool.length) return { ok: false, reason: 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
+    // A screen ending on a listing refusal ends for that reason, not a deletion.
+    if (pool.length === before) return { ok: false, reason: refusal || 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
+    if (!pool.length) return { ok: false, reason: refusal || 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
     result = await picker(pool, target, settings, narrowedLedger)
   }
   if (!result?.ok || !result.item) {
-    return { ok: false, reason: attempts.length ? 'candidate_pool_exhausted' : (result?.reason || 'no_acceptable_release'),
+    const last = attempts.at(-1)
+    return { ok: false, reason: !attempts.length ? (result?.reason || 'no_acceptable_release') : last.existence ? 'candidate_pool_exhausted' : last.reason,
       result: null, items: pool, attempts, terminalResult: result ?? null }
   }
   return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }

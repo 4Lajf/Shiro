@@ -1116,10 +1116,10 @@ export function ownerOffAirAt (owner, published) {
  *   installment of it (`later`, or a direct sequel) whose run was over when the line was published is not named by it.
  * - `run` (the numbers the line's own group states under the name): an owner shorter than one of them is not named by it.
  *
- * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, unmarked?: boolean, run?: number[] }} line
+ * @param {{ episode?: number | null, lastEpisode?: number | null, numberless?: boolean, years?: number[], marks?: number, formatted?: boolean, formatMarked?: boolean, tvMarked?: boolean, movieMarked?: boolean, installmentIndex?: boolean, headPresumed?: boolean, publishedAt?: number | null, weekly?: string | null, literal?: boolean, native?: string | null, symbol?: string | null, firstStated?: boolean, headNamed?: boolean, ownSpelled?: boolean, unmarked?: boolean, primary?: boolean, run?: number[] }} line
  * @returns {number[]} owner ids
  */
-export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, unmarked = false, run = [] } = {}) {
+export function competingOwners (target, key, { episode = null, lastEpisode = null, numberless = false, years = [], marks = 0, formatted = false, formatMarked = false, tvMarked = false, movieMarked = false, installmentIndex = false, headPresumed = false, publishedAt = null, weekly = null, literal = false, native = null, symbol = null, firstStated = false, headNamed = false, ownSpelled = false, unmarked = false, primary = false, run = [] } = {}) {
   const [base, ...installment] = key.split('|')
   const owners = new Map()
   const selfId = Number(target?.anilistId)
@@ -1210,7 +1210,9 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (n && Number.isFinite(lastEpisode) && lastEpisode > n && !owner.continues && !seriesIndex &&
         !['PREQUEL', 'SEQUEL'].includes(String(owner.relationType || '')) &&
         !(owner.chain || []).map(Number).includes(selfId) && !ownerNumberingRunsOn(target, owner, lastEpisode)) continue
-    if (n && n > 1 && episode == null && numberless) continue
+    // A line stating no number names no multi-episode owner, unless the target is shorter and the line is the bare shared name, no
+    // format word and not the target's own primary name (`Cardcaptor Sakura (BD)` for the film is the 70-episode series' pack).
+    if (n && n > 1 && episode == null && numberless && (primary || !(n > Number(target?.episodes)))) continue
     if (statesOwnYear && owner.year && owner.year !== ownYear) continue
     const named = owner.spellings.filter((s) => formatted || !(s.endsWith('f') || (s.endsWith('q') && !numberless)))
     // The line's installment marks (`marks`, 0 for none) are a run the owner is spelled with. One never spelled with marks still

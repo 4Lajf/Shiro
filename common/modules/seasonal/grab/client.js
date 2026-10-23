@@ -16,7 +16,7 @@ import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
-import { listForeignMatches } from './pick.js'
+import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { selectVerifiedRelease, screenNzbDelivery, privateTrackerOnlyOutcome } from './verifiedSelection.js'
 import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
@@ -626,7 +626,9 @@ async function processTargetBody (target, settings, opts, stats) {
     if (dbg) dbg.nzbExistenceAttempts = screenAttempts
     if (!screened.ok) {
       stats.skipped++
-      const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed' : 'nyaa_deleted'
+      // A screen ending on a listing refusal (`listingRefusal`, its code the cause) is no deletion.
+      const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed'
+        : ['candidate_pool_exhausted', 'repeated_candidate', 'delivery_attempt_limit'].includes(screened.reason) ? 'nyaa_deleted' : UNREAD_DELIVERY_UNVERIFIED
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,

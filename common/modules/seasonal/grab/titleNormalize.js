@@ -4810,87 +4810,10 @@ export function releaseAliasNamesSibling (releaseTitle, headline, targetTitles) 
   return false
 }
 
-/** A part/cour index anywhere on a line, for counting how many the row states. */
-const PART_ANYWHERE_RE = /\b(?:part|cour)\s*(\d{1,2}|x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/gi
-/** The same marker, with everything left of it captured as the name it qualifies. */
-const PART_QUALIFIES_RE = /^(.*?)[\s\-–—:,]*\b(?:part|cour)\s*(\d{1,2}|x|ix|viii|vii|vi|v|iv|iii|ii|i)\b/i
 
-/**
- * The row names *this entry's title with a part number glued on*, which is a sibling.
- *
- * AniList files a split cour as two entries whose names stand in prefix containment —
- * `Re:Zero kara Hajimeru Isekai Seikatsu 2nd Season` and `… 2nd Season Part 2`. Every
- * gate the resolver has runs level on that pair: the titles loosely match because one
- * contains the other, both entries are season 2 so the season gate agrees, and the
- * `wantPart` rules below only fire when the *target* states a part, which the Part 1
- * entry never does. So Part 2's releases were accepted for Part 1 — on Re:Zero, the
- * most popular entry left in the audited set.
- *
- * The part number does not survive to the title gate on its own. Anitomy rewrites
- * `… 2nd Season Part 2 - 01 ~ 12` to `anime_title: Re:Zero kara Hajimeru Isekai
- * Seikatsu S2` and files `Part 2` under `episode_title`, so the marker is only ever
- * legible on the raw line. Both places a group writes it are read here: the headline
- * itself, and the parenthetical VARYG-style rips carry the AniList name in.
- *
- * Two bounds keep this off the shape it looks exactly like — one entry whose cours a
- * group labels by hand. Both are the same claims already made elsewhere in this file
- * about seasons.
- *
- *  - `Part 1` asserts nothing. Every work's first part is its first, so it cannot
- *    contradict a target that counts differently — the bound `matchingAliasDeclaresSeason`
- *    puts on `Season 1` for the same reason. It is what keeps `Ginga Sengoku Gun Yuuden
- *    Rai Part 1` on entry 3907.
- *  - A row stating more than one part is a pack that spans them, and a pack holds the
- *    target — the waiver `seasonSpanCoversWant` already applies to season spans.
- *    `Synduality: Noir (Season 1 [Part 01 + Part 02])` and `[FLE] Sakamoto Days - S01 |
- *    Sakamoto Days Part 1 | Sakamoto Days Part 2` are both that, and both stay.
- *
- * Scanned across all five audited corpora, the unbounded rule fired on 4 accepted rows
- * and 3 of them were the legitimate shape; with the bounds it fires on the Re:Zero row
- * and nothing else.
- *
- * @param {string} releaseTitle Raw release line — the part marker is not on `rawTitle`.
- * @param {string[]} targetTitles
- * @returns {boolean}
- */
-export function releaseNamesPartSibling (releaseTitle, targetTitles) {
-  const raw = String(releaseTitle || '')
-  if (!raw || !targetTitles?.length) return false
-  const owned = new Set()
-  for (const t of targetTitles || []) {
-    // The target states a part of its own, so the `wantPart` gates own this row and
-    // there is no containment to exploit.
-    if (statedPartNumber(t) != null) return false
-    const fa = foldAlnum(t)
-    if (fa.length >= 8) owned.add(fa)
-  }
-  if (!owned.size) return false
 
-  const stated = new Set()
-  for (const m of raw.matchAll(PART_ANYWHERE_RE)) {
-    const n = /^\d+$/.test(m[1]) ? Number(m[1]) : PART_ROMAN[String(m[1]).toLowerCase()]
-    if (Number.isFinite(n) && n > 0) stated.add(n)
-  }
-  if (stated.size !== 1) return false
-  if (!([...stated][0] > 1)) return false
 
-  const body = raw.replace(/^\s*\[[^\]]*\]\s*/, '')
-  // `(Part 2)` beside the film's complete name is the installment's own index, not a
-  // sibling glued onto a shorter title. The full body still carries that marker, so
-  // fold equality on it never hits; the headline with delimited tails taken off does.
-  const headlineBare = body.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ')
-  for (const cand of [body, headlineBare, ...releaseAliasSegments(raw)]) {
-    // The row names this entry outright somewhere, so it is the entry's after all.
-    if (owned.has(foldAlnum(cand))) return false
-  }
-  for (const cand of [body, ...releaseAliasSegments(raw)]) {
-    const m = String(cand).match(PART_QUALIFIES_RE)
-    if (!m) continue
-    const named = foldAlnum(m[1])
-    if (named.length >= 8 && owned.has(named)) return true
-  }
-  return false
-}
+
 
 /**
  * True when the release names this chapter film specifically (Epilogue / Shuushou /

@@ -232,6 +232,16 @@ const REASONS = {
       'Open the search modal to look for another release yourself.'
     ]
   },
+  // A Usenet pick whose listing does not prove the episode (`listingRefusal` in pick.js), and nothing else in the pool could
+  // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
+  unread_delivery_unverified: {
+    label: 'Usenet release not proven',
+    summary: 'The best release is a Usenet download, and its name does not prove it holds this exact episode. Nothing reads a Usenet download’s files before it starts, so AutoGrab did not take it.',
+    steps: [
+      'AutoGrab keeps checking; a release whose name or files prove this episode is picked up on a later poll.',
+      'Open the search modal — the Usenet release is listed there, and you can start it yourself if you know it is right.'
+    ]
+  },
   raw_disc: {
     label: 'Only raw disc dumps',
     summary: 'Matching releases were whole-disc images (BDMV / ISO / BD50), not playable episode encodes.',
