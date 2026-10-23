@@ -3800,9 +3800,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const fileEpisodes = statedFileEpisodes(title)
   const statedSpan = fileEpisodes ? null : releaseEpisodeSpan(title, ownTitles)
-  // A torrent's only video holds a run of three or more episodes only if its bytes can: each at least the smallest band's ceiling for
-  // the target's runtime (`Show - 05 - 12 | Sub` at 1.4 GB is episode 5 of a subtitle opening on a number).
-  const span = statedSpan && !(opts.soleVideoBytes > 0 && statedSpan.hi - statedSpan.lo >= 2 &&
+  // A torrent's only video holds a run of three or more episodes closed by a title (`Show - 05 - 12 | Sub`, `Ep 05 - 12 (Days Later)`)
+  // only if its bytes can, each at least the smallest band's ceiling for the target's runtime: else it is the first number's episode,
+  // its title opening on a number. A run closed by tags alone is a joined run (`Show - 01 - 05 [720p].mp4`).
+  const titled = statedSpan && new RegExp(String.raw`[-–—~]\s*0*${statedSpan.hi}(?:v\d+)?(?!\d)(.*)$`).exec(title.split('/').at(-1))?.[1]
+    .replace(/\[[^\]]*\]|\.(?:mkv|mp4|avi)$|\b\d{3,4}(?:x\d{3,4}|p)\b/gi, ' ')
+  const span = statedSpan && !(opts.soleVideoBytes > 0 && statedSpan.hi - statedSpan.lo >= 2 && /\p{L}{2}/u.test(titled || '') &&
     opts.soleVideoBytes < (statedSpan.hi - statedSpan.lo + 1) * sizeBandCeilingBytes('tiny', episodeMinutesForSize(target))) ? statedSpan : null
   const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title) || /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(title)
   const episode = statedEpisode(title, target)

@@ -3377,13 +3377,14 @@ console.log('identity audit round 33 pass 3: a short-form file, a season its nam
   assert.ok(!catalogOwnSeason({ ...act, relatedTitles: [prequel, { id: 762, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2023, titles: ['Lantern Gate: Third Act'] }] }, 2, 13),
     'a serial sequel after it')
 }
-// A torrent's only video too small for a run of three or more episodes states no run (`- 05 - 12 | Sub` at 1.4 GB is episode 5).
+// A torrent's only video too small for a titled run of three or more episodes states no run (`- 05 - 12 | Sub` at 1.4 GB is episode 5).
 {
-  const saga = { ...tv, nextEpisode: 12, episodes: 12, duration: 24 }
-  const run = (bytes) => verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 05 - 12 [1080p].mkv' }, saga, bytes ? { soleVideoBytes: bytes } : {}).verdict
-  assert.notEqual(run(1.4e9), 'verified', 'too small for eight episodes')
-  assert.equal(run(4e9), 'verified', 'room for the run')
-  assert.equal(run(null), 'verified', 'the listing alone')
+  const bird = { ...tv, rawSearchTitles: ['Lantern Bird', 'Phoenix Lamp'], titles: ['Lantern Bird', 'Phoenix Lamp'], nextEpisode: 12, episodes: 13, duration: 24 }
+  const run = (name, bytes) => manifestProof(name, bird, { infoHash: hash, name: `${name}.mkv`, files: [{ path: `${name}.mkv`, length: bytes }] }).verdict
+  assert.notEqual(run('[Grp] Lantern Bird - 05 - 12 | Phoenix Lamp [1080p]', 1.4e9), 'verified', 'too small for eight episodes')
+  assert.equal(run('[Grp] Lantern Bird - 05 - 12 | Phoenix Lamp [1080p]', 9e9), 'verified', 'room for the run')
+  // A run closed by tags alone is a joined run, whatever its bytes.
+  assert.equal(run('[Grp] Lantern Bird - 01 - 12 [720p]', 1.4e9), 'verified', 'a joined run')
 }
 // A file its own name proves nothing of, named by a head of its folder's own name (`Lantern Black/[Grp] Lantern - 02.mkv`), is the folder's.
 {
