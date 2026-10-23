@@ -16618,6 +16618,18 @@ await okAsync('round 36: an NZB is proven by the Anime Tosho file list of the to
   }
 })
 
+await okAsync('round 36: a tilde subtitle, a bracketed year and a related work named whole qualify the name', async () => {
+  const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const gate = tgt({ anilistId: 768, titles: ['Lantern Gate', 'Lantern Gate ~Night Watch~'], rawSearchTitles: ['Lantern Gate', 'Lantern Gate ~Night Watch~'], format: 'TV', episodes: 12, latestAired: 12,
+    nextEpisode: 3, year: 2015, relatedTitles: [{ id: 769, relationType: 'SIDE_STORY', format: 'MOVIE', episodes: 1, year: 2016, titles: ['Lantern Gate: Fortuna', 'Lantern Gate the Movie'] }] })
+  assert.equal((await resolve(gate, '[Grp] Lantern Gate ~ The Harbour Lights ~ - 03 [1080p]')).ok, false)
+  assert.equal((await resolve(gate, '[Grp] Lantern Gate [2015] - The Harbour Lights - 03 [1080p]')).ok, false)
+  assert.equal((await resolve(gate, '[Grp] Lantern Gate [2015] - Fortuna - 03 [1080p]')).ok, false)
+  // An own tilde subtitle is the name.
+  assert.equal((await resolve(gate, '[Grp] Lantern Gate ~Night Watch~ - 03 [1080p]')).ok, true)
+  assert.equal((await resolve(gate, '[Grp] Lantern Gate [2015] - 03 [1080p]')).ok, true)
+})
+
 await okAsync('round 35 finish: a one-letter own title is a head a qualifier follows', async () => {
   const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
   const q = tgt({ anilistId: 767, titles: ['Q'], rawSearchTitles: ['Q'], format: 'TV', episodes: 13, latestAired: 13, nextEpisode: 1 })

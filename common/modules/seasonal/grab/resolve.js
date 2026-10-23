@@ -757,9 +757,10 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   const literalTitles = (target.rawSearchTitles?.length ? target.rawSearchTitles : titles).filter(Boolean)
   // Remove the whole explicit episode range before noise stripping. Otherwise
   // `- 25 ~ 48` leaves `~ 48` behind and changes an already-owned title's key.
+  // A bracketed year names no more than the name it closes (`Show [2012] - Sub - 03`).
   const suffixKey = title => foldAlnum(stripSeasonWords(stripReleaseNoise(String(title).replace(
     /\s[-–—]\s+\d{1,3}\s*[-–—~〜～]\s*\d{1,3}(?=$|[\s[(])/g, ' '
-  ))).body.replace(/^the\s+/i, ''))
+  ).replace(/\s*\[(?:19|20)\d{2}\]/g, ' '))).body.replace(/^the\s+/i, ''))
   const ownedSuffixTitles = new Set([...literalTitles, ...titles].map(suffixKey).filter(Boolean))
   // The qualifier up to the episode is the target's own subtitle (`Hanyou no Yashahime - Sengoku Otogizoushi - 02`), the two
   // halves in either order (`Tensura Nikki - Tensei Shitara Slime Datta Ken`), or cut short inside its last word (`Kusogee
@@ -831,11 +832,12 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     return [...literalTitles, ...titles].some((own) => keys.includes(foldAlnum(own)))
   }
   const serial = ['TV', 'TV_SHORT'].includes(formatOf(target))
-  // Every separator splits an own name from what follows it: a series' first past any name it answers to (`Show: Sub - 03`), a later
+  // Every separator (a colon, a spaced dash, a tilde after a space) splits an own name from what follows it: a series' first past any
+  // name it answers to (`Show: Sub - 03`, `Show ~Sub~ - 03`), a later
   // one past an own title as written (`Show (2014) - Arc - 03`); another kind of work's only past its own title and parentheses, an
   // episode number after it (`Show Q! (ONA) - Arc - 03`).
   return [releaseTitle, ...releaseAliasSegments(releaseTitle)].some((segment) => !segment.includes('|') &&
-    [...segment.matchAll(/\s*(?::|\s[-–—]\s)\s*/g)].some((sep, index) => {
+    [...segment.matchAll(/\s*(?::|\s[-–—]\s|\s[~〜～])\s*/g)].some((sep, index) => {
       const head = segment.slice(0, sep.index)
       const rest = segment.slice(sep.index + sep[0].length)
       if (serial ? index > 0 && !literal(head) : !(/\)\s*$/.test(head) && literal(head) && /\s[-–—]\s*\d/.test(rest))) return false
@@ -852,7 +854,9 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
       // Packaging words (`Batch`, `English Dub`, `Vol`) name no work, save beside another kind of work (`- Special TV - 03`).
       const kept = (tail.match(/\p{Script=Latin}{2,}/gu) || []).filter((word) => !PACKAGING_WORD.test(word))
       const named = rest.split(/\s[-–—]\s*\d|\s*[[({]/)[0].match(/\p{Script=Latin}{2,}/gu) || []
+      // Or a related work's whole name, the head joined to it (`Show [2015] - Fortuna - 03` of the film `Show: Fortuna`).
       return (/^[¡¿-]*(?:\d+\s+)?[\d-]*\p{Script=Latin}/u.test(tail) && kept.length >= 2) ||
+        relatedWholes.has(words(`${head.replace(/\[(?:19|20)\d{2}\]/g, ' ')} ${tail}`).join('')) ||
         (named.length >= 2 && named.some((word) => WORK_KIND_WORD.test(word) && !ownKind?.test(word)))
     }))
 }

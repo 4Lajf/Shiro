@@ -133,8 +133,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v119')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v125')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v120')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v126')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3363,3 +3363,37 @@ console.log('identity audit round 33 pass 2: a counted catalog season on a pack,
   assert.ok(listing('Example Saga (Other Tale HEVC2) - 04.mkv', saga).uncertainties.includes('unproven_title_qualifier'), 'words of a name beside it')
 }
 console.log('identity audit round 33 pass 3: a short-form file, a season its names call the part')
+
+// ---- review round 36, fix pass 2 (strict-title-v120 / strict-file-v126) --------------------------------------------------------------
+// A work TVDB numbers on as season 1 is the season its place in the chain of a name it answers to makes it (`Lantern Gate S02E13` of the
+// one sequel `Lantern Gate` runs on into), unless a serial sequel follows it.
+{
+  const prequel = { id: 761, relationType: 'PREQUEL', format: 'TV', episodes: 24, year: 2020, titles: ['Lantern Gate'] }
+  const act = { ...tv, anilistId: 760, title: 'Lantern Gate: Second Act', rawSearchTitles: ['Lantern Gate: Second Act'], titles: ['Lantern Gate: Second Act'],
+    seasonHint: 1, mappedSeason: 1, nextEpisode: 13, episodes: 24, year: 2021, relatedTitles: [prequel],
+    aliasOwners: [{ key: 'lanterngate|1|1', id: 761, episodes: 24, year: 2020, format: 'TV', spellings: ['0'], reach: 48, chain: [760] }] }
+  assert.ok(catalogOwnSeason(act, 2, 13), 'its place in the chain')
+  assert.ok(!catalogOwnSeason(act, 3, 13), 'another season')
+  assert.ok(!catalogOwnSeason({ ...act, relatedTitles: [prequel, { id: 762, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2023, titles: ['Lantern Gate: Third Act'] }] }, 2, 13),
+    'a serial sequel after it')
+}
+// A torrent's only video too small for a run of three or more episodes states no run (`- 05 - 12 | Sub` at 1.4 GB is episode 5).
+{
+  const saga = { ...tv, nextEpisode: 12, episodes: 12, duration: 24 }
+  const run = (bytes) => verifyBenchmarkCandidate({ title: '[Grp] Example Saga - 05 - 12 [1080p].mkv' }, saga, bytes ? { soleVideoBytes: bytes } : {}).verdict
+  assert.notEqual(run(1.4e9), 'verified', 'too small for eight episodes')
+  assert.equal(run(4e9), 'verified', 'room for the run')
+  assert.equal(run(null), 'verified', 'the listing alone')
+}
+// A file its own name proves nothing of, named by a head of its folder's own name (`Lantern Black/[Grp] Lantern - 02.mkv`), is the folder's.
+{
+  const black = { ...tv, anilistId: 763, rawSearchTitles: ['Lantern (Kuro)', 'Lantern Black'], titles: ['Lantern (Kuro)', 'Lantern Black'], nextEpisode: 2, episodes: 4 }
+  const name = '[Grp] Lantern Black [BD 1080p]'
+  const files = [1, 2, 3, 4].map((n) => ({ path: `${name}/[Grp] Lantern - 0${n} [BD 1080p].mkv`, length: 4e8 }))
+  const proof = manifestProof(name, black, { infoHash: hash, name, files })
+  assert.deepEqual([proof.verdict, proof.selectedFileIndexes], ['verified', [1]], 'the head of the folder name')
+  const other = manifestProof('[Grp] Lantern White [BD 1080p]', black, { infoHash: hash, name: '[Grp] Lantern White [BD 1080p]',
+    files: files.map((file) => ({ ...file, path: file.path.replace(name, '[Grp] Lantern White [BD 1080p]') })) })
+  assert.notEqual(other.verdict, 'verified', 'a folder naming another work')
+}
+console.log('identity audit round 36 pass 2: a chain place season, a sole video too small for a run, a file named by its folder')

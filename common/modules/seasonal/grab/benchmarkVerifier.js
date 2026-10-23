@@ -28,6 +28,7 @@ import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readBaseSeriesMapping, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
+import { sizeBandCeilingBytes, episodeMinutesForSize } from './variety.js'
 
 /** A video file, not an audio track the player also opens (`Commentary.m4a`): no episode is delivered as one. */
 export const isDeliveryVideoPath = (path) => isPlayableFilePath(path) && !/\.m4[abpr]$/i.test(String(path || ''))
@@ -54,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v119'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v120'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v125'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v126'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -2042,7 +2043,11 @@ export function catalogOwnSeason (target, season, episode) {
   if (mapped >= 1 && mapped !== Number(season) && aliases.some((alias) => aliasDeclaresSeason(alias.title, mapped)) &&
     aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) &&
     aliases.every((alias) => !aliasDeclaresSeason(alias.title, season) || /^[a-z0-9]+ s\d+$/.test(alias.title))) return false
-  return (aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
+  // A work TVDB numbers on as season 1, with no serial sequel, is the season its place in the numbering chain of a work whose name it
+  // answers to makes it (`Hanyou no Yashahime S02E13` of `Hanyou no Yashahime: Ni no Shou`, the one sequel `Hanyou no Yashahime` runs on into).
+  const secondOfChain = mapped === 1 && !relatedOf(target).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation)) &&
+    (target?.aliasOwners || []).some((owner) => (owner?.chain || []).map(Number).indexOf(Number(target?.anilistId)) + 2 === Number(season))
+  return ((aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) || secondOfChain) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
     (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode ?? Number(target?.nextEpisode)))
 }
 
@@ -3787,7 +3792,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const sibling = siblingEvidence(title, target, published)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
   const fileEpisodes = statedFileEpisodes(title)
-  const span = fileEpisodes ? null : releaseEpisodeSpan(title, ownTitles)
+  const statedSpan = fileEpisodes ? null : releaseEpisodeSpan(title, ownTitles)
+  // A torrent's only video holds a run of three or more episodes only if its bytes can: each at least the smallest band's ceiling for
+  // the target's runtime (`Show - 05 - 12 | Sub` at 1.4 GB is episode 5 of a subtitle opening on a number).
+  const span = statedSpan && !(opts.soleVideoBytes > 0 && statedSpan.hi - statedSpan.lo >= 2 &&
+    opts.soleVideoBytes < (statedSpan.hi - statedSpan.lo + 1) * sizeBandCeilingBytes('tiny', episodeMinutesForSize(target))) ? statedSpan : null
   const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title) || /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(title)
   const episode = statedEpisode(title, target)
   const targetStandalone = isStandaloneTarget(target)
@@ -4872,9 +4881,11 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   // A file stating its season and episode (`S02E01 - Title.mkv`) under a folder naming the work alone keeps its season.
   const fileSeasonEpisode = episodeTitle && !singleSeasonParent && /^S(\d{1,2})E(\d{1,3})(?!\d)/i.exec(episodeBasename)
   const contextualLine = fileSeasonEpisode ? `${parent} S${fileSeasonEpisode[1].padStart(2, '0')}E${fileSeasonEpisode[2].padStart(2, '0')}.mkv` : `${contextualParent} - ${fileEpisode}.mkv`
-  // A file named by a head of the folder's own name (`Show Black/[Grp] Show - 01.mkv`) is named by the folder.
+  // A file its own name proves nothing of, named by a head of the folder's own name (`Show Black/[Grp] Show - 01.mkv`), is named by
+  // the folder.
   const words = (text) => dropGroupTags(text, target).normalize('NFKC').toLocaleLowerCase('en-US').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  const head = parentIdentity?.kind === 'literal_alias' && words(nameBeforeEpisode(basename))
+  const head = parentIdentity?.kind === 'literal_alias' && ![pathVerification, basenameVerification].some((reading) => reading?.verdict === 'verified') &&
+    words(nameBeforeEpisode(basename))
   const headOfParent = !!head?.length && head.length < words(parent).length && head.every((word, i) => word === words(parent)[i])
   const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle || labelledEpisodeTitle || numberedFile || headOfParent) && Number.isInteger(fileEpisode)
     ? verifyBenchmarkCandidate({ title: contextualLine, isPack: false, infoHash }, target, { ...opts, contextualReading: true, groupLine: basename })
@@ -5512,7 +5523,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const multiVideo = files.filter((file) => isDeliveryVideoPath(file.path)).length > 1
   // The listing or the torrent's name stating the first season (`Show S1 (BD)`) states it for every file inside.
   const firstSeasonPack = [candidate?.title, manifestName].some((name) => name && seasonTokenFromReleaseTitle(String(name).replace(/_/g, ' ')) === 1)
+  const soleVideo = files.filter((file) => isDeliveryVideoPath(file.path))
   const verificationOptions = { manifestName, ...(rootFolder ? { rootFolder } : {}), ...(publishedAt != null ? { publishedAt } : {}), ...(multiVideo ? { multiVideo } : {}),
+    ...(soleVideo.length === 1 && soleVideo[0].length > 0 ? { soleVideoBytes: soleVideo[0].length } : {}),
     ...(firstSeasonPack ? { firstSeasonPack } : {}), ...(Array.isArray(candidate?.groupListing) ? { groupListing: candidate.groupListing } : {}) }
   const candidateVerification = verifyBenchmarkCandidate(candidate, target, verificationOptions)
   const manifestVerification = manifestName
