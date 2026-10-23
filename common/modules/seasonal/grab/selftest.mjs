@@ -8098,14 +8098,9 @@ await okAsync('a literal related movie pack cannot win a TV episode; a mixed pac
   const numberedSibling = '[Group] One Piece: The Movie - 01 [1080p]'
   const mixed = '[Group] One Piece Movies 01-06 + S01-S20 [1080p][Batch]'
 
-  assert.deepEqual(
-    await resolveReleaseToTarget(await parseReleaseTitle(siblingOnly), target, { host: 'nyaa', releaseTitle: siblingOnly }),
-    { ok: false, reason: 'wrong_sibling' }
-  )
-  assert.deepEqual(
-    await resolveReleaseToTarget(await parseReleaseTitle(numberedSibling), target, { host: 'nyaa', releaseTitle: numberedSibling }),
-    { ok: false, reason: 'wrong_sibling' }
-  )
+  // Refused before ranking: the resolver's qualifier, or the listing verifier's naming of the film (its contradiction the picker consults).
+  assert.ok(await pickRefusal(siblingOnly, target))
+  assert.ok(await pickRefusal(numberedSibling, target))
   assert.deepEqual(
     await resolveReleaseToTarget(await parseReleaseTitle(mixed), target, { host: 'nyaa', releaseTitle: mixed }),
     { ok: true, episode: 1 }
@@ -8118,7 +8113,7 @@ await okAsync('a literal related movie pack cannot win a TV episode; a mixed pac
     nyaa({ title: mixed, seeders: 1, infoHash: 'b'.repeat(40), host: 'nyaa', isBatch: true })
   ], target, settings({ allowUntrustedDownloads: true }), {})
   assert.equal(picked.ok, false)
-  assert.ok(picked.skips.some((row) => row.title === siblingOnly && row.reason === 'wrong_sibling'))
+  assert.ok(picked.skips.some((row) => row.title === siblingOnly && row.reason))
   assert.ok(picked.skips.some((row) => row.title === mixed && row.reason === 'work_kind_for_series'))
 })
 
@@ -15435,11 +15430,9 @@ await okAsync('a sibling episode batch cannot borrow the parent target through i
     episodes: 220, latestAired: 220, nextEpisode: 1, seasonHint: 1,
     relatedTitles: [{ id: 1735, titles: ['Naruto Shippuden', 'Naruto Shippuuden'] }] })
   const title = 'Naruto Shippuden 001-250 1080p AV1 BD+WEB Dual Audio'
-  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target,
-    { host: 'nyaa', releaseTitle: title })).reason, 'wrong_sibling')
+  assert.ok(await pickRefusal(title, target))
   const withExtras = 'Naruto Shippuden 001-250 + OVAs 1080p'
-  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(withExtras), target,
-    { host: 'nyaa', releaseTitle: withExtras })).reason, 'wrong_sibling')
+  assert.ok(await pickRefusal(withExtras, target))
   const manifest = { infoHash: 'a'.repeat(40), files: [{ path: 'Naruto Shippuden - 01.mkv', length: 1000 }] }
   assert.deepEqual(seasonalManifestDeliverySelection(target, title, manifest, { resolvedEpisode: 1 }).selectedFileIndexes, [])
 })
