@@ -3,6 +3,7 @@
  */
 import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, seasonWordsOnlyInOwnName, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities, unownedNamedArc } from './titleNormalize.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
+import { isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
@@ -436,6 +437,21 @@ function releaseCarriesFullTargetTitle (line, titles) {
     const key = foldAlnum(title)
     return key.length >= 8 && releaseKey.includes(key)
   })
+}
+
+/** Junk tokens that are part of some AniList titles (`Puzzle & Dragons CM`). */
+const JUNK_EXTRA_OWN_WORDS = ['ncop', 'nced', 'cm', 'pv', 'trailer', 'preview', 'menu', 'creditless', 'sample', 'samples']
+
+/**
+ * True when the target's own name claims a junk-extra word, so vetoing on that
+ * word would refuse the only legitimate release of the entry itself.
+ * @param {string[]} titles
+ */
+function targetClaimsJunkExtraWord (titles) {
+  const own = new Set(
+    (titles || []).flatMap((name) => String(name || '').toLowerCase().match(/[a-z]+/g) || [])
+  )
+  return JUNK_EXTRA_OWN_WORDS.some((w) => own.has(w))
 }
 
 /**
@@ -1328,6 +1344,23 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   // SeaDex rows are keyed by AniList id directly — allow a missing/weak title parse.
   if (!titleOk && !seadex) return { ok: false, reason: 'no_match' }
+
+  // Creditless OP/ED / PV / menu singles parse as episode NCED 01 and look like the wanted TV episode. File selection already skips
+  // them inside packs; the release title itself must refuse them too — including SeaDex-best rows (live HxH 2011 NCED 01v2 for ep 1),
+  // and a bracketed commercial tag the listing verifier reads as copy (`Show - 03 [CM]`). Season packs that merely *list* NCED among
+  // extras stay. Targets whose own AniList name is the junk word (Puzzle & Dragons CM) keep theirs.
+  if (isDedicatedJunkExtraTitle(release) && !targetClaimsJunkExtraWord(titles)) return { ok: false, reason: 'junk_extra' }
+
+  // An alternate cut can merge/reorder TV episodes while retaining the same catalog id, and the listing verifier reads a bracketed
+  // `(Director's Cut)` as copy. Reject its listing before staging, including curated rows. An explicit collection containing the
+  // original/broadcast version can still reach the per-file selector.
+  if (['TV', 'TV_SHORT'].includes(formatOf(target))) {
+    const cut = /\b(?:director['’]?s?[\s._-]+cut|re[\s._-]*edit(?:ed)?|shin[\s._-]+henshuu?[\s._-]*ban)\b/i
+    const line = String(release).replace(/^\s*\[[^\]]+\]/, ' ')
+    const includesOriginal = /\b(?:original|broadcast|tv)[\s._-]+(?:cut|version)\b\s*(?:\+|&|and)\s*/i.test(line) ||
+      /(?:\+|&|and)\s*(?:original|broadcast|tv)[\s._-]+(?:cut|version)\b/i.test(line)
+    if (![...titles, ...(target.rawSearchTitles || [])].some(title => cut.test(String(title))) && cut.test(line) && !includesOriginal) return { ok: false, reason: 'alternate_cut' }
+  }
 
 
   // SeaDex rows are curated by AniList id, so the title-only derivative check does not apply to them.
