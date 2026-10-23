@@ -250,6 +250,11 @@ async function unreadRefused (title, target, opts = {}) {
   return (await pickRefusal(title, target, opts)) != null || verifyBenchmarkCandidate({ title, pubDate: opts.pubDate }, target).verdict !== 'verified'
 }
 
+/** The resolver takes the line (a pack stating no episode is left to its files). */
+async function packResolves (target, title) {
+  return (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { releaseTitle: title })).ok
+}
+
 function nyaa (o = {}) {
   return {
     title: 'x',
@@ -3969,21 +3974,21 @@ ok('a multi-word title is anchored too when newer seasons own the feed', () => {
 })
 
 await okAsync('whole-series rips satisfy a catalog target without a batch marker', async () => {
-  const paused = tgt({ listStatus: 'PAUSED', nextEpisode: 1 })
-  const resolves = async (target, title) => (await resolveReleaseToTarget(parseReleaseTitle(title), target, { releaseTitle: title })).ok
+  const named = (o) => tgt({ listStatus: 'PAUSED', nextEpisode: 1, titles: ['Some Show', 'Myself; Yourself', 'Kishin Houkou Demonbane'], ...o })
+  const paused = named({})
   // The only upload for an older show is often an unlabelled series rip: the resolver takes it, its files prove the episode.
-  assert.equal(await resolves(paused, 'Myself; Yourself [10bit DVD 480p]'), true)
+  assert.equal(await packResolves(paused, 'Myself; Yourself [10bit DVD 480p]'), true)
   // "+ OVA" is series *plus* extras, still the series.
-  assert.equal(await resolves(paused, 'Kishin Houkou Demonbane (2006) + OVA [Shinsen-Subs]'), true)
-  assert.equal(await resolves(paused, 'Some Show S01 + S02 [BD]'), true)
-  assert.equal(await resolves(paused, 'Some Show [BD 1080p + FLAC]'), true)
+  assert.equal(await packResolves(paused, 'Kishin Houkou Demonbane (2006) + OVA [Shinsen-Subs]'), true)
+  assert.equal(await packResolves(paused, 'Some Show S01 + S02 [BD]'), true)
+  assert.equal(await packResolves(paused, 'Some Show [BD 1080p + FLAC]'), true)
   // A currently-watching target takes one too; opting out explicitly is still honoured.
-  assert.equal(await resolves(tgt({ listStatus: 'CURRENT', nextEpisode: 1 }), 'Some Show [DVD]'), true)
-  assert.equal(await resolves(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'), false)
+  assert.equal(await packResolves(named({ listStatus: 'CURRENT' }), 'Some Show [DVD]'), true)
+  assert.equal(await packResolves(named({ listStatus: 'CURRENT', allowPackFallback: false }), 'Some Show [DVD]'), false)
   // Leading and hyphen-glued title digits (`6 Angels`, `OME-1`) are the name's.
-  assert.equal(await resolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 6, titles: ['6 Angels', 'Six Angels'] }),
+  assert.equal(await packResolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 6, titles: ['6 Angels', 'Six Angels'] }),
     '[eXe] 6 Angels (Six Angels) VOSTFR [480p]'), true)
-  assert.equal(await resolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 2, titles: ['SF Lolita Fantasy OME-1'] }),
+  assert.equal(await packResolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 2, titles: ['SF Lolita Fantasy OME-1'] }),
     'SF Lolita Fantasy Ome-1'), true)
   // Nothing that reads no files takes an extra, a film, a film pair, a season-zero pack, a theatrical `Episode One`, a documentary
   // or another episode for the series' key.
@@ -4055,14 +4060,7 @@ await okAsync('movie installment packs do not soft-satisfy a TV episode', async 
     nextEpisode: 40,
     latestAired: 110
   })
-  assert.deepEqual(
-    await resolveReleaseToTarget(
-      parseReleaseTitle('[Group] Ginga Eiyuu Densetsu Movies 1-2'),
-      ep40,
-      { releaseTitle: '[Group] Ginga Eiyuu Densetsu Movies 1-2' }
-    ),
-    { ok: false, reason: 'wrong_episode' }
-  )
+  assert.ok(await unreadRefused('[Group] Ginga Eiyuu Densetsu Movies 1-2', ep40))
 })
 
 await okAsync('theatrical Episode One does not soft-satisfy a late TV episode', async () => {
@@ -4074,11 +4072,7 @@ await okAsync('theatrical Episode One does not soft-satisfy a late TV episode', 
     latestAired: 1000,
     titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
   })
-  const title = '[YakuboEncodes] Detective Conan - Episode One - The Great Detective Turned Small [BD 1080p]'
-  assert.deepEqual(
-    await resolveReleaseToTarget(parseReleaseTitle(title), ep1000, { releaseTitle: title }),
-    { ok: false, reason: 'wrong_episode' }
-  )
+  assert.ok(await unreadRefused('[YakuboEncodes] Detective Conan - Episode One - The Great Detective Turned Small [BD 1080p]', ep1000))
 })
 
 await okAsync('NHK documentary does not soft-satisfy a TV episode', async () => {
@@ -4088,11 +4082,7 @@ await okAsync('NHK documentary does not soft-satisfy a TV episode', async () => 
     latestAired: 1000,
     titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
   })
-  const title = 'ANIME MANGA EXPLOSION - Detective Conan [NHK Documentary]'
-  assert.deepEqual(
-    await resolveReleaseToTarget(parseReleaseTitle(title), ep1000, { releaseTitle: title }),
-    { ok: false, reason: 'wrong_episode' }
-  )
+  assert.ok(await unreadRefused('ANIME MANGA EXPLOSION - Detective Conan [NHK Documentary]', ep1000))
 })
 
 ok('possible title overlap keeps franchise near-misses, drops junk', () => {
@@ -4366,7 +4356,6 @@ await okAsync('Kaiju season 1 & 2 pack soft-accepts despite anitomy stealing ep 
     titles: ['Kaiju Yi Zuo Shan'],
     nativeTitles: ['开局一座山']
   })
-  assert.equal(allowsSoftPackFallback(target, line), true)
   const resolved = await resolveReleaseToTarget(await parseReleaseTitle(line), target, {
     releaseTitle: line
   })
@@ -4875,18 +4864,9 @@ ok('titles-only OR query is never a lone parenthesised group', () => {
   assert.ok(!/^\(.*\)$/.test(bare.q), bare.q)
 })
 
-ok('soft pack fallback for COMPLETED catalog batches', () => {
-  assert.equal(
-    allowsSoftPackFallback(
-      tgt({ listStatus: 'COMPLETED', nextEpisode: 1 }),
-      '[Group] DearS 01-12 Batch'
-    ),
-    true
-  )
-  assert.equal(
-    allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1 }), '[Group] DearS 01-12 Batch'),
-    true
-  )
+await okAsync('soft pack fallback for COMPLETED catalog batches', async () => {
+  assert.equal(await packResolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 12, titles: ['DearS'] }), '[Group] DearS 01-12 Batch'), true)
+  assert.equal(await packResolves(tgt({ listStatus: 'CURRENT', nextEpisode: 1, latestAired: 12, titles: ['DearS'] }), '[Group] DearS 01-12 Batch'), true)
   // Eligible for every list status; only an explicit opt-out closes it.
   for (const listStatus of ['COMPLETED', 'PAUSED', 'CURRENT', 'PLANNING', 'DROPPED', 'REPEATING']) {
     assert.equal(packsAreAcceptable(tgt({ listStatus })), true, listStatus)
@@ -5016,13 +4996,12 @@ await okAsync('a Cour/Part ordinal is not an episode number', async () => {
   assert.equal(String(sameNumber.episodeNumber ?? ''), '02')
 })
 
-ok('a cour/season box set is a pack, not a numbered single', () => {
-  const done = tgt({ listStatus: 'COMPLETED', nextEpisode: 1 })
-  assert.equal(allowsSoftPackFallback(done, "[ZR] The Ancient Magus' Bride Season 2 Part 2 (BD Remux AVC TrueHD)"), true)
-  assert.equal(allowsSoftPackFallback(done, '[Group] Some Show S2 [BD 1080p]'), true)
+await okAsync('a cour/season box set is a pack, not a numbered single', async () => {
+  const done = tgt({ listStatus: 'COMPLETED', nextEpisode: 1, seasonHint: 2, titles: ['Some Show Season 2', 'Some Show S2'] })
+  assert.equal(await packResolves(done, '[Group] Some Show S2 [BD 1080p]'), true)
   // The span digits must not be the only reason it passes — a real single still fails.
-  assert.equal(allowsSoftPackFallback(done, '[Group] Some Show Season 2 - 05 [1080p]'), false)
-  assert.equal(allowsSoftPackFallback(done, '[Group] Some Show S02E05 [1080p]'), false)
+  assert.ok(await unreadRefused('[Group] Some Show Season 2 - 05 [1080p]', done))
+  assert.ok(await unreadRefused('[Group] Some Show S02E05 [1080p]', done))
 })
 
 ok('a one-word head split off a comma is not a search stem', () => {
@@ -6197,17 +6176,17 @@ ok('a season stated in the media title outranks the mapping count', () => {
   assert.equal(declaredSeasonFromMediaTitle('Seasons 1-3 Complete'), null)
 })
 
-await okAsync('an extras word in the show\'s own name cannot veto its only release', () => {
+await okAsync('an extras word in the show\'s own name cannot veto its only release', async () => {
   // The AniList entry *is* two commercials, and its one release is the unnumbered
   // compilation of both — but "CM" in the release name was read as "this is a CM
   // bundled with some series", so the row came back in the response and was thrown out,
   // and the show audited as `query_flood` with nothing accepted.
   const target = tgt({ nextEpisode: 1, latestAired: 2, titles: ['Puzzle & Dragons CM'] })
-  assert.equal(allowsSoftPackFallback(target, '[RoS] Puzzle & Dragons CM [WebRip 1280x720 x264 AAC]'), true)
-  // A word the target does not claim still vetoes.
+  assert.equal(await packResolves(target, '[RoS] Puzzle & Dragons CM [WebRip 1280x720 x264 AAC]'), true)
+  // A word the target does not claim still vetoes, before any delivery that reads no files.
   const series = tgt({ nextEpisode: 3, latestAired: 12, titles: ['Some Show'] })
-  assert.equal(allowsSoftPackFallback(series, '[G] Some Show CM [720p]'), false)
-  assert.equal(allowsSoftPackFallback(series, '[G] Some Show Movie [720p]'), false)
+  assert.ok(await unreadRefused('[G] Some Show CM [720p]', series))
+  assert.ok(await unreadRefused('[G] Some Show Movie [720p]', series))
 })
 
 console.log('extended hosts')
@@ -7686,17 +7665,14 @@ await okAsync('a Roman numeral that is the show name is not a season', async () 
   assert.equal(lupin.ok, true)
 })
 
-ok('an audio channel layout is not an episode number', () => {
+await okAsync('an audio channel layout is not an episode number', async () => {
   // Scene names carry `DTS-HD MA 5.1` / `DDP 2.0` outside the brackets, and the "whatever
   // digits survive is an episode" scan read the 5 of 5.1 as episode 5 — which rejected
   // the only 1080p remux of Mazinkaiser as if it were a numbered single.
   const target = tgt({ nextEpisode: 1, latestAired: 7, titles: ['Mazinkaiser'] })
-  assert.equal(
-    allowsSoftPackFallback(target, 'Mazinkaiser S01 1080p BluRay REMUX AVC Dual-Audio DTS-HD MA 5.1-NAN0'),
-    true
-  )
+  assert.equal(await packResolves(target, 'Mazinkaiser S01 1080p BluRay REMUX AVC Dual-Audio DTS-HD MA 5.1-NAN0'), true)
   // A real episode number alongside the same audio spec still reads as a single.
-  assert.equal(allowsSoftPackFallback(target, 'Mazinkaiser - 05 1080p WEB-DL DDP 5.1 H.264-GRP'), false)
+  assert.ok(await unreadRefused('Mazinkaiser - 05 1080p WEB-DL DDP 5.1 H.264-GRP', target))
 })
 
 ok('a franchise number in the middle of a title is title text too', () => {

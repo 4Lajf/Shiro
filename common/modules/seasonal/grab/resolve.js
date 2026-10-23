@@ -10,7 +10,7 @@ import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, rel
 import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, isMultiEpisode, prologueFirstKey, serialFormat, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
-import { catalogOwnSeason, filmTypography, targetInstallment, ownDeclaredSeason, ownSpelling, releaseTypeset, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { catalogOwnSeason, filmTypography, targetInstallment, ownDeclaredSeason, ownSpelling, releaseTypeset, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, spacedLeaf } from './aliasOwnership.js'
 
 /**
@@ -1404,9 +1404,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     }
     // A pack stating no episode is left to its files (the listing verifier and the manifest's), the whole extra's unlabeled disc
     // (`TWO ON THE ROAD`) included, unless packs are switched off. A Part N>1 box only covers that cour: the target's own part, or a
-    // range the title still carries over the wanted episode (`Part 2 13-25` for ep 15). A number the listing verifier reads as the
-    // line's one episode where the parse read none (`Show 2 [Group]`) is no pack's: an installment's name or an episode.
-    if (verifyBenchmarkCandidate({ title: packTitle, pubDate: opts.pubDate }, target).statedEpisode != null) return { ok: false, reason: 'wrong_episode' }
+    // range the title still carries over the wanted episode (`Part 2 13-25` for ep 15). A bare number closing the name, the only
+    // episode the listing verifier reads there (`Show 2 [Group]`, no dash or episode word), may as well be an installment's.
+    if (statedEpisode(packTitle, target) != null && statedEpisode(packTitle, target, false) == null) return { ok: false, reason: 'wrong_episode' }
     const releasePart = partSplitNumber(packTitle)
     const range = /\b(\d{1,3})\s*[~\-–]\s*(\d{1,3})\b/.exec(packTitle.replace(/\b(?:season|part|cour)\s*\d{1,2}\b/gi, ' '))
     if (releasePart > 1 && releasePart !== wantPart && !(range && seasonEp >= Number(range[1]) && seasonEp <= Number(range[2]))) return { ok: false, reason: 'wrong_episode' }

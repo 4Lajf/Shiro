@@ -1790,7 +1790,7 @@ function statedFileEpisodes (title) {
 /** A bracketed CRC32 (`[E6EB9AA8]`) or another eight-character hash (`[E2PDGTEG]`): a checksum, never an `E6` episode label. */
 const CHECKSUM_BRACKET = /[[(](?:[0-9A-Fa-f]{8}|(?=[A-Z]*\d)[0-9A-Z]{8})[\])]/g
 
-function statedEpisode (title, target, bare = true) {
+export function statedEpisode (title, target, bare = true) {
   const line = String(title || '').replace(/_/g, ' ').replace(CHECKSUM_BRACKET, ' ')
   // A file numbered in two orders is its broadcast order's episode (`- 03 (TV 07)`: 7).
   const aired = broadcastOrderEpisode(line)
@@ -5739,13 +5739,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         sequels.some((owner) => Number(owner?.episodes) === run && !premieredAfter(owner, publishedAt) &&
           !(run === Number(target?.episodes) + 1 && !pkg?.counted && runClosesOwnExtra(target, files, run) && !titlesOf(owner).some((title) =>
             ownershipKey(canonicalAlias(title)) === ownershipKey(canonicalAlias(dropGroupTags(pkgName, target))))) && !ownSeasonRun(run))) ||
-      // A file naming no work at all (`Show 2/Episode 02`) leaves it to the package, which names another.
-      (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => {
-        const readings = [file.verification?.pathVerification, file.verification?.basenameVerification]
+      (pkg?.standing === 'other' && pkg.base && selectedVideo.some((file) => [file.verification?.pathVerification,
         // A file stating a season before the one the package counts (`Show 2nd Season 3/Show 2nd Season - 01`) settles nothing either.
-        return !readings.some((reading) => reading?.matchedAlias) || readings.some((reading) => reading?.matchedAlias &&
-          (reading.statedSeason == null || pkg.count > reading.statedSeason) && runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode))
-      })) ||
+        file.verification?.basenameVerification].some((reading) => reading?.matchedAlias &&
+        (reading.statedSeason == null || pkg.count > reading.statedSeason) &&
+        runsOn(canonicalAlias(reading.matchedAlias).base, reading.statedEpisode)))) ||
       selectedVideo.some((file) => {
         const folders = file.path.split('/').slice(rootFolder ? 1 : 0, -1)
         const at = folders.findLastIndex((segment) => !/^(?:videos?|disc\s*\d+|cd\s*\d+|S\d{1,2}|Season\s*\d{1,2})$/i.test(segment.trim()))
