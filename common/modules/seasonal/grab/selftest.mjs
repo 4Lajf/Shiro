@@ -3290,8 +3290,10 @@ await okAsync('semantic brackets cannot hide a remake or direct related qualifie
     titles: ['Dragon Ball Z'],
     relatedTitles: [{ id: 223, relationType: 'ALTERNATIVE', titles: ['Dragon Ball Z Kai'] }]
   }
-  // The related work's qualifier in a bracket is the listing verifier's doubt (`unproven_related_bracket`): never delivered unread.
-  assert.ok(await unreadRefused('[Kai] Dragon Ball Z S01E01 [1080p]', original))
+  assert.deepEqual(
+    await resolve('[Kai] Dragon Ball Z S01E01 [1080p]', original),
+    { ok: false, reason: 'wrong_sibling' }
+  )
   // The same short bracket remains an ordinary group when no direct relation gives it
   // identity meaning.
   assert.deepEqual(

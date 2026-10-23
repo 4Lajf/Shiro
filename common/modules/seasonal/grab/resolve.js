@@ -308,6 +308,63 @@ function targetPartHint (target) {
 
 const BRACKETED_DERIVATIVE_WORK_RE = /\b(?:remakes?|reboots?|reimagining|reimagined)\b/i
 
+function normalizedWordPhrase (value) {
+  return String(value || '')
+    .toLocaleLowerCase('en-US')
+    .match(/[\p{L}\p{N}]+/gu)?.join(' ') || ''
+}
+
+function targetOwnsBracketPhrase (value, targetTitles) {
+  const phrase = normalizedWordPhrase(value)
+  if (!phrase) return false
+  return (targetTitles || []).some((title) => {
+    const normalized = normalizedWordPhrase(title)
+    return normalized === phrase || ` ${normalized} `.includes(` ${phrase} `)
+  })
+}
+
+/**
+ * A conventional leading square bracket is normally a release group. It stops being neutral
+ * when it makes an explicit different-work claim (`[Remake]`) or is exactly the qualifier
+ * separating the target from a direct relation (`Dragon Ball Z` + `[Kai]`). This stays local
+ * to the resolver so ordinary group parsing in `stripReleaseNoise` remains unchanged.
+ */
+function bracketedWorkConflict (releaseTitle, target) {
+  const line = String(releaseTitle || '')
+  const targetTitles = [
+    ...titlesOf(target),
+    ...(target?.rawSearchTitles || [])
+  ].filter(Boolean)
+  if (!line || !targetTitles.length) return null
+  const targetKeys = [...new Set(targetTitles.flatMap((title) => [
+    foldAlnum(title),
+    foldAlnum(stripSeasonWords(title).body)
+  ]).filter(Boolean))]
+
+  for (const match of line.matchAll(/\[([^\]]+)\]/g)) {
+    const inner = String(match[1] || '').trim()
+    if (!inner || targetOwnsBracketPhrase(inner, targetTitles)) continue
+    if (BRACKETED_DERIVATIVE_WORK_RE.test(inner)) return 'derivative_work'
+
+    const key = foldAlnum(inner)
+    if (key.length < 3) continue
+    for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
+      for (const relatedTitle of relation?.titles || []) {
+        const relatedKeys = [
+          foldAlnum(relatedTitle),
+          foldAlnum(stripSeasonWords(relatedTitle).body)
+        ].filter(Boolean)
+        if (relatedKeys.some((relatedKey) =>
+          relatedKey === key || targetKeys.some((targetKey) =>
+            relatedKey === `${targetKey}${key}` || relatedKey === `${key}${targetKey}`
+          )
+        )) return 'wrong_sibling'
+      }
+    }
+  }
+  return null
+}
+
 /**
  * Per-target resolution memo.
  *
@@ -1215,10 +1272,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // unnumbered pack. An extras-kind release with no episode number *is* the pack.
   if (titleOk && !extrasMatched && !seadex && kind && releaseMatchesExtrasKind(bothLines, kind) && unnumbered) extrasMatched = true
 
-  // Brackets conventionally name the release group, but a remake marker inside one (`[Remake]`) names another work, unless an own
-  // title carries the word.
-  if (titleOk && [...release.matchAll(/\[([^\]]+)\]/g)].some((m) => BRACKETED_DERIVATIVE_WORK_RE.test(m[1])) &&
-      ![...titles, ...(target?.rawSearchTitles || [])].some((title) => BRACKETED_DERIVATIVE_WORK_RE.test(title))) return { ok: false, reason: 'derivative_work' }
+  // Brackets conventionally name the release group, but explicit work semantics inside one
+  // cannot disappear before unattended selection. A direct relation makes short qualifiers
+  // such as `[Kai]` affirmative sibling evidence; ordinary `[Kai]` group tags remain neutral.
+  const bracketConflict = titleOk && bracketedWorkConflict(release, target)
+  if (bracketConflict) return { ok: false, reason: bracketConflict }
 
 
   // A release that carries only a literal alias shared with a relation cannot be credited to

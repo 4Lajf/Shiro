@@ -88,7 +88,8 @@ notVerified('[Grp] Foobar Kanojo The Movie.mkv', target(1, 'OVA', 'Foobar Kanojo
 notVerified('[Grp] Foobar Kanojo OVA - 05.mkv', foobar, 'wrong_episode')
 notVerified('[Grp] Foobar Kanojo S2 - 01.mkv', foobar, 'unproven_season_for_unsuffixed_target')
 notVerified('[Grp] Foobar Kanojo Next - 01.mkv', foobar)
-notVerified('[Grp] Kaimon Tobira (1986) OVA [VHS].mkv', tobira, 'unproven_title_year')
+notVerified('[Grp] Kaimon Tobira (1986) OVA [VHS].mkv', tobira, 'release_year_mismatch')
+notVerified('[Grp] Kaimon Tobira (1993) OVA [VHS].mkv', tobira, 'unproven_title_year')
 
 // ---- selected-file chain ------------------------------------------------------------------
 const hash = 'a'.repeat(40)
