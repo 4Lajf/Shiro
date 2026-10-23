@@ -5793,7 +5793,7 @@ export function seasonTokenFromReleaseTitle (title) {
   // `S02`, `S2`, `S02E04`. Anchored on a non-alphanumeric so codec and audio tails
   // (`DDP5.1`, `FLACx2`, `H.264`) cannot supply the digits, and refused a trailing letter
   // so `S1mple`-shaped nicknames stay names.
-  for (const m of raw.matchAll(/(?:^|[^A-Za-z0-9])S(\d{1,2})(?:E\d{1,3})?(?![0-9A-Za-z])/gi)) {
+  for (const m of raw.matchAll(/(?:^|[^A-Za-z0-9])S(\d{1,2})(?:E\d{1,3}(?:v\d)?)?(?![0-9A-Za-z])/gi)) {
     found.add(Number(m[1]))
   }
   const stated = [...found].filter((n) => Number.isFinite(n) && n > 0)

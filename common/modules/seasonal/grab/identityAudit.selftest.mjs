@@ -132,8 +132,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v121')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v127')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v122')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v128')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3408,3 +3408,17 @@ console.log('identity audit round 33 pass 3: a short-form file, a season its nam
   assert.ok(!qualified('[Grp] Example Saga - 05 [合集] [1080p].mkv'), 'packaging')
 }
 console.log('identity audit round 36 pass 2: a chain place season, a sole video too small for a run, a file named by its folder, native qualifiers')
+// ---- review round 36, fix pass 3 (strict-title-v122 / strict-file-v128) ----------------------------------------------------------
+// A count closing the name with no dash before it is the name's: beside the one-episode film `Example Saga 2` it names the film, as
+// a dashed count before a pack word (`- 2 - Batch`) names the sequel `Example Saga 2`; `- 02` stays the episode. `S05E05v2` states
+// season 5.
+{
+  const filmed = { ...tv, nextEpisode: 2, relatedTitles: [{ id: 7, relationType: 'ALTERNATIVE', format: 'MOVIE', episodes: 1, titles: ['Example Saga 2'] }] }
+  assert.ok(listing('[Grp] Example Saga 2 [BDRip 1080p].mkv', filmed).conflicts.includes('wrong_sibling:7'), 'the film by its name')
+  assert.equal(listing('[Grp] Example Saga - 02 [BD].mkv', filmed).verdict, 'verified', 'the dashed episode')
+  const sequeled = { ...tv, nextEpisode: 2, relatedTitles: [{ id: 8, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga 2'] }] }
+  assert.ok(listing('Example Saga - 2 - Batch', sequeled).conflicts.includes('wrong_sibling:8'), 'the sequel before a pack word')
+  assert.equal(listing('[Grp] Example Saga - 2 [720p]', sequeled).verdict, 'verified', 'a dashed count closing the line')
+  assert.ok(listing('[Grp] Example Saga - S05E05v2 (WEB 1080p)', { ...tv, nextEpisode: 5 }).conflicts.includes('wrong_season'), 'a versioned SxxEyy')
+}
+console.log('identity audit round 36 pass 3: a count closing the name names a sibling titled so, a versioned SxxEyy states its season')

@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v121'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v122'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v127'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v128'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1655,7 +1655,9 @@ function siblingEvidence (releaseTitle, target, published = null) {
       // Nor is a title closing in a count spelled by a name and the episode set off after it (`Show - 2`,
       // a folder's `Show` joined to a file's `Episode 02`): the count must be the name's own.
       // A later part's title only word for word (`Sailor Moon S` is not spelled by `Sailor Moon Season 01`).
-      if ((/\d$/.test(key) ? [foldAlnum(releaseIdentityHeadline(releaseTitle))] : forms).some((form) => pattern.test(form)) &&
+      // A count closing the name with no dash before it is the name's (`Show 2 [BD]`), as one before a pack word (`Show - 2 - Batch`).
+      if ((/\d$/.test(key) ? [foldAlnum(releaseIdentityHeadline(releaseTitle)),
+        foldAlnum(leafName(releaseTitle).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s[-–—~]\s*\d+(?!\s*[-–—]\s*(?:batch|complete)\b)/gi, ' '))] : forms).some((form) => pattern.test(form)) &&
         (related.includes(relatedTarget) || ` ${latinWords(releaseTitle).join(' ')} `.includes(` ${latinWords(alias).join(' ')} `))) {
         return { id: Number(relatedTarget.id) || null, alias }
       }
@@ -3892,9 +3894,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // (`Show (TV) - 14` for the second season after a 13-episode first named by the first's name).
   const siblingRelation = sibling && relations.find((relation) => Number(relation.id) === Number(sibling.id))
   const siblingCount = Number(siblingRelation?.episodes)
-  // A one-episode work (a film, a special) holds no episode 2, nor is it the series of the series' own year.
+  // A one-episode work (a film, a special) holds no episode 2 the line labels apart from its name (not `Show 2 [BD]` beside the
+  // film `Show 2`), nor is it the series of the series' own year.
   const singleSibling = siblingCount === 1 && !isExtra && format !== 'MOVIE' &&
-    (episode >= 2 || explicitTitleYears(title).includes(Number(target?.year)))
+    ((episode >= 2 && statedEpisode(title, target, false) != null) || explicitTitleYears(title).includes(Number(target?.year)))
   if (siblingCount > 0 && episode > siblingCount && episode === absNo && episode !== wanted) {
     uncertainties.push('unproven_season_continuous_number')
   } else if (singleSibling) {
