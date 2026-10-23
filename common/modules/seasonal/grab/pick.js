@@ -21,7 +21,7 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { multiSeasonPackCoversTarget, onlySiblingConflicts, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { listedFilesVerdict } from './candidateInspection.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -264,16 +264,21 @@ function selectedFilesMeasuredBytes (ledger) {
  * work neither the list nor its relations reach is not visible to it, so the verifier's
  * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
  *
- * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB.
+ * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB, on a line naming one
+ * episode alone (`single`): by its own marker (`- 05`, `S01E05`, `Episode 5`), no run, pack or bare count closing the name, the
+ * one line whose listing names the one file delivered.
  *
  * @param {import('./types.js').NyaaItem} item the listing row
  * @param {import('./types.js').GrabTarget} target
+ * @param {boolean} [single]
  */
-export function listingVerified (item, target) {
+export function listingVerified (item, target, single = false) {
   const proofTarget = oversizeProofTarget(target)
   if (!proofTarget) return false
   try {
-    return verifyBenchmarkCandidate(item, proofTarget)?.verdict === 'verified'
+    const listing = verifyBenchmarkCandidate(item, proofTarget)
+    return listing?.verdict === 'verified' && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
+      statedEpisode(listing.title, proofTarget, false) != null))
   } catch {
     return false
   }
@@ -367,8 +372,8 @@ export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
  * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing downloads before it is delivered
  * (an NZB), a missing proof. A torrent's doubt is settled by the files its delivery walk reads. An NZB's is settled by the
  * file list Anime Tosho catalogues for the torrent it posts (`item.listedFiles`, read by the walk's own check:
- * `listedFilesVerdict`), which decides whenever the row carries it; without one, only a listing `verified` for the target
- * (`listingVerified`) delivers it. `filesPending` (the picker, when the NZB screen will fetch that list before delivery):
+ * `listedFilesVerdict`), which decides whenever the row carries it; without one, only a single episode's listing `verified` for the
+ * target (`listingVerified`) delivers it. `filesPending` (the picker, when the NZB screen will fetch that list before delivery):
  * a row with a hash and no list yet is ranked, and the screen settles it.
  *
  * @param {import('./types.js').NyaaItem} item
@@ -381,7 +386,7 @@ export function listingRefusal (item, target, { filesPending = false, matchedEpi
   if (contradiction || item?.kind !== 'nzb') return contradiction
   const files = listedFilesVerdict(item, target, matchedEpisode)
   if (files) return files === 'accepted' ? null : UNREAD_DELIVERY_UNVERIFIED
-  return listingVerified(item, target) || (filesPending && /^[a-f\d]{40}$/i.test(String(item.infoHash || ''))) ? null : UNREAD_DELIVERY_UNVERIFIED
+  return listingVerified(item, target, true) || (filesPending && /^[a-f\d]{40}$/i.test(String(item.infoHash || ''))) ? null : UNREAD_DELIVERY_UNVERIFIED
 }
 
 /**

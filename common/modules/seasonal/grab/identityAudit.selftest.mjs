@@ -132,8 +132,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v122')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v128')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v123')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v129')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -494,6 +494,16 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.equal(verifyBenchmarkCandidate({ title: '[SubsPlease] Example Saga - 02 (1080p) [60451D13].mkv', pubDate: '2025-01-12T16:00:00.000Z' }, half).verdict, 'ambiguous')
   assert.equal(verifyBenchmarkCandidate({ title: '[SubsPlease] Example Saga - 02 (1080p) [60451D13].mkv', pubDate: '2025-01-05T16:00:00.000Z' }, half).verdict, 'verified')
   assert.notEqual(verifyBenchmarkCandidate({ title: 'Example.Saga.S01E02.1080p.WEB.H264-GRP.mkv', pubDate: '2025-01-12T16:00:00.000Z' }, half).verdict, 'verified', 'merge: no syntax proves it')
+  // A run stated with its season is read in that season (round 36 finish: SubsPlus+ `S01E01-E02` at NEET Kunoichi 174654:3): the
+  // key's merged slot alone inside it proves neither reading; the key inside it does; an absolute count is no number of the season.
+  const pairs = (nextEpisode, mappedEpisode) => ({ ...tv, nextEpisode, episodes: 24, latestAired: 24, mappedSeason: 1, mappedEpisode,
+    sceneNumbering: sceneNumberingFromMappings(neet, nextEpisode) })
+  const first = '[Grp] Example Saga - S01E01-E02 (WEB 1080p AVC AAC)'
+  assert.equal(listing(first, pairs(1, 1)).verdict, 'verified')
+  assert.ok(listing(first, pairs(3, 2)).uncertainties.includes('unproven_scene_numbering'), 'the slot of key 3 alone')
+  assert.equal(listing('[Grp] Example Saga - S01E03-E04 (WEB 1080p AVC AAC)', pairs(3, 2)).verdict, 'verified')
+  const second = { ...tv, seasonHint: 2, nextEpisode: 1, episodes: 12, latestAired: 12, mappedSeason: 2, mappedEpisode: 1, absoluteEpisode: 14 }
+  assert.ok(listing('[Grp] Example Saga S02E13-E24 (WEB 1080p)', second).conflicts.includes('wrong_episode_span'), 'absolute 14 of key 1')
 }
 
 // An episode streamed before the premiere AniList records is out when it aired: the entry's

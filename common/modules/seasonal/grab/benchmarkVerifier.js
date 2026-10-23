@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v122'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v123'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v128'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v129'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -4217,13 +4217,17 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   else if (otherYears.length || (!(wantedYear > 0) && releaseYears.some((year) => year < prequelYear))) uncertainties.push('unproven_title_year')
 
   let episodeEvidence = null
-  if (fileEpisodes) {
-    if (allowed.size && !fileEpisodes.some(episode => allowed.has(episode))) conflicts.push('wrong_episode')
-    // A run of numbers pairs AniList's keys (`S01E07-E08`, the halves of one broadcast): a slot's number
-    // (`ownMappedEpisode`, below the key) is none of them.
-    else if (!fileEpisodes.includes(wanted) && fileEpisodes.includes(mappedNo) &&
-      mappedNo < wanted && !fileEpisodes.includes(absNo)) uncertainties.push('unproven_scene_numbering')
-    else episodeEvidence = 'stated_episode_set'
+  // A run the line states with its season (`S01E07-E08`, `S02 13-24`) numbers that season alone: the key, or TVDB's number of it in
+  // that season, never a franchise-absolute count. Where TVDB's slot holds several keys, the slot alone inside the run (`S01E01-E02`
+  // for key 3, TVDB's S01E02) is no key of it either: the run pairs AniList's halves as often.
+  const seasonRun = fileEpisodes || (span && Number.isFinite(statedSeason) ? span : null)
+  if (seasonRun) {
+    const holds = (n) => fileEpisodes ? fileEpisodes.includes(n) : n >= span.lo && n <= span.hi
+    const slot = !Number.isFinite(statedSeason) || statedSeason === tvdbSeason ? mappedNo : NaN
+    if (allowed.size && ![...allowed].some((n) => holds(n) && (n === wanted || n === slot || (n !== absNo && n !== mappedNo)))) {
+      conflicts.push(fileEpisodes ? 'wrong_episode' : 'wrong_episode_span')
+    } else if (!holds(wanted) && holds(slot) && slot < wanted) uncertainties.push('unproven_scene_numbering')
+    else episodeEvidence = fileEpisodes ? 'stated_episode_set' : 'span_covers_target'
   } else if (span) {
     const covers = [...allowed].some((want) => want >= span.lo && want <= span.hi)
     if (!covers) conflicts.push('wrong_episode_span')
