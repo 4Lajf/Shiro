@@ -127,7 +127,6 @@
 import assert from 'node:assert/strict'
 import { benchmarkRelatedTitleSnapshot, snapshotMediaIds, catalogOwnSeason, groupListing, ownSpelling, packNumberingOffsets, releaseTypeset, seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, BENCHMARK_VERIFIER_VERSION, BENCHMARK_FILE_VERIFIER_VERSION, BENCHMARK_TARGET_BUILDER_VERSION } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { allowsSoftPackFallback } from './resolve.js'
 import { absoluteFromMappings, allowedSearchEpisodes, aniListKeyedMappings, chainReadsOtherKey, countsOn, episodeRowAirDate, episodeTitleKeys, mappedEpisodeFromMappings, ownEpisodeRenumbering, ownMappedEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, sumPrequelEpisodes, targetCalendarFacts, weeklyReleaseFacts, zeroPrologueKey } from './episodeMapping.js'
 import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsOn, ownerOffAirAt, publishedWhileAiring, runEnd, sameYearOpening, sharedOpening, titleOpeningCuts, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
@@ -2677,8 +2676,8 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
 // A digit inside the target's title spelled whole is the name's, not an episode: the numberless pack is the target's to prove.
 {
   const titled = { ...tv, titles: ['Lantern Survivor 2: The Animation', 'Lantern Survivor 2 The Animation'] }
-  assert.equal(allowsSoftPackFallback(titled, '[Grp] Lantern Survivor 2 the Animation (BD 720p) [Dual Audio]'), true, "the title's digit")
-  assert.equal(allowsSoftPackFallback(titled, '[Grp] Lantern Survivor 2 the Animation 05 [720p]'), false, 'an episode after it')
+  assert.ok(!listing('[Grp] Lantern Survivor 2 the Animation (BD 720p) [Dual Audio]', titled).conflicts.length, "the title's digit")
+  assert.ok(listing('[Grp] Lantern Survivor 2 the Animation 05 [720p]', titled).conflicts.includes('wrong_episode'), 'an episode after it')
 }
 // A film's package with commercials and a special in folders of their own: the one video the oracle proves is the feature.
 {

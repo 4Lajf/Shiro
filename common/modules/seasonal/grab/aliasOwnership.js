@@ -23,7 +23,7 @@
  */
 
 import sharedNamesData from './sharedNames.json' with { type: 'json' }
-import { chainReadsOtherKey, serialFormat, relatedOf, serialPrequel, titlesOf } from './episodeMapping.js'
+import { chainReadsOtherKey, serialFormat, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
@@ -450,6 +450,10 @@ export function closingSymbol (title) {
 // Not a quote or prime (`Show'`, `Show’`: spelled every which way, or dropped) nor a count's `%`.
 const CLOSING_SYMBOL = /([^\p{L}\p{N}\p{M}\s!?♪.,:;'"‘’′´`%()[\]\-–—~&+/]+)\s*$/u
 
+/** A path's last segment, either separator read. */
+export const leafName = (path) => String(path || '').replace(/\\/g, '/').split('/').at(-1)
+/** `leafName`, underscores read as spaces. */
+export const spacedLeaf = (path) => leafName(path).replace(/_/g, ' ')
 const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$/i
 // Where a release line's work name ends: an episode or season marker, a bracket, or a resolution / source tag. A bare number does not
 // end it (`Mobile Suit Gundam 0083`). A dashed number the name's own words run on from to a later dashed number is the name's (`Fairy
@@ -470,7 +474,7 @@ const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?
  * @param {{ episode?: number | null }} [opts]
  */
 export function releaseTitlePrefix (line, { episode = null } = {}) {
-  let s = String(line || '').replace(/\\/g, '/').split('/').at(-1).replace(VIDEO_EXTENSION, '').replace(/_/g, ' ')
+  let s = leafName(line).replace(VIDEO_EXTENSION, '').replace(/_/g, ' ')
   if (!/\s/.test(s.replace(/^(?:\[[^\]]*\]\s*)+/, '').trim())) s = s.replace(/\.(?!\d(?:\b|ch))/g, ' ')
   s = s.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】|\([^)]*\)))+/, '').trim()
   let end = TITLE_END.exec(s)
@@ -880,7 +884,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
     (episode === Number(target?.chainEpisodes) + key && countedKeyNumber(target, episode, published, run)))
   if (target?.sceneNumbering?.sameNumberKey != null || (!(weekly.numbers || []).includes(episode) && !laterShared)) return 'number_shared'
   const related = target?.relatedTitles || []
-  const prequels = related.filter((relation) => serialPrequel(relation))
+  const prequels = related.filter(serialPrequel)
   const prior = prequels.length ? prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0) : ownFirstSeasonCount(target)
   if (season != null && !statesOwnSeason(target, season, episode)) return 'season'
   const sxe = stating.some((line) => /(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(line).replace(/_/g, ' ')))
@@ -936,7 +940,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   // The name is all the line states before ` - N` (`Gintama - 3-nen Z-gumi Ginpachi-sensei - 03` names no `Gintama`), its season
   // and part too (`Prince of Tennis II` is not `The Prince of Tennis`).
   const whole = [...new Set(stating.map((line) => new RegExp(String.raw`^(.+)\s[-–—~]\s*0*${episode}(?:v\d+)?(?=\s|[[(.]|$)`)
-    .exec(String(line).split('/').at(-1).replace(/_/g, ' ').replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name))
+    .exec(spacedLeaf(line).replace(/^(?:\s*\[[^\]]*\])+/, '').trim())?.[1]).filter(Boolean).map((name) => canonicalTitle(name))
     .filter((c) => c.base).map(ownershipKey))]
   // The target's own names, not a head before a subtitle no catalog title of its own is (`Dragon Ball Z Kai` of `… Kai: The Final Chapters`).
   const keyOf = (title) => ownershipKey(canonicalTitle(title))
@@ -985,7 +989,7 @@ export function countedKeyNumber (target, number, published, run = []) {
   const chainRun = last > 0 && run.includes(last) && !run.some((n) => n > last)
   return published != null && Number.isFinite(aired) && published >= aired - DAY_MS &&
     (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && (!count.overAbsolute || chainRun) && (count.until == null
-      ? !relatedOf(target).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published))
+      ? !relatedOf(target).some((relation) => serialSequel(relation) && !premieredAfter(relation, published))
       : published < Date.parse(count.until)))
 }
 
@@ -1190,7 +1194,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     // line naming none (`headNamed`) published once a later serial installment's run was over: a sequel series is named
     // bare only while it airs (an extra or a film of the name keeps its claim). A sequel target is held to the same
     // reading (`headPresumed`), so the two never share the line.
-    const sequel = first && ownSpelled && owner.relationType === 'SEQUEL' && serialFormat(owner)
+    const sequel = first && ownSpelled && serialSequel(owner)
     if (firstStated && (owner.later || sequel)) continue
     if (headNamed && ownSpelled && first && !formatted && dated && (sequel || (owner.later && serialFormat(owner))) && runEndedBefore(owner, published)) continue
     // A line spelling the target's own native title names a work of that native name only.

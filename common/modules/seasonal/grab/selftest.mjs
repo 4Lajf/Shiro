@@ -197,7 +197,6 @@ import {
   underscoreJoinedTitle
 } from './baselineOrSearch.js'
 import {
-  allowsSoftPackFallback,
   packsAreAcceptable,
   resolveReleaseToTarget
 } from './resolve.js'
@@ -3969,103 +3968,35 @@ ok('a multi-word title is anchored too when newer seasons own the feed', () => {
   assert.equal(specs.filter((x) => x.role === 'or_episode_anchored').length, 1)
 })
 
-ok('whole-series rips satisfy a catalog target without a batch marker', () => {
+await okAsync('whole-series rips satisfy a catalog target without a batch marker', async () => {
   const paused = tgt({ listStatus: 'PAUSED', nextEpisode: 1 })
-  // The only upload for an older show is often an unlabelled series rip.
-  assert.equal(allowsSoftPackFallback(paused, 'Myself; Yourself [10bit DVD 480p]'), true)
+  const resolves = async (target, title) => (await resolveReleaseToTarget(parseReleaseTitle(title), target, { releaseTitle: title })).ok
+  // The only upload for an older show is often an unlabelled series rip: the resolver takes it, its files prove the episode.
+  assert.equal(await resolves(paused, 'Myself; Yourself [10bit DVD 480p]'), true)
   // "+ OVA" is series *plus* extras, still the series.
-  assert.equal(allowsSoftPackFallback(paused, 'Kishin Houkou Demonbane (2006) + OVA [Shinsen-Subs]'), true)
-  // An extras-only release is not the series.
-  assert.equal(allowsSoftPackFallback(paused, 'Kishin Houkou Demonbane OVA [DVDRip]'), false)
-  assert.equal(allowsSoftPackFallback(paused, 'Some Show Movie [BD 1080p]'), false)
-  // Movie installment ranges are not episode batches ("Movies 1-2" ≠ eps 1–2).
-  assert.equal(allowsSoftPackFallback(paused, '[Group] Ginga Eiyuu Densetsu Movies 1-2'), false)
-  // Named film pairs without the word "Movies" (live JimmyThicc LoGH miss).
-  assert.equal(
-    allowsSoftPackFallback(
-      paused,
-      '[JimmyThicc] Legend of the Galactic Heroes [My Conquest Is the Sea of Stars + Overture to a New War] [1080p-BDrip-DTS-H264]'
-    ),
-    false
-  )
-  // Season-zero packs are specials, not whole-series TV rips (live GitS SAC miss).
-  assert.equal(
-    allowsSoftPackFallback(
-      tgt({
-        listStatus: 'COMPLETED',
-        nextEpisode: 4,
-        latestAired: 26,
-        titles: ['Ghost in the Shell: Stand Alone Complex', 'Koukaku Kidoutai Stand Alone Complex']
-      }),
-      '[BlackRabbit] Ghost in the Shell - Stand Alone Complex (2002) - S00 [Bluray-1080p][Opus 7.1][Dual Audio][AV1]'
-    ),
-    false
-  )
-  // Theatrical "Episode One" is not an unlabeled series rip (live Conan ep 1000 miss).
-  assert.equal(
-    allowsSoftPackFallback(
-      tgt({
-        listStatus: 'COMPLETED',
-        nextEpisode: 1000,
-        latestAired: 1000,
-        titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
-      }),
-      '[YakuboEncodes] Detective Conan - Episode One - The Great Detective Turned Small [BD 1080p]'
-    ),
-    false
-  )
-  // About-the-show documentary is not a series rip (live Conan NHK soft-pack miss).
-  assert.equal(
-    allowsSoftPackFallback(
-      tgt({
-        listStatus: 'COMPLETED',
-        nextEpisode: 1000,
-        latestAired: 1000,
-        titles: ['Detective Conan', 'Meitantei Conan', 'Conan']
-      }),
-      'ANIME MANGA EXPLOSION - Detective Conan [NHK Documentary]'
-    ),
-    false
-  )
-  // Series + extras and S1+S2 still count as whole-series-shaped packs.
-  assert.equal(allowsSoftPackFallback(paused, 'Some Show S01 + S02 [BD]'), true)
-  assert.equal(allowsSoftPackFallback(paused, 'Some Show [BD 1080p + FLAC]'), true)
-  // A numbered single episode is not a pack.
-  assert.equal(allowsSoftPackFallback(paused, '[Group] Some Show - 05 [1080p]'), false)
-  // A currently-watching target takes one too — eligibility is not what keeps a pack
-  // out of the way, ranking is. Opting out explicitly is still honoured.
-  assert.equal(allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1 }), 'Some Show [DVD]'), true)
-  assert.equal(
-    allowsSoftPackFallback(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'),
-    false
-  )
-  // Leading title-identity digits ("6 Angels") are not episode 6 — otherwise the only
-  // whole-ONA rip on the index fails soft-pack (live 2475 miss).
-  assert.equal(
-    allowsSoftPackFallback(
-      tgt({
-        listStatus: 'COMPLETED',
-        nextEpisode: 1,
-        latestAired: 6,
-        titles: ['6 Angels', 'Six Angels']
-      }),
-      '[eXe] 6 Angels (Six Angels) VOSTFR [480p]'
-    ),
-    true
-  )
-  // Hyphen-glued title identity (`OME-1`) is not episode 1.
-  assert.equal(
-    allowsSoftPackFallback(
-      tgt({
-        listStatus: 'COMPLETED',
-        nextEpisode: 1,
-        latestAired: 2,
-        titles: ['SF Lolita Fantasy OME-1']
-      }),
-      'SF Lolita Fantasy Ome-1'
-    ),
-    true
-  )
+  assert.equal(await resolves(paused, 'Kishin Houkou Demonbane (2006) + OVA [Shinsen-Subs]'), true)
+  assert.equal(await resolves(paused, 'Some Show S01 + S02 [BD]'), true)
+  assert.equal(await resolves(paused, 'Some Show [BD 1080p + FLAC]'), true)
+  // A currently-watching target takes one too; opting out explicitly is still honoured.
+  assert.equal(await resolves(tgt({ listStatus: 'CURRENT', nextEpisode: 1 }), 'Some Show [DVD]'), true)
+  assert.equal(await resolves(tgt({ listStatus: 'CURRENT', nextEpisode: 1, allowPackFallback: false }), 'Some Show [DVD]'), false)
+  // Leading and hyphen-glued title digits (`6 Angels`, `OME-1`) are the name's.
+  assert.equal(await resolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 6, titles: ['6 Angels', 'Six Angels'] }),
+    '[eXe] 6 Angels (Six Angels) VOSTFR [480p]'), true)
+  assert.equal(await resolves(tgt({ listStatus: 'COMPLETED', nextEpisode: 1, latestAired: 2, titles: ['SF Lolita Fantasy OME-1'] }),
+    'SF Lolita Fantasy Ome-1'), true)
+  // Nothing that reads no files takes an extra, a film, a film pair, a season-zero pack, a theatrical `Episode One`, a documentary
+  // or another episode for the series' key.
+  const conan = tgt({ listStatus: 'COMPLETED', nextEpisode: 1000, latestAired: 1000, titles: ['Detective Conan', 'Meitantei Conan', 'Conan'] })
+  for (const [target, title] of [[paused, 'Kishin Houkou Demonbane OVA [DVDRip]'], [paused, 'Some Show Movie [BD 1080p]'],
+    [paused, '[Group] Ginga Eiyuu Densetsu Movies 1-2'],
+    [paused, '[JimmyThicc] Legend of the Galactic Heroes [My Conquest Is the Sea of Stars + Overture to a New War] [1080p-BDrip-DTS-H264]'],
+    [tgt({ listStatus: 'COMPLETED', nextEpisode: 4, latestAired: 26, titles: ['Ghost in the Shell: Stand Alone Complex', 'Koukaku Kidoutai Stand Alone Complex'] }),
+      '[BlackRabbit] Ghost in the Shell - Stand Alone Complex (2002) - S00 [Bluray-1080p][Opus 7.1][Dual Audio][AV1]'],
+    [conan, '[YakuboEncodes] Detective Conan - Episode One - The Great Detective Turned Small [BD 1080p]'],
+    [conan, 'ANIME MANGA EXPLOSION - Detective Conan [NHK Documentary]'], [paused, '[Group] Some Show - 05 [1080p]']]) {
+    assert.ok(await unreadRefused(title, target), title)
+  }
 })
 
 await okAsync('Part N soft packs do not satisfy an earlier-cour episode', async () => {

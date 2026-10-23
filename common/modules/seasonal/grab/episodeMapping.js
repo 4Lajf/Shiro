@@ -492,6 +492,7 @@ export const relatedOf = (target) => target?.relatedTitles || []
 export const titlesOf = (work) => work?.titles || []
 /** A direct serial prequel among the target's related works. */
 export const serialPrequel = (relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation)
+export const serialSequel = (relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation)
 const MIN_CONTINUOUS_PREQUEL_EPISODES = 4
 // The file oracle re-reads the same manifest once per candidate file; parse each path once.
 const continuousPackPathReadings = new Map()
@@ -618,7 +619,7 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   if (!Number.isInteger(episodes) || episodes < 1) return null
   if (!Number.isInteger(local) || local < 1 || local > episodes) return null
   const related = Array.isArray(target?.relatedTitles) ? target.relatedTitles : []
-  const prequels = related.filter(relation => serialPrequel(relation))
+  const prequels = related.filter(serialPrequel)
   if (prequels.length !== 1) return null
   const prequelEpisodes = Number(prequels[0].episodes)
   // A very short prequel is indistinguishable from a season's own bonus numbers: a
@@ -669,7 +670,7 @@ export function prequelContinuousPackMapping (target, paths, opts = {}) {
   if (!fileTitleKeys.length) return null
   if (!fileTitleKeys.every(key => prequelKeys.has(key) && !targetKeys.has(key))) return null
 
-  const sequels = related.filter(relation => relation?.relationType === 'SEQUEL' && serialFormat(relation))
+  const sequels = related.filter(serialSequel)
   const ambiguous = sequels.some(relation => {
     const count = Number(relation.episodes)
     return !Number.isInteger(count) || count < 1 || count === prequelEpisodes
