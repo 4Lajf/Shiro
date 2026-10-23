@@ -2894,13 +2894,20 @@ const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=
  */
 function unownedNativeQualifier (line, target) {
   const name = nameBeforeEpisode(line)
-  if (!/\p{Script=Latin}{2}/u.test(name) || !(name.match(CJK_CHAR)?.length >= 2)) return false
-  const fold = (text) => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-  let rest = fold(name)
+  // The name, and the native text the line brackets after it (`Show - 05 (<native> 2)`, `Show - 05 [<native> <season>]`).
+  const base = String(line).replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ')
+  const after = base.includes(name) ? base.slice(base.indexOf(name) + name.length) : ''
+  // (Not a bracket of packaging: `[01-50 + 合集]`, `[简繁内封字幕]`. A kana reading glossed in angle brackets is no word.)
+  const text = [name, ...[...after.matchAll(/[([（【]([^)\]）】]*)[)\]）】]/g)].map((group) => group[1])
+    .filter((group) => HAS_CJK.test(group) && !group.match(CJK_CHAR).every((char) => '合集全话話字幕简繁体體中日英双语語内封外挂嵌原盘盤'.includes(char)))].join(' ').replace(KANA_GLOSS, '')
+  if (!/\p{Script=Latin}{2}/u.test(name) || !(text.match(CJK_CHAR)?.length >= 1)) return false
+  const fold = (value) => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  let rest = fold(text)
   for (const title of [...allTargetTitles(target), ...(target?.nativeTitles || [])].map(fold).filter((title) => title.match(CJK_CHAR)).sort((a, b) => b.length - a.length)) {
-    rest = rest.split(title).join(' ')
+    rest = rest.split(title).join('\u0000')
   }
-  return (rest.match(CJK_CHAR)?.length || 0) >= 2
+  // Native words no own title spells, or a count an own native title does not close in (`<native>2`, `<native> Season 2`).
+  return (rest.match(CJK_CHAR)?.length || 0) >= 2 || /\u0000(?:\d|i{2,3}(?!\p{L})|iv(?!\p{L})|season\d|第)/u.test(rest)
 }
 
 /** The whole name before the episode label, past a season token too (`Show S1 <native> - 01`). */

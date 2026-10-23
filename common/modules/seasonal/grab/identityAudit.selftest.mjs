@@ -3396,4 +3396,14 @@ console.log('identity audit round 33 pass 3: a short-form file, a season its nam
     files: files.map((file) => ({ ...file, path: file.path.replace(name, '[Grp] Lantern White [BD 1080p]') })) })
   assert.notEqual(other.verdict, 'verified', 'a folder naming another work')
 }
-console.log('identity audit round 36 pass 2: a chain place season, a sole video too small for a run, a file named by its folder')
+// Native words after the episode in brackets read as the name's: another installment's (`(例題物語2)`, `[例題物語 第2期]`) qualifies it;
+// the own native title, or a bracket of packaging (`[合集]`), does not.
+{
+  const saga = { ...tv, nextEpisode: 5, nativeTitles: ['例題物語'] }
+  const qualified = (title) => listing(title, saga).uncertainties.includes('unproven_title_qualifier')
+  assert.ok(qualified('[Grp] Example Saga - 05 (例題物語2) [1080p].mkv'), 'a count closing the native title')
+  assert.ok(qualified('[Grp] Example Saga - 05 [例題物語 第2期] [1080p].mkv'), 'a native season')
+  assert.ok(!qualified('[Grp] Example Saga - 05 (例題物語) [1080p].mkv'), 'the own native title')
+  assert.ok(!qualified('[Grp] Example Saga - 05 [合集] [1080p].mkv'), 'packaging')
+}
+console.log('identity audit round 36 pass 2: a chain place season, a sole video too small for a run, a file named by its folder, native qualifiers')

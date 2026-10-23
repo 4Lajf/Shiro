@@ -735,7 +735,7 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
   // one past an own title as written (`Show (2014) - Arc - 03`); another kind of work's only past its own title and parentheses, an
   // episode number after it (`Show Q! (ONA) - Arc - 03`).
   return [releaseTitle, ...releaseAliasSegments(releaseTitle)].some((segment) => !segment.includes('|') &&
-    [...segment.matchAll(/\s*(?::|\s[-–—]\s|(?<![\])])\s[~〜～])\s*/g)].some((sep, index) => {
+    [...segment.matchAll(/\s*(?::|\s[-–—]\s|(?<!\])\s[~〜～])\s*/g)].some((sep, index) => {
       const head = segment.slice(0, sep.index)
       const rest = segment.slice(sep.index + sep[0].length)
       if (serial ? index > 0 && !literal(head) : !(/\)\s*$/.test(head) && literal(head) && /\s[-–—]\s*\d/.test(rest))) return false
