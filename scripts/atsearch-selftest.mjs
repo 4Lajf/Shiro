@@ -1156,6 +1156,18 @@ await ok('NZB delivery: a deleted source refuses the NZB and its torrent, and th
   assert.equal(reasonInfo('nyaa_deleted').label, 'Release was deleted on Nyaa')
 })
 
+await ok('NZB delivery: a screen ending on a listing refusal ends for that reason, not a deletion', async () => {
+  const { t1 } = nzbPool
+  // Episode 2 for the episode-1 target: the listing contradicts it, so nyaa is never asked.
+  const n9 = nzbOf({ ...t1, title: '[G1] Example - 02 [1080p]', guid: '19', infoHash: '9'.repeat(40) }, 9)
+  const { asked, check } = countingExistence({})
+  const refused = await screenNzbDelivery({ target: nzbTarget, items: [n9], initialResult: { ok: true, item: n9 }, confirmExists: check })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.reason, 'wrong_episode')
+  assert.deepEqual(asked, [])
+  assert.equal(reasonInfo('unread_delivery_unverified').label, 'Usenet release not proven')
+})
+
 await ok('NZB delivery: an unconfirmed source waits for the next poll - no re-pick, so no oversized stand-in', async () => {
   const { n1, t1, t2 } = nzbPool
   for (const failure of [new Error('fetch failed'), 503]) {
@@ -1234,7 +1246,8 @@ await ok('AutoGrab screens an NZB pick before enqueueing it, then walks a torren
   const walk = source.indexOf('await selectVerifiedRelease(')
   const enqueue = source.indexOf('await enqueueCandidate(')
   assert.ok(screen > 0 && screen < walk && walk < enqueue, 'screen, then verified walk, then enqueue')
-  assert.match(source.slice(screen, walk), /screened\.reason === 'existence_unconfirmed' \? 'nyaa_existence_unconfirmed' : 'nyaa_deleted'/)
+  assert.match(source.slice(screen, walk), /screened\.reason === 'existence_unconfirmed' \? 'nyaa_existence_unconfirmed'/)
+  assert.match(source.slice(screen, walk), /\? 'nyaa_deleted' : UNREAD_DELIVERY_UNVERIFIED/, 'a listing refusal is no deletion')
   assert.match(source.slice(walk, enqueue), /initialResult: walkInitial/)
   assert.match(source.slice(walk, enqueue), /fullPoolResult: result,/, 'the walk language reference is the full-pool pick')
 })

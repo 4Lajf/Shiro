@@ -16,7 +16,7 @@ import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
-import { listForeignMatches } from './pick.js'
+import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { selectVerifiedRelease, screenNzbDelivery, privateTrackerOnlyOutcome } from './verifiedSelection.js'
 import { createNyaaExistenceChecker } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
@@ -354,7 +354,9 @@ async function processTargetBody (target, settings, opts, stats) {
       // Streamed download fetches only a pack's selected files, so the verified walk below
       // judges a pack by those bytes (pick.js size tiers). Off, the whole torrent downloads
       // and its whole size per episode stays the measure.
-      packSizeBySelectedFiles: streamedDownloadOn()
+      packSizeBySelectedFiles: streamedDownloadOn(),
+      // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
+      nzbFilesPending: true
     },
     debug: !!opts.debug,
     // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
@@ -482,7 +484,8 @@ async function processTargetBody (target, settings, opts, stats) {
           isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
           isClaimed: () => false,
           confirmListingZeros: true,
-          packSizeBySelectedFiles: streamedDownloadOn()
+          packSizeBySelectedFiles: streamedDownloadOn(),
+          nzbFilesPending: true
         },
         debug: false
       })
@@ -601,7 +604,8 @@ async function processTargetBody (target, settings, opts, stats) {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
     isClaimed: () => false,
     confirmListingZeros: true,
-    packSizeBySelectedFiles: streamedDownloadOn()
+    packSizeBySelectedFiles: streamedDownloadOn(),
+    nzbFilesPending: true
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
@@ -615,7 +619,10 @@ async function processTargetBody (target, settings, opts, stats) {
   // vouch for right now waits for the next poll.
   if (activeItem.kind === 'nzb') {
     const screened = await screenNzbDelivery({
-      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists
+      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists,
+      // The file list Anime Tosho catalogues for the torrent the NZB posts (its exact-hash record).
+      fetchListedFiles: async (/** @type {any} */ item) => (await SEASONAL.toshoByHash([item.infoHash]))?.rows
+        ?.find((/** @type {any} */ row) => row?.listedFiles?.infoHash === String(item.infoHash || '').toLowerCase())?.listedFiles ?? null
     })
     const screenAttempts = screened.attempts.map(attempt => ({
       title: attempt.result?.item?.title,
@@ -626,7 +633,9 @@ async function processTargetBody (target, settings, opts, stats) {
     if (dbg) dbg.nzbExistenceAttempts = screenAttempts
     if (!screened.ok) {
       stats.skipped++
-      const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed' : 'nyaa_deleted'
+      // A screen ending on a listing refusal (`listingRefusal`, its code the cause) is no deletion.
+      const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed'
+        : ['candidate_pool_exhausted', 'repeated_candidate', 'delivery_attempt_limit'].includes(screened.reason) ? 'nyaa_deleted' : UNREAD_DELIVERY_UNVERIFIED
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,

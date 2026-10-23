@@ -6,6 +6,7 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads } from './filters.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
+import { classifyDeliveryInspection } from './candidateInspection.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in band survives — the smallest live one, or one
 // within 1.25x of it for a named health reason (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each
@@ -64,7 +65,9 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // changes, so the version is unchanged.
 // An NZB is screened (screenNzbDelivery) only on a listing the verifier calls `verified` for the target (`listingRefusal`): its
 // files are never read, so a row the verifier only doubts, which the walk settles by its files, is refused for Usenet. The walk
-// itself, the only delivery a benchmark records, decides as before, so the version is unchanged.
+// itself, the only delivery a benchmark records, decides as before, so the version is unchanged. A screen ending on a listing refusal
+// reports that refusal, not a deletion (round 36); no decision changes. An NZB is also screened by the file list Anime Tosho catalogues
+// for the torrent it posts, which then decides (round 36); the torrent walk is unchanged.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
@@ -198,7 +201,8 @@ export const deliverableHash = item => item?.kind === 'nzb' ? null : candidateHa
 export async function bandSurvivesOutsideWalk (undeliverable, target, settings, pickLedger, picker = pickAcceptableRelease) {
   if (!undeliverable.length) return false
   // The band's own question: the pack tier is above the ceiling by its listing, so it is no survivor.
-  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false, packSizeBySelectedFiles: false })
+  // An NZB counts once proven (its listing or the file list it carries), never pending the screen's file list.
+  const probe = await picker(undeliverable, target, settings, { ...pickLedger, oversizeFallback: false, packSizeBySelectedFiles: false, nzbFilesPending: false })
   return !!(probe?.ok && probe.item)
 }
 
@@ -236,17 +240,7 @@ export function repickLedger (ledger, { attemptedFamilies = null, overBand = [],
   return pickLedger
 }
 
-/** Inspectors provide the actual manifest oracle result, never a title-only verdict. */
-export function classifyDeliveryInspection (inspection) {
-  const proof = inspection?.verification
-  if (proof?.verdict === 'contradicted' || proof?.torrentSafety?.verdict === 'rejected') return 'rejected'
-  const files = inspection?.manifest?.files
-  const indexes = inspection?.deliverySelectedFileIndexes
-  const hasSubset = Array.isArray(files) && Array.isArray(indexes) && indexes.length > 0 &&
-    new Set(indexes).size === indexes.length && indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < files.length)
-  return proof?.verdict === 'verified' && hasSubset && inspection.deliveryWholePackFallback !== true
-    ? 'accepted' : 'unproven'
-}
+export { classifyDeliveryInspection }
 
 /**
  * What the app keeps about a release refused as `private_tracker_only`, or null when the
@@ -564,9 +558,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  *   unconfirmed             → `existence_unconfirmed`: nothing delivered, no re-pick, so the
  *                             oversized tier never opens in its place; the next poll retries
  *
- * Nothing reads an NZB's files before delivery, so before its existence is asked its listing alone must verify the
- * target's episode (`listingRefusal` in pick.js, the gate the picker applies too): a doubted or contradicted NZB is
- * refused (`unread_delivery_unverified`, or the contradiction) and the pick moves on without it.
+ * Nothing downloads an NZB's files before delivery, so before its existence is asked the file list Anime Tosho catalogues for
+ * the torrent it posts (`fetchListedFiles(item)`: `{ infoHash, name, files }` or null) must pass the torrent walk's own
+ * delivery check, or, with no such list, its listing must verify the target's episode (`listingRefusal` in pick.js, the gate
+ * the picker applies too): an unproven or contradicted NZB is refused (`unread_delivery_unverified`, or the contradiction)
+ * and the pick moves on without it.
  *
  * A pick that is not an NZB passes through untouched (the verified walk gates it).
  *
@@ -577,10 +573,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  * `initialResult` as `fullPoolResult`, so a screen re-pick is never mistaken for the full pool.
  *
  * @param {{ items: any[], target: any, settings: any, initialResult: any, ledger?: any,
- *   confirmExists: (item: any) => Promise<any>, picker?: Function }} opts
+ *   confirmExists: (item: any) => Promise<any>, fetchListedFiles?: ((item: any) => Promise<any>) | null, picker?: Function }} opts
  * @returns {Promise<{ ok: boolean, reason: string | null, result: any, items: any[], attempts: any[], terminalResult: any }>}
  */
-export async function screenNzbDelivery ({ items, target, settings, initialResult, ledger = {}, confirmExists, picker = pickAcceptableRelease }) {
+export async function screenNzbDelivery ({ items, target, settings, initialResult, ledger = {}, confirmExists, fetchListedFiles = null, picker = pickAcceptableRelease }) {
   if (typeof confirmExists !== 'function') throw new TypeError('confirmExists is required')
   let pool = Array.isArray(items) ? items : []
   let result = initialResult
@@ -592,9 +588,14 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
       return { ok: false, reason: 'delivery_attempt_limit', result: null, items: pool, attempts, terminalResult: null }
     }
-    // Nothing reads an NZB's files before delivery, so its listing alone must verify the target (`listingRefusal`); a
-    // refused one alone leaves the pool and the pick moves on.
-    const refusal = listingRefusal(result.item, target)
+    // Nothing downloads an NZB's files before delivery: Anime Tosho's file list of the torrent it posts must prove the target, or
+    // without one its listing (`listingRefusal`); a refused one alone leaves the pool and the pick moves on.
+    const row = result.item
+    if (fetchListedFiles && !row.listedFiles) {
+      const listedFiles = await Promise.resolve().then(() => fetchListedFiles(row)).catch(() => null)
+      if (listedFiles) result = { ...result, item: { ...row, listedFiles } }
+    }
+    const refusal = listingRefusal(result.item, target, { matchedEpisode: result.pick?.winner?.matchedEpisode })
     /** @type {any} */
     let existence = null
     if (!refusal) {
@@ -610,15 +611,17 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
       return { ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, items: pool, attempts, terminalResult: null }
     }
-    const deleted = !refusal && nyaaExistenceIdentity(result.item)?.viewUrl
+    const deleted = !refusal && nyaaExistenceIdentity(row)?.viewUrl
     const before = pool.length
-    pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
-    if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
-    if (!pool.length) return { ok: false, reason: 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
+    pool = pool.filter(item => item !== row && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
+    // A screen ending on a listing refusal ends for that reason, not a deletion.
+    if (pool.length === before) return { ok: false, reason: refusal || 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }
+    if (!pool.length) return { ok: false, reason: refusal || 'candidate_pool_exhausted', result: null, items: pool, attempts, terminalResult: null }
     result = await picker(pool, target, settings, narrowedLedger)
   }
   if (!result?.ok || !result.item) {
-    return { ok: false, reason: attempts.length ? 'candidate_pool_exhausted' : (result?.reason || 'no_acceptable_release'),
+    const last = attempts.at(-1)
+    return { ok: false, reason: !attempts.length ? (result?.reason || 'no_acceptable_release') : last.existence ? 'candidate_pool_exhausted' : last.reason,
       result: null, items: pool, attempts, terminalResult: result ?? null }
   }
   return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }

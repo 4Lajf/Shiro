@@ -21,7 +21,8 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { multiSeasonPackCoversTarget, onlySiblingConflicts, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { listedFilesVerdict } from './candidateInspection.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -263,16 +264,21 @@ function selectedFilesMeasuredBytes (ledger) {
  * work neither the list nor its relations reach is not visible to it, so the verifier's
  * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
  *
- * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB.
+ * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB, on a line naming one
+ * episode alone (`single`): by its own marker (`- 05`, `S01E05`, `Episode 5`), no run, pack or bare count closing the name, nor a
+ * subtitle or archive file (`Ep05.ass`): the one line whose listing names the one video delivered.
  *
  * @param {import('./types.js').NyaaItem} item the listing row
  * @param {import('./types.js').GrabTarget} target
+ * @param {boolean} [single]
  */
-export function listingVerified (item, target) {
+export function listingVerified (item, target, single = false) {
   const proofTarget = oversizeProofTarget(target)
   if (!proofTarget) return false
   try {
-    return verifyBenchmarkCandidate(item, proofTarget)?.verdict === 'verified'
+    const listing = verifyBenchmarkCandidate(item, proofTarget)
+    return listing?.verdict === 'verified' && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
+      statedEpisode(listing.title, proofTarget, false) != null && !/\.(?:ass|ssa|srt|vtt|sup|idx|sub|zip|rar|7z)$/i.test(listing.title)))
   } catch {
     return false
   }
@@ -340,7 +346,9 @@ function oversizeProofTarget (target) {
  * may stop discovery or be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
  * verdict, so such a row can never deliver; only sibling names on a pack spanning the target's season may be set aside there,
  * by its own files (`resolvedPackageSiblingConflicts`), and that pack is left to that check. Every resolver pre-filter this
- * check stands in for (a film for a series, a season-zero slot, another part) is the verifier's conflict of the same name.
+ * check stands in for (a film for a series, a season-zero slot, another part, a year further off) is the verifier's conflict of the
+ * same name; the ones it only doubts (an extra's parent, a part sibling, a cour, a pack stating no episode, a qualified head) are
+ * ranked and left to their files, and never delivered unread (`listingRefusal`).
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target
@@ -361,16 +369,24 @@ export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
 
 /**
  * Why the search ladder, the picker and NZB delivery may not take a row the resolver admitted, or null: the listing
- * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing reads before it is delivered
- * (an NZB), any listing verdict short of `verified` for the target (`listingVerified`). A torrent's doubt is settled by
- * the files its delivery walk reads; an NZB's never is, so a doubted NZB waits for a release whose files can prove it.
+ * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing downloads before it is delivered
+ * (an NZB), a missing proof. A torrent's doubt is settled by the files its delivery walk reads. An NZB's is settled by the
+ * file list Anime Tosho catalogues for the torrent it posts (`item.listedFiles`, read by the walk's own check:
+ * `listedFilesVerdict`), which decides whenever the row carries it; without one, only a single episode's listing `verified` for the
+ * target (`listingVerified`) delivers it. `filesPending` (the picker, when the NZB screen will fetch that list before delivery):
+ * a row with a hash and no list yet is ranked, and the screen settles it.
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target
+ * @param {{ filesPending?: boolean, matchedEpisode?: number }} [opts]
  * @returns {string | null}
  */
-export function listingRefusal (item, target) {
-  return listingContradiction(item, target) ?? (item?.kind === 'nzb' && !listingVerified(item, target) ? UNREAD_DELIVERY_UNVERIFIED : null)
+export function listingRefusal (item, target, { filesPending = false, matchedEpisode } = {}) {
+  const contradiction = listingContradiction(item, target)
+  if (contradiction || item?.kind !== 'nzb') return contradiction
+  const files = listedFilesVerdict(item, target, matchedEpisode)
+  if (files) return files === 'accepted' ? null : UNREAD_DELIVERY_UNVERIFIED
+  return listingVerified(item, target, true) || (filesPending && /^[a-f\d]{40}$/i.test(String(item.infoHash || ''))) ? null : UNREAD_DELIVERY_UNVERIFIED
 }
 
 /**
@@ -444,7 +460,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
     const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok || listingRefusal(item, target)) continue
+    if (!resolved.ok || listingRefusal(item, target, { matchedEpisode: Number(resolved.episode) })) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
@@ -588,7 +604,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         releaseTitle: item.title,
         pubDate: item.pubDate
       })
-      const refusal = resolved.ok ? listingRefusal(item, target) : resolved.reason
+      const refusal = resolved.ok ? listingRefusal(item, target, { filesPending: ledger.nzbFilesPending === true, matchedEpisode: Number(resolved.episode) }) : resolved.reason
       if (!resolved.ok || refusal) {
         rejected++
         reasons[refusal] = (reasons[refusal] || 0) + 1
