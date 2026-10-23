@@ -4872,7 +4872,11 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   // A file stating its season and episode (`S02E01 - Title.mkv`) under a folder naming the work alone keeps its season.
   const fileSeasonEpisode = episodeTitle && !singleSeasonParent && /^S(\d{1,2})E(\d{1,3})(?!\d)/i.exec(episodeBasename)
   const contextualLine = fileSeasonEpisode ? `${parent} S${fileSeasonEpisode[1].padStart(2, '0')}E${fileSeasonEpisode[2].padStart(2, '0')}.mkv` : `${contextualParent} - ${fileEpisode}.mkv`
-  const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle || labelledEpisodeTitle || numberedFile) && Number.isInteger(fileEpisode)
+  // A file named by a head of the folder's own name (`Show Black/[Grp] Show - 01.mkv`) is named by the folder.
+  const words = (text) => dropGroupTags(text, target).normalize('NFKC').toLocaleLowerCase('en-US').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const head = parentIdentity?.kind === 'literal_alias' && words(nameBeforeEpisode(basename))
+  const headOfParent = !!head?.length && head.length < words(parent).length && head.every((word, i) => word === words(parent)[i])
+  const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle || labelledEpisodeTitle || numberedFile || headOfParent) && Number.isInteger(fileEpisode)
     ? verifyBenchmarkCandidate({ title: contextualLine, isPack: false, infoHash }, target, { ...opts, contextualReading: true, groupLine: basename })
     : null
   const readings = [pathVerification, basenameVerification, contextualVerification].filter(Boolean)

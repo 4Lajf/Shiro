@@ -219,6 +219,12 @@ export function mapAnimetoshoRow (row) {
     ...(Array.isArray(row.files) && row.files.length && row.files.every((f) => typeof f?.filename === 'string' && f.filename)
       ? { fileNames: row.files.map((f) => f.filename) }
       : {}),
+    // The same list with every file's size: what AutoGrab's NZB screen proves an NZB posting this torrent by (pick.js
+    // `listingRefusal`). Bound to this hash; a file without a size leaves it unknown.
+    ...(/^[a-f\d]{40}$/.test(infoHash) && Array.isArray(row.files) && row.files.length &&
+      row.files.every((f) => typeof f?.filename === 'string' && f.filename && Number.isSafeInteger(f.size) && f.size >= 0)
+      ? { listedFiles: { infoHash, name: String(row.torrent_name || title), files: row.files.map((f) => ({ path: f.filename, length: f.size })) } }
+      : {}),
     /**
      * Structured metadata, present only on `/json/v1/*`.
      *

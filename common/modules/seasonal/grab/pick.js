@@ -22,6 +22,7 @@ import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { multiSeasonPackCoversTarget, onlySiblingConflicts, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { listedFilesVerdict } from './candidateInspection.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -363,16 +364,24 @@ export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
 
 /**
  * Why the search ladder, the picker and NZB delivery may not take a row the resolver admitted, or null: the listing
- * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing reads before it is delivered
- * (an NZB), any listing verdict short of `verified` for the target (`listingVerified`). A torrent's doubt is settled by
- * the files its delivery walk reads; an NZB's never is, so a doubted NZB waits for a release whose files can prove it.
+ * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing downloads before it is delivered
+ * (an NZB), a missing proof. A torrent's doubt is settled by the files its delivery walk reads. An NZB's is settled by the
+ * file list Anime Tosho catalogues for the torrent it posts (`item.listedFiles`, read by the walk's own check:
+ * `listedFilesVerdict`), which decides whenever the row carries it; without one, only a listing `verified` for the target
+ * (`listingVerified`) delivers it. `filesPending` (the picker, when the NZB screen will fetch that list before delivery):
+ * a row with a hash and no list yet is ranked, and the screen settles it.
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target
+ * @param {{ filesPending?: boolean, matchedEpisode?: number }} [opts]
  * @returns {string | null}
  */
-export function listingRefusal (item, target) {
-  return listingContradiction(item, target) ?? (item?.kind === 'nzb' && !listingVerified(item, target) ? UNREAD_DELIVERY_UNVERIFIED : null)
+export function listingRefusal (item, target, { filesPending = false, matchedEpisode } = {}) {
+  const contradiction = listingContradiction(item, target)
+  if (contradiction || item?.kind !== 'nzb') return contradiction
+  const files = listedFilesVerdict(item, target, matchedEpisode)
+  if (files) return files === 'accepted' ? null : UNREAD_DELIVERY_UNVERIFIED
+  return listingVerified(item, target) || (filesPending && /^[a-f\d]{40}$/i.test(String(item.infoHash || ''))) ? null : UNREAD_DELIVERY_UNVERIFIED
 }
 
 /**
@@ -446,7 +455,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
     const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok || listingRefusal(item, target)) continue
+    if (!resolved.ok || listingRefusal(item, target, { matchedEpisode: Number(resolved.episode) })) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
@@ -590,7 +599,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         releaseTitle: item.title,
         pubDate: item.pubDate
       })
-      const refusal = resolved.ok ? listingRefusal(item, target) : resolved.reason
+      const refusal = resolved.ok ? listingRefusal(item, target, { filesPending: ledger.nzbFilesPending === true, matchedEpisode: Number(resolved.episode) }) : resolved.reason
       if (!resolved.ok || refusal) {
         rejected++
         reasons[refusal] = (reasons[refusal] || 0) + 1

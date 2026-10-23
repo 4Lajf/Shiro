@@ -8784,16 +8784,22 @@ await okAsync('AutoGrab with standard preference refuses a curated huge when a s
 
 await okAsync('NZB is skipped when Usenet has no download client', async () => {
   // Indexer-on alone used to let aniNZB claim the episode while nothing could enqueue it.
-  // An NZB is delivered on its listing alone, so it names the episode (`listingRefusal`).
-  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'], rawSearchTitles: ['Nekomonogatari (Black)'] })
+  // The batch NZB states no episode: Anime Tosho's file list of the torrent it posts proves it (`listingRefusal`).
+  const titles = ['Nekomonogatari (Kuro)', 'Nekomonogatari Black']
+  const target = tgt({ nextEpisode: 1, latestAired: 4, episodes: 4, titles, rawSearchTitles: titles })
+  const hash = 'c'.repeat(40)
+  const files = ['02 [1D10A665]', '03 [CCF41F3D]', '04 [9303DA92]', '01 [ACAAF6B4]']
+    .map((n) => ({ path: `[project-gxs] Nekomonogatari - ${n.replace(' ', ' [10bit BD 1080p] ')}.mkv`, length: 400_000_000 }))
   const items = [
     {
-      title: '[project-gxs] Nekomonogatari (Black) - 01 [10bit BD 1080p]',
+      title: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]',
       kind: 'nzb',
       seeders: 0,
       nzbUrl: 'https://aninzb.example/nzb/1',
       host: 'aninzb',
-      trusted: true
+      trusted: true,
+      infoHash: hash,
+      listedFiles: { infoHash: hash, name: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]', files }
     },
     {
       title: '[Live] Nekomonogatari (Black) - 01 [1080p]',
@@ -8825,6 +8831,9 @@ await okAsync('NZB is skipped when Usenet has no download client', async () => {
   )
   assert.equal(withSab.ok, true)
   assert.equal(withSab.item.kind, 'nzb')
+  // Each key of the batch is its own file; without the list, the batch's name alone proves no episode.
+  for (const nextEpisode of [2, 3, 4]) assert.equal(listingRefusal(items[0], { ...target, nextEpisode }), null)
+  assert.equal(listingRefusal({ ...items[0], listedFiles: undefined }, target), UNREAD_DELIVERY_UNVERIFIED)
 })
 await okAsync('a live release still wins when a dead one is also present', async () => {
   const target = tgt({ nextEpisode: 1, latestAired: 1, titles: ['Some Movie'] })
@@ -16575,6 +16584,38 @@ await okAsync('round 35 finish: an NZB is delivered on a verified listing only; 
   assert.equal(delivered.ok, true)
   assert.equal(delivered.result.item, verified)
   assert.deepEqual(asked, [verified.title])
+})
+
+await okAsync('round 36: an NZB is proven by the Anime Tosho file list of the torrent it posts', async () => {
+  const { screenNzbDelivery } = await import('./verifiedSelection.js')
+  const usenet = settings({ allowUntrustedDownloads: true, usenet: { enabled: true, aninzb: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'key' } })
+  const target = tgt({ anilistId: 766, nextEpisode: 3, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
+  const hash = 'd'.repeat(40)
+  const listed = (/** @type {string[]} */ names) => ({ infoHash: hash, name: '[Grp] Lantern Gate [BD 1080p]', files: names.map((path) => ({ path, length: 500_000_000 })) })
+  const pack = { title: '[Grp] Lantern Gate [BD 1080p]', kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/9', host: 'aninzb', trusted: true, infoHash: hash }
+  const episodes = listed(Array.from({ length: 12 }, (_, i) => `[Grp] Lantern Gate - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`))
+  // The list decides once the row carries it: the target's file proves it, an unsafe file or no target file does not.
+  assert.equal(listingRefusal({ ...pack, listedFiles: episodes }, target), null)
+  assert.equal(listingRefusal({ ...pack, listedFiles: { ...episodes, files: [...episodes.files, { path: 'index.url', length: 100 }] } }, target), UNREAD_DELIVERY_UNVERIFIED)
+  assert.equal(listingRefusal({ ...pack, listedFiles: listed(['[Grp] Lantern Gate - 01 [BD 1080p].mkv', '[Grp] Lantern Gate - 02 [BD 1080p].mkv']) }, target), UNREAD_DELIVERY_UNVERIFIED)
+  // A list bound to another hash proves nothing.
+  assert.equal(listingRefusal({ ...pack, listedFiles: { ...episodes, infoHash: 'e'.repeat(40) } }, target), UNREAD_DELIVERY_UNVERIFIED)
+  // Without a list the picker ranks the row only when the screen will read one; the ladder never stops on it.
+  assert.equal((await pickAcceptableRelease([pack], target, usenet, {})).ok, false)
+  assert.equal((await pickAcceptableRelease([pack], target, usenet, { nzbFilesPending: true })).ok, true)
+  assert.equal(await hasAcceptableRelease([pack], target, usenet, { nzbFilesPending: true }), false)
+  const exists = async () => ({ verdict: 'exists' })
+  const noRepick = async () => ({ ok: false, reason: 'no_acceptable_release' })
+  const screen = (/** @type {any} */ fetchListedFiles) => screenNzbDelivery({ items: [pack], target, settings: usenet, initialResult: { ok: true, item: pack },
+    ledger: { nzbFilesPending: true }, confirmExists: exists, fetchListedFiles, picker: noRepick })
+  const proven = await screen(async () => episodes)
+  assert.equal(proven.ok, true)
+  assert.equal(proven.result.item.listedFiles, episodes)
+  for (const fetch of [async () => null, async () => { throw new Error('offline') }, null]) {
+    const refused = await screen(fetch)
+    assert.equal(refused.ok, false)
+    assert.equal(refused.reason, UNREAD_DELIVERY_UNVERIFIED)
+  }
 })
 
 await okAsync('round 35 finish: a one-letter own title is a head a qualifier follows', async () => {
