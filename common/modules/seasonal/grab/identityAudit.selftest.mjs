@@ -504,6 +504,7 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   assert.equal(listing('[Grp] Example Saga - S01E03-E04 (WEB 1080p AVC AAC)', pairs(3, 2)).verdict, 'verified')
   const second = { ...tv, seasonHint: 2, nextEpisode: 1, episodes: 12, latestAired: 12, mappedSeason: 2, mappedEpisode: 1, absoluteEpisode: 14 }
   assert.ok(listing('[Grp] Example Saga S02E13-E24 (WEB 1080p)', second).conflicts.includes('wrong_episode_span'), 'absolute 14 of key 1')
+  assert.ok(!listing('[Grp] Example Saga Season 2 (14-25) [1080p]', second).conflicts.includes('wrong_episode_span'), 'a season word beside an absolute run')
 }
 
 // An episode streamed before the premiere AniList records is out when it aired: the entry's

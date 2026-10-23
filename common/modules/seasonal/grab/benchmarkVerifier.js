@@ -4217,10 +4217,11 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   else if (otherYears.length || (!(wantedYear > 0) && releaseYears.some((year) => year < prequelYear))) uncertainties.push('unproven_title_year')
 
   let episodeEvidence = null
-  // A run the line states with its season (`S01E07-E08`, `S02 13-24`) numbers that season alone: the key, or TVDB's number of it in
-  // that season, never a franchise-absolute count. Where TVDB's slot holds several keys, the slot alone inside the run (`S01E01-E02`
-  // for key 3, TVDB's S01E02) is no key of it either: the run pairs AniList's halves as often.
-  const seasonRun = fileEpisodes || (span && Number.isFinite(statedSeason) ? span : null)
+  // A run in TVDB's season syntax (`S01E07-E08`, `S02E13-E24`) numbers that season alone: the key, or TVDB's number of it in that
+  // season, never a franchise-absolute count (a season word beside a run, `Season 2 (26-38)`, counts on as often). Where TVDB's slot
+  // holds several keys, the slot alone inside the run (`S01E01-E02` for key 3, TVDB's S01E02) is no key of it either: the run pairs
+  // AniList's halves as often.
+  const seasonRun = fileEpisodes || (span && /(?:^|[^A-Za-z0-9])S\d{1,2}E\d{1,3}(?:E\d{1,3}|\s*[-~–]\s*(?:S\d{1,2})?E?\d{1,3})(?!\d)/i.test(leafName(spaced)) ? span : null)
   if (seasonRun) {
     const holds = (n) => fileEpisodes ? fileEpisodes.includes(n) : n >= span.lo && n <= span.hi
     const slot = !Number.isFinite(statedSeason) || statedSeason === tvdbSeason ? mappedNo : NaN
