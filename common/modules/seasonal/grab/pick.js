@@ -265,8 +265,8 @@ function selectedFilesMeasuredBytes (ledger) {
  * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
  *
  * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB, on a line naming one
- * episode alone (`single`): by its own marker (`- 05`, `S01E05`, `Episode 5`), no run, pack or bare count closing the name, the
- * one line whose listing names the one file delivered.
+ * episode alone (`single`): by its own marker (`- 05`, `S01E05`, `Episode 5`), no run, pack or bare count closing the name, nor a
+ * subtitle or archive file (`Ep05.ass`): the one line whose listing names the one video delivered.
  *
  * @param {import('./types.js').NyaaItem} item the listing row
  * @param {import('./types.js').GrabTarget} target
@@ -278,7 +278,7 @@ export function listingVerified (item, target, single = false) {
   try {
     const listing = verifyBenchmarkCandidate(item, proofTarget)
     return listing?.verdict === 'verified' && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
-      statedEpisode(listing.title, proofTarget, false) != null))
+      statedEpisode(listing.title, proofTarget, false) != null && !/\.(?:ass|ssa|srt|vtt|sup|idx|sub|zip|rar|7z)$/i.test(listing.title)))
   } catch {
     return false
   }

@@ -16529,6 +16529,7 @@ await okAsync('round 36 finish: with no file list an NZB is delivered on a singl
     assert.equal(listingRefusal({ ...nzb(title), kind: 'torrent' }, target), null, title)
   }
   assert.equal(listingVerified(nzb('[Grp] Lantern Gate - 01-04 [1080p]'), target), true, 'verified as a listing')
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate - Ep03 [BD 1080p].ass'), target), UNREAD_DELIVERY_UNVERIFIED, 'a subtitle file')
   // The picker ranks a hashed row the screen will read a list for; without one the screen refuses it.
   assert.equal(listingRefusal(nzb('[Grp] Lantern Gate - 01-04 [1080p]'), target, { filesPending: true }), null)
 })
