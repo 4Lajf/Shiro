@@ -2894,9 +2894,9 @@ const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=
  */
 function unownedNativeQualifier (line, target) {
   const name = nameBeforeEpisode(line)
-  // The name, and the native text the line brackets after it (`Show - 05 (<native> 2)`, `Show - 05 [<native> <season>]`).
+  // The name, and the native text a line stating an episode brackets after it (`Show - 05 (<native> 2)`, `Show - 05 [<native> <season>]`).
   const base = String(line).replace(/\\/g, '/').split('/').at(-1).replace(/_/g, ' ')
-  const after = base.includes(name) ? base.slice(base.indexOf(name) + name.length) : ''
+  const after = base.includes(name) && /\s[-–—~]\s*\d|\s(?:S\d{1,2}E\d|EP?\s*\d)/i.test(base) ? base.slice(base.indexOf(name) + name.length) : ''
   // (Not a bracket of packaging: `[01-50 + 合集]`, `[简繁内封字幕]`. A kana reading glossed in angle brackets is no word.)
   const text = [name, ...[...after.matchAll(/[([（【]([^)\]）】]*)[)\]）】]/g)].map((group) => group[1])
     .filter((group) => HAS_CJK.test(group) && !group.match(CJK_CHAR).every((char) => '合集全话話字幕简繁体體中日英双语語内封外挂嵌原盘盤'.includes(char)))].join(' ').replace(KANA_GLOSS, '')
@@ -4896,7 +4896,8 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const words = (text) => dropGroupTags(text, target).normalize('NFKC').toLocaleLowerCase('en-US').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   const head = parentIdentity?.kind === 'literal_alias' && ![pathVerification, basenameVerification].some((reading) => reading?.verdict === 'verified') &&
     words(nameBeforeEpisode(basename))
-  const headOfParent = !!head?.length && head.length < words(parent).length && head.every((word, i) => word === words(parent)[i])
+  const headOfParent = !!head?.length && head.length < words(parent).length && head.every((word, i) => word === words(parent)[i]) &&
+    !relatedTitleList(target).some((title) => foldAlnum(title) === head.join(''))
   const contextualVerification = parentIdentity && (sameBase || sourceBoundSameTitle || episodeTitle || labelledEpisodeTitle || numberedFile || headOfParent) && Number.isInteger(fileEpisode)
     ? verifyBenchmarkCandidate({ title: contextualLine, isPack: false, infoHash }, target, { ...opts, contextualReading: true, groupLine: basename })
     : null
