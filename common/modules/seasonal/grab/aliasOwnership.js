@@ -23,7 +23,7 @@
  */
 
 import sharedNamesData from './sharedNames.json' with { type: 'json' }
-import { chainReadsOtherKey, serialFormat } from './episodeMapping.js'
+import { chainReadsOtherKey, serialFormat, relatedOf, serialPrequel, titlesOf } from './episodeMapping.js'
 
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
@@ -270,11 +270,11 @@ export function titleOpenings (target) {
   const cached = OPENINGS.get(target)
   if (cached) return cached
   // A related title is read from each of its segments (`Wellber no Monogatari: Sisters of Wellber` from `Sisters of Wellber` too).
-  const taken = [...(target.relatedTitles || []).flatMap((relation) => relation?.titles || [])
+  const taken = [...relatedOf(target).flatMap((relation) => relation?.titles || [])
     .flatMap((title) => [title, ...String(title).split(TITLE_SEGMENT).slice(1)]).map(openingFold),
     ...(target.aliasOwners || []).filter((owner) => Number(owner?.id) !== Number(target.anilistId)).map((owner) => openingFold(String(owner?.key || '').split('|')[0]))]
   const openings = new Map()
-  for (const title of [...(target.rawSearchTitles || []), ...(target.titles || [])]) {
+  for (const title of [...(target.rawSearchTitles || []), ...titlesOf(target)]) {
     for (const opening of titleOpeningCuts(title)) {
       const key = openingFold(opening)
       if (!openings.has(key) && !taken.some((name) => name.startsWith(key)) && !sharedOpening(opening)) openings.set(key, opening)
@@ -361,7 +361,7 @@ export function ownTitleSeasonOne (target, headline) {
   const shared = (title) => { const c = read(title); return c.base === base && !(c.season > 1) && !(c.part > 1) }
   const self = Number(target.anilistId)
   return (target.rawSearchTitles || []).some(own) &&
-    !(target.relatedTitles || []).some((relation) => (relation?.titles || []).some((title) => relation?.relationType === 'PREQUEL' ? name(title) === base : shared(title))) &&
+    !relatedOf(target).some((relation) => titlesOf(relation).some((title) => relation?.relationType === 'PREQUEL' ? name(title) === base : shared(title))) &&
     !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== self && (String(owner?.key || '') === `${base}|1|1` ||
       (String(owner?.key || '').split('|')[0] === base && (owner?.chain || []).map(Number).includes(self))))
 }
@@ -397,9 +397,9 @@ export function nameSeasonOneCountsOn (target, headline, episode) {
   // titles as spelled (`Hataraku Maou-sama!!`, not the first season's `Hataraku Maou-sama!`). A prequel titled only as a later
   // season of a name the line states no season of (`Mushoku Tensei` beside `Mushoku Tensei 2nd Season`) leaves the line's season
   // 1 the name's first, its own episode there.
-  return (target?.relatedTitles || []).some((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation) &&
-    (relation.titles || []).some((title) => { const c = read(title); return c.base === base && (c.part > 1 || c.season > 1) }) &&
-    (relation.titles || []).some((title) => { const c = read(title); return c.base === base && (c.season ?? 1) === season && (c.part > 1 || c.season > 1 || c.run === run) }))
+  return relatedOf(target).some((relation) => serialPrequel(relation) &&
+    titlesOf(relation).some((title) => { const c = read(title); return c.base === base && (c.part > 1 || c.season > 1) }) &&
+    titlesOf(relation).some((title) => { const c = read(title); return c.base === base && (c.season ?? 1) === season && (c.part > 1 || c.season > 1 || c.run === run) }))
 }
 
 /**
@@ -421,14 +421,14 @@ export function prequelNumberingContinues (target, relation, episode, statedSeas
   const n = Number(relation.episodes)
   const stated = Number(episode)
   if (!(n > 0) || episode == null || !Number.isFinite(stated) || stated <= n) return false
-  if (Number(statedSeason) > 0 && !(relation.titles || []).some((title) => (canonicalTitle(title).season ?? 1) === Number(statedSeason))) return false
+  if (Number(statedSeason) > 0 && !titlesOf(relation).some((title) => (canonicalTitle(title).season ?? 1) === Number(statedSeason))) return false
   const count = Number(target?.episodes)
   return !(count > 0 && stated > count)
 }
 
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
 /** The target's own titles: its search titles, then its catalog titles. */
-export const ownTitleList = (target) => [...(target?.rawSearchTitles || []), ...(target?.titles || [])]
+export const ownTitleList = (target) => [...(target?.rawSearchTitles || []), ...titlesOf(target)]
 export const ownershipKey = (c) => `${c.base}|${c.season ?? 1}|${c.part ?? 1}`
 
 /**
@@ -799,7 +799,7 @@ export function explicitTitleYears (releaseTitle) {
 export function yearNamesOwnLine (target, year, { season = null, episode = null } = {}) {
   const y = Number(year)
   const related = target?.relatedTitles || []
-  const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation) && Number(relation.year) > 0)
+  const prequels = related.filter((relation) => serialPrequel(relation) && Number(relation.year) > 0)
   // At most two seasons back from the latest prequel: a remake of the name is a generation away (`Fruits Basket (2001)`).
   const latest = Math.max(...prequels.map((relation) => Number(relation.year)))
   if (!(y > 1900) || !prequels.length || !(y < Number(target?.year)) || y > latest || y < latest - 2) return false
@@ -880,7 +880,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
     (episode === Number(target?.chainEpisodes) + key && countedKeyNumber(target, episode, published, run)))
   if (target?.sceneNumbering?.sameNumberKey != null || (!(weekly.numbers || []).includes(episode) && !laterShared)) return 'number_shared'
   const related = target?.relatedTitles || []
-  const prequels = related.filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+  const prequels = related.filter((relation) => serialPrequel(relation))
   const prior = prequels.length ? prequels.reduce((sum, relation) => sum + (Number(relation.episodes) || 0), 0) : ownFirstSeasonCount(target)
   if (season != null && !statesOwnSeason(target, season, episode)) return 'season'
   const sxe = stating.some((line) => /(?:^|[^a-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(line).replace(/_/g, ' ')))
@@ -919,7 +919,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   // one of another year than the line states (`Show (2022) - 26`).
   const heads = [...new Set(stating.map((line) => canonicalTitle(releaseTitlePrefix(line)).base).filter(Boolean))]
   const named = (base) => heads.some((head) => String(base || '').startsWith(head))
-  const answers = (owner) => named(String(owner?.key || '').split('|')[0]) || (owner?.titles || []).some((title) => named(canonicalTitle(title).base))
+  const answers = (owner) => named(String(owner?.key || '').split('|')[0]) || titlesOf(owner).some((title) => named(canonicalTitle(title).base))
   const statedYears = lines.flatMap((line) => explicitTitleYears(line))
   if (late && !ownTitleList(target).some((title) => heads.includes(canonicalTitle(title).base)) &&
     ![...owners.values()].some(answers)) return 'name'
@@ -942,7 +942,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   const keyOf = (title) => ownershipKey(canonicalTitle(title))
   const subtitled = new Set((target?.rawSearchTitles || []).map(mainTitle).filter(Boolean).map(keyOf))
   const ownName = ownTitleList(target).some((title) => whole.includes(keyOf(title)) && !(subtitled.has(keyOf(title)) && !(target?.rawSearchTitles || []).some((raw) => keyOf(raw) === keyOf(title))))
-  const homonym = (owner) => !ownName && serialFormat(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && ((owner.keys || []).some((key) => whole.includes(key)) || (owner?.titles || []).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
+  const homonym = (owner) => !ownName && serialFormat(owner) && !!premiereWindow(owner) && !premieredAfter(owner, published) && ((owner.keys || []).some((key) => whole.includes(key)) || titlesOf(owner).some((title) => whole.includes(ownershipKey(canonicalTitle(title))))) &&
     !(owner.chain || []).map(Number).includes(Number(target?.anilistId)) && !(['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner)) &&
     !(Number(owner.episodes) > 0 && Number(owner.episodes) < episode) && !(statedYears.length && !statedYears.includes(Number(owner.year)))
   if ([...owners.values()].some(homonym)) return 'homonym'
@@ -985,7 +985,7 @@ export function countedKeyNumber (target, number, published, run = []) {
   const chainRun = last > 0 && run.includes(last) && !run.some((n) => n > last)
   return published != null && Number.isFinite(aired) && published >= aired - DAY_MS &&
     (target?.weeklyRelease?.counted || []).some((count) => Number(count.number) === Number(number) && (!count.overAbsolute || chainRun) && (count.until == null
-      ? !(target?.relatedTitles || []).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published))
+      ? !relatedOf(target).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published))
       : published < Date.parse(count.until)))
 }
 
@@ -1135,7 +1135,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
     if (facts.chain && !owner.chain) owner.chain = facts.chain
     owners.set(id, owner)
   }
-  for (const [index, relation] of (target?.relatedTitles || []).entries()) {
+  for (const [index, relation] of relatedOf(target).entries()) {
     const id = Number(relation.id) || `related:${index}`
     const facts = { id: Number(relation.id) || null, episodes: Number(relation.episodes) || null, year: Number(relation.year) || null,
       ...(Number(relation.premiered) > 0 ? { premiered: Number(relation.premiered) } : {}), ...runEnd(relation), format: relation.format || null, relationType: relation.relationType || null }
@@ -1168,7 +1168,7 @@ export function competingOwners (target, key, { episode = null, lastEpisode = nu
   // published in the target episode's broadcast week (before the next episode aired, or a week on) holds none of them.
   const following = Date.parse(String(target?.followingAirDate || ''))
   const weekEnd = Number.isFinite(following) ? following : Date.parse(String(target?.episodeAirDate || '')) + 7 * DAY_MS
-  const later = new Set(!(dated && published < weekEnd + DAY_MS) ? [] : [...(target?.relatedTitles || []), ...(target?.sequelChain || [])]
+  const later = new Set(!(dated && published < weekEnd + DAY_MS) ? [] : [...relatedOf(target), ...(target?.sequelChain || [])]
     .filter((relation) => relation?.relationType === 'SEQUEL').map((relation) => Number(relation.id)))
   const onAir = weekly != null && publishedWhileAiring(target, published, weekly)
   // A series no earlier work of the name precedes (no prequel, parent or older owner answers to it) is the first work

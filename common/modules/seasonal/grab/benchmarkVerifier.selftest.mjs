@@ -1105,3 +1105,23 @@ console.log('selected extra versus related-series regressions passed')
   assert.ok(sibling.conflicts.includes('catalog_reference_wrong_work'), 'unproven installment keeps the native contradiction')
   console.log('later-installment season evidence and prequel catalog filing regressions passed')
 }
+
+{
+  // Round 35 pass 2: a span of seasons and one number after it names neither season's episode; a native title is credited only
+  // whole (a count or a repeated mark names a sequel).
+  const lantern = { ...target, rawSearchTitles: ['Lantern Club'], titles: ['Lantern Club'], seasonHint: 1, nextEpisode: 3, episodes: 25, relatedTitles: [] }
+  const second = { ...lantern, anilistId: 2, rawSearchTitles: ['Lantern Club Second Season'], titles: ['Lantern Club Second Season'], seasonHint: 2,
+    relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 25, titles: ['Lantern Club'] }] }
+  for (const own of [lantern, second]) {
+    for (const title of ['[Grp] Lantern Club Season 1 + 2 - 03 [1080p]', '[Grp] Lantern Club S1+S2 - 03 [1080p]']) {
+      assert.notEqual(verifyBenchmarkCandidate({ title }, own).verdict, 'verified', `${title} for season ${own.seasonHint}`)
+    }
+  }
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Lantern Club - 03 [1080p]' }, lantern).verdict, 'verified')
+  const native = { ...lantern, nativeTitles: ['らんたん!'], nextEpisode: 5 }
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Lantern Club (らんたん!) - 05 [1080p]' }, native).verdict, 'verified', 'the native title whole')
+  for (const title of ['[Grp] Lantern Club (らんたん!!) - 05 [1080p]', '[Grp] Lantern Club (らんたん! 2) - 05 [1080p]', '[Grp] Lantern Club (2016) (らんたん! 2) - 05 [1080p]']) {
+    assert.ok(verifyBenchmarkCandidate({ title }, native).uncertainties.includes('unproven_title_qualifier'), title)
+  }
+  console.log('round 35 season span and whole native title regressions passed')
+}

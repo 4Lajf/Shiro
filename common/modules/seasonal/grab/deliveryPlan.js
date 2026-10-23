@@ -8,7 +8,7 @@
  * concrete in-torrent file. That is delivery guidance, not episode proof: the benchmark
  * records it separately and never lets it certify a textually different file.
  */
-import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey } from './episodeMapping.js'
+import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, titlesOf } from './episodeMapping.js'
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
@@ -733,7 +733,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     extrasKind: intent?.extrasKind || null,
     seasonHint: intent?.seasonHint,
     target: opts.target,
-    targetTitles: [...(opts.target?.titles || []), ...(opts.target?.rawSearchTitles || [])]
+    targetTitles: [...titlesOf(opts.target), ...(opts.target?.rawSearchTitles || [])]
   }
   const intentEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
   // A later season in a pack numbered on from its direct prequel: its episode n is file P+n, and the local number n is the prequel's.
@@ -815,8 +815,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // printed inside a batch. Try frozen mapping alternatives only when the
     // original intent found nothing safe, and require one independently proven file.
     // An extra's key counted on past its one serial parent's run (`Show - 13`, the OVA after 12 episodes) is read as a plain number.
-    const parents = selectionOpts.extrasTarget ? (opts.target?.relatedTitles || []).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) &&
-      ['TV', 'TV_SHORT', 'ONA'].includes(String(relation?.format || '').toUpperCase())) : []
+    const parents = selectionOpts.extrasTarget ? relatedOf(opts.target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) &&
+      ['TV', 'TV_SHORT', 'ONA'].includes(formatOf(relation))) : []
     const parentCounted = parents.length === 1 && Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) + Number(opts.target?.nextEpisode) : null
     if (!filenameVerified && opts.target && opts.candidate && (!selectionOpts.extrasTarget || parentCounted)) {
       // A folder's own numbering convention (`packNumberingOffsets`) names the file of the target's key too.
@@ -842,7 +842,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // this fallback, nor a file the reader rejected with no number or read only another episode in (`White Album 2 - 07` for episode
     // 4).
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
-    const movie = String(opts.target?.format || '').toUpperCase() === 'MOVIE'
+    const movie = formatOf(opts.target) === 'MOVIE'
     const onlyWork = (movie || Number(opts.target?.episodes) === 1) && Number(opts.target?.nextEpisode) === 1
     const only = names[videoIndexes[0]] || ''
     const read = episodesFromFileName(only, selectionOpts.extrasTarget ? { allowContentExtras: true } : { target: opts.target })
@@ -989,7 +989,7 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
       const catalogProof = proof && readCatalogReference(catalogReference, proof.candidate, proof.target, { infoHash: actualHash, files })
       const referenceMatched = catalogProof?.status === 'matched'
       const soleVideoIndex = files.flatMap((file, index) => isVideoFilePath(names[index]) ? [index] : [])
-      const unnumberedStandaloneExtra = ['OVA', 'ONA'].includes(String(proof?.target?.format || '').toUpperCase()) &&
+      const unnumberedStandaloneExtra = ['OVA', 'ONA'].includes(formatOf(proof?.target)) &&
         Number(proof?.target?.episodes) === 1 && Number(proof?.target?.nextEpisode) === 1 && soleVideoIndex.length === 1
       // A selector hint or candidate hash cannot stand in for the worker's actual torrent identity. Consider every video so duplicate
       // target files still veto. Filter impossible episode labels first: the full oracle walks the manifest, so running it for every

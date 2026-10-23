@@ -1,4 +1,4 @@
-import { pickAcceptableRelease } from './pick.js'
+import { pickAcceptableRelease, listingRefusal } from './pick.js'
 import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts } from './seederScrape.js'
 import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
@@ -15,7 +15,7 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // infoHash) that the picker still accepts (see bandSurvivesOutsideWalk). And a narrowed re-pick that lands on the RAW / non-English
 // pass keeps the oversized tier shut unless the full-pool pick itself came from that pass (see fullPoolFallbackLanguage). Every result
 // carries sizeBandHold, which says whether (and why) the band was held, so an over_size_band ending gets accurate copy. The oversized
-// tier admits only rows the listing verifier calls `verified` for the target (oversizeListingVerified in pick.js), proven from the
+// tier admits only rows the listing verifier calls `verified` for the target (listingVerified in pick.js), proven from the
 // catalog's literal titles (rawSearchTitles, or a production target's oversizeIdentity), with the alias-ownership ledger the target
 // carries (aliasOwners: listAliasOwnershipIndex over the user's whole list and its relation nodes, the definition the benchmark applies
 // to its frozen library; the ledgers are equal only when the list holds the library); every re-pick runs that same gate. No delivery
@@ -62,6 +62,9 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 // Every result also carries `privatelyAvailable`: one record per release refused as `private_tracker_only` (see
 // privatelyAvailableRecord), so the app keeps the fact that the episode exists on a private tracker without downloading it. No decision
 // changes, so the version is unchanged.
+// An NZB is screened (screenNzbDelivery) only on a listing the verifier calls `verified` for the target (`listingRefusal`): its
+// files are never read, so a row the verifier only doubts, which the walk settles by its files, is refused for Usenet. The walk
+// itself, the only delivery a benchmark records, decides as before, so the version is unchanged.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
@@ -561,6 +564,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  *   unconfirmed             → `existence_unconfirmed`: nothing delivered, no re-pick, so the
  *                             oversized tier never opens in its place; the next poll retries
  *
+ * Nothing reads an NZB's files before delivery, so before its existence is asked its listing alone must verify the
+ * target's episode (`listingRefusal` in pick.js, the gate the picker applies too): a doubted or contradicted NZB is
+ * refused (`unread_delivery_unverified`, or the contradiction) and the pick moves on without it.
+ *
  * A pick that is not an NZB passes through untouched (the verified walk gates it).
  *
  * Every re-pick here ranks a narrowed pool, so it follows the walk's language rule: unless the
@@ -585,20 +592,25 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
       return { ok: false, reason: 'delivery_attempt_limit', result: null, items: pool, attempts, terminalResult: null }
     }
+    // Nothing reads an NZB's files before delivery, so its listing alone must verify the target (`listingRefusal`); a
+    // refused one alone leaves the pool and the pick moves on.
+    const refusal = listingRefusal(result.item, target)
     /** @type {any} */
     let existence = null
-    try {
-      existence = await confirmExists(result.item)
-    } catch (error) {
-      existence = { verdict: 'unknown', error: String(error?.message || error) }
+    if (!refusal) {
+      try {
+        existence = await confirmExists(result.item)
+      } catch (error) {
+        existence = { verdict: 'unknown', error: String(error?.message || error) }
+      }
     }
-    const gate = nyaaExistenceAttemptOutcome(existence)
+    const gate = refusal ? { decision: 'rejected', reason: refusal } : nyaaExistenceAttemptOutcome(existence)
     attempts.push({ result, decision: gate?.decision || 'accepted', reason: gate?.reason || 'nzb_delivery', existence })
     if (!gate) return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
     if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
       return { ok: false, reason: NYAA_EXISTENCE_UNCONFIRMED_REASON, result: null, items: pool, attempts, terminalResult: null }
     }
-    const deleted = nyaaExistenceIdentity(result.item)?.viewUrl
+    const deleted = !refusal && nyaaExistenceIdentity(result.item)?.viewUrl
     const before = pool.length
     pool = pool.filter(item => item !== result.item && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
     if (pool.length === before) return { ok: false, reason: 'repeated_candidate', result: null, items: pool, attempts, terminalResult: null }

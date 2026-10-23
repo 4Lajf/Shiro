@@ -138,7 +138,7 @@ import {
 } from './cascadeSearch.js'
 import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
-import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia } from './pick.js'
+import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia, listingContradiction, listingRefusal, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import {
   torrentSizeFromSeadexFiles,
@@ -231,6 +231,18 @@ function tgt (o = {}) {
  * @param {Partial<import('./types.js').NyaaItem>} [o]
  * @returns {import('./types.js').NyaaItem}
  */
+/**
+ * The picker's refusal of a row: the resolver's reason, else the listing verifier's contradiction it consults
+ * (`listingContradiction`), else null (admitted).
+ * @param {string} title
+ * @param {any} target
+ * @param {any} [opts]
+ */
+async function pickRefusal (title, target, opts = {}) {
+  const resolved = await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title, ...opts })
+  return resolved.ok ? listingContradiction({ title, pubDate: opts.pubDate }, target) : resolved.reason
+}
+
 function nyaa (o = {}) {
   return {
     title: 'x',
@@ -1757,14 +1769,13 @@ await okAsync('a series-wide AnimeTosho response cannot cross-serve episodes', a
   // could satisfy a request for episode 7. The waiver is now carried per row.
   // The waiver's real reach is the *season* gates, not the episode number. A franchise
   // whose sequel is spelled with extra punctuation has no other season signal at all, so
-  // the season-1 release is refused for a season-2 target — unless the row is id-addressed,
-  // where the id has already settled which entry it belongs to.
+  // the season-1 release is refused for a season-2 target: the listing verifier's
+  // `wrong_punctuation_season`, which the picker consults (`pickRefusal`), id-addressed or not.
   const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Hataraku Maou-sama!!'] })
   const title = '[Group] Hataraku Maou-sama! - 01 [1080p]'
   const parsed = await parseReleaseTitle(title)
 
-  const seriesWide = await resolveReleaseToTarget(parsed, target, { host: 'animetosho', releaseTitle: title })
-  assert.equal(seriesWide.ok, false, 'a series-wide row gets no season waiver')
+  assert.equal(await pickRefusal(title, target, { host: 'animetosho' }), 'wrong_punctuation_season', 'a series-wide row gets no season waiver')
 
   const pinned = await resolveReleaseToTarget(parsed, target, {
     host: 'animetosho',
@@ -3390,22 +3401,16 @@ await okAsync('explicit Part and Cour mismatches are symmetric', async () => {
   const resolve = async (title, target = partOne) =>
     resolveReleaseToTarget(await parseReleaseTitle(title), target, { releaseTitle: title })
 
-  assert.deepEqual(
-    await resolve('[Group] Example Show Part 2 - 01 [1080p]'),
-    { ok: false, reason: 'no_match' }
-  )
-  assert.deepEqual(
-    await resolve('[Group] Example Show S01E01 [Part 2] [1080p]'),
-    { ok: false, reason: 'no_match' }
-  )
-  assert.deepEqual(
-    await resolve('[Group] Example Show Cour 2 - 01 [1080p]'),
-    { ok: false, reason: 'no_match' }
-  )
+  // The title gate's later part, else the listing verifier's `wrong_part`, which the picker consults (`listingContradiction`).
+  for (const title of ['[Group] Example Show Part 2 - 01 [1080p]', '[Group] Example Show S01E01 [Part 2] [1080p]', '[Group] Example Show Cour 2 - 01 [1080p]']) {
+    assert.ok(['no_match', 'wrong_part'].includes(await pickRefusal(title, partOne, { host: undefined })), title)
+    assert.equal(listingContradiction({ title }, partOne), 'wrong_part', title)
+  }
   assert.deepEqual(
     await resolve('[Group] Example Show Part 1 - 01 [1080p]'),
     { ok: true, episode: 1 }
   )
+  assert.equal(listingContradiction({ title: '[Group] Example Show Part 1 - 01 [1080p]' }, partOne), null)
 })
 
 ok('sci-fi brand years keep remakes from claiming the parent franchise', () => {
@@ -8218,7 +8223,7 @@ await okAsync('a spanning pack keeps the earlier spelling and is still accepted'
   assert.equal(r.ok, true)
 })
 
-await okAsync('a literal related movie pack cannot win a TV episode, while mixed packs remain eligible', async () => {
+await okAsync('a literal related movie pack cannot win a TV episode; a mixed pack resolves and is held on its listing contradiction', async () => {
   // The production picker used the broad franchise head `One Piece` to treat Judas's six
   // films as TV episode 1. The relation title is positive evidence that this is a sibling,
   // not a fuzzy-name guess. Conversely, a pack that explicitly covers S01-S20 as well as
@@ -8255,13 +8260,15 @@ await okAsync('a literal related movie pack cannot win a TV episode, while mixed
     { ok: true, episode: 1 }
   )
 
+  // The listing verifier reads the film word heading the mixed pack's line as naming the films (`work_kind_for_series`), a
+  // contradiction its delivery check carries too: the picker consults it (`listingContradiction`) and holds neither row.
   const picked = await pickAcceptableRelease([
     nyaa({ title: siblingOnly, seeders: 50, infoHash: 'a'.repeat(40), host: 'nyaa' }),
     nyaa({ title: mixed, seeders: 1, infoHash: 'b'.repeat(40), host: 'nyaa', isBatch: true })
   ], target, settings({ allowUntrustedDownloads: true }), {})
-  assert.equal(picked.ok, true)
-  assert.equal(picked.pick.winner.title, mixed)
+  assert.equal(picked.ok, false)
   assert.ok(picked.skips.some((row) => row.title === siblingOnly && row.reason === 'wrong_sibling'))
+  assert.ok(picked.skips.some((row) => row.title === mixed && row.reason === 'work_kind_for_series'))
 })
 
 console.log('seadex outranks the score but not the user')
@@ -8926,10 +8933,11 @@ await okAsync('AutoGrab with standard preference refuses a curated huge when a s
 
 await okAsync('NZB is skipped when Usenet has no download client', async () => {
   // Indexer-on alone used to let aniNZB claim the episode while nothing could enqueue it.
-  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'] })
+  // An NZB is delivered on its listing alone, so it names the episode (`listingRefusal`).
+  const target = tgt({ nextEpisode: 1, latestAired: 12, titles: ['Nekomonogatari (Black)'], rawSearchTitles: ['Nekomonogatari (Black)'] })
   const items = [
     {
-      title: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]',
+      title: '[project-gxs] Nekomonogatari (Black) - 01 [10bit BD 1080p]',
       kind: 'nzb',
       seeders: 0,
       nzbUrl: 'https://aninzb.example/nzb/1',
@@ -10879,13 +10887,15 @@ await okAsync('the oversize size key sits below identity: a smaller wrong-season
   const contradicting = ['Ga', 'Gb', 'Gc'].map((g, i) =>
     nyaa({ title: `[${g}] Some Show S01E16 [1080p]`, infoHash: `sc${i}`, seeders: 90, size: (2000 + i * 10) * MB }))
   const cfg = (autoGrabSize) => settings({ autoGrabSize, allowUntrustedDownloads: true })
-  // The contradicting rows resolve (in band they are reachable), but the listing verifier
-  // contradicts them, so the oversized tier never admits one: alone, it is the strict refusal.
-  const alone = await pickAcceptableRelease([contradicting[0]], s2, cfg('standard'), {})
-  assert.equal(alone.ok, false, `S01E16 must not enter the oversized tier, got ${alone.item?.title}`)
-  assert.equal(alone.reason, 'over_size_band')
-  assert.equal((await pickAcceptableRelease([contradicting[0]], s2, cfg('huge'), {})).ok, true,
-    'precondition: S01E16 resolves for the absolute-16 target in band')
+  // The contradicting rows resolve, but the listing verifier contradicts them, and the picker consults that
+  // (`listingContradiction`): no tier, in band or above it, holds one.
+  assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(contradicting[0].title), s2, { host: 'nyaa', releaseTitle: contradicting[0].title })).ok, true,
+    'precondition: S01E16 resolves for the absolute-16 target')
+  assert.ok(listingContradiction(contradicting[0], s2))
+  for (const band of ['standard', 'huge']) {
+    const alone = await pickAcceptableRelease([contradicting[0]], s2, cfg(band), {})
+    assert.equal(alone.ok, false, `S01E16 must not be picked, got ${alone.item?.title}`)
+  }
   for (const pool of [[...contradicting, right], [right, ...contradicting]]) {
     const res = await pickAcceptableRelease(pool, s2, cfg('standard'), {})
     assert.equal(res.ok, true)
@@ -12617,11 +12627,8 @@ await okAsync('a TV gaiden does not inherit its parent\'s OVA packs', async () =
 await okAsync('season-zero releases stay inside extras targets', async () => {
   const line = '[Group] Example Series S00E01 - OVA [1080p]'
   const tv = tgt({ nextEpisode: 1, latestAired: 1, format: 'TV', titles: ['Example Series'] })
-  assert.equal(
-    (await resolveReleaseToTarget(await parseReleaseTitle(line), tv, { host: 'nyaa', releaseTitle: line })).ok,
-    false,
-    'TV ep 1 must not inherit a TVDB season-zero OVA'
-  )
+  // The listing verifier's `season_zero_for_non_extra`, which the picker consults (`listingContradiction`).
+  assert.equal(await pickRefusal(line, tv), 'season_zero_for_non_extra', 'TV ep 1 must not inherit a TVDB season-zero OVA')
 
   const ova = tgt({ nextEpisode: 1, latestAired: 1, format: 'OVA', titles: ['Example Series'] })
   assert.deepEqual(
@@ -15368,16 +15375,14 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
 
 await okAsync('live benchmark wrong movie and transitive arc picks are rejected before delivery', async () => {
   // The arc (`Hashira Geiko Hen` of the TV series) is the title qualifier's: the resolver refuses it as one, the verifier leaves it unproven.
+  // The film pack is the listing verifier's `movie_for_tv_target`, which the picker consults (`listingContradiction`).
   for (const [titles, release, reason, conflict] of [
     [['Naruto'], '[Judas] Naruto - Movies 01-03 [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]', 'movie_for_tv_target', 'movie_for_tv_target'],
     [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', 'wrong_title_qualifier', null]
   ]) {
     const target = tgt({ anilistId: 1, format: 'TV', nextEpisode: 1, latestAired: 26, episodes: 26,
       titles, rawSearchTitles: titles, relatedTitles: [] })
-    const parsed = await parseReleaseTitle(release)
-    const resolved = await resolveReleaseToTarget(parsed, target, { host: 'nyaa', releaseTitle: release })
-    assert.equal(resolved.ok, false, release)
-    assert.equal(resolved.reason, reason)
+    assert.equal(await pickRefusal(release, target), reason, release)
     const oracle = verifyBenchmarkCandidate({ title: release }, target)
     assert.notEqual(oracle.verdict, 'verified', release)
     if (!conflict) continue
@@ -16715,6 +16720,81 @@ await okAsync('review round 33 pass 3: a run the title states, not a count befor
   assert.equal(await resolve(show, '[Grp] Lantern Road - 01 - 07 [1080p][HEVC][AAC]'), true, 'a dashed run')
   assert.equal(await resolve(show, '[Grp] Lantern Road - 05 ~ 08 [1080p][Multiple Subtitle]'), false, 'a run past the key')
   assert.equal(await resolve(show, '[Grp] Lantern Road - 2 - 03 [1080p].mkv'), false, 'a count before the padded episode')
+})
+
+await okAsync('round 35 pass 2: a title qualifier past every separator, own pairs and copy, another kind of work', async () => {
+  const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const tv = tgt({ anilistId: 760, titles: ['Lantern Tail (2014)', 'Lantern Tail'], rawSearchTitles: ['Lantern Tail (2014)', 'Lantern Tail'], format: 'TV', episodes: 51,
+    latestAired: 51, nextEpisode: 3 })
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - 100-nen Quest - 03 [1080p]')).reason, 'wrong_title_qualifier', 'a subtitle past the parenthetical')
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - Episode of Sparks - 03 [1080p]')).reason, 'wrong_title_qualifier', 'an episode label naming no number')
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - OVA Series - 03 [1080p]')).reason, 'wrong_title_qualifier', 'another kind of work')
+  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - 03 [1080p]')).ok, true, 'the plain line')
+  const c3 = tgt({ anilistId: 761, titles: ['L3'], rawSearchTitles: ['L3'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 3 })
+  assert.equal((await resolve(c3, '[Grp] L3 - Special TV - 03 [1080p]')).reason, 'wrong_title_qualifier', 'a head an own title closes on a number')
+  assert.equal((await resolve(c3, '[Grp] L3 - 03 [1080p]')).ok, true)
+  // A bilingual pair and a packaging bracket before an own count are own names; an ONA's qualifier after its own parenthetical is not.
+  const pair = tgt({ anilistId: 762, titles: ['Lantern Dalu', 'Soul Lamp', 'Lantern Dalu: Moon Pact'], rawSearchTitles: ['Lantern Dalu', 'Soul Lamp', 'Lantern Dalu: Moon Pact'],
+    format: 'TV', episodes: 52, latestAired: 52, nextEpisode: 9 })
+  assert.equal((await resolve(pair, '[Grp] Lantern Dalu - Soul Lamp - Episode 9 Eng Sub [1080p]')).ok, true, 'a bilingual pair')
+  assert.equal((await resolve(pair, '[Grp] Lantern Dalu: Moon Pact (English Dub) - 09 [1080p]')).ok, true, 'a packaging bracket')
+  assert.equal((await resolve(pair, '[Grp] Lantern Dalu: Moon Pact (BD) 1 - 09 [1080p]')).ok, true, "a disc's count after a packaging bracket")
+  const ona = tgt({ anilistId: 764, titles: ['Lantern Dalu (ONA)', 'Lantern Dalu'], rawSearchTitles: ['Lantern Dalu (ONA)'], format: 'ONA', episodes: 12, latestAired: 12, nextEpisode: 9 })
+  assert.equal((await resolve(ona, '[Grp] Lantern Dalu (ONA) - 0 Meeting Time - 09 [1080p]')).ok, false, 'a number opening words')
+  assert.equal((await resolve(ona, '[Grp] Lantern Dalu (ONA) - 09 [1080p]')).ok, true)
+  const ova = tgt({ anilistId: 763, titles: ['Lantern Patrol: NEW OVA', 'Lantern Patrol'], rawSearchTitles: ['Lantern Patrol: NEW OVA'], format: 'OVA', episodes: 16, latestAired: 16, nextEpisode: 1 })
+  assert.equal((await resolve(ova, '[Grp] Lantern Patrol: NEW OVA + Specials - 01 [1080p].mkv')).ok, true, 'an added bundle')
+  // A spaced run closes on copy, a closing bracket or (a tilde run) any bracket; title text after a dashed one is the episode's title.
+  assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - (Season 1) [BD] (Complete Episode 1 - 25) - Title {Batch}'), { lo: 1, hi: 25 })
+  assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - 01 ~ 04 (GP Version) [720p]'), { lo: 1, hi: 4 })
+  for (const line of ['[Grp] Lantern Road - 05 - 12 (Days Later) [720p]', '[Grp] Lantern Road - 05 - 12 DAYS LATER [720p]', '[Grp] Lantern Road - 05 - 12月の雪 [720p]',
+    "[Grp] Lantern Road - 05 - 12's Song [720p]", '[Grp] Lantern Road Season 1 + 2 - 03 [1080p]']) assert.equal(releaseEpisodeSpan(line), null, line)
+  assert.deepEqual(releaseEpisodeSpan('[Grp] Lantern Road - 01 - 12 END [720p]'), { lo: 1, hi: 12 })
+})
+
+await okAsync('round 35 finish: an NZB is delivered on a verified listing only; a torrent keeps its walk', async () => {
+  const { screenNzbDelivery } = await import('./verifiedSelection.js')
+  const usenet = settings({ allowUntrustedDownloads: true, usenet: { enabled: true, aninzb: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'key' } })
+  const target = tgt({ anilistId: 766, nextEpisode: 1, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
+  const nzb = (/** @type {string} */ title, /** @type {number} */ n) => ({ title, kind: 'nzb', seeders: 0, nzbUrl: `https://aninzb.example/nzb/${n}`, host: 'aninzb', trusted: true })
+  const verified = nzb('[Grp] Lantern Gate - 01 [1080p]', 1)
+  // The listing verifier only doubts a volume (no episode stated) and contradicts a season-zero slot; the resolver admits both.
+  const doubted = nzb('[Grp] Lantern Gate Volume 01 [BD 1080p]', 2)
+  const contradicted = nzb('[Grp] Lantern Gate S00E01 [1080p]', 3)
+  assert.equal(listingRefusal(verified, target), null)
+  assert.equal(listingRefusal(doubted, target), UNREAD_DELIVERY_UNVERIFIED)
+  assert.equal(listingRefusal(contradicted, target), 'season_zero_for_non_extra')
+  // A torrent's doubt is its delivery walk's to settle by the files: the picker still ranks it.
+  assert.equal(listingRefusal({ ...doubted, kind: 'torrent' }, target), null)
+  // Without the catalog's literal titles nothing is proven, so no NZB is delivered.
+  assert.equal(listingRefusal(verified, { ...target, rawSearchTitles: undefined }), UNREAD_DELIVERY_UNVERIFIED)
+  for (const row of [doubted, contradicted]) {
+    assert.equal((await pickAcceptableRelease([row], target, usenet, {})).ok, false, row.title)
+    assert.equal(await hasAcceptableRelease([row], target, usenet, {}), false, row.title)
+  }
+  assert.equal((await pickAcceptableRelease([doubted, verified], target, usenet, {})).item?.title, verified.title)
+  // Delivery screens every NZB pick with the same check, before nyaa is asked about it.
+  /** @type {string[]} */
+  const asked = []
+  const confirmExists = async (/** @type {any} */ item) => { asked.push(item.title); return null }
+  const noRepick = async () => ({ ok: false, reason: 'no_acceptable_release' })
+  for (const [row, reason] of /** @type {Array<[any, string]>} */ ([[doubted, UNREAD_DELIVERY_UNVERIFIED], [contradicted, 'season_zero_for_non_extra']])) {
+    const screened = await screenNzbDelivery({ items: [row], target, settings: usenet, initialResult: { ok: true, item: row }, confirmExists, picker: noRepick })
+    assert.equal(screened.ok, false, row.title)
+    assert.equal(screened.attempts[0].reason, reason)
+  }
+  assert.deepEqual(asked, [])
+  const delivered = await screenNzbDelivery({ items: [verified], target, settings: usenet, initialResult: { ok: true, item: verified }, confirmExists, picker: noRepick })
+  assert.equal(delivered.ok, true)
+  assert.equal(delivered.result.item, verified)
+  assert.deepEqual(asked, [verified.title])
+})
+
+await okAsync('round 35 finish: a one-letter own title is a head a qualifier follows', async () => {
+  const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const q = tgt({ anilistId: 767, titles: ['Q'], rawSearchTitles: ['Q'], format: 'TV', episodes: 13, latestAired: 13, nextEpisode: 1 })
+  assert.equal((await resolve(q, '[Grp] Q - Return of Lanterns - 01 [720p].mkv')).reason, 'wrong_title_qualifier')
+  assert.equal((await resolve(q, '[Grp] Q - 01 [720p].mkv')).ok, true)
 })
 
 console.log(`\n${passed} assertions passed`)

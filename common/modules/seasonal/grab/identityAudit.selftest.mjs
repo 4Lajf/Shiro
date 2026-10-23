@@ -117,7 +117,9 @@
 // number is no run, a counted alias claims its own season only, `Specials N` and pinyin seasons, a film's bare chain slot, a
 // numbered extra's lone phrase), strict-title-v114 / strict-file-v121 (a marked or tagged run end, an extra's own format word),
 // strict-title-v115 (a bare count between a whole own name and the episode), strict-title-v116 / strict-file-v122 (review round 34,
-// fix pass 3: the target's native title in brackets is its own name).
+// fix pass 3: the target's native title in brackets is its own name), strict-title-v117 / strict-file-v123 (review round 35, fix pass
+// 2: a season span's episode, a native title whole, a spaced run's title text, a qualifier past every separator), strict-title-v118 /
+// strict-file-v124 (review round 35, fix pass 3: a codec spelled with a digit is copy).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -130,8 +132,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v116')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v122')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v118')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v124')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3334,5 +3336,11 @@ console.log('identity audit round 33 pass 2: a counted catalog season on a pack,
     seasonHint: 1, mappedSeason: 1, nextEpisode: 11, episodes: 12, relatedTitles: [{ id: 754, relationType: 'PREQUEL', format: 'TV', episodes: 12, year: 2010, titles: ['Lantern'] }] }
   assert.ok(!listing('[Grp] Lantern S2 - 11.mkv', part).uncertainties.includes('unproven_part_restart_episode'), 'the season its names call it')
   assert.ok(listing('[Grp] Lantern - 11.mkv', part).uncertainties.includes('unproven_part_restart_episode'), 'no part stated')
+}
+// A codec spelled with a digit (`HEVC2`, `AVC2`) is copy in a bracket of copy (`(1280x720 HEVC2 AAC)`); words beside it are a name's.
+{
+  const saga = { ...tv, anilistId: 755, nextEpisode: 4, episodes: 12 }
+  assert.equal(listing('Example Saga (1280x720 HEVC2 AAC) - 04.mkv', saga).verdict, 'verified', 'a bracket of copy')
+  assert.ok(listing('Example Saga (Other Tale HEVC2) - 04.mkv', saga).uncertainties.includes('unproven_title_qualifier'), 'words of a name beside it')
 }
 console.log('identity audit round 33 pass 3: a short-form file, a season its names call the part')
