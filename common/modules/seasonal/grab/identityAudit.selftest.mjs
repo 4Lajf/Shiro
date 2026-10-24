@@ -127,7 +127,8 @@
 // on an own native title is a word past one; a sole video of a one-work torrent; a bracket spelling an own title; an episode title
 // closes no name; a recap's word is a film's kind), strict-title-v126 / strict-file-v132 (review round 37, fix pass 3: a bracketed
 // year an own title is spelled across; a title running on from an own name spelled across a year; a subtitle after a year; a package
-// counting another installment over files naming no work).
+// counting another installment over files naming no work), strict-title-v127 / strict-file-v133 (review round 37 finish: a subtitle
+// after a translation or copy bracket, and a title running on across one; a decimal season states none).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -136,11 +137,11 @@ import { benchmarkRelatedTitleSnapshot, snapshotMediaIds, catalogOwnSeason, grou
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { absoluteFromMappings, allowedSearchEpisodes, aniListKeyedMappings, chainReadsOtherKey, countsOn, episodeRowAirDate, episodeTitleKeys, mappedEpisodeFromMappings, ownEpisodeRenumbering, ownMappedEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, sumPrequelEpisodes, targetCalendarFacts, weeklyReleaseFacts, zeroPrologueKey } from './episodeMapping.js'
 import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsOn, ownerOffAirAt, publishedWhileAiring, runEnd, sameYearOpening, sharedOpening, titleOpeningCuts, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
-import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
+import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v126')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v132')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v127')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v133')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -2224,13 +2225,6 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.ok(tvdb('[Grp] Example Saga S02E05 [1080p].mkv'), 'a season TVDB files the target before')
   assert.ok(!tvdb('[Grp] Example Saga S02E05 [1080p].mkv', { ...fifth, mappedSeason: 2, mappedEpisode: 5 }), 'TVDB\'s own season of the target')
 }
-// A named arc a title holds without its arc word is the target's (`The World God Only Knows - Goddesses Arc` of `...: Goddesses`).
-{
-  assert.equal(unownedNamedArc('The World God Only Knows - Goddesses Arc', ['The World God Only Knows: Goddesses']), null)
-  assert.equal(unownedNamedArc('The World God Only Knows - Goddesses Arc', ['The World God Only Knows']), 'Goddesses Arc', 'no title of the arc')
-  assert.equal(unownedNamedArc('Example Saga - Other Arc', ['Example Saga: Goddesses']), 'Other Arc', 'another arc')
-  assert.equal(unownedNamedArc('Example Saga - Megami-hen', ['Example Saga: Megami-hen']), null)
-}
 // ---- review round 24, fix pass 3 (strict-title-v81 / strict-file-v88 / audit-target-v43) ----------------------------
 // A catalog name closing a serial prequel's whole title with a number declares that season (`Haikyuu!! TO THE TOP 2` after
 // `Haikyuu!! TO THE TOP`: `… To the Top 2nd Season`).
@@ -3516,3 +3510,27 @@ console.log('identity audit round 37 pass 2: native episode titles and counts, a
   assert.equal(counted('[Grp] Example Saga [BD 1080p]'), 'verified', 'the own name')
 }
 console.log('identity audit round 37 pass 3: a year across an own title, a subtitle after a year, a counted package')
+
+// ---- review round 37 finish (strict-title-v127 / strict-file-v133) ----------------------------------------------------------------
+// A subtitle a separator sets after a translation or copy bracket is a qualifier (`Show (English Title) - Arc - 04`), its arc word aside
+// when an own title holds the arc; a title running on from an own name is spelled across such a bracket (the sibling it names). A decimal
+// season (`[Season 1,75]`) states no integer season: the subtitle after it is a bare name's, and copy after the subtitle is no name.
+{
+  const titles = ['Example Saga', 'Example Legend Story']
+  const saga = { ...tv, nextEpisode: 4, episodes: 26, latestAired: 26, titles, rawSearchTitles: titles, sequelChain: [{ id: 693, titles: ['Example Saga: Holiday-hen'] }] }
+  assert.equal(listing('[Grp] Example Saga (Example Legend Story) - 04 [1080p].mkv', saga).verdict, 'verified', 'the translation alone')
+  assert.notEqual(listing('[Grp] Example Saga (Example Legend Story) - Train Arc - 04 [1080p].mkv', saga).verdict, 'verified', 'a subtitle after the translation')
+  assert.notEqual(listing('[Grp] Example Saga (BD) - Train Arc - 04 [1080p].mkv', saga).verdict, 'verified', 'a subtitle after copy')
+  assert.ok(listing('[Grp] Example Saga (Example Legend Story) - Holiday-hen - 04 [1080p].mkv', saga).conflicts.includes('wrong_sibling:693'), 'the sibling across it')
+  assert.equal(listing('[Grp] Example Saga (Example Legend Story) - Dual Audio - 04 [1080p].mkv', saga).verdict, 'verified', 'copy after the translation')
+  const arc = { ...saga, titles: [...titles, 'Example Saga: Goddesses'], rawSearchTitles: [...titles, 'Example Saga: Goddesses'] }
+  assert.equal(listing('[Grp] Example Saga (Example Legend Story) - Goddesses Arc - 04 [1080p].mkv', arc).verdict, 'verified', 'an own arc')
+  assert.equal(seasonTokenFromReleaseTitle('Example Saga [Season 1,75] - Other Tale'), null)
+  assert.equal(seasonTokenFromReleaseTitle('Example Saga [Season 1] - Other Tale'), 1)
+  const second = { ...saga, nextEpisode: 2 }
+  assert.notEqual(listing('[Grp] Example Saga [Season 1,75] - Other Tale (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a decimal season and its subtitle')
+  const pack = (root) => manifestProof(root, second, { infoHash: hash, name: root, files: ['01 - First Night', '02 - Second Night', '03 - Third Night'].map((n) => ({ path: `${root}/${n}.mkv`, length: 4e8 })) }).verdict
+  assert.notEqual(pack('[Grp] Example Saga [Season 1,75] - Other Tale (BD, 720p)'), 'verified', 'a decimal season package')
+  assert.equal(listing('[Grp] Example Saga [Season 1] - Other Tale (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a part name after the own season')
+}
+console.log('identity audit round 37 finish: a subtitle after a translation or copy, a title across it, a decimal season')

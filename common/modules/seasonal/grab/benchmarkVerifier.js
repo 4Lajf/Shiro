@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v126'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v127'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v132'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v133'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1625,9 +1625,10 @@ function siblingEvidence (releaseTitle, target, published = null) {
   if (!named.length) return null
   const forms = [foldAlnum(releaseTitle), foldAlnum(stripReleaseNoise(releaseTitle))].filter(Boolean)
   const targetKeys = targetAliases(target).flatMap((alias) => [alias.key, alias.bodyKey]).filter(Boolean)
-  // A bracketed year qualifies the own name it closes (`Fruits Basket (2019) - The Final Season`): a title running on from an own
-  // name is spelled across it.
-  const unyeared = String(releaseTitle).replace(/\s*[([](?:19|20)\d{2}[)\]]/g, ' ')
+  // A bracketed year, translation or copy qualifies the own name it closes (`Fruits Basket (2019) - The Final Season`, `Kimetsu no
+  // Yaiba (Demon Slayer) - Yuukaku-hen`): a title running on from an own name is spelled across it.
+  const unyeared = String(releaseTitle).replace(/\s*[([]([^()[\]]+)[)\]]/g, (group, text) => /^(?:19|20)\d{2}$/.test(text) || isTechnicalBracketContent(text, target) ||
+    ownTranslation(text, target) ? ' ' : group)
   // A prequel's name beside the target's own season stated names the target (`prequelSeasonNames`).
   const stated = seasonTokenFromReleaseTitle(releaseTitle)
   const prequelNamesTarget = new Set(stated > 1 && (stated === benchmarkSeasonHint(target) || ownDeclaredSeason(target, stated))
@@ -2871,32 +2872,34 @@ function unexplainedNameQualifier (line, target) {
   // One bracket, or several in a row of which only those in native script are read (`Show (2016) (<native> 2) - 05`; Latin ones among
   // several are a group's or copy: `Show [Simuldub] [Funi-DL] - 10`); several after a name that states its episode already are its copy
   // (`Show - S02E09 (BD) (Dual Audio) | Other - 09`).
-  const m = /^\s*([^[(（【\]]+?)((?:\s*[(（[][^()（）[\]]+[)）\]])+)([^[(（【\]]*?)\s*(?:[-–—~]\s*\d(?!\d*-\p{L})|#\d|\b(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/iu.exec(s)
+  // (Brackets after the name's own words are its copy: `Show [Season 1,75] - Sub (BD, 720p) - 02`.)
+  const m = /^\s*([^[(（【\]]+?)((?:\s*[(（[][^()（）[\]]+[)）\]])+)([^[(（【\]]*?)(?:\s*[(（[][^()（）[\]]*[)）\]])*\s*(?:[-–—~]\s*\d(?!\d*-\p{L})|#\d|\b(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/iu.exec(s)
   const own = new Set(allTargetTitles(target).flatMap(titleWords))
   if (!m) return unownedFilmSubtitle(s, target, own)
   const several = /[(（[][^(（[]*[(（[]/.test(m[2])
   if (several && /\bS\d{1,2}E\d|\s[-–—~]\s*\d/i.test(m[1])) return null
-  // Title text resumed after the bracket (`Show [Tag] Other Work - 01`) is part of the name, as is a subtitle a separator sets after a
-  // year closing the brackets (`Show (2014) - Arc - 03`, `Show (TV) (2015) ~ Arc 2 ~ - 03`, a number opening a word: `- 100-nen Quest -
-  // 03`), copy and listings aside (`- Dual Audio - 05`, `- OVA + EXTRAS`); after another bracket it is a subtitle the other gates read
-  // (`Show (Season 1) - Part Name`).
+  // Title text resumed after the bracket (`Show [Tag] Other Work - 01`) is part of the name, as is a subtitle a separator sets after
+  // brackets closing in a year, a translation or copy (`Show (2014) - Arc - 03`, `Show (English Title) - Arc - 03`, `Show (TV) (2015) ~
+  // Arc 2 ~ - 03`, a number opening a word: `- 100-nen Quest - 03`), copy and listings aside (`- Dual Audio - 05`, `- OVA + EXTRAS`);
+  // after a season or a part it is a subtitle the season gates read (`Show (Season 1) - Part Name`). A decimal season (`[Season 1,75]`)
+  // states none: an installment between two.
   // A season marker after it (`Show (TV) S03 - 20`, `Show (2022) 1st Season - 23`) is the season gates' to read.
   const rest = m[3].replace(/\b(?:S\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season|season\s*\d{1,2})\b/gi, ' ')
   const after = rest.replace(/^\s*[-–—~:|]\s*/, '')
-  const dated = after !== rest && /[([](?:19|20)\d{2}[)\]]$/.test(m[2])
-  const resumed = (several && !dated) || (after !== rest && (!dated || /\+/.test(m[3]) || isTechnicalBracketContent(after, target) ||
+  const seasonal = (text) => seasonTokenFromReleaseTitle(text) != null || releaseSeasonSpan(text) || partSplitNumber(text) > 0
+  const set = after !== rest && !seasonal(/([^()（）[\]]+)[)）\]]\s*$/.exec(m[2])[1])
+  const resumed = (several && !set) || (after !== rest && (!set || /\+/.test(m[3]) || isTechnicalBracketContent(after, target) ||
     titleWords(after).every((word) => !/\p{L}/u.test(word) || PACKAGING_WORD.test(word)))) ? []
-    : titleWords(rest).filter((word) => /\p{L}/u.test(word) || (dated && /^[2-9]$/.test(word)))
-  if (resumed.some((word) => !own.has(word))) return m[3].trim()
+    : titleWords(rest).filter((word) => /\p{L}/u.test(word) || (set && /^[2-9]$/.test(word)))
+  // (An arc's word closes an own name as much: `Show (Other Name) - Goddesses Arc - 03` of `Show: Goddesses`.)
+  if (resumed.some((word) => !own.has(word) && !/^(?:arc|hen)$/i.test(word))) return m[3].trim()
   return [...m[2].matchAll(/[(（[]([^()（）[\]]+)[)）\]]/g)].map((group) => group[1].trim()).find((text) => {
     if (several && !HAS_CJK.test(text)) return false
     // `(S01 + S02 + Movie)` lists a package's contents, not a name; a two-letter capital code
     // (`(CA)`, `(JP)`) is a group's language or region tag.
     if (!/\p{L}/u.test(text) || /\s[+&]|[+&]\s*\d/.test(text) || /^[A-Z]{2}$/.test(text) || isTechnicalBracketContent(text)) return false
-    if (seasonTokenFromReleaseTitle(text) != null || releaseSeasonSpan(text) || partSplitNumber(text) > 0) return false
-    // Packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files. An own title's letters, its words split otherwise (`(Days
-    // with my Step Sister)` of `Days with My Stepsister`), are its translation.
-    if (foldAlnum(text).length >= 8 && allTargetTitles(target).some((title) => foldAlnum(title).includes(foldAlnum(text)))) return false
+    // A season or a part is the season gates' to read; packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
+    if (seasonal(text) || ownTranslation(text, target)) return false
     const words = titleWords(text).filter((word) => /\p{L}/u.test(word) && !PACKAGING_WORD.test(word))
     // Own words in native script that no title of the target's spells whole (`(バクマン。2)`, `(けいおん!!)`): a sequel's name.
     return words.length > 0 && (!words.every((word) => own.has(word)) || (HAS_CJK.test(text) &&
@@ -2904,6 +2907,8 @@ function unexplainedNameQualifier (line, target) {
   }) ?? null
 }
 
+/** An own title's letters, its words split otherwise (`(Days with my Step Sister)` of `Days with My Stepsister`): its translation. */
+const ownTranslation = (text, target) => foldAlnum(text).length >= 8 && allTargetTitles(target).some((title) => foldAlnum(title).includes(foldAlnum(text)))
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
 const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 /**
@@ -4799,7 +4804,7 @@ export function explicitSegmentSeasons (value) {
   }
   const patterns = [
     /\bS0*(\d{1,2})(?=\s*(?:E\d{1,3}|[-–—:]|\b))/gi,
-    /\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})\b/gi,
+    /\b(?:seasons?|saison|stagione|temporada|staffel)\s*0*(\d{1,2})(?![.,]\d)\b/gi,
     /\b0*(\d{1,2})(?:st|nd|rd|th)\s+season\b/gi,
     /\b0*(\d{1,2})x0*\d{1,3}\b/gi
   ]
