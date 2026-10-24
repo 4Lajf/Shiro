@@ -128,7 +128,9 @@
 // closes no name; a recap's word is a film's kind), strict-title-v126 / strict-file-v132 (review round 37, fix pass 3: a bracketed
 // year an own title is spelled across; a title running on from an own name spelled across a year; a subtitle after a year; a package
 // counting another installment over files naming no work), strict-title-v127 / strict-file-v133 (review round 37 finish: a subtitle
-// after a translation or copy bracket, and a title running on across one; a decimal season states none).
+// after a translation or copy bracket, and a title running on across one; a decimal season states none), strict-title-v128 /
+// strict-file-v134 (review round 38, fix pass 1: a subtitle after any run of own-name copy brackets or a season bracket, a title
+// running on across such a run letter for letter too).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -140,8 +142,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v127')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v133')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v128')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v134')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3531,7 +3533,8 @@ console.log('identity audit round 37 pass 3: a year across an own title, a subti
   assert.notEqual(listing('[Grp] Example Saga [Season 1,75] - Other Tale (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a decimal season and its subtitle')
   const pack = (root) => manifestProof(root, second, { infoHash: hash, name: root, files: ['01 - First Night', '02 - Second Night', '03 - Third Night'].map((n) => ({ path: `${root}/${n}.mkv`, length: 4e8 })) }).verdict
   assert.notEqual(pack('[Grp] Example Saga [Season 1,75] - Other Tale (BD, 720p)'), 'verified', 'a decimal season package')
-  assert.equal(listing('[Grp] Example Saga [Season 1] - Other Tale (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a part name after the own season')
+  assert.notEqual(listing('[Grp] Example Saga [Season 1] - Other Tale (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a subtitle after the own season')
+  assert.equal(listing('[Grp] Example Saga [Season 1] - Part 1 (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a part label after the own season')
   // Copy closing a volume's name is no subtitle (`Show (English Title) Vol.2 (BD)/Show - 04.mkv`), nor is a volume after another
   // bracket (`Show (Arc Name) - Vol.2 [BD]`); a title running on across a bracket does so word for word (`Show (English Dub) - S01E04`
   // spells no sibling `Show S`).
@@ -3542,3 +3545,27 @@ console.log('identity audit round 37 pass 3: a year across an own title, a subti
   assert.ok(!listing('[Grp] Example Saga (English Dub) - S01E04 [1080p].mkv', lettered).conflicts.some((c) => c.startsWith('wrong_sibling')), 'no sibling across the copy')
 }
 console.log('identity audit round 37 finish: a subtitle after a translation or copy, a title across it, a decimal season')
+
+// ---- review round 38, fix pass 1 (strict-title-v128 / strict-file-v134) ----------------------------------------------------------
+// A subtitle a separator sets after ANY run of brackets each only qualifying the own name (a year, a decimal season, release copy, an
+// own title's translation, own words or an own title's initials) or stating a season is a qualifier, a season's part or cour label
+// aside; a title running on from an own name is spelled across such a run, word for word and letter for letter.
+{
+  const titles = ['Example Saga', 'Example Legend Story']
+  const saga = { ...tv, nextEpisode: 4, episodes: 26, latestAired: 26, titles, rawSearchTitles: titles, sequelChain: [{ id: 693, titles: ['Example Saga: Holiday-hen'] }] }
+  for (const line of ['(2019) (Example Legend Story) - Train Arc', '(Example Legend Story) (Dub) - Train Arc', '(Example Legend Story) [Dual Audio] - Harbor District Arc',
+    '(ELS) - Train Arc', '(Season 1) - Train Arc', '(TV) - Harbor District Arc', '(Saga) - Train Arc', '(Example Legend Story) (TV) - Harbor District Arc',
+    '(Example Legend Story) [BD] [1080p] - Smith Village Arc', '(Example Legend Story) (Dub) - The Final Season', '(Season 1) - The Final Season',
+    '(Example Legend Story) (Dub) - Heroes Rising', '(Season 1) - Vigilantes', '(Saga) - Ultra Romantic']) {
+    assert.notEqual(listing(`[Grp] Example Saga ${line} - 04 [1080p].mkv`, saga).verdict, 'verified', `a subtitle after ${line}`)
+  }
+  for (const line of ['(Example Legend Story) (Dub)', '(Example Legend Story) [BD] [1080p]', '(Season 1) - Part 1', '(Season 1) - Legend Story', '(ELS) (Dub) - Dual Audio']) {
+    assert.equal(listing(`[Grp] Example Saga ${line} - 04 [1080p].mkv`, saga).verdict, 'verified', `no subtitle after ${line}`)
+  }
+  assert.ok(listing('[Grp] Example Saga (Example Legend Story) (Dub) - Holiday-hen - 04 [1080p].mkv', saga).conflicts.includes('wrong_sibling:693'), 'the sibling across a run')
+  // `Example Mahou Club` spells `Example: Maho Club` word for word (long vowels single), not letter for letter: no sibling.
+  const club = { ...tv, nextEpisode: 3, episodes: 13, latestAired: 13, titles: ['Example Mahou Club 2', 'Example 2'], rawSearchTitles: ['Example Mahou Club 2', 'Example 2'],
+    relatedTitles: [{ id: 695, relationType: 'PREQUEL', format: 'TV', titles: ['Example Mahou Club', 'Example: Maho Club'] }] }
+  assert.ok(!listing('[Grp] Example Mahou Club (Dual Audio) 2 - 03 [1080p].mkv', club).conflicts.some((c) => c.startsWith('wrong_sibling')), 'no sibling by a long vowel')
+}
+console.log('identity audit round 38 pass 1: a subtitle after a bracket run, a title across it letter for letter')
