@@ -3532,5 +3532,13 @@ console.log('identity audit round 37 pass 3: a year across an own title, a subti
   const pack = (root) => manifestProof(root, second, { infoHash: hash, name: root, files: ['01 - First Night', '02 - Second Night', '03 - Third Night'].map((n) => ({ path: `${root}/${n}.mkv`, length: 4e8 })) }).verdict
   assert.notEqual(pack('[Grp] Example Saga [Season 1,75] - Other Tale (BD, 720p)'), 'verified', 'a decimal season package')
   assert.equal(listing('[Grp] Example Saga [Season 1] - Other Tale (BD, 720p) - 02.mkv', second).verdict, 'verified', 'a part name after the own season')
+  // Copy closing a volume's name is no subtitle (`Show (English Title) Vol.2 (BD)/Show - 04.mkv`), nor is a volume after another
+  // bracket (`Show (Arc Name) - Vol.2 [BD]`); a title running on across a bracket does so word for word (`Show (English Dub) - S01E04`
+  // spells no sibling `Show S`).
+  const volume = (root) => manifestProof(root, saga, { infoHash: hash, name: root, files: [3, 4].map((n) => ({ path: `${root}/[Grp] Example Saga - 0${n} (BD 1080p).mkv`, length: 4e8 })) }).verdict
+  assert.equal(volume('[Grp] Example Saga (Example Legend Story) Vol.2 (BD 1080p)'), 'verified', 'a volume after the translation')
+  assert.equal(volume('[Grp] Example Saga (Harbor Town) - Vol.2 [BD][1080p]'), 'verified', 'a volume after another bracket')
+  const lettered = { ...saga, relatedTitles: [{ id: 694, relationType: 'SEQUEL', format: 'TV', titles: ['Example Saga S'] }] }
+  assert.ok(!listing('[Grp] Example Saga (English Dub) - S01E04 [1080p].mkv', lettered).conflicts.some((c) => c.startsWith('wrong_sibling')), 'no sibling across the copy')
 }
 console.log('identity audit round 37 finish: a subtitle after a translation or copy, a title across it, a decimal season')

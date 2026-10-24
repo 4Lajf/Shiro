@@ -1661,11 +1661,13 @@ function siblingEvidence (releaseTitle, target, published = null) {
       // A later part's title only word for word (`Sailor Moon S` is not spelled by `Sailor Moon Season 01`).
       // A count closing the name, word for word, with no dash before it is the name's (`Show 2 [BD]`), as one before a pack word
       // (`Show - 2 - Batch`); the name runs up to the first bracket after the group's.
-      const closed = /\d$/.test(key) && ` ${latinWords(leafName(releaseTitle).replace(/^(?:\s*[[(][^\])]*[\])])+/, '').split(/[[(]/)[0]
-        .replace(/\s[-–—~]\s*\d+(?!\s*[-–—]\s*(?:batch|complete)\b)/gi, ' ')).join(' ')} `.includes(` ${latinWords(alias).join(' ')} `)
+      // (Across a bracket, word for word: `Show (English Dub) - S03E03` spells no `Show S`.)
+      const spelled = (line) => ` ${latinWords(line).join(' ')} `.includes(` ${latinWords(alias).join(' ')} `)
+      const closed = /\d$/.test(key) && spelled(leafName(releaseTitle).replace(/^(?:\s*[[(][^\])]*[\])])+/, '').split(/[[(]/)[0]
+        .replace(/\s[-–—~]\s*\d+(?!\s*[-–—]\s*(?:batch|complete)\b)/gi, ' '))
       if ((closed || (/\d$/.test(key) ? [foldAlnum(releaseIdentityHeadline(releaseTitle))] : forms).some((form) => pattern.test(form)) ||
-        (targetKeys.some((own) => key.length > own.length && key.startsWith(own)) && pattern.test(foldAlnum(/\d$/.test(key) ? releaseIdentityHeadline(unyeared) : unyeared)))) &&
-        (related.includes(relatedTarget) || [releaseTitle, unyeared].some((line) => ` ${latinWords(line).join(' ')} `.includes(` ${latinWords(alias).join(' ')} `)))) {
+        (targetKeys.some((own) => key.length > own.length && key.startsWith(own)) && spelled(/\d$/.test(key) ? releaseIdentityHeadline(unyeared) : unyeared))) &&
+        (related.includes(relatedTarget) || [releaseTitle, unyeared].some(spelled))) {
         return { id: Number(relatedTarget.id) || null, alias }
       }
     }
@@ -2852,7 +2854,7 @@ function bonusEpisodeSlot (target, line, statedSeason, number) {
 // A closing run of symbols that are not letters, digits or ordinary punctuation (`▽`, `☆`, `♪`).
 const CLOSING_SYMBOL_MARK = /([^\p{L}\p{N}\p{M}\s!?.,:;'"()[\]\-–—~&+/]+)\s*$/u
 
-const PACKAGING_WORD = /^(?:of|ep|eps|epi|vol|vols|volume|volumes|disc|discs|disk|cd|dvd\d*|bd\d*|box|set|batch|complete|end|fin|v\d+)$/i
+const PACKAGING_WORD = /^(?:of|ep|eps|epi|vol|vols|volume|volumes|disc|discs|disk|cd|dvd\d*|bd\d*|box|set|batch|complete|unofficial|end|fin|v\d+)$/i
 
 /**
  * A bracketed qualifier between the work name and the episode number (`Show (Zoku-hen) - 03`)
@@ -2872,34 +2874,36 @@ function unexplainedNameQualifier (line, target) {
   // One bracket, or several in a row of which only those in native script are read (`Show (2016) (<native> 2) - 05`; Latin ones among
   // several are a group's or copy: `Show [Simuldub] [Funi-DL] - 10`); several after a name that states its episode already are its copy
   // (`Show - S02E09 (BD) (Dual Audio) | Other - 09`).
-  // (Brackets after the name's own words are its copy: `Show [Season 1,75] - Sub (BD, 720p) - 02`.)
-  const m = /^\s*([^[(（【\]]+?)((?:\s*[(（[][^()（）[\]]+[)）\]])+)([^[(（【\]]*?)(?:\s*[(（[][^()（）[\]]*[)）\]])*\s*(?:[-–—~]\s*\d(?!\d*-\p{L})|#\d|\b(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/iu.exec(s)
+  // (Brackets after a subtitle a separator sets are its copy: `Show [Season 1,75] - Sub (BD, 720p) - 02`.)
+  const m = /^\s*([^[(（【\]]+?)((?:\s*[(（[][^()（）[\]]+[)）\]])+)([^[(（【\]]*?)((?<=[)）\]]\s*[-–—~:|][^[(（【\])）]*)(?:\s*[(（[][^()（）[\]]*[)）\]])+)?\s*(?:[-–—~]\s*\d(?!\d*-\p{L})|#\d|\b(?:EP?|Episode|Ep\.)\s*\d|S\d{1,2}E\d)/iu.exec(s)
   const own = new Set(allTargetTitles(target).flatMap(titleWords))
   if (!m) return unownedFilmSubtitle(s, target, own)
   const several = /[(（[][^(（[]*[(（[]/.test(m[2])
   if (several && /\bS\d{1,2}E\d|\s[-–—~]\s*\d/i.test(m[1])) return null
   // Title text resumed after the bracket (`Show [Tag] Other Work - 01`) is part of the name, as is a subtitle a separator sets after
-  // brackets closing in a year, a translation or copy (`Show (2014) - Arc - 03`, `Show (English Title) - Arc - 03`, `Show (TV) (2015) ~
-  // Arc 2 ~ - 03`, a number opening a word: `- 100-nen Quest - 03`), copy and listings aside (`- Dual Audio - 05`, `- OVA + EXTRAS`);
-  // after a season or a part it is a subtitle the season gates read (`Show (Season 1) - Part Name`). A decimal season (`[Season 1,75]`)
-  // states none: an installment between two.
+  // brackets closing in a year (`Show (2014) - Arc - 03`, `Show (TV) (2015) ~ Arc 2 ~ - 03`, a number opening a word: `- 100-nen Quest -
+  // 03`) or after one bracket of a translation, copy or a decimal season (`Show (English Title) - Arc - 03`, `Show (BD) - Arc - 03`, `Show
+  // [Season 1,75] - Sub`: an installment between two), copy and listings aside (`- Dual Audio - 05`, `- OVA + EXTRAS`); after another
+  // bracket it is a subtitle the other gates read (`Show (Season 1) - Part Name`, `Show (Arc Name) - Vol.09`).
   // A season marker after it (`Show (TV) S03 - 20`, `Show (2022) 1st Season - 23`) is the season gates' to read.
   const rest = m[3].replace(/\b(?:S\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season|season\s*\d{1,2})\b/gi, ' ')
   const after = rest.replace(/^\s*[-–—~:|]\s*/, '')
-  const seasonal = (text) => seasonTokenFromReleaseTitle(text) != null || releaseSeasonSpan(text) || partSplitNumber(text) > 0
-  const set = after !== rest && !seasonal(/([^()（）[\]]+)[)）\]]\s*$/.exec(m[2])[1])
+  const last = /([^()（）[\]]+)[)）\]]\s*$/.exec(m[2])[1]
+  const set = after !== rest && (/^(?:19|20)\d{2}$/.test(last) || (!several && (/\d[.,]\d/.test(last) || ownTranslation(last, target) || isTechnicalBracketContent(last, target))))
   const resumed = (several && !set) || (after !== rest && (!set || /\+/.test(m[3]) || isTechnicalBracketContent(after, target) ||
     titleWords(after).every((word) => !/\p{L}/u.test(word) || PACKAGING_WORD.test(word)))) ? []
     : titleWords(rest).filter((word) => /\p{L}/u.test(word) || (set && /^[2-9]$/.test(word)))
   // (An arc's word closes an own name as much: `Show (Other Name) - Goddesses Arc - 03` of `Show: Goddesses`.)
   if (resumed.some((word) => !own.has(word) && !/^(?:arc|hen)$/i.test(word))) return m[3].trim()
+  if (m[4]) return null
   return [...m[2].matchAll(/[(（[]([^()（）[\]]+)[)）\]]/g)].map((group) => group[1].trim()).find((text) => {
     if (several && !HAS_CJK.test(text)) return false
     // `(S01 + S02 + Movie)` lists a package's contents, not a name; a two-letter capital code
     // (`(CA)`, `(JP)`) is a group's language or region tag.
     if (!/\p{L}/u.test(text) || /\s[+&]|[+&]\s*\d/.test(text) || /^[A-Z]{2}$/.test(text) || isTechnicalBracketContent(text)) return false
-    // A season or a part is the season gates' to read; packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
-    if (seasonal(text) || ownTranslation(text, target)) return false
+    if (seasonTokenFromReleaseTitle(text) != null || releaseSeasonSpan(text) || partSplitNumber(text) > 0) return false
+    // Packaging (`(ep. 1-2 of 2)`, `(Vol. 3)`) counts nothing but files.
+    if (ownTranslation(text, target)) return false
     const words = titleWords(text).filter((word) => /\p{L}/u.test(word) && !PACKAGING_WORD.test(word))
     // Own words in native script that no title of the target's spells whole (`(バクマン。2)`, `(けいおん!!)`): a sequel's name.
     return words.length > 0 && (!words.every((word) => own.has(word)) || (HAS_CJK.test(text) &&
