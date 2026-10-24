@@ -136,7 +136,9 @@
 // every key carries the slot's TVDB number; a catalog name's second season settles a stated first; a prequel's name counted on by
 // its own count), strict-title-v130 / strict-file-v136 (review round 38, fix pass 3: a part named as its prequel's season while no
 // sequel had premiered; a title of plain words opens before its last word; a bracket's remake word or relation qualifier is the
-// verifier's to read).
+// verifier's to read), strict-title-v131 / strict-file-v137 (review round 38 finish: a line is read as its bracket's name only when
+// the head it drops states no installment, is no related work's title but a prequel's or parent's and names no sibling; the line as
+// written keeps its conflicts and doubts).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -148,8 +150,8 @@ import { competingOwners, countedKeyNumber, releaseTitlePrefix, explicitTitleYea
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v130')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v136')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v131')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v137')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3639,3 +3641,27 @@ assert.ok(!titleOpeningCuts('Example Long Saga Words OVA').includes('Example Lon
 assert.ok(!titleOpeningCuts('Example Long Saga [Words]').includes('Example Long Saga'))
 assert.ok(!titleOpeningCuts('Example Long Saga 1st Season').includes('Example Long Saga 1st'))
 console.log('identity audit round 38 pass 3: a part named as its prequel\'s season, a title opening before its last word')
+
+// ---- review round 38, finish (strict-title-v131 / strict-file-v137) --------------------------------------------------------------
+// A line is read as the name its bracket holds only when the head it drops states no installment (a season, a part, a closing count
+// or roman numeral, closing marks: `Danmachi IV (Danmachi) - 04`, `3-gatsu no Lion 2 (March comes in like a lion) - 04`), is no
+// related work's title but a prequel's or parent's (`Symphogear G (Symphogear) - 05`) and names no sibling (`Kyoto Fujouou-hen (Blue
+// Exorcist) - 05`); the line as written keeps its conflicts and doubts. The bracket name a franchise head opens stays read.
+{
+  const titles = ['Example Saga', 'Example Legend']
+  const first = { ...tv, nextEpisode: 4, episodes: 25, latestAired: 25, titles, rawSearchTitles: titles,
+    relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor Saga', 'Example Saga G'] }] }
+  for (const head of ['Example Saga IV', 'Example Saga II', 'Example Saga 2', 'Example Saga 2nd Season', 'Example Saga Part 2', 'Example Saga S2', 'Example Saga!!',
+    'Example Saga: Harbor-hen', 'Example Legend: Harbor Saga', 'Example Saga G', 'Example Saga Harbor-hen']) {
+    assert.notEqual(listing(`[Grp] ${head} (Example Legend) - 04 [1080p].mkv`, first).verdict, 'verified', `a later installment's head: ${head}`)
+  }
+  assert.notEqual(listing('3-gatsu Example 2 (Example Legend) - 04 vostfr (1920x1080 x264 8bit AAC)', first).verdict, 'verified', 'a count closing the head')
+  assert.ok(listing('[Grp] Example Saga G (Example Legend) - 04 [1080p].mkv', first).conflicts.includes('wrong_sibling:2'), 'the sequel the head names')
+  const arc = { ...tv, anilistId: 2, nextEpisode: 4, episodes: 12, latestAired: 12, titles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor Saga'],
+    rawSearchTitles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor Saga'], relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 25, titles }] }
+  assert.equal(listing('[Grp] Example Legends (Example Saga) - Harbor Hen - 04 [1080p].mkv', arc).verdict, 'verified', 'a franchise head spelled loosely')
+  assert.notEqual(listing('[Grp] Example Legend 2 (Example Saga) - Harbor Hen - 04 [1080p].mkv', arc).verdict, 'verified', 'a head stating a count')
+  const named = { ...arc, relatedTitles: [...arc.relatedTitles, { id: 3, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Legend'] }] }
+  assert.notEqual(listing('[Grp] Example Legend (Example Saga) - Harbor Hen - 04 [1080p].mkv', named).verdict, 'verified', 'a head a sequel is titled')
+}
+console.log('identity audit round 38 finish: the bracket name read only past a head stating no installment')
