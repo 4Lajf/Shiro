@@ -458,7 +458,7 @@ const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$
 // Where a release line's work name ends: an episode or season marker, a bracket, or a resolution / source tag. A bare number does not
 // end it (`Mobile Suit Gundam 0083`). A dashed number the name's own words run on from to a later dashed number is the name's (`Fairy
 // Tail - 100 Years Quest - 01`), and so is a four-digit one right before it (`Meiji Gekken - 1874 - 01`).
-const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?!\d{3}\s+[-–—~]\s*\d)|\bS\d{1,2}(?:E\d{1,4}(?:v\d)?)?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
+const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?!\d{3}\s+[-–—~]\s*\d)|\bS\d{1,2}(?:E\d{1,4}(?:v\d)?)?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|(?<=\w)\[|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
 
 /**
  * The work name a release line leads with, the way a release parser reads it: leading group

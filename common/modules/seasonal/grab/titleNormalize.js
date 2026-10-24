@@ -4017,7 +4017,7 @@ function stripNonBracketNoise (text) {
     // Trailing fansub episode dashes: "Show - 01" / "Show - 13v2"
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
     // Unbracketed tech tokens (ToonsHub-style flat names)
-    .replace(/\b(?:\d{3,4}p|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|VOSTFR|VOSTF|VFF?|VFQ|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
+    .replace(/\b(?:\d{3,4}p|\d{2,3}(?:\.\d+)?fps|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|VOSTFR|VOSTF|VFF?|VFQ|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
     .replace(/\.(?:mkv|mp4|avi|ts|m2ts|webm)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()

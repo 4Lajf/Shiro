@@ -375,6 +375,8 @@ export function episodesFromFileName (name, opts = {}) {
     .replace(/\.(?!EP\d{1,3}$)[a-z0-9]{2,4}$/i, '')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\([^)]*\)/g, ' ')
+    // A frame rate (`143.8561fps`) counts no episode.
+    .replace(/\b\d{2,3}(?:\.\d+)?fps\b/gi, ' ')
 
   // `EP03` / `Ep3` glued to the number: the bare scan below needs a delimiter on both
   // sides, so `FLCL.EP3(...)` and `Brotherhood - Ep01 [...]` parse as nothing at all.
