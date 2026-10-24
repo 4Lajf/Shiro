@@ -53,6 +53,8 @@ function continuousAbsolute (row, run) {
   return absolute != null && season != null && absolute > season && absolute - season < run ? season : absolute
 }
 
+/** The regular (numbered) rows of an ani.zip episode map, as [key, row] pairs. */
+const numberedRows = (rows) => Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
 const absoluteNumberOf = (row) => Number(row?.absoluteEpisodeNumber) > 0 ? Number(row.absoluteEpisodeNumber) : null
 const tvdbSlotOf = (row) => Number(row?.episodeNumber) > 0 ? [row?.seasonNumber, Number(row.episodeNumber)] : null
 
@@ -820,7 +822,7 @@ export function sceneNumberingFromMappings (mappings, episode) {
   const k = Number(episode)
   if (!rows || typeof rows !== 'object' || !Number.isInteger(k) || k < 1) return null
   const row = rows[k]
-  const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
+  const regular = numberedRows(rows)
     .map(([key, value]) => ({ key: Number(key), season: Number(value?.seasonNumber), episode: Number(value?.episodeNumber), row: value }))
   const numbered = regular.filter((r) => Number.isInteger(r.season) && r.season >= 1 && Number.isInteger(r.episode) && r.episode >= 1)
   // A key TVDB numbers ahead of AniList within its season (segment numbering, `Robot Girls Z` keys at E1/E4/E7; a key TVDB
@@ -1155,7 +1157,7 @@ export function episodeTitleKeys (mappings, episode) {
   const other = [...keys].filter(([folded, key]) => key != null && key !== String(k) &&
     (!/^\d+$/.test(key) || Math.abs(Number(key) - k) <= EPISODE_TITLE_WINDOW) &&
     !own.some((title) => title.includes(folded) || (title.length >= 6 && folded.includes(title)))).map(([folded]) => folded)
-  const regular = Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => String(row?.title?.en || row?.title?.['x-jat'] || ''))
+  const regular = numberedRows(rows).map(([, row]) => String(row?.title?.en || row?.title?.['x-jat'] || ''))
   const share = (re) => regular.filter((title) => re.test(title)).length / (regular.length || 1)
   const split = regular.length >= 100 && share(/\s\/\s/) >= 0.8 ? 'segments' : share(/^part\s*[12]\s*:/i) > 0.5 ? 'parts' : null
   // The numbers AniDB's specials and other episodes of the entry carry (`S1`, `O1`): a group may number one so.
@@ -1164,14 +1166,14 @@ export function episodeTitleKeys (mappings, episode) {
   // Those first released after the last regular key aired are disc episodes (`disc`), sitting among the regular ones on the
   // discs, where a disc rip may number them in sequence.
   const day = (row) => Date.parse(episodeRowAirDate(row) || '')
-  const last = Math.max(...Object.entries(rows).filter(([key]) => /^\d+$/.test(key)).map(([, row]) => day(row)).filter(Number.isFinite))
+  const last = Math.max(...numberedRows(rows).map(([, row]) => day(row)).filter(Number.isFinite))
   const places = Object.entries(rows).filter(([key]) => /^S\d+$/i.test(key))
     .map(([, row]) => ({ at: Number(/\bEpisode\s+(\d{1,4}\.\d{1,2})\b/i.exec(String(row?.title?.en || ''))?.[1]), disc: day(row) > last + AIRDATE_MARGIN_MS }))
     .filter(({ at }) => at > 0 && at % 1 !== 0).sort((a, b) => a.at - b.at)
   const inserted = places.length ? { at: places.map(({ at }) => at), disc: places.filter(({ disc }) => disc).map(({ at }) => at) } : null
   // Specials AniDB keeps with no place among the episodes, no absolute number and no air date, where every regular key aired (Remy's
   // three never-aired DVD episodes): a disc order may count them in among the regular ones anywhere.
-  const regularRows = Object.entries(rows).filter(([key]) => /^\d+$/.test(key))
+  const regularRows = numberedRows(rows)
   const unplaced = regularRows.length && regularRows.every(([, row]) => Number.isFinite(day(row)))
     ? Object.entries(rows).filter(([key, row]) => /^S\d+$/i.test(key) && !Number.isFinite(day(row)) && !(Number(row?.absoluteEpisodeNumber) > 0) &&
       !/\bEpisode\s+\d{1,4}\.\d{1,2}\b/i.test(String(row?.title?.en || ''))).length

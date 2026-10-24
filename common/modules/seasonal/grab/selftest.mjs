@@ -3294,9 +3294,11 @@ await okAsync('semantic brackets cannot hide a remake or direct related qualifie
     titles: ['Dragon Ball Z'],
     relatedTitles: [{ id: 223, relationType: 'ALTERNATIVE', titles: ['Dragon Ball Z Kai'] }]
   }
+  // A direct relation's qualifier in the bracket (`Dragon Ball Z Kai`) is the verifier's sibling evidence (round 38: the
+  // resolver's bracket-sibling pre-filter was folded into it; `shortRelatedQualifier` below), not a resolver refusal.
   assert.deepEqual(
     await resolve('[Kai] Dragon Ball Z S01E01 [1080p]', original),
-    { ok: false, reason: 'wrong_sibling' }
+    { ok: true, episode: 1 }
   )
   // The same short bracket remains an ordinary group when no direct relation gives it
   // identity meaning.

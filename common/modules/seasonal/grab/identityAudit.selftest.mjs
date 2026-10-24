@@ -134,7 +134,9 @@
 // as the name its bracket holds when a subtitle closes it into an own title; two names on one line owned only by works answering to
 // both; notes and frame rates after a dashed number; a bracket glued to the name ends it; a compact range keeps its span; a slot's
 // every key carries the slot's TVDB number; a catalog name's second season settles a stated first; a prequel's name counted on by
-// its own count).
+// its own count), strict-title-v130 / strict-file-v136 (review round 38, fix pass 3: a part named as its prequel's season while no
+// sequel had premiered; a title of plain words opens before its last word; a bracket's remake word or relation qualifier is the
+// verifier's to read).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -146,8 +148,8 @@ import { competingOwners, countedKeyNumber, releaseTitlePrefix, explicitTitleYea
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v129')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v135')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v130')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v136')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3617,3 +3619,19 @@ console.log('identity audit round 38 pass 1: a subtitle after a bracket run, a t
   assert.ok(listing(line, { ...syn, relatedTitles: [] }).uncertainties.includes('unproven_season_for_unsuffixed_target'), 'no sequel')
 }
 console.log('identity audit round 38 pass 2: a bracket name closed by a subtitle, notes and frame rates after the number, glued brackets, compact ranges, two names')
+// ---- review round 38, fix pass 3 (strict-title-v130 / strict-file-v136) ----------------------------------------------------------
+// A second part's prequel named with its part as a season (`Example Saga 2nd Season - 05` for `Example Saga Part 2`) names the part
+// while no serial sequel had premiered; once the sequel stating that season is out, it names the sequel.
+{
+  const part = { ...tv, anilistId: 20, nextEpisode: 5, episodes: 12, latestAired: 12, seasonHint: 1, title: 'Example Saga Part 2', titles: ['Example Saga Part 2'],
+    rawSearchTitles: ['Example Saga Part 2'], relatedTitles: [{ id: 21, relationType: 'PREQUEL', format: 'TV', episodes: 11, year: 2021, titles: ['Example Saga'] },
+      { id: 22, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2023, premiered: 20230702, titles: ['Example Saga Season 2'] }] }
+  const line = '[Grp] Example Saga 2nd Season - 05 [1080p].mkv'
+  assert.equal(verifyBenchmarkCandidate({ title: line, pubDate: '2021-11-03T00:00:00Z' }, part).verdict, 'verified', 'out before the sequel')
+  assert.notEqual(verifyBenchmarkCandidate({ title: line, pubDate: '2023-08-03T00:00:00Z' }, part).verdict, 'verified', 'out with the sequel')
+}
+// A title of plain words opens before its last one too (`Example Long Saga Words` of `Example Long Saga Words Seikatsu`); a title
+// its own punctuation cuts only before two more.
+assert.ok(titleOpeningCuts('Example Long Saga Words Seikatsu').includes('Example Long Saga Words'))
+assert.ok(!titleOpeningCuts('Example Long Saga Words: Seikatsu').includes('Example Long Saga Words'))
+console.log('identity audit round 38 pass 3: a part named as its prequel\'s season, a title opening before its last word')
