@@ -3645,7 +3645,7 @@ console.log('identity audit round 38 pass 3: a part named as its prequel\'s seas
 // ---- review round 38, finish (strict-title-v131 / strict-file-v137) --------------------------------------------------------------
 // A line is read as the name its bracket holds only when the head it drops states no installment (a season, a part, a closing count
 // or roman numeral, closing marks: `Danmachi IV (Danmachi) - 04`, `3-gatsu no Lion 2 (March comes in like a lion) - 04`), is no
-// related work's title but a prequel's or parent's (`Symphogear G (Symphogear) - 05`) and names no sibling (`Kyoto Fujouou-hen (Blue
+// related work's title or a prequel's or parent's too (`Symphogear G (Symphogear) - 05`) and names no sibling (`Kyoto Fujouou-hen (Blue
 // Exorcist) - 05`); the line as written keeps its conflicts and doubts. The bracket name a franchise head opens stays read.
 {
   const titles = ['Example Saga', 'Example Legend']
@@ -3661,7 +3661,11 @@ console.log('identity audit round 38 pass 3: a part named as its prequel\'s seas
     rawSearchTitles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor Saga'], relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 25, titles }] }
   assert.equal(listing('[Grp] Example Legends (Example Saga) - Harbor Hen - 04 [1080p].mkv', arc).verdict, 'verified', 'a franchise head spelled loosely')
   assert.notEqual(listing('[Grp] Example Legend 2 (Example Saga) - Harbor Hen - 04 [1080p].mkv', arc).verdict, 'verified', 'a head stating a count')
-  const named = { ...arc, relatedTitles: [...arc.relatedTitles, { id: 3, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Legend'] }] }
-  assert.notEqual(listing('[Grp] Example Legend (Example Saga) - Harbor Hen - 04 [1080p].mkv', named).verdict, 'verified', 'a head a sequel is titled')
+  // A head only a sequel is titled is that sequel's name (`Yeonae Haru Jeon (A Day Before Us ZERO)`); one a prequel shares is the
+  // franchise's (`Kimetsu no Yaiba (Demon Slayer) - Entertainment District Arc`).
+  const sequel = { id: 3, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Legend: Village-hen', 'Example Legend'] }
+  const line = '[Grp] Example Legend (Example Saga) - Harbor Hen - 04 [1080p].mkv'
+  assert.notEqual(listing(line, { ...arc, relatedTitles: [{ ...arc.relatedTitles[0], titles: ['Example Saga'] }, sequel] }).verdict, 'verified', 'a head a sequel alone is titled')
+  assert.equal(listing(line, { ...arc, relatedTitles: [...arc.relatedTitles, sequel] }).verdict, 'verified', 'a head the prequel is titled too')
 }
 console.log('identity audit round 38 finish: the bracket name read only past a head stating no installment')

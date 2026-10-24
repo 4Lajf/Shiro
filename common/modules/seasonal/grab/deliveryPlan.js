@@ -18,6 +18,7 @@ import { readCatalogReference } from './catalogReference.js'
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
 const fileName = (file) => String(file?.path || file?.name || '')
+const filesOf = (manifest) => Array.isArray(manifest) ? manifest : (manifest?.files || [])
 
 /**
  * Keep only concrete, zero-based torrent-file indexes. In particular, `Number(null) === 0`
@@ -669,7 +670,7 @@ export function seasonalWholePackFallbackIsSafe (selections) {
  * @returns {{ selectedFileIndexes: number[], usedFileIndexHint: boolean, fileIndexHintStatus: string }}
  */
 export function manifestFileIndexHintSelection (manifest, hints) {
-  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const files = filesOf(manifest)
   const normalizedHints = normalizeFileIndexHints(hints)
   if (!normalizedHints.length) {
     return { selectedFileIndexes: [], usedFileIndexHint: false, fileIndexHintStatus: 'absent' }
@@ -716,7 +717,7 @@ export function manifestFileIndexHintSelection (manifest, hints) {
  * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[], selectionVetoed: boolean, usedFileIndexHint: boolean, fileIndexHintStatus: string, providerHintRejected?: boolean }}
  */
 export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}) {
-  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const files = filesOf(manifest)
   if (opts.candidate) {
     opts = { ...opts, candidate: { ...opts.candidate,
       isPack: !!opts.candidate.isPack || !!releaseSeasonSpan(opts.candidate.title || '') ||
@@ -959,7 +960,7 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
  * @returns {{ mappings: Array<{ fileIndex: number, targetMediaId: number, targetEpisode: number }>, suppressed: Array<{ targetMediaId: number, targetEpisode: number, reason: string, fileIndexes?: number[] }> }}
  */
 export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}) {
-  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const files = filesOf(manifest)
   const selectedFileIndexes = opts?.selectedFileIndexes
   const selected = new Set(selectedFileIndexes && typeof selectedFileIndexes[Symbol.iterator] === 'function'
     ? [...selectedFileIndexes].map(Number).filter((index) => Number.isInteger(index) && index >= 0) : [])

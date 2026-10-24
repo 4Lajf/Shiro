@@ -3867,13 +3867,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // A line no own name opens whose bracket holds one the subtitle after it closes into another own name (`Blue Exorcist (Ao no
   // Exorcist) - Shimane Illuminati Hen - 01`) is read as that name, when the head it drops states no installment (`Show IV (Show)
-  // - 01`, `Show 2 (Show)`), is no related work's title but a prequel's or parent's (`Symphogear G (Symphogear)`) and names no
-  // sibling; the line as written keeps its conflicts and doubts.
+  // - 01`, `Show 2 (Show)`), is no related work's title or a prequel's or parent's too (`Symphogear G (Symphogear)`: a sequel's
+  // alone) and names no sibling; the line as written keeps its conflicts and doubts.
   const renamed = !opts.renamed && /^((?:\s*\[[^\]]*\])*)([^([/\\]+)\(([^()]+)\)(\s*[-–—~:].*)$/.exec(String(candidate?.title))
   const head = renamed && canonicalTitle(renamed[2]), own = renamed && renamed[1] + renamed[3] + renamed[4], once = { ...opts, renamed: true }
+  const holders = renamed && relatedOf(target).filter((relation) => titleAny(relation, (title) => foldAlnum(title) === foldAlnum(renamed[2])))
   if (renamed && ownTranslation(renamed[3], target) && !titleEvidence(candidate.title, target) && head.season == null && head.part == null &&
       !head.marks && seasonTokenFromReleaseTitle(renamed[2]) == null && !/(?:\d|\b[IVX]+)\s*$/.test(renamed[2]) &&
-      !relatedAny(target, (relation) => !['PREQUEL', 'PARENT'].includes(relation?.relationType) && titleAny(relation, (title) => foldAlnum(title) === foldAlnum(renamed[2]))) &&
+      (!holders.length || holders.some((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType))) &&
       !siblingEvidence(candidate.title, target, releasePublishedAt(candidate, opts)) && titleEvidence(own, target)?.kind === 'literal_alias') {
     const line = verifyBenchmarkCandidate(candidate, target, once), read = verifyBenchmarkCandidate({ ...candidate, title: own }, target, once)
     const conflicts = read.conflicts.concat(line.conflicts), uncertainties = read.uncertainties.concat(line.uncertainties)
