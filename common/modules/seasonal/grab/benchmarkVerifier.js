@@ -2864,7 +2864,7 @@ const PACKAGING_WORD = /^(?:of|ep|eps|epi|vol|vols|volume|volumes|disc|discs|dis
  * owns (`Show (English Title) - 03`) are not qualifiers; anything else names an installment
  * or edition the target's names do not explain.
  */
-function unexplainedNameQualifier (line, target) {
+function unexplainedNameQualifier (line, target, packaged = false) {
   const basename = spacedLeaf(line).normalize('NFKC')
   // Braces hold a release's notes (`{OP & ED Lyrics}`, `{Finale}`), never a name. The target's native title written whole beside its
   // Latin one, up to a bracket, a dash or the end (`Show (<native> THE ANIMATION) - 01`), is its own name too; not one a count or a
@@ -2885,7 +2885,7 @@ function unexplainedNameQualifier (line, target) {
   // brackets closing in a year (`Show (2014) - Arc - 03`, `Show (TV) (2015) ~ Arc 2 ~ - 03`, a number opening a word: `- 100-nen Quest -
   // 03`) or after a run of brackets each only qualifying the own name (`ownNameCopy`: `Show (English Title) (Dub) - Arc - 03`, `Show
   // (KnY) - Arc - 03`, `Show [Season 1,75] - Sub`: an installment between two) or stating a season, whose part or cour label is no
-  // subtitle (`Show (Season 1) - Part 2 - 05`), copy and listings aside (`- Dual Audio - 05`, `- OVA + EXTRAS`); after another
+  // subtitle (`Show (Season 1) - Part 2 - 05`; a package's name lists its contents there: `Show (Season 1) - Zero/`), copy and listings aside (`- Dual Audio - 05`, `- OVA + EXTRAS`); after another
   // bracket it is a subtitle the other gates read (`Show (Arc Name) - Vol.09`).
   // A season marker after it (`Show (TV) S03 - 20`, `Show (2022) 1st Season - 23`) is the season gates' to read.
   const seasonal = (text) => seasonTokenFromReleaseTitle(text) != null || !!releaseSeasonSpan(text)
@@ -2895,7 +2895,7 @@ function unexplainedNameQualifier (line, target) {
   const after = rest.replace(/^\s*[-–—~:|]\s*/, '')
   // (Several after a name stating its season are a package's copy, the names after them its other names: `Show S02 (BD) [Multi Subs] -
   // Other Title - VOSTFR`.)
-  const set = after !== rest && (/^(?:19|20)\d{2}$/.test(brackets.at(-1)) || (!(several && seasonal(m[1])) && brackets.every((text) => ownNameCopy(text, target) || seasonal(text))))
+  const set = after !== rest && (/^(?:19|20)\d{2}$/.test(brackets.at(-1)) || (!(several && seasonal(m[1])) && brackets.every((text) => ownNameCopy(text, target) || (!packaged && seasonal(text)))))
   const resumed = (several && !set) || (after !== rest && (!set || /\+/.test(m[3]) || isTechnicalBracketContent(after, target) ||
     titleWords(after).every((word) => !/\p{L}/u.test(word) || PACKAGING_WORD.test(word)))) ? []
     : titleWords(rest).filter((word) => /\p{L}/u.test(word) || (set && /^[2-9]$/.test(word)))
@@ -4251,7 +4251,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     }
   }
   if (evidence && !sourceIdPinned && !bound) {
-    if (unexplainedNameQualifier(title, target) || unownedClosingMark(title, target, fileEpisodes || span ? null : episode) ||
+    if (unexplainedNameQualifier(title, target, opts.contextualReading) || unownedClosingMark(title, target, fileEpisodes || span ? null : episode) ||
       unownedClosingPeriod(title, target) || unownedNativeQualifier(title, target)) uncertainties.push('unproven_title_qualifier')
     if (formatWordNamesSibling(title, target, canonicalTitle(evidence.alias))) uncertainties.push('unproven_format_sibling')
     if (!sibling && relatedBracketClaim(title, target)) uncertainties.push('unproven_related_bracket')
