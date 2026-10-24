@@ -125,7 +125,9 @@
 // or with TVDB's number of the key, never by an owner chain lacking it; a joined SxxEaaEbb is one multi-episode file; a Season Pack is
 // a pack), strict-title-v125 / strict-file-v131 (review round 37, fix pass 2: native words after the episode are its title, a count
 // on an own native title is a word past one; a sole video of a one-work torrent; a bracket spelling an own title; an episode title
-// closes no name; a recap's word is a film's kind).
+// closes no name; a recap's word is a film's kind), strict-title-v126 / strict-file-v132 (review round 37, fix pass 3: a bracketed
+// year an own title is spelled across; a title running on from an own name spelled across a year; a subtitle after a year; a package
+// counting another installment over files naming no work).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -137,8 +139,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v125')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v131')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v126')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v132')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3493,3 +3495,24 @@ console.log('identity audit round 37 pass 1: season 1 by the chain or TVDB, a jo
   assert.notEqual(listing('[Grp] Example Saga Soushuuhen - 03 [1080p].mkv', tv).verdict, 'verified')
 }
 console.log('identity audit round 37 pass 2: native episode titles and counts, an own title respelled, an episode title, a sole film video, a recap')
+
+// ---- review round 37, fix pass 3 (strict-title-v126 / strict-file-v132) ----------------------------------------------------------
+// A bracketed year an own title is spelled across (`Show (2019) - The Final Season - 04` of `Show The Final Season`) dates the head;
+// beside the first season the same line names the later work its chain runs on to. A subtitle a separator sets after a year is a
+// qualifier. A package counting another installment (`Show 2 [BD]/`) numbers its files naming no work in that installment.
+{
+  const final = { ...tv, anilistId: 690, year: 2021, nextEpisode: 4, episodes: 13, latestAired: 13, titles: ['Example Basket: The Final', 'Example Basket The Final Season'],
+    rawSearchTitles: ['Example Basket: The Final', 'Example Basket The Final Season'] }
+  assert.equal(listing('[Grp] Example Basket (2019) - The Final Season - 04 [1080p].mkv', final).verdict, 'verified', 'the head dated across the own title')
+  assert.notEqual(listing('[Grp] Example Basket (2019) - Another Season - 04 [1080p].mkv', final).verdict, 'verified', 'no own title across it')
+  const first = { ...tv, anilistId: 691, year: 2019, episodes: 25, latestAired: 25, nextEpisode: 4, titles: ['Example Basket (2019)', 'Example Basket'],
+    rawSearchTitles: ['Example Basket (2019)', 'Example Basket'], sequelChain: [{ id: 690, titles: ['Example Basket: The Final', 'Example Basket The Final Season'] }] }
+  assert.ok(listing('[Grp] Example Basket (2019) - The Final Season - 04 [1080p].mkv', first).conflicts.includes('wrong_sibling:690'), 'the later work')
+  assert.equal(listing('[Grp] Example Basket (2019) - 04 [1080p].mkv', first).verdict, 'verified', 'its own line')
+  assert.notEqual(listing('[Grp] Example Basket (2019) - Holiday Arc - 04 [1080p].mkv', first).verdict, 'verified', 'a subtitle after the year')
+  assert.equal(listing('[Grp] Example Basket (2019) - Dual Audio - 04 [1080p].mkv', first).verdict, 'verified', 'copy after the year')
+  const counted = (root) => manifestProof(root, { ...tv, nextEpisode: 2 }, { infoHash: hash, name: root, files: [1, 2, 3].map((n) => ({ path: `${root}/Episode ${n}.mkv`, length: 4e8 })) }).verdict
+  assert.notEqual(counted('[Grp] Example Saga 2 [BD 1080p]'), 'verified', 'another installment counted')
+  assert.equal(counted('[Grp] Example Saga [BD 1080p]'), 'verified', 'the own name')
+}
+console.log('identity audit round 37 pass 3: a year across an own title, a subtitle after a year, a counted package')

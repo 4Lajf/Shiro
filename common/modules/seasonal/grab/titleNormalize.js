@@ -4810,11 +4810,6 @@ export function releaseAliasNamesSibling (releaseTitle, headline, targetTitles) 
   return false
 }
 
-
-
-
-
-
 /**
  * True when the release names this chapter film specifically (Epilogue / Shuushou /
  * Chapter 8 / Movie N), not only the franchise head. Lets installment targets accept a
@@ -5841,7 +5836,6 @@ export function releaseHeadlineNamesTarget (releaseTitle, targetTitles) {
   }
   return false
 }
-
 
 /**
  * The season a *media* title states in words — "SAC_2045 Season 2", "Dandadan 2nd Season".
