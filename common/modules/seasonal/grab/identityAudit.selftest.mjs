@@ -1353,13 +1353,13 @@ assert.equal(listing('[Grp] Example Saga - 03 (BD 720p).mkv', tv).verdict, 'veri
   assert.equal(listing('[Grp] Example Saga (2019) 011 (720p) [C58DAF18].mkv', dated).verdict, 'verified')
   assert.ok(listing('[Grp] Example Saga (2019) 012 (720p) [C58DAF18].mkv', dated).conflicts.includes('wrong_episode'))
 }
-// Keys sharing an ani.zip number: the lowest keeps it, the later sharers lose it; every key of a broadcast slot carries the slot's
-// (round 38: ToonsHub `S01E09` at NEET Kunoichi 174654:18, the one file holding keys 17 and 18).
+// Keys sharing an ani.zip number: the lowest keeps it, the later sharers lose it; a broadcast slot's lowest key carries the slot's
+// (round 38 fix pass 3: every key of a slot carrying it delivered every weekly slot release at the slot's later key, 120 real gate rows).
 {
   const slots = { episodes: Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i + 1, { seasonNumber: 1, episodeNumber: Math.floor(i / 2) + 1, absoluteEpisodeNumber: Math.floor(i / 2) + 1 }])) }
   const media = { format: 'ONA', episodes: 8, relations: { edges: [] } }
   assert.equal(ownMappedEpisode(slots, 3, media), 2)
-  assert.equal(ownMappedEpisode(slots, 4, media), 2)
+  assert.equal(ownMappedEpisode(slots, 4, media), null)
   const premiere = { episodes: { 1: { seasonNumber: 1, episodeNumber: 1 }, 2: { seasonNumber: 1, episodeNumber: 1 }, 3: { seasonNumber: 1, episodeNumber: 2 } } }
   assert.equal(mappedEpisodeFromMappings(premiere, 1), 1)
   assert.equal(mappedEpisodeFromMappings(premiere, 2), null)
@@ -3637,4 +3637,5 @@ assert.ok(!titleOpeningCuts('Example Long Saga Words: Seikatsu').includes('Examp
 // Nor before a work kind's word (`… OVA`: the parent's name) or in a title with a bracket (`Example Long Saga [Words]`).
 assert.ok(!titleOpeningCuts('Example Long Saga Words OVA').includes('Example Long Saga Words'))
 assert.ok(!titleOpeningCuts('Example Long Saga [Words]').includes('Example Long Saga'))
+assert.ok(!titleOpeningCuts('Example Long Saga 1st Season').includes('Example Long Saga 1st'))
 console.log('identity audit round 38 pass 3: a part named as its prequel\'s season, a title opening before its last word')

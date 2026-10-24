@@ -74,15 +74,14 @@ function driftedNumber (mappings, episode, read) {
   const group = own.length > 1 ? String(own[0]) : ''
   const keys = Object.keys(rows).filter((key) => /^\d+$/.test(key) && at(key).length && (own.length > 1 ? String(at(key)[0]) : '') === group).map(Number)
   const first = Math.min(...keys)
+  // Of the keys sharing a number, the lowest keeps it while it keeps step (the merged premiere's first half, the
+  // finale before a merged recap); only the later sharers lose it.
+  if (keys.some((key) => key < episode && at(key).at(-1) === own.at(-1))) return true
   // Where most keys share their number (broadcast slots each holding two or more of AniList's episodes: `NEET
-  // Kunoichi`), every key of a slot keeps step with the slots before it, not with the keys: the slot's one release holds them all.
-  // Elsewhere, of the keys sharing a number, the lowest keeps it while it keeps step (the merged premiere's first half, the finale
-  // before a merged recap); only the later sharers lose it, and a lone merged pair (a double premiere: streams keep AniList's numbers)
-  // leaves every later key's number one behind.
-  const slots = broadcastSlots(keys.sort((a, b) => a - b).map((key) => at(key).at(-1)))
-  if (!slots && keys.some((key) => key < episode && at(key).at(-1) === own.at(-1))) return true
-  const steps = slots
-    ? new Set(keys.filter((key) => key < episode).map((key) => at(key).at(-1)).filter((n) => n !== own.at(-1))).size
+  // Kunoichi`), a slot's lowest key keeps step with the slots before it, not with the keys; a lone merged pair
+  // (a double premiere: streams keep AniList's numbers) leaves every later key's number one behind.
+  const steps = broadcastSlots(keys.sort((a, b) => a - b).map((key) => at(key).at(-1)))
+    ? new Set(keys.filter((key) => key < episode).map((key) => at(key).at(-1))).size
     : episode - first
   return own.at(-1) - at(first).at(-1) !== steps
 }
@@ -1271,8 +1270,8 @@ export function chainReadsOtherKey (target, n) {
 
 /**
  * The TVDB number the target may carry for `episode` (`ownEpisodeRenumbering`), or, where TVDB's slots each hold
- * two or more of AniList's episodes (`NEET Kunoichi`: keys 3 and 4 are `S01E02`), the slot's number for each of its
- * keys: a release numbered by the slot (`- 02`) holds them all (one file, both halves). Where
+ * two or more of AniList's episodes (`NEET Kunoichi`: keys 3 and 4 are `S01E02`), the slot's number for its lowest
+ * key: a release numbered by the slot (`- 02`) holds that key. A later key of the slot is left without one. Where
  * AniList counts a prologue TVDB files as a special (`prologueNumberedZero`), TVDB's number one behind AniList's: the
  * count of groups numbering that prologue `00`.
  * @param {any} mappings
@@ -1289,7 +1288,7 @@ export function ownMappedEpisode (mappings, episode, media) {
   const season = Number(rows[episode]?.seasonNumber)
   const inSeason = Object.entries(rows).filter(([key, value]) => /^\d+$/.test(key) && Number(value?.seasonNumber) === season &&
     Number(value?.episodeNumber) > 0).map(([key, value]) => [Number(key), Number(value.episodeNumber)]).sort((a, b) => a[0] - b[0])
-  return season >= 1 && broadcastSlots(inSeason.map(([, n]) => n)) && inSeason.some(([key, n]) => key !== Number(episode) && n === mapped) ? mapped : null
+  return season >= 1 && broadcastSlots(inSeason.map(([, n]) => n)) && inSeason.some(([key, n]) => key > episode && n === mapped) ? mapped : null
 }
 
 /**
