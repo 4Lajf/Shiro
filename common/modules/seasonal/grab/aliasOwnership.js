@@ -251,7 +251,7 @@ export function latinProjection (title) {
 }
 
 /**
- * The openings of a series' own Latin titles: their first words, cut before at least two more, that a weekly group files a
+ * The openings of a series' own Latin titles: their first words, cut before at least one more, that a weekly group files a
  * long title under (`Gorilla no Kami` of `Gorilla no Kami kara Kago sareta Reijou wa …`, `Shinmai Ossan Boukensha` of
  * `Shinmai Ossan Bouken-sha, Saikyou Party ni …`; `titleOpeningCuts`). None a related work's title (or a segment of it) or
  * another owner's name in the ledger opens with (`Sisters of Wellber` of the sequel's `Sisters of Wellber Dai ni Maku` beside
@@ -292,8 +292,10 @@ const OPENING_TAIL = /^(?:of|the|a|an|to|and|in|on|at|by|for|with|from|no|wo|wa|
 
 /**
  * The openings one Latin title of a series offers (`titleOpenings`): its first words, at least two and ten letters, cut
- * before at least two more; where the title is cut by its own comma, colon, dash or closing quote (`Shinmai Ossan Bouken-sha, Saikyou Party
- * ni …`, `Moto Eiyuu wa, Jikka kara …`), only there, else never after a function word (`OPENING_TAIL`: `Priestesses of`).
+ * before at least two more; where the title is cut by its own comma, colon, dash or closing quote (`Shinmai Ossan Bouken-sha,
+ * Saikyou Party ni …`, `Moto Eiyuu wa, Jikka kara …`), only there; a title of plain words (no bracket, season or part) before one more
+ * too (`Around 40 Otoko no Isekai Tsuuhan` of `… Tsuuhan Seikatsu`) unless that word is a number or a work kind's (`… OVA`); else never after a
+ * function word (`OPENING_TAIL`: `Priestesses of`).
  * None of a title in another script or stating a later season or part.
  * @param {string} title
  * @returns {string[]}
@@ -302,9 +304,14 @@ export function titleOpeningCuts (title) {
   const c = canonicalTitle(title)
   if (latinProjection(title) != null || c.season > 1 || c.part > 1) return []
   const all = String(title).match(/[\p{L}\p{N}]+/gu) || []
-  const ok = (end) => end >= 2 && end <= all.length - 2 && openingFold(all.slice(0, end).join(' ')).length >= 10
-  const marked = [...String(title).matchAll(/[,:："”」』]|\s[-–—~]\s/g)].map((m) => (String(title).slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length).filter(ok)
-  const ends = marked.length ? [...new Set(marked)] : all.map((_, i) => i + 1).filter((end) => ok(end) && !OPENING_TAIL.test(all[end - 1]))
+  const ok = (end, rest = 2) => end >= 2 && end <= all.length - rest && openingFold(all.slice(0, end).join(' ')).length >= 10
+  const cuts = [...String(title).matchAll(/[,:："”」』]|\s[-–—~]\s/g)].map((m) => (String(title).slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length)
+  const marked = cuts.filter((end) => ok(end))
+  // Before its last word only for a title of plain words stating no season or part, whose last word is no number and names no kind
+  // of work (`Show OVA`, `Show Movie`).
+  const plain = !cuts.length && c.season == null && c.part == null && !/[[(（]/.test(title) &&
+    !/^(?:\d+|ova|oad|ona|sp|specials?|movie|film|tv|episodes?|extras?)$/i.test(all.at(-1))
+  const ends = marked.length ? [...new Set(marked)] : all.map((_, i) => i + 1).filter((end) => ok(end, plain ? 1 : 2) && !OPENING_TAIL.test(all[end - 1]))
   return ends.map((end) => all.slice(0, end).join(' '))
 }
 
@@ -458,7 +465,7 @@ const VIDEO_EXTENSION = /\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$
 // Where a release line's work name ends: an episode or season marker, a bracket, or a resolution / source tag. A bare number does not
 // end it (`Mobile Suit Gundam 0083`). A dashed number the name's own words run on from to a later dashed number is the name's (`Fairy
 // Tail - 100 Years Quest - 01`), and so is a four-digit one right before it (`Meiji Gekken - 1874 - 01`).
-const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?!\d{3}\s+[-–—~]\s*\d)|\bS\d{1,2}(?:E\d{1,4}(?:v\d)?)?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
+const TITLE_END = /\s[-–—~]\s*\d(?!\d*\s+[A-Za-z][^[(]*?\s[-–—~]\s*\d)(?!\d{3}\s+[-–—~]\s*\d)|\bS\d{1,2}(?:E\d{1,4}(?:v\d)?)?\b|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s[[(（【]|(?<=\w)\[|\b\d{3,4}p\b|\b(?:BD|BDRip|Blu-?ray|WEB(?:-?DL|-?Rip)?|DVD(?:Rip)?|HDTV)\b/i
 
 /**
  * The work name a release line leads with, the way a release parser reads it: leading group

@@ -112,64 +112,12 @@ function targetPartHint (target) {
   return partSplitNumber(blob)
 }
 
-const BRACKETED_DERIVATIVE_WORK_RE = /\b(?:remakes?|reboots?|reimagining|reimagined)\b/i
+const REMAKE = /\b(?:remakes?|reboots?|reimagining|reimagined)\b/i
 
-function normalizedWordPhrase (value) {
-  return String(value || '')
-    .toLocaleLowerCase('en-US')
-    .match(/[\p{L}\p{N}]+/gu)?.join(' ') || ''
-}
-
-function targetOwnsBracketPhrase (value, targetTitles) {
-  const phrase = normalizedWordPhrase(value)
-  if (!phrase) return false
-  return (targetTitles || []).some((title) => {
-    const normalized = normalizedWordPhrase(title)
-    return normalized === phrase || ` ${normalized} `.includes(` ${phrase} `)
-  })
-}
-
-/**
- * A conventional leading square bracket is normally a release group. It stops being neutral
- * when it makes an explicit different-work claim (`[Remake]`) or is exactly the qualifier
- * separating the target from a direct relation (`Dragon Ball Z` + `[Kai]`). This stays local
- * to the resolver so ordinary group parsing in `stripReleaseNoise` remains unchanged.
- */
-function bracketedWorkConflict (releaseTitle, target) {
-  const line = String(releaseTitle || '')
-  const targetTitles = [
-    ...titlesOf(target),
-    ...(target?.rawSearchTitles || [])
-  ].filter(Boolean)
-  if (!line || !targetTitles.length) return null
-  const targetKeys = [...new Set(targetTitles.flatMap((title) => [
-    foldAlnum(title),
-    foldAlnum(stripSeasonWords(title).body)
-  ]).filter(Boolean))]
-
-  for (const match of line.matchAll(/\[([^\]]+)\]/g)) {
-    const inner = String(match[1] || '').trim()
-    if (!inner || targetOwnsBracketPhrase(inner, targetTitles)) continue
-    if (BRACKETED_DERIVATIVE_WORK_RE.test(inner)) return 'derivative_work'
-
-    const key = foldAlnum(inner)
-    if (key.length < 3) continue
-    for (const relation of Array.isArray(target?.relatedTitles) ? target.relatedTitles : []) {
-      for (const relatedTitle of relation?.titles || []) {
-        const relatedKeys = [
-          foldAlnum(relatedTitle),
-          foldAlnum(stripSeasonWords(relatedTitle).body)
-        ].filter(Boolean)
-        if (relatedKeys.some((relatedKey) =>
-          relatedKey === key || targetKeys.some((targetKey) =>
-            relatedKey === `${targetKey}${key}` || relatedKey === `${key}${targetKey}`
-          )
-        )) return 'wrong_sibling'
-      }
-    }
-  }
-  return null
-}
+/** A bracket claiming a different work (`[Remake]`) for a target no title of which is one; a direct relation's qualifier in one
+ * (`Dragon Ball Z` + `[Kai]`) is the verifier's sibling evidence. */
+const bracketedRemake = (line, target) => !titlesOf(target).some((title) => REMAKE.test(title)) &&
+  [...String(line || '').matchAll(/\[([^\]]+)\]/g)].some((match) => REMAKE.test(match[1]))
 
 /**
  * Per-target resolution memo.
@@ -356,23 +304,27 @@ function prequelNameNumbersOn (headline, target, episode, line, published) {
     (target?.rawSearchTitles || []).some((title) => foldAlnum(title).length > head.length && foldAlnum(title).startsWith(head))
 }
 
-/** A sequel whose own title states season `season` (`Kengan Ashura Season 2` after `Kengan Ashura Part 2`): the season is not the target's. */
-const relatedStatesSeason = (target, season) => relatedOf(target).some((relation) => relation?.relationType === 'SEQUEL' &&
-  titlesOf(relation).some((title) => stripSeasonWords(title).season === season))
+/** A sequel out by `published` whose own title states season `season` (`Kengan Ashura Season 2` after `Kengan Ashura Part 2`): the season is not the target's. */
+const relatedStatesSeason = (target, season, published = null) => relatedOf(target).some((relation) => relation?.relationType === 'SEQUEL' &&
+  !premieredAfter(relation, published) && titlesOf(relation).some((title) => stripSeasonWords(title).season === season))
 
 /**
  * `Mushishi S2` for the entry TVDB counts as season 2: the headline is a direct serial prequel's own name, and the season it
- * states is this entry's.
+ * states is this entry's; or, out before any serial sequel had premiered, this entry's own part (`Mushoku Tensei S2`, a group's
+ * name for `Part 2`).
  * @param {string} headline the parsed title, its season appended (`Mushishi S2`)
  * @param {any} target
+ * @param {number | null} published
  */
-function prequelNamedSeason (headline, target) {
+function prequelNamedSeason (headline, target, published) {
   const m = /^(.*\S)\s+S(\d{1,2})$/i.exec(String(headline || '').trim())
+  const n = Number(m?.[2])
   // The target's season, or one its own catalog names declare where TVDB numbers it on (`ownDeclaredSeason`).
-  const want = m && (Number(m[2]) === Number(target?.seasonHint) || ownDeclaredSeason(target, Number(m[2]))) ? Number(m[2]) : 0
+  const want = m && (n === Number(target?.seasonHint) || ownDeclaredSeason(target, n) ||
+    (n === targetPartHint(target) && !relatedOf(target).some((relation) => relation?.relationType === 'SEQUEL' && serialFormat(relation) && !premieredAfter(relation, published)))) ? n : 0
   if (!(want > 1)) return false
   const head = foldAlnum(m[1])
-  return head.length >= 4 && !relatedStatesSeason(target, want) && relatedOf(target).some((relation) => relation?.relationType === 'PREQUEL' &&
+  return head.length >= 4 && !relatedStatesSeason(target, want, published) && relatedOf(target).some((relation) => relation?.relationType === 'PREQUEL' &&
     serialFormat(relation) && titlesOf(relation).some((title) => foldAlnum(title) === head))
 }
 
@@ -712,7 +664,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // beside the target's own start year (`Kino no Tabi (2017)`): the year names this version of the head, unless another work
   // of that head related to it or answering to its names premiered that year too.
   if (!titleOk && !seadex) {
-    titleOk = headWithOwnYear(release, rawTitle, target) || prequelNamedSeason(rawTitle, target) || ownTitleOpening(rawTitle, target) ||
+    titleOk = headWithOwnYear(release, rawTitle, target) || prequelNamedSeason(rawTitle, target, published) || ownTitleOpening(rawTitle, target) ||
       prequelNameNumbersOn(rawTitle, target, single, release, published) ||
       (!titleVetoed && franchiseNameWithOwnSeason(release, rawTitle, target, single, published))
   }
@@ -832,11 +784,7 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // unnumbered pack. An extras-kind release with no episode number *is* the pack.
   if (titleOk && !extrasMatched && !seadex && kind && releaseMatchesExtrasKind(bothLines, kind) && unnumbered) extrasMatched = true
 
-  // Brackets conventionally name the release group, but explicit work semantics inside one
-  // cannot disappear before unattended selection. A direct relation makes short qualifiers
-  // such as `[Kai]` affirmative sibling evidence; ordinary `[Kai]` group tags remain neutral.
-  const bracketConflict = titleOk && bracketedWorkConflict(release, target)
-  if (bracketConflict) return { ok: false, reason: bracketConflict }
+  if (titleOk && bracketedRemake(release, target)) return { ok: false, reason: 'derivative_work' }
 
   // A release that carries only a literal alias shared with a relation cannot be credited to
   // either entry. The source title matcher is deliberately broad for discovery; AutoGrab must

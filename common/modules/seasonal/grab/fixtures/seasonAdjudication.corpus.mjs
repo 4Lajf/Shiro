@@ -4699,7 +4699,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21574-189",
-    "why": "OVA|wantNone|relS3|single|refuse:wrong_season",
+    "why": "OVA|wantNone|relS3|single|refuse:no_match",
     "releaseTitle": "[Raze] Kono Subarashii Sekai ni Shukufuku wo! S3 - 01 x265 10bit 1080p 143.8561fps.mkv",
     "target": {
       "titles": [
@@ -4720,7 +4720,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "wrong_season"
+    "expectReason": "no_match"
   },
   {
     "id": "21574-190",
@@ -7819,7 +7819,7 @@ export const SEASON_ADJUDICATION_CASES = [
   },
   {
     "id": "21660-316",
-    "why": "OVA|wantNone|relS5|single|refuse:wrong_season",
+    "why": "OVA|wantNone|relS5|single|refuse:no_match",
     "releaseTitle": "[Raze] Dungeon ni Deai wo Motomeru no wa Machigatteiru Darou ka S5 - 01 x265 10bit 1080p 143.8561fps.mkv",
     "target": {
       "titles": [
@@ -7840,7 +7840,7 @@ export const SEASON_ADJUDICATION_CASES = [
       "year": 2016
     },
     "expect": "refuse",
-    "expectReason": "wrong_season"
+    "expectReason": "no_match"
   },
   {
     "id": "21660-317",

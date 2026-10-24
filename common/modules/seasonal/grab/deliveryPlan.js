@@ -17,6 +17,8 @@ import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
+const fileName = (file) => String(file?.path || file?.name || '')
+const filesOf = (manifest) => Array.isArray(manifest) ? manifest : (manifest?.files || [])
 
 /**
  * Keep only concrete, zero-based torrent-file indexes. In particular, `Number(null) === 0`
@@ -668,7 +670,7 @@ export function seasonalWholePackFallbackIsSafe (selections) {
  * @returns {{ selectedFileIndexes: number[], usedFileIndexHint: boolean, fileIndexHintStatus: string }}
  */
 export function manifestFileIndexHintSelection (manifest, hints) {
-  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const files = filesOf(manifest)
   const normalizedHints = normalizeFileIndexHints(hints)
   if (!normalizedHints.length) {
     return { selectedFileIndexes: [], usedFileIndexHint: false, fileIndexHintStatus: 'absent' }
@@ -683,14 +685,13 @@ export function manifestFileIndexHintSelection (manifest, hints) {
   if (!hintPath) {
     return { selectedFileIndexes: [], usedFileIndexHint: false, fileIndexHintStatus: 'unusable_missing_provider_path' }
   }
-  const videoIndexes = files.flatMap((file, index) => {
-    const name = String(file?.path || file?.name || '')
-    return isVideoFilePath(name) ? [index] : []
-  })
-  const matchingIndexes = videoIndexes.filter((index) => {
-    const path = normalizedFilePath(files[index]?.path || files[index]?.name || '')
+  const videoIndexes = files.flatMap((file, index) => isVideoFilePath(fileName(file)) ? [index] : [])
+  // The file at a place holds the provider's path, either path ending in the other.
+  const holdsHint = (index) => {
+    const path = normalizedFilePath(fileName(files[index]))
     return path === hintPath || path.endsWith(`/${hintPath}`) || hintPath.endsWith(`/${path}`)
-  })
+  }
+  const matchingIndexes = videoIndexes.filter(holdsHint)
   if (matchingIndexes.length !== 1) {
     return {
       selectedFileIndexes: [],
@@ -699,13 +700,8 @@ export function manifestFileIndexHintSelection (manifest, hints) {
     }
   }
   const selectedIndex = matchingIndexes[0]
-  const rawPath = normalizedFilePath(files[hint.index]?.path || files[hint.index]?.name || '')
-  const videoPath = normalizedFilePath(files[videoIndexes[hint.index]]?.path || files[videoIndexes[hint.index]]?.name || '')
-  const fileIndexHintStatus = rawPath === hintPath || rawPath.endsWith(`/${hintPath}`) || hintPath.endsWith(`/${rawPath}`)
-    ? 'path_confirmed_raw_index'
-    : videoPath === hintPath || videoPath.endsWith(`/${hintPath}`) || hintPath.endsWith(`/${videoPath}`)
-      ? 'path_confirmed_video_index'
-      : 'path_confirmed_index_coordinate_mismatch'
+  const fileIndexHintStatus = holdsHint(hint.index) ? 'path_confirmed_raw_index'
+    : holdsHint(videoIndexes[hint.index]) ? 'path_confirmed_video_index' : 'path_confirmed_index_coordinate_mismatch'
   return { selectedFileIndexes: [selectedIndex], usedFileIndexHint: true, fileIndexHintStatus }
 }
 
@@ -721,13 +717,13 @@ export function manifestFileIndexHintSelection (manifest, hints) {
  * @returns {{ selectedFileIndexes: number[], rejectedFileIndexes: number[], selectionVetoed: boolean, usedFileIndexHint: boolean, fileIndexHintStatus: string, providerHintRejected?: boolean }}
  */
 export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}) {
-  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const files = filesOf(manifest)
   if (opts.candidate) {
     opts = { ...opts, candidate: { ...opts.candidate,
       isPack: !!opts.candidate.isPack || !!releaseSeasonSpan(opts.candidate.title || '') ||
-        files.filter(file => isVideoFilePath(file?.path || file?.name || '')).length > 1 } }
+        files.filter(file => isVideoFilePath(fileName(file))).length > 1 } }
   }
-  const names = files.map((file) => String(file?.path || file?.name || ''))
+  const names = files.map(fileName)
   const selectionOpts = {
     extrasTarget: !!intent?.extrasTarget && (!opts.target || seasonalTargetIsExtra(opts.target)),
     extrasKind: intent?.extrasKind || null,
@@ -926,7 +922,7 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
   if (!manifest) {
     return { deliveryPlan, selectedFileIndexes: [], wholePackFallback: false }
   }
-  const names = (manifest.files || []).map((file) => String(file?.path || file?.name || ''))
+  const names = (manifest.files || []).map(fileName)
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
     // The listing row's publication date: the verifier reads calendar facts against it.
@@ -964,12 +960,12 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
  * @returns {{ mappings: Array<{ fileIndex: number, targetMediaId: number, targetEpisode: number }>, suppressed: Array<{ targetMediaId: number, targetEpisode: number, reason: string, fileIndexes?: number[] }> }}
  */
 export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}) {
-  const files = Array.isArray(manifest) ? manifest : (manifest?.files || [])
+  const files = filesOf(manifest)
   const selectedFileIndexes = opts?.selectedFileIndexes
   const selected = new Set(selectedFileIndexes && typeof selectedFileIndexes[Symbol.iterator] === 'function'
     ? [...selectedFileIndexes].map(Number).filter((index) => Number.isInteger(index) && index >= 0) : [])
   const rawIntents = Array.isArray(intents) ? intents : []
-  const names = files.map((file) => String(file?.path || file?.name || ''))
+  const names = files.map(fileName)
   // The worker's actual torrent identity, and the manifest the runtime proofs read.
   const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
   const runtimeManifest = { infoHash: actualHash, name: Array.isArray(manifest) ? undefined : manifest?.name, files }
