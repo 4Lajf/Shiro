@@ -522,7 +522,7 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
     // So is a named arc a title of the target holds (`unownedNamedArc`: `Goddesses Arc` of `…: Goddesses`).
     if (ownSubtitles.has(suffixKey(name)) || (unownedNamedArc(` - ${name}`, []) != null && !unownedNamedArc(` - ${name}`, ownTitleList(target)))) return true
     const cut = words(`${head} ${name}`).join('')
-    return /\p{L}$/u.test(name) && cut.length >= 12 && ownWords.some((own, index) => {
+    return /\p{L}[\s~〜～]*$/u.test(name) && cut.length >= 12 && ownWords.some((own, index) => {
       const whole = own.join('')
       if (whole === cut) return true
       let at = 0
@@ -553,17 +553,20 @@ function releaseHasUnownedTitleSuffix (releaseTitle, target) {
       if (!head || !rest || /\bS\d+E\d+|\bEP?\d+/i.test(head) || (/\d\s*$/.test(head) && (!literal(head) || /\b(?:seasons?|parts?|cours?|s)\s*\d+\s*$/i.test(head))) ||
         /^\s*(?:\d(?![\d.,]*-\p{L})(?!\d*\s+\p{L}[^-–—]*\s[-–—]\s*\d)|(?:S\d+)?E(?:P(?:isode)?)?\s*\d|(?:Episodes?(?!\s+\p{L})|Season)\b|vol(?:ume)?s?\.?\s*\d|batch\b|complete\b)/iu.test(rest) ||
         !ownedSuffixTitles.has(suffixKey(head)) || ownedSuffixTitles.has(suffixKey(rest)) || ownQualifier(head, rest)) return false
-      const tail = stripSeasonWords(stripReleaseNoise(rest)).body.trim()
+      const { body, season } = stripSeasonWords(stripReleaseNoise(rest))
+      const tail = body.trim()
       // A named continuation before episode numbering is work identity, not a subtitle of episode 01. Known bilingual aliases and pure
       // season/technical suffixes remain eligible; a parent name cannot swallow a new title phrase.
       // Packaging words (`Batch`, `English Dub`, `Vol`) name no work, save beside another kind of work (`- Special TV - 03`).
       const kept = (tail.match(/\p{Script=Latin}{2,}/gu) || []).filter((word) => !PACKAGING_WORD.test(word))
       const dated = head.replace(/\[(?:19|20)\d{2}\]/g, ' ')
       const named = rest.split(/\s[-–—]\s*\d|\s*[[({]/)[0].match(/\p{Script=Latin}{2,}/gu) || []
-      // Or a related work's whole name, the head joined to it (`Show [2015] - Fortuna - 03` of the film `Show: Fortuna`).
+      // Or a related work's whole name, the head joined to it (`Show [2015] - Fortuna - 03` of the film `Show: Fortuna`), not with
+      // the season it states an own title (`Show - re 2nd Season - 01` of `Show:re 2`).
       return (/^[¡¿-]*(?:\d+\s+)?[\d-]*\p{Script=Latin}/u.test(tail) && kept.length >= 2) ||
         (named.some((word) => !PACKAGING_WORD.test(word) && !WORK_KIND_WORD.test(word) && !/^(?:part|cour|seasons?)$/i.test(word)) &&
-          ((whole) => whole !== words(dated).join('') && relatedWholes.has(whole))(words(`${dated} ${tail}`).join(''))) ||
+          ((whole) => whole !== words(dated).join('') && relatedWholes.has(whole))(words(`${dated} ${tail}`).join('')) &&
+          !ownWords.some((own) => own.join('') === words(`${dated} ${tail} ${season ?? ''}`).join(''))) ||
         (named.length >= 2 && named.some((word) => WORK_KIND_WORD.test(word) && !ownKind?.test(word)))
     }))
 }
@@ -1339,6 +1342,10 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Only the single-episode branch reaches here — a `S01E01-E12` batch parses as a range
   // and is adjudicated above — so this cannot refuse a pack.
   const releaseNumbersItselfIntoASeason = sxeEpisode != null && sxeEpisode > 0
+  // A parsed number standing nowhere an episode goes (`Show 06 - 20min Walk, 2 Bedrooms`: a word of the episode's title) gives way
+  // to the key's number the listing verifier reads closing the name.
+  const named = epField.single != null && !digitIsAlsoAStatedEpisode && sxeEpisode == null ? statedEpisode(release, target) : null
+  if (named != null && named !== epField.single && (named === seasonEp || allowed.includes(named))) epField = parseEpisodeField(String(named))
 
   if (epField.single != null && epField.single !== seasonEp && !allowed.includes(epField.single) && !digitIsAlsoAStatedEpisode &&
       numberBelongsToTitle(release, target.titles, epField.single)) {
@@ -1406,8 +1413,14 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     // (`TWO ON THE ROAD`) included, unless packs are switched off. A Part N>1 box only covers that cour: the target's own part, or a
     // range the title still carries over the wanted episode (`Part 2 13-25` for ep 15). A bare number closing the name, the only
     // episode the listing verifier reads there (`Show 2 [Group]`, no dash or episode word), may as well be an installment's.
-    // A decimal label (`- 01.1`) is a special between two episodes.
-    if ((statedEpisode(packTitle, target) != null && statedEpisode(packTitle, target, false) == null) || /\s[-–—]\s*\d{1,4}\.\d(?!\d)/.test(packTitle)) return { ok: false, reason: 'wrong_episode' }
+    // A decimal label (`- 01.1`) is a special between two episodes. One carrying a version (`Show 34v3`) counts no installment: it is
+    // the key's when it is the key's number.
+    const bare = statedEpisode(packTitle, target)
+    if (bare != null && statedEpisode(packTitle, target, false) == null) {
+      return new RegExp(String.raw`\s0*${bare}v\d+(?![\p{L}\d])`, 'iu').test(spacedLeaf(packTitle)) && (bare === seasonEp || allowed.includes(bare))
+        ? accept() : { ok: false, reason: 'wrong_episode' }
+    }
+    if (/\s[-–—]\s*\d{1,4}\.\d(?!\d)/.test(packTitle)) return { ok: false, reason: 'wrong_episode' }
     const releasePart = partSplitNumber(packTitle)
     const range = /\b(\d{1,3})\s*[~\-–]\s*(\d{1,3})\b/.exec(packTitle.replace(/\b(?:season|part|cour)\s*\d{1,2}\b/gi, ' '))
     if (releasePart > 1 && releasePart !== wantPart && !(range && seasonEp >= Number(range[1]) && seasonEp <= Number(range[2]))) return { ok: false, reason: 'wrong_episode' }

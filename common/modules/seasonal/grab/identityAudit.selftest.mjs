@@ -123,7 +123,9 @@
 // 36, fix pass 1: a non-hex hash bracket, a bare shared name for a shorter target, season zero in every spelling, a year further off),
 // strict-title-v124 / strict-file-v130 (review round 37, fix pass 1: season 1 is a TVDB season-1 work's own as the first of its chain
 // or with TVDB's number of the key, never by an owner chain lacking it; a joined SxxEaaEbb is one multi-episode file; a Season Pack is
-// a pack).
+// a pack), strict-title-v125 / strict-file-v131 (review round 37, fix pass 2: native words after the episode are its title, a count
+// on an own native title is a word past one; a sole video of a one-work torrent; a bracket spelling an own title; an episode title
+// closes no name; a recap's word is a film's kind).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -135,8 +137,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v124')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v130')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v125')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v131')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3450,3 +3452,44 @@ console.log('identity audit round 36 pass 3: a count closing the name names a si
   assert.equal(listing('[Grp] Example Saga - 03 (Season Pack)', first).isPack, true)
 }
 console.log('identity audit round 37 pass 1: season 1 by the chain or TVDB, a joined SxxEaaEbb, a season pack')
+// ---- review round 37, fix pass 2 (strict-title-v125 / strict-file-v131) ----------------------------------------------------------
+// Native words after the episode: a wave-dash subtitle there is the episode's title unless a related work is titled on from an own
+// title; a count is one set on the own native title as a word (not a resolution, a year, a bit depth or the stated episode), or one
+// with no space; the target's own season count is no other's. A bracket spelling an own title's letters is its translation; an
+// episode title after the number closes no name. A one-work torrent's sole video under a name spelling a word of its title is the work.
+{
+  const ova = { ...tv, format: 'OVA', episodes: 4, latestAired: 4, nextEpisode: 1, seasonHint: null, nativeTitles: ['例題物語'] }
+  const qualified = (title, target = ova) => listing(title, target).uncertainties.includes('unproven_title_qualifier')
+  assert.ok(!qualified('[Grp] Example Saga - 01 (例題物語 ～はじまりの夜～) - English Softsubs'), 'an episode subtitle')
+  assert.ok(!qualified('[Grp] Example Saga - 01 (例題物語 1～はじまり～) - English Softsubs'), 'the stated episode')
+  const titledOn = { ...ova, relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'OVA', episodes: 2, titles: ['Example Saga: Eien no Yoru'] }] }
+  assert.ok(qualified('[Grp] Example Saga - 01 (例題物語 ～永遠の夜～) [1080p]', titledOn), "a related work titled on from the own title")
+  assert.ok(qualified('[Grp] Example Saga - 01 (例題物語 渋谷事変) [1080p]'), 'native words past the own title')
+  assert.ok(qualified('[Grp] Example Saga - 01 (例題物語 0) [1080p]'), 'a count other than the episode')
+  assert.ok(qualified('[Grp] Example Saga - 01 (例題物語 2期) [1080p]'), 'a season count')
+  assert.ok(qualified('[Grp] Example Saga - 01 (例題物語2THE MOVIE) [1080p]'), 'a count set on it')
+  assert.ok(!qualified('[Grp] Example Saga | 例題物語 480p BDRip (VF) - 1.mkv'), 'a resolution')
+  assert.ok(!qualified('[Grp] Example Saga / 例題物語 10-bit 1080p BDRip'), 'a bit depth')
+  assert.ok(!qualified('[Grp] Example Saga - 例題物語 (2021) - 01 [1080p]'), 'a year')
+  const s4 = { ...tv, seasonHint: 4, nativeTitles: ['例題物語4', '例題物語 第四季'], titles: ['Example Saga 4'], rawSearchTitles: ['Example Saga 4'] }
+  assert.ok(!qualified('[Grp] Example Saga 4 - 03 [1080p] (例題物語 第4季)', s4), 'its own season count')
+  assert.ok(qualified('[Grp] Example Saga 4 - 03 [1080p] (例題物語 第5季)', s4), "another season's count")
+  const english = { ...tv, titles: ['Example Saga', 'Days with My Stepsister'], rawSearchTitles: ['Example Saga'] }
+  assert.ok(!qualified('[Grp] Example Saga (Days with my Step Sister) - S01E03 [1080p]', english), 'an own title split otherwise')
+  assert.ok(qualified('[Grp] Example Saga (Nights with my Step Brother) - S01E03 [1080p]', english), 'other words')
+  assert.ok(!qualified('[Grp] Example Saga 03 - Shoot for the Finals!! (1080p).mkv'), 'an episode title closing in marks')
+  assert.ok(qualified('[Grp] Example Saga!! - 03 (1080p).mkv'), 'marks closing the name')
+  const film = { ...tv, format: 'MOVIE', episodes: 1, latestAired: 1, nextEpisode: 1, seasonHint: null, year: 2012, titles: ['Lantern Tokyo Fish Attack'], rawSearchTitles: ['Lantern Tokyo Fish Attack'] }
+  const filmFiles = (paths) => verifyBenchmarkTorrentManifest({ title: 'Lantern.Tokyo.Fish.Attack.2012.1080p.BD.x264-PFa', infoHash: hash }, film,
+    { infoHash: hash, name: 'Lantern Tokyo Fish', files: paths.map((path) => ({ path, length: path.endsWith('.mkv') ? 3000000000 : 1000 })) }, { selectedFileIndexes: [0] })
+  assert.equal(filmFiles(['Lantern Tokyo Fish/pfa-lantern.tfa.1080p.mkv', 'Lantern Tokyo Fish/pfa-lantern.tfa.1080p.nfo']).verdict, 'verified', 'the sole video')
+  assert.notEqual(filmFiles(['Lantern Tokyo Fish/pfa-other.1080p.mkv', 'Lantern Tokyo Fish/pfa.nfo']).verdict, 'verified', 'a name spelling no word of its title')
+  assert.notEqual(filmFiles(['Lantern Tokyo Fish/Lantern Trailer.mkv', 'Lantern Tokyo Fish/pfa.nfo']).verdict, 'verified', "an extra's mark")
+}
+// A recap's word (`Soushuuhen`) is a film's kind, never a series episode's.
+{
+  const recap = { ...tv, format: 'MOVIE', episodes: 1, latestAired: 1, nextEpisode: 1, seasonHint: null, titles: ['Example Saga!! Sainou to Sense'], rawSearchTitles: ['Example Saga!! Sainou to Sense'] }
+  assert.equal(listing('[Grp] Gekijouban Soushuuhen Example Saga!! - Sainou to Sense [1080p].mkv', recap).verdict, 'verified')
+  assert.notEqual(listing('[Grp] Example Saga Soushuuhen - 03 [1080p].mkv', tv).verdict, 'verified')
+}
+console.log('identity audit round 37 pass 2: native episode titles and counts, an own title respelled, an episode title, a sole film video, a recap')

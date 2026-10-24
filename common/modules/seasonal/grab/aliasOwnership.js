@@ -110,7 +110,7 @@ function canonicalReading (title) {
   // Format words say how a work was released, not which work it is: `Show Specials`, `Gekijouban Show` and `Show (TV)` all answer to
   // `Show`. A title that answers only through an extra's or a film's word is `formatted`; the `(TV)` / `The Animation` qualifiers are
   // not, because a series' releases drop them.
-  const unformat = (text) => text.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|ova|oad|oav|ona|specials?)(?= )/g, '')
+  const unformat = (text) => text.replace(/ (?:the )?movie(?= )/g, '').replace(/ (?:gekijou?ban|soushuu?hen|ova|oad|oav|ona|specials?)(?= )/g, '')
   const unformatted = unformat(w)
   const formatted = unformatted !== w || !!index
   // A format word only in a trailing qualifier (`Black★Rock Shooter (OVA)`) is the catalog's note telling same-named works apart:

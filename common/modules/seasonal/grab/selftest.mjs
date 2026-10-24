@@ -16574,4 +16574,19 @@ await okAsync('round 35 finish: a one-letter own title is a head a qualifier fol
   assert.equal((await resolve(q, '[Grp] Q - 01 [720p].mkv')).ok, true)
 })
 
+await okAsync('round 37 pass 2: an own subtitle respelled after a tilde, a related name with the season it states, a versioned bare number', async () => {
+  const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const sym = tgt({ anilistId: 771, titles: ['Lantern Symphony: The color of lights', 'Lantern Symphony'], rawSearchTitles: ['Lantern Symphony: The color of lights', 'Lantern Symphony'],
+    format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 5 })
+  assert.equal((await resolve(sym, '[Grp] Lantern Symphony ~The Colour of Lights~ - 05v2 [BD 720p].mkv')).ok, true)
+  assert.equal((await resolve(sym, '[Grp] Lantern Symphony ~The Harbour Watch~ - 05 [BD 720p].mkv')).ok, false)
+  const re2 = tgt({ anilistId: 772, titles: ['Lantern Ghoul:re 2'], rawSearchTitles: ['Lantern Ghoul:re 2'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 1,
+    relatedTitles: [{ id: 773, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Lantern Ghoul:re'] }] })
+  assert.equal((await resolve(re2, '[Grp] Lantern Ghoul - re 2nd Season - 01 [720p].mkv')).ok, true)
+  assert.equal((await resolve(re2, '[Grp] Lantern Ghoul - re 3rd Season - 01 [720p].mkv')).ok, false)
+  const robot = tgt({ anilistId: 775, titles: ['Lantern Robot Kalion'], rawSearchTitles: ['Lantern Robot Kalion'], format: 'TV', episodes: 76, latestAired: 76, nextEpisode: 34 })
+  assert.equal((await resolve(robot, '[Grp] Lantern Robot Kalion 34v351 [E17449A2].mkv')).ok, true)
+  assert.equal((await resolve(robot, '[Grp] Lantern Robot Kalion 35v2 [E17449A2].mkv')).ok, false)
+})
+
 console.log(`\n${passed} assertions passed`)

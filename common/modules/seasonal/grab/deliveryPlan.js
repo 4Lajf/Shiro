@@ -15,7 +15,7 @@ import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonL
 import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
-export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v7'
+export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
 const TORRENTIO_FILE_HINT_SOURCE = 'torrentio'
 
 /**
@@ -842,6 +842,11 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // this fallback, nor a file the reader rejected with no number or read only another episode in (`White Album 2 - 07` for episode
     // 4).
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
+    // A prologue key a group numbers `00` (`prologueFirstKey`), which no number asked for reads: the one video the oracle proves alone.
+    if (!filenameSelection.selectedFileIndexes.length && prologueFirstKey(opts.target) && opts.candidate && videoIndexes.length > 1 && videoIndexes.length <= MOVIE_PROOF_LIMIT) {
+      const proven = videoIndexes.filter((index) => proveFiles([index]).verdict === 'verified')
+      if (proven.length === 1) return chosen(proven, videoIndexes.filter((index) => index !== proven[0]))
+    }
     const movie = formatOf(opts.target) === 'MOVIE'
     const onlyWork = (movie || Number(opts.target?.episodes) === 1) && Number(opts.target?.nextEpisode) === 1
     const only = names[videoIndexes[0]] || ''
