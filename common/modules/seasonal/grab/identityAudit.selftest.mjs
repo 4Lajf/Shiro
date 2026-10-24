@@ -120,7 +120,10 @@
 // fix pass 3: the target's native title in brackets is its own name), strict-title-v117 / strict-file-v123 (review round 35, fix pass
 // 2: a season span's episode, a native title whole, a spaced run's title text, a qualifier past every separator), strict-title-v118 /
 // strict-file-v124 (review round 35, fix pass 3: a codec spelled with a digit is copy), strict-title-v119 / strict-file-v125 (review round
-// 36, fix pass 1: a non-hex hash bracket, a bare shared name for a shorter target, season zero in every spelling, a year further off).
+// 36, fix pass 1: a non-hex hash bracket, a bare shared name for a shorter target, season zero in every spelling, a year further off),
+// strict-title-v124 / strict-file-v130 (review round 37, fix pass 1: season 1 is a TVDB season-1 work's own as the first of its chain
+// or with TVDB's number of the key, never by an owner chain lacking it; a joined SxxEaaEbb is one multi-episode file; a Season Pack is
+// a pack).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -132,8 +135,8 @@ import { competingOwners, countedKeyNumber, explicitTitleYears, openingKey, ownT
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, titlesLooselyMatch, unownedNamedArc } from './titleNormalize.js'
 import { broadcastOrderEpisode } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v123')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v129')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v124')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v130')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3433,3 +3436,17 @@ console.log('identity audit round 36 pass 2: a chain place season, a sole video 
   assert.ok(listing('[Grp] Example Saga - S05E05v2 (WEB 1080p)', { ...tv, nextEpisode: 5 }).conflicts.includes('wrong_season'), 'a versioned SxxEyy')
 }
 console.log('identity audit round 36 pass 3: a count closing the name names a sibling titled so, a versioned SxxEyy states its season')
+// ---- review round 37, fix pass 1 (strict-title-v124 / strict-file-v130) ----------------------------------------------------------
+// TVDB's season 1 is a work's own as the first of its own chain (no serial prequel) or with TVDB's own number of the key, never
+// because an alias owner's chain lacks it. A joined SxxEaaEbb names one file of two episodes; a Season Pack is a pack.
+{
+  const first = { ...tv, seasonHint: null, anilistId: 41, nextEpisode: 3, mappedSeason: 1, mappedEpisode: 3, aliasOwners: [{ id: 42, chain: [] }] }
+  assert.equal(catalogOwnSeason(first, 1, 3), true, 'the first of its own chain')
+  const part2 = { ...first, mappedEpisode: 15, relatedTitles: [{ id: 43, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Example Saga'] }] }
+  assert.equal(catalogOwnSeason(part2, 1, 3), false, 'an owner chain lacking the target names no season')
+  assert.equal(catalogOwnSeason(part2, 1, 15), true, "TVDB's own number of the key")
+  assert.equal(catalogOwnSeason({ ...part2, aliasOwners: [{ id: 43, chain: [41] }] }, 2, 3), true, 'its place in the owner chain')
+  assert.deepEqual(listing('Example Saga S01E03E04 1080p WEB-DL', first).statedEpisodes, [3, 4])
+  assert.equal(listing('[Grp] Example Saga - 03 (Season Pack)', first).isPack, true)
+}
+console.log('identity audit round 37 pass 1: season 1 by the chain or TVDB, a joined SxxEaaEbb, a season pack')

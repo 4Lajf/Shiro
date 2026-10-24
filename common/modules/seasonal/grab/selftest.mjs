@@ -8701,6 +8701,7 @@ await okAsync('NZB is skipped when Usenet has no download client', async () => {
       host: 'aninzb',
       trusted: true,
       infoHash: hash,
+      size: String(4 * 400_000_000),
       listedFiles: { infoHash: hash, name: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]', files }
     },
     {
@@ -16492,7 +16493,7 @@ await okAsync('round 36: an NZB is proven by the Anime Tosho file list of the to
   const target = tgt({ anilistId: 766, nextEpisode: 3, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
   const hash = 'd'.repeat(40)
   const listed = (/** @type {string[]} */ names) => ({ infoHash: hash, name: '[Grp] Lantern Gate [BD 1080p]', files: names.map((path) => ({ path, length: 500_000_000 })) })
-  const pack = { title: '[Grp] Lantern Gate [BD 1080p]', kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/9', host: 'aninzb', trusted: true, infoHash: hash }
+  const pack = { title: '[Grp] Lantern Gate [BD 1080p]', kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/9', host: 'aninzb', trusted: true, infoHash: hash, size: String(12 * 500_000_000) }
   const episodes = listed(Array.from({ length: 12 }, (_, i) => `[Grp] Lantern Gate - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`))
   // The list decides once the row carries it: the target's file proves it, an unsafe file or no target file does not.
   assert.equal(listingRefusal({ ...pack, listedFiles: episodes }, target), null)
@@ -16532,6 +16533,26 @@ await okAsync('round 36 finish: with no file list an NZB is delivered on a singl
   assert.equal(listingRefusal(nzb('[Grp] Lantern Gate - Ep03 [BD 1080p].ass'), target), UNREAD_DELIVERY_UNVERIFIED, 'a subtitle file')
   // The picker ranks a hashed row the screen will read a list for; without one the screen refuses it.
   assert.equal(listingRefusal(nzb('[Grp] Lantern Gate - 01-04 [1080p]'), target, { filesPending: true }), null)
+})
+
+await okAsync("round 37: a listing naming a file names a video; a lone number closing one video file's name is its episode; Anime Tosho's list proves an NZB of its size", async () => {
+  const target = tgt({ anilistId: 766, nextEpisode: 3, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
+  const nzb = (/** @type {string} */ title, extra = {}) => ({ title, kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/1', host: 'aninzb', trusted: true, infoHash: 'f'.repeat(40), ...extra })
+  for (const title of ['[Grp] Lantern Gate 03 [720p][FF68D3E7].mkv', '[Grp] Lantern Gate - 03 [1080p].mkv', 'Lantern.Gate.S01E03.1080p.WEB.x264']) assert.equal(listingRefusal(nzb(title), target), null, title)
+  // An audio track, a subtitle, an archive, a file of two episodes, a season pack, a number on no file; another episode's file.
+  for (const title of ['[Grp] Lantern Gate - 03 [1080p].mka', '[Grp] Lantern Gate - 03 [1080p].m4a', '[Grp] Lantern Gate - 03 [1080p].flac', '[Grp] Lantern Gate - 03 [1080p].7z',
+    'Lantern Gate S01E03E04 1080p WEB-DL', '[Grp] Lantern Gate - 03 (Season Pack)', '[Grp] Lantern Gate 03 [BD 1080p]']) {
+    assert.equal(listingRefusal(nzb(title), target), UNREAD_DELIVERY_UNVERIFIED, title)
+  }
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate 04 [720p][FF68D3E7].mkv'), target), 'wrong_episode')
+  // Anime Tosho's list of the hash proves an NZB posting those bytes, not one an indexer matched to the hash that is far smaller;
+  // a list in one subfolder (`Season 1/`) sits under the torrent's own name.
+  const hash = 'f'.repeat(40)
+  const files = Array.from({ length: 12 }, (_, i) => ({ path: `Season 1/[Grp] Lantern Gate - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`, length: 500_000_000 }))
+  const listedFiles = { infoHash: hash, name: '[Grp] Lantern Gate [BD 1080p]', files }
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate [BD 1080p]', { size: '6000000000', listedFiles }), target), null)
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate [BD 1080p]', { size: '3300000000', listedFiles }), target), UNREAD_DELIVERY_UNVERIFIED)
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate [BD 1080p]', { listedFiles }), target), UNREAD_DELIVERY_UNVERIFIED, 'no size, no proof')
 })
 
 await okAsync('round 36: a tilde subtitle, a bracketed year and a related work named whole qualify the name', async () => {

@@ -55,9 +55,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v123'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v124'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v129'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v130'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1769,13 +1769,13 @@ function prefixNumberedFileClaim (title) {
   return match ? { title: match[2], episode: Number(match[1]) } : null
 }
 
-/** Literal episode membership for one multi-episode video, independent of the selector. */
+/** Literal episode membership for one multi-episode video, independent of the selector: a joined `SxxEaaEbb` names one file whatever
+ * follows it; a dashed run only on a video file name (on a listing it is the release's span). */
 function statedFileEpisodes (title) {
   const basename = leafName(title)
-  if (!/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i.test(basename)) return null
   const run = /(?:^|[^A-Za-z0-9])S\d{1,2}E(\d{1,3})((?:E\d{1,3}|-E?\d{1,3})+)(?=$|[^A-Za-z0-9])/i.exec(basename) ||
     /(?:^|[^A-Za-z0-9])\d{1,2}x(\d{1,3})((?:-\d{1,3})+)(?=$|[^A-Za-z0-9])/i.exec(basename)
-  if (!run || Number(run[1]) < 1) return null
+  if (!run || Number(run[1]) < 1 || (!/^E/i.test(run[2]) && !/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i.test(basename))) return null
   const episodes = [Number(run[1])]
   for (const next of run[2].matchAll(/(-?E?)(\d{1,3})/gi)) {
     const episode = Number(next[2])
@@ -2045,10 +2045,13 @@ export function catalogOwnSeason (target, season, episode) {
   if (mapped >= 1 && mapped !== Number(season) && aliases.some((alias) => aliasDeclaresSeason(alias.title, mapped)) &&
     aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) &&
     aliases.every((alias) => !aliasDeclaresSeason(alias.title, season) || /^[a-z0-9]+ s\d+$/.test(alias.title))) return false
-  // A work TVDB numbers on as season 1, with no serial sequel, is the season its place in the numbering chain of a work whose name it
-  // answers to makes it (`Hanyou no Yashahime S02E13` of `Hanyou no Yashahime: Ni no Shou`, the one sequel `Hanyou no Yashahime` runs on into).
-  const secondOfChain = mapped === 1 && !relatedOf(target).some(serialSequel) &&
-    (target?.aliasOwners || []).some((owner) => (owner?.chain || []).map(Number).indexOf(Number(target?.anilistId)) + 2 === Number(season))
+  // A work TVDB numbers on as season 1, with no serial sequel, is the season its place in a numbering chain makes it: season 1 as the
+  // first of its own (no serial prequel: `NEET Kunoichi S01E03-E04`) or with TVDB's own number of the key (`Synduality: Noir S01E18`
+  // of Part 2), else its place in the chain of a work whose name it answers to (`Hanyou no Yashahime S02E13` of `Hanyou no Yashahime:
+  // Ni no Shou`, the one sequel `Hanyou no Yashahime` runs on into).
+  const secondOfChain = mapped === 1 && !relatedOf(target).some(serialSequel) && ((season === 1 &&
+    (!relatedOf(target).some(serialPrequel) || episode === Number(target?.mappedEpisode))) ||
+    (target?.aliasOwners || []).some((owner) => Number(owner?.chain?.[season - 2]) === Number(target?.anilistId)))
   return ((aliases.some((alias) => aliasDeclaresSeason(alias.title, season)) || secondOfChain) && (benchmarkSeasonHint(target) == null || ownNameSeason(target, season, episode))) ||
     (aliases.some((alias) => closesPrequel(alias.title)) && ownNameSeason(target, season, episode ?? Number(target?.nextEpisode)))
 }
@@ -3809,7 +3812,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     .replace(/\[[^\]]*\]|\.(?:mkv|mp4|avi)$|\b\d{3,4}(?:x\d{3,4}|p)\b/gi, ' ')
   const span = statedSpan && !(opts.soleVideoBytes > 0 && statedSpan.hi - statedSpan.lo >= 2 && /\p{L}{2}/u.test(titled || '') &&
     opts.soleVideoBytes < (statedSpan.hi - statedSpan.lo + 1) * sizeBandCeilingBytes('tiny', episodeMinutesForSize(target))) ? statedSpan : null
-  const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title) || /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(title)
+  const pack = !!candidate?.isPack || !!span || !!releaseSeasonSpan(title) || /\b(?:batch|season\s+pack|complete(?:\s+(?:series|collection))?|all\s+episodes?)\b/i.test(title) || /\+\s*(?:OVAs?|OADs?|specials?)\b/i.test(title)
   const episode = statedEpisode(title, target)
   const targetStandalone = isStandaloneTarget(target)
   const wantedSeason = benchmarkSeasonHint(target)

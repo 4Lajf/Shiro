@@ -746,7 +746,9 @@ await ok('Electron ladder: retries are paced through the host gate (no two nyaa.
     const starts = []
     globalThis.__atsearchNet = url => {
       if (!url.startsWith('https://nyaa.si/')) return { status: 404, body: '' }
-      starts.push(clock.now())
+      // The start the host gate recorded for this send (every request records one before it is sent): read here, on the fast
+      // clock, a send's few real milliseconds of event-loop hops would read as tens of milliseconds and flake the gap.
+      starts.push(nyaa.nyaaHostGateSnapshotForTest('nyaa').lastStartAt)
       return { status: 503, body: '' }
     }
     const health = nyaaHealthForTest()
@@ -755,7 +757,8 @@ await ok('Electron ladder: retries are paced through the host gate (no two nyaa.
       { mergeAllQueries: true, seasonalSettings: {}, deadlineAt: Date.now() + 15_000, nyaaHealth: health, pickBest: true, requestGapMs: 60, serial: true })
     assert.ok(starts.length >= 5, `${starts.length} requests`)
     const gaps = starts.slice(1).map((at, i) => at - starts[i])
-    // Before the gate: 97ms between two searches' retries. Scheduling slack on the fast clock aside, >= 600.
+    // Before the gate: 97ms between two searches' retries (or 0: a send the gate never recorded). The ladder's own real-timer gap
+    // aside (60ms real, whole milliseconds on the fast clock), >= 600.
     assert.ok(Math.min(...gaps) >= 550, `starts ${starts.map(at => at - starts[0]).join(',')}`)
     assert.ok(clock.gateWaits.length > 0, 'some retry waited for the host gate')
     assert.ok(health.failures.length >= 1)

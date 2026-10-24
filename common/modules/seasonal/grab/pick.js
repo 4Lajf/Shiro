@@ -21,7 +21,7 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { listedFilesVerdict } from './candidateInspection.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -265,8 +265,9 @@ function selectedFilesMeasuredBytes (ledger) {
  * ledger-independent doubts (`unproven_unqualified_head`, `unproven_title_qualifier`) stay.
  *
  * The same proof gates every delivery that never reads the row's files (`listingRefusal`): an NZB, on a line naming one
- * episode alone (`single`): by its own marker (`- 05`, `S01E05`, `Episode 5`), no run, pack or bare count closing the name, nor a
- * subtitle or archive file (`Ep05.ass`): the one line whose listing names the one video delivered.
+ * episode alone (`single`): by its own marker (`- 05`, `S01E05`, `Episode 5`), no run, pack or file of several episodes, and a
+ * listing naming a file names a video (not `Ep05.ass`, `- 05.mka`): the one line whose listing names the one video delivered. A
+ * count closing the name is that episode only on the name of one video file stating the target's (`Apollon 07 [FF68D3E7].mkv`).
  *
  * @param {import('./types.js').NyaaItem} item the listing row
  * @param {import('./types.js').GrabTarget} target
@@ -277,8 +278,11 @@ export function listingVerified (item, target, single = false) {
   if (!proofTarget) return false
   try {
     const listing = verifyBenchmarkCandidate(item, proofTarget)
+    const title = String(listing?.title || '')
+    const video = isDeliveryVideoPath(title)
     return listing?.verdict === 'verified' && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
-      statedEpisode(listing.title, proofTarget, false) != null && !/\.(?:ass|ssa|srt|vtt|sup|idx|sub|zip|rar|7z)$/i.test(listing.title)))
+      (video || !/\.(?![xh]26[45]$|v\d+$)(?=[a-z\d]{2,4}$)[a-z\d]*[a-z]/i.test(title)) && (statedEpisode(title, proofTarget, false) != null ||
+        (video && allowedSearchEpisodes(proofTarget).includes(statedEpisode(title, proofTarget))))))
   } catch {
     return false
   }
