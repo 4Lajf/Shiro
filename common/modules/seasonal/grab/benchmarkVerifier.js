@@ -2373,7 +2373,7 @@ const OWN_KIND_MARKER = {
   OVA: /\b(?:ova|oad|oav)(?:s\b|\b|(?=\d{1,2}\b))/i,
   ONA: /\bona(?:s\b|\b|(?=\d{1,2}\b))/i,
   SPECIAL: /\b(?:specials?|especial(?:es)?|especiais|sp\d{1,2}|ncop|nced|promo(?:tional)?|trailers?|previews?)\b/i,
-  MOVIE: /\b(?:movies?|films?|gekijou?ban)\b/i
+  MOVIE: /\b(?:movies?|films?|gekijou?ban|soushuu?hen)\b/i
 }
 function namesOwnKind (line, target) {
   const marker = OWN_KIND_MARKER[formatOf(target)]
