@@ -3634,4 +3634,7 @@ console.log('identity audit round 38 pass 2: a bracket name closed by a subtitle
 // its own punctuation cuts only before two more.
 assert.ok(titleOpeningCuts('Example Long Saga Words Seikatsu').includes('Example Long Saga Words'))
 assert.ok(!titleOpeningCuts('Example Long Saga Words: Seikatsu').includes('Example Long Saga Words'))
+// Nor before a work kind's word (`… OVA`: the parent's name) or in a title with a bracket (`Example Long Saga [Words]`).
+assert.ok(!titleOpeningCuts('Example Long Saga Words OVA').includes('Example Long Saga Words'))
+assert.ok(!titleOpeningCuts('Example Long Saga [Words]').includes('Example Long Saga'))
 console.log('identity audit round 38 pass 3: a part named as its prequel\'s season, a title opening before its last word')

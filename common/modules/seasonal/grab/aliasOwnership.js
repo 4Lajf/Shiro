@@ -293,8 +293,9 @@ const OPENING_TAIL = /^(?:of|the|a|an|to|and|in|on|at|by|for|with|from|no|wo|wa|
 /**
  * The openings one Latin title of a series offers (`titleOpenings`): its first words, at least two and ten letters, cut
  * before at least two more; where the title is cut by its own comma, colon, dash or closing quote (`Shinmai Ossan Bouken-sha,
- * Saikyou Party ni …`, `Moto Eiyuu wa, Jikka kara …`), only there; a title of plain words before one more too (`Around 40 Otoko no
- * Isekai Tsuuhan` of `… Tsuuhan Seikatsu`); else never after a function word (`OPENING_TAIL`: `Priestesses of`).
+ * Saikyou Party ni …`, `Moto Eiyuu wa, Jikka kara …`), only there; a title of plain words (no bracket either) before one more too
+ * (`Around 40 Otoko no Isekai Tsuuhan` of `… Tsuuhan Seikatsu`) unless that word is a work kind's (`… OVA`); else never after a
+ * function word (`OPENING_TAIL`: `Priestesses of`).
  * None of a title in another script or stating a later season or part.
  * @param {string} title
  * @returns {string[]}
@@ -306,7 +307,9 @@ export function titleOpeningCuts (title) {
   const ok = (end, rest = 2) => end >= 2 && end <= all.length - rest && openingFold(all.slice(0, end).join(' ')).length >= 10
   const cuts = [...String(title).matchAll(/[,:："”」』]|\s[-–—~]\s/g)].map((m) => (String(title).slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length)
   const marked = cuts.filter((end) => ok(end))
-  const ends = marked.length ? [...new Set(marked)] : all.map((_, i) => i + 1).filter((end) => ok(end, cuts.length ? 2 : 1) && !OPENING_TAIL.test(all[end - 1]))
+  // Before its last word only for a title of plain words whose last word names no kind of work (`Show OVA`, `Show Movie`).
+  const plain = !cuts.length && !/[[(（]/.test(title) && !/^(?:ova|oad|ona|sp|specials?|movie|film|tv|episodes?|extras?)$/i.test(all.at(-1))
+  const ends = marked.length ? [...new Set(marked)] : all.map((_, i) => i + 1).filter((end) => ok(end, plain ? 1 : 2) && !OPENING_TAIL.test(all[end - 1]))
   return ends.map((end) => all.slice(0, end).join(' '))
 }
 
