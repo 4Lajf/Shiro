@@ -1439,22 +1439,6 @@ export function stripEpisodeLabelInfix (title) {
 }
 
 /**
- * The named arc a headline closes with (`Show - Foo-hen`, `Show: Foo Arc`) that none of `titles` holds, else null: a title holds
- * it when it states the arc, or ends on its name without the arc word (`The World God Only Knows - Goddesses Arc` of `The World
- * God Only Knows: Goddesses`), or names an arc the headline holds whole.
- * @param {string} headline
- * @param {string[]} titles
- */
-export function unownedNamedArc (headline, titles) {
-  const arc = /(?:\s[-–—:]\s*|:\s*)([^:–—]+?\b(?:hen|arc))\s*$/i.exec(String(headline || ''))
-  if (!arc) return null
-  const bare = foldAlnum(arc[1].replace(/[\s-]*\b(?:hen|arc)$/i, ''))
-  return (titles || []).some((alias) => foldAlnum(alias).includes(foldAlnum(arc[1])) ||
-    (/\b(?:hen|arc)\b/i.test(alias) && foldAlnum(headline).includes(foldAlnum(alias))) ||
-    (bare.length >= 4 && foldAlnum(String(alias).split(/\s*(?:[:：]|\s[-–—]\s)\s*/).slice(1).at(-1) || '') === bare)) ? null : arc[1]
-}
-
-/**
  * @param {string} title
  * @returns {{ body: string, season: number | null }}
  */
@@ -4810,11 +4794,6 @@ export function releaseAliasNamesSibling (releaseTitle, headline, targetTitles) 
   return false
 }
 
-
-
-
-
-
 /**
  * True when the release names this chapter film specifically (Epilogue / Shuushou /
  * Chapter 8 / Movie N), not only the franchise head. Lets installment targets accept a
@@ -5753,7 +5732,7 @@ export function explicitSeasonFromTitle (title) {
   }
   if (/\bseasons?\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) return null
   const worded = [...new Set(
-    [...raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})\b/gi)]
+    [...raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})(?![.,]\d)\b/gi)]
       .map((m) => Number(m[1]))
       .filter((n) => n > 0)
   )]
@@ -5784,7 +5763,8 @@ export function seasonTokenFromReleaseTitle (title) {
   // Plural range: "Seasons 1-3" names a pack, and the singular reader below would take the 1.
   if (/\bseasons\s*\d{1,2}\s*[-–]\s*\d{1,2}/i.test(raw)) return null
   const found = new Set()
-  for (const m of raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})\b/gi)) {
+  // A decimal season (`Season 1,75`) states no integer one: an installment between two.
+  for (const m of raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})(?![.,]\d)\b/gi)) {
     found.add(Number(m[1]))
   }
   for (const m of raw.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/gi)) {
@@ -5842,7 +5822,6 @@ export function releaseHeadlineNamesTarget (releaseTitle, targetTitles) {
   return false
 }
 
-
 /**
  * The season a *media* title states in words — "SAC_2045 Season 2", "Dandadan 2nd Season".
  *
@@ -5899,7 +5878,7 @@ export function releaseSeasonFromTitle (title) {
   // episode 15 — do not treat the hyphen as a multi-season range here, or the worded
   // season is skipped and the episode digit is misread as season 15.
   const worded = [...new Set(
-    [...raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})\b/gi)]
+    [...raw.matchAll(/\b(?:seasons?|saison|stagione|temporada|staffel)\s*(\d{1,2})(?![.,]\d)\b/gi)]
       .map((m) => Number(m[1]))
       .filter((n) => n > 0)
   )]

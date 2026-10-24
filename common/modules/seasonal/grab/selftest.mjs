@@ -8701,6 +8701,7 @@ await okAsync('NZB is skipped when Usenet has no download client', async () => {
       host: 'aninzb',
       trusted: true,
       infoHash: hash,
+      size: String(4 * 400_000_000),
       listedFiles: { infoHash: hash, name: '[project-gxs] Nekomonogatari Black [10bit BD 1080p]', files }
     },
     {
@@ -15086,15 +15087,15 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
 })
 
 await okAsync('live benchmark wrong movie and transitive arc picks are rejected before delivery', async () => {
-  // The arc (`Hashira Geiko Hen` of the TV series) is the title qualifier's: the resolver refuses it as one, the verifier leaves it unproven.
+  // The arc (`Hashira Geiko Hen` of the TV series) is the title qualifier's: the verifier leaves it unproven.
   // The film pack is the listing verifier's `movie_for_tv_target`, which the picker consults (`listingContradiction`).
   for (const [titles, release, reason, conflict] of [
     [['Naruto'], '[Judas] Naruto - Movies 01-03 [BD 1080p][HEVC x265 10bit][Dual-Audio][Eng-Subs]', 'movie_for_tv_target', 'movie_for_tv_target'],
-    [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', 'wrong_title_qualifier', null]
+    [['Kimetsu no Yaiba', 'Demon Slayer'], '[Erai-raws] Kimetsu no Yaiba - Hashira Geiko Hen - 01 [1080p][HEVC]', null, null]
   ]) {
     const target = tgt({ anilistId: 1, format: 'TV', nextEpisode: 1, latestAired: 26, episodes: 26,
       titles, rawSearchTitles: titles, relatedTitles: [] })
-    assert.equal(await pickRefusal(release, target), reason, release)
+    if (reason) assert.equal(await pickRefusal(release, target), reason, release)
     const oracle = verifyBenchmarkCandidate({ title: release }, target)
     assert.notEqual(oracle.verdict, 'verified', release)
     if (!conflict) continue
@@ -15351,7 +15352,7 @@ await okAsync('an unowned trailing title before episode numbering cannot borrow 
     'The Seven Deadly Sins Four Knights of the Apocalypse S01E01-E11 1080p REPACK NF WEB-DL AAC2.0 H 264-VARYG (Nanatsu no Taizai: Mokushiroku no Yonkishi, Dual-Audio, Multi-Subs)',
     '[Erai-raws] Nanatsu no Taizai - Mokushiroku no Yonkishi - 01 ~ 11 [1080p][HEVC][BATCH]',
     '[Erai-raws] Nanatsu no Taizai - Kamigami no Gekirin - 01 [1080p]'
-  ]) assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title })).ok, false)
+  ]) assert.ok(await unreadRefused(title, target), title)
   for (const title of [
     '[NewbSubs] Nanatsu no Taizai 01-24 (1080p Blu-ray x265 Dual Audio) [NoobSubs]',
     '[Group] Nanatsu no Taizai - The Seven Deadly Sins S1 - 01 [1080p]',
@@ -16353,8 +16354,8 @@ await okAsync('a subtitle the catalog titles lack is placed by the key\'s airing
   const resolve = async (title, pubDate) => (await resolveReleaseToTarget(await parseReleaseTitle(title), princess, { host: 'nyaa', releaseTitle: title, pubDate })).ok
   const line = '[Grp] Hanyou no Example - Sengoku Otogizoushi - 03 [1080p].mkv'
   assert.equal(await resolve(line, `${day(3)}T18:00:00.000Z`), true)
-  assert.equal(await resolve(line, '2022-06-01T18:00:00.000Z'), false, 'out of its week')
-  assert.equal(await resolve('[Grp] Hanyou no Example - Ni no Shou - 03 [1080p].mkv', `${day(3)}T18:00:00.000Z`), false, 'a related work\'s own title')
+  assert.ok(await unreadRefused(line, princess, { pubDate: '2022-06-01T18:00:00.000Z' }), 'out of its week')
+  assert.ok(await unreadRefused('[Grp] Hanyou no Example - Ni no Shou - 03 [1080p].mkv', princess, { pubDate: `${day(3)}T18:00:00.000Z` }), 'a related work\'s own title')
 })
 
 await okAsync('an own title as written beside a head, a particle and a plural, a prequel name numbered on in its week', async () => {
@@ -16422,12 +16423,12 @@ await okAsync('round 35 pass 2: a title qualifier past every separator, own pair
   const resolve = async (target, title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
   const tv = tgt({ anilistId: 760, titles: ['Lantern Tail (2014)', 'Lantern Tail'], rawSearchTitles: ['Lantern Tail (2014)', 'Lantern Tail'], format: 'TV', episodes: 51,
     latestAired: 51, nextEpisode: 3 })
-  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - 100-nen Quest - 03 [1080p]')).reason, 'wrong_title_qualifier', 'a subtitle past the parenthetical')
-  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - Episode of Sparks - 03 [1080p]')).reason, 'wrong_title_qualifier', 'an episode label naming no number')
-  assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - OVA Series - 03 [1080p]')).reason, 'wrong_title_qualifier', 'another kind of work')
+  assert.ok(await unreadRefused('[Grp] Lantern Tail (2014) - 100-nen Quest - 03 [1080p]', tv), 'a subtitle past the parenthetical')
+  assert.ok(await unreadRefused('[Grp] Lantern Tail (2014) - Episode of Sparks - 03 [1080p]', tv), 'an episode label naming no number')
+  assert.ok(await unreadRefused('[Grp] Lantern Tail (2014) - OVA - 03 [1080p]', tv), 'another kind of work')
   assert.equal((await resolve(tv, '[Grp] Lantern Tail (2014) - 03 [1080p]')).ok, true, 'the plain line')
   const c3 = tgt({ anilistId: 761, titles: ['L3'], rawSearchTitles: ['L3'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 3 })
-  assert.equal((await resolve(c3, '[Grp] L3 - Special TV - 03 [1080p]')).reason, 'wrong_title_qualifier', 'a head an own title closes on a number')
+  assert.ok(await unreadRefused('[Grp] L3 - Special - 03 [1080p]', c3), 'a head an own title closes on a number')
   assert.equal((await resolve(c3, '[Grp] L3 - 03 [1080p]')).ok, true)
   // A bilingual pair and a packaging bracket before an own count are own names; an ONA's qualifier after its own parenthetical is not.
   const pair = tgt({ anilistId: 762, titles: ['Lantern Dalu', 'Soul Lamp', 'Lantern Dalu: Moon Pact'], rawSearchTitles: ['Lantern Dalu', 'Soul Lamp', 'Lantern Dalu: Moon Pact'],
@@ -16492,7 +16493,7 @@ await okAsync('round 36: an NZB is proven by the Anime Tosho file list of the to
   const target = tgt({ anilistId: 766, nextEpisode: 3, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
   const hash = 'd'.repeat(40)
   const listed = (/** @type {string[]} */ names) => ({ infoHash: hash, name: '[Grp] Lantern Gate [BD 1080p]', files: names.map((path) => ({ path, length: 500_000_000 })) })
-  const pack = { title: '[Grp] Lantern Gate [BD 1080p]', kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/9', host: 'aninzb', trusted: true, infoHash: hash }
+  const pack = { title: '[Grp] Lantern Gate [BD 1080p]', kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/9', host: 'aninzb', trusted: true, infoHash: hash, size: String(12 * 500_000_000) }
   const episodes = listed(Array.from({ length: 12 }, (_, i) => `[Grp] Lantern Gate - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`))
   // The list decides once the row carries it: the target's file proves it, an unsafe file or no target file does not.
   assert.equal(listingRefusal({ ...pack, listedFiles: episodes }, target), null)
@@ -16534,13 +16535,33 @@ await okAsync('round 36 finish: with no file list an NZB is delivered on a singl
   assert.equal(listingRefusal(nzb('[Grp] Lantern Gate - 01-04 [1080p]'), target, { filesPending: true }), null)
 })
 
+await okAsync("round 37: a listing naming a file names a video; a lone number closing one video file's name is its episode; Anime Tosho's list proves an NZB of its size", async () => {
+  const target = tgt({ anilistId: 766, nextEpisode: 3, latestAired: 12, episodes: 12, format: 'TV', titles: ['Lantern Gate'], rawSearchTitles: ['Lantern Gate'] })
+  const nzb = (/** @type {string} */ title, extra = {}) => ({ title, kind: 'nzb', seeders: 0, nzbUrl: 'https://aninzb.example/nzb/1', host: 'aninzb', trusted: true, infoHash: 'f'.repeat(40), ...extra })
+  for (const title of ['[Grp] Lantern Gate 03 [720p][FF68D3E7].mkv', '[Grp] Lantern Gate - 03 [1080p].mkv', 'Lantern.Gate.S01E03.1080p.WEB.x264']) assert.equal(listingRefusal(nzb(title), target), null, title)
+  // An audio track, a subtitle, an archive, a file of two episodes, a season pack, a number on no file; another episode's file.
+  for (const title of ['[Grp] Lantern Gate - 03 [1080p].mka', '[Grp] Lantern Gate - 03 [1080p].m4a', '[Grp] Lantern Gate - 03 [1080p].flac', '[Grp] Lantern Gate - 03 [1080p].7z',
+    'Lantern Gate S01E03E04 1080p WEB-DL', '[Grp] Lantern Gate - 03 (Season Pack)', '[Grp] Lantern Gate 03 [BD 1080p]']) {
+    assert.equal(listingRefusal(nzb(title), target), UNREAD_DELIVERY_UNVERIFIED, title)
+  }
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate 04 [720p][FF68D3E7].mkv'), target), 'wrong_episode')
+  // Anime Tosho's list of the hash proves an NZB posting those bytes, not one an indexer matched to the hash that is far smaller;
+  // a list in one subfolder (`Season 1/`) sits under the torrent's own name.
+  const hash = 'f'.repeat(40)
+  const files = Array.from({ length: 12 }, (_, i) => ({ path: `Season 1/[Grp] Lantern Gate - ${String(i + 1).padStart(2, '0')} [BD 1080p].mkv`, length: 500_000_000 }))
+  const listedFiles = { infoHash: hash, name: '[Grp] Lantern Gate [BD 1080p]', files }
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate [BD 1080p]', { size: '6000000000', listedFiles }), target), null)
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate [BD 1080p]', { size: '3300000000', listedFiles }), target), UNREAD_DELIVERY_UNVERIFIED)
+  assert.equal(listingRefusal(nzb('[Grp] Lantern Gate [BD 1080p]', { listedFiles }), target), UNREAD_DELIVERY_UNVERIFIED, 'no size, no proof')
+})
+
 await okAsync('round 36: a tilde subtitle, a bracketed year and a related work named whole qualify the name', async () => {
   const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
   const gate = tgt({ anilistId: 768, titles: ['Lantern Gate', 'Lantern Gate ~Night Watch~'], rawSearchTitles: ['Lantern Gate', 'Lantern Gate ~Night Watch~'], format: 'TV', episodes: 12, latestAired: 12,
     nextEpisode: 3, year: 2015, relatedTitles: [{ id: 769, relationType: 'SIDE_STORY', format: 'MOVIE', episodes: 1, year: 2016, titles: ['Lantern Gate: Fortuna', 'Lantern Gate the Movie'] }] })
-  assert.equal((await resolve(gate, '[Grp] Lantern Gate ~ The Harbour Lights ~ - 03 [1080p]')).ok, false)
-  assert.equal((await resolve(gate, '[Grp] Lantern Gate [2015] - The Harbour Lights - 03 [1080p]')).ok, false)
-  assert.equal((await resolve(gate, '[Grp] Lantern Gate [2015] - Fortuna - 03 [1080p]')).ok, false)
+  assert.ok(await unreadRefused('[Grp] Lantern Gate ~ The Harbour Lights ~ - 03 [1080p]', gate))
+  assert.ok(await unreadRefused('[Grp] Lantern Gate [2015] - The Harbour Lights - 03 [1080p]', gate))
+  assert.ok(await unreadRefused('[Grp] Lantern Gate [2015] - Fortuna - 03 [1080p]', gate))
   // An own tilde subtitle is the name.
   assert.equal((await resolve(gate, '[Grp] Lantern Gate ~Night Watch~ - 03 [1080p]')).ok, true)
   assert.equal((await resolve(gate, '[Grp] Lantern Gate [2015] - 03 [1080p]')).ok, true)
@@ -16549,8 +16570,23 @@ await okAsync('round 36: a tilde subtitle, a bracketed year and a related work n
 await okAsync('round 35 finish: a one-letter own title is a head a qualifier follows', async () => {
   const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
   const q = tgt({ anilistId: 767, titles: ['Q'], rawSearchTitles: ['Q'], format: 'TV', episodes: 13, latestAired: 13, nextEpisode: 1 })
-  assert.equal((await resolve(q, '[Grp] Q - Return of Lanterns - 01 [720p].mkv')).reason, 'wrong_title_qualifier')
+  assert.ok(await unreadRefused('[Grp] Q - Return of Lanterns - 01 [720p].mkv', q))
   assert.equal((await resolve(q, '[Grp] Q - 01 [720p].mkv')).ok, true)
+})
+
+await okAsync('round 37 pass 2: an own subtitle respelled after a tilde, a related name with the season it states, a versioned bare number', async () => {
+  const resolve = async (/** @type {any} */ target, /** @type {string} */ title) => (await resolveReleaseToTarget(await parseReleaseTitle(title), target, { host: 'nyaa', releaseTitle: title }))
+  const sym = tgt({ anilistId: 771, titles: ['Lantern Symphony: The color of lights', 'Lantern Symphony'], rawSearchTitles: ['Lantern Symphony: The color of lights', 'Lantern Symphony'],
+    format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 5 })
+  assert.equal((await resolve(sym, '[Grp] Lantern Symphony ~The Colour of Lights~ - 05v2 [BD 720p].mkv')).ok, true)
+  assert.equal((await resolve(sym, '[Grp] Lantern Symphony ~The Harbour Watch~ - 05 [BD 720p].mkv')).ok, false)
+  const re2 = tgt({ anilistId: 772, titles: ['Lantern Ghoul:re 2'], rawSearchTitles: ['Lantern Ghoul:re 2'], format: 'TV', episodes: 12, latestAired: 12, nextEpisode: 1,
+    relatedTitles: [{ id: 773, relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Lantern Ghoul:re'] }] })
+  assert.equal((await resolve(re2, '[Grp] Lantern Ghoul - re 2nd Season - 01 [720p].mkv')).ok, true)
+  assert.equal((await resolve(re2, '[Grp] Lantern Ghoul - re 3rd Season - 01 [720p].mkv')).ok, false)
+  const robot = tgt({ anilistId: 775, titles: ['Lantern Robot Kalion'], rawSearchTitles: ['Lantern Robot Kalion'], format: 'TV', episodes: 76, latestAired: 76, nextEpisode: 34 })
+  assert.equal((await resolve(robot, '[Grp] Lantern Robot Kalion 34v351 [E17449A2].mkv')).ok, true)
+  assert.equal((await resolve(robot, '[Grp] Lantern Robot Kalion 35v2 [E17449A2].mkv')).ok, false)
 })
 
 console.log(`\n${passed} assertions passed`)

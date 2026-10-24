@@ -2,6 +2,7 @@ import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection }
 import { groupListing, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { sizeToBytes } from './rankCandidates.js'
 
 /**
  * The release a recorded selection describes: its summary over the exact picker input it was
@@ -75,12 +76,15 @@ export function classifyDeliveryInspection (inspection) {
  * The delivery check of a row whose files nothing downloads before delivery (an NZB), over the file list Anime Tosho catalogues for
  * the torrent the row posts (`item.listedFiles`: `{ infoHash, name, files: [{ path, length }] }`, bound to the row's own hash): the
  * torrent walk's own inspection of those files (`manifestInspection`), classified as the walk classifies an inspected torrent
- * (`classifyDeliveryInspection`). null when the row carries no such list.
+ * (`classifyDeliveryInspection`). null when the row carries no such list, or when the row's size is not that list's (an NZB an indexer
+ * matched to the hash by itself, `rematchDeadHashes`, posts other bytes: the list proves nothing of it).
  */
 export function listedFilesVerdict (item, target, matchedEpisode = item?.matchedEpisode) {
   const listed = item?.listedFiles
   const hash = String(item?.infoHash || '').toLowerCase()
   if (!/^[a-f\d]{40}$/.test(hash) || String(listed?.infoHash || '').toLowerCase() !== hash || !listed.files?.length) return null
+  const bytes = sizeToBytes(item.size) / listed.files.reduce((sum, file) => sum + Number(file.length || 0), 0)
+  if (!(bytes >= 0.9 && bytes <= 1.25)) return null
   const manifest = { infoHash: hash, ...animetoshoManifestFiles(String(listed.name || item.title || ''), listed.files) }
   const { delivery, verification } = manifestInspection(item, target, manifest, { matchedEpisode })
   return classifyDeliveryInspection({ manifest, verification, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
@@ -88,17 +92,14 @@ export function listedFilesVerdict (item, target, matchedEpisode = item?.matched
 }
 
 /**
- * The torrent's own name and paths from Anime Tosho's file list: a list whose every path sits in one folder kept that folder (the
- * torrent's name); any other list of several files is relative to the torrent's root, its name (a `/` in it stands as `_`); a
- * single file is the torrent.
+ * The torrent's own name and paths from Anime Tosho's file list: a list of several files is relative to the torrent's root, its name
+ * (a `/` in it stands as `_`), even where every path sits in one subfolder (`OVA/`, `Season 1/`), unless its paths already open with
+ * that name; a single file is the torrent, or the one file of the folder its path names.
  */
 function animetoshoManifestFiles (name, files) {
   const paths = files.map((file) => String(file.path).replace(/\\/g, '/'))
-  const first = paths[0].split('/')[0]
-  if (paths.every((path) => path.includes('/') && path.split('/')[0] === first)) return { name: first, files: paths.map((path, i) => ({ path, length: files[i].length })) }
-  if (paths.length === 1) return { name: paths[0], files: [{ path: paths[0], length: files[0].length }] }
-  const root = name.replace(/[\\/]/g, '_')
-  return { name, files: paths.map((path, i) => ({ path: `${root}/${path}`, length: files[i].length })) }
+  const root = paths.length === 1 ? paths[0].split('/')[0] : name.replace(/[\\/]/g, '_')
+  return { name: paths.length === 1 ? root : name, files: paths.map((path, i) => ({ path: path.startsWith(`${root}/`) || path === root ? path : `${root}/${path}`, length: files[i].length })) }
 }
 
 /** Shared eligibility check after transport has supplied hash-bound torrent metadata.
