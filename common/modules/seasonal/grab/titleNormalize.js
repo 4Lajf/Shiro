@@ -664,6 +664,18 @@ export function isWeakYearStem (q) {
  * Drop "(K-プロジェクト)" style CJK glosses so "K-Project (…)" stays searchable.
  * @param {string} title
  */
+/**
+ * The subtitle a title's head spells by its initials (`Da Capo III` of `D.C.III: Da Capo III`, `Red Data Girl` of `RDG: Red
+ * Data Girl`; a numeral counts whole): the same name written out, or null.
+ * @param {string} title
+ */
+export function spelledOutTitle (title) {
+  const [, head, rest] = /^([^:：]+?)\s*[:：]\s*(.+)$/.exec(String(title || '')) || []
+  const words = String(rest || '').match(/[A-Za-z0-9]+/g) || []
+  return words.length > 1 && head.replace(/[^A-Za-z0-9]/g, '').toUpperCase() ===
+    words.map((w) => /^(?:[IVX]+|\d+)$/.test(w) ? w : w[0].toUpperCase()).join('') ? rest.trim() : null
+}
+
 export function stripCjkParentheticals (title) {
   return String(title || '')
     .replace(/\([^)]*[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff][^)]*\)/g, ' ')
@@ -3154,12 +3166,11 @@ export function expandTitleVariants (rawTitles, opts = {}) {
     }
   }
 
-  // Also expand any extra match-only titles (latin + ultra-short brands)
+  // Also expand any extra match-only titles (latin + ultra-short brands), and the subtitle the head spells out (`spelledOutTitle`).
   for (const raw of rawTitles.filter(Boolean)) {
     const cleaned = stripCjkParentheticals(raw) || raw
     if (!isLatinSearchable(cleaned) && !isUltraShortBrand(cleaned)) continue
-    const { matchKeys } = expandOne(cleaned, opts)
-    for (const k of matchKeys) titles.add(k)
+    for (const k of [cleaned, spelledOutTitle(cleaned)].filter(Boolean).flatMap((title) => expandOne(title, opts).matchKeys)) titles.add(k)
   }
 
   /**

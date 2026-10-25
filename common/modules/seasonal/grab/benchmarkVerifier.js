@@ -17,6 +17,7 @@ import {
   releaseStatedPartAnyForm,
   seasonTokenFromReleaseTitle,
   seasonWordsOnlyInOwnName,
+  spelledOutTitle,
   stripReleaseNoise,
   stripSeasonWords
 } from './titleNormalize.js'
@@ -62,9 +63,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v132'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v133'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v138'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v139'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -873,7 +874,13 @@ function targetAliases (target) {
     // it too is the ownership check's question, not the name's length (but see `proves`).
     out.push({ title, key, body, bodyKey, strong: proves(title, key), bodyStrong: proves(body, bodyKey) })
   }
-  for (const title of [...ownMainTitles(target), ...titleOpenings(target)]) {
+  // The subtitle a head spells out (`Da Capo III` of `D.C.III: Da Capo III`), unless a related work's title runs on past it or is it
+  // without a kind word (`Giant Robo` of `GR: Giant Robo` beside `Giant Robo THE ANIMATION: ...`).
+  const spelled = raw.map(spelledOutTitle).filter((name) => name && !relatedTitleList(target).some((title) => {
+    const [r, c] = [canonicalTitle(title), canonicalTitle(name)]
+    return r.base.startsWith(c.base) && (r.base !== c.base || (r.season === c.season && !r.formatted))
+  }))
+  for (const title of [...ownMainTitles(target), ...titleOpenings(target), ...spelled]) {
     const key = foldAlnum(title)
     if (key.length < 4 || seen.has(key)) continue
     seen.add(key)
@@ -1650,7 +1657,9 @@ function siblingEvidence (releaseTitle, target, published = null) {
   const runOf = (title) => /([!?]+)\s*$/.exec(String(title || '').trim())?.[1] || ''
   const ownRuns = [...new Set(allTargetTitles(target).filter((own) => runOf(own) && related.some((relation) => titlesOf(relation)
     .some((title) => foldAlnum(title) === foldAlnum(own) && runOf(title) !== runOf(own)))).map(runOf))]
-  for (const relatedTarget of named) {
+  // A one-episode work (a pilot, a film) is none a line stating a run of episodes names (`Show - 001-100 + Pilot`).
+  const span = releaseEpisodeSpan(releaseTitle, allTargetTitles(target))
+  for (const relatedTarget of named.filter((relation) => !(Number(relation?.episodes) === 1 && span?.lo >= 1 && span.hi > span.lo))) {
     // A name stating a season in words of a work that premiered after the line went out is none the line names (`Show 2nd Season
     // - 01` posted while the target, the second part, aired, years before the second season).
     const later = premieredAfter(relatedTarget, published)
