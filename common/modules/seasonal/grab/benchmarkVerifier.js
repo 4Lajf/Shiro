@@ -161,16 +161,15 @@ const sideExtraEdge = (media, edge) => serialFormat(media) && edge?.relationType
 /** A work's serial PREQUEL / PARENT ids, each once (`parents`). */
 const serialParentIds = (work) => [...new Set((work?.relations?.edges || []).filter((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
   String(edge?.node?.type || '').toUpperCase() === 'ANIME' && serialFormat(edge.node)).map((edge) => Number(edge.node.id)).filter(Number.isFinite))].sort((a, b) => a - b)
-/** The other extras an extra's parent relates (`extras`), by id and premiere. */
-const parentExtras = (parent, media) => (parent?.relations?.edges || []).map((edge) => edge?.node)
-  .filter((node) => String(node?.type || '').toUpperCase() === 'ANIME' && extrasFormat(node) && Number.isFinite(Number(node.id)) && Number(node.id) !== Number(media?.id))
-  .map((node) => ({ id: Number(node.id), year: Number(node.startDate?.year) || Number(node.seasonYear) || null, ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}) }))
-  .filter((extra, index, all) => all.findIndex((other) => other.id === extra.id) === index).sort((a, b) => a.id - b.id)
-/** A film's serial PARENT's films (`films`: each MOVIE the parent relates as its side story, the film itself too), by id and premiere. */
-const parentFilms = (parent) => (parent?.relations?.edges || []).filter((edge) => edge?.relationType === 'SIDE_STORY')
-  .map((edge) => edge?.node).filter((node) => String(node?.type || '').toUpperCase() === 'ANIME' && formatOf(node) === 'MOVIE' && Number.isFinite(Number(node.id)))
-  .map((node) => ({ id: Number(node.id), year: Number(node.startDate?.year) || Number(node.seasonYear) || null, ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}) }))
-  .filter((film, index, all) => all.findIndex((other) => other.id === film.id) === index).sort((a, b) => a.id - b.id)
+/** The works a parent relates that `keep` takes, by id and premiere, each once. */
+const parentWorks = (parent, keep) => (parent?.relations?.edges || []).filter((edge) => String(edge?.node?.type || '').toUpperCase() === 'ANIME' &&
+  Number.isFinite(Number(edge.node.id)) && keep(edge, edge.node))
+  .map(({ node }) => ({ id: Number(node.id), year: Number(node.startDate?.year) || Number(node.seasonYear) || null, ...(premiereStamp(node.startDate) ? { premiered: premiereStamp(node.startDate) } : {}) }))
+  .filter((work, index, all) => all.findIndex((other) => other.id === work.id) === index).sort((a, b) => a.id - b.id)
+/** The other extras an extra's parent relates (`extras`). */
+const parentExtras = (parent, media) => parentWorks(parent, (edge, node) => extrasFormat(node) && Number(node.id) !== Number(media?.id))
+/** A film's serial PARENT's films (`films`: each MOVIE the parent relates as its side story, the film itself too). */
+const parentFilms = (parent) => parentWorks(parent, (edge, node) => edge.relationType === 'SIDE_STORY' && formatOf(node) === 'MOVIE')
 /**
  * A film's place among its serial parent's films by premiere (`Dragon Ball Z - Kono Yo de Ichiban Tsuyoi Yatsu - Movie 2`, the
  * series' second film): only among three or more, every one of them premiered on a known day, none on the film's own day, the film
@@ -699,6 +698,9 @@ function spellingNames (target) {
   const owns = literalTitles(target).filter(latin)
   // An own title opening with a related work's name, spelled with another name of that work (`Kindaichi Case Files R` for
   // `Kindaichi Shounen no Jikenbo R`, the series' `Kindaichi Shounen no Jikenbo (TV)` being `Kindaichi Case Files` too).
+  // Words past a head that name a work of their own (`R`), not only a year, count or kind (`(2023)`, `Movie`).
+  const namesWork = (rest) => words(rest.replace(/\([^()]*\)/g, ' ')).some((word) => /^\p{L}+$/u.test(word) && !ROMAN_WORD.test(word) &&
+    !SPELLING_FIXED_WORD.test(word) && !GENERIC_TITLE_WORDS.has(word))
   const headed = relatedOf(target).flatMap((relation) => {
     const names = [...new Set(titlesOf(relation).filter(latin).map((name) => String(name).replace(/\s*\([^()]*\)\s*$/, '').trim()).filter(latin))]
     return owns.flatMap((own) => names.flatMap((head) => {
@@ -710,8 +712,7 @@ function spellingNames (target) {
       // era and ownership the extra's name checks (`franchiseFormatName`) weigh as they do the synonym's.
       const ownKindOnly = relation?.relationType === 'PARENT' && OWN_FORMAT_WORD[formatOf(target)] &&
         words(rest).length === 1 && OWN_FORMAT_WORD[String(target.format).toUpperCase()].test(rest)
-      if (!ownKindOnly && !words(rest.replace(/\([^()]*\)/g, ' ')).some((word) => /^\p{L}+$/u.test(word) && !ROMAN_WORD.test(word) && !SPELLING_FIXED_WORD.test(word) &&
-        !GENERIC_TITLE_WORDS.has(word))) return []
+      if (!ownKindOnly && !namesWork(rest)) return []
       return names.filter((other) => words(other).join(' ') !== headWords.join(' '))
         .map((other) => ({ words: words(`${other} ${rest}`), as: own, headed: true, ...(ownKindOnly ? { kindOf: Number(relation.id) } : {}) }))
     }))
@@ -751,8 +752,7 @@ function spellingNames (target) {
   const crossed = owns.flatMap((own) => {
     const m = split(own)
     const rest = m && own.slice(m[0].length)
-    if (!rest || !words(rest.replace(/\([^()]*\)/g, ' ')).some((word) => /^\p{L}+$/u.test(word) && !ROMAN_WORD.test(word) && !SPELLING_FIXED_WORD.test(word) &&
-      !GENERIC_TITLE_WORDS.has(word))) return []
+    if (!rest || !namesWork(rest)) return []
     // Not a spelling a related work's name runs into past the head (`SPY×FAMILY CODE White` of the film `SPY×FAMILY CODE: White`), nor
     // one a related work's own names cross to.
     return heads.flatMap((cut) => crossings(cut, [{ head: m[1], rest }], relatedWords).map((name) => ({ words: name, as: own, headed: true, head: words(cut.head).length })))
@@ -1241,12 +1241,9 @@ function isTechnicalBracketContent (value, target = null) {
     .replace(/\bMa10P\b/gi, '10bit')
     .replace(/\bDD\b/gi, 'ac3')
   if (!text.trim()) return true
-  if (/^(?:nvenc(?:\s+h\.26[45])?|\d{1,3}(?:\.\d+)?fps)$/i.test(text)) return true
-  if (/^unofficial\s+batch$/i.test(text)) return true
-  if (/^(?:complete\s+series|episodes?|eps?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}$/i.test(text)) return true
   // Scene file names commonly end with an eight-character CRC (`[AB5B4E86]`). It commits to neither show nor season, so treating it as
   // a hidden work title made a manifest's exact `Show S01E01` path needlessly ambiguous.
-  if (/^[a-f0-9]{8}$/i.test(text)) return true
+  if (/^(?:nvenc(?:\s+h\.26[45])?|\d{1,3}(?:\.\d+)?fps|unofficial\s+batch|(?:complete\s+series|episodes?|eps?)\s+\d{1,4}\s*[-~–—]\s*\d{1,4}|[a-f0-9]{8})$/i.test(text)) return true
   const tokens = text.match(/[\p{L}\p{N}.]+/gu) || []
   const serviceToken = /^(?:DSNP|SHAHID|Netflix|NF|AMZN|CR|Hulu|Funimation|YT)$/i
   // A distributor name alone can be identity-bearing. Require accompanying
@@ -1421,6 +1418,8 @@ function sourceBoundOwnInstallment (alias, target) {
 /** @param {number | null} [published] epoch ms: the line's publication, for the readings counted on (`chainCountOpen`) */
 /** The season a name states in words (`Season 4`, `4th Season`), else null. */
 const seasonWorded = (title) => { const m = /\bseason\s*0*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/i.exec(title); return m ? Number(m[1] || m[2]) : null }
+/** A literal-alias reading of `alias` (a `targetAliases` row), bound to the source's own installment when `bound`. */
+const literalAlias = (alias, bound = false) => ({ kind: 'literal_alias', alias: alias.title, aliasKey: alias.key, ...(bound ? { sourceBoundInstallment: true } : {}) })
 function titleEvidence (releaseTitle, target, published = null) {
   releaseTitle = ownParenthesesOpened(sourceReleaseTypography(releaseTitle, target, false), target)
   const aliases = targetAliases(target)
@@ -1436,8 +1435,7 @@ function titleEvidence (releaseTitle, target, published = null) {
       const headline = releaseIdentityHeadline(sourceSceneIdentity(normalized, target))
       const key = identityKeyForTarget(headline, target)
       const alias = aliases.find(alias => alias.strong && key === identityKeyForTarget(alias.title, target))
-      if (alias) return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key,
-        ...(sourceBoundOwnInstallment(alias.title, target) ? { sourceBoundInstallment: true } : {}) }
+      if (alias) return literalAlias(alias, sourceBoundOwnInstallment(alias.title, target))
     }
   }
   if (sourceBoundTargets.has(target)) {
@@ -1456,7 +1454,7 @@ function titleEvidence (releaseTitle, target, published = null) {
       if (Number.isInteger(season) && season > 0 && season === wantSeason) {
         const alias = own.find(alias => aliasDeclaresSeason(alias.title, season) &&
           identityKeyForTarget(releaseIdentityHeadline(alias.title), target) === identityKeyForTarget(headline, target))
-        if (alias) return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key, sourceBoundInstallment: true }
+        if (alias) return literalAlias(alias, true)
       }
       if (Number.isInteger(part) && part > 1 && part === wantPart) {
         const partLabel = new RegExp(`\\b(?:part|cour)\\s*${part}\\b`, 'gi')
@@ -1468,7 +1466,7 @@ function titleEvidence (releaseTitle, target, published = null) {
           title = title.replace(new RegExp(`\\s+${part}$`), ' ')
           return body && body === identityKeyForTarget(releaseIdentityHeadline(title), target)
         })
-        if (alias) return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key, sourceBoundInstallment: true }
+        if (alias) return literalAlias(alias, true)
       }
       return null
     }
@@ -1482,7 +1480,7 @@ function titleEvidence (releaseTitle, target, published = null) {
       const rawKey = foldAlnum(releaseIdentityHeadline(titledEpisode[1]))
       const own = aliases.find(alias => alias.strong && sourceBoundOwnInstallment(alias.title, target) &&
         (target.rawSearchTitles || []).some(raw => foldAlnum(raw) === alias.key) && rawKey === alias.key)
-      if (own) return { kind: 'literal_alias', alias: own.title, aliasKey: own.key, sourceBoundInstallment: true }
+      if (own) return literalAlias(own, true)
     }
     const bilingual = releaseTitle.split('|')
     if (bilingual.length > 1) {
@@ -1490,7 +1488,7 @@ function titleEvidence (releaseTitle, target, published = null) {
         const key = releaseIdentityKeyForTarget(segment, target)
         return aliases.find(alias => alias.strong && key === identityKeyForTarget(alias.title, target) && sourceBoundOwnInstallment(alias.title, target))
       })
-      if (claims.every(Boolean)) return { kind: 'literal_alias', alias: claims[0].title, aliasKey: claims[0].key, sourceBoundInstallment: true }
+      if (claims.every(Boolean)) return literalAlias(claims[0], true)
     }
     // Fully bracketed release headings can carry the literal work in one segment. Require no unbracketed subtitle; the independent
     // bracket guard still vetoes every unexplained work marker beside that identity.
@@ -1498,8 +1496,7 @@ function titleEvidence (releaseTitle, target, published = null) {
       for (const match of releaseTitle.matchAll(/\[([^\]]+)\]/g)) {
         const key = identityKeyForTarget(releaseIdentityHeadline(match[1]), target)
         const own = aliases.find(alias => alias.strong && key === identityKeyForTarget(alias.title, target))
-        if (own) return { kind: 'literal_alias', alias: own.title, aliasKey: own.key,
-          ...(sourceBoundOwnInstallment(own.title, target) ? { sourceBoundInstallment: true } : {}) }
+        if (own) return literalAlias(own, sourceBoundOwnInstallment(own.title, target))
       }
     }
     // The source establishes the work ID; a substantial literal prefix still ties
@@ -1517,14 +1514,14 @@ function titleEvidence (releaseTitle, target, published = null) {
       const words = titleWords(prefix)
       const alias = !relatedPrefix && aliases.find(alias => alias.key.startsWith(key) && alias.key !== key &&
         titleWords(alias.title).slice(0, words.length).join(' ') === words.join(' '))
-      if (alias) return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key }
+      if (alias) return literalAlias(alias)
       const installment = /^(.*?)\s+(R\d{1,2})$/i.exec(prefix)
       if (installment && titleWords(installment[1]).length >= 2) {
         const head = foldAlnum(installment[1])
         const tail = foldAlnum(installment[2])
         const owned = aliases.find(alias => alias.key.startsWith(head) && alias.key.endsWith(tail) &&
           titleWords(alias.title).slice(0, titleWords(installment[1]).length).join(' ') === titleWords(installment[1]).join(' '))
-        if (owned) return { kind: 'literal_alias', alias: owned.title, aliasKey: owned.key, sourceBoundInstallment: sourceBoundOwnInstallment(owned.title, target) }
+        if (owned) return literalAlias(owned, sourceBoundOwnInstallment(owned.title, target))
       }
     }
   }
@@ -1533,8 +1530,7 @@ function titleEvidence (releaseTitle, target, published = null) {
     // A raw title occurring as a prefix of a longer headline is only a search match. Exact work identity is required here; otherwise
     // `Franchise: Side Story` certifies itself through a generic `Franchise` synonym.
     if (identityKey && identityKey === identityKeyForTarget(alias.title, target)) {
-      return { kind: 'literal_alias', alias: alias.title, aliasKey: alias.key,
-        ...(sourceBoundOwnInstallment(alias.title, target) ? { sourceBoundInstallment: true } : {}) }
+      return literalAlias(alias, sourceBoundOwnInstallment(alias.title, target))
     }
   }
 
@@ -1575,7 +1571,7 @@ function titleEvidence (releaseTitle, target, published = null) {
       return c.base === lead.base && (c.part ?? 1) === (asPart ? season : part ?? 1) &&
         (asPart || (c.season ?? 1) === (season ?? 1) || (c.season == null && season != null && season === benchmarkSeasonHint(target)))
     })
-    if (own) return { kind: 'literal_alias', alias: own.title, aliasKey: own.key }
+    if (own) return literalAlias(own)
   }
   // An opening of the target's own title that another work's title opens with too (`Kino's Journey - The Beautiful World`, the 2017
   // series' and the 2003 one's), on a line stating the target's own start year: the year names this version, unless a work related
@@ -1786,24 +1782,15 @@ function numberedFileClaim (title, target) {
   return { title: tagged[1], episode: Number(tagged[2]) }
 }
 
+/** A claim `read` makes of the match `pattern` finds in a file's name, else null. */
+const fileNameClaim = (pattern, read) => (title) => { const match = pattern.exec(leafName(title)); return match ? read(match) : null }
 /** A file's explicit season followed by an episode and technical delimiter. */
-function seasonNumberedFileClaim (title) {
-  const basename = leafName(title)
-  const match = /^(.*?\bS\d{1,2})\s+0*(\d{1,3})(?=\s*[(\[])(.*\.(?:mkv|mp4|webm))$/i.exec(basename)
-  return match ? { title: match[1] + match[3], episode: Number(match[2]) } : null
-}
-
-function seasonEpisodeNamedFileClaim (title) {
-  const basename = leafName(title)
-  const match = /^(.*?\bS\d{1,2}E\d{1,3})\s*[-–—]\s*.+\.(?:mkv|mp4|webm)$/i.exec(basename)
-  return match ? { title: match[1] } : null
-}
-
-function prefixNumberedFileClaim (title) {
-  const basename = leafName(title)
-  const match = /^0*(\d{1,3})\.\s+(.+\.(?:mkv|mp4|webm))$/i.exec(basename)
-  return match ? { title: match[2], episode: Number(match[1]) } : null
-}
+const seasonNumberedFileClaim = fileNameClaim(/^(.*?\bS\d{1,2})\s+0*(\d{1,3})(?=\s*[(\[])(.*\.(?:mkv|mp4|webm))$/i,
+  (match) => ({ title: match[1] + match[3], episode: Number(match[2]) }))
+const seasonEpisodeNamedFileClaim = fileNameClaim(/^(.*?\bS\d{1,2}E\d{1,3})\s*[-–—]\s*.+\.(?:mkv|mp4|webm)$/i,
+  (match) => ({ title: match[1] }))
+const prefixNumberedFileClaim = fileNameClaim(/^0*(\d{1,3})\.\s+(.+\.(?:mkv|mp4|webm))$/i,
+  (match) => ({ title: match[2], episode: Number(match[1]) }))
 
 /** Literal episode membership for one multi-episode video, independent of the selector: a joined `SxxEaaEbb` names one file whatever
  * follows it; a dashed run only on a video file name (on a listing it is the release's span). */
@@ -4586,7 +4573,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
 }
 
-function normalizedInfoHash (value) {
+export function normalizedInfoHash (value) {
   const hash = String(value || '').trim().toLowerCase()
   return /^[a-f0-9]{40,64}$/i.test(hash) ? hash : null
 }

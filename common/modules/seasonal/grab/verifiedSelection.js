@@ -312,6 +312,11 @@ export function privateTrackerOnlyOutcome (walk) {
     attempts.every(attempt => PRIVATE_ONLY_COMPANION_REASONS.includes(String(attempt?.reason)))
 }
 
+/** nyaa's answer on a candidate (`confirmExists`); a check that fails answers unknown. */
+async function existenceOf (confirmExists, item) {
+  try { return await confirmExists(item) } catch (error) { return { verdict: 'unknown', error: String(error?.message || error) } }
+}
+
 /**
  * Rank the original discovery pool again after a bounded delivery-proof failure.
  * Exclusions live only in this invocation: a source outage never marks a swarm seen.
@@ -411,11 +416,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     /** @type {any} */
     let existence = null
     if (confirmExists) {
-      try {
-        existence = await confirmExists(result.item)
-      } catch (error) {
-        existence = { verdict: 'unknown', error: String(error?.message || error) }
-      }
+      existence = await existenceOf(confirmExists, result.item)
       const gate = nyaaExistenceAttemptOutcome(existence)
       if (gate) {
         attempts.push({ result, inspection: null, decision: gate.decision, reason: gate.reason, availability: null, existence })
@@ -598,15 +599,7 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     const listedFiles = !row.listedFiles && await Promise.resolve().then(() => fetchListedFiles?.(row)).catch(() => null)
     result = { ...result, item: listedCandidate(listedFiles ? { ...row, listedFiles } : row, titles) }
     const refusal = listingRefusal(result.item, target, { matchedEpisode: result.pick?.winner?.matchedEpisode })
-    /** @type {any} */
-    let existence = null
-    if (!refusal) {
-      try {
-        existence = await confirmExists(result.item)
-      } catch (error) {
-        existence = { verdict: 'unknown', error: String(error?.message || error) }
-      }
-    }
+    const existence = refusal ? null : await existenceOf(confirmExists, result.item)
     const gate = refusal ? { decision: 'rejected', reason: refusal } : nyaaExistenceAttemptOutcome(existence)
     attempts.push({ result, decision: gate?.decision || 'accepted', reason: gate?.reason || 'nzb_delivery', existence })
     if (!gate) return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
