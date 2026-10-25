@@ -142,7 +142,9 @@
 // name stands in for leaves no word past an own or prequel title it spells; a related title closed by marks no own title carries
 // names its work), strict-title-v133 / strict-file-v139 (review round 39, fix pass 2: the subtitle a head spells by its initials
 // is a name of the work; a one-episode work is none a line stating a run names; an own full title only later installments run on
-// past is no shared opening).
+// past is no shared opening), strict-title-v134 / strict-file-v140 (review round 40, fix pass 1: a SeaDex id pin settles no extra's
+// name a line states without its kind word; an extra's exact-hash row filed under its own base work is set aside when its only video
+// names the extra).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -154,8 +156,8 @@ import { competingOwners, countedKeyNumber, releaseTitlePrefix, explicitTitleYea
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, spelledOutTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v133')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v139')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v134')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v140')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
