@@ -62,9 +62,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v131'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v132'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v137'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v138'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -1657,6 +1657,11 @@ function siblingEvidence (releaseTitle, target, published = null) {
     for (const value of relatedTarget?.titles || []) {
       const alias = String(value || '').trim()
       const key = foldAlnum(alias)
+      // A title closed by marks no own title carries (`Gintama°` beside the target's `Gintama'`) names its work where the line closes
+      // its letters so; a parent's names its side story's lines too (`Gintama° Love Potion Arc` for the OVA).
+      const run = CLOSING_MARK_RUN.exec(alias)?.[1]
+      if (key.length >= 4 && run && !/^[!?]$/.test(run) && !later && relatedTarget.relationType !== 'PARENT' && !allTargetTitles(target).some((own) => own.includes(run)) &&
+        namesClosedBy(releaseTitle, key, run)) return { id: Number(relatedTarget.id) || null, alias }
       if (!key || !isStrongAlias(alias) || prequelNamesTarget.has(key) || ownNameKindAfterLine(alias, target, relatedTarget, published) ||
         (later && /\bseasons?\b/i.test(alias) && canonicalTitle(alias).season > 1)) continue
       if (ownRuns.some((run) => runOf(alias) !== run && namesClosedBy(releaseTitle, key, run))) continue
@@ -3866,19 +3871,29 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     }
   }
   // A line no own name opens whose bracket holds one the subtitle after it closes into another own name (`Blue Exorcist (Ao no
-  // Exorcist) - Shimane Illuminati Hen - 01`) is read as that name, when the head it drops states no installment (`Show IV (Show)
-  // - 01`, `Show 2 (Show)`), is no related work's title or a prequel's or parent's too (`Symphogear G (Symphogear)`: a sequel's
-  // alone) and names no sibling; the line as written keeps its conflicts and doubts.
+  // Exorcist) - Shimane Illuminati Hen - 01`) is read as that name, when the head it drops leaves no word beside an own title or a
+  // prequel's or parent's it spells that no own title spells opening alike (`Saikyou wo Mezashimasu` for `... Mezasu`; not `Show Zoku`,
+  // `Shin Show`, `Show Season Two`, `Show IV`), a head spelling none (another romanization, a translation: `Attack on Titans`) states
+  // no installment (`Show 2nd Season`, `Show 2`), it closes in no marks (`Show!!`), is no related work's title or a prequel's or
+  // parent's too (`Symphogear G (Symphogear)`: a sequel's alone) and names no sibling; the line as written keeps its conflicts and
+  // doubts. A tag joined to the group's bracket (`[Grp]-JT`) is no word.
   const renamed = !opts.renamed && /^((?:\s*\[[^\]]*\])*)([^([/\\]+)\(([^()]+)\)(\s*[-–—~:].*)$/.exec(String(candidate?.title))
-  const head = renamed && canonicalTitle(renamed[2]), own = renamed && renamed[1] + renamed[3] + renamed[4], once = { ...opts, renamed: true }
-  const holders = renamed && relatedOf(target).filter((relation) => titleAny(relation, (title) => foldAlnum(title) === foldAlnum(renamed[2])))
-  if (renamed && ownTranslation(renamed[3], target) && !titleEvidence(candidate.title, target) && head.season == null && head.part == null &&
-      !head.marks && seasonTokenFromReleaseTitle(renamed[2]) == null && !/(?:\d|\b[IVX]+)\s*$/.test(renamed[2]) &&
-      (!holders.length || holders.some((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType))) &&
-      !siblingEvidence(candidate.title, target, releasePublishedAt(candidate, opts)) && titleEvidence(own, target)?.kind === 'literal_alias') {
-    const line = verifyBenchmarkCandidate(candidate, target, once), read = verifyBenchmarkCandidate({ ...candidate, title: own }, target, once)
-    const conflicts = read.conflicts.concat(line.conflicts), uncertainties = read.uncertainties.concat(line.uncertainties)
-    return { ...read, conflicts, uncertainties, verdict: conflicts.length ? 'contradicted' : uncertainties.length ? 'ambiguous' : read.verdict }
+  if (renamed) {
+    const own = renamed[1] + renamed[3] + renamed[4], once = { ...opts, renamed: true }, stated = canonicalTitle(renamed[2])
+    const spelled = (title) => ` ${latinWords(title).join(' ')} `, head = spelled(renamed[2].replace(/^-\S+/, ''))
+    const franchise = (relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType), opening = (word) => word.slice(0, 5)
+    const holders = relatedOf(target).filter((relation) => titleAny(relation, (title) => foldAlnum(title) === foldAlnum(renamed[2])))
+    const ownWords = new Set(literalTitles(target).flatMap(latinWords).map(opening))
+    const cuts = [...allTargetTitles(target), ...relatedOf(target).filter(franchise).flatMap(titlesOf)].map(spelled).filter((cut) => cut.trim() && head.includes(cut))
+    if (ownTranslation(renamed[3], target) && !titleEvidence(candidate.title, target) && !stated.marks && (cuts.length
+      ? !cuts.some((cut) => latinWords(head.replace(cut, ' ')).some((word) => !ownWords.has(opening(word))))
+      : stated.season == null && stated.part == null && seasonTokenFromReleaseTitle(renamed[2]) == null && !/(?:\d|\b[IVX]+)\s*$/.test(renamed[2])) &&
+        (!holders.length || holders.some(franchise)) &&
+        !siblingEvidence(candidate.title, target, releasePublishedAt(candidate, opts)) && titleEvidence(own, target)?.kind === 'literal_alias') {
+      const line = verifyBenchmarkCandidate(candidate, target, once), read = verifyBenchmarkCandidate({ ...candidate, title: own }, target, once)
+      const conflicts = read.conflicts.concat(line.conflicts), uncertainties = read.uncertainties.concat(line.uncertainties)
+      return { ...read, conflicts, uncertainties, verdict: conflicts.length ? 'contradicted' : uncertainties.length ? 'ambiguous' : read.verdict }
+    }
   }
   const rawTitle = ownParenthesesOpened(sourceReleaseTypography(candidate?.title, target, opts.spellingRead !== 'written'), target)
   const title = listPositionDropped(sourceBoundTargets.has(target) ? rawTitle.replace(/_/g, ' ') : rawTitle, target, opts)

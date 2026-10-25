@@ -138,7 +138,9 @@
 // sequel had premiered; a title of plain words opens before its last word; a bracket's remake word or relation qualifier is the
 // verifier's to read), strict-title-v131 / strict-file-v137 (review round 38 finish: a line is read as its bracket's name only when
 // the head it drops states no installment, is no related work's title but a prequel's or parent's and names no sibling; the line as
-// written keeps its conflicts and doubts).
+// written keeps its conflicts and doubts), strict-title-v132 / strict-file-v138 (review round 39, fix pass 1: the head the bracket
+// name stands in for leaves no word past an own or prequel title it spells; a related title closed by marks no own title carries
+// names its work).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -150,8 +152,8 @@ import { competingOwners, countedKeyNumber, releaseTitlePrefix, explicitTitleYea
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v131')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v137')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v132')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v138')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3669,3 +3671,36 @@ console.log('identity audit round 38 pass 3: a part named as its prequel\'s seas
   assert.equal(listing(line, { ...arc, relatedTitles: [...arc.relatedTitles, sequel] }).verdict, 'verified', 'a head the prequel is titled too')
 }
 console.log('identity audit round 38 finish: the bracket name read only past a head stating no installment')
+
+// ---- review round 39, fix pass 1 (strict-title-v132 / strict-file-v138) ----------------------------------------------------------
+// The bracket name is read only when the head leaves no word past an own title or a prequel's or parent's title it spells, but a plural
+// `s` or a word an own title spells opening alike: any installment word refuses, before or after the name. A head spelling no such
+// title (another romanization) still states no installment. A related title closed by marks no own title carries (`Show°` beside the
+// target's `Show'`) names its work wherever the line closes those letters so.
+{
+  const titles = ['Example Saga', 'Example Legend']
+  const first = { ...tv, nextEpisode: 4, episodes: 25, latestAired: 25, titles, rawSearchTitles: titles,
+    relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga: Harbor-hen'] }] }
+  for (const head of ['Example Saga Zoku', 'Example Saga Season Two', 'Shin Example Saga', 'Example Saga Kan', 'Example Saga Final', 'Example Saga 2nd Stage',
+    'Example Saga Dai 2 Ki', 'Example Saga Ni no Shou', 'Example Saga Third', 'Example Saga Next Generation', 'Zoku Example Saga']) {
+    assert.notEqual(listing(`[Grp] ${head} (Example Legend) - 04 [1080p].mkv`, first).verdict, 'verified', `an installment word: ${head}`)
+  }
+  assert.equal(listing('[Grp] Exampel Sagga (Example Legend) - 04 [1080p].mkv', first).verdict, 'verified', 'a head spelled another way')
+  // The prequel's name a head shares (`Kimetsu no Yaiba (Demon Slayer) - Entertainment District Arc`) stays read; a word past it does not.
+  const arc = { ...tv, anilistId: 2, nextEpisode: 4, episodes: 12, latestAired: 12, titles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor District Arc'],
+    rawSearchTitles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor District Arc'], relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 25, titles }] }
+  assert.equal(listing('[Grp] Example Saga (Example Legend) - Harbor District Arc - 04 [1080p].mkv', arc).verdict, 'verified', 'the prequel head')
+  assert.equal(listing('[Grp] Example Saga Harbour (Example Legend) - Harbor District Arc - 04 [1080p].mkv', arc).verdict, 'verified', 'an own word past it')
+  for (const head of ['Example Saga Zoku', 'Example Saga Next Generation', 'Shin Example Saga']) {
+    assert.notEqual(listing(`[Grp] ${head} (Example Legend) - Harbor District Arc - 04 [1080p].mkv`, arc).verdict, 'verified', `past the prequel: ${head}`)
+  }
+  const dash = { ...tv, nextEpisode: 4, episodes: 25, latestAired: 25, titles: ["Example Saga'"], rawSearchTitles: ["Example Saga'"],
+    sequelChain: [{ id: 9, titles: ['Example Saga°'] }] }
+  assert.ok(listing('[Grp] Example Saga° - Harbor Arc - 01 [480p].mkv', dash).conflicts.includes('wrong_sibling:9'), 'a sibling closed by its marks')
+  assert.ok(!listing('[Grp] Example Saga° - Harbor Arc - 01 [480p].mkv', { ...dash, titles: ['Example Saga°'], rawSearchTitles: ['Example Saga°'] })
+    .conflicts.some((c) => c.startsWith('wrong_sibling')), 'the marks the target carries')
+  const side = { ...tv, format: 'OVA', nextEpisode: 1, episodes: 2, latestAired: 2, titles: ['Example Sagaº: Harbor Arc'], rawSearchTitles: ['Example Sagaº: Harbor Arc'],
+    relatedTitles: [{ id: 9, relationType: 'PARENT', format: 'TV', episodes: 49, titles: ['Example Saga°'] }] }
+  assert.ok(!listing('[Grp] Example Saga° Harbor Arc - 01 [480p].mkv', side).conflicts.some((c) => c.startsWith('wrong_sibling')), 'the parent\'s marks')
+}
+console.log('identity audit round 39 pass 1: no word past the head\'s own or prequel name, a sibling closed by its marks')
