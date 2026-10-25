@@ -63,9 +63,9 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   return target
 }
 
-export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v133'
+export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v134'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v139'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v140'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -4144,12 +4144,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // A number after the name of one of the target's parts counts that part's episodes, not the target's.
   if (evidence && (episode != null || fileEpisodes || span) && partName(evidence.alias, target, catalogNames)) uncertainties.push('unproven_part_name_episode')
   // Ownership: the matched name must not also be the name of another work that could hold what this line states. A work-specific source
-  // binding (exact hash) settles it, except for an extra named only by a related series' name (no OVA/special/movie word): a catalog
-  // tags a fresh release by its name.
-  const bound = sourceBoundTargets.has(target)
+  // binding (exact hash, or SeaDex's id-pinned listing) settles it, except for an extra named only by a related series' name (no
+  // OVA/special/movie word): a catalog tags a fresh release by its name, SeaDex lists the series' batch holding the extra.
+  const bound = sourceBoundTargets.has(target) || sourceIdPinned
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  if (evidence && !countedName && !parentCount && !sourceIdPinned && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
+  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
@@ -4295,7 +4295,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       uncertainties.push('unproven_bonus_episode_number')
     }
   }
-  if (evidence && !sourceIdPinned && !bound) {
+  if (evidence && !bound) {
     if (unexplainedNameQualifier(title, target, opts.contextualReading) || unownedClosingMark(title, target, fileEpisodes || span ? null : episode) ||
       unownedClosingPeriod(title, target) || unownedNativeQualifier(title, target)) uncertainties.push('unproven_title_qualifier')
     if (formatWordNamesSibling(title, target, canonicalTitle(evidence.alias))) uncertainties.push('unproven_format_sibling')
@@ -5320,6 +5320,32 @@ function prequelAssignmentInstallmentProven (target, selectedFileIndexes, select
 }
 
 /**
+ * An extra's (a film's) torrent video whose exact-hash row files it under the extra's own base work (`prequelAssignment`): the row
+ * says the bytes are that franchise's, no homonym's, not which of its works, so the file's own name must say it, its readings clean
+ * but for that doubt (`unproven_extra_identity`) and, for a one-episode extra, the missing number: a literal own title the base and no
+ * related work answers to (`Show: Subtitle`), or one with the extra's own kind word the line states alone (`Show 2 - OVA`) where the
+ * base has no other extra out by the line (of the extra's year, when the line states it).
+ */
+function baseFiledExtraNamed (target, verification, baseId, published) {
+  const readings = [verification?.pathVerification, verification?.basenameVerification].filter(Boolean)
+  const clean = (item) => !item.conflicts?.length && item.uncertainties.every((doubt) => doubt === 'unproven_extra_identity')
+  const base = relatedOf(target).find((relation) => relation.id === baseId)
+  if (!base || !clean(verification) || !readings.every(clean)) return false
+  return readings.some((reading) => {
+    const own = canonicalAlias(reading.matchedAlias).base
+    const keyed = reading.evidence.includes('stated_episode') ? reading.statedEpisode === Number(target.nextEpisode)
+      : !reading.evidence.includes('pack_without_parseable_span') && Number(target.episodes) === 1 && Number(target.nextEpisode) === 1
+    if (!keyed || !reading.evidence.includes('literal_alias') || !literalTitles(target).includes(reading.matchedAlias)) return false
+    if (!reading.uncertainties.length && !relatedAny(target, (relation) => titleAny(relation, (title) => canonicalAlias(title).base === own))) return true
+    const years = explicitTitleYears(reading.title)
+    const kinds = [...formatKinds(reading.title)]
+    return kinds.length === 1 && kinds[0] === ({ OVA: 'ova', ONA: 'ona', SPECIAL: 'special', MOVIE: 'movie' })[formatOf(target)] &&
+      Array.isArray(base.extras) && !base.extras.some((extra) => Number(extra.id) !== Number(target.anilistId) && !premieredAfter(extra, published) &&
+        !(years.includes(Number(target.year)) && Number(extra.year) !== Number(target.year)))
+  })
+}
+
+/**
  * Re-read one selected file of a pack that numbers a later season continuously after its
  * direct prequel (`prequelContinuousPackMapping`). The file oracle compared the stated
  * number against the season's local episodes, which is the wrong namespace here:
@@ -5617,6 +5643,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const prequelMapping = reference.proof?.status === 'mismatch' && !collectionReference
     ? readPrequelBaseMapping(opts.catalogReference, candidate, originalTarget, manifest) : null
   const prequelAssignment = prequelMapping?.status === 'matched' ? prequelMapping : null
+  const extraBase = !!prequelAssignment && !['TV', 'TV_SHORT'].includes(formatOf(originalTarget))
   if (reference.proof?.status === 'mismatch' && !collectionReference && !prequelAssignment) conflicts.push('catalog_reference_wrong_work')
   else if (reference.proof && reference.proof.status !== 'matched' && !collectionReference && !prequelAssignment) uncertainties.push(`catalog_reference_${reference.proof.status}`)
 
@@ -5762,7 +5789,16 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     if (continuousPack && verification) {
       verification = continuousPackFileVerification(verification, file.path, continuousPack)
     }
-    selectedFiles.push({ index, path: file.path, length: file.length, video, verification })
+    // An extra's only video filed under its base work and named as the extra (`baseFiledExtraNamed`): the name settles the row.
+    const baseNamed = extraBase && soleVideo.length === 1 && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
+      verification?.verdict !== 'contradicted' && baseFiledExtraNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt)
+    if (baseNamed) {
+      const settle = (reading) => reading && { ...reading, verdict: 'verified', uncertainties: [],
+        evidence: [...reading.evidence.filter((value) => value !== 'missing_explicit_episode'), 'catalog_base_work_extra_name'] }
+      verification = { ...verification, verdict: 'verified', uncertainties: [], pathVerification: settle(verification.pathVerification),
+        basenameVerification: settle(verification.basenameVerification) }
+    }
+    selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed } : {}) })
     if (!video) {
       conflicts.push('delivery_selected_non_video_file')
       continue
@@ -5909,7 +5945,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   )
   let catalogConflict = null
   if (prequelAssignment) {
-    if (prequelAssignmentInstallmentProven(originalTarget, selectedFileIndexes, selectedVideo,
+    if (extraBase ? selectedVideo[0]?.baseNamed : prequelAssignmentInstallmentProven(originalTarget, selectedFileIndexes, selectedVideo,
       { wholePackFallback, usedFileIndexHint })) {
       // The catalog binding neither corroborates nor contradicts: it is unavailable as
       // evidence, and every other gate decides on the independently proven file alone.

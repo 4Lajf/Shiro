@@ -12,10 +12,16 @@ export const CATALOG_REFERENCE_TIMEOUT_MS = 6000
 export const ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS = 15000
 export const BASE_SERIES_MAPPING_VERSION = 'ani-zip-base-series-mapping-v1'
 
+const EXTRA_FORMATS = ['OVA', 'ONA', 'SPECIAL', 'MOVIE']
+/** The one base work an exact-hash row may file the target under besides its own: an extra's (a film's) sole TV PARENT, else, as
+ * for a TV sequel, its sole TV prequel. */
 function baseSeriesPrequel (target) {
-  const prequels = (target?.relatedTitles || []).filter(relation => relation.relationType === 'PREQUEL' &&
-    ['TV', 'TV_SHORT'].includes(relation.format) && positiveId(relation.id))
-  return prequels.length === 1 ? prequels[0] : null
+  const sole = (type) => {
+    const found = (target?.relatedTitles || []).filter(relation => relation.relationType === type &&
+      ['TV', 'TV_SHORT'].includes(relation.format) && positiveId(relation.id))
+    return found.length === 1 ? found[0] : null
+  }
+  return (EXTRA_FORMATS.includes(target?.format) && sole('PARENT')) || sole('PREQUEL')
 }
 
 /** Lookup eligibility is not proof that the selected file belongs to either member. */
@@ -28,15 +34,15 @@ export function needsBaseSeriesMapping (reference, candidate, target, manifest) 
 }
 
 /**
- * AniTosho often files a later season's torrent under the franchise's first AniDB work.
- * When an exact-hash row names another AID for a TV sequel with exactly one TV prequel,
- * the prequel's own ani.zip mapping says whether that AID is the base work or an
- * unrelated one. Lookup eligibility is not proof of anything: the verifier still requires
- * the selected file to prove the installment independently before it sets aside the row.
+ * AniTosho often files a later season's torrent under the franchise's first AniDB work, and an extra's (a film's) under its
+ * series'. When an exact-hash row names another AID for a TV sequel with exactly one TV prequel, or for an extra with one base
+ * work (`baseSeriesPrequel`), that work's own ani.zip mapping says whether that AID is the base work or an unrelated one.
+ * Lookup eligibility is not proof of anything: the verifier still requires the selected file to prove the installment (the
+ * extra) independently before it sets aside the row.
  */
 export function needsPrequelBaseMapping (reference, candidate, target, manifest) {
-  if (!['TV', 'TV_SHORT'].includes(target?.format) || !baseSeriesPrequel(target) ||
-      !(Number(target?.seasonHint) >= 2)) return false
+  if (!baseSeriesPrequel(target) || !(EXTRA_FORMATS.includes(target?.format) ||
+      (['TV', 'TV_SHORT'].includes(target?.format) && Number(target?.seasonHint) >= 2))) return false
   const proof = readCatalogReference(reference, candidate, target, manifest)
   return proof?.status === 'mismatch' && proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION &&
     positiveId(proof.anidbAid) != null

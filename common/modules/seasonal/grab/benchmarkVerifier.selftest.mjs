@@ -1103,6 +1103,27 @@ console.log('selected extra versus related-series regressions passed')
   }
   const sibling = filed('[Grp] Petra Doctor - Navigator - 01 [1080p].mkv')
   assert.ok(sibling.conflicts.includes('catalog_reference_wrong_work'), 'unproven installment keeps the native contradiction')
+  // An extra's row filed under its one TV parent's AID: set aside only when the extra's only video names the extra itself, by an
+  // own title the parent does not answer to, or by the parent's name and the extra's own kind word with no other extra beside it.
+  const ova = { anilistId: 114, format: 'OVA', nextEpisode: 1, episodes: 1, allowedEpisodes: [1, 4], mappedEpisode: 4, year: 2021, anidbAid: 15400,
+    rawSearchTitles: ['Petra Doctor: Lapis Noctis', 'Petra Doctor OVA'], titles: ['Petra Doctor: Lapis Noctis', 'Petra Doctor OVA'],
+    relatedTitles: [{ id: 105, nodeType: 'ANIME', relationType: 'PARENT', format: 'TV', year: 2019, episodes: 12, titles: ['Petra Doctor'], extras: [] }] }
+  for (const path of ['[Grp] Petra Doctor - Lapis Noctis [1080p].mkv', '[Grp] Petra Doctor - OVA [1080p].mkv']) {
+    const result = filed(path, prequelFiled, ova)
+    assert.equal(result.verdict, 'verified', path)
+    assert.equal(result.catalogConflict?.reason, 'validated_prequel_catalog_assignment', path)
+  }
+  for (const [label, path, inputTarget, reference = prequelFiled] of [
+    ['the parent name alone', '[Grp] Petra Doctor - 01 [1080p].mkv', ova],
+    ['another kind of work', '[Grp] Petra Doctor - Movie [1080p].mkv', ova],
+    ['catalog names a non-parent AID', '[Grp] Petra Doctor - OVA [1080p].mkv', ova, { ...aid(17000), baseSeriesMapping: mapping(105, 14491) }],
+    ['kind word beside another extra of the parent', '[Grp] Petra Doctor - OVA [1080p].mkv',
+      { ...ova, relatedTitles: [{ ...ova.relatedTitles[0], extras: [{ id: 115, year: 2020, premiered: 20200101 }] }] }]
+  ]) {
+    const result = filed(path, reference, inputTarget)
+    assert.notEqual(result.verdict, 'verified', label)
+    assert.ok(result.conflicts.includes('catalog_reference_wrong_work'), label)
+  }
   console.log('later-installment season evidence and prequel catalog filing regressions passed')
 }
 

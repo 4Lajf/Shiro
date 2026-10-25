@@ -111,7 +111,8 @@ for (const [label, item, changedTarget, reference] of [
   ['first season', candidate, { ...sequelTarget, seasonHint: 1 }, mismatch],
   ['two TV prequels', candidate, { ...sequelTarget, relatedTitles: [...sequelTarget.relatedTitles, { id: 43, format: 'TV', relationType: 'PREQUEL' }] }, mismatch],
   ['movie prequel', candidate, { ...sequelTarget, relatedTitles: [{ id: 42, format: 'MOVIE', relationType: 'PREQUEL' }] }, mismatch],
-  ['OVA target', candidate, { ...sequelTarget, format: 'OVA' }, mismatch],
+  ['OVA of two TV parents', candidate, { ...sequelTarget, format: 'OVA', relatedTitles: [{ id: 42, format: 'TV', relationType: 'PARENT' },
+    { id: 43, format: 'TV', relationType: 'PARENT' }] }, mismatch],
   ['matched row', candidate, sequelTarget, { ...mismatch, json: JSON.stringify({ info_hash: hash, anidb_aid: 239 }) }],
   ['unassigned row', candidate, sequelTarget, { ...mismatch, json: JSON.stringify({ info_hash: hash, anidb_aid: null }) }]
 ]) {
@@ -120,6 +121,12 @@ for (const [label, item, changedTarget, reference] of [
   await enrichBaseSeriesMapping(reference, item, changedTarget, manifest, { fetchImpl: mappingFetch })
 }
 assert.equal(mappingRequests, 2, 'Ineligible prequel flows do not add requests')
+// An extra's (a film's) row naming its one TV parent's AID, else its sole TV prequel's, asks for that work's mapping too.
+for (const relationType of ['PARENT', 'PREQUEL']) {
+  const extraTarget = { ...collectionTarget, format: 'OVA', relatedTitles: [{ id: 42, format: 'TV', relationType }] }
+  assert.equal(needsPrequelBaseMapping(mismatch, candidate, extraTarget, manifest), true, relationType)
+  assert.deepEqual(readPrequelBaseMapping(prequelEnriched, candidate, extraTarget, manifest), { status: 'matched', baseAnilistId: 42, baseAnidbAid: 238 })
+}
 for (const changed of [
   { ...prequelEnriched.baseSeriesMapping, url: 'https://api.ani.zip/mappings?anilist_id=43' },
   { ...prequelEnriched.baseSeriesMapping, json: JSON.stringify({ mappings: { anilist_id: 43, anidb_id: 238 } }) },

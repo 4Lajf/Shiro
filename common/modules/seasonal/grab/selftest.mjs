@@ -12827,6 +12827,14 @@ ok('corpus-wide alias owners need a distinguishing fact or an exact source id', 
   }, remake)
   assert.equal(sourcePinned.verdict, 'verified')
   assert.ok(sourcePinned.evidence.includes('source_id_pinned'))
+  // SeaDex pins the extra's id to its series' batch: a line naming the extra only by the series' name, no kind word (`K-ON! S2 - 01`
+  // for `K-On!! 2nd Season Special`), keeps the ownership doubt an exact-hash binding keeps too.
+  const pinnedExtra = tgt({ anilistId: 300, format: 'SPECIAL', nextEpisode: 1, episodes: 1, latestAired: 1, year: 2011,
+    titles: ['Example Saga: Keikaku', 'Example Saga 2nd Season Special'], rawSearchTitles: ['Example Saga: Keikaku', 'Example Saga 2nd Season Special'],
+    relatedTitles: [{ id: 301, relationType: 'PARENT', format: 'TV', episodes: 26, year: 2010, titles: ['Example Saga 2nd Season', 'Example Saga 2'] }] })
+  const pin = { seadex: true, sourceAnilistId: 300 }
+  assert.ok(verifyBenchmarkCandidate({ title: '[Grp] Example Saga S2 - 01 (BD 1080p).mkv', ...pin }, pinnedExtra).uncertainties.includes('unproven_alias_ownership'))
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga 2nd Season Special (BD 1080p).mkv', ...pin }, pinnedExtra).verdict, 'verified')
 
   const uniqueAlias = verifyBenchmarkCandidate(
     { title: '[Group] Hunter Association Classic S01E01 [1080p]' },
