@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
-import { aliasOwnershipIndex, mainTitle, openingKey, ownershipKey, ownershipReadings, titleOpeningCuts, workOwnershipKeys } from '../common/modules/seasonal/grab/aliasOwnership.js'
+import { aliasOwnershipIndex, canonicalTitle, mainTitle, openingKey, ownershipKey, ownershipReadings, titleOpeningCuts, workOwnershipKeys } from '../common/modules/seasonal/grab/aliasOwnership.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null }
@@ -154,6 +154,14 @@ for (const titles of titlesById.values()) {
     const owning = new Set()
     for (let i = firstAtLeast(key); i < titleFolds.length && titleFolds[i][0].startsWith(key); i++) owning.add(titleFolds[i][1])
     if (owning.size < 2) continue
+    // A work's own full title that only its later installments run on past, by one word or with a season or part of their own
+    // (`Kuma Kuma Kuma Bear` of `Kuma Kuma Kuma Bear Punch!` / `... 2nd Season`, `Bouken Ou Beet` of `... Excellion`), names that
+    // work: no shared opening.
+    const whole = [...owning].filter((id) => titlesById.get(id).some((title) => fold(title) === key))
+    const words = (title) => (String(title).match(/[\p{L}\p{N}]+/gu) || []).length
+    if (whole.length && [...owning].every((id) => whole.includes(id) || (whole.some((w) => earlierWorks(id).has(w)) &&
+      titlesById.get(id).every((title) => !fold(title).startsWith(key) || words(title) === words(opening) + 1 ||
+        canonicalTitle(title).season > 1 || canonicalTitle(title).part > 1)))) continue
     const perYear = new Map()
     for (const id of owning) if (yearById.has(id)) perYear.set(yearById.get(id), (perYear.get(yearById.get(id)) || 0) + 1)
     openings.set(hash, [...perYear].filter(([, n]) => n >= 2).map(([year]) => year).sort((a, b) => a - b))

@@ -343,8 +343,12 @@ let SHARED_OPENINGS = null
 
 /** The shipped index's key of an opening (`sharedOpening`): a short hash of its fold. */
 export function openingKey (opening) {
+  return foldHash(openingFold(opening))
+}
+/** A short FNV-1a hash of a folded name, the shipped index's key form. */
+function foldHash (text) {
   let h = 0x811c9dc5
-  for (const ch of openingFold(opening)) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0
+  for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0
   return (h >>> 8).toString(36)
 }
 
@@ -690,10 +694,7 @@ export const workNativeKey = (id) => sharedNamesData?.works?.[Number(id)]?.[5] |
 
 export function nativeKey (title) {
   const base = canonicalTitle(title).base
-  if (!base) return null
-  let h = 0x811c9dc5
-  for (const ch of base) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0
-  return (h >>> 8).toString(36)
+  return base ? foldHash(base) : null
 }
 
 const keysByBaseCache = new WeakMap()
@@ -912,11 +913,11 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   owners.delete(Number(target?.anilistId))
   // An owner's episode of the number aired within its start year moved on by a week (a series) or a month per episode before
   // it; a series of the name counting on as the target does, at any time it was on the air.
+  const chained = (owner) => (owner.chain || []).map(Number).includes(Number(target?.anilistId)) || (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner))
   const mayAir = (owner) => {
     const window = premiereWindow(owner)
     const count = Number(owner.episodes)
-    if (!window || (owner.chain || []).map(Number).includes(Number(target?.anilistId)) ||
-      (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner))) return false
+    if (!window || chained(owner)) return false
     if (episode !== key && owner.named && serialFormat(owner)) {
       return window[0] <= published + DAY_MS && !(count > 0 && published > window[1] + (count * 7 + 30) * DAY_MS)
     }
@@ -937,8 +938,7 @@ export function weeklyAiringDoubt (target, { lines, episode, season, stating = l
   const mayNumber = (owner) => {
     if (!answers(owner) || !premiereWindow(owner) || premieredAfter(owner, published) || (statedYears.length && !statedYears.includes(Number(owner.year)))) return false
     const count = Number(owner.episodes)
-    const chained = (owner.chain || []).map(Number).includes(Number(target?.anilistId)) || (['PREQUEL', 'SEQUEL'].includes(owner.relationType) && serialFormat(owner))
-    return !(count > 0 && count < episode) || (!chained && serialFormat(owner) && ownerNumberingRunsOn(target, owner, episode))
+    return !(count > 0 && count < episode) || (!chained(owner) && serialFormat(owner) && ownerNumberingRunsOn(target, owner, episode))
   }
   if (late) return [...owners.values()].some(mayNumber) ? 'reach' : null
   // A series off the target's chain whose own name the line's is, word for word, out by then and holding the number (`[CR] Sailor

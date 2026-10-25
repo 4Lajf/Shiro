@@ -138,7 +138,11 @@
 // sequel had premiered; a title of plain words opens before its last word; a bracket's remake word or relation qualifier is the
 // verifier's to read), strict-title-v131 / strict-file-v137 (review round 38 finish: a line is read as its bracket's name only when
 // the head it drops states no installment, is no related work's title but a prequel's or parent's and names no sibling; the line as
-// written keeps its conflicts and doubts).
+// written keeps its conflicts and doubts), strict-title-v132 / strict-file-v138 (review round 39, fix pass 1: the head the bracket
+// name stands in for leaves no word past an own or prequel title it spells; a related title closed by marks no own title carries
+// names its work), strict-title-v133 / strict-file-v139 (review round 39, fix pass 2: the subtitle a head spells by its initials
+// is a name of the work; a one-episode work is none a line stating a run names; an own full title only later installments run on
+// past is no shared opening).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -147,11 +151,11 @@ import { benchmarkRelatedTitleSnapshot, snapshotMediaIds, statedEpisode, catalog
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { absoluteFromMappings, allowedSearchEpisodes, aniListKeyedMappings, chainReadsOtherKey, countsOn, episodeRowAirDate, episodeTitleKeys, mappedEpisodeFromMappings, ownEpisodeRenumbering, ownMappedEpisode, resolveAbsoluteEpisodeForTarget, resolveSeasonHint, sceneNumberingFromMappings, sumPrequelEpisodes, targetCalendarFacts, weeklyReleaseFacts, zeroPrologueKey } from './episodeMapping.js'
 import { competingOwners, countedKeyNumber, releaseTitlePrefix, explicitTitleYears, openingKey, ownTitleSeasonOne, nameSeasonOneCountsOn, ownerOffAirAt, publishedWhileAiring, runEnd, sameYearOpening, sharedOpening, titleOpeningCuts, weeklyAiringDoubt, yearNamesOwnLine } from './aliasOwnership.js'
-import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, titlesLooselyMatch } from './titleNormalize.js'
+import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, spelledOutTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v131')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v137')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v133')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v139')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -3669,3 +3673,59 @@ console.log('identity audit round 38 pass 3: a part named as its prequel\'s seas
   assert.equal(listing(line, { ...arc, relatedTitles: [...arc.relatedTitles, sequel] }).verdict, 'verified', 'a head the prequel is titled too')
 }
 console.log('identity audit round 38 finish: the bracket name read only past a head stating no installment')
+
+// ---- review round 39, fix pass 1 (strict-title-v132 / strict-file-v138) ----------------------------------------------------------
+// The bracket name is read only when the head leaves no word past an own title or a prequel's or parent's title it spells, but a plural
+// `s` or a word an own title spells opening alike: any installment word refuses, before or after the name. A head spelling no such
+// title (another romanization) still states no installment. A related title closed by marks no own title carries (`Show°` beside the
+// target's `Show'`) names its work wherever the line closes those letters so.
+{
+  const titles = ['Example Saga', 'Example Legend']
+  const first = { ...tv, nextEpisode: 4, episodes: 25, latestAired: 25, titles, rawSearchTitles: titles,
+    relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'TV', episodes: 12, titles: ['Example Saga: Harbor-hen'] }] }
+  for (const head of ['Example Saga Zoku', 'Example Saga Season Two', 'Shin Example Saga', 'Example Saga Kan', 'Example Saga Final', 'Example Saga 2nd Stage',
+    'Example Saga Dai 2 Ki', 'Example Saga Ni no Shou', 'Example Saga Third', 'Example Saga Next Generation', 'Zoku Example Saga']) {
+    assert.notEqual(listing(`[Grp] ${head} (Example Legend) - 04 [1080p].mkv`, first).verdict, 'verified', `an installment word: ${head}`)
+  }
+  assert.equal(listing('[Grp] Exampel Sagga (Example Legend) - 04 [1080p].mkv', first).verdict, 'verified', 'a head spelled another way')
+  // The prequel's name a head shares (`Kimetsu no Yaiba (Demon Slayer) - Entertainment District Arc`) stays read; a word past it does not.
+  const arc = { ...tv, anilistId: 2, nextEpisode: 4, episodes: 12, latestAired: 12, titles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor District Arc'],
+    rawSearchTitles: ['Example Saga: Harbor-hen', 'Example Legend: Harbor District Arc'], relatedTitles: [{ id: 1, relationType: 'PREQUEL', format: 'TV', episodes: 25, titles }] }
+  assert.equal(listing('[Grp] Example Saga (Example Legend) - Harbor District Arc - 04 [1080p].mkv', arc).verdict, 'verified', 'the prequel head')
+  assert.equal(listing('[Grp] Example Saga Harbour (Example Legend) - Harbor District Arc - 04 [1080p].mkv', arc).verdict, 'verified', 'an own word past it')
+  for (const head of ['Example Saga Zoku', 'Example Saga Next Generation', 'Shin Example Saga']) {
+    assert.notEqual(listing(`[Grp] ${head} (Example Legend) - Harbor District Arc - 04 [1080p].mkv`, arc).verdict, 'verified', `past the prequel: ${head}`)
+  }
+  const dash = { ...tv, nextEpisode: 4, episodes: 25, latestAired: 25, titles: ["Example Saga'"], rawSearchTitles: ["Example Saga'"],
+    sequelChain: [{ id: 9, titles: ['Example Saga°'] }] }
+  assert.ok(listing('[Grp] Example Saga° - Harbor Arc - 01 [480p].mkv', dash).conflicts.includes('wrong_sibling:9'), 'a sibling closed by its marks')
+  assert.ok(!listing('[Grp] Example Saga° - Harbor Arc - 01 [480p].mkv', { ...dash, titles: ['Example Saga°'], rawSearchTitles: ['Example Saga°'] })
+    .conflicts.some((c) => c.startsWith('wrong_sibling')), 'the marks the target carries')
+  const side = { ...tv, format: 'OVA', nextEpisode: 1, episodes: 2, latestAired: 2, titles: ['Example Sagaº: Harbor Arc'], rawSearchTitles: ['Example Sagaº: Harbor Arc'],
+    relatedTitles: [{ id: 9, relationType: 'PARENT', format: 'TV', episodes: 49, titles: ['Example Saga°'] }] }
+  assert.ok(!listing('[Grp] Example Saga° Harbor Arc - 01 [480p].mkv', side).conflicts.some((c) => c.startsWith('wrong_sibling')), 'the parent\'s marks')
+}
+console.log('identity audit round 39 pass 1: no word past the head\'s own or prequel name, a sibling closed by its marks')
+
+// ---- review round 39, fix pass 2 (strict-title-v133 / strict-file-v139) ----------------------------------------------------------
+// The subtitle a head spells by its initials (`Da Capo III` of `D.C.III: Da Capo III`) names the work, unless a related work's title
+// runs on past it (`Giant Robo THE ANIMATION: ...` beside `GR: Giant Robo`). A one-episode related work (a pilot) is none a line
+// stating a run of episodes names (`- 001-100 + Pilot`); a single episode stays its. An own full title only later installments run on
+// past by one word or a season of their own is no shared opening (sharedNames.json, scripts/build-shared-names.mjs).
+{
+  assert.equal(spelledOutTitle('D.C.III: Da Capo III'), 'Da Capo III')
+  assert.equal(spelledOutTitle('RDG: Red Data Girl'), 'Red Data Girl')
+  assert.equal(spelledOutTitle('K: Return of Kings'), null)
+  assert.equal(spelledOutTitle('Example Saga: Harbor-hen'), null)
+  const acr = { ...tv, nextEpisode: 4, episodes: 13, latestAired: 13, titles: ['E.S.III: Example Saga III'], rawSearchTitles: ['E.S.III: Example Saga III'], relatedTitles: [] }
+  assert.equal(listing('[Grp] Example Saga III - 04 [720p].mkv', acr).verdict, 'verified', 'the subtitle the head spells')
+  assert.notEqual(listing('[Grp] Example Saga III - 04 [720p].mkv', { ...acr, relatedTitles: [{ id: 5, relationType: 'ALTERNATIVE', format: 'OVA', episodes: 7,
+    titles: ['Example Saga III THE ANIMATION: Harbor Day'] }] }).verdict, 'verified', 'a related title running on past it')
+  const star = { ...tv, nextEpisode: 1, episodes: 100, latestAired: 100, titles: ['Example Star'], rawSearchTitles: ['Example Star'],
+    relatedTitles: [{ id: 7, relationType: 'ALTERNATIVE', format: 'SPECIAL', episodes: 1, titles: ['Example Star Pilot', 'Exampuru Star'] }] }
+  assert.ok(!listing('[Grp] Exampuru Star (Example Star) - 001-100 + Pilot', star).conflicts.includes('wrong_sibling:7'), 'a run is no one-episode work')
+  assert.ok(listing('[Grp] Exampuru Star - 01 [480p].mkv', star).conflicts.includes('wrong_sibling:7'), 'one episode stays the pilot\'s')
+  assert.equal(sharedOpening('Kuma Kuma Kuma Bear'), false, 'a full title only its sequel runs on past')
+  assert.equal(sharedOpening('Super Robot Wars OG'), true, 'an opening other works share')
+}
+console.log('identity audit round 39 pass 2: a head spelled out, a run is no pilot, an own title no sequel shares')

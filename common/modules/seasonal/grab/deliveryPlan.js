@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
@@ -106,11 +106,6 @@ export function normalizeSeasonalTargetReference (value) {
   const episode = Number(value?.targetEpisode ?? value?.episode ?? value?.nextEpisode)
   if (!Number.isInteger(mediaId) || mediaId <= 0 || !Number.isInteger(episode) || episode < 0) return null
   return { targetMediaId: mediaId, targetEpisode: episode }
-}
-
-function runtimeProofHash (value) {
-  const hash = String(value || '').trim().toLowerCase()
-  return /^[a-f0-9]{40,64}$/i.test(hash) ? hash : null
 }
 
 function runtimeProofString (value, limit = 500) {
@@ -320,7 +315,7 @@ function twinTail (path, siblings) {
 export function seasonalRuntimeProofForCandidate (target, candidate) {
   const reference = normalizeSeasonalTargetReference(target)
   const title = runtimeProofString(candidate?.title)
-  const infoHash = runtimeProofHash(candidate?.infoHash)
+  const infoHash = normalizedInfoHash(candidate?.infoHash)
   if (!reference || !title || !infoHash) return null
 
   const snapshot = {
@@ -468,18 +463,21 @@ function pathClaimsOtherSeason (path, seasonHint) {
  * @param {string} path
  */
 function pathIsDedicatedNonEpisodeContent (path, targetTitles = []) {
-  const owned = new Set(targetTitles.map(title => String(title).trim().toLowerCase()))
-  return filePathSegments(path).slice(0, -1).filter(segment => !owned.has(segment.toLowerCase())).some((segment) =>
+  return unownedFolders(path, targetTitles).some((segment) =>
     /^(?:movies?|films?)(?:\s*[-–—:]?\s*0*\d{1,3})?$/i.test(segment) ||
     /^(?:\d{1,3}\s*)?(?:op|opening|ed|ending)(?:\s*\([^)]*\))?$/i.test(segment) ||
     /^(?:op|opening)\s*(?:and|&)\s*(?:ed|ending)(?:\s*\([^)]*\))?$/i.test(segment)
   )
 }
 
-function pathIsDedicatedCredits (path, targetTitles = []) {
+/** A path's folders, those named as one of `targetTitles` set aside. */
+function unownedFolders (path, targetTitles) {
   const owned = new Set(targetTitles.map(title => String(title).trim().toLowerCase()))
-  return filePathSegments(path).slice(0, -1).some(segment =>
-    /^(?:nc|ncop|nced|op|ed)$/i.test(segment) && !owned.has(segment.toLowerCase()))
+  return filePathSegments(path).slice(0, -1).filter(segment => !owned.has(segment.toLowerCase()))
+}
+
+function pathIsDedicatedCredits (path, targetTitles = []) {
+  return unownedFolders(path, targetTitles).some(segment => /^(?:nc|ncop|nced|op|ed)$/i.test(segment))
 }
 
 function pathIsSupplementaryContent (path, targetTitles = []) {
@@ -967,7 +965,7 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
   const rawIntents = Array.isArray(intents) ? intents : []
   const names = files.map(fileName)
   // The worker's actual torrent identity, and the manifest the runtime proofs read.
-  const actualHash = runtimeProofHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
+  const actualHash = normalizedInfoHash(Array.isArray(manifest) ? opts.infoHash : manifest?.infoHash)
   const runtimeManifest = { infoHash: actualHash, name: Array.isArray(manifest) ? undefined : manifest?.name, files }
   /** @type {Array<{ fileIndex: number, targetMediaId: number, targetEpisode: number }>} */
   const claims = []
