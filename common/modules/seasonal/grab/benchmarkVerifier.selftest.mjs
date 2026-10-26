@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl, readCatalogReference } from './catalogReference.js'
 import { seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate, normalizeSeasonalRuntimeProof } from './deliveryPlan.js'
+import { listingVerified } from './pick.js'
+import baseFiled from './fixtures/baseFiled.corpus.mjs'
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const target = {
@@ -1072,6 +1074,8 @@ console.log('selected extra versus related-series regressions passed')
   assert.deepEqual(downgraded.catalogConflict, { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
     anidbAid: 14491, baseAnilistId: 105, baseAnidbAid: 14491 })
   assert.equal(filed('[Grp] Petra Doctor Season 2 - 01 [1080p].mkv').verdict, 'verified', 'explicit later season sets aside a validated prequel filing')
+  // A sole-TV-prequel sequel with no season fact is named by its own title alone, never by a season.
+  assert.equal(filed('[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }).verdict, 'verified', 'own title, no season fact')
   // A group's `S02` beside a franchise head the target never spells with that season: the
   // file verifies on its own, but it does not outweigh the native row.
   const unspelledSeason = { ...wars, rawSearchTitles: ['Petra Doctor: Bella Petrae', 'Petra Doctor'], titles: ['Petra Doctor: Bella Petrae', 'Petra Doctor'],
@@ -1086,7 +1090,7 @@ console.log('selected extra versus related-series regressions passed')
     ['explicit prequel season', '[Grp] Petra Doctor S01E01 [1080p].mkv', prequelFiled],
     ['wrong episode', '[Grp] Petra Doctor - Bella Petrae - 02 [1080p].mkv', prequelFiled],
     ['sibling special', '[Grp] Petra Doctor - Navigator - 01 [1080p].mkv', prequelFiled],
-    ['no target season', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }],
+    ['no target season to state', '[Grp] Petra Doctor Season 2 - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }],
     ['two TV prequels', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled,
       { ...wars, relatedTitles: [...wars.relatedTitles, { id: 106, relationType: 'PREQUEL', format: 'TV', titles: ['Petra Doctor Zero'] }] }],
     ['split cour sharing the season', '[Grp] Petra Doctor Season 2 - 13 [1080p].mkv', prequelFiled,
@@ -1138,6 +1142,51 @@ console.log('selected extra versus related-series regressions passed')
   assert.equal(pack(2).catalogConflict?.reason, 'validated_prequel_catalog_assignment', 'a pack file naming the extra')
   assert.ok(pack(0).conflicts.includes('catalog_reference_wrong_work'), 'a pack file naming the parent alone')
   console.log('later-installment season evidence and prequel catalog filing regressions passed')
+}
+
+{
+  // Round 40 pass 4: real Anime Tosho releases filed under a TV sequel's sole TV prequel (`baseFiledNamed`), and SeaDex-pinned
+  // batches in the size tier (`listingVerified`). Targets and file lists: fixtures/baseFiled.corpus.mjs.
+  const filedReal = (toto, key, leaf) => {
+    const release = baseFiled.releases[toto]
+    const base = baseFiled.bases[key.split(':')[0]]
+    const index = release.files.findIndex((file) => file.path.split('/').pop().includes(leaf))
+    assert.ok(index >= 0, leaf)
+    const reference = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, url: animetoshoCatalogReferenceUrl({ infoHash: release.btih }), status: 'fetched',
+      json: JSON.stringify({ info_hash: release.btih, anidb_aid: release.aid }),
+      baseSeriesMapping: { version: 'ani-zip-base-series-mapping-v1', url: `https://api.ani.zip/mappings?anilist_id=${base}`, status: 'fetched',
+        json: JSON.stringify({ mappings: { anilist_id: base, anidb_id: release.aid } }) } }
+    return verifyBenchmarkTorrentManifest({ title: release.name, infoHash: release.btih, pubDate: release.pubDate }, baseFiled.targets[key],
+      { infoHash: release.btih, name: release.manifestName, files: release.files }, { selectedFileIndexes: [index], catalogReference: reference })
+  }
+  // '[Hi10]_Shokugeki_no_Souma_S3_[720p] (Food Wars) (All 24 Episodes)', filed under San no Sara: its `S3 - 0k` files are San no Sara's
+  // (Tootsuki Ressha-hen, TVDB's S3E13-24, is files 13-24). Neither a generated `Shokugeki no Souma Season 3` nor season 3 names the cour.
+  for (const [key, leaf] of [['100773:1', 'S3_-_01_'], ['100773:5', 'S3_-_05_'], ['100773:12', 'S3_-_12_']]) {
+    const result = filedReal(268129, key, leaf)
+    assert.notEqual(result.verdict, 'verified', `Shokugeki S3 pack ${key}`)
+    assert.ok(result.conflicts.includes('catalog_reference_wrong_work'), `Shokugeki S3 pack ${key}`)
+  }
+  // C-W's 'Pokemon BW Adventures in Unova - NN' numbers the English season over Season 2 and Episode N; AT files it under Season 2.
+  // The English title Episode N answers to opens its sequel's (`... Adventures in Unova and Beyond`): it names the run, not the work.
+  for (const [toto, key, leaf] of [[47355, '17115:3', ' - 03 - '], [53732, '17115:13', ' - 13 - ']]) {
+    assert.ok(filedReal(toto, key, leaf).conflicts.includes('catalog_reference_wrong_work'), `Pokemon BW C-W ${toto}`)
+  }
+  // Broad packs under the prequel: the file read bound to the target's own identity names it (`[Judas] Golden Kamuy (Seasons 1-2)`,
+  // 'Golden Kamuy S2 - 13' numbered on), and a sequel with no later-season fact by its own title ('Jormungand S1 + S2', Perfect Order).
+  for (const [toto, key, leaf] of [[327452, '102977:1', 'S2 - 13'], [246923, '13331:1', 'Perfect_Order_-_01']]) {
+    assert.equal(filedReal(toto, key, leaf).catalogConflict?.reason, 'validated_prequel_catalog_assignment', `${toto} at ${key}`)
+  }
+  // A SeaDex batch pinned to an extra's id and named by its series (`[MTBB] Beyond the Boundary (BD 1080p) | Kyoukai no Kanata` for
+  // `Kyoukai no Kanata #0 Shinonome`) keeps its ownership doubt, but the size tier may still try it; a pinned episode line never.
+  const kanata = { title: '[MTBB] Beyond the Boundary (BD 1080p) | Kyoukai no Kanata', infoHash: '42cd663bb626dcccb57c0b719b8a41d59cba115b', seadex: true, sourceAnilistId: 20779 }
+  const kon = { title: '[MTBB] K-ON! S2 - 01 (BD 1080p) [1CE8E4F9].mkv', infoHash: 'a'.repeat(40), seadex: true, sourceAnilistId: 9734 }
+  assert.deepEqual(verifyBenchmarkCandidate(kanata, baseFiled.targets['20779:1']).uncertainties, ['unproven_alias_ownership'])
+  assert.equal(listingVerified(kanata, baseFiled.targets['20779:1']), true, 'pinned batch in the size tier')
+  assert.equal(listingVerified(kanata, baseFiled.targets['20779:1'], true), false, 'never delivered unread')
+  assert.equal(listingVerified({ ...kanata, sourceAnilistId: 20778 }, baseFiled.targets['20779:1']), false, 'another id')
+  assert.notEqual(verifyBenchmarkCandidate(kon, baseFiled.targets['9734:1']).verdict, 'verified')
+  assert.equal(listingVerified(kon, baseFiled.targets['9734:1']), false, 'a pinned episode line')
+  console.log('round-40 base-filed real releases and pinned size-tier regressions passed')
 }
 
 {

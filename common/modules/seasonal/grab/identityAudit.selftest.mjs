@@ -148,7 +148,10 @@
 // the extra and every pack gate stays), strict-file-v142 (review round 40, fix pass 3: one base-work rule for a TV sequel and an
 // extra alike; a sequel's pack of several seasons filed under its prequel is set aside when its one selected file states the season
 // the sequel's own titles spell, the broad-pack collection proof it replaces deleted), strict-file-v143 (the same pass: the season
-// a sequel's own title carries, `Show 2 - 01`, is a season it spells; its own title beside its season stated names it).
+// a sequel's own title carries, `Show 2 - 01`, is a season it spells; its own title beside its season stated names it),
+// strict-file-v144 (review round 40, fix pass 4: only an own catalog title carries a season, never a generated `<head> Season N`; a
+// season names no later cour TVDB numbers on within the prequel's season; an own title a prequel's or sequel's opens with names their
+// run; the sequel's file is read bound to its native identity, a sole-TV-prequel sequel of any season fact named by its own title).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -161,7 +164,7 @@ import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, sea
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
 assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v134')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v143')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v144')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'

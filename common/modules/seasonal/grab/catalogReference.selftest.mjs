@@ -43,8 +43,8 @@ const mappingFetch = async (url, init) => {
   Object.defineProperty(response, 'url', { value: url })
   return response
 }
-// A later season's AniTosho row may name its TV prequel's AID (its own torrent, or a pack `Show (Season 1+2+OVA)`). Only a sequel
-// with a frozen season fact and exactly one TV prequel asks for that prequel's ani.zip mapping; a broad pack name is no season fact.
+// A later season's AniTosho row may name its TV prequel's AID (its own torrent, or a pack `Show (Season 1+2+OVA)`). Only a TV sequel
+// with exactly one TV prequel asks for that prequel's ani.zip mapping, whatever its season fact: its file's own name decides.
 const sequelTarget = { ...collectionTarget, seasonHint: 2 }
 const enriched = await enrichBaseSeriesMapping(mismatch, collection, sequelTarget, manifest, { fetchImpl: mappingFetch })
 assert.equal(mappingRequests, 1)
@@ -53,7 +53,7 @@ assert.deepEqual(readPrequelBaseMapping(enriched, collection, sequelTarget, mani
   { status: 'matched', baseAnilistId: 42, baseAnidbAid: 238 })
 assert.equal(await enrichBaseSeriesMapping(enriched, collection, sequelTarget, manifest, { fetchImpl: mappingFetch }), enriched)
 for (const [item, changedTarget, changedManifest, reference] of [
-  [collection, collectionTarget, manifest, mismatch],
+  [collection, { ...sequelTarget, format: 'MUSIC' }, manifest, mismatch],
   [collection, { ...sequelTarget, relatedTitles: [] }, manifest, mismatch],
   [collection, { ...sequelTarget, relatedTitles: [...sequelTarget.relatedTitles, { id: 43, format: 'TV', relationType: 'PREQUEL' }] }, manifest, mismatch],
   [collection, { ...sequelTarget, relatedTitles: [{ id: 42, format: 'TV', relationType: 'SEQUEL' }] }, manifest, mismatch],
@@ -95,7 +95,10 @@ assert.equal(readPrequelBaseMapping(unrelatedMapping, collection, sequelTarget, 
 assert.equal(reportValidate(unrelatedMapping, collection, sequelTarget, manifest), true, 'A valid but contrary mapping stays auditable negative evidence')
 assert.equal(reportValidate({ ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, sha256: '0'.repeat(64) } }, collection, sequelTarget, manifest), false)
 assert.equal(reportValidate({ ...enriched, baseSeriesMapping: { ...enriched.baseSeriesMapping, unexpected: true } }, collection, sequelTarget, manifest), false)
-assert.equal(reportValidate(enriched, collection, collectionTarget, manifest), false, 'a receipt no eligible target asked for')
+assert.equal(reportValidate(enriched, collection, { ...collectionTarget, relatedTitles: [] }, manifest), false, 'a receipt no eligible target asked for')
+for (const changedTarget of [collectionTarget, { ...sequelTarget, seasonHint: 1 }]) {
+  assert.equal(needsPrequelBaseMapping(mismatch, candidate, changedTarget, manifest), true, 'a sole-TV-prequel sequel whatever its season fact')
+}
 assert.equal(needsPrequelBaseMapping(mismatch, candidate, sequelTarget, manifest), true)
 const prequelEnriched = await enrichBaseSeriesMapping(mismatch, candidate, sequelTarget, manifest, { fetchImpl: mappingFetch })
 assert.equal(mappingRequests, 2)
@@ -105,8 +108,6 @@ assert.equal(reportValidate(prequelEnriched, candidate, sequelTarget, manifest),
 assert.equal(reportValidate({ ...prequelEnriched, baseSeriesMapping: { ...prequelEnriched.baseSeriesMapping, sha256: '0'.repeat(64) } },
   candidate, sequelTarget, manifest), false)
 for (const [label, item, changedTarget, reference] of [
-  ['no season fact', candidate, collectionTarget, mismatch],
-  ['first season', candidate, { ...sequelTarget, seasonHint: 1 }, mismatch],
   ['two TV prequels', candidate, { ...sequelTarget, relatedTitles: [...sequelTarget.relatedTitles, { id: 43, format: 'TV', relationType: 'PREQUEL' }] }, mismatch],
   ['movie prequel', candidate, { ...sequelTarget, relatedTitles: [{ id: 42, format: 'MOVIE', relationType: 'PREQUEL' }] }, mismatch],
   ['OVA of two TV parents', candidate, { ...sequelTarget, format: 'OVA', relatedTitles: [{ id: 42, format: 'TV', relationType: 'PARENT' },

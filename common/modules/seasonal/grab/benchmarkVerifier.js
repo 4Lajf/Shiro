@@ -65,7 +65,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v134'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v143'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v144'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -5244,8 +5244,10 @@ function nativePrimaryOnaFirstSeasonRun (target, reference, manifest) {
  *   2 - OVA`) where the base has no other extra out by the line (of the extra's year, when the line states it).
  * Returns the file's verification with that doubt settled, else null.
  */
-function baseFiledNamed (target, verification, baseId, published) {
+function baseFiledNamed (target, verification, baseId, published, rebound) {
   const serial = ['TV', 'TV_SHORT'].includes(formatOf(target))
+  // A TV sequel's file is read bound to the target's native identity (`rebound`): the row names its franchise, the name the installment.
+  if (serial) verification = rebound()
   const readings = serial ? [verification?.basenameVerification || verification?.pathVerification]
     : [verification?.pathVerification, verification?.basenameVerification].filter(Boolean)
   // A TV sequel's file whose own name says which installment it is answers the doubt its folder's name raises of whose name it bears
@@ -5254,18 +5256,23 @@ function baseFiledNamed (target, verification, baseId, published) {
   const wanted = benchmarkSeasonHint(target)
   const base = relatedOf(target).find((relation) => relation.id === baseId)
   if (!base || !clean(verification, serial ? 'unproven_alias_ownership' : undefined) || !readings.every((reading) => clean(reading)) ||
-    (serial && (readings[0].verdict !== 'verified' || targetPart(target) > 1 || !(wanted >= 2)))) return null
-  const prequelTitles = relatedOf(target).filter((relation) => relation.relationType === 'PREQUEL').flatMap((relation) => relation.titles || [])
+    (serial && (readings[0].verdict !== 'verified' || targetPart(target) > 1))) return null
+  const titlesOfType = (...types) => relatedOf(target).filter((relation) => types.includes(relation.relationType)).flatMap((relation) => relation.titles || [])
   const named = readings.some((reading) => {
     if (serial) {
       const primary = [target.title, target.english, target.displayTitle].filter(Boolean)
       const own = (primary.length ? primary : (target.rawSearchTitles || []).slice(0, 1)).includes(reading.matchedAlias) && canonicalTitle(reading.matchedAlias)
-      // The season the line states, else the one the own title it names carries (`Show 2 - 01`, `Show II - 01`): that title spells it.
-      const carried = canonicalTitle(reading.matchedAlias).season
-      const season = reading.statedSeason ?? carried ?? null
+      // The season the line states, else the one the own catalog title it names carries (`Show 2 - 01`, `Show II - 01`), never a
+      // generated `<head> Season N`.
+      const carried = (catalogAliases(target).some((alias) => alias.title === reading.matchedAlias) && canonicalTitle(reading.matchedAlias).season) || null
+      const season = reading.statedSeason ?? carried
+      // An own title a prequel's or sequel's title opens with names their run (`Show: Sub` beside `Show: Sub and Beyond`, an English
+      // season title over both). A later season's number names it, unless TVDB numbers the target on within that season (a later cour of
+      // the sole prequel's season: `S3 - 01` is the prequel's).
       return installmentNumberingSettled(target, reading.statedEpisode, reading.statedEpisodes || null, reading.episodeSpan) &&
-        ((own && [null, wanted].includes(season) && !prequelTitles.some((title) => canonicalTitle(title).base === own.base)) ||
-          (season === wanted && !reading.seasonSpan && !prequelTitles.some((title) => aliasDeclaresSeason(title, wanted)) && (carried === wanted ||
+        ((own && [null, wanted].includes(season) && !titlesOfType('PREQUEL', 'SEQUEL').some((title) => canonicalTitle(title).base.startsWith(own.base))) ||
+          (wanted >= 2 && season === wanted && !(Number(target.mappedSeason) === wanted && target.mappedEpisode > target.nextEpisode) && !reading.seasonSpan &&
+            !titlesOfType('PREQUEL').some((title) => aliasDeclaresSeason(title, wanted)) && (carried === wanted ||
             catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, wanted) || stripSeasonWords(alias.title).season === wanted))))
     }
     const own = canonicalAlias(reading.matchedAlias).base
@@ -5702,11 +5709,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     const ownSeasonFolder = packSeasons.size > 1 && String(folderSeason(file.path)) === String(benchmarkSeasonHint(target)) &&
       !(benchmarkSeasonHint(target) === 1 && relatedAny(target, (relation) => relation?.relationType === 'PREQUEL' &&
         serialFormat(relation)))
-    let verification = video
-      ? verifyManifestFilePath(file.path, target, manifestInfoHash, { ...verificationOptions, ...(packOffsets ? { packOffsets } : {}), packLast, packWhole, ownSeasonFolder,
-        subtitleElsewhere,
-        ...(placesNumberEpisodes(paths, file.path) ? { placeRun: true } : {}) })
-      : null
+    // The file read as `as`, in a continuous pack by that pack's numbering (`continuousPackFileVerification`).
+    const readFile = (as) => {
+      const read = video ? verifyManifestFilePath(file.path, as, manifestInfoHash, { ...verificationOptions, ...(packOffsets ? { packOffsets } : {}), packLast,
+        packWhole, ownSeasonFolder, subtitleElsewhere, ...(placesNumberEpisodes(paths, file.path) ? { placeRun: true } : {}) }) : null
+      return continuousPack && read ? continuousPackFileVerification(read, file.path, continuousPack) : read
+    }
+    let verification = readFile(target)
     const episodeProof = reference.proof?.status === 'matched' &&
       reference.proof.episodeProof?.status === 'matched' &&
       selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
@@ -5736,13 +5745,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       // `.nfo`), is that work.
       verification = { ...verification, verdict: 'verified' }
     }
-    if (continuousPack && verification) {
-      verification = continuousPackFileVerification(verification, file.path, continuousPack)
-    }
     // The one selected video of a torrent filed under the target's base work, named as the target (`baseFiledNamed`): the name settles
     // the row; every pack gate below stays.
     const baseNamed = prequelAssignment && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
-      baseFiledNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt)
+      baseFiledNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt, () => readFile(bindNativeIdentity(originalTarget, target)))
     if (baseNamed) verification = baseNamed
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}) })
     if (!video) {

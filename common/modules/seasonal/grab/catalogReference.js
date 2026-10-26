@@ -33,8 +33,7 @@ function baseSeriesPrequel (target) {
  * aside the row (`baseFiledNamed`).
  */
 export function needsPrequelBaseMapping (reference, candidate, target, manifest) {
-  if (!baseSeriesPrequel(target) || !(EXTRA_FORMATS.includes(target?.format) ||
-      (['TV', 'TV_SHORT'].includes(target?.format) && Number(target?.seasonHint) >= 2))) return false
+  if (!baseSeriesPrequel(target) || ![...EXTRA_FORMATS, 'TV', 'TV_SHORT'].includes(target?.format)) return false
   const proof = readCatalogReference(reference, candidate, target, manifest)
   return proof?.status === 'mismatch' && proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION &&
     positiveId(proof.anidbAid) != null
