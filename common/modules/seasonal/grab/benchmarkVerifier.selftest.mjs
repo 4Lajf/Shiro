@@ -729,8 +729,10 @@ assert.notEqual(contentsProof({ ...descriptorManifest, files: descriptorManifest
 }) }).verdict, 'verified', 'a short prefix cannot borrow a descriptive season folder')
 console.log('source-bound labelled season descriptor regressions passed')
 {
+// A sequel's pack filed under its sole TV prequel's AniDB work (`Show S01 + S02`): the selected file stating the season the target's
+// own titles spell sets the row aside (`baseFiledNamed`); a base episode, a season no own title spells, a fallback or a hint never does.
 const collectionTarget = { ...sourceTarget, anidbAid: 43, seasonHint: 2,
-  rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'],
+  rawSearchTitles: ['Arbor Forest Next', 'Arbor Forest Season 2'], titles: ['Arbor Forest Next', 'Arbor Forest Season 2'],
   relatedTitles: [{ id: 2, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Arbor Forest'] }] }
 const collectionCandidate = { ...sourceCandidate, title: 'Arbor Forest S01 + S02', isPack: true }
 const collectionManifest = { ...sourceManifest, name: collectionCandidate.title,
@@ -743,23 +745,21 @@ const collectionProof = (manifest = collectionManifest, reference = collectionRe
 const collectionResult = collectionProof()
 assert.equal(collectionResult.verdict, 'verified')
 assert.equal(collectionResult.catalogReference.status, 'mismatch', 'raw native assignment is never rewritten')
-assert.equal(collectionResult.collectionReference.status, 'matched')
-assert.equal(collectionResult.collectionReference.baseMemberFileIndex, 0)
-assert.equal(collectionResult.collectionReference.targetMemberFileIndex, 1)
+assert.equal(collectionResult.catalogConflict?.reason, 'validated_prequel_catalog_assignment')
+assert.notEqual(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate, { ...collectionTarget,
+  rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'] }).verdict, 'verified', 'a season no own title spells')
 assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'contradicted')
-assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'target-only misassignment is not a collection')
+assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'verified', 'the lone sequel file names its own season')
 assert.equal(collectionProof(collectionManifest, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'base episode cannot become requested sequel')
 assert.equal(collectionProof(collectionManifest, collectionReference, { wholePackFallback: true }).verdict, 'contradicted')
 assert.equal(collectionProof(collectionManifest, collectionReference, { usedFileIndexHint: true }).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, name: 'Arbor Forest Next' }, collectionReference, {},
-  { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'contradicted', 'flat mislabeled releases do not reconcile')
-assert.equal(collectionProof({ ...collectionManifest, files: [{ ...collectionManifest.files[0], path: 'OVA/OVA/Arbor Forest S01E01.mkv' }, collectionManifest.files[1]] }).verdict, 'contradicted', 'an extra cannot witness ordinary prequel membership')
+  { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'verified', 'a release named as the sequel, its file stating the season')
 assert.equal(collectionProof(collectionManifest, { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
   json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }).verdict, 'contradicted')
 assert.equal(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate,
   { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }).verdict, 'contradicted')
-assert.equal(collectionProof(collectionManifest, collectionReference, {}, { ...collectionCandidate, title: 'Arbor Forest Next' }).collectionReference?.status, 'matched', 'broad immutable root remains collection evidence')
-for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S02E01.mkv',
+for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S01E02.mkv',
   'Arbor Forest S01 + S02/OVA/Arbor Forest Next S02E01.mkv']) {
   assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }).verdict, 'verified', path)
 }
@@ -770,7 +770,7 @@ const collectionContentsManifest = { ...collectionManifest, name: collectionCont
   files: [...collectionManifest.files.map(file => ({ ...file, path: file.path.replace(collectionCandidate.title, collectionContentsCandidate.title) })),
     { path: `${collectionContentsCandidate.title}/Arbor Forest OVA/Arbor Forest OVA.mkv`, length: 100000000 }] }
 assert.equal(collectionProof(collectionContentsManifest, collectionReference, {}, collectionContentsCandidate, collectionContentsTarget).verdict, 'verified')
-console.log('base-bound collection membership regressions passed')
+console.log('base-filed sequel pack regressions passed')
 }
 {
 const entryTarget = { ...sourceTarget, title: 'Arbor Forest: Diamond Dawn', english: 'Forest Chronicle: Diamond Dawn',
