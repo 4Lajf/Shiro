@@ -1250,7 +1250,8 @@ await ok('AutoGrab screens an NZB pick before enqueueing it, then walks a torren
   const enqueue = source.indexOf('await enqueueCandidate(')
   assert.ok(screen > 0 && screen < walk && walk < enqueue, 'screen, then verified walk, then enqueue')
   assert.match(source.slice(screen, walk), /screened\.reason === 'existence_unconfirmed' \? 'nyaa_existence_unconfirmed'/)
-  assert.match(source.slice(screen, walk), /\? 'nyaa_deleted' : UNREAD_DELIVERY_UNVERIFIED/, 'a listing refusal is no deletion')
+  assert.match(source.slice(screen, walk), /ranOut \? \(allDeleted \? 'nyaa_deleted' : 'delivery_unproven'\) : UNREAD_DELIVERY_UNVERIFIED/,
+    'a listing refusal is no deletion, and a pool that ran out is one only when every NZB tried was deleted')
   assert.match(source.slice(walk, enqueue), /initialResult: walkInitial/)
   assert.match(source.slice(walk, enqueue), /fullPoolResult: result,/, 'the walk language reference is the full-pool pick')
 })
