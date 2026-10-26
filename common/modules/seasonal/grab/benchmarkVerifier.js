@@ -65,7 +65,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v134'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v140'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v141'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -5320,8 +5320,9 @@ function prequelAssignmentInstallmentProven (target, selectedFileIndexes, select
 }
 
 /**
- * An extra's (a film's) torrent video whose exact-hash row files it under the extra's own base work (`prequelAssignment`): the row
- * says the bytes are that franchise's, no homonym's, not which of its works, so the file's own name must say it, its readings clean
+ * An extra's (a film's) one selected video, a torrent's only one or one file of a pack, whose exact-hash row files the torrent under
+ * the extra's own base work (`prequelAssignment`): the row says the bytes are that franchise's, no homonym's, not which of its works,
+ * so the file's own name must say it, its readings clean
  * but for that doubt (`unproven_extra_identity`) and, for a one-episode extra, the missing number: a literal own title the base and no
  * related work answers to (`Show: Subtitle`), or one with the extra's own kind word the line states alone (`Show 2 - OVA`) where the
  * base has no other extra out by the line (of the extra's year, when the line states it).
@@ -5789,8 +5790,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     if (continuousPack && verification) {
       verification = continuousPackFileVerification(verification, file.path, continuousPack)
     }
-    // An extra's only video filed under its base work and named as the extra (`baseFiledExtraNamed`): the name settles the row.
-    const baseNamed = extraBase && soleVideo.length === 1 && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
+    // An extra's one selected video (a torrent's only one, or one file of a pack) filed under its base work and named as the extra
+    // (`baseFiledExtraNamed`): the name settles the row; every pack gate below stays.
+    const baseNamed = extraBase && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
       verification?.verdict !== 'contradicted' && baseFiledExtraNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt)
     if (baseNamed) {
       const settle = (reading) => reading && { ...reading, verdict: 'verified', uncertainties: [],

@@ -1124,6 +1124,13 @@ console.log('selected extra versus related-series regressions passed')
     assert.notEqual(result.verdict, 'verified', label)
     assert.ok(result.conflicts.includes('catalog_reference_wrong_work'), label)
   }
+  // A pack filed under the parent (`Show + OVA`): its one selected file naming the extra settles the row, a TV episode never does.
+  const pack = (index) => verifyBenchmarkTorrentManifest({ title: '[Grp] Petra Doctor + OVA [1080p]', infoHash: hash }, ova,
+    { name: '[Grp] Petra Doctor + OVA [1080p]', infoHash: hash, files: ['01', '02', 'Lapis Noctis'].map((name) =>
+      ({ path: `[Grp] Petra Doctor + OVA [1080p]/[Grp] Petra Doctor - ${name} [1080p].mkv`, length: 100000000 })) },
+    { selectedFileIndexes: [index], catalogReference: prequelFiled })
+  assert.equal(pack(2).catalogConflict?.reason, 'validated_prequel_catalog_assignment', 'a pack file naming the extra')
+  assert.ok(pack(0).conflicts.includes('catalog_reference_wrong_work'), 'a pack file naming the parent alone')
   console.log('later-installment season evidence and prequel catalog filing regressions passed')
 }
 
