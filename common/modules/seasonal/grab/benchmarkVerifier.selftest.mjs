@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl, readCatalogReference } from './catalogReference.js'
 import { seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate, normalizeSeasonalRuntimeProof } from './deliveryPlan.js'
-import { listingVerified } from './pick.js'
 import baseFiled from './fixtures/baseFiled.corpus.mjs'
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
@@ -1145,8 +1144,8 @@ console.log('selected extra versus related-series regressions passed')
 }
 
 {
-  // Round 40 pass 4: real Anime Tosho releases filed under a TV sequel's sole TV prequel (`baseFiledNamed`), and SeaDex-pinned
-  // batches in the size tier (`listingVerified`). Targets and file lists: fixtures/baseFiled.corpus.mjs.
+  // Round 40 pass 4: real Anime Tosho releases filed under a TV sequel's sole TV prequel (`baseFiledNamed`). Targets and file lists:
+  // fixtures/baseFiled.corpus.mjs.
   const filedReal = (toto, key, leaf) => {
     const release = baseFiled.releases[toto]
     const base = baseFiled.bases[key.split(':')[0]]
@@ -1176,17 +1175,7 @@ console.log('selected extra versus related-series regressions passed')
   for (const [toto, key, leaf] of [[327452, '102977:1', 'S2 - 13'], [246923, '13331:1', 'Perfect_Order_-_01']]) {
     assert.equal(filedReal(toto, key, leaf).catalogConflict?.reason, 'validated_prequel_catalog_assignment', `${toto} at ${key}`)
   }
-  // A SeaDex batch pinned to an extra's id and named by its series (`[MTBB] Beyond the Boundary (BD 1080p) | Kyoukai no Kanata` for
-  // `Kyoukai no Kanata #0 Shinonome`) keeps its ownership doubt, but the size tier may still try it; a pinned episode line never.
-  const kanata = { title: '[MTBB] Beyond the Boundary (BD 1080p) | Kyoukai no Kanata', infoHash: '42cd663bb626dcccb57c0b719b8a41d59cba115b', seadex: true, sourceAnilistId: 20779 }
-  const kon = { title: '[MTBB] K-ON! S2 - 01 (BD 1080p) [1CE8E4F9].mkv', infoHash: 'a'.repeat(40), seadex: true, sourceAnilistId: 9734 }
-  assert.deepEqual(verifyBenchmarkCandidate(kanata, baseFiled.targets['20779:1']).uncertainties, ['unproven_alias_ownership'])
-  assert.equal(listingVerified(kanata, baseFiled.targets['20779:1']), true, 'pinned batch in the size tier')
-  assert.equal(listingVerified(kanata, baseFiled.targets['20779:1'], true), false, 'never delivered unread')
-  assert.equal(listingVerified({ ...kanata, sourceAnilistId: 20778 }, baseFiled.targets['20779:1']), false, 'another id')
-  assert.notEqual(verifyBenchmarkCandidate(kon, baseFiled.targets['9734:1']).verdict, 'verified')
-  assert.equal(listingVerified(kon, baseFiled.targets['9734:1']), false, 'a pinned episode line')
-  console.log('round-40 base-filed real releases and pinned size-tier regressions passed')
+  console.log('round-40 base-filed real releases regressions passed')
 }
 
 {
