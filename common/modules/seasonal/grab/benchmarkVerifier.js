@@ -2641,9 +2641,8 @@ function franchiseFormatName (target, named, alias = '', line = '', published = 
   // Specials`, `Show OVA`), and no work of the same kind the ledger knows answers to the base (two OVAs of the name a year apart).
   // A work of another extra kind than the line states (the `Show Special` beside `Show OVA - 01`) is not the same kind.
   const lineKinds = formatKinds(line)
-  const ownWord = { OVA: 'ova', SPECIAL: 'special', ONA: 'ona' }
   const kind = (format) => film ? String(format || '').toUpperCase() === 'MOVIE'
-    : extraKind({ format }) && !(lineKinds.size && !lineKinds.has(ownWord[String(format || '').toUpperCase()]))
+    : extraKind({ format }) && !(lineKinds.size && !lineKinds.has(String(format || '').toLowerCase()))
   const whole = spellsWholeExtraName(line, alias)
   // A synonym of its own no work but its series answers to (`Show OVA`), spelled whole, proves it on a release of its era too.
   const catalogTitle = [target?.title, target?.english, target?.displayTitle].includes(alias)
@@ -5246,33 +5245,39 @@ function nativePrimaryOnaFirstSeasonRun (target, reference, manifest) {
  */
 function baseFiledNamed (target, verification, baseId, published, rebound) {
   const serial = ['TV', 'TV_SHORT'].includes(formatOf(target))
-  // A TV sequel's file is read bound to the target's native identity (`rebound`): the row names its franchise, the name the installment.
-  if (serial) verification = rebound()
-  const readings = serial ? [verification?.basenameVerification || verification?.pathVerification]
-    : [verification?.pathVerification, verification?.basenameVerification].filter(Boolean)
   // A TV sequel's file whose own name says which installment it is answers the doubt its folder's name raises of whose name it bears
   // (`Show S1 + S2/`).
   const clean = (item, own = serial ? null : 'unproven_extra_identity') => item && !item.conflicts?.length && item.uncertainties.every((doubt) => doubt === own)
+  // A TV sequel's file doubted beyond its own clean name (its folder's, the head's: `Show S1 + S2/Show S2 - 01`), its reading by no
+  // more than its folder or a bonus number (`Show S2 - 13`), is read bound to the target's native identity (`rebound`): the row names
+  // the franchise, the bound name the installment.
+  const read = (item) => item?.basenameVerification || item?.pathVerification
+  const unbound = read(verification)
+  if (serial && !(clean(verification, 'unproven_alias_ownership') && clean(unbound))) verification = unbound && !unbound.conflicts.length &&
+    unbound.uncertainties.every((doubt) => /^unproven_(?:path_context_identity|bonus_episode_number)$/.test(doubt)) ? rebound() : null
+  const readings = serial ? [read(verification)] : [verification?.pathVerification, verification?.basenameVerification].filter(Boolean)
   const wanted = benchmarkSeasonHint(target)
   const base = relatedOf(target).find((relation) => relation.id === baseId)
   if (!base || !clean(verification, serial ? 'unproven_alias_ownership' : undefined) || !readings.every((reading) => clean(reading)) ||
     (serial && (readings[0].verdict !== 'verified' || targetPart(target) > 1))) return null
-  const titlesOfType = (...types) => relatedOf(target).filter((relation) => types.includes(relation.relationType)).flatMap((relation) => relation.titles || [])
+  const prequelTitles = relatedOf(target).filter((relation) => relation.relationType === 'PREQUEL').flatMap((relation) => relation.titles || [])
+  // TVDB numbers the target on within a season, after an earlier work's episodes (`mappedEpisode` past the key).
+  const later = target.mappedEpisode > target.nextEpisode
   const named = readings.some((reading) => {
     if (serial) {
       const primary = [target.title, target.english, target.displayTitle].filter(Boolean)
       const own = (primary.length ? primary : (target.rawSearchTitles || []).slice(0, 1)).includes(reading.matchedAlias) && canonicalTitle(reading.matchedAlias)
       // The season the line states, else the one the own catalog title it names carries (`Show 2 - 01`, `Show II - 01`), never a
       // generated `<head> Season N`.
-      const carried = (catalogAliases(target).some((alias) => alias.title === reading.matchedAlias) && canonicalTitle(reading.matchedAlias).season) || null
+      const carried = (literalTitles(target).includes(reading.matchedAlias) && canonicalTitle(reading.matchedAlias).season) || null
       const season = reading.statedSeason ?? carried
-      // An own title a prequel's or sequel's title opens with names their run (`Show: Sub` beside `Show: Sub and Beyond`, an English
-      // season title over both). A later season's number names it, unless TVDB numbers the target on within that season (a later cour of
-      // the sole prequel's season: `S3 - 01` is the prequel's).
+      // Numbered on so, only its own primary title numbers it from 1 (an English title may name the broadcast season holding it:
+      // `Pokémon BW: Adventures in Unova` over Season 2 and Episode N), and a season it shares names the earlier work (`S3 - 01`).
       return installmentNumberingSettled(target, reading.statedEpisode, reading.statedEpisodes || null, reading.episodeSpan) &&
-        ((own && [null, wanted].includes(season) && !titlesOfType('PREQUEL', 'SEQUEL').some((title) => canonicalTitle(title).base.startsWith(own.base))) ||
-          (wanted >= 2 && season === wanted && !(Number(target.mappedSeason) === wanted && target.mappedEpisode > target.nextEpisode) && !reading.seasonSpan &&
-            !titlesOfType('PREQUEL').some((title) => aliasDeclaresSeason(title, wanted)) && (carried === wanted ||
+        ((own && [null, wanted].includes(season) && !(later && reading.matchedAlias !== target.title) &&
+          !prequelTitles.some((title) => canonicalTitle(title).base === own.base)) ||
+          (wanted >= 2 && season === wanted && !(later && target.mappedSeason === wanted) && !reading.seasonSpan &&
+            !prequelTitles.some((title) => aliasDeclaresSeason(title, wanted)) && (carried === wanted ||
             catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, wanted) || stripSeasonWords(alias.title).season === wanted))))
     }
     const own = canonicalAlias(reading.matchedAlias).base
@@ -5282,7 +5287,7 @@ function baseFiledNamed (target, verification, baseId, published, rebound) {
     if (!reading.uncertainties.length && !relatedAny(target, (relation) => titleAny(relation, (title) => canonicalAlias(title).base === own))) return true
     const years = explicitTitleYears(reading.title)
     const kinds = [...formatKinds(reading.title)]
-    return kinds.length === 1 && kinds[0] === ({ OVA: 'ova', ONA: 'ona', SPECIAL: 'special', MOVIE: 'movie' })[formatOf(target)] &&
+    return kinds.length === 1 && kinds[0] === formatOf(target).toLowerCase() &&
       Array.isArray(base.extras) && !base.extras.some((extra) => Number(extra.id) !== Number(target.anilistId) && !premieredAfter(extra, published) &&
         !(years.includes(Number(target.year)) && Number(extra.year) !== Number(target.year)))
   })
@@ -5599,7 +5604,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // A row naming the target's own validated base work (a TV sequel's prequel, an extra's parent: `readPrequelBaseMapping`) is a known
   // base-work filing, not proof of a different work. It is set aside only after the selected file below independently proves the target
   // (`baseFiledNamed`); otherwise it stays a contradiction.
-  const prequelMapping = reference.proof?.status === 'mismatch' ? readPrequelBaseMapping(opts.catalogReference, candidate, originalTarget, manifest) : null
+  const prequelMapping = readPrequelBaseMapping(opts.catalogReference, candidate, originalTarget, manifest)
   const prequelAssignment = prequelMapping?.status === 'matched' ? prequelMapping : null
   if (reference.proof?.status === 'mismatch' && !prequelAssignment) conflicts.push('catalog_reference_wrong_work')
   else if (reference.proof && reference.proof.status !== 'matched' && !prequelAssignment) uncertainties.push(`catalog_reference_${reference.proof.status}`)
@@ -5895,16 +5900,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     ...(manifestVerification?.uncertainties || []).filter(packLine).map((uncertainty) => `manifest_${uncertainty}`),
     ...selectedVideo.flatMap((file) => (file.verification?.uncertainties || []).map((uncertainty) => `selected_file_${uncertainty}`))
   )
-  let catalogConflict = null
-  if (prequelAssignment) {
-    if (selectedVideo[0]?.baseNamed) {
-      // The catalog binding neither corroborates nor contradicts: it is unavailable as
-      // evidence, and every other gate decides on the independently proven file alone.
-      catalogConflict = { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
-        anidbAid: reference.proof.anidbAid, baseAnilistId: prequelAssignment.baseAnilistId,
-        baseAnidbAid: prequelAssignment.baseAnidbAid }
-    } else conflicts.push('catalog_reference_wrong_work')
-  }
+  // A base-work row the selected file names the target past (`baseNamed`) neither corroborates nor contradicts: it is unavailable as
+  // evidence, and every other gate decides on the independently proven file alone.
+  const catalogConflict = prequelAssignment && selectedVideo[0]?.baseNamed ? { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
+    anidbAid: reference.proof.anidbAid, baseAnilistId: prequelAssignment.baseAnilistId, baseAnidbAid: prequelAssignment.baseAnidbAid } : null
+  if (prequelAssignment && !catalogConflict) conflicts.push('catalog_reference_wrong_work')
   // Two selected files stating the same episode from different folders (`Part 1/- 03` and `Part 2/- 03`, `Disc 1/- 02` and `Disc 2/-
   // 02`, `Show/- 07` and `Show (2007)/- 07`) are two episodes, whichever of them the target's is; unless the folders differ only by
   // copy words (`720p/` and `1080p/`, `Dub/` and `Sub/`, `BD/` and `TV/`, `[GroupA] Show/` and `[GroupB] Show/`, `v2`): two copies of

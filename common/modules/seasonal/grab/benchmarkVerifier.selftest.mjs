@@ -1175,6 +1175,9 @@ console.log('selected extra versus related-series regressions passed')
   for (const [toto, key, leaf] of [[327452, '102977:1', 'S2 - 13'], [246923, '13331:1', 'Perfect_Order_-_01']]) {
     assert.equal(filedReal(toto, key, leaf).catalogConflict?.reason, 'validated_prequel_catalog_assignment', `${toto} at ${key}`)
   }
+  // A file doubted for whose name it bears is never read bound: '[Netaro] Sword Art Online - S00E12 (S02E14.5) - Debriefing', the
+  // special, filed under Sword Art Online, is no Sword Art Online II episode 12.
+  assert.ok(filedReal(725896, '20594:12', 'S00E12').conflicts.includes('catalog_reference_wrong_work'), 'SAO II special')
   console.log('round-40 base-filed real releases regressions passed')
 }
 
