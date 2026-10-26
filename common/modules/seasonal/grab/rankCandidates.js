@@ -183,14 +183,18 @@ export function markSupersededVersions (candidates) {
     ).trim().toLowerCase()
     if (!group) return null
     // Scoped to the episode as well: a group's v2 of episode 5 says nothing about its
-    // episode 6, and a batch is not a revision of a single.
-    const ep = JSON.stringify(
+    // episode 6, and a batch is not a revision of a single. The episode is the one the
+    // release STATES (`statedEpisode`, from the untouched parse): the pickers overwrite
+    // `parsed.episodeNumber` with the target's resolved episode, so a group's "01-12" batch
+    // read as episode 3 and its single "03v2" marked the whole batch superseded.
+    const stated = c?.statedEpisode !== undefined ? c.statedEpisode : (
       c?.parsed?.episodeNumber ??
       c?.parseObject?.episode_number ??
       c?.episodeNumber ??
       c?.episode ??
       null
     )
+    const ep = JSON.stringify(typeof stated === 'string' && /^\d+$/.test(stated) ? Number(stated) : stated)
     return `${group}|${ep}`
   }
   // A picker and the modal both run this over every accepted release. Parse each
@@ -287,6 +291,9 @@ export function toRankCandidate (item, parsed, opts = {}) {
      * the pool no matter which preference was set.
      */
     episodesCovered: episodeSpanForSize(opts.originalParsed || parsed, item, opts.target || null),
+    // The episode the title itself states, before the resolved episode overwrote it in
+    // `parsed`; what a revision supersedes is keyed on it (markSupersededVersions).
+    ...(opts.originalParsed ? { statedEpisode: opts.originalParsed.episodeNumber ?? opts.originalParsed.episode_number ?? null } : {}),
     ...(opts.extra || {})
   }
   enrichResultScores(candidate, {

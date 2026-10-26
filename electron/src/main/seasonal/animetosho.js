@@ -227,7 +227,7 @@ export async function searchAnimetoshoByTitle (q) {
  */
 export async function fetchAnimetoshoMirrors (url) {
   const page = String(url || '')
-  if (!/^https:\/\/animetosho\.(?:xyz|org)\/view\/\d+/.test(page)) return []
+  if (!/^https:\/\/animetosho\.(?:net|xyz|org)\/view\/\d+/.test(page)) return []
   const cacheKey = `mirrors|${page}`
   const cached = cache.get(cacheKey)
   if (cached) return cached

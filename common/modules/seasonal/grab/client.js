@@ -18,7 +18,7 @@ import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { selectVerifiedRelease, screenNzbDelivery, privateTrackerOnlyOutcome } from './verifiedSelection.js'
-import { createNyaaExistenceChecker } from './nyaaExistence.js'
+import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
@@ -633,9 +633,13 @@ async function processTargetBody (target, settings, opts, stats) {
     if (dbg) dbg.nzbExistenceAttempts = screenAttempts
     if (!screened.ok) {
       stats.skipped++
-      // A screen ending on a listing refusal (`listingRefusal`, its code the cause) is no deletion.
+      // A screen ending on a listing refusal (`listingRefusal`, its code the cause) is no deletion,
+      // and a pool that ran out (or hit the attempt cap) is a deletion only when every NZB it
+      // tried was deleted on nyaa; one that also refused unproven listings proved nothing.
+      const ranOut = ['candidate_pool_exhausted', 'repeated_candidate', 'delivery_attempt_limit'].includes(screened.reason)
+      const allDeleted = screened.attempts.length > 0 && screened.attempts.every((attempt) => attempt.reason === NYAA_DELETED_REASON)
       const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed'
-        : ['candidate_pool_exhausted', 'repeated_candidate', 'delivery_attempt_limit'].includes(screened.reason) ? 'nyaa_deleted' : UNREAD_DELIVERY_UNVERIFIED
+        : ranOut ? (allDeleted ? 'nyaa_deleted' : 'delivery_unproven') : UNREAD_DELIVERY_UNVERIFIED
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,
@@ -735,7 +739,7 @@ async function processTargetBody (target, settings, opts, stats) {
         dbg.outcome = failureReason
         // The debug headline reads dbg.reason; an over_size_band walk ending is not "All
         // releases too large", so it shows the held / exhausted reason instead.
-        dbg.reason = failureReason === 'delivery_unverified' ? verified.reason : failureReason
+        dbg.reason = failureReason === 'delivery_unproven' ? verified.reason : failureReason
         dbg.pickedTitle = activeItem.title
         dbg.pickedHash = activeItem.infoHash
         activeDebugTargets?.push(dbg)

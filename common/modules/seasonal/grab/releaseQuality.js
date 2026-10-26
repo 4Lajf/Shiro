@@ -136,6 +136,44 @@ export function detectSourceClass (title, parsed = null) {
   return 'unknown'
 }
 
+/**
+ * The streaming service a web release states it came from (`[CR WEB-DL]`, `.NF.WEB-DL.`,
+ * `AMZN`, `HIDIVE`), or '' when it states none. Long service names count wherever they stand
+ * as their own token; the two- and three-letter codes (CR, NF, ADN, ...) also spell ordinary
+ * words, so they count only when the name also carries a WEB source tag.
+ * @param {string} [title]
+ * @returns {string} display name, e.g. 'Crunchyroll'
+ */
+export function detectStreamingService (title) {
+  const hay = ` ${String(title || '').toUpperCase().replace(/[[\](){}._+-]/g, ' ').replace(/\s+/g, ' ')} `
+  for (const [name, re] of STREAMING_SERVICE_NAMES) if (re.test(hay)) return name
+  if (!/ WEB(?: ?DL| ?RIP)? /.test(hay)) return ''
+  for (const [name, re] of STREAMING_SERVICE_CODES) if (re.test(hay)) return name
+  return ''
+}
+
+/** Service names unambiguous on their own (the haystack is upper-case, separators as spaces). */
+const STREAMING_SERVICE_NAMES = Object.freeze([
+  ['Crunchyroll', / CRUNCHYROLL /],
+  ['Netflix', / NETFLIX /],
+  ['Amazon', / AMZN /],
+  ['Disney+', / DSNP /],
+  ['HIDIVE', / HIDIVE /],
+  ['Hulu', / HULU /],
+  ['ABEMA', / ABEMA /],
+  ['Bilibili', / (?:B GLOBAL|BILIBILI|BSTATION) /],
+  ['Bahamut', / BAHA /],
+  ['U-NEXT', / U NEXT /]
+])
+/** Short codes that are a service only beside a WEB tag. */
+const STREAMING_SERVICE_CODES = Object.freeze([
+  ['Crunchyroll', / CR /],
+  ['Netflix', / NF /],
+  ['Amazon', / AMZ /],
+  ['Disney+', / DSNY /],
+  ['ADN', / ADN /],
+  ['Max', / HMAX /]
+])
 
 /**
  * @param {string} [title]

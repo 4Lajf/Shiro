@@ -92,7 +92,7 @@
  */
 
 /**
- * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'size_band_held'|'size_band_held_unchecked'|'size_band_exhausted'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'|'private_tracker_only'|'nyaa_unavailable'} SkipReason
+ * @typedef {'wrong_group'|'blacklisted_group'|'not_trusted'|'remake'|'wrong_resolution'|'wrong_episode'|'wrong_season'|'wrong_sibling'|'duplicate'|'disabled'|'quiet_hours'|'no_result'|'no_match'|'no_seeders'|'over_size_band'|'raw_disc'|'dead_swarm'|'parse_failed'|'already_local'|'enqueue_failed'|'delivery_unverified'|'delivery_unproven'|'size_band_held'|'size_band_held_unchecked'|'size_band_exhausted'|'adult_blocked'|'missing_anidb_eid'|'foreign_only'|'private_tracker_only'|'nyaa_unavailable'} SkipReason
  */
 
 /**

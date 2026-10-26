@@ -95,7 +95,7 @@ let walkRecord
   assert.equal(leaks(walk.privatelyAvailable), false)
   assert.equal(leaks(attempts.map(({ inspection, result, ...attempt }) => attempt)), false, 'no passkey in the attempt receipts')
   assert.equal(privateTrackerOnlyOutcome(walk), true, 'the only acceptable release is private-tracker-only')
-  assert.equal(deliveryWalkFailureReason(walk.reason, walk.sizeBandHold), 'delivery_unverified', 'without the private rule the copy would be wrong')
+  assert.equal(deliveryWalkFailureReason(walk.reason, walk.sizeBandHold), 'delivery_unproven', 'without the private rule the copy would be wrong')
 }
 {
   // Unverified files: the episode comes from the listing's match, not from a file selection.

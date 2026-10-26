@@ -15,7 +15,7 @@ import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from '.
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
 import { arrangeLadder, varietyProfile, sizeBand, sizeBandCeilingBytes, DEFAULT_SIZE_BAND_UNITS, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
-import { detectSourceClass, detectCodec, detectAudio } from './releaseQuality.js'
+import { detectSourceClass, detectCodec, detectAudio, detectStreamingService } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { titleQueries as literalTitleQueries } from './cascadeSearch.js'
 import {
@@ -1345,6 +1345,32 @@ ok('a revision only supersedes the same group and the same episode', () => {
   ]
   markSupersededVersions(rows)
   assert.deepEqual(rows.map((r) => r.superseded), [true, false, false, false])
+})
+
+ok('a group\'s single v2 does not supersede its batch that only resolves to the same episode', () => {
+  // The pickers overwrite `parsed.episodeNumber` with the target's resolved episode before
+  // building the candidate, so a batch "01-12" and a single "03v2" of the same group both
+  // read as episode 3; the revision must be keyed on the episode each title states.
+  const mk = (title, stated) => toRankCandidate({ title, seeders: 10 }, { releaseGroup: 'G', episodeNumber: 3 },
+    { originalParsed: { releaseGroup: 'G', episodeNumber: stated } })
+  const rows = [mk('[G] Show (01-12) [1080p]', ['01', '12']), mk('[G] Show - 03 [1080p]', '03'), mk('[G] Show - 03v2 [1080p]', '03')]
+  markSupersededVersions(rows)
+  assert.deepEqual(rows.map((r) => r.superseded), [false, true, false])
+})
+
+ok('a web release names its streaming service; a bare short code beside no WEB tag is no service', () => {
+  for (const [title, service] of [
+    ['[Erai-raws] Show - 01 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Crunchyroll'],
+    ['Show.S01E01.1080p.NF.WEB-DL.DDP2.0.H.264-VARYG', 'Netflix'],
+    ['Show S01E05 1080p AMZN WEB-DL DDP2.0 H 264-VARYG', 'Amazon'],
+    ['Show.S02E03.1080p.DSNP.WEB-DL.AAC2.0.H.264-NTb', 'Disney+'],
+    ['Show - 01 [1080p HIDIVE WEB-DL AVC AAC]', 'HIDIVE'],
+    ['[ToonsHub] Show E01 1080p B-Global WEB-DL AAC2.0 H.264', 'Bilibili'],
+    ['[Tsundere-Raws] Show - 01 VOSTFR [ADN WEBRip 1080p]', 'ADN'],
+    ['[SubsPlease] Show - 01 (1080p) [ABCD1234].mkv', ''],
+    ['[Judas] Scream of the CR Club - 01 [1080p][HEVC]', ''],
+    ['[Anime Time] NF Show (01-12) [Dual Audio][1080p]', '']
+  ]) assert.equal(detectStreamingService(title), service, title)
 })
 
 ok('supersession pass preserves the original two-pass verdicts', () => {
