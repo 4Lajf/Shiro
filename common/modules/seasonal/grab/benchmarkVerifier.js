@@ -65,7 +65,7 @@ function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
 
 export const BENCHMARK_VERIFIER_VERSION = 'strict-title-v134'
 /** Proof derived from the immutable `info` dictionary and its actual file list. */
-export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v142'
+export const BENCHMARK_FILE_VERIFIER_VERSION = 'strict-file-v143'
 /**
  * The benchmark target builder (`buildTarget` in the probe, its replay in the report) whose
  * snapshots this verifier reads. A snapshot from another builder carries other evidence
@@ -5260,10 +5260,13 @@ function baseFiledNamed (target, verification, baseId, published) {
     if (serial) {
       const primary = [target.title, target.english, target.displayTitle].filter(Boolean)
       const own = (primary.length ? primary : (target.rawSearchTitles || []).slice(0, 1)).includes(reading.matchedAlias) && canonicalTitle(reading.matchedAlias)
+      // The season the line states, else the one the own title it names carries (`Show 2 - 01`, `Show II - 01`): that title spells it.
+      const carried = canonicalTitle(reading.matchedAlias).season
+      const season = reading.statedSeason ?? carried ?? null
       return installmentNumberingSettled(target, reading.statedEpisode, reading.statedEpisodes || null, reading.episodeSpan) &&
-        ((own && own.season == null && reading.statedSeason == null && !prequelTitles.some((title) => canonicalTitle(title).base === own.base)) ||
-          (reading.statedSeason === wanted && !reading.seasonSpan && !prequelTitles.some((title) => aliasDeclaresSeason(title, wanted)) &&
-            catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, wanted) || stripSeasonWords(alias.title).season === wanted)))
+        ((own && [null, wanted].includes(season) && !prequelTitles.some((title) => canonicalTitle(title).base === own.base)) ||
+          (season === wanted && !reading.seasonSpan && !prequelTitles.some((title) => aliasDeclaresSeason(title, wanted)) && (carried === wanted ||
+            catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, wanted) || stripSeasonWords(alias.title).season === wanted))))
     }
     const own = canonicalAlias(reading.matchedAlias).base
     const keyed = reading.evidence.includes('stated_episode') ? reading.statedEpisode === Number(target.nextEpisode)

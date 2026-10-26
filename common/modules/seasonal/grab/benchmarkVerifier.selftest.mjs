@@ -746,8 +746,14 @@ const collectionResult = collectionProof()
 assert.equal(collectionResult.verdict, 'verified')
 assert.equal(collectionResult.catalogReference.status, 'mismatch', 'raw native assignment is never rewritten')
 assert.equal(collectionResult.catalogConflict?.reason, 'validated_prequel_catalog_assignment')
-assert.notEqual(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate, { ...collectionTarget,
-  rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'] }).verdict, 'verified', 'a season no own title spells')
+assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path: 'Arbor Forest S01 + S02/Arbor Forest S02E01.mkv' }] },
+  collectionReference, {}, collectionCandidate, { ...collectionTarget, rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'] }).verdict, 'verified',
+  'the prequel\'s name and a season no own title spells')
+// The installment's own title carrying its season (`Show 2 - 01`), or its own subtitle beside the season stated (`Show: Arc S02E01`).
+for (const path of ['Arbor Forest S01 + S02/Arbor Forest 2 - 01.mkv', 'Arbor Forest S01 + S02/Arbor Forest Next S02E01.mkv']) {
+  assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }, collectionReference, {},
+    collectionCandidate, { ...collectionTarget, rawSearchTitles: ['Arbor Forest Next', 'Arbor Forest 2'], titles: ['Arbor Forest Next', 'Arbor Forest 2'] }).verdict, 'verified', path)
+}
 assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'verified', 'the lone sequel file names its own season')
 assert.equal(collectionProof(collectionManifest, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'base episode cannot become requested sequel')
