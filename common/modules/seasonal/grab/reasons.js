@@ -155,7 +155,8 @@ const REASONS = {
   // the walk held the size band, and why.
   // Held by an attempt: a release that fits was tried and not proven unusable (its metadata
   // timed out, or its files were not yet proven to be this episode), so the re-picks kept the
-  // strict ceiling.
+  // strict ceiling. Walks through verified-selection-v12 only: from v13 that hold expires after
+  // one failed attempt, so this copy stays for events recorded before it.
   size_band_held: {
     label: 'Waiting on a release that fits',
     summary: 'A release within your download size was tried but could not be confirmed yet, and every match not yet tried is larger than your download size, so nothing was downloaded.',
@@ -177,14 +178,15 @@ const REASONS = {
     ]
   },
   // Not held: the walk's in-band releases were proven unusable (dead swarm, wrong files,
-  // unsafe torrent), or every attempt came from the oversized tier, and the picker would not
+  // unsafe torrent; from verified-selection-v13 any failed attempt, a metadata timeout
+  // included), or every attempt came from the oversized tier, and the picker would not
   // let the larger rows left stand in (a RAW / non-English row while the pool has English
   // ones, or a Usenet download).
   size_band_exhausted: {
     label: 'No usable release left',
     summary: 'The releases AutoGrab tried failed their delivery check, and every match left is larger than your download size and cannot stand in for them, so nothing was downloaded.',
     steps: [
-      'A release that fits fails only when its swarm is measured dead, its files are not this exact episode, or it is unsafe; a larger one also fails when its details could not be fetched. A larger release stands in only when it is the same kind of match: an oversized raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
+      'A release fails when its torrent details could not be fetched, its swarm is measured dead, its files are not proven to be this exact episode, or it is unsafe; after one release that fits has failed, a larger release may stand in. A larger release stands in only when it is the same kind of match: an oversized raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
       'Open the search modal — every release is listed with its size and seeders, and you can start one yourself.',
       'Raise Settings → Seasonal → Download size if this show simply has no smaller encode that works.'
     ]
@@ -466,7 +468,8 @@ export function enqueueCauseInfo (cause) {
  * The grab-event reason for a verified-delivery walk that ended without a release.
  * A walk that ends at `over_size_band` downloaded nothing, so the `delivery_unverified` copy
  * ("The torrent completed…") would be false. The walk's own `sizeBandHold` decides which
- * account is true: held by an in-band attempt not proven unusable (`size_band_held`), held
+ * account is true: held by an in-band attempt not proven unusable (`size_band_held`, walks
+ * through verified-selection-v12; from v13 a failed attempt's hold expires), held
  * only by an in-band row the walk cannot attempt (`size_band_held_unchecked`), or not held
  * at all — the in-band releases were proven unusable and the picker refused the larger rows
  * (`size_band_exhausted`). A walk nyaa could not vouch for (`existence_unconfirmed`) is

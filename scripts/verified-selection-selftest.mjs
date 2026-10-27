@@ -5,7 +5,7 @@ import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v12')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v13')
 // The oversized-tier pools below were sized against the decimal 1500 MB ceiling; one unit of them is 1/1500e6 of the
 // binary standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
 const OVER_UNIT = 1.5 * 1024 ** 3 / 1500e6
@@ -241,7 +241,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v12')
+  assert.equal(result.version, 'verified-selection-v13')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
@@ -323,11 +323,11 @@ console.log('A verified in-band release with an unmeasured swarm is never displa
 
 globalThis.fetch = async () => { throw new Error('No network in production oversize outcome-class regression') }
 try {
-  // The oversized tier stands in for the band only when no in-band release can work. An
-  // in-band attempt that failed transiently (metadata unavailable or timed out, inspection
-  // threw, manifest unproven, availability evidence invalid) is not dead, so every later
-  // re-pick stays strict and the walk ends at over_size_band (production retries next poll).
-  // Only a fresh measured-zero swarm or a contradicted/unsafe manifest opens the tier.
+  // Through verified-selection-v12 an in-band attempt that failed transiently (metadata unavailable
+  // or timed out, inspection threw, availability evidence invalid) held the band: every later re-pick
+  // stayed strict and the walk ended at over_size_band. From v13 that hold expires after the one
+  // failed attempt, so the oversized tier runs on the next re-pick; `oversizeFallback: false` still
+  // keeps the strict refusal. A fresh measured-zero swarm or a contradicted/unsafe manifest opens it too.
   const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 1, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
   const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
   const fitHash = 'f1'.repeat(20)
@@ -351,19 +351,28 @@ try {
   const expectedHoldReason = { delivery_unavailable: 'delivery_unavailable', inspection_failed: 'delivery_unavailable',
     payload_missing: 'delivery_unavailable', availability_invalid: 'availability_invalid' }
   for (const [name, inBandInspect] of Object.entries(holdClasses)) {
-    for (const ledger of [{}, { oversizeFallback: false }]) {
-      const order = []
-      const inBand = name === 'availability_invalid' ? { ...fit, seeders: null } : { ...fit }
-      const result = await selectVerifiedRelease({ items: [{ ...big }, inBand], target: sizeTarget, settings: sizeSettings, ledger,
-        inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
-      assert.deepEqual(order, [fitHash], `${name}: the oversized release is never inspected`)
-      assert.equal(result.attempts[0].reason, expectedHoldReason[name], name)
-      if (name === 'inspection_failed') assert.equal(result.attempts[0].inspection.reason, 'inspection_failed')
-      assert.equal(result.ok, false, name)
-      assert.equal(result.reason, 'over_size_band', name)
-      assert.equal(result.terminalResult.reason, 'over_size_band', name)
-      assert.equal(result.result, null)
-    }
+    const inBand = name === 'availability_invalid' ? { ...fit, seeders: null } : { ...fit }
+    // v13: the hold expires after the one failed attempt; the oversized tier opens on the next re-pick.
+    const order = []
+    const opened = await selectVerifiedRelease({ items: [{ ...big }, { ...inBand }], target: sizeTarget, settings: sizeSettings,
+      inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+    assert.deepEqual(order, [fitHash, bigHash], `${name}: the oversized tier opens after one failed in-band attempt`)
+    assert.deepEqual(opened.attempts.map(a => a.reason), [expectedHoldReason[name], 'verified_delivery'], name)
+    if (name === 'inspection_failed') assert.equal(opened.attempts[0].inspection.reason, 'inspection_failed')
+    assert.ok(!opened.attempts[0].result.pick.sizeFallback && opened.attempts[1].result.pick.sizeFallback, name)
+    assert.equal(opened.ok, true, name)
+    assert.equal(opened.result.item.infoHash, bigHash, name)
+    assert.equal(opened.sizeBandHold, null, `${name}: an expired hold is no hold`)
+    // The opt-out still refuses the tier: the oversized release is never inspected.
+    order.length = 0
+    const strict = await selectVerifiedRelease({ items: [{ ...big }, { ...inBand }], target: sizeTarget, settings: sizeSettings, ledger: { oversizeFallback: false },
+      inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+    assert.deepEqual(order, [fitHash], `${name}: the opt-out never inspects the oversized release`)
+    assert.equal(strict.attempts[0].reason, expectedHoldReason[name], name)
+    assert.equal(strict.ok, false, name)
+    assert.equal(strict.reason, 'over_size_band', name)
+    assert.equal(strict.terminalResult.reason, 'over_size_band', name)
+    assert.equal(strict.result, null)
   }
   const openClasses = {
     dead_swarm: async item => inspected('verified', { seederScrape: await zeroFor(item.infoHash) }),
@@ -399,23 +408,30 @@ try {
       inspectCandidate: async item => item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') })
     assert.equal(strict.reason, 'over_size_band', `${name}: the opt-out keeps the strict refusal`)
   }
-  // One transient in-band failure keeps the band open even when the other in-band row is
-  // measured dead, in either order.
+  // v13: a transient in-band failure no longer holds the band. An in-band row still untried keeps its place ahead of
+  // the oversized release (the band tier is picked first); once both have failed, the oversized tier runs.
   for (const [deadHash, transientHash] of [[fitHash, fit2Hash], [fit2Hash, fitHash]]) {
+    const items = () => [{ ...big }, { ...fit, seeders: fitHash === deadHash ? null : fit.seeders },
+      { ...fit2, seeders: fit2Hash === deadHash ? null : fit2.seeders }]
     const order = []
-    const result = await selectVerifiedRelease({ items: [{ ...big }, { ...fit, seeders: fitHash === deadHash ? null : fit.seeders },
-      { ...fit2, seeders: fit2Hash === deadHash ? null : fit2.seeders }], target: sizeTarget, settings: sizeSettings,
-    inspectCandidate: async item => {
+    const inspectCandidate = async item => {
       order.push(item.infoHash)
       if (item.infoHash === deadHash) return inspected('verified', { seederScrape: await zeroFor(item.infoHash) })
       if (item.infoHash === transientHash) return { verification: { verdict: 'unavailable' }, reason: 'metadata_fetch_timeout' }
       return inspected('verified')
-    } })
-    assert.equal(order.length, 2)
-    assert.ok(!order.includes(bigHash), 'a dead in-band sibling does not open the tier while another only failed transiently')
-    assert.deepEqual(result.attempts.map(a => a.reason).sort(), ['dead_swarm', 'delivery_unavailable'])
-    assert.equal(result.ok, false)
-    assert.equal(result.reason, 'over_size_band')
+    }
+    const result = await selectVerifiedRelease({ items: items(), target: sizeTarget, settings: sizeSettings, inspectCandidate })
+    assert.equal(order.length, 3)
+    assert.equal(order[2], bigHash, 'both in-band rows are tried before the oversized one')
+    assert.deepEqual(result.attempts.slice(0, 2).map(a => a.reason).sort(), ['dead_swarm', 'delivery_unavailable'])
+    assert.equal(result.ok, true)
+    assert.ok(result.result.pick.sizeFallback)
+    // The opt-out keeps the strict refusal.
+    order.length = 0
+    const strict = await selectVerifiedRelease({ items: items(), target: sizeTarget, settings: sizeSettings, ledger: { oversizeFallback: false }, inspectCandidate })
+    assert.ok(!order.includes(bigHash))
+    assert.equal(strict.ok, false)
+    assert.equal(strict.reason, 'over_size_band')
   }
   // Both in-band rows proven unusable: the tier opens.
   const bothDead = await selectVerifiedRelease({ items: [{ ...big }, { ...fit, seeders: null }, { ...fit2 }], target: sizeTarget, settings: sizeSettings,
@@ -425,7 +441,7 @@ try {
   assert.equal(bothDead.ok, true)
   assert.ok(bothDead.result.pick.sizeFallback)
 } finally { globalThis.fetch = productionFetch }
-console.log('The oversized tier opens only after in-band dead, contradicted or unsafe outcomes; transient failures keep the strict ceiling.')
+console.log('The oversized tier opens after one failed in-band attempt (v13); the opt-out keeps the strict ceiling.')
 
 globalThis.fetch = async () => { throw new Error('No network in production undeliverable-survivor regression') }
 try {
@@ -703,14 +719,16 @@ console.log('An oversized release whose delivery-time count is live but below th
     assert.doesNotMatch(exhaustedCopy.text, /could not be confirmed yet|may still work|timed out/i, 'the in-band release was proven dead, not pending')
     assert.match(exhaustedCopy.text, /raw or non-English/)
 
-    // Held by an attempt: the in-band release's metadata timed out, which is not proof it is
-    // unusable, so the oversized English release is refused while it may still work.
-    const held = await walkWith([fit, big], timedOut)
-    assert.deepEqual(held.order, [fitHash], 'the oversized release is never inspected while the band is held')
-    assert.deepEqual(held.walk.attempts.map(a => a.reason), ['delivery_unavailable'])
-    assert.equal(held.walk.reason, 'over_size_band')
-    assert.equal(held.walk.sizeBandHold, 'attempt')
-    const heldCopy = copyOf(held.walk)
+    // Through verified-selection-v12 the in-band release's metadata timeout held the band. From v13 the hold
+    // expires after that one failed attempt: the oversized English release is tried and delivered.
+    const expired = await walkWith([fit, big], timedOut)
+    assert.deepEqual(expired.order, [fitHash, big.infoHash], 'the oversized release is tried after the one failed in-band attempt')
+    assert.deepEqual(expired.walk.attempts.map(a => a.reason), ['delivery_unavailable', 'verified_delivery'])
+    assert.equal(expired.walk.ok, true)
+    assert.ok(expired.walk.result.pick.sizeFallback)
+    assert.equal(expired.walk.sizeBandHold, null)
+    // The copy for a walk recorded under the attempt hold (v12 and older) is kept for its events.
+    const heldCopy = copyOf({ ok: false, reason: 'over_size_band', sizeBandHold: 'attempt' })
     assert.equal(heldCopy.code, 'size_band_held')
     assert.match(heldCopy.info.summary, /was tried but could not be confirmed yet/)
 
@@ -729,11 +747,13 @@ console.log('An oversized release whose delivery-time count is live but below th
       assert.doesNotMatch(uncheckedCopy.info.summary, /was tried/, name)
       assert.match(uncheckedCopy.text, /Usenet download or a torrent without a usable hash/, name)
     }
-    // An in-band attempt that holds outranks the probe: the release that fits WAS tried.
+    // v13: the timed-out torrent's hold expires, but the in-band NZB still holds the band (the probe), so the
+    // oversized torrent is never inspected and the copy is the unchecked one ("every torrent it could check failed").
     const both = await walkWith([fit, fitNzb, big], timedOut, usenetSettings)
+    assert.deepEqual(both.order, [fitHash])
     assert.equal(both.walk.reason, 'over_size_band')
-    assert.equal(both.walk.sizeBandHold, 'attempt')
-    assert.equal(copyOf(both.walk).code, 'size_band_held')
+    assert.equal(both.walk.sizeBandHold, 'undeliverable')
+    assert.equal(copyOf(both.walk).code, 'size_band_held_unchecked')
 
     // Not held, English oversized row left: the tier opens and the walk delivers it, so no
     // failure copy is involved at all.
