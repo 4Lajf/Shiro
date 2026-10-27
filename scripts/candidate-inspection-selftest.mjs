@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
-import { inspectCandidateManifest, inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { classifyDeliveryInspection, inspectCandidateManifest, inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { seasonalWantedFileSelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
+import { seasonalTargetIsExtra } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, BASE_SERIES_MAPPING_VERSION, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
+import verifierClass from '../common/modules/seasonal/grab/fixtures/verifierClass.corpus.mjs'
 
 const hash = 'a'.repeat(40)
 const target = { anilistId: 1, titles: ['Example Show'], rawSearchTitles: ['Example Show'],
@@ -85,3 +87,37 @@ assert.equal(readPrequelBaseMapping(baseMapping({ anilist_id: 77, anidb_id: 238 
 assert.equal(readPrequelBaseMapping(baseMapping({ anilist_id: 77, anidb_id: null }), ordinalItem, prequelTarget, prequelManifest)?.status, 'unavailable')
 assert.equal(readPrequelBaseMapping(baseMapping({ anilist_id: 78, anidb_id: 238 }), ordinalItem, prequelTarget, prequelManifest)?.status, 'invalid')
 console.log('PASS prequel base mapping: matched, no AniDB filing (unavailable), another work (invalid)')
+
+// Real attempts of the full-d4dac591 probe (fixtures/verifierClass.corpus.mjs): the inspection AutoGrab and the strict replay run,
+// over the recorded candidate, manifest and exact-hash catalog reference, classified as the torrent walk classifies it.
+const realTarget = (key) => structuredClone(verifierClass.targets[key.split(':')[0]])
+const inspectReal = (key, mutate = (target) => target) => {
+  const { item, manifest, catalogReference } = structuredClone(verifierClass.attempts[key])
+  const { delivery, verification } = manifestInspection(item, mutate(realTarget(key)), manifest, { catalogReference })
+  return {
+    cls: classifyDeliveryInspection({ manifest, verification, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
+      deliveryWholePackFallback: delivery.wholePackFallback }),
+    leaves: delivery.selectedFileIndexes.map((index) => manifest.files[index].path.split('/').pop()),
+    verification
+  }
+}
+const accepts = (key, leaf, mutate) => {
+  const result = inspectReal(key, mutate)
+  assert.equal(result.cls, 'accepted', `${key}: ${JSON.stringify(result.verification.uncertainties)} ${JSON.stringify(result.verification.conflicts)}`)
+  assert.deepEqual(result.leaves, [leaf], key)
+}
+const refuses = (key, mutate) => assert.notEqual(inspectReal(key, mutate).cls, 'accepted', key)
+
+// An AniList format tag closing the target's own title (`BASTARD!!: Ankoku no Hakaishin (ONA)`, told from the 1992 OVA so) states the
+// format the 24-episode ONA already has: it names no parent, and the series' episode 1 is no extra's.
+assert.equal(seasonalTargetIsExtra(realTarget('144677:0')), false, 'BASTARD!! (ONA)')
+accepts('144677:0', '[Erai-raws] Bastard Ankoku no Hakaishin (2022) - 01 [1080p][Multiple Subtitle][74F520C4].mkv')
+accepts('144677:2', 'BASTARD!! Heavy Metal Dark Fantasy - S01E01 - MULTi 1080p WEB x264 -NanDesuKa (NF).mkv')
+// A kind word the title states outside the tag keeps it an extra: `Show ONA` written so, a parent's `Show Mini (ONA)`, another format's
+// tag (`Show (OVA)` on an ONA).
+const respelled = (spell) => (target) => ({ ...target, titles: target.titles.map((title) => title === 'BASTARD!!: Ankoku no Hakaishin (ONA)' ? spell : title) })
+for (const spell of ['BASTARD!!: Ankoku no Hakaishin ONA', 'BASTARD!!: Ankoku no Hakaishin Mini (ONA)', 'BASTARD!!: Ankoku no Hakaishin (OVA)']) {
+  assert.equal(seasonalTargetIsExtra(respelled(spell)(realTarget('144677:0'))), true, spell)
+}
+refuses('144677:0', respelled('BASTARD!!: Ankoku no Hakaishin Mini (ONA)'))
+console.log('PASS real attempts: an own format tag names no parent (BASTARD!! (ONA)); kind words outside the tag still do')
