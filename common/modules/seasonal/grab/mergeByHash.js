@@ -218,6 +218,13 @@ export function mergeByHash (a, b) {
       trusted: !!(prev.trusted || it.trusted),
       seadex: !!(prev.seadex || it.seadex),
       seadexBest: !!(prev.seadexBest || it.seadexBest),
+      /**
+       * One route tying the torrent to the wanted episode is enough. An Anime Tosho
+       * `/json/v1/episodes/<eid>` row (or an aid row filed under the wanted eid) shares its
+       * hash with title-search copies that never state it; the spread above let whichever
+       * copy merged second decide, so a later copy carrying `false` erased the index's word.
+       */
+      ...(prev.episodeAddressed === true || it.episodeAddressed === true ? { episodeAddressed: true } : {}),
       nzbUrl: it.nzbUrl || prev.nzbUrl
     }
     // A copy a live nyaa listing measured is no longer "discovered via" a mirror: keeping the
