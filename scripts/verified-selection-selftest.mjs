@@ -5,7 +5,7 @@ import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v11')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v12')
 // The oversized-tier pools below were sized against the decimal 1500 MB ceiling; one unit of them is 1/1500e6 of the
 // binary standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
 const OVER_UNIT = 1.5 * 1024 ** 3 / 1500e6
@@ -241,7 +241,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v11')
+  assert.equal(result.version, 'verified-selection-v12')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
@@ -346,13 +346,10 @@ try {
     delivery_unavailable: async () => ({ verification: { verdict: 'unavailable' }, reason: 'metadata_fetch_timeout' }),
     inspection_failed: async () => { const error = new Error('connect ETIMEDOUT'); error.code = 'ETIMEDOUT'; throw error },
     payload_missing: async () => ({ fetchReason: 'inspected_payload_missing', verification: { verdict: 'unavailable' } }),
-    delivery_unproven_ambiguous: async () => inspected('ambiguous'),
-    delivery_unproven_no_subset: async () => inspected('verified', { deliverySelectedFileIndexes: [] }),
     availability_invalid: async item => inspected('verified', { seederScrape: await invalidFor(item.infoHash) })
   }
   const expectedHoldReason = { delivery_unavailable: 'delivery_unavailable', inspection_failed: 'delivery_unavailable',
-    payload_missing: 'delivery_unavailable', delivery_unproven_ambiguous: 'delivery_unproven',
-    delivery_unproven_no_subset: 'delivery_unproven', availability_invalid: 'availability_invalid' }
+    payload_missing: 'delivery_unavailable', availability_invalid: 'availability_invalid' }
   for (const [name, inBandInspect] of Object.entries(holdClasses)) {
     for (const ledger of [{}, { oversizeFallback: false }]) {
       const order = []
@@ -384,6 +381,23 @@ try {
     assert.ok(!result.attempts[0].result.pick.sizeFallback && result.attempts[1].result.pick.sizeFallback)
     assert.equal(result.ok, true)
     assert.equal(result.result.item.infoHash, bigHash)
+  }
+  // verified-selection-v12: files fetched and read ambiguous (or no file selected) are no deliverable survivor, since the next poll
+  // reads the same files, so the oversized tier opens; the per-call opt-out still refuses it.
+  for (const [name, inBandInspect] of Object.entries({
+    delivery_unproven_ambiguous: async () => inspected('ambiguous'),
+    delivery_unproven_no_subset: async () => inspected('verified', { deliverySelectedFileIndexes: [] })
+  })) {
+    const order = []
+    const result = await selectVerifiedRelease({ items: [{ ...big }, { ...fit }], target: sizeTarget, settings: sizeSettings,
+      inspectCandidate: async item => { order.push(item.infoHash); return item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') } })
+    assert.deepEqual(order, [fitHash, bigHash], `${name}: the oversized tier opens`)
+    assert.deepEqual(result.attempts.map(a => a.reason), ['delivery_unproven', 'verified_delivery'], name)
+    assert.ok(result.attempts[1].result.pick.sizeFallback, name)
+    assert.equal(result.result.item.infoHash, bigHash, name)
+    const strict = await selectVerifiedRelease({ items: [{ ...big }, { ...fit }], target: sizeTarget, settings: sizeSettings, ledger: { oversizeFallback: false },
+      inspectCandidate: async item => item.infoHash === fitHash ? inBandInspect(item) : inspected('verified') })
+    assert.equal(strict.reason, 'over_size_band', `${name}: the opt-out keeps the strict refusal`)
   }
   // One transient in-band failure keeps the band open even when the other in-band row is
   // measured dead, in either order.

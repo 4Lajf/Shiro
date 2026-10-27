@@ -69,7 +69,10 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // reports that refusal, not a deletion (round 36); no decision changes. An NZB is also screened by the file list Anime Tosho catalogues
 // for the torrent it posts, which then decides (round 36); the torrent walk is unchanged. The screened NZB reads its group's rows
 // of the ranked listing as the walk's torrent does (`listedCandidate`, round 37); the walk is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
+// v12: an in-band attempt whose fetched manifest reads ambiguous (`delivery_unproven`) no longer holds the size band: a re-poll
+// reads the same files to the same verdict, so the band has no deliverable survivor and the oversized tier may run. A metadata
+// timeout (`delivery_unavailable`) or an unmeasured swarm still holds.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v12'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
 /**
@@ -92,10 +95,12 @@ export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradict
 /**
  * True when this attempt keeps the band alive, i.e. later re-picks must stay strict. A pick
  * from the pack tier (`pick.selectedFilesSize.pending`) never does: by its listing it was
- * above the ceiling, exactly like an oversized-fallback pick.
+ * above the ceiling, exactly like an oversized-fallback pick. Nor, from verified-selection-v12
+ * (`unprovenUnusable`), does a release whose fetched files read ambiguous: the next poll reads
+ * the same files (the strict report replays older profiles without it).
  */
-export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false) {
-  return !sizeFallback && !pendingPack && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false, unprovenUnusable = true) {
+  return !sizeFallback && !pendingPack && !IN_BAND_UNUSABLE_REASONS.includes(reason) && !(unprovenUnusable && reason === 'delivery_unproven')
 }
 
 /** Attempt outcomes the selected-files size refusal never overrides: each is already a stronger refusal. */

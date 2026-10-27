@@ -220,7 +220,11 @@ const policy = (ceiling, minutes, pending = true, units = 'binary') => ({ versio
   assert.equal(applySelectedFilesSize('accepted', 'verified_delivery', null).reason, 'verified_delivery')
   assert.ok(IN_BAND_UNUSABLE_REASONS.includes('over_size_band'), 'a measured size refusal leaves the band with no survivor')
   assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', true), false, 'a pack-tier attempt never holds the band')
-  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', false), true)
+  // v12: files read ambiguous leave the band with no deliverable survivor; older profiles (unprovenUnusable false) still held it.
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', false), false)
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', false, false), true)
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unavailable', false), true, 'a metadata timeout still holds')
+  assert.equal(attemptHoldsSizeBand(false, 'availability_unproven', false), true, 'an unmeasured swarm still holds')
   assert.equal(attemptHoldsSizeBand(false, 'over_size_band', false), false)
   assert.deepEqual(inspectionFileSelection({ manifest: { files: gantzFiles }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false,
     deliveryPlan: { wantedEpisodes: [1] } }), gantzSelection)
@@ -233,7 +237,7 @@ const inspectionFor = (item, target, files, verdict = null) => {
   return { manifest, deliveryPlan: inspected.delivery.deliveryPlan, deliverySelectedFileIndexes: inspected.delivery.selectedFileIndexes,
     deliveryWholePackFallback: inspected.delivery.wholePackFallback, verification: verdict ? { ...inspected.verification, verdict } : inspected.verification }
 }
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v11')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v12')
 {
   const ledger = { packSizeBySelectedFiles: true }
   let calls = 0
