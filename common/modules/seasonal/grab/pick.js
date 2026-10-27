@@ -280,7 +280,11 @@ export function listingVerified (item, target, single = false) {
     const listing = verifyBenchmarkCandidate(item, proofTarget)
     const title = String(listing?.title || '')
     const video = isDeliveryVideoPath(title)
-    return listing?.verdict === 'verified' && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
+    // A SeaDex row pinned to the target's id, its line stating no episode, doubted only for the series' name it bears (the series' batch
+    // SeaDex lists for an extra) is the target's torrent to the size tier; its files, read by the walk, decide whether it holds the extra.
+    const pinnedBatch = !single && listing?.evidence?.includes('source_id_pinned') && !listing.conflicts.length && listing.statedEpisode == null &&
+      !listing.episodeSpan && String(listing.uncertainties) === 'unproven_alias_ownership'
+    return (listing?.verdict === 'verified' || pinnedBatch) && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
       (video || !/\.(?![xh]26[45]$|v\d+$)(?=[a-z\d]{2,4}$)[a-z\d]*[a-z]/i.test(title)) && (statedEpisode(title, proofTarget, false) != null ||
         (video && allowedSearchEpisodes(proofTarget).includes(statedEpisode(title, proofTarget))))))
   } catch {

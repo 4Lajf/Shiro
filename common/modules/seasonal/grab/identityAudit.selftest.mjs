@@ -142,7 +142,17 @@
 // name stands in for leaves no word past an own or prequel title it spells; a related title closed by marks no own title carries
 // names its work), strict-title-v133 / strict-file-v139 (review round 39, fix pass 2: the subtitle a head spells by its initials
 // is a name of the work; a one-episode work is none a line stating a run names; an own full title only later installments run on
-// past is no shared opening).
+// past is no shared opening), strict-title-v134 / strict-file-v140 (review round 40, fix pass 1: a SeaDex id pin settles no extra's
+// name a line states without its kind word; an extra's exact-hash row filed under its own base work is set aside when its only video
+// names the extra), strict-file-v141 (review round 40, fix pass 2: so is one filing a pack, when the pack's one selected file names
+// the extra and every pack gate stays), strict-file-v142 (review round 40, fix pass 3: one base-work rule for a TV sequel and an
+// extra alike; a sequel's pack of several seasons filed under its prequel is set aside when its one selected file states the season
+// the sequel's own titles spell, the broad-pack collection proof it replaces deleted), strict-file-v143 (the same pass: the season
+// a sequel's own title carries, `Show 2 - 01`, is a season it spells; its own title beside its season stated names it),
+// strict-file-v144 (review round 40, fix pass 4: only an own catalog title carries a season, never a generated `<head> Season N`; for
+// a later cour TVDB numbers on within a season, a season it shares names the earlier work and only its own primary title numbers it;
+// a sequel's file doubted only by its folder, head or a bonus number is read bound to its native identity; a sole-TV-prequel sequel of
+// any season fact is named by its own title).
 // Each accepting rule is paired with the negative
 // it must keep refusing.
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/identityAudit.selftest.mjs
@@ -154,8 +164,8 @@ import { competingOwners, countedKeyNumber, releaseTitlePrefix, explicitTitleYea
 import { extraSeriesEpisode, releaseEpisodeSpan, releaseMatchesTargetTitles, seasonTokenFromReleaseTitle, spelledOutTitle, titlesLooselyMatch } from './titleNormalize.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 
-assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v133')
-assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v139')
+assert.equal(BENCHMARK_VERIFIER_VERSION, 'strict-title-v134')
+assert.equal(BENCHMARK_FILE_VERIFIER_VERSION, 'strict-file-v144')
 assert.equal(BENCHMARK_TARGET_BUILDER_VERSION, 'audit-target-v57')
 
 const hash = '0123456789abcdef0123456789abcdef01234567'

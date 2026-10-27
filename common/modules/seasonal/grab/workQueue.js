@@ -191,10 +191,9 @@ export async function buildGrabWorkQueue (opts = {}) {
       || searchPriority[0]
       || String(media.id)
     const behind = Math.max(0, latestAired - progress)
-    // The catalog's literal titles, read only by the oversized tier's identity gate
-    // (`listingVerified`): the expanded `titles` hold parent-series search stems
-    // that cannot prove a larger-than-asked download is this entry, and an alias another
-    // list entry also owns proves only the shared spelling.
+    // The catalog's literal titles (the target's `rawSearchTitles`, and the oversized tier's identity gate
+    // `listingVerified`): the expanded `titles` hold parent-series search stems that cannot prove a
+    // release is this entry, and an alias another list entry also owns proves only the shared spelling.
     const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
 
     for (const nextEpisode of episodes) {
@@ -228,6 +227,10 @@ export async function buildGrabWorkQueue (opts = {}) {
         idMal: media.idMal,
         titles,
         searchQueries,
+        // The catalog titles the searches start from, as the benchmark probe sets them (the baseline search's own
+        // catalog titles read them).
+        searchPriority,
+        mappingTitles,
         progress,
         nextEpisode,
         latestAired,
@@ -254,6 +257,10 @@ export async function buildGrabWorkQueue (opts = {}) {
         resolution: settings.resolution,
         cover,
         displayTitle,
+        // The primary romaji and English titles, as the benchmark probe sets them: the verifier reads them as the target's
+        // own primary names (`displayTitle` follows the user's title language).
+        title: media.title?.romaji || undefined,
+        english: media.title?.english || undefined,
         mappedEpisode: mappedEpisode ?? undefined,
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
@@ -289,6 +296,9 @@ export async function buildGrabWorkQueue (opts = {}) {
         weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
         ...relationEvidence(media, resolveMedia),
+        // The catalog's literal titles, exactly as the benchmark probe builds them: every verifier rule that reads
+        // `rawSearchTitles` (own titles, catalog seasons, generated aliases told apart) then judges what was measured.
+        rawSearchTitles: oversizeIdentity ? oversizeIdentity.rawSearchTitles.slice() : [],
         oversizeIdentity,
         mediaIsAdult: !!media.isAdult,
         mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
@@ -310,7 +320,7 @@ export async function buildGrabWorkQueue (opts = {}) {
   }
   const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
   for (const target of targets) {
-    target.aliasOwners = aliasOwnersFor(target.anilistId, target.oversizeIdentity?.rawSearchTitles || target.titles, aliasOwnership)
+    target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles.length ? target.rawSearchTitles : target.titles, aliasOwnership)
   }
 
   return targets.sort((a, b) => {

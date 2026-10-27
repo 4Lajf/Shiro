@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl, readCatalogReference } from './catalogReference.js'
 import { seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate, normalizeSeasonalRuntimeProof } from './deliveryPlan.js'
+import baseFiled from './fixtures/baseFiled.corpus.mjs'
 
 const hash = '0123456789abcdef0123456789abcdef01234567'
 const target = {
@@ -729,8 +730,11 @@ assert.notEqual(contentsProof({ ...descriptorManifest, files: descriptorManifest
 }) }).verdict, 'verified', 'a short prefix cannot borrow a descriptive season folder')
 console.log('source-bound labelled season descriptor regressions passed')
 {
-const collectionTarget = { ...sourceTarget, anidbAid: 43, seasonHint: 2,
-  rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'],
+// A sequel's pack filed under its sole TV prequel's AniDB work (`Show S01 + S02`): the selected file stating the season the target's
+// own titles spell sets the row aside (`baseFiledNamed`); a base episode, a season no own title spells, a fallback or a hint never does.
+// TVDB numbers it as its own season (a sequel without TVDB's numbering is never named: round 40 pass 5).
+const collectionTarget = { ...sourceTarget, anidbAid: 43, seasonHint: 2, mappedSeason: 2, mappedEpisode: sourceTarget.nextEpisode,
+  rawSearchTitles: ['Arbor Forest Next', 'Arbor Forest Season 2'], titles: ['Arbor Forest Next', 'Arbor Forest Season 2'],
   relatedTitles: [{ id: 2, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Arbor Forest'] }] }
 const collectionCandidate = { ...sourceCandidate, title: 'Arbor Forest S01 + S02', isPack: true }
 const collectionManifest = { ...sourceManifest, name: collectionCandidate.title,
@@ -743,23 +747,27 @@ const collectionProof = (manifest = collectionManifest, reference = collectionRe
 const collectionResult = collectionProof()
 assert.equal(collectionResult.verdict, 'verified')
 assert.equal(collectionResult.catalogReference.status, 'mismatch', 'raw native assignment is never rewritten')
-assert.equal(collectionResult.collectionReference.status, 'matched')
-assert.equal(collectionResult.collectionReference.baseMemberFileIndex, 0)
-assert.equal(collectionResult.collectionReference.targetMemberFileIndex, 1)
+assert.equal(collectionResult.catalogConflict?.reason, 'validated_prequel_catalog_assignment')
+assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path: 'Arbor Forest S01 + S02/Arbor Forest S02E01.mkv' }] },
+  collectionReference, {}, collectionCandidate, { ...collectionTarget, rawSearchTitles: ['Arbor Forest Next'], titles: ['Arbor Forest Next'] }).verdict, 'verified',
+  'the prequel\'s name and a season no own title spells')
+// The installment's own title carrying its season (`Show 2 - 01`), or its own subtitle beside the season stated (`Show: Arc S02E01`).
+for (const path of ['Arbor Forest S01 + S02/Arbor Forest 2 - 01.mkv', 'Arbor Forest S01 + S02/Arbor Forest Next S02E01.mkv']) {
+  assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }, collectionReference, {},
+    collectionCandidate, { ...collectionTarget, rawSearchTitles: ['Arbor Forest Next', 'Arbor Forest 2'], titles: ['Arbor Forest Next', 'Arbor Forest 2'] }).verdict, 'verified', path)
+}
 assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'contradicted')
-assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'target-only misassignment is not a collection')
+assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'verified', 'the lone sequel file names its own season')
 assert.equal(collectionProof(collectionManifest, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'base episode cannot become requested sequel')
 assert.equal(collectionProof(collectionManifest, collectionReference, { wholePackFallback: true }).verdict, 'contradicted')
 assert.equal(collectionProof(collectionManifest, collectionReference, { usedFileIndexHint: true }).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, name: 'Arbor Forest Next' }, collectionReference, {},
-  { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'contradicted', 'flat mislabeled releases do not reconcile')
-assert.equal(collectionProof({ ...collectionManifest, files: [{ ...collectionManifest.files[0], path: 'OVA/OVA/Arbor Forest S01E01.mkv' }, collectionManifest.files[1]] }).verdict, 'contradicted', 'an extra cannot witness ordinary prequel membership')
+  { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'verified', 'a release named as the sequel, its file stating the season')
 assert.equal(collectionProof(collectionManifest, { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
   json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }).verdict, 'contradicted')
 assert.equal(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate,
   { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }).verdict, 'contradicted')
-assert.equal(collectionProof(collectionManifest, collectionReference, {}, { ...collectionCandidate, title: 'Arbor Forest Next' }).collectionReference?.status, 'matched', 'broad immutable root remains collection evidence')
-for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S02E01.mkv',
+for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S01E02.mkv',
   'Arbor Forest S01 + S02/OVA/Arbor Forest Next S02E01.mkv']) {
   assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }).verdict, 'verified', path)
 }
@@ -770,7 +778,7 @@ const collectionContentsManifest = { ...collectionManifest, name: collectionCont
   files: [...collectionManifest.files.map(file => ({ ...file, path: file.path.replace(collectionCandidate.title, collectionContentsCandidate.title) })),
     { path: `${collectionContentsCandidate.title}/Arbor Forest OVA/Arbor Forest OVA.mkv`, length: 100000000 }] }
 assert.equal(collectionProof(collectionContentsManifest, collectionReference, {}, collectionContentsCandidate, collectionContentsTarget).verdict, 'verified')
-console.log('base-bound collection membership regressions passed')
+console.log('base-filed sequel pack regressions passed')
 }
 {
 const entryTarget = { ...sourceTarget, title: 'Arbor Forest: Diamond Dawn', english: 'Forest Chronicle: Diamond Dawn',
@@ -1048,7 +1056,7 @@ console.log('selected extra versus related-series regressions passed')
   assert.equal(one('[Grp] Turris Dei - Reditus Principis - 27 [1080p].mkv', towerLate).verdict, 'verified', 'absolute beyond the entry')
 
   // Catalog row filed under the validated TV prequel.
-  const wars = { anilistId: 113, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 11, allowedEpisodes: [1], year: 2021, anidbAid: 15305,
+  const wars = { anilistId: 113, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 11, allowedEpisodes: [1], year: 2021, anidbAid: 15305, mappedSeason: 2, mappedEpisode: 1,
     rawSearchTitles: ['Petra Doctor: Bella Petrae', 'Petra Doctor Season 2'], titles: ['Petra Doctor: Bella Petrae', 'Petra Doctor Season 2'],
     relatedTitles: [{ id: 105, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2019, titles: ['Petra Doctor'] },
       { id: 142, nodeType: 'ANIME', relationType: 'SEQUEL', format: 'SPECIAL', year: 2022, titles: ['Petra Doctor: Navigator'] }] }
@@ -1066,6 +1074,8 @@ console.log('selected extra versus related-series regressions passed')
   assert.deepEqual(downgraded.catalogConflict, { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
     anidbAid: 14491, baseAnilistId: 105, baseAnidbAid: 14491 })
   assert.equal(filed('[Grp] Petra Doctor Season 2 - 01 [1080p].mkv').verdict, 'verified', 'explicit later season sets aside a validated prequel filing')
+  // A sole-TV-prequel sequel with no season fact is named by its own title alone, never by a season.
+  assert.equal(filed('[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }).verdict, 'verified', 'own title, no season fact')
   // A group's `S02` beside a franchise head the target never spells with that season: the
   // file verifies on its own, but it does not outweigh the native row.
   const unspelledSeason = { ...wars, rawSearchTitles: ['Petra Doctor: Bella Petrae', 'Petra Doctor'], titles: ['Petra Doctor: Bella Petrae', 'Petra Doctor'],
@@ -1080,7 +1090,7 @@ console.log('selected extra versus related-series regressions passed')
     ['explicit prequel season', '[Grp] Petra Doctor S01E01 [1080p].mkv', prequelFiled],
     ['wrong episode', '[Grp] Petra Doctor - Bella Petrae - 02 [1080p].mkv', prequelFiled],
     ['sibling special', '[Grp] Petra Doctor - Navigator - 01 [1080p].mkv', prequelFiled],
-    ['no target season', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }],
+    ['no target season to state', '[Grp] Petra Doctor Season 2 - 01 [1080p].mkv', prequelFiled, { ...wars, seasonHint: null }],
     ['two TV prequels', '[Grp] Petra Doctor - Bella Petrae - 01 [1080p].mkv', prequelFiled,
       { ...wars, relatedTitles: [...wars.relatedTitles, { id: 106, relationType: 'PREQUEL', format: 'TV', titles: ['Petra Doctor Zero'] }] }],
     ['split cour sharing the season', '[Grp] Petra Doctor Season 2 - 13 [1080p].mkv', prequelFiled,
@@ -1103,7 +1113,109 @@ console.log('selected extra versus related-series regressions passed')
   }
   const sibling = filed('[Grp] Petra Doctor - Navigator - 01 [1080p].mkv')
   assert.ok(sibling.conflicts.includes('catalog_reference_wrong_work'), 'unproven installment keeps the native contradiction')
+  // An extra's row filed under its one TV parent's AID: set aside only when the extra's only video names the extra itself, by an
+  // own title the parent does not answer to, or by the parent's name and the extra's own kind word with no other extra beside it.
+  const ova = { anilistId: 114, format: 'OVA', nextEpisode: 1, episodes: 1, allowedEpisodes: [1, 4], mappedEpisode: 4, year: 2021, anidbAid: 15400,
+    rawSearchTitles: ['Petra Doctor: Lapis Noctis', 'Petra Doctor OVA'], titles: ['Petra Doctor: Lapis Noctis', 'Petra Doctor OVA'],
+    relatedTitles: [{ id: 105, nodeType: 'ANIME', relationType: 'PARENT', format: 'TV', year: 2019, episodes: 12, titles: ['Petra Doctor'], extras: [] }] }
+  for (const path of ['[Grp] Petra Doctor - Lapis Noctis [1080p].mkv', '[Grp] Petra Doctor - OVA [1080p].mkv']) {
+    const result = filed(path, prequelFiled, ova)
+    assert.equal(result.verdict, 'verified', path)
+    assert.equal(result.catalogConflict?.reason, 'validated_prequel_catalog_assignment', path)
+  }
+  for (const [label, path, inputTarget, reference = prequelFiled] of [
+    ['the parent name alone', '[Grp] Petra Doctor - 01 [1080p].mkv', ova],
+    ['another kind of work', '[Grp] Petra Doctor - Movie [1080p].mkv', ova],
+    ['catalog names a non-parent AID', '[Grp] Petra Doctor - OVA [1080p].mkv', ova, { ...aid(17000), baseSeriesMapping: mapping(105, 14491) }],
+    ['kind word beside another extra of the parent', '[Grp] Petra Doctor - OVA [1080p].mkv',
+      { ...ova, relatedTitles: [{ ...ova.relatedTitles[0], extras: [{ id: 115, year: 2020, premiered: 20200101 }] }] }]
+  ]) {
+    const result = filed(path, reference, inputTarget)
+    assert.notEqual(result.verdict, 'verified', label)
+    assert.ok(result.conflicts.includes('catalog_reference_wrong_work'), label)
+  }
+  // A pack filed under the parent (`Show + OVA`): its one selected file naming the extra settles the row, a TV episode never does.
+  const pack = (index) => verifyBenchmarkTorrentManifest({ title: '[Grp] Petra Doctor + OVA [1080p]', infoHash: hash }, ova,
+    { name: '[Grp] Petra Doctor + OVA [1080p]', infoHash: hash, files: ['01', '02', 'Lapis Noctis'].map((name) =>
+      ({ path: `[Grp] Petra Doctor + OVA [1080p]/[Grp] Petra Doctor - ${name} [1080p].mkv`, length: 100000000 })) },
+    { selectedFileIndexes: [index], catalogReference: prequelFiled })
+  assert.equal(pack(2).catalogConflict?.reason, 'validated_prequel_catalog_assignment', 'a pack file naming the extra')
+  assert.ok(pack(0).conflicts.includes('catalog_reference_wrong_work'), 'a pack file naming the parent alone')
+  // Round 40 pass 5: a one-episode extra's kind word names it only when no other video of the torrent bears the word.
+  const special = { ...ova, format: 'SPECIAL', rawSearchTitles: ['Petra Doctor Special'], titles: ['Petra Doctor Special'],
+    relatedTitles: [{ ...ova.relatedTitles[0], extras: [{ id: 114, year: 2021 }] }] }
+  const specials = verifyBenchmarkTorrentManifest({ title: '[Grp] Petra Doctor [BD 1080p]', infoHash: hash }, special,
+    { name: '[Grp] Petra Doctor [BD 1080p]', infoHash: hash, files: ['Special 01', 'Special 02', 'Special 03'].map((name) =>
+      ({ path: `[Grp] Petra Doctor [BD 1080p]/Specials/[Grp] Petra Doctor - ${name} [1080p].mkv`, length: 100000000 })) },
+    { selectedFileIndexes: [0], catalogReference: prequelFiled })
+  assert.notEqual(specials.verdict, 'verified', 'Special 01 beside Special 02 and 03')
+  // A season TVDB numbers past the stated one is a later installment: a base-filed 'Gintama S02E01' (the prequel's episode 50) is not
+  // Gintama' (TVDB S5) episode 1, though its English title spells 'Season 2'.
+  const gin = { anilistId: 9969, format: 'TV', seasonHint: 2, nextEpisode: 1, episodes: 51, allowedEpisodes: [1, 202], absoluteEpisode: 202,
+    mappedSeason: 5, mappedEpisode: 1, year: 2011, anidbAid: 8000, title: "Gintama'", english: 'Gintama Season 2', displayTitle: "Gintama'",
+    rawSearchTitles: ["Gintama'", 'Gintama Season 2'], titles: ["Gintama'", 'Gintama Season 2'],
+    relatedTitles: [{ id: 918, nodeType: 'ANIME', relationType: 'PREQUEL', format: 'TV', year: 2006, episodes: 201, titles: ['Gintama', 'Gin Tama'] }] }
+  const ginRoot = '[Grp] Gintama S01-S02 [BD]'
+  const ginPack = verifyBenchmarkTorrentManifest({ title: ginRoot, infoHash: hash }, gin,
+    { name: ginRoot, infoHash: hash, files: ['S01E01', 'S01E02', 'S02E01', 'S02E02'].map((n) => ({ path: `${ginRoot}/Gintama ${n} [BD].mkv`, length: 300000000 })) },
+    { selectedFileIndexes: [2], catalogReference: { ...aid(14491), baseSeriesMapping: mapping(918, 14491) } })
+  assert.notEqual(ginPack.verdict, 'verified', "Gintama S02E01 at Gintama'")
   console.log('later-installment season evidence and prequel catalog filing regressions passed')
+}
+
+{
+  // Round 40 pass 4: real Anime Tosho releases filed under a TV sequel's sole TV prequel (`baseFiledNamed`). Targets and file lists:
+  // fixtures/baseFiled.corpus.mjs.
+  const filedReal = (toto, key, leaf, mutate = (t) => t) => {
+    const release = baseFiled.releases[toto]
+    const base = baseFiled.bases[key.split(':')[0]]
+    const index = release.files.findIndex((file) => file.path.split('/').pop().includes(leaf))
+    assert.ok(index >= 0, leaf)
+    const reference = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, url: animetoshoCatalogReferenceUrl({ infoHash: release.btih }), status: 'fetched',
+      json: JSON.stringify({ info_hash: release.btih, anidb_aid: release.aid }),
+      baseSeriesMapping: { version: 'ani-zip-base-series-mapping-v1', url: `https://api.ani.zip/mappings?anilist_id=${base}`, status: 'fetched',
+        json: JSON.stringify({ mappings: { anilist_id: base, anidb_id: release.aid } }) } }
+    return verifyBenchmarkTorrentManifest({ title: release.name, infoHash: release.btih, pubDate: release.pubDate }, mutate(structuredClone(baseFiled.targets[key])),
+      { infoHash: release.btih, name: release.manifestName, files: release.files }, { selectedFileIndexes: [index], catalogReference: reference })
+  }
+  // '[Hi10]_Shokugeki_no_Souma_S3_[720p] (Food Wars) (All 24 Episodes)', filed under San no Sara: its `S3 - 0k` files are San no Sara's
+  // (Tootsuki Ressha-hen, TVDB's S3E13-24, is files 13-24). Neither a generated `Shokugeki no Souma Season 3` nor season 3 names the cour.
+  for (const [key, leaf] of [['100773:1', 'S3_-_01_'], ['100773:5', 'S3_-_05_'], ['100773:12', 'S3_-_12_']]) {
+    const result = filedReal(268129, key, leaf)
+    assert.notEqual(result.verdict, 'verified', `Shokugeki S3 pack ${key}`)
+    assert.ok(result.conflicts.includes('catalog_reference_wrong_work'), `Shokugeki S3 pack ${key}`)
+  }
+  // C-W's 'Pokemon BW Adventures in Unova - NN' numbers the English season over Season 2 and Episode N; AT files it under Season 2.
+  // The English title Episode N answers to opens its sequel's (`... Adventures in Unova and Beyond`): it names the run, not the work.
+  for (const [toto, key, leaf] of [[47355, '17115:3', ' - 03 - '], [53732, '17115:13', ' - 13 - ']]) {
+    assert.ok(filedReal(toto, key, leaf).conflicts.includes('catalog_reference_wrong_work'), `Pokemon BW C-W ${toto}`)
+  }
+  // Broad packs under the prequel: the file read bound to the target's own identity names it (`[Judas] Golden Kamuy (Seasons 1-2)`,
+  // 'Golden Kamuy S2 - 13' numbered on), and a sequel with no later-season fact by its own title ('Jormungand S1 + S2', Perfect Order).
+  for (const [toto, key, leaf] of [[327452, '102977:1', 'S2 - 13'], [246923, '13331:1', 'Perfect_Order_-_01']]) {
+    assert.equal(filedReal(toto, key, leaf).catalogConflict?.reason, 'validated_prequel_catalog_assignment', `${toto} at ${key}`)
+  }
+  // Round 40 pass 5: without TVDB's numbering (no ani.zip episode row) a later cour and a new season read alike, so neither the own
+  // English title nor a stated season names the sequel; a catalog synonym spelling the shared season (`Shokugeki no Souma 3rd Season`)
+  // names the earlier cour whether TVDB's season is known or not.
+  const noMapping = (t) => { delete t.mappedEpisode; delete t.mappedSeason; return t }
+  const noSeason = (t) => { delete t.mappedSeason; return t }
+  const seasonSynonym = (t) => ({ ...t, rawSearchTitles: [...t.rawSearchTitles, 'Shokugeki no Souma 3rd Season'], titles: [...t.titles, 'Shokugeki no Souma 3rd Season'] })
+  for (const [label, mutate] of [['no TVDB mapping', noMapping], ['season synonym', seasonSynonym], ['season synonym, no TVDB mapping', (t) => noMapping(seasonSynonym(t))],
+    ['season synonym, no TVDB season', (t) => noSeason(seasonSynonym(t))], ['no literal titles, no TVDB season', (t) => { delete t.rawSearchTitles; return noSeason(t) }]]) {
+    for (const [key, leaf] of [['100773:1', 'S3_-_01_'], ['100773:5', 'S3_-_05_']]) {
+      assert.ok(filedReal(268129, key, leaf, mutate).conflicts.includes('catalog_reference_wrong_work'), `Shokugeki S3 pack ${key}, ${label}`)
+    }
+  }
+  assert.ok(filedReal(47355, '17115:3', ' - 03 - ', noMapping).conflicts.includes('catalog_reference_wrong_work'), 'Pokemon BW C-W, no TVDB mapping')
+  // The own-title comparison folds spelling: a target without literal titles keeps the alias its `titles` spell first
+  // ('Jormungand PERFECT ORDER' for 'Jormungand: Perfect Order').
+  assert.equal(filedReal(246923, '13331:1', 'Perfect_Order_-_01', (t) => { delete t.rawSearchTitles; return t }).catalogConflict?.reason,
+    'validated_prequel_catalog_assignment', 'Jormungand PO without literal titles')
+  // A file doubted for whose name it bears is never read bound: '[Netaro] Sword Art Online - S00E12 (S02E14.5) - Debriefing', the
+  // special, filed under Sword Art Online, is no Sword Art Online II episode 12.
+  assert.ok(filedReal(725896, '20594:12', 'S00E12').conflicts.includes('catalog_reference_wrong_work'), 'SAO II special')
+  console.log('round-40 base-filed real releases regressions passed')
 }
 
 {

@@ -151,6 +151,7 @@ import { describeAutoGrabGroup } from './groupTip.js'
 import { SEARCH_STEM_CORPUS } from './fixtures/searchStems.corpus.mjs'
 import { LIVE_QUERY_CORPUS } from './fixtures/liveQuery.corpus.mjs'
 import { SEASON_ADJUDICATION_CASES } from './fixtures/seasonAdjudication.corpus.mjs'
+import baseFiled from './fixtures/baseFiled.corpus.mjs'
 import { SHOW_ALIASES } from './showAliases.js'
 import {
   META_VS_YEAR_CASES,
@@ -12827,6 +12828,25 @@ ok('corpus-wide alias owners need a distinguishing fact or an exact source id', 
   }, remake)
   assert.equal(sourcePinned.verdict, 'verified')
   assert.ok(sourcePinned.evidence.includes('source_id_pinned'))
+  // SeaDex pins the extra's id to its series' batch: a line naming the extra only by the series' name, no kind word (`K-ON! S2 - 01`
+  // for `K-On!! 2nd Season Special`), keeps the ownership doubt an exact-hash binding keeps too.
+  const pinnedExtra = tgt({ anilistId: 300, format: 'SPECIAL', nextEpisode: 1, episodes: 1, latestAired: 1, year: 2011,
+    titles: ['Example Saga: Keikaku', 'Example Saga 2nd Season Special'], rawSearchTitles: ['Example Saga: Keikaku', 'Example Saga 2nd Season Special'],
+    relatedTitles: [{ id: 301, relationType: 'PARENT', format: 'TV', episodes: 26, year: 2010, titles: ['Example Saga 2nd Season', 'Example Saga 2'] }] })
+  const pin = { seadex: true, sourceAnilistId: 300 }
+  assert.ok(verifyBenchmarkCandidate({ title: '[Grp] Example Saga S2 - 01 (BD 1080p).mkv', ...pin }, pinnedExtra).uncertainties.includes('unproven_alias_ownership'))
+  assert.equal(verifyBenchmarkCandidate({ title: '[Grp] Example Saga 2nd Season Special (BD 1080p).mkv', ...pin }, pinnedExtra).verdict, 'verified')
+  // Round 40 pass 4: a SeaDex batch pinned to an extra's id and named by its series (`[MTBB] Beyond the Boundary (BD 1080p) | Kyoukai no
+  // Kanata` for `Kyoukai no Kanata #0 Shinonome`) keeps that doubt, but the size tier may still try it (its files decide); a pinned
+  // episode line never (real targets: fixtures/baseFiled.corpus.mjs).
+  const kanata = { title: '[MTBB] Beyond the Boundary (BD 1080p) | Kyoukai no Kanata', infoHash: '42cd663bb626dcccb57c0b719b8a41d59cba115b', seadex: true, sourceAnilistId: 20779 }
+  const kon = { title: '[MTBB] K-ON! S2 - 01 (BD 1080p) [1CE8E4F9].mkv', infoHash: 'a'.repeat(40), seadex: true, sourceAnilistId: 9734 }
+  assert.deepEqual(verifyBenchmarkCandidate(kanata, baseFiled.targets['20779:1']).uncertainties, ['unproven_alias_ownership'])
+  assert.equal(listingVerified(kanata, baseFiled.targets['20779:1']), true, 'pinned batch in the size tier')
+  assert.equal(listingVerified(kanata, baseFiled.targets['20779:1'], true), false, 'never delivered unread')
+  assert.equal(listingVerified({ ...kanata, sourceAnilistId: 20778 }, baseFiled.targets['20779:1']), false, 'another id')
+  assert.notEqual(verifyBenchmarkCandidate(kon, baseFiled.targets['9734:1']).verdict, 'verified')
+  assert.equal(listingVerified(kon, baseFiled.targets['9734:1']), false, 'a pinned episode line')
 
   const uniqueAlias = verifyBenchmarkCandidate(
     { title: '[Group] Hunter Association Classic S01E01 [1080p]' },
