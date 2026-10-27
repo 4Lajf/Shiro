@@ -12,6 +12,7 @@
   import { formatScoreBreakdown, sortEngineFromSettings } from '@/modules/seasonal/grab/sortEngine.js'
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
+  import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
   init(true)
@@ -210,6 +211,11 @@
     if (!terms.some(t => audioCodecs.has(t.term))) {
       terms.push({ key: 'AAC', term: termMapping.AAC })
     }
+
+    // The streaming service a web release states (CR, NF, AMZN, HIDIVE ...): read from the
+    // untouched name, since the short codes are only a service beside a WEB tag.
+    const service = detectStreamingService(_fileName)
+    if (service) terms.push({ key: 'SERVICE', term: { text: service, color: 'var(--quaternary-color)' } })
 
     return [...terms]
   }

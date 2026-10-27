@@ -730,10 +730,13 @@ console.log('An oversized release whose delivery-time count is live but below th
   } finally { globalThis.fetch = productionFetch }
   // The over_size_band copy names only the case that reaches it (oversized Usenet rows).
   assert.doesNotMatch(reasonInfo('over_size_band').steps.join(' '), /still searching for a smaller copy/)
-  // Every other failed walk is still a delivery_unverified event, held or not.
+  // Every other failed walk downloaded nothing either: a delivery_unproven event, held or not, whose
+  // copy never claims a completed torrent (delivery_unverified is left to one that completed).
   for (const reason of ['delivery_attempt_limit', 'candidate_pool_exhausted', undefined]) {
-    for (const hold of [null, 'attempt', 'undeliverable']) assert.equal(deliveryWalkFailureReason(reason, hold), 'delivery_unverified')
+    for (const hold of [null, 'attempt', 'undeliverable']) assert.equal(deliveryWalkFailureReason(reason, hold), 'delivery_unproven')
   }
+  assert.doesNotMatch(reasonInfo('delivery_unproven').summary, /completed/)
+  assert.match(reasonInfo('delivery_unproven').summary, /nothing was downloaded/)
   console.log('A walk that ends at over_size_band is filed by whether, and why, it held the size band.')
 }
 

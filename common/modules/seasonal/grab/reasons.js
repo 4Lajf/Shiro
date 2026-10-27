@@ -272,7 +272,7 @@ const REASONS = {
   },
   foreign_only: {
     label: 'Only non-English / RAW',
-    summary: 'Matching releases exist, but every one is raw or subtitled in another language — AutoGrab never downloads those unattended.',
+    summary: 'Matching releases exist, but every one is raw or subtitled in another language, and none of them passed AutoGrab\'s checks. AutoGrab takes a non-English release only when no English one exists and it passes the same checks.',
     steps: [
       'Open the torrent search modal and expand “Other language / RAW results” to review them.',
       'If that fold is empty, expand “Possible matches (unverified)” for soft title overlaps that failed strict matching.',
@@ -322,6 +322,17 @@ const REASONS = {
       'The files were kept, but this episode was not marked ready because the identity evidence was ambiguous.',
       'Open the torrent or episode picker to identify the correct file manually if you can verify it.',
       'Retry grab to try a release with an explicit season and episode filename.'
+    ]
+  },
+  // Verified delivery read the file lists of the best releases before downloading anything and
+  // none proved to be this episode (see deliveryWalkFailureReason; the walk's own reason, such
+  // as delivery_attempt_limit, is in detail.cause). Nothing was downloaded; the next poll retries.
+  delivery_unproven: {
+    label: 'No release proven to be this episode',
+    summary: 'Matching releases were found, but none of the ones checked had a file Shiru could prove is this exact season and episode, so nothing was downloaded.',
+    steps: [
+      'AutoGrab reads each release\'s file list before downloading and checks at most 7 releases per poll; it tries again on the next check.',
+      'Open the search modal to pick a release yourself if you can tell which one is right.'
     ]
   },
   paused: {
@@ -459,14 +470,17 @@ export function enqueueCauseInfo (cause) {
  * only by an in-band row the walk cannot attempt (`size_band_held_unchecked`), or not held
  * at all — the in-band releases were proven unusable and the picker refused the larger rows
  * (`size_band_exhausted`). A walk nyaa could not vouch for (`existence_unconfirmed`) is
- * `nyaa_existence_unconfirmed`. Every other failed walk keeps `delivery_unverified`.
+ * `nyaa_existence_unconfirmed`. Every other failed walk read only torrent file lists and
+ * downloaded nothing either, so it is `delivery_unproven` (its walk reason, such as
+ * `delivery_attempt_limit`, stays in the event's `detail.cause`); `delivery_unverified` is left
+ * to a torrent that really completed (statusBridge.js).
  * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
  * @param {'attempt' | 'undeliverable' | null | undefined} [sizeBandHold] `selectVerifiedRelease(...).sizeBandHold`
- * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'nyaa_existence_unconfirmed' | 'delivery_unverified'}
+ * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'nyaa_existence_unconfirmed' | 'delivery_unproven'}
  */
 export function deliveryWalkFailureReason (walkReason, sizeBandHold = null) {
   if (walkReason === 'existence_unconfirmed') return 'nyaa_existence_unconfirmed'
-  if (walkReason !== 'over_size_band') return 'delivery_unverified'
+  if (walkReason !== 'over_size_band') return 'delivery_unproven'
   if (sizeBandHold === 'attempt') return 'size_band_held'
   if (sizeBandHold === 'undeliverable') return 'size_band_held_unchecked'
   return 'size_band_exhausted'

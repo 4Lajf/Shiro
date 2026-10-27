@@ -148,3 +148,16 @@ for (const route of [{ eid: 1 }, { aid: 2 }, { torznab: true, malId: 3, episode:
 assert.equal(forwarded.length, 4)
 assert.ok(forwarded.every(options => options.deadlineAt === deadlineAt), 'IPC preserves the shared deadline on all routes')
 console.log('AnimeTosho HTTP deadline tests passed: abort, retry budget, unchanged ordinary retries and route propagation')
+
+// The mirror scrape reads the release's own view page. Anime Tosho NEW serves rows whose
+// `urls.view` is on animetosho.net, so a host guard that knew only .xyz/.org returned no mirrors
+// for every current row. The guard's own pattern, read from the source, must accept all three.
+{
+  const animetoshoSource = readFileSync(new URL('../electron/src/main/seasonal/animetosho.js', import.meta.url), 'utf8')
+  const guard = animetoshoSource.match(/export async function fetchAnimetoshoMirrors[\s\S]*?if \(!(\/\^https[^\n]*?\/)\.test\(page\)\)/)
+  assert.ok(guard, 'fetchAnimetoshoMirrors keeps its view-page guard')
+  const viewPage = new Function(`return ${guard[1]}`)()
+  for (const host of ['animetosho.net', 'animetosho.xyz', 'animetosho.org']) assert.ok(viewPage.test(`https://${host}/view/123456`), host)
+  assert.equal(viewPage.test('https://evil.example/view/1'), false)
+  console.log('Mirror scrape accepts Anime Tosho NEW (.net) view pages')
+}
