@@ -1267,3 +1267,24 @@ console.log('selected extra versus related-series regressions passed')
   }
   console.log('round 35 season span and whole native title regressions passed')
 }
+
+// A label an own title spells is the title's, no episode the line states (2346 `Koroshiya 1 THE ANIMATION: EPISODE 0`, an OVA of one
+// episode, whose releases all read `... Episode 0` and were skipped as wrong_episode); another label number still is the line's.
+{
+  const own = ['Koroshiya 1 THE ANIMATION: EPISODE 0', 'Koroshiya Ichi The Animation: Episode 0', 'Koroshiya-1 The Animation', 'Ichi The killer',
+    'Ichi The Killer Episode 0', 'Ichi The Killer: Episode 0', 'Koroshiya 1 The Animation Episode 0', 'Ichi the Killer']
+  const episodeZero = { anilistId: 2346, format: 'OVA', episodes: 1, nextEpisode: 1, allowedEpisodes: [1], seasonHint: null, relatedTitles: [], year: 2002,
+    title: own[0], displayTitle: own[0], rawSearchTitles: own, titles: own, nativeTitles: ['殺し屋１ THE ANIMATION EPISODE 0'], aliasOwners: [] }
+  for (const title of ['Koroshiya 1 The Animation Episode 0 (Ichi the Killer Episode 0)', '[KnF] Koroshiya 1 The Animation Episode 0 [DVD] [Spanish sub]',
+    'Koroshiya 1 The Animation Episode 0 (Ichi the Killer).2002.VOSTFR.DVDREMUX.AC3-GundamGuy']) {
+    const reading = verifyBenchmarkCandidate({ title }, episodeZero)
+    assert.equal(reading.verdict, 'verified', title)
+    assert.equal(reading.statedEpisode, null, title)
+  }
+  assert.ok(verifyBenchmarkCandidate({ title: 'Koroshiya 1 The Animation Episode 2' }, episodeZero).conflicts.includes('wrong_episode'))
+  // A target whose own titles spell no such label keeps reading `Episode 0` as the line's number.
+  const plain = { ...episodeZero, title: 'Koroshiya-1 The Animation', displayTitle: 'Koroshiya-1 The Animation', rawSearchTitles: ['Koroshiya-1 The Animation'],
+    titles: ['Koroshiya-1 The Animation'], nativeTitles: [] }
+  assert.ok(verifyBenchmarkCandidate({ title: 'Koroshiya 1 The Animation Episode 0' }, plain).conflicts.includes('wrong_episode'))
+  console.log('own-title episode label regressions passed')
+}

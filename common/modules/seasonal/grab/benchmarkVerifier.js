@@ -1933,7 +1933,8 @@ export function statedEpisode (title, target, bare = true) {
   if (prefixFile && titleEvidence(prefixFile.title, target)) return prefixFile.episode
   // An ordinal is no label's number (`Kyoushitsu e 2nd Season`: the particle, then a season).
   const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*[-–—]?\s*0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b))|(?:st|nd|rd|th)\b)/i.exec(line)
-  if (labelled) return Number(labelled[1])
+  // A label an own title spells is the title's (`Koroshiya 1 The Animation Episode 0`, `X OVA: Episode 0`): it states no episode.
+  if (labelled && !ownLabelNumbers(target).has(Number(labelled[1]))) return Number(labelled[1])
   // Require a real, positive season on the left. Release groups such as `[0x539]` are common and look superficially like `01x02`;
   // treating their suffix as an episode turns a clean pack into a fabricated contradiction in the independent oracle.
   const xNotation = /(?:^|[^A-Za-z0-9])0*(\d{1,2})x0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b)))/i.exec(line)
@@ -1963,6 +1964,14 @@ export function statedEpisode (title, target, bare = true) {
   const terminal = numberedFileClaim(line, target)
   if (terminal && target && titleEvidence(terminal.title, target)) return terminal.episode
   return bareNumberClaim(line, target)?.episode ?? null
+}
+
+/** The numbers an own literal title labels as an episode (`Koroshiya 1 The Animation: Episode 0`: 0), none the target's own keys. */
+function ownLabelNumbers (target) {
+  if (!target) return new Set()
+  const keys = new Set(allowedSearchEpisodes(target).map(Number))
+  return new Set(literalTitles(target).flatMap((title) => [...String(title).matchAll(/(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*[-–—]?\s*0*(\d{1,3})(?!\d)/gi)]
+    .map((m) => Number(m[1]))).filter((n) => !keys.has(n)))
 }
 
 /**
