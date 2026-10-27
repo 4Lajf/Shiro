@@ -136,11 +136,12 @@ console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one A
 // extra's reading proves nothing, the plain numbered file the oracle proves alone. A one-episode special keeps its kind's reading: in
 // `[Erai-raws] Tian Guan Ci Fu - 01 ~ 11`, `- 01` is the series' episode 1, never the Special.
 accepts('10012:1', '[UTW]_Carnival_Phantasm_-_01_[BD][h264-1080p_FLAC][AD3F6682].mkv')
-refuses('126356:0')
-assert.notDeepEqual(inspectReal('126356:0').leaves, ['[Erai-raws] Tian Guan Ci Fu - 01 [720p][Multiple Subtitle][D9DEC4E1].mkv'], 'Tian Guan Ci Fu - 01')
-// (The episode count is what keeps it so: read as a two-episode extra, the same pack would yield its `- 01`.)
-assert.deepEqual(inspectReal('126356:0', (target) => ({ ...target, episodes: 2 })).leaves, ['[Erai-raws] Tian Guan Ci Fu - 01 [720p][Multiple Subtitle][D9DEC4E1].mkv'])
-console.log('PASS real attempts: a multi-episode extra numbered plainly (Carnival Phantasm); not a one-episode special (Tian Guan Ci Fu)')
+// In its parent's pack, the special's file is the one the pack marks as an extra's (`- SP`), never the parent's `- 01` (`extraParentPack`).
+accepts('126356:0', '[Erai-raws] Tian Guan Ci Fu - SP [720p][Multiple Subtitle][0A4FB1B1].mkv')
+for (const episodes of [1, 2]) {
+  assert.notDeepEqual(inspectReal('126356:0', (target) => ({ ...target, episodes })).leaves, ['[Erai-raws] Tian Guan Ci Fu - 01 [720p][Multiple Subtitle][D9DEC4E1].mkv'], `Tian Guan Ci Fu - 01 (${episodes})`)
+}
+console.log('PASS real attempts: a multi-episode extra numbered plainly (Carnival Phantasm); not a special\'s parent\'s `- 01` (Tian Guan Ci Fu)')
 
 // An exact-hash catalog episode proof for a torrent's sole video, read with no conflict and no doubt, names a release spelling the work
 // its own way (Doraemon films by number or English title, `Baby Princess 3D Paradise Love 01v0`, `Omoi no Kakera OVA`, `Black Clover
@@ -172,3 +173,37 @@ for (const [key, leaf] of [
   assert.ok(headlineNamed.verification.uncertainties.includes('candidate_unproven_title_qualifier'), `${key} named by its headline`)
 }
 console.log('PASS real attempts: a listing-only title qualifier settled by the torrent name and proven files; not a torrent named so')
+
+// An extra in its serial parent's pack (`extraParentPack`: more plain numbers than the extra has episodes): never the parent's plain `- 01`,
+// but the pack's file marked as an extra's, by its kind (`Kuroshitsuji - OVA`, `Chobits_Special`, `- 25 - (OVA) Chibits Special`, `SP01`),
+// a half number (`06.5 (SP)`) or a number counted on past the parent's run (`S01e25` after 24 episodes, `- 26` after 25). The pack's lone
+// such file is the one-episode extra's when the parent has no other extra out by the torrent (`parentPackLoneExtra`).
+for (const [key, leaf] of [
+  ['6793:2', 'Black Butler S01e25-25.mkv'],
+  ['6793:4', '[Shinsen-Subs]_Kuroshitsuji_-_OVA_[51FDE428].mkv'],
+  ['596:0', '[a4e]Chobits_Special[divx5.1.1].ogm'],
+  ['596:1', '[AnimeRG] Chobits - 25 - (OVA) Chibits Special Sumomo And Kotoko Deliver [1080p] [x265] [pseudo].mkv'],
+  ['5332:0', '[sam] Toshokan Sensou - 06.5 (SP) [BD 1080p FLAC].mkv'],
+  ['5332:2', '[Elysium]Toshokan.Sensou.v3.SP01(BD.720p.AAC).mkv'],
+  ['4082:1', '[Cleo]Kaibutsu_Oujo_-_26_(Dual Audio_10bit_DVD480p_x265).mkv'],
+  ['4082:2', '[Exiled-Destiny]_Princess_Resurrection_Ep26v2_(33B7BE30).mkv']
+]) accepts(key, leaf)
+// The parent having another extra out by the torrent leaves the lone marked file open: the kind word (Shinsen's `OVA`) states no which;
+// a number counted on right past the run is the first extra's, so only an extra premiering before the target competes for it.
+const rival = (premiered) => (target) => ({ ...target, relatedTitles: target.relatedTitles.map((relation) => relation.relationType === 'PARENT'
+  ? { ...relation, extras: [...(relation.extras || []), { id: 999999, year: Math.floor(premiered / 10000), premiered }] } : relation) })
+for (const key of ['6793:4', '596:0', '5332:0']) refuses(key, rival(20090101))
+refuses('6793:4', (target) => ({ ...target, relatedTitles: target.relatedTitles.map(({ extras, ...relation }) => relation) }))
+refuses('4082:1', rival(20071201))
+accepts('4082:1', '[Cleo]Kaibutsu_Oujo_-_26_(Dual Audio_10bit_DVD480p_x265).mkv', rival(20120101))
+// Two files the pack marks alike (`- OVA` beside `- OVA 2`) say no which of them the extra is.
+const twinned = (attempt) => {
+  const files = attempt.manifest.files
+  const ova = files.find((file) => /_-_OVA_/.test(file.path))
+  return { ...attempt, manifest: { ...attempt.manifest, files: [...files, { ...ova, path: ova.path.replace('_-_OVA_', '_-_OVA_2_'), length: ova.length + 1 }] } }
+}
+assert.notEqual(inspectReal('6793:4', undefined, twinned).cls, 'accepted', '6793:4 with a second OVA file')
+// The parent's own plain numbers are never the extra's: with the extra's marked file gone, nothing is delivered.
+const unmarked = (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, files: attempt.manifest.files.filter((file) => !/S01e25-25/.test(file.path)) } })
+assert.deepEqual(inspectReal('6793:2', undefined, unmarked).leaves, [], '6793:2 without its counted-on file')
+console.log("PASS real attempts: an extra's lone marked file in its parent's pack (Black Butler, Chobits, Toshokan Sensou, Kaibutsu Oujo); not beside a rival extra, a twin file, or the parent's plain numbers")

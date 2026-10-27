@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, extraParentPack, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
@@ -610,8 +610,15 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   // episodes, if any are. For an extra, one naming its own kind (`OVA/`, `Show Specials - 01`) then wins, and of those one
   // outside a folder of notes (`Bonus/Show OVA - 01` beside `Show OVA - 01`).
   const noted = (index) => opts.extrasTarget ? extraNotedPath(below(index), opts.target) : (!!opts.target && extraMarkedPath(names[index], opts.target) ? 'name' : null)
+  // An extra's file in its parent's pack (more plain-numbered files than the extra has episodes): never one of the parent's plain
+  // numbers, only a file the pack marks as the extra's (`extraParentPack`).
+  const parentPack = opts.extrasTarget && opts.target ? extraParentPack(names, below, episodes, opts.target) : null
+  if (parentPack) {
+    const own = selected.filter((index) => parentPack.marked.has(index))
+    selected = own.length ? own : parentPack.chosen
+  }
   let plain = selected.filter((index) => noted(index) !== 'name')
-  if (opts.extrasTarget && !plain.length && selected.length) {
+  if (opts.extrasTarget && !parentPack && !plain.length && selected.length) {
     plain = wantedEpisodeFileIndexes(names, episodes, {}).filter((index) => isVideoFilePath(names[index]) && noted(index) !== 'name')
   }
   if (plain.length) selected = plain
@@ -832,8 +839,12 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     }
     // A multi-episode extra numbered as a run of its own (`Carnival Phantasm/[DB]Carnival Phantasm_-_01`, its specials beside it or in
     // `Extras/`): when the extra's reading proved nothing, the plain numbered selection, of which exactly one file the full oracle
-    // proves alone. A one-episode extra keeps its kind's reading: a plain `- 01` beside it is its parent's episode 1.
-    if (!filenameVerified && selectionOpts.extrasTarget && Number(opts.target?.episodes) > 1 && opts.target && opts.candidate) {
+    // proves alone. A one-episode extra keeps its kind's reading: a plain `- 01` beside it is its parent's episode 1; so does any extra in
+    // its parent's pack (`extraParentPack`: more plain numbers than the extra has episodes).
+    const root = torrentRootFolder(names)
+    const parentPack = selectionOpts.extrasTarget && opts.target &&
+      extraParentPack(names, (index) => root ? names[index].slice(root.length + 1) : names[index], wantedEpisodes, opts.target)
+    if (!filenameVerified && selectionOpts.extrasTarget && !parentPack && Number(opts.target?.episodes) > 1 && opts.target && opts.candidate) {
       const plainSelection = seasonalWantedFileSelection(names, wantedEpisodes, { ...selectionOpts, extrasTarget: false, extrasKind: null })
       const proven = plainSelection.selectedFileIndexes.filter((index) => proveFiles([index]).verdict === 'verified')
       if (proven.length === 1) {

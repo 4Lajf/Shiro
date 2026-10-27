@@ -475,6 +475,101 @@ export function extraNotedPath (path, target) {
   return segments.slice(0, -1).some((segment) => !!unownedWorkKind(segment, target, true)) ? 'folder' : null
 }
 
+// An extra's kind as groups write it in a franchise's pack, whichever of them AniList files the extra as (`OVA`, `OAD`, `SP01`, `(SP)`,
+// `Specials/`, `Extra Edition`); credits and previews (`NCOP`, `PV`, `Menu`) are no extra's episode.
+const PACK_EXTRA_KIND = /\b(?:ova|oad|oav|ona)s?(?:\s*\d{1,3})?\b|\b(?:specials?|sps?)(?:\s*\d{1,3})?\b|\bextra\s+edition\b/i
+const PACK_EXTRA_JUNK = /\b(?:nc(?:op|ed)?|op|ed|cm|pv|trailers?|teasers?|previews?|menus?|creditless|samples?)(?:\s*\d{1,3})?\b/i
+
+/**
+ * An extra's file in a pack of its serial parent's episodes (`extraParentPack`): the pack numbers more plain files than the extra has
+ * episodes, and past its count (`Show - 01..24` beside `Show - OVA`). Those plain numbers are the parent's; the extra's file is one the
+ * pack marks as its own, by tiers: a name or folder stating an extra's kind (`OVA`, `SP01`, `(SP)`, `Specials/`, `Extra Edition`; the
+ * related works' titles masked), a season-zero number (`S00E01`), a half number (`06.5`), a number past the pack's plain run counted on
+ * from the extra's one serial parent (`- 25` after 24 episodes). Of the first tier holding any (`tier`): its one file for a one-episode
+ * extra, else its files stating the wanted number in the extra's reading (`chosen`; none when none does).
+ * @param {string[]} paths the torrent's file paths
+ * @param {(index: number) => string} below a path read under the torrent's root
+ * @param {number[]} wanted the extra's wanted numbers
+ * @returns {{ marked: Set<number>, tier: number[], chosen: number[], plain: number[], plainMax: number, kindNamed: (index: number) => boolean } | null}
+ *   null when the torrent is no such pack
+ */
+export function extraParentPack (paths, below, wanted, target) {
+  const count = Math.max(1, Number(target?.episodes) || 1)
+  const keys = (wanted || []).map(Number).filter((episode) => Number.isInteger(episode) && episode > 0)
+  if (!keys.length) return null
+  const leaf = (index) => below(index).split(/[\\/]/).pop() || ''
+  const spaced = (index) => maskLiteralTargetTitles(below(index).replace(/[_.[\]()]/g, ' '), relatedMaskTarget(target))
+  const videos = paths.flatMap((path, index) => isDeliveryVideoPath(path) && !PACK_EXTRA_JUNK.test(below(index).replace(/[_.[\]()]/g, ' ')) ? [index] : [])
+  const seasonZero = (index) => /\bS00E\d{1,3}\b/i.test(below(index))
+  const kindNamed = (index) => PACK_EXTRA_KIND.test(spaced(index).replace(/\bS00E\d{1,3}\b/gi, ' '))
+  const half = (index) => /(?:^|[\s_.(-])\d{1,3}\.5(?=$|[\s_.)\]v-])/.test(leaf(index))
+  const plainNumbers = (index) => kindNamed(index) || seasonZero(index) || half(index) ? [] : episodesFromFileName(leaf(index))
+  const plain = videos.filter((index) => plainNumbers(index).length)
+  const numbers = new Set(plain.flatMap(plainNumbers))
+  const plainMax = Math.max(0, ...numbers)
+  const parents = relatedOf(target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
+  if (parents.length !== 1 || numbers.size <= count || plainMax <= count) return null
+  const run = Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) : null
+  // Counted on past the pack's plain run: the parent's count plus the key, the pack numbering nothing past it.
+  const counted = run && plainMax <= run + count ? keys.map((episode) => run + episode) : []
+  const pastRun = (index) => { const stated = plainNumbers(index); return stated.length === 1 && counted.includes(stated[0]) }
+  const tiers = [kindNamed, seasonZero, half, pastRun].map((test) => videos.filter(test))
+  const tier = tiers.find((files) => files.length) || []
+  const statesWanted = (index) => pastRun(index) || episodesFromFileName(leaf(index), { allowContentExtras: true }).some((episode) => keys.includes(episode))
+  const chosen = count === 1 && tier.length === 1 ? tier : tier.filter(statesWanted)
+  return { marked: new Set(tiers.flat()), tier, tierKind: tiers.indexOf(tier), chosen, plain, plainNumbers }
+}
+
+// The doubts a parent's pack settles for its lone extra's file (`parentPackLoneExtra`): whose name it bears and which extra it is.
+const PARENT_PACK_SETTLES = new Set(['unproven_alias_ownership', 'unproven_extra_identity', 'unproven_unqualified_head'])
+
+/**
+ * The one selected video of a pack of a one-episode extra's serial parent (`extraParentPack`), the pack's lone file its first marking tier
+ * holds (`Show - 01..24` beside `Show - OVA`, `Show - 06.5 (SP)`, `Show S01e25`), when the parent has no other extra out by the
+ * torrent (`extras`, known): the pack is the parent's (its plain files all bear one name, the parent's or the file's own), the file
+ * names the franchise, and the only number it states is the extra's (none, `1` by its kind or season zero, a half number, or one past
+ * the pack's plain run). Its doubts of whose name it bears and which extra it is (`PARENT_PACK_SETTLES`), and the parent's numbering
+ * read against it (`wrong_episode`), are settled; any other conflict or doubt stays. Never when the parent has another extra out by
+ * then, nor when the pack marks two files alike (`Special 01` beside `Special 02`). Returns the settled verification, else null.
+ */
+function parentPackLoneExtra (target, verification, index, paths, published) {
+  if (!verification || !targetIsExtra(target) || Number(target?.episodes) !== 1 || Number(target?.nextEpisode) !== 1) return null
+  const parents = relatedOf(target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
+  if (parents.length !== 1 || !Array.isArray(parents[0].extras)) return null
+  const root = torrentRootFolder(paths)
+  const below = (at) => root && paths[at].startsWith(`${root}/`) ? paths[at].slice(root.length + 1) : paths[at]
+  const pack = extraParentPack(paths, below, [1], target)
+  if (!pack || pack.tier.length !== 1 || pack.tier[0] !== index) return null
+  // The parent's other extras out by the torrent compete for its lone marked file; a number counted on right past the parent's run is
+  // the first extra's, so there only extras premiering after the target do not.
+  const start = instantMs(target?.startAirDate)
+  if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published) &&
+    !(pack.tierKind === 3 && start != null && premieredAfter(extra, start)))) return null
+  // A file's name before its number, its group tags and an extra's kind words dropped (`[Grp] Show - 01`, `Show S01e25`, `Show.v3.SP01`).
+  const base = (path) => foldAlnum(leafName(path).replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[_.]/g, ' ')
+    .split(/\s(?:-\s*)?(?:S\d{1,2}E|EP?|Episode\s*|#)?\d{1,3}(?=v\d|[\s[(_.-]|$)|[[(]/i)[0].replace(new RegExp(PACK_EXTRA_KIND.source, 'gi'), ' '))
+  // The parent's run: its plain files, those its names note as another kind beside their number set aside (`Show Recap 01`).
+  const recap = (at) => /\s(?:recaps?|summary|digest|omake)\s*\d/i.test(leafName(paths[at]).replace(/[_.]/g, ' '))
+  const run = pack.plain.filter((at) => at !== index && extraNotedPath(below(at), target) !== 'name' && !recap(at))
+  const runNames = new Set(run.map((at) => base(paths[at])))
+  const runName = [...runNames][0]
+  const own = base(paths[index])
+  if (runNames.size !== 1 || !runName || ![...(parents[0].titles || []).map(foldAlnum), own].includes(runName)) return null
+  const others = run.flatMap(pack.plainNumbers)
+  const stated = episodesFromFileName(leafName(paths[index]), { allowContentExtras: true })
+  const half = /(?:^|[\s_.(-])\d{1,3}\.5(?=$|[\s_.)\]v-])/.test(leafName(paths[index]))
+  if (!half && !stated.every((episode) => episode === 1 || (pack.tierKind !== 1 && episode > Math.max(0, ...others)))) return null
+  const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
+  const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || (doubt === 'unproven_extra_marker' && pack.tierKind === 0)
+  // The file names the franchise: a reading matches a name of the target's, or the file bears the run's name.
+  if (![verification, ...readings].every((item) => (item.conflicts || []).every((conflict) => conflict === 'wrong_episode') &&
+    (item.uncertainties || []).every(settles)) || !(readings.some((reading) => reading.matchedAlias) || own === runName)) return null
+  const settle = (reading) => reading && { ...reading, verdict: 'verified', conflicts: [], uncertainties: [],
+    evidence: [...(reading.evidence || []).filter((value) => value !== 'missing_explicit_episode'), 'parent_pack_lone_extra'] }
+  return { ...verification, verdict: 'verified', conflicts: [], uncertainties: [], pathVerification: settle(verification.pathVerification),
+    basenameVerification: settle(verification.basenameVerification), contextualVerification: settle(verification.contextualVerification) }
+}
+
 
 const GENERIC_TITLE_WORDS = new Set([
   'a', 'an', 'the', 'anime', 'animation', 'episode', 'episodes', 'film', 'movie',
@@ -5804,7 +5899,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       baseFiledNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt, () => readFile(bindNativeIdentity(originalTarget, target)),
         files.filter((other) => other !== file && isVideoFilePath(other.path)).map((other) => leafName(other.path)))
     if (baseNamed) verification = baseNamed
-    selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}) })
+    // The one selected video of an extra's parent's pack, the pack's lone file marked as an extra's (`parentPackLoneExtra`).
+    const parentPackExtra = !baseNamed && video && multiVideo && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
+      verification?.verdict !== 'verified' && parentPackLoneExtra(originalTarget, verification, index, paths, publishedAt)
+    if (parentPackExtra) verification = parentPackExtra
+    selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),
+      ...(parentPackExtra ? { parentPackExtra: true } : {}) })
     if (!video) {
       conflicts.push('delivery_selected_non_video_file')
       continue
@@ -5929,7 +6029,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       }))
   }
   const respelledPackage = packageName && respelledOwnTitle(packageName, target, true)
-  if (contextDoubt(packageName) || extraRunOutrunsName(target, files, selectedVideo, publishedAt) ||
+  // The parent's run beside its lone extra's file (`parentPackLoneExtra`) is the pack that file was read in, no run of the extra's name.
+  const parentPackRead = selectedVideo.length > 0 && selectedVideo.every((file) => file.parentPackExtra)
+  if (contextDoubt(packageName) || (!parentPackRead && extraRunOutrunsName(target, files, selectedVideo, publishedAt)) ||
     (respelledPackage && respelledPackage !== packageName && contextDoubt(respelledPackage))) {
     uncertainties.push('manifest_unproven_work_context_identity')
   }
@@ -5938,8 +6040,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // its own kind word or its own title settle the pack line's extra doubt too, unless the pack's own episodes are a
   // series of the extra's name no related work of the extra's answers to (`unrelatedPackSeries`). A torrent's only video
   // proving the extra by its own name settles the torrent's name (`Show [BD].mkv (Spanish subs)`, `Show [ENG RUS subs]`).
-  const extraNamed = filesProven && targetIsExtra(target) && !unrelatedPackSeries(target, files, selectedFileIndexes) &&
-    selectedVideo.every((file) => [file.verification.pathVerification,
+  const extraNamed = filesProven && targetIsExtra(target) && (parentPackRead || !unrelatedPackSeries(target, files, selectedFileIndexes)) &&
+    selectedVideo.every((file) => file.parentPackExtra || [file.verification.pathVerification,
       file.verification.basenameVerification].some((reading) => reading?.verdict === 'verified' && reading.matchedAlias &&
       (lone || namesOwnKind(reading.title, target) || literalTitles(target).includes(reading.matchedAlias))))
   const packLine = (uncertainty) => !(filesProven && ['unproven_alias_ownership', 'unproven_unqualified_head'].includes(uncertainty)) &&

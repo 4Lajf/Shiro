@@ -2667,8 +2667,10 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.ok(pack(12).uncertainties.includes('manifest_unproven_work_context_identity'), 'twelve files of the name')
   assert.ok(!pack(8, { ...ova, relatedTitles: [{ id: 391, relationType: 'SEQUEL', format: 'OVA', episodes: 4, year: 2020, titles: ['Lantern Bud no Oku 2'] }] }).uncertainties
     .includes('manifest_unproven_work_context_identity'), 'a short sequel of the name counts on')
-  assert.ok(pack(12, { ...ova, relatedTitles: [{ id: 392, relationType: 'PARENT', format: 'ONA', episodes: 24, year: 2019, titles: ['Lantern Bud no Oku'] }] }).uncertainties
-    .includes('manifest_unproven_work_context_identity'), 'the parent series is the run\'s owner')
+  // The parent series is the run's owner: none of its plain numbers is delivered as the extra's (`extraParentPack`).
+  const parentRun = pack(12, { ...ova, relatedTitles: [{ id: 392, relationType: 'PARENT', format: 'ONA', episodes: 24, year: 2019, titles: ['Lantern Bud no Oku'] }] })
+  assert.notEqual(parentRun.verdict, 'verified', 'the parent series is the run\'s owner')
+  assert.deepEqual(parentRun.selectedFileIndexes, [], 'the parent series is the run\'s owner')
   const long = { ...tv, anilistId: 370, nextEpisode: 8, title: 'Lantern Party wo Tsuihou sareta Shiro Madoushi', rawSearchTitles: ['Lantern Party wo Tsuihou sareta Shiro Madoushi',
     'Tsuiho Shiromadoshi'], titles: ['Lantern Party wo Tsuihou sareta Shiro Madoushi', 'Tsuiho Shiromadoshi'] }
   const name = '[Grp] Lantern Party wo Tsuihou sareta Shiro Madoushi - 08 [1080p][85603243]'
