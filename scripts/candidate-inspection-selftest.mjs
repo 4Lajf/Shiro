@@ -141,3 +141,20 @@ assert.notDeepEqual(inspectReal('126356:0').leaves, ['[Erai-raws] Tian Guan Ci F
 // (The episode count is what keeps it so: read as a two-episode extra, the same pack would yield its `- 01`.)
 assert.deepEqual(inspectReal('126356:0', (target) => ({ ...target, episodes: 2 })).leaves, ['[Erai-raws] Tian Guan Ci Fu - 01 [720p][Multiple Subtitle][D9DEC4E1].mkv'])
 console.log('PASS real attempts: a multi-episode extra numbered plainly (Carnival Phantasm); not a one-episode special (Tian Guan Ci Fu)')
+
+// An exact-hash catalog episode proof for a torrent's sole video, read with no conflict and no doubt, names a release spelling the work
+// its own way (Doraemon films by number or English title, `Baby Princess 3D Paradise Love 01v0`, `Omoi no Kakera OVA`, `Black Clover
+// OVA`); not a file whose own name is a related work's title (`[Saiko]Kinnikuman Nisei 01`, the prequel's name, at Kinnikuman II Sei:
+// ULTIMATE MUSCLE).
+for (const [key, leaf] of [
+  ['2673:0', "Doraemon Movie 27 - Nobita's New Great Adventure into the Underworld - The Seven Magic Users (2007).mkv"],
+  ['87438:0', 'Doraemon Movie 36 - Nobita and the Birth of Japan (2016) [A7ED3DBF].mkv'],
+  ['126783:0', '[Anime Land] Doraemon Movie 41 - Nobita no Little Star Wars (BDRip 1080p HEVC EAC3) [E527EF75].mkv'],
+  ['10196:0', '[FBI] Baby Princess 3D Paradise Love 01v0 [BD][1080p-AAC][8EABB153].mkv'],
+  ['21736:0', 'Omoi no Kakera OVA sub [MovingLines][1080].mkv'],
+  ['87528:1', '[UrbanTbc] Black Clover OVA [576P].mkv']
+]) accepts(key, leaf)
+refuses('5967:1')
+// (The prequel's title is what refuses it: without that relation the same proof names the file.)
+accepts('5967:1', '[Saiko]Kinnikuman Nisei 01[Dual Subs].mkv', (target) => ({ ...target, relatedTitles: target.relatedTitles.filter((relation) => relation.relationType !== 'PREQUEL') }))
+console.log("PASS real attempts: an exact-hash episode proof names a sole video spelled its own way; not one named as a related work")
