@@ -4990,10 +4990,13 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     localSeason.context?.directories.some(directory => directory.seasons.length === 1 && directory.seasons[0] === benchmarkSeasonHint(target)) &&
     titleEvidence(basename, target)?.aliasKey === parentIdentity.aliasKey
   const episodeTitle = /^S\d{1,2}E\d{1,3}(?:(?:E|-E?)\d{1,3})*(?:\s*[-–—]\s*.+|\s*\[[a-f0-9]{8}\])?\.(?:mkv|mp4|webm)$/i.test(episodeBasename)
-  // Number-only files are conventional inside an explicitly named single season.
-  const singleSeasonParent = parentIdentity?.kind === 'literal_alias' &&
+  // Number-only files are conventional inside an explicitly named single season: the target's frozen season or, with none, its own
+  // installment (`targetInstallment`: 1 for a series with no serial prequel, `Love Between Fairy and Devil - Season 1/Episode -
+  // 01.mkv` of the ONA). A target after a serial prequel with no frozen season takes no folder's season.
+  const ownSeason = targetInstallment(target)
+  const singleSeasonParent = parentIdentity?.kind === 'literal_alias' && ownSeason != null &&
     localSeason.context?.directories.some(directory => directory.seasons.length === 1 &&
-      directory.seasons[0] === benchmarkSeasonHint(target)) &&
+      directory.seasons[0] === ownSeason) &&
     !localSeason.conflicts.length
   // `Episode 12.mkv` (`Episode - 12.mkv`, `Ep 12.mkv`, `E12.mkv`, `#12.mkv`) under a folder naming the target with no
   // season of its own is named by that folder.
@@ -5009,7 +5012,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     requestedFileEpisode ?? statedEpisode(basename, target)
   // The season joins the folder's name, before its copy tags (`Show [BD] S2` would read as a count after a bracket).
   const contextualParent = singleSeasonParent && !Number.isFinite(seasonTokenFromReleaseTitle(parent))
-    ? `${parent.replace(/(?:\s*\[([^\]]*)\])+\s*$/, (all) => [...all.matchAll(/\[([^\]]*)\]/g)].every((m) => isTechnicalBracketContent(m[1], target)) ? '' : all)} S${benchmarkSeasonHint(target)}`
+    ? `${parent.replace(/(?:\s*\[([^\]]*)\])+\s*$/, (all) => [...all.matchAll(/\[([^\]]*)\]/g)].every((m) => isTechnicalBracketContent(m[1], target)) ? '' : all)} S${ownSeason}`
     : parent
   // A file stating its season and episode (`S02E01 - Title.mkv`) under a folder naming the work alone keeps its season.
   const fileSeasonEpisode = episodeTitle && !singleSeasonParent && /^S(\d{1,2})E(\d{1,3})(?!\d)/i.exec(episodeBasename)

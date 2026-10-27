@@ -56,3 +56,16 @@ const film = proveLeaf('1474:1', 'Movie 01 - .357 Magnum')
 assert.ok(!component(film), 'City Hunter the Movie 01 - .357 Magnum')
 assert.notEqual(film.verdict, 'verified', 'City Hunter batch filed under the TV series')
 console.log('PASS delivery numbering: film collections (a file named by a film title is a film component)')
+
+// Episode-only files under a folder naming a seasonless target: `[WEB] Love Between Fairy and Devil - Season 1` (Cang Lan Jue, an ONA
+// with no frozen season and no serial prequel) names its `Episode - 01.mkv` as the ONA's first.
+verifies('146565:1', 'Episode - 01.mkv', 'Love Between Fairy and Devil - Season 1')
+{
+  // Guard: the same target after a serial prequel takes no folder's Season 1.
+  const c = corpus['146565:1']
+  const sequel = structuredClone(c.target)
+  sequel.relatedTitles = [...(sequel.relatedTitles || []), { id: 999999, relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['Cang Lan Jue Prologue'] }]
+  const result = manifestInspection(c.item, sequel, c.manifest, { catalogReference: c.catalogReference })
+  assert.notEqual(result.verification.verdict, 'verified', 'serial prequel, no season hint')
+}
+console.log('PASS delivery numbering: episode-only files under a season folder of a seasonless target')

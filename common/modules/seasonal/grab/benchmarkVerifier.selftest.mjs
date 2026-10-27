@@ -330,6 +330,20 @@ for (const path of [
   '[MiniMTBB] K-ON! S1 (BD 1080p)/[MiniMTBB] K-ON! - 02.mkv',
   '[MiniMTBB] K-ON! S1 (BD 1080p)/[MiniMTBB] K-ON! OVA - 01.mkv'
 ]) assert.notEqual(seasonFolderProof(path).verdict, 'verified', `folder proof rejects ${path}`)
+{
+  // A seasonless target (an ONA with no frozen season) is its own first installment when no serial prequel precedes it:
+  // `Love Between Fairy and Devil - Season 1/Episode - 01.mkv` names episode 1 of the ONA by its folder.
+  const ona = { ...target, format: 'ONA', seasonHint: null, title: 'Cang Lan Jue', english: 'Love Between Fairy and Devil', rawSearchTitles: ['Cang Lan Jue', 'Love Between Fairy and Devil'],
+    titles: ['Cang Lan Jue', 'Love Between Fairy and Devil'], relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'ONA', titles: ['Cang Lan Jue Part 2'] }] }
+  const onaProof = (path, inputTarget = ona) => verifyBenchmarkTorrentManifest({ title: '[WEB] Love Between Fairy and Devil - Season 1 [1080P]', infoHash: hash, isPack: true },
+    inputTarget, { infoHash: hash, name: path.split('/')[0], files: [{ path, length: 900000000 }] }, { selectedFileIndexes: [0] })
+  assert.equal(onaProof('Love Between Fairy and Devil - Season 1/Episode - 01.mkv').verdict, 'verified', 'seasonless ONA, Season 1 folder')
+  for (const path of ['Love Between Fairy and Devil - Season 2/Episode - 01.mkv', 'Love Between Fairy and Devil - Season 1/Episode - 02.mkv',
+    'Another Work - Season 1/Episode - 01.mkv']) assert.notEqual(onaProof(path).verdict, 'verified', path)
+  // After a serial prequel, a target with no frozen season is no folder's Season 1.
+  const sequel = { ...ona, relatedTitles: [{ id: 3, relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['Cang Lan Jue Prologue'] }] }
+  assert.notEqual(onaProof('Love Between Fairy and Devil - Season 1/Episode - 01.mkv', sequel).verdict, 'verified', 'serial prequel, no season hint')
+}
 const verifySource = (reference = sourceReference, manifest = sourceManifest, inputTarget = sourceTarget) =>
   verifyBenchmarkTorrentManifest(sourceCandidate, inputTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
 assert.equal(verifySource().verdict, 'verified', 'hash-bound source resolves short literal alias')
