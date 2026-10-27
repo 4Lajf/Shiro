@@ -5243,7 +5243,7 @@ function nativePrimaryOnaFirstSeasonRun (target, reference, manifest) {
  *   2 - OVA`) where the base has no other extra out by the line (of the extra's year, when the line states it).
  * Returns the file's verification with that doubt settled, else null.
  */
-function baseFiledNamed (target, verification, baseId, published, rebound) {
+function baseFiledNamed (target, verification, baseId, published, rebound, siblings = []) {
   const serial = ['TV', 'TV_SHORT'].includes(formatOf(target))
   // A TV sequel's file whose own name says which installment it is answers the doubt its folder's name raises of whose name it bears
   // (`Show S1 + S2/`).
@@ -5261,12 +5261,15 @@ function baseFiledNamed (target, verification, baseId, published, rebound) {
   if (!base || !clean(verification, serial ? 'unproven_alias_ownership' : undefined) || !readings.every((reading) => clean(reading)) ||
     (serial && (readings[0].verdict !== 'verified' || targetPart(target) > 1))) return null
   const prequelTitles = relatedOf(target).filter((relation) => relation.relationType === 'PREQUEL').flatMap((relation) => relation.titles || [])
-  // TVDB numbers the target on within a season, after an earlier work's episodes (`mappedEpisode` past the key).
+  // TVDB numbers the target on within a season, after an earlier work's episodes (`mappedEpisode` past the key). Without TVDB's
+  // numbering a later cour and a new season read alike (`S3 - 01` of San no Sara at Tootsuki Ressha-hen), so a TV sequel is not named.
+  if (serial && (target.mappedEpisode == null || !Number.isFinite(Number(target.mappedEpisode)) || !Number.isFinite(Number(target.nextEpisode)))) return null
   const later = target.mappedEpisode > target.nextEpisode
   const named = readings.some((reading) => {
     if (serial) {
       const primary = [target.title, target.english, target.displayTitle].filter(Boolean)
-      const own = (primary.length ? primary : (target.rawSearchTitles || []).slice(0, 1)).includes(reading.matchedAlias) && canonicalTitle(reading.matchedAlias)
+      const aliasKey = foldAlnum(reading.matchedAlias || '')
+      const own = (primary.length ? primary : (target.rawSearchTitles || []).slice(0, 1)).some((title) => foldAlnum(title) === aliasKey) && canonicalTitle(reading.matchedAlias)
       // The season the line states, else the one the own catalog title it names carries (`Show 2 - 01`, `Show II - 01`), never a
       // generated `<head> Season N`.
       const carried = (literalTitles(target).includes(reading.matchedAlias) && canonicalTitle(reading.matchedAlias).season) || null
@@ -5274,9 +5277,12 @@ function baseFiledNamed (target, verification, baseId, published, rebound) {
       // Numbered on so, only its own primary title numbers it from 1 (an English title may name the broadcast season holding it:
       // `Pokémon BW: Adventures in Unova` over Season 2 and Episode N), and a season it shares names the earlier work (`S3 - 01`).
       return installmentNumberingSettled(target, reading.statedEpisode, reading.statedEpisodes || null, reading.episodeSpan) &&
-        ((own && [null, wanted].includes(season) && !(later && reading.matchedAlias !== target.title) &&
+        ((own && [null, wanted].includes(season) && !(later && aliasKey !== foldAlnum(target.title || '')) &&
           !prequelTitles.some((title) => canonicalTitle(title).base === own.base)) ||
-          (wanted >= 2 && season === wanted && !(later && target.mappedSeason === wanted) && !reading.seasonSpan &&
+          // A season TVDB numbers past the stated one is a later installment the group counts its own way (`Gintama S02E01` is the
+          // prequel's episode 50, Gintama' is TVDB's S5). Numbered on within a season, only a TVDB season before the stated one leaves
+          // it the target's (an unknown TVDB season, or the same one, is the earlier cour's).
+          (wanted >= 2 && season === wanted && !(later && !(Number(target.mappedSeason) < wanted)) && !(Number(target.mappedSeason) > wanted) && !reading.seasonSpan &&
             !prequelTitles.some((title) => aliasDeclaresSeason(title, wanted)) && (carried === wanted ||
             catalogAliases(target).some((alias) => aliasDeclaresSeason(alias.title, wanted) || stripSeasonWords(alias.title).season === wanted))))
     }
@@ -5287,7 +5293,8 @@ function baseFiledNamed (target, verification, baseId, published, rebound) {
     if (!reading.uncertainties.length && !relatedAny(target, (relation) => titleAny(relation, (title) => canonicalAlias(title).base === own))) return true
     const years = explicitTitleYears(reading.title)
     const kinds = [...formatKinds(reading.title)]
-    return kinds.length === 1 && kinds[0] === formatOf(target).toLowerCase() &&
+    // The kind word names the one extra only when no other video of the torrent bears it (`Special 01` beside `Special 02`, `03`).
+    return kinds.length === 1 && kinds[0] === formatOf(target).toLowerCase() && !siblings.some((name) => formatKinds(name).has(kinds[0])) &&
       Array.isArray(base.extras) && !base.extras.some((extra) => Number(extra.id) !== Number(target.anilistId) && !premieredAfter(extra, published) &&
         !(years.includes(Number(target.year)) && Number(extra.year) !== Number(target.year)))
   })
@@ -5753,7 +5760,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     // The one selected video of a torrent filed under the target's base work, named as the target (`baseFiledNamed`): the name settles
     // the row; every pack gate below stays.
     const baseNamed = prequelAssignment && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
-      baseFiledNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt, () => readFile(bindNativeIdentity(originalTarget, target)))
+      baseFiledNamed(originalTarget, verification, prequelAssignment.baseAnilistId, publishedAt, () => readFile(bindNativeIdentity(originalTarget, target)),
+        files.filter((other) => other !== file && isVideoFilePath(other.path)).map((other) => leafName(other.path)))
     if (baseNamed) verification = baseNamed
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}) })
     if (!video) {

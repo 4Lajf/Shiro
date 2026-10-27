@@ -76,10 +76,13 @@
  * @property {Array<{ id?: number, relationType?: string, format?: string, episodes?: number, year?: number, titles: string[] }>} [sequelChain]
  *   The serial sequels of a direct serial sequel (not direct relations themselves): only a weekly line posted in their
  *   weeks is read as theirs (`sequelWeekOwner`).
+ * @property {string[]} [rawSearchTitles]
+ *   The catalog's literal titles (AniList romaji, English, userPreferred, synonyms and ani.zip's
+ *   latin titles), as the benchmark probe builds them. The verifier reads them where the expanded
+ *   `titles` (which hold generated spellings such as `<head> Season N`) cannot decide.
  * @property {{ rawSearchTitles: string[], title?: string, english?: string }} [oversizeIdentity]
- *   The catalog's literal titles (`oversizeIdentityFromMedia`). Read only by the oversized
- *   tier's identity gate, which needs a literal alias to prove a larger-than-asked download;
- *   the matcher never sees it.
+ *   The same literal titles with the primary romaji and English (`oversizeIdentityFromMedia`),
+ *   for the oversized tier's identity gate.
  * @property {Array<{ key: string, id: number, episodes: number | null, year: number | null, format: string | null, spellings: string[], reach?: number | null, chain?: number[], main?: true, later?: true, native?: string | null }>} [aliasOwners]
  *   The other works of the list the queue was built from that answer to this entry's names
  *   (`aliasOwnersFor` over `listAliasOwnershipIndex`), for the verifier's ownership check. A
