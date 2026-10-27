@@ -5944,8 +5944,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       (lone || namesOwnKind(reading.title, target) || literalTitles(target).includes(reading.matchedAlias))))
   const packLine = (uncertainty) => !(filesProven && ['unproven_alias_ownership', 'unproven_unqualified_head'].includes(uncertainty)) &&
     !(extraNamed && uncertainty === 'unproven_extra_identity')
+  // A qualifier only the listing's headline adds (`[Ero-teca] Show - 01 (<native title> 第1話 <episode title>)`), the torrent's own name
+  // and its proven files naming the target without it, says nothing of the files delivered.
+  const listingOnly = (uncertainty) => !(uncertainty === 'unproven_title_qualifier' && filesProven && manifestVerification?.verdict === 'verified')
   uncertainties.push(
-    ...(candidateVerification.uncertainties || []).filter(packLine).map((uncertainty) => `candidate_${uncertainty}`),
+    ...(candidateVerification.uncertainties || []).filter(packLine).filter(listingOnly).map((uncertainty) => `candidate_${uncertainty}`),
     ...(manifestVerification?.uncertainties || []).filter(packLine).map((uncertainty) => `manifest_${uncertainty}`),
     ...selectedVideo.flatMap((file) => (file.verification?.uncertainties || []).map((uncertainty) => `selected_file_${uncertainty}`))
   )

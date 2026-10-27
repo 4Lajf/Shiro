@@ -92,8 +92,8 @@ console.log('PASS prequel base mapping: matched, no AniDB filing (unavailable), 
 // Real attempts of the full-d4dac591 probe (fixtures/verifierClass.corpus.mjs): the inspection AutoGrab and the strict replay run,
 // over the recorded candidate, manifest and exact-hash catalog reference, classified as the torrent walk classifies it.
 const realTarget = (key) => structuredClone(verifierClass.targets[key.split(':')[0]])
-const inspectReal = (key, mutate = (target) => target) => {
-  const { item, manifest, catalogReference } = structuredClone(verifierClass.attempts[key])
+const inspectReal = (key, mutate = (target) => target, alter = (attempt) => attempt) => {
+  const { item, manifest, catalogReference } = alter(structuredClone(verifierClass.attempts[key]))
   const { delivery, verification } = manifestInspection(item, mutate(realTarget(key)), manifest, { catalogReference })
   return {
     cls: classifyDeliveryInspection({ manifest, verification, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
@@ -158,3 +158,17 @@ refuses('5967:1')
 // (The prequel's title is what refuses it: without that relation the same proof names the file.)
 accepts('5967:1', '[Saiko]Kinnikuman Nisei 01[Dual Subs].mkv', (target) => ({ ...target, relatedTitles: target.relatedTitles.filter((relation) => relation.relationType !== 'PREQUEL') }))
 console.log("PASS real attempts: an exact-hash episode proof names a sole video spelled its own way; not one named as a related work")
+
+// A title qualifier only the listing's headline adds (`[SakuraCircle] Saimin Seishidou - 01 (OVA催眠性指導 ＃1 小幡優衣の場合) - English
+// Softsubs`) is settled when the torrent's own name verifies and its files are proven; not when the torrent is named by that headline.
+for (const [key, leaf] of [
+  ['113947:0', '[ero-teca.blogspot.com] Hajimete no Hitozuma - 01 (1280x720).mp4'],
+  ['104451:1', '[SakuraCircle] Saimin Seishidou - 01 (DVD 720x480 h264 AAC) [E7214161].mkv'],
+  ['142117:1', '[SakuraCircle] Kimi wa Yasashiku Netorareru The Animation - 01 (DVD 720x480 h264 AAC) [6AB4365B].mkv']
+]) {
+  accepts(key, leaf)
+  const headlineNamed = inspectReal(key, undefined, (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, name: attempt.item.title } }))
+  assert.notEqual(headlineNamed.cls, 'accepted', `${key} named by its headline`)
+  assert.ok(headlineNamed.verification.uncertainties.includes('candidate_unproven_title_qualifier'), `${key} named by its headline`)
+}
+console.log('PASS real attempts: a listing-only title qualifier settled by the torrent name and proven files; not a torrent named so')
