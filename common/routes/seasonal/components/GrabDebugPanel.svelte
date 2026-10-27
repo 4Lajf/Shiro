@@ -238,7 +238,7 @@
                     <div class="font-size-11 text-muted">
                       {#if m.matchedEpisode != null}Season ep {m.matchedEpisode}{/if}
                       {#if m.parsedEpisode != null && m.parsedEpisode !== m.matchedEpisode}
-                        · release ep {m.parsedEpisode}
+                        · numbered {m.parsedEpisode} in the release name
                       {/if}
                       {#if m.resolution && m.resolution !== 'any'} · {m.resolution}p{/if}
                       {#if m.hash} · <code>{m.hash}</code>{/if}
@@ -301,7 +301,7 @@
                     <div class="font-size-11 text-muted">
                       {#if m.matchedEpisode != null}Season ep {m.matchedEpisode}{/if}
                       {#if m.parsedEpisode != null && m.parsedEpisode !== m.matchedEpisode}
-                        · release ep {m.parsedEpisode}
+                        · numbered {m.parsedEpisode} in the release name
                       {/if}
                       {#if m.resolution && m.resolution !== 'any'} · {m.resolution}p{/if}
                       {#if m.hash} · <code>{m.hash}</code>{/if}

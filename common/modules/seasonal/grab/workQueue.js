@@ -20,6 +20,7 @@ import {
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import { benchmarkRelatedTitleSnapshot } from './benchmarkVerifier.js'
+import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -103,6 +104,12 @@ export async function buildGrabWorkQueue (opts = {}) {
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
+    // Metadata from the outage fallback (Kitsu / Jikan) carries no relations and few synonyms, which the identity checks need
+    // to tell this entry from its sequels and siblings. The show waits for AniList's data rather than grab on less.
+    if (media[FALLBACK_SOURCE_KEY]) {
+      debug('skipping fallback-only metadata', media.id, media[FALLBACK_SOURCE_KEY])
+      continue
+    }
     const windowState = airingWindowState(media)
     /**
      * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day.
