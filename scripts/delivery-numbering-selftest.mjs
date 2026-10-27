@@ -76,35 +76,6 @@ assert.deepEqual(episodesFromFileName('09 Kara No Kyoukai - Mirai Fukuin-10.mkv'
 assert.deepEqual(episodesFromFileName('Show-08.mkv'), [8], 'no opening count: the glued count is the episode')
 console.log('PASS delivery numbering: verifier counts after an extra\'s kind word, bracketed counts, running indexes')
 
-// Film collections: the one file proven (the full oracle on a chosen file), and whether it reads as an episode-like component.
-const component = (result) => result.conflicts.includes('selected_file_movie_component_only')
-// `[Anime Time] Kara No Kyoukai - Full Series [All Movie]`: `07 Kara No Kyoukai - Satsujin Kousatsu (Kou)-8.mkv` is the film
-// Satsujin Kousatsu (Kou), not an episode; `01 Kara No Kyoukai - Fukan Fuukei-1.mkv`, a film no relation of the target names, stays one.
-assert.ok(!component(proveLeaf('5205:0', '(Kou)-8')), 'Kara no Kyoukai 07 (Kou)')
-assert.ok(component(proveLeaf('5205:0', 'Fukan Fuukei-1')), 'Kara no Kyoukai 01 for Kou')
-// `[BlueLobster] City Hunter - (01-140) (Movies)`: the TV episode 001 is never the film .357 Magnum; the film's own heading reads as
-// the film (AT files the batch under the TV series, which still refuses it).
-const tv = proveLeaf('1474:1', 'City Hunter - 001 ')
-assert.ok(component(tv), 'City Hunter 001 for .357 Magnum')
-assert.notEqual(tv.verdict, 'verified', 'City Hunter 001 for .357 Magnum')
-const film = proveLeaf('1474:1', 'Movie 01 - .357 Magnum')
-assert.ok(!component(film), 'City Hunter the Movie 01 - .357 Magnum')
-assert.notEqual(film.verdict, 'verified', 'City Hunter batch filed under the TV series')
-console.log('PASS delivery numbering: film collections (a file named by a film title is a film component)')
-
-// Episode-only files under a folder naming a seasonless target: `[WEB] Love Between Fairy and Devil - Season 1` (Cang Lan Jue, an ONA
-// with no frozen season and no serial prequel) names its `Episode - 01.mkv` as the ONA's first.
-verifies('146565:1', 'Episode - 01.mkv', 'Love Between Fairy and Devil - Season 1')
-{
-  // Guard: the same target after a serial prequel takes no folder's Season 1.
-  const c = corpus['146565:1']
-  const sequel = structuredClone(c.target)
-  sequel.relatedTitles = [...(sequel.relatedTitles || []), { id: 999999, relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['Cang Lan Jue Prologue'] }]
-  const result = manifestInspection(c.item, sequel, c.manifest, { catalogReference: c.catalogReference })
-  assert.notEqual(result.verification.verdict, 'verified', 'serial prequel, no season hint')
-}
-console.log('PASS delivery numbering: episode-only files under a season folder of a seasonless target')
-
 // An extra called by its serial parent's name and its own kind word, or under that name in TVDB's season zero (`parentKindNamed`).
 // `TRICKSTER: Edogawa Ranpo "Shounen Tanteidan" yori OVA` is its series' title with `OVA` after it (AniList files the series as its
 // SEQUEL): `[Techmod] Trickster - OVA1` names it by the series' English title. `Shinmai Maou no Testament: Loli Ero Succubus ...` is the
@@ -169,3 +140,32 @@ refused('14189:0', 'Dusk Maiden of Amnesia S00E01, extras unknown')
   open(zero, testament((t) => ({ ...t, mappedSeason: 1, mappedEpisode: 13 })), 'TVDB S01E13')
 }
 console.log('PASS delivery numbering: an extra called by its parent\'s name and its kind word, or in TVDB\'s season zero')
+
+// Film collections: the one file proven (the full oracle on a chosen file), and whether it reads as an episode-like component.
+const component = (result) => result.conflicts.includes('selected_file_movie_component_only')
+// `[Anime Time] Kara No Kyoukai - Full Series [All Movie]`: `07 Kara No Kyoukai - Satsujin Kousatsu (Kou)-8.mkv` is the film
+// Satsujin Kousatsu (Kou), not an episode; `01 Kara No Kyoukai - Fukan Fuukei-1.mkv`, a film no relation of the target names, stays one.
+assert.ok(!component(proveLeaf('5205:0', '(Kou)-8')), 'Kara no Kyoukai 07 (Kou)')
+assert.ok(component(proveLeaf('5205:0', 'Fukan Fuukei-1')), 'Kara no Kyoukai 01 for Kou')
+// `[BlueLobster] City Hunter - (01-140) (Movies)`: the TV episode 001 is never the film .357 Magnum; the film's own heading reads as
+// the film (AT files the batch under the TV series, which still refuses it).
+const tv = proveLeaf('1474:1', 'City Hunter - 001 ')
+assert.ok(component(tv), 'City Hunter 001 for .357 Magnum')
+assert.notEqual(tv.verdict, 'verified', 'City Hunter 001 for .357 Magnum')
+const film = proveLeaf('1474:1', 'Movie 01 - .357 Magnum')
+assert.ok(!component(film), 'City Hunter the Movie 01 - .357 Magnum')
+assert.notEqual(film.verdict, 'verified', 'City Hunter batch filed under the TV series')
+console.log('PASS delivery numbering: film collections (a file named by a film title is a film component)')
+
+// Episode-only files under a folder naming a seasonless target: `[WEB] Love Between Fairy and Devil - Season 1` (Cang Lan Jue, an ONA
+// with no frozen season and no serial prequel) names its `Episode - 01.mkv` as the ONA's first.
+verifies('146565:1', 'Episode - 01.mkv', 'Love Between Fairy and Devil - Season 1')
+{
+  // Guard: the same target after a serial prequel takes no folder's Season 1.
+  const c = corpus['146565:1']
+  const sequel = structuredClone(c.target)
+  sequel.relatedTitles = [...(sequel.relatedTitles || []), { id: 999999, relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['Cang Lan Jue Prologue'] }]
+  const result = manifestInspection(c.item, sequel, c.manifest, { catalogReference: c.catalogReference })
+  assert.notEqual(result.verification.verdict, 'verified', 'serial prequel, no season hint')
+}
+console.log('PASS delivery numbering: episode-only files under a season folder of a seasonless target')
