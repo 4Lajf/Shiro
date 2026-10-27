@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { classifyDeliveryInspection, inspectCandidateManifest, inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { seasonalWantedFileSelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
 import { seasonalTargetIsExtra } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { prologueFirstKey } from '../common/modules/seasonal/grab/episodeMapping.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, BASE_SERIES_MAPPING_VERSION, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 import verifierClass from '../common/modules/seasonal/grab/fixtures/verifierClass.corpus.mjs'
 
@@ -121,3 +122,12 @@ for (const spell of ['BASTARD!!: Ankoku no Hakaishin ONA', 'BASTARD!!: Ankoku no
 }
 refuses('144677:0', respelled('BASTARD!!: Ankoku no Hakaishin Mini (ONA)'))
 console.log('PASS real attempts: an own format tag names no parent (BASTARD!! (ONA)); kind words outside the tag still do')
+
+// A prologue key a group numbers `00` (`prologueFirstKey`: TVDB's S00E01 before its S01E01, AniList's key 2) is the key itself, read
+// beside its folder too (`[FFF] Saenai Heroine no Sodatekata - 00`). Not where AniList catalogues the prologue as a one-episode prequel
+// of its own (`Zenonzard: THE ANIMATION - Episode 0`): `[DeadFish] Zenonzard The Animation - 00 - ONA` is that entry's.
+assert.equal(prologueFirstKey(realTarget('20657:1')), true, 'Saekano prologue')
+assert.equal(prologueFirstKey(realTarget('112033:2')), false, 'Zenonzard prologue catalogued apart')
+accepts('20657:1', '[FFF] Saenai Heroine no Sodatekata - 00 [BD][1080p-FLAC][77E75F7F].mkv')
+refuses('112033:2')
+console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one AniList catalogues apart (Zenonzard Episode 0)')

@@ -5054,8 +5054,11 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
     ...localSeason.conflicts
   ])]
   // A directory's E01-E12 span proves package coverage, never which generic file was selected. Check the basename's own number even
-  // when that range remains in the complementary title reading used above.
-  if (contextualVerification && !allowedSearchEpisodes(target).includes(fileEpisode)) conflicts.push('wrong_episode')
+  // when that range remains in the complementary title reading used above. A prologue key a group numbers `00` (`prologueFirstKey`)
+  // is the key itself (`[FFF] Show - 00` beside `- 01..12`).
+  if (contextualVerification && !allowedSearchEpisodes(target).includes(fileEpisode) && !(fileEpisode === 0 && prologueFirstKey(target))) {
+    conflicts.push('wrong_episode')
+  }
   // A sample is affirmative evidence of a preview, even when its series and episode labels are otherwise exact. Keep title-owned words
   // (e.g. Shomin Sample) intact; only an additional sample label in the immutable path vetoes full-episode proof.
   const sampleContext = fullPath.split('/').some((segment) => {
