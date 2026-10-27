@@ -24,7 +24,7 @@ import {
 import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
-import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
+import { bracketedEpisode, broadcastOrderEpisode, episodesFromFileName, extraKindCount } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
@@ -250,7 +250,9 @@ const EPISODE_MARKER = /\s[-–—~]\s*(?:\d|(?=(?:sp\d{1,2}|specials?|ova|oad)\
  * @returns {'named' | 'alone' | null}
  */
 function unownedWorkKind (line, target, extraNotes = false) {
-  const plain = spacedLine(line).replace(/\.(?:mkv|mp4|m4v|avi|webm)$/i, '')
+  // An extra's count glued to its kind word is its episode marker as spaced (`S01OVA01-After the ending`: the words after it
+  // title the episode).
+  const plain = splitGluedExtraCount(spacedLine(line), target).replace(/\.(?:mkv|mp4|m4v|avi|webm)$/i, '')
   const masked = maskLiteralTargetTitles(plain, target)
   // An extra is judged by ownership, except that a line of a one-episode extra stating no number holds the extra itself or a note
   // beside it (`Show OVA (Interview)`, `[Bonus]`) when it names the extra: only the notes count there, as on an extra's file.
@@ -822,8 +824,24 @@ function respelledOwnTitle (title, target, loose = false) {
   return title.slice(0, lead.length) + (separator ? name.replace(/\s+/g, separator) : name) + title.slice(end)
 }
 
+/**
+ * An extra's count glued to its kind word (`Show - OVA1`, `Show_-_Special1[CRC]`, `S01OVA02-Title`) spells the word and the count
+ * apart (`Show - OVA 1`, `S01 OVA 02-Title`): the word names the extra as it does spaced. Only for an extra target, as the file
+ * reader reads such a count only for one (`extraKindCount`).
+ */
+function splitGluedExtraCount (title, target) {
+  if (!targetIsExtra(target)) return title
+  const read = extraKindCount(title)
+  if (!read) return title
+  const kindEnd = read.start + read.kind.length
+  const glued = /\d/.test(title[kindEnd] || '')
+  const lead = read.start > 0 && /\d/.test(title[read.start - 1])
+  if (!glued && !lead) return title
+  return title.slice(0, read.start) + (lead ? ' ' : '') + read.kind + (glued ? ' ' : '') + title.slice(kindEnd)
+}
+
 function sourceReleaseTypography (value, target, respell = true) {
-  const typed = filmTypography(splitGluedInstallment(normalizeReleaseBrackets(releaseTypeset(value, target)), target), target)
+  const typed = filmTypography(splitGluedExtraCount(splitGluedInstallment(normalizeReleaseBrackets(releaseTypeset(value, target)), target), target), target)
   const title = respell ? ownSpelling(typed, target) : typed
   return sourceBoundTargets.has(target) ? normalizeSeasonOrdinals(title.replace(/_/g, ' ')) : title
 }
@@ -1812,6 +1830,29 @@ function statedFileEpisodes (title) {
   return episodes
 }
 
+// The two families of an extra's kind word the file reader counts after (`extraKindCount`): an OVA's and a special's.
+const KIND_FAMILIES = [/^(?:ovas?|oads?|oavs?)$/i, /^(?:specials?|sps?)$/i]
+
+/**
+ * An extra's count after a kind word of its own, as the file reader reads it (`extraKindCount`: `- OVA1`, `- SP01`,
+ * `_-_Special1[CRC]`, `S01OVA02-Title`, `OVA 01 sub`, `Specials 1 Episode Title`), else null. Only for an extra target, and
+ * only its own kind: its format's word, or the family of a kind word its own titles spell (`Show Specials` filed as an OVA).
+ * Not a run's first count (`OVAs 01-02`), nor a count an own title spells after the word (`Show OVA 2` is that OVA's name).
+ * `head` is the line up to and with the kind word: the name the count closes.
+ */
+function ownKindCount (title, target) {
+  if (!targetIsExtra(target)) return null
+  const line = leafName(spacedLine(title)).replace(CHECKSUM_BRACKET, ' ')
+  const read = extraKindCount(line)
+  const family = read && !read.run && KIND_FAMILIES.find((re) => re.test(read.kind))
+  if (!family) return null
+  const titles = allTargetTitles(target)
+  const own = OWN_FORMAT_WORD[formatOf(target)]?.test(family === KIND_FAMILIES[1] ? 'special' : 'ova') ||
+    titles.some((name) => (String(name).match(/\p{L}+/gu) || []).some((word) => family.test(word)))
+  if (!own || titles.some((name) => new RegExp(String.raw`(?:^|[^\p{L}])${read.kind}s?[\s._-]*0*${read.count}(?!\d)`, 'iu').test(name))) return null
+  return { ...read, head: line.slice(0, read.start + read.kind.length) }
+}
+
 /** A bracketed CRC32 (`[E6EB9AA8]`) or another eight-character hash (`[E2PDGTEG]`): a checksum, never an `E6` episode label. */
 const CHECKSUM_BRACKET = /[[(](?:[0-9A-Fa-f]{8}|(?=[A-Z]*\d)[0-9A-Z]{8})[\])]/g
 
@@ -1858,12 +1899,28 @@ export function statedEpisode (title, target, bare = true) {
       (relatedAny(target, (relation) => !['PREQUEL', 'PARENT'].includes(relation?.relationType) && titleAny(relation, (title) => foldAlnum(title) === barKey)) &&
         !(target?.rawSearchTitles || allTargetTitles(target)).some((title) => foldAlnum(title) === barKey)))
   if (dash) return barOther ? null : Number(dash[1])
+  // An extra's count after its own kind word (`- OVA1`, `Specials 1 Title`), read as the file reader reads it.
+  const kindCount = ownKindCount(line, target)
+  if (kindCount) return kindCount.count
   if (!bare) return null
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when removing it leaves a literal target alias; a
   // title numeral or arbitrary tail cannot become episode evidence. This rule is deliberately unavailable for tracker headlines.
   const terminal = numberedFileClaim(line, target)
   if (terminal && target && titleEvidence(terminal.title, target)) return terminal.episode
-  return bareNumberClaim(line, target)?.episode ?? null
+  const bareNumber = bareNumberClaim(line, target)?.episode
+  if (bareNumber != null) return bareNumber
+  return bracketedFileEpisode(title)
+}
+
+/**
+ * A video file's count only a bracket states (`[Group]_Show_[01].avi`, `[EP01]`, `[S2][01_14]`), where the file reader reads
+ * that count too and nothing else (`bracketedEpisode`): no unbracketed number beside it, one such bracket.
+ */
+function bracketedFileEpisode (title) {
+  const leaf = leafName(title)
+  if (!/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv|ogm)$/i.test(leaf)) return null
+  const bracketed = bracketedEpisode(leaf)
+  return bracketed != null && String(episodesFromFileName(leaf, { allowContentExtras: true })) === String(bracketed) ? bracketed : null
 }
 
 /**
@@ -1892,8 +1949,10 @@ function bareNumberClaim (title, target) {
   // Padded or three digits wide, the number needs no dash before the title (`Show_020_Episode_Title`, `Show_210_Title`): a
   // name's own numeral is neither (one that is, `Cyborg 009`, is a name the checks below know). The title opens as one does, a
   // capital before small letters (`The_Battle`), not a tag (`984_VOSTFR`).
-  const titled = /^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})(?!.*[-–—]\s*\d)(.*)$/iu.exec(line) ||
-    /^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)(?!.*[-–—]\s*\d)(.*)$/u.exec(line)
+  // No dashed number after it, outside the tags (`(1080p30fpsH264-128kbitAAC)` holds none).
+  const noDashedNumber = String.raw`(?!(?:[^[(]|\[[^\]]*\]|\([^)]*\))*?[-–—]\s*\d)`
+  const titled = new RegExp(String.raw`^(.*\S)\s+0*(\d{1,4})(?:\s?v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s+[-–—]\s+(?=\p{L})${noDashedNumber}(.*)$`, 'iu').exec(line) ||
+    new RegExp(String.raw`^(.*?\S)\s+(0\d{1,3}|[1-9]\d{2})(?:\s?v\d+)?\s+(?=\p{Lu}\p{Ll}|[AI]\s)${noDashedNumber}(.*)$`, 'u').exec(line)
   const count = Number(target?.episodes)
   // The name runs up to the number: no dashed number and no listing (`Show - 20 & 21 - Batch`) before it, and no bracket left
   // open (`Show S03 (BD) (Show Season 03 Blu ray)`: the number inside is the bracket's, a season).
@@ -3903,7 +3962,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || bareNumberClaim(title, target)
   const contextYears = Array.isArray(opts.contextTitleYears) ? opts.contextTitleYears : []
   const yearAcross = yearAcrossOwnName(title, target)
+  // An extra's name closed by the count after its own kind word (`Teekyuu 4 Specials 1 Back to the Future`: `Teekyuu 4 Specials`).
+  const kindCount = ownKindCount(title, target)
   let evidence = titleEvidence(title, target, published) || (fileClaim ? titleEvidence(fileClaim.title, target, published) : null) ||
+    (kindCount ? titleEvidence(kindCount.head, target, published) : null) ||
     (yearAcross ? titleEvidence(title.replace(/\s*[([](?:19|20)\d{2}[)\]]/, ''), target, published) : null)
   const sibling = siblingEvidence(title, target, published)
   const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))

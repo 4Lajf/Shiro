@@ -351,13 +351,8 @@ export function episodesFromFileName (name, opts = {}) {
   // Scene OVA naming: `Wolfs.Rain.Ova. E29.Multi.mkv` — the number sits after the
   // OVA token with no SxxExx / dashed form.
   if (opts.allowContentExtras) {
-    // The count may also be glued to its kind word (`- OVA1`, `- SP01`, `_-_Special1[CRC]`, `S01OVA02-Title`); `SP` is
-    // the specials' short form. A resolution right after the word (`OVA 720p`) is no count: the number must end there.
-    const afterOva = base.match(/(?:^|[^A-Za-z0-9]|S\d{1,2})(?:OVAs?|OADs?|Specials?|SPs?)(?:[.\s_-]*E?|(?=\d))(\d{1,3})(?:v\d+)?(?![0-9A-Za-z])/i)
-    if (afterOva) {
-      const n = Number(afterOva[1])
-      if (Number.isFinite(n) && n > 0) return [n]
-    }
+    const afterOva = extraKindCount(base)
+    if (afterOva) return [afterOva.count]
     // Season-tagged single OVA: `Mob Psycho 100 S2 OVA.mkv`. Without this, the bare
     // scan latches onto the franchise number (100) and cannot tell S2 OVA from S00E01
     // when both sit in the same parent pack.
@@ -415,9 +410,32 @@ export function episodesFromFileName (name, opts = {}) {
     // Later wins: `Show 2 - 07` is season 2 episode 7, and the episode is the tail.
     found = n
   }
+  // A collection's running index glued by a bare hyphen to the name's end (`07 Show - Title (Kou)-8.mkv`, `06 Show - Title-6.mkv`)
+  // after a name opening with its own count: the opening count is the file's, the index only its place in the folder.
+  const opening = /^\s*0*(\d{1,3})\s+\S/.exec(stem)
+  const runningIndex = /[^\s\d._-]-0*(\d{1,3})$/.exec(base.replace(/\.[a-z0-9]{2,4}$/i, ''))
+  if (opening && runningIndex && found === Number(runningIndex[1]) && Number(opening[1]) > 0) return [Number(opening[1])]
   if (found != null) return [found]
   const bracketed = bracketedEpisode(base)
   return bracketed == null ? [] : [bracketed]
+}
+
+/**
+ * An extra's count after its kind word (`OVA 01`, `Specials 1`, `Wolfs.Rain.Ova. E29`), glued to it too (`- OVA1`, `- SP01`,
+ * `_-_Special1[CRC]`, `S01OVA02-Title`); `SP` is the specials' short form. A resolution right after the word (`OVA 720p`) is
+ * no count: the number must end there. `kind` is the word as written, `start`/`end` where the word and its count stand in
+ * `base`, and `run` whether the count opens a run (`OVAs 01-02`, `OVA 1~3`): the first file of a joined pair as often.
+ *
+ * @param {string} base file name without directories (or one line)
+ * @returns {{ count: number, kind: string, start: number, end: number, run: boolean } | null}
+ */
+export function extraKindCount (base) {
+  const line = String(base || '')
+  const m = /(^|[^A-Za-z0-9]|S\d{1,2})(OVAs?|OADs?|Specials?|SPs?)(?:[.\s_-]*E?|(?=\d))(\d{1,3})(?:v\d+)?(?![0-9A-Za-z])/i.exec(line)
+  const count = m ? Number(m[3]) : 0
+  if (!(count > 0)) return null
+  const end = m.index + m[0].length
+  return { count, kind: m[2], start: m.index + m[1].length, end, run: /^\s*[-–~&+]\s*\d{1,3}(?![\dpi])/i.test(line.slice(end)) }
 }
 
 /** Bare bracketed numbers that are resolutions written without their `p` (`[720]`), never episodes. */
@@ -433,7 +451,7 @@ const BRACKET_RESOLUTION = /^(?:240|360|480|540|576|720)$/
  * @param {string} base file name without directories
  * @returns {number | null}
  */
-function bracketedEpisode (base) {
+export function bracketedEpisode (base) {
   const stem = String(base || '').replace(/\.[a-z0-9]{2,4}$/i, '')
   const found = []
   for (const m of stem.matchAll(/\[([^\]]*)\]/g)) {
