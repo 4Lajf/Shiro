@@ -554,7 +554,11 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
   const runNames = new Set(run.map((at) => base(paths[at])))
   const runName = [...runNames][0]
   const own = base(paths[index])
-  if (runNames.size !== 1 || !runName || ![...(parents[0].titles || []).map(foldAlnum), own].includes(runName)) return null
+  // The run names the parent, by one of its titles (edition words after it: `Show v3`), never a head of it (`Sekirei - 01` beside the
+  // parent `Sekirei: Pure Engagement`: that run is the first season's).
+  const parentNames = (parents[0].titles || []).map(foldAlnum).filter((name) => name.length >= 3)
+  if (runNames.size !== 1 || !runName || !parentNames.some((name) => runName.startsWith(name) &&
+    /^(?:v\d|tv|bd|dvd|hd|remaster(?:ed)?)*$/.test(runName.slice(name.length)))) return null
   const others = run.flatMap(pack.plainNumbers)
   const stated = episodesFromFileName(leafName(paths[index]), { allowContentExtras: true })
   const half = /(?:^|[\s_.(-])\d{1,3}\.5(?=$|[\s_.)\]v-])/.test(leafName(paths[index]))

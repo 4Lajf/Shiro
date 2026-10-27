@@ -206,4 +206,7 @@ assert.notEqual(inspectReal('6793:4', undefined, twinned).cls, 'accepted', '6793
 // The parent's own plain numbers are never the extra's: with the extra's marked file gone, nothing is delivered.
 const unmarked = (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, files: attempt.manifest.files.filter((file) => !/S01e25-25/.test(file.path)) } })
 assert.deepEqual(inspectReal('6793:2', undefined, unmarked).leaves, [], '6793:2 without its counted-on file')
+// A run naming only a head of the parent (`[Kametsu] Sekirei - 01..12` + `Sekirei - OVA` for the special of `Sekirei: Pure Engagement`) is
+// another season's pack: its OVA is that season's.
+refuses('9355:3')
 console.log("PASS real attempts: an extra's lone marked file in its parent's pack (Black Butler, Chobits, Toshokan Sensou, Kaibutsu Oujo); not beside a rival extra, a twin file, or the parent's plain numbers")
