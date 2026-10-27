@@ -492,7 +492,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // one retry-until-served policy for every request the probe makes (in the run and outside it, saved as
 // `transport.outOfRun`), no host deadline / budget / breaker deciding a request, and a request that runs
 // out of patience defers its row instead of giving it a verdict.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v14'
+// v15: verified-selection-v12. An in-band attempt whose fetched manifest reads ambiguous no longer holds the size band.
+// v16: verified-selection-v13. One failed in-band attempt of any non-dead kind (a metadata timeout included) lets the oversized tier
+// run on the next re-pick.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v16'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5427,8 +5430,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v14')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v11')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v16')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v13')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
