@@ -610,6 +610,45 @@ const mixedMovieAndEpisodes = verifyBenchmarkTorrentManifest(
     'TV/Princess Forest - 02.mkv', 'TV/Princess Forest - 03.mkv', 'Movies/Princess Forest (1997).mkv']
     .map(path => ({ path, length: 500000000 })) }, { selectedFileIndexes: [3] })
 assert.ok(!mixedMovieAndEpisodes.conflicts.includes('selected_file_movie_component_only'), 'a separately selected whole film in a mixed pack is not an episodic component')
+{
+  // A film collection numbered by place (`[Anime Time] Kara No Kyoukai - Full Series [All Movie]`: `07 Kara No Kyoukai - Satsujin
+  // Kousatsu (Kou)-8.mkv`): a file whose own name holds the target's or a related film's whole title is that film, not an episode.
+  const garden = { ...moviePartsTarget, title: 'Garden Chapters: Murder Part B', rawSearchTitles: ['Garden Chapters: Murder Part B'],
+    titles: ['Garden Chapters: Murder Part B'], relatedTitles: [{ id: 41, relationType: 'PREQUEL', format: 'MOVIE', titles: ['Garden Chapters: Overlook'] },
+      { id: 42, relationType: 'SEQUEL', format: 'OVA', titles: ['Garden Chapters: Epilogue'] }] }
+  const collection = (name, selected, names = ['01 Garden Chapters - Overlook-1.mkv', '02 Garden Chapters - Murder Part A-2.mkv',
+    '03 Garden Chapters - Lingering Pain-3.mkv', '06.5 Garden Chapters Remix-7.mkv', '07 Garden Chapters - Murder Part B-8.mkv',
+    '08 Garden Chapters - Epilogue-9.mkv']) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: true }, garden,
+    { infoHash: hash, name, files: names.map(path => ({ path: `${name}/${path}`, length: 900000000 })) },
+    { selectedFileIndexes: [names.findIndex(path => path.includes(selected))] })
+  const component = (result) => result.conflicts.includes('selected_file_movie_component_only')
+  const name = '[Grp] Garden Chapters - Full Series [All Movie]'
+  assert.ok(!component(collection(name, 'Murder Part B')), 'the target film by its own title')
+  assert.ok(!component(collection('[Grp] Garden Chapters Collection', 'Murder Part B')), 'the target film by its own title, any package name')
+  assert.ok(!component(collection(name, 'Overlook')), 'a related film by its own title is a film component')
+  // A place number with no film title of the target or a related film stays an episode-like component; so does a title most files
+  // spell (each part named by the film).
+  assert.ok(component(collection(name, 'Lingering Pain')), 'an unrelated title by place number')
+  assert.ok(component(collection(name, 'Murder Part B', ['Garden Chapters Murder Part B - 01.mkv', 'Garden Chapters Murder Part B - 02.mkv',
+    'Garden Chapters Murder Part B - 03.mkv'])), 'parts each named by the film')
+  // The collection wording a package states (`All Movie`, `Movie Series`, `Complete Movies`) with every file a numbered film.
+  for (const pack of ['Princess Forest [All Movie]', 'Princess Forest (Complete Movie Series)', 'Princess Forest Complete Movies']) {
+    const films = movieParts(['Princess Forest Movie 1.mkv', 'Princess Forest Movie 2.mkv', 'Princess Forest Movie 3.mkv'], pack)
+    assert.ok(!films.conflicts.includes('selected_file_movie_component_only'), pack)
+  }
+  // `[BlueLobster] City Hunter - (01-140) (Movies)`: the TV series' 001 is never the film, the film's own heading is.
+  const hunter = { ...moviePartsTarget, title: 'Hunter City: .357 Magnum', rawSearchTitles: ['Hunter City: .357 Magnum'], titles: ['Hunter City: .357 Magnum'],
+    relatedTitles: [{ id: 63, relationType: 'PARENT', format: 'TV', titles: ['Hunter City 2'] }] }
+  const hunterPack = '[Grp] Hunter City - (01-140) (Movies) [1080p] (Batch)'
+  const hunterFiles = ['[Grp] Hunter City - 001 [1080p].mkv', '[Grp] Hunter City - 002 [1080p].mkv', '[Grp] Hunter City - 003 [1080p].mkv',
+    '[Grp] Hunter City the Movie 01 - .357 Magnum [480p].mkv', '[Grp] Hunter City the Movie 02 - Bay City Wars [480p].mkv']
+  const hunterProof = (index) => verifyBenchmarkTorrentManifest({ title: hunterPack, infoHash: hash, isPack: true }, hunter,
+    { infoHash: hash, name: hunterPack, files: hunterFiles.map(path => ({ path: `${hunterPack}/${path}`, length: 900000000 })) }, { selectedFileIndexes: [index] })
+  assert.ok(component(hunterProof(0)), 'the TV episode 001 for the film')
+  assert.notEqual(hunterProof(0).verdict, 'verified', 'the TV episode 001 for the film')
+  assert.ok(!component(hunterProof(3)), 'the film by its own heading')
+  assert.ok(component(hunterProof(4)), 'another film no relation names')
+}
 console.log('mixed dimensions and alias-specific metadata year regressions passed')
 const storyTarget = { ...sourceTarget, title: 'Arbor Forest: Dawn Crusaders', seasonHint: 2,
   rawSearchTitles: ['Arbor Forest: Dawn Crusaders', 'Arbor Forest Part 3: Dawn Crusaders'],

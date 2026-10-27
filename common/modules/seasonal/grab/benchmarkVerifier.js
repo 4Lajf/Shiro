@@ -5199,9 +5199,26 @@ function selectedMovieComponentOnly (target, manifestName, files, selectedFileIn
   if (![1, 2, 3].every(number => numbers.has(number))) return false
   const selectedVideos = selectedFileIndexes.filter(index => videos.some(file => file.index === index))
   if (!selectedVideos.length || selectedVideos.length === videos.length) return false
-  if (!selectedVideos.some(index => Number.isInteger(numbered[videos.findIndex(file => file.index === index)]?.episode))) return false
-  const filmCollection = /\b(?:all\s+movies|movies?\s+\d+\s*[-–~]\s*\d+|film\s+collection|movie\s+collection)\b/i.test(manifestName || '')
-  const separatelyNamedFilms = numbered.every(file => /\b(?:movie|film)\s*[-_.]?\s*(?:0*[1-9]|[IVX]+)\b/i.test(file.basename))
+  const selectedNumbered = selectedVideos.map(index => numbered[videos.findIndex(file => file.index === index)])
+  if (!selectedNumbered.some(file => Number.isInteger(file?.episode))) return false
+  // A file whose own name holds a film's whole title, the target's or a related film's (`07 Kara No Kyoukai - Satsujin Kousatsu
+  // (Kou)-8`, `City Hunter the Movie 01 - .357 Magnum`), is that film, whatever place number it carries: a film component, not an
+  // episode. Not a title another related work (the TV series, an OVA) holds too (`City Hunter - 001` of `City Hunter`), nor one
+  // most of the package's videos spell (`Princess Forest - 01` to `- 04`: the film's parts, each named by the film).
+  const otherKeys = relatedOf(target).filter(relation => formatOf(relation) !== 'MOVIE').flatMap(relation => relation?.titles || []).map(foldAlnum)
+  const videoKeys = numbered.map(file => foldAlnum(file.basename))
+  const filmKeys = [...new Set([...allTargetTitles(target), ...relatedOf(target).filter(relation => formatOf(relation) === 'MOVIE').flatMap(relation => relation?.titles || [])]
+    .map(foldAlnum))].filter(key => key.length >= 6 && !otherKeys.some(other => other.includes(key)) &&
+    videoKeys.filter(name => name.includes(key)).length * 2 < videoKeys.length)
+  const namesFilm = (basename) => { const key = foldAlnum(basename); return filmKeys.some(film => key.includes(film)) }
+  // The target's own title as the listing verifier reads it, past a heading (`City Hunter the Movie 01 - .357 Magnum`).
+  const ownFilm = (path) => {
+    const reading = verifyBenchmarkCandidate({ title: leafName(path), isPack: false }, target)
+    return reading.verdict !== 'contradicted' && reading.evidence.includes('literal_alias') && filmKeys.includes(foldAlnum(reading.matchedAlias || ''))
+  }
+  if (selectedVideos.every((index, i) => selectedNumbered[i] && (namesFilm(selectedNumbered[i].basename) || ownFilm(files[index].path)))) return false
+  const filmCollection = /\b(?:all\s+movies?|(?:complete\s+)?movies?\s+series|complete\s+movies?|movies?\s+\d+\s*[-–~]\s*\d+|film\s+collection|movie\s+collection)\b/i.test(manifestName || '')
+  const separatelyNamedFilms = numbered.every(file => /\b(?:movie|film)\s*[-_.]?\s*(?:0*[1-9]|[IVX]+)\b/i.test(file.basename) || namesFilm(file.basename))
   return !(filmCollection && separatelyNamedFilms)
 }
 

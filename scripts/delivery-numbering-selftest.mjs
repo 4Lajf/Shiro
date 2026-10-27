@@ -3,6 +3,7 @@
 // AutoGrab and the benchmark probe run (`manifestInspection`), from fixtures/deliveryNumbering.corpus.mjs.
 import assert from 'node:assert/strict'
 import { manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import corpus from '../common/modules/seasonal/grab/fixtures/deliveryNumbering.corpus.mjs'
 
 const inspect = (key) => {
@@ -32,3 +33,26 @@ verifies('102663:2', '[Hardsub][EP01][English][39.49 MB][916011AA].mkv', '[Guodo
 // series' episode is never proof of the OVA.
 refused('127363:5', '[EMBER] Tomozaki Season 1+OVA for the OVA')
 console.log('PASS delivery numbering: file-name episode reader (season folder under an extras list, bracketed counts)')
+
+// Film collections: the one file proven (the full oracle on a chosen file), and whether it reads as an episode-like component.
+const proveLeaf = (key, leaf) => {
+  const c = corpus[key]
+  const index = c.manifest.files.findIndex((file) => file.path.split('/').pop().includes(leaf))
+  assert.ok(index >= 0, `${key} ${leaf}`)
+  return verifyBenchmarkTorrentManifest(c.item, structuredClone(c.target), c.manifest, { selectedFileIndexes: [index], catalogReference: c.catalogReference,
+    ...(Array.isArray(c.item.groupListing) ? { groupListing: c.item.groupListing } : {}) })
+}
+const component = (result) => result.conflicts.includes('selected_file_movie_component_only')
+// `[Anime Time] Kara No Kyoukai - Full Series [All Movie]`: `07 Kara No Kyoukai - Satsujin Kousatsu (Kou)-8.mkv` is the film
+// Satsujin Kousatsu (Kou), not an episode; `01 Kara No Kyoukai - Fukan Fuukei-1.mkv`, a film no relation of the target names, stays one.
+assert.ok(!component(proveLeaf('5205:0', '(Kou)-8')), 'Kara no Kyoukai 07 (Kou)')
+assert.ok(component(proveLeaf('5205:0', 'Fukan Fuukei-1')), 'Kara no Kyoukai 01 for Kou')
+// `[BlueLobster] City Hunter - (01-140) (Movies)`: the TV episode 001 is never the film .357 Magnum; the film's own heading reads as
+// the film (AT files the batch under the TV series, which still refuses it).
+const tv = proveLeaf('1474:1', 'City Hunter - 001 ')
+assert.ok(component(tv), 'City Hunter 001 for .357 Magnum')
+assert.notEqual(tv.verdict, 'verified', 'City Hunter 001 for .357 Magnum')
+const film = proveLeaf('1474:1', 'Movie 01 - .357 Magnum')
+assert.ok(!component(film), 'City Hunter the Movie 01 - .357 Magnum')
+assert.notEqual(film.verdict, 'verified', 'City Hunter batch filed under the TV series')
+console.log('PASS delivery numbering: film collections (a file named by a film title is a film component)')
