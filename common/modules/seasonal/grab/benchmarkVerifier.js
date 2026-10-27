@@ -2664,6 +2664,82 @@ function parentCountedExtra (target, line, episode, published) {
   return (!parentNamed || owners.some(closes)) && owners.every((row) => Number(row.id) === Number(target?.anilistId) || closes(row)) ? parent : null
 }
 
+// The kind words an extra's own catalog title closes a serial work's title with (`Show OVA`, `Show Specials`, `Show Special Episode`).
+const CALLED_KIND = /^(?:ova|oad|oav|ona|specials?|specialepisodes?)$/
+// The copy tags a line may close with after an extra's count, unbracketed (`Show OVA 1 BD 1080p x264`).
+const LINE_COPY_WORD = /^(?:\d{3,4}p|\d{3,4}x\d{3,4}|bd(?:rip)?|blu-?ray|web(?:-?dl|-?rip)?|dvd(?:rip)?|hdtv|remux|hevc|avc|x26[45]|h26[45]|av1|xvid|aac|flac|ac3|opus|dts|dual(?:-?audio)?|multi|10-?bit|8-?bit|hi10p?|v\d)$/i
+const KIND_LINE_WORD = String.raw`OVAs?|OADs?|OAVs?|ONAs?|Specials?|SPs?`
+
+/**
+ * An extra called by its serial parent's name and a kind word of its own, as groups file it in the parent's packs (`[Grp] Show - OVA1`,
+ * `Show OVA 01`, `Show Specials - 01`, `Show - SP1`, a one-episode extra's `Show - OVA`), or by that name in TVDB's season zero
+ * (`Show.S00E01.Title`, `Show - S00E01 - Title`). The name is one of the parent's own titles, read whole, that no other work answers to
+ * (the shared-name index lists the parent or the extra alone), and the parent is one of:
+ * - the extra's one serial PREQUEL or PARENT, its other extras known (`extras`);
+ * - a serial work the extra's own catalog title calls it by, that title the work's with a kind word alone after it (`Show OVA` beside
+ *   `Show`, whatever relation AniList files: `TRICKSTER ... OVA` relates its series as a SEQUEL), its other extras unknown or known.
+ * A kind line: the extra's own kind word (its format's, or one an own title spells: `SP` for specials), its count the key and within
+ * the extra's run (no count only for a one-episode extra), no word after it but copy tags; the parent has no other extra out by the line
+ * (any known, unknown publication counting all), which could answer to that word as well.
+ * A season-zero line: TVDB's own number of the key (`mappedSeason` 0, `mappedEpisode`) where ani.zip carries it (a TVDB season other
+ * than zero numbers the key elsewhere); else the parent TVDB's first season (`extrasParentSeasonHint` 1), its extras known, every other
+ * one premiered on a known day after the extra's, so the extra is its first special and the number its key.
+ * Returns `{ parent, alias }` (the parent's title the line spells), else null.
+ */
+function parentKindNamed (target, line, episode, published) {
+  if (!targetIsExtra(target)) return null
+  const wanted = Number(target?.nextEpisode), count = Number(target?.episodes)
+  if (!Number.isInteger(wanted) || wanted < 1 || (count > 0 && wanted > count)) return null
+  const start = instantMs(target?.startAirDate)
+  if (start == null || (published != null && published < start - DAY_MS)) return null
+  let text = leafName(line).replace(/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|ts|wmv|ogm|ogv|flv|rmvb)$/i, '').replace(/_/g, ' ').replace(CHECKSUM_BRACKET, ' ')
+  if (!/\s/.test(text.replace(/^(?:\[[^\]]*\]\s*)+/, '').trim())) text = text.replace(/\./g, ' ')
+  text = text.replace(/^(?:\s*(?:\[[^\]]*\]|【[^】]*】))+/, '').trim()
+  const counted = new RegExp(String.raw`^(.+?)[\s\-–—~:]+(${KIND_LINE_WORD})(?:[\s.#\-–—]*(?:Ep(?:isode)?\.?\s*|E)?|(?=\d))0*(\d{1,3})(?:v\d+)?(?![\dA-Za-z])(.*)$`, 'i').exec(text)
+  const lone = !counted && new RegExp(String.raw`^(.+?)[\s\-–—~:]+(OVA|OAD|OAV|ONA|Specials?)(?![\dA-Za-z])(.*)$`, 'i').exec(text)
+  const zero = !counted && !lone && /^(.+?)[\s\-–—~:.]+S0*0\s*E0*(\d{1,3})(?:v\d+)?(?!\d)(.*)$/i.exec(text)
+  const read = counted || lone || zero
+  if (!read) return null
+  if (counted || lone) {
+    // The extra's own kind: its format's word, or one its own titles spell (`Show Specials` filed as an OVA); `SP` is a special's.
+    const kinds = new Set([{ OVA: 'ova', ONA: 'ona', SPECIAL: 'special' }[formatOf(target)], ...formatKinds(literalTitles(target).join(' '))])
+    const kind = /^sps?$/i.test(read[2]) ? 'special' : [...formatKinds(read[2])][0]
+    const rest = (counted ? read[4] : read[3]).replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】|\{[^}]*\}/g, ' ').split(/[\s\-–—~:,.+]+/).filter(Boolean)
+    if (!kinds.has(kind) || !rest.every((word) => LINE_COPY_WORD.test(word))) return null
+    if (counted ? Number(read[3]) !== wanted || (count > 0 && Number(read[3]) > count) || (episode != null && Number(episode) !== wanted)
+      : count !== 1 || wanted !== 1 || episode != null) return null
+  }
+  const name = read[1].replace(/[\s\-–—~:.]+$/, '').trim()
+  const key = foldAlnum(name)
+  if (key.length < 3) return null
+  const own = literalTitles(target).map(foldAlnum)
+  const serial = relatedOf(target).filter(serialFormat)
+  const lineal = serial.filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType))
+  const calls = (relation) => titlesOf(relation).some((title) => {
+    const head = foldAlnum(title)
+    return head.length >= 3 && own.some((ownKey) => ownKey.startsWith(head) && CALLED_KIND.test(ownKey.slice(head.length)))
+  })
+  const named = serial.filter((relation) => (calls(relation) || (lineal.length === 1 && relation === lineal[0] && Array.isArray(relation.extras))) &&
+    titlesOf(relation).some((title) => foldAlnum(title) === key))
+  if (named.length !== 1) return null
+  const parent = named[0]
+  const others = Array.isArray(parent.extras) ? parent.extras.filter((extra) => Number(extra?.id) !== Number(target?.anilistId)) : null
+  // No other work answers to the name (the shared-name index), nor does another related work spell it; on a season-zero line the
+  // parent's other extras may (`Show OVA`): their premieres below say which special is which.
+  const ids = [Number(parent.id), Number(target?.anilistId), ...(zero && others ? others.map((extra) => Number(extra?.id)) : [])]
+  if (ownershipReadings(name).some((reading) => (sharedNameIndex().get(ownershipKey(reading)) || []).some((row) => !ids.includes(Number(row.id)))) ||
+    relatedOf(target).some((relation) => relation !== parent && titleAny(relation, (title) => foldAlnum(title) === key))) return null
+  if (!zero) return others?.some((extra) => !premieredAfter(extra, published)) ? null : { parent, alias: titlesOf(parent).find((title) => foldAlnum(title) === key) }
+  const number = Number(read[2])
+  // TVDB orders its specials by air: the parent's other extras premiered after the key aired (its start for the first) come after it.
+  const keyAired = wanted === 1 ? start : instantMs(target?.episodeAirDate)
+  if (target?.mappedSeason != null && target.mappedSeason !== '') {
+    if (Number(target.mappedSeason) !== 0 || Number(target.mappedEpisode) !== number) return null
+  } else if (number !== wanted || Number(target?.extrasParentSeasonHint) !== 1 || !others || keyAired == null ||
+    !others.every((extra) => Number(extra?.premiered) > 19000100 && premiereWindow(extra)[0] > Math.max(start, keyAired) + DAY_MS)) return null
+  return { parent, alias: titlesOf(parent).find((title) => foldAlnum(title) === key) }
+}
+
 function extraRunOutrunsName (target, files, selected, published) {
   const count = Number(target?.episodes)
   if (!targetIsExtra(target) || !(count > 0) || !selected.length) return false
@@ -4129,6 +4205,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // An extra numbered on past its one serial parent's run (`Show - 13 (OVA)` after a 12-episode `Show`): the count names it.
   const parentCount = !Number.isFinite(statedSeason) && !fileEpisodes && parentCountedExtra(target, title, episode, published)
   if (parentCount && (!evidence || evidence.kind === 'literal_alias')) evidence = { kind: 'counted_name', alias: evidence?.alias ?? parentCount.titles?.[0] ?? null }
+  // An extra called by its serial parent's name and its own kind word (`Show - OVA1`, `Show Specials - 01`), or filed under that name in
+  // TVDB's season zero (`Show S00E01`): the parent's other extras settle it (`parentKindNamed`).
+  const parentKind = !evidence && !pack && !span && !fileEpisodes && parentKindNamed(target, title, episode, published)
+  if (parentKind) evidence = { kind: 'parent_kind_name', alias: parentKind.alias }
   const seasonSpan = releaseSeasonSpan(title)
   // A part closing the episode's title after the number (`Dororo - 06 - The Story of the Moriko Song, Part 2`) is the story's, no
   // installment the release states.
@@ -4337,7 +4417,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const bound = sourceBoundTargets.has(target) || sourceIdPinned
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
+  if (evidence && !countedName && !parentCount && !parentKind && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
