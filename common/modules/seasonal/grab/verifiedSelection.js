@@ -621,3 +621,35 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
   }
   return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
 }
+
+/** Torrent-walk endings an NZB of the pool may still answer: the walk ran out of torrents it could deliver. */
+const NZB_FALLBACK_ENDINGS = Object.freeze(['no_seeders', 'candidate_pool_exhausted', 'no_valid_candidates', 'delivery_attempt_limit',
+  'no_acceptable_release', 'no_verified_release', 'repeated_candidate_hash', 'over_size_band'])
+/** Walk outcomes that prove a torrent's files wrong or unsafe, or its listing deleted: an NZB posting it is no copy either. */
+const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'not_trusted'])
+
+/**
+ * After a torrent walk that delivered nothing, screen the pool's NZB rows as the first pick's screen would (`screenNzbDelivery`):
+ * a dead or unproven swarm says nothing about the Usenet post of the same files, which Anime Tosho's file list must prove. Only a walk
+ * that ran out of deliverable torrents falls back (never one waiting on nyaa or on an in-band torrent still pending), and an NZB
+ * posting a torrent the walk proved wrong, unsafe or deleted stays out. Returns the screen's result, or null when nothing applies.
+ *
+ * @param {{ walk: any, items: any[], target: any, settings: any, ledger?: any, confirmExists: Function, fetchListedFiles?: Function | null,
+ *   fullPoolResult?: any, picker?: Function }} opts
+ */
+export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
+  picker = pickAcceptableRelease }) {
+  if (!walk || walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))) return null
+  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it.
+  if (walk.reason === 'over_size_band' && walk.sizeBandHold !== 'undeliverable') return null
+  const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
+    .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
+  const nzbs = (Array.isArray(items) ? items : []).filter((item) => item?.kind === 'nzb' &&
+    !disqualified.has(String(item.infoHash || '').toLowerCase()))
+  if (!nzbs.length) return null
+  const fullPoolFallbackLanguage = !!(fullPoolResult?.ok && fullPoolResult.item?.fallbackLanguage)
+  const initialResult = await picker(nzbs, target, settings,
+    repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize }))
+  if (!initialResult?.ok || initialResult.item?.kind !== 'nzb') return null
+  return screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker })
+}

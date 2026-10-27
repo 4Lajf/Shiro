@@ -17,7 +17,7 @@ import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
-import { selectVerifiedRelease, screenNzbDelivery, privateTrackerOnlyOutcome } from './verifiedSelection.js'
+import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome } from './verifiedSelection.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
@@ -613,16 +613,16 @@ async function processTargetBody (target, settings, opts, stats) {
   // The search listing the pick saw: a group's own rows say how it numbers the work (`groupListing`).
   const listingTitles = deliveryPool.map((row) => row?.title)
   let walkInitial = result
+  // The file list Anime Tosho catalogues for the torrent an NZB posts (its exact-hash record).
+  const fetchListedFiles = async (/** @type {any} */ item) => (await SEASONAL.toshoByHash([item.infoHash]))?.rows
+    ?.find((/** @type {any} */ row) => row?.listedFiles?.infoHash === String(item.infoHash || '').toLowerCase())?.listedFiles ?? null
   // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check
   // on the listing it was posted from. A deleted one is refused with its whole listing and
   // the pick moves on (a torrent re-pick then takes the verified walk below); one nyaa cannot
   // vouch for right now waits for the next poll.
   if (activeItem.kind === 'nzb') {
     const screened = await screenNzbDelivery({
-      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists,
-      // The file list Anime Tosho catalogues for the torrent the NZB posts (its exact-hash record).
-      fetchListedFiles: async (/** @type {any} */ item) => (await SEASONAL.toshoByHash([item.infoHash]))?.rows
-        ?.find((/** @type {any} */ row) => row?.listedFiles?.infoHash === String(item.infoHash || '').toLowerCase())?.listedFiles ?? null
+      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists, fetchListedFiles
     })
     const screenAttempts = screened.attempts.map(attempt => ({
       title: attempt.result?.item?.title,
@@ -714,7 +714,18 @@ async function processTargetBody (target, settings, opts, stats) {
       if (verified.privatelyAvailable?.length) dbg.privatelyAvailable = verified.privatelyAvailable
     }
     privatelyAvailable = verified.privatelyAvailable || []
-    if (!verified.ok) {
+    // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
+    // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
+    const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
+      ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result })
+    if (dbg && nzbFallback) {
+      dbg.nzbFallbackAttempts = nzbFallback.attempts.map(attempt => ({ title: attempt.result?.item?.title, decision: attempt.decision,
+        reason: attempt.reason, source: attempt.existence?.url || null }))
+    }
+    if (nzbFallback?.ok) {
+      activeResult = nzbFallback.result
+      activeItem = nzbFallback.result.item
+    } else if (!verified.ok) {
       stats.skipped++
       // A walk that ends at over_size_band downloaded nothing; it gets its own reason so the
       // user is not told a torrent completed, and the walk's sizeBandHold says whether a
@@ -745,10 +756,11 @@ async function processTargetBody (target, settings, opts, stats) {
         activeDebugTargets?.push(dbg)
       }
       return
+    } else {
+      activeResult = verified.result
+      activeItem = verified.inspection.hydratedItem || activeResult.item
+      preparedPayload = verified.inspection.preparedPayload
     }
-    activeResult = verified.result
-    activeItem = verified.inspection.hydratedItem || activeResult.item
-    preparedPayload = verified.inspection.preparedPayload
   }
 
   stats.matched++

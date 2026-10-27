@@ -59,7 +59,7 @@ const { createHostCircuitBreaker, hostBreakerFailureKind } = await import('../el
 const { mergeByHash } = await import('../common/modules/seasonal/grab/mergeByHash.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { fetchSeederScrape, seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
-const { selectVerifiedRelease, screenNzbDelivery, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { expandTsukihimeRows } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost, cascadeSearch, resetHostBreakers, nyaaHealthForTest, settleNyaaSearchesForTest } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
@@ -1157,6 +1157,33 @@ await ok('NZB delivery: a deleted source refuses the NZB and its torrent, and th
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.reason, 'candidate_pool_exhausted')
   assert.equal(reasonInfo('nyaa_deleted').label, 'Release was deleted on Nyaa')
+})
+
+await ok('NZB fallback: a walk that ran out of deliverable torrents screens the pool\'s NZBs, never one it proved wrong', async () => {
+  const { t1, n1, t2, n2 } = nzbPool
+  const picker = async pool => ({ ok: true, item: pool[0] })
+  const attempt = (item, reason) => ({ result: { item }, reason })
+  // t1's swarm is dead: its Usenet post of the same files is screened and delivered.
+  const dead = { ok: false, reason: 'no_seeders', attempts: [attempt(t1, 'dead_swarm')] }
+  const delivered = await screenNzbFallback({ walk: dead, items: [t1, n1, t2], target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker })
+  assert.equal(delivered.ok, true)
+  assert.equal(delivered.result.item, n1)
+  // t1's files contradicted the target: its NZB stays out, the next NZB is screened.
+  const wrong = { ok: false, reason: 'candidate_pool_exhausted', attempts: [attempt(t1, 'contradicted_delivery')] }
+  const next = await screenNzbFallback({ walk: wrong, items: [t1, n1, t2, n2], target: nzbTarget, confirmExists: countingExistence({ 2: 200 }).check, picker })
+  assert.equal(next.result.item, n2)
+  // A deleted listing on nyaa refuses the fallback NZB as it would a first pick.
+  const deleted = await screenNzbFallback({ walk: dead, items: [t1, n1], target: nzbTarget, confirmExists: countingExistence({ 1: 404 }).check, picker })
+  assert.equal(deleted.ok, false)
+  // No fallback: a delivered walk, one waiting on nyaa, one held by an in-band torrent still pending, or a pool without NZBs.
+  for (const walk of [{ ok: true }, { ok: false, reason: 'existence_unconfirmed' }, { ok: false, reason: 'over_size_band', sizeBandHold: 'attempt' }]) {
+    assert.equal(await screenNzbFallback({ walk, items: [t1, n1], target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker }), null)
+  }
+  assert.equal(await screenNzbFallback({ walk: dead, items: [t1, t2], target: nzbTarget, confirmExists: countingExistence({}).check, picker }), null)
+  // An in-band NZB the walk could not attempt held the band: it is what the fallback screens.
+  const held = await screenNzbFallback({ walk: { ok: false, reason: 'over_size_band', sizeBandHold: 'undeliverable', attempts: [] }, items: [t1, n1],
+    target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker })
+  assert.equal(held.result.item, n1)
 })
 
 await ok('NZB delivery: a screen ending on a listing refusal ends for that reason, not a deletion', async () => {
