@@ -227,6 +227,10 @@ export async function buildGrabWorkQueue (opts = {}) {
         idMal: media.idMal,
         titles,
         searchQueries,
+        // The catalog titles the searches start from, as the benchmark probe sets them (the baseline search's own
+        // catalog titles read them).
+        searchPriority,
+        mappingTitles,
         progress,
         nextEpisode,
         latestAired,
@@ -253,6 +257,10 @@ export async function buildGrabWorkQueue (opts = {}) {
         resolution: settings.resolution,
         cover,
         displayTitle,
+        // The primary romaji and English titles, as the benchmark probe sets them: the verifier reads them as the target's
+        // own primary names (`displayTitle` follows the user's title language).
+        title: media.title?.romaji || undefined,
+        english: media.title?.english || undefined,
         mappedEpisode: mappedEpisode ?? undefined,
         absoluteEpisode: absoluteEpisode ?? undefined,
         absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
