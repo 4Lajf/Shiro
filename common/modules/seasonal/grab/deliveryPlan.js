@@ -830,6 +830,17 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         return chosen(proven[0].selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])], proven[0])
       }
     }
+    // A multi-episode extra numbered as a run of its own (`Carnival Phantasm/[DB]Carnival Phantasm_-_01`, its specials beside it or in
+    // `Extras/`): when the extra's reading proved nothing, the plain numbered selection, of which exactly one file the full oracle
+    // proves alone. A one-episode extra keeps its kind's reading: a plain `- 01` beside it is its parent's episode 1.
+    if (!filenameVerified && selectionOpts.extrasTarget && Number(opts.target?.episodes) > 1 && opts.target && opts.candidate) {
+      const plainSelection = seasonalWantedFileSelection(names, wantedEpisodes, { ...selectionOpts, extrasTarget: false, extrasKind: null })
+      const proven = plainSelection.selectedFileIndexes.filter((index) => proveFiles([index]).verdict === 'verified')
+      if (proven.length === 1) {
+        return chosen(proven, [...new Set([...filenameSelection.rejectedFileIndexes, ...plainSelection.rejectedFileIndexes,
+          ...plainSelection.selectedFileIndexes])].filter((index) => index !== proven[0]))
+      }
+    }
     // A torrent holding a single video has nothing else to deliver: when the filename reader finds no episode in it (a film, a
     // four-digit episode), reads the requested one or the file states a range holding it (`- 376-377`), it is selected whenever the
     // full manifest oracle proves it for the requested episode. Never turn an empty multi-episode selection or a multi-video pack into

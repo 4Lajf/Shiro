@@ -131,3 +131,13 @@ assert.equal(prologueFirstKey(realTarget('112033:2')), false, 'Zenonzard prologu
 accepts('20657:1', '[FFF] Saenai Heroine no Sodatekata - 00 [BD][1080p-FLAC][77E75F7F].mkv')
 refuses('112033:2')
 console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one AniList catalogues apart (Zenonzard Episode 0)')
+
+// A multi-episode extra numbered as a plain run (the 12-episode OVA `[UTW]_Carnival_Phantasm_-_01`, its specials beside it): when the
+// extra's reading proves nothing, the plain numbered file the oracle proves alone. A one-episode special keeps its kind's reading: in
+// `[Erai-raws] Tian Guan Ci Fu - 01 ~ 11`, `- 01` is the series' episode 1, never the Special.
+accepts('10012:1', '[UTW]_Carnival_Phantasm_-_01_[BD][h264-1080p_FLAC][AD3F6682].mkv')
+refuses('126356:0')
+assert.notDeepEqual(inspectReal('126356:0').leaves, ['[Erai-raws] Tian Guan Ci Fu - 01 [720p][Multiple Subtitle][D9DEC4E1].mkv'], 'Tian Guan Ci Fu - 01')
+// (The episode count is what keeps it so: read as a two-episode extra, the same pack would yield its `- 01`.)
+assert.deepEqual(inspectReal('126356:0', (target) => ({ ...target, episodes: 2 })).leaves, ['[Erai-raws] Tian Guan Ci Fu - 01 [720p][Multiple Subtitle][D9DEC4E1].mkv'])
+console.log('PASS real attempts: a multi-episode extra numbered plainly (Carnival Phantasm); not a one-episode special (Tian Guan Ci Fu)')
