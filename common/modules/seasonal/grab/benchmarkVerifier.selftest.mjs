@@ -270,8 +270,18 @@ const sourceReference = {
     verifyBenchmarkTorrentManifest(candidate, inputTarget, input, { selectedFileIndexes: indexes,
       catalogReference: reference && { ...reference, url: animetoshoCatalogReferenceUrl(candidate) } })
   assert.equal(proof().verdict, 'verified', 'variable second bracket is an evidenced encoder-group slot')
-  assert.notEqual(proof(manifest, { ...sourceReference,
-    json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'verified')
+  // A row filing a torrent of several videos under another work is unavailable as evidence (a pack of several works is filed under one
+  // of them): neither a conflict nor a doubt, the files still proving the target by their own names. A single video's row names its work.
+  const otherAid = { ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }
+  const packRow = proof(manifest, otherAid)
+  assert.equal(packRow.verdict, 'verified', 'a pack row naming another work')
+  assert.equal(packRow.catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.ok(!packRow.conflicts.includes('catalog_reference_wrong_work') && !packRow.uncertainties.some((doubt) => doubt.startsWith('catalog_reference')))
+  const lone = { ...manifest, files: manifest.files.slice(0, 1) }
+  assert.equal(proof(lone).verdict, 'verified', 'the lone video under its own row')
+  assert.ok(proof(lone, otherAid).conflicts.includes('catalog_reference_wrong_work'), 'a lone video filed under another work')
+  assert.notEqual(proof({ ...manifest, files: manifest.files.map((file, index) => index === 0
+    ? { ...file, path: `${base}[Repack]_[Old-m.3.3.w]_Other Work_Ep01.mkv` } : file) }, otherAid).verdict, 'verified', 'a pack row naming another work, the file too')
   assert.notEqual(proof(manifest, sourceReference, sourceTarget, [1]).verdict, 'verified')
   assert.notEqual(proof({ ...manifest, files: manifest.files.map((file, index) => index === 0
     ? { ...file, path: `${base}[Repack]_[Side Story]_Arbor_Ep01.mkv` } : file) }).verdict, 'verified')
@@ -756,17 +766,29 @@ for (const path of ['Arbor Forest S01 + S02/Arbor Forest 2 - 01.mkv', 'Arbor For
   assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }, collectionReference, {},
     collectionCandidate, { ...collectionTarget, rawSearchTitles: ['Arbor Forest Next', 'Arbor Forest 2'], titles: ['Arbor Forest Next', 'Arbor Forest 2'] }).verdict, 'verified', path)
 }
-assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'contradicted')
+// With no ani.zip receipt the pack's row names no validated base: a torrent of several videos filed under another work is unavailable
+// as evidence and the file proves the target by its own name; a lone video so filed stays contradicted.
+assert.equal(collectionProof(collectionManifest, sourceReference).catalogConflict?.reason, 'multi_video_catalog_mismatch')
+assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'verified')
+assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, sourceReference, { selectedFileIndexes: [0] }).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'verified', 'the lone sequel file names its own season')
 assert.equal(collectionProof(collectionManifest, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'base episode cannot become requested sequel')
 assert.equal(collectionProof(collectionManifest, collectionReference, { wholePackFallback: true }).verdict, 'contradicted')
 assert.equal(collectionProof(collectionManifest, collectionReference, { usedFileIndexHint: true }).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, name: 'Arbor Forest Next' }, collectionReference, {},
   { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'verified', 'a release named as the sequel, its file stating the season')
-assert.equal(collectionProof(collectionManifest, { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
-  json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }).verdict, 'contradicted')
-assert.equal(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate,
-  { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }).verdict, 'contradicted')
+// A row naming neither the target nor its validated base (the receipt files the prequel elsewhere; no prequel at all): for a pack of
+// several videos it is unavailable as evidence, the file proving the target by its own name; a lone video so filed stays contradicted.
+const elsewhere = { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
+  json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }
+const noPrequel = { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }
+const loneSequel = { ...collectionManifest, files: [collectionManifest.files[1]] }
+for (const [reference, inputTarget] of [[elsewhere, collectionTarget], [collectionReference, noPrequel]]) {
+  const packRow = collectionProof(collectionManifest, reference, {}, collectionCandidate, inputTarget)
+  assert.equal(packRow.verdict, 'verified')
+  assert.equal(packRow.catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.equal(collectionProof(loneSequel, reference, { selectedFileIndexes: [0] }, collectionCandidate, inputTarget).verdict, 'contradicted')
+}
 for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S01E02.mkv',
   'Arbor Forest S01 + S02/OVA/Arbor Forest Next S02E01.mkv']) {
   assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }).verdict, 'verified', path)
@@ -870,8 +892,12 @@ console.log('selected extra versus related-series regressions passed')
     options = {}, inputCandidate = candidate) => verifyBenchmarkTorrentManifest(inputCandidate, inputTarget,
       inputManifest, { selectedFileIndexes: [0], catalogReference: reference, ...options })
   assert.equal(check().verdict, 'verified')
-  assert.notEqual(check(base, manifest, { ...sourceReference,
-    json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'verified')
+  // A row filing the pack under another work is unavailable as evidence (the files' own names decide, as with no row); a lone video's
+  // row so filed still contradicts it.
+  const otherAid = { ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }
+  assert.equal(check(base, manifest, otherAid).verdict, check(base, manifest, null).verdict)
+  assert.equal(check(base, manifest, otherAid).catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.equal(check(base, { ...manifest, files: manifest.files.slice(0, 1) }, otherAid).verdict, 'contradicted')
   assert.notEqual(check({ ...base, relatedTitles: [...base.relatedTitles,
     { id: 3, relationType: 'PREQUEL', format: 'TV', titles: ['Arbor TV'] }] }, manifest, null).verdict, 'verified',
   'without a source binding, a series answering to the name keeps its episode 01')
@@ -905,8 +931,12 @@ console.log('selected extra versus related-series regressions passed')
       { selectedFileIndexes, catalogReference: inputReference })
   assert.equal(check().verdict, 'verified')
   assert.equal(verifySeasonalRuntimeFileMapping(candidate, ona, manifest, 0, { catalogReference: reference }).verdict, 'verified')
-  assert.equal(check(ona, manifest, { ...reference,
-    json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
+  // Filed under another work, the pack's row is unavailable as evidence: the files' names decide as with no row; a lone video's row still
+  // contradicts it.
+  const otherAid = { ...reference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }
+  assert.equal(check(ona, manifest, otherAid).verdict, check(ona, manifest, null).verdict)
+  assert.equal(check(ona, manifest, otherAid).catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.equal(check(ona, { ...manifest, files: manifest.files.slice(0, 1) }, otherAid).verdict, 'contradicted')
   assert.notEqual(check(ona, { ...manifest, files: manifest.files.map(file => ({
     ...file, path: file.path.replace(/S01/g, 'S02') })) }).verdict, 'verified')
   assert.equal(check(ona, manifest, reference, [1]).verdict, 'contradicted')

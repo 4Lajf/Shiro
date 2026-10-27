@@ -5750,7 +5750,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // (`baseFiledNamed`); otherwise it stays a contradiction.
   const prequelMapping = readPrequelBaseMapping(opts.catalogReference, candidate, originalTarget, manifest)
   const prequelAssignment = prequelMapping?.status === 'matched' ? prequelMapping : null
-  if (reference.proof?.status === 'mismatch' && !prequelAssignment) conflicts.push('catalog_reference_wrong_work')
+  // A torrent of several videos filed under another work names no file's: AnimeTosho files a pack of several works (`Show + OVA +
+  // Movie`, `Show 1+2`, a sequel's season numbered on) under one of them. The row is unavailable as evidence, neither a conflict nor a
+  // doubt; the selected file must still prove the target by its own name. A single video's row still names its work.
+  const packMismatch = reference.proof?.status === 'mismatch' && files.filter((file) => isDeliveryVideoPath(file.path)).length > 1
+  if (reference.proof?.status === 'mismatch' && !prequelAssignment) { if (!packMismatch) conflicts.push('catalog_reference_wrong_work') }
   else if (reference.proof && reference.proof.status !== 'matched' && !prequelAssignment) uncertainties.push(`catalog_reference_${reference.proof.status}`)
 
   if (!manifest) {
@@ -6061,7 +6065,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // A base-work row the selected file names the target past (`baseNamed`) neither corroborates nor contradicts: it is unavailable as
   // evidence, and every other gate decides on the independently proven file alone.
   const catalogConflict = prequelAssignment && selectedVideo[0]?.baseNamed ? { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
-    anidbAid: reference.proof.anidbAid, baseAnilistId: prequelAssignment.baseAnilistId, baseAnidbAid: prequelAssignment.baseAnidbAid } : null
+    anidbAid: reference.proof.anidbAid, baseAnilistId: prequelAssignment.baseAnilistId, baseAnidbAid: prequelAssignment.baseAnidbAid }
+    : packMismatch && !prequelAssignment ? { status: 'unavailable', reason: 'multi_video_catalog_mismatch', anidbAid: reference.proof.anidbAid } : null
   if (prequelAssignment && !catalogConflict) conflicts.push('catalog_reference_wrong_work')
   // Two selected files stating the same episode from different folders (`Part 1/- 03` and `Part 2/- 03`, `Disc 1/- 02` and `Disc 2/-
   // 02`, `Show/- 07` and `Show (2007)/- 07`) are two episodes, whichever of them the target's is; unless the folders differ only by

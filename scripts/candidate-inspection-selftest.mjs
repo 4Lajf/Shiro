@@ -210,3 +210,15 @@ assert.deepEqual(inspectReal('6793:2', undefined, unmarked).leaves, [], '6793:2 
 // another season's pack: its OVA is that season's.
 refuses('9355:3')
 console.log("PASS real attempts: an extra's lone marked file in its parent's pack (Black Butler, Chobits, Toshokan Sensou, Kaibutsu Oujo); not beside a rival extra, a twin file, or the parent's plain numbers")
+
+// AnimeTosho files a torrent of several works under one of them (`[MC] Trinity Seven + OVA`, filed under the series): for a torrent of
+// more than one video the row is unavailable as evidence, neither a conflict nor a doubt, and the file proves the target by its own name
+// (`Trinity.Seven.S01E13`, the OVA counted on past the 12 episodes). A lone video filed under another work stays contradicted
+// (`[Hall_of_C] ... A Will Eternal S2 - Episode 53`, and the OVA's file alone).
+accepts('21064:3', 'Trinity.Seven.S01E13.v2.1080p-Hi10p.BluRay.FLAC2.0.x264-MC [5D9F80D5].mkv')
+assert.equal(inspectReal('21064:3').verification.catalogConflict?.reason, 'multi_video_catalog_mismatch')
+refuses('137742:1')
+assert.ok(inspectReal('137742:1').verification.conflicts.includes('catalog_reference_wrong_work'), '137742:1 lone video')
+const loneOva = (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, files: attempt.manifest.files.filter((file) => /S01E13/.test(file.path)) } })
+assert.ok(inspectReal('21064:3', undefined, loneOva).verification.conflicts.includes('catalog_reference_wrong_work'), '21064:3 as a lone video')
+console.log('PASS real attempts: a multi-video torrent filed under another work leaves it to the files (Trinity Seven + OVA); a lone video so filed stays contradicted')

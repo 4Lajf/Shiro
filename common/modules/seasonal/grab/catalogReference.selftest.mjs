@@ -100,6 +100,11 @@ for (const changedTarget of [collectionTarget, { ...sequelTarget, seasonHint: 1 
   assert.equal(needsPrequelBaseMapping(mismatch, candidate, changedTarget, manifest), true, 'a sole-TV-prequel sequel whatever its season fact')
 }
 assert.equal(needsPrequelBaseMapping(mismatch, candidate, sequelTarget, manifest), true)
+// An ONA base is a serial base too: an ONA sequel of a sole ONA prequel, an OVA of a sole ONA parent.
+for (const changedTarget of [{ ...sequelTarget, format: 'ONA', relatedTitles: sequelTarget.relatedTitles.map((relation) => ({ ...relation, format: 'ONA' })) },
+  { ...sequelTarget, format: 'OVA', relatedTitles: [{ id: 42, format: 'ONA', relationType: 'PARENT' }] }]) {
+  assert.equal(needsPrequelBaseMapping(mismatch, candidate, changedTarget, manifest), true, `${changedTarget.format} of an ONA base`)
+}
 const prequelEnriched = await enrichBaseSeriesMapping(mismatch, candidate, sequelTarget, manifest, { fetchImpl: mappingFetch })
 assert.equal(mappingRequests, 2)
 assert.deepEqual(readPrequelBaseMapping(prequelEnriched, candidate, sequelTarget, manifest),
@@ -352,9 +357,13 @@ for (const bad of [receipt(html().replace(hash, 'b'.repeat(40))), { ...reference
 assert.equal(readCatalogReference(receipt(html(100)), candidate, target, manifest).status, 'mismatch')
 assert.equal(verifyBenchmarkTorrentManifest(candidate, target, manifest,
   { selectedFileIndexes: [0], catalogReference: receipt(html(100)) }).verdict, 'contradicted')
-assert.deepEqual(seasonalManifestDeliverySelection(target, candidate.title,
-  { ...manifest, files: [{ path: 'Kimi no Na wa. - 01.mkv', length: 1000000 }] },
-  { candidateGuid: candidate.guid, catalogReference: receipt(html(100)) }).selectedFileIndexes, [])
+// A torrent-level contradiction (the catalog row naming another work) keeps the file the names chose: only a selected file's own
+// contradiction rejects the choice, and the delivery stays refused by the verifier.
+const otherWork = { ...manifest, files: [{ path: 'Kimi no Na wa. - 01.mkv', length: 1000000 }] }
+const otherWorkDelivery = seasonalManifestDeliverySelection(target, candidate.title, otherWork,
+  { candidateGuid: candidate.guid, catalogReference: receipt(html(100)) })
+assert.deepEqual(otherWorkDelivery.selectedFileIndexes, [0])
+assert.equal(verifyBenchmarkTorrentManifest(candidate, target, otherWork, { ...otherWorkDelivery, catalogReference: receipt(html(100)) }).verdict, 'contradicted')
 assert.equal(readCatalogReference(receipt(html().replace('Release notes', 'https://myanimelist.net/anime/100/Other')),
   candidate, target, manifest).status, 'ambiguous')
 const commentOnly = html().replace('https://myanimelist.net/anime/32281/Kimi_no_Na_wa', 'No catalog reference') +

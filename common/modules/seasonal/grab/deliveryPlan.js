@@ -791,14 +791,11 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
       const verification = proveFiles(filenameSelection.selectedFileIndexes)
       filenameVerified = verification.verdict === 'verified'
-      const contradicts = verification.conflicts.some(conflict => {
-        // Path-only callers do not have torrent metadata yet. Missing metadata
-        // is not a work contradiction; supplied malformed metadata still vetoes.
-        if (conflict === 'manifest_infohash_invalid' && !opts.candidate.infoHash && !manifest?.infoHash) return false
-        if (conflict === 'delivery_selected_video_has_invalid_length' &&
-            filenameSelection.selectedFileIndexes.every(index => files[index]?.length == null)) return false
-        return true
-      })
+      // Only a selected file's own contradiction (`selected_file_*`, `delivery_selected_*`) rejects the choice: a torrent-level one (its
+      // name, its catalog row, its hash) says nothing of which of its files is the target's, and still refuses the delivery in the
+      // verifier. Path-only callers do not have file lengths yet: a missing length is no contradiction there.
+      const contradicts = verification.conflicts.some(conflict => /^(?:selected_file|delivery_selected)_/.test(conflict) &&
+        !(conflict === 'delivery_selected_video_has_invalid_length' && filenameSelection.selectedFileIndexes.every(index => files[index]?.length == null)))
       if (contradicts) {
         // A local episode number can point into the wrong season of an absolute batch. Remove contradicted choices before trying frozen
         // alternatives; recovery below still requires one fully verified replacement file.
