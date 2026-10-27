@@ -148,13 +148,14 @@ const component = (result) => result.conflicts.includes('selected_file_movie_com
 assert.ok(!component(proveLeaf('5205:0', '(Kou)-8')), 'Kara no Kyoukai 07 (Kou)')
 assert.ok(component(proveLeaf('5205:0', 'Fukan Fuukei-1')), 'Kara no Kyoukai 01 for Kou')
 // `[BlueLobster] City Hunter - (01-140) (Movies)`: the TV episode 001 is never the film .357 Magnum; the film's own heading reads as
-// the film (AT files the batch under the TV series, which still refuses it).
+// the film. AT files the batch under the TV series; a multi-video catalog mismatch leaves it to the files (467168be), so the film's
+// own file verifies while the TV episode stays refused.
 const tv = proveLeaf('1474:1', 'City Hunter - 001 ')
 assert.ok(component(tv), 'City Hunter 001 for .357 Magnum')
 assert.notEqual(tv.verdict, 'verified', 'City Hunter 001 for .357 Magnum')
 const film = proveLeaf('1474:1', 'Movie 01 - .357 Magnum')
 assert.ok(!component(film), 'City Hunter the Movie 01 - .357 Magnum')
-assert.notEqual(film.verdict, 'verified', 'City Hunter batch filed under the TV series')
+assert.equal(film.verdict, 'verified', 'City Hunter the Movie 01 - .357 Magnum in a batch filed under the TV series')
 console.log('PASS delivery numbering: film collections (a file named by a film title is a film component)')
 
 // Episode-only files under a folder naming a seasonless target: `[WEB] Love Between Fairy and Devil - Season 1` (Cang Lan Jue, an ONA
