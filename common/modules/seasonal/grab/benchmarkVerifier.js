@@ -2144,25 +2144,6 @@ function ownOneEpisodeWorkNamed (target, evidence) {
     !related.map(bare).some((other) => other && (own === other || other.startsWith(own) || (own.startsWith(other) && own.length - other.length < 4)))
 }
 
-/** A catalog title closed by the target's own format in parentheses (`BASTARD!!: Ankoku no Hakaishin (ONA)`). */
-const OWN_FORMAT_TAG = /\s*\(\s*(TV|TV_SHORT|ONA|OVA|SPECIAL|MOVIE)\s*\)\s*$/i
-
-/**
- * The target's titles without the parenthesised format tag AniList closes a title with to tell it from a same-name entry
- * (`BASTARD!!: Ankoku no Hakaishin (ONA)` beside the 1992 OVA), nor the normalized spellings that tag leaves as a trailing word
- * (`bastard ankoku no hakaishin ona`): the tag states the format the target already has, never a parent the title adds a kind to.
- * Only the target's own format is such a tag; a title running on past it, or closing in a kind word of its own, keeps that word.
- */
-function ownFormatTagFreeTitles (target) {
-  const format = formatOf(target)
-  const titles = (target?.titles || []).map((title) => String(title || ''))
-  const tagged = titles.filter((title) => OWN_FORMAT_TAG.exec(title)?.[1].toUpperCase() === format)
-  if (!tagged.length) return titles
-  const taggedKeys = new Set(tagged.map(foldAlnum))
-  return [...new Set([...titles.filter((title) => !taggedKeys.has(foldAlnum(title))),
-    ...tagged.map((title) => title.replace(OWN_FORMAT_TAG, '').trim())])].filter(Boolean)
-}
-
 export function seasonalTargetIsExtra (target) {
   const format = formatOf(target)
   if (format === 'OVA' || format === 'SPECIAL') return true
@@ -2172,7 +2153,7 @@ export function seasonalTargetIsExtra (target) {
   const episodes = Number(target?.episodes)
   if (!Number.isInteger(episodes) || episodes < 2) return true
   if (Number(target?.extrasParentSeasonHint) > 0) return true
-  if (extrasParentTitles(ownFormatTagFreeTitles(target)).length > 0) return true
+  if (extrasParentTitles(target?.titles || []).length > 0) return true
   // A parent it shares its name with (`Show Mini` under `Show`); one of another name is its franchise's (`Fate/kaleid liner
   // Prisma☆Illya` under `Fate/stay night`), and the ONA a series of its own.
   const bases = titlesOf(target).map((title) => canonicalTitle(title).base).filter((base) => base.length >= 3)

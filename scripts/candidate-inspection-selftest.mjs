@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { classifyDeliveryInspection, inspectCandidateManifest, inspectedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { seasonalWantedFileSelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
-import { seasonalTargetIsExtra } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import { prologueFirstKey } from '../common/modules/seasonal/grab/episodeMapping.js'
-import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, BASE_SERIES_MAPPING_VERSION, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 import verifierClass from '../common/modules/seasonal/grab/fixtures/verifierClass.corpus.mjs'
+import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, BASE_SERIES_MAPPING_VERSION, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 
 const hash = 'a'.repeat(40)
 const target = { anilistId: 1, titles: ['Example Show'], rawSearchTitles: ['Example Show'],
@@ -108,20 +107,6 @@ const accepts = (key, leaf, mutate) => {
   assert.deepEqual(result.leaves, [leaf], key)
 }
 const refuses = (key, mutate) => assert.notEqual(inspectReal(key, mutate).cls, 'accepted', key)
-
-// An AniList format tag closing the target's own title (`BASTARD!!: Ankoku no Hakaishin (ONA)`, told from the 1992 OVA so) states the
-// format the 24-episode ONA already has: it names no parent, and the series' episode 1 is no extra's.
-assert.equal(seasonalTargetIsExtra(realTarget('144677:0')), false, 'BASTARD!! (ONA)')
-accepts('144677:0', '[Erai-raws] Bastard Ankoku no Hakaishin (2022) - 01 [1080p][Multiple Subtitle][74F520C4].mkv')
-accepts('144677:2', 'BASTARD!! Heavy Metal Dark Fantasy - S01E01 - MULTi 1080p WEB x264 -NanDesuKa (NF).mkv')
-// A kind word the title states outside the tag keeps it an extra: `Show ONA` written so, a parent's `Show Mini (ONA)`, another format's
-// tag (`Show (OVA)` on an ONA).
-const respelled = (spell) => (target) => ({ ...target, titles: target.titles.map((title) => title === 'BASTARD!!: Ankoku no Hakaishin (ONA)' ? spell : title) })
-for (const spell of ['BASTARD!!: Ankoku no Hakaishin ONA', 'BASTARD!!: Ankoku no Hakaishin Mini (ONA)', 'BASTARD!!: Ankoku no Hakaishin (OVA)']) {
-  assert.equal(seasonalTargetIsExtra(respelled(spell)(realTarget('144677:0'))), true, spell)
-}
-refuses('144677:0', respelled('BASTARD!!: Ankoku no Hakaishin Mini (ONA)'))
-console.log('PASS real attempts: an own format tag names no parent (BASTARD!! (ONA)); kind words outside the tag still do')
 
 // A prologue key a group numbers `00` (`prologueFirstKey`: TVDB's S00E01 before its S01E01, AniList's key 2) is the key itself, read
 // beside its folder too (`[FFF] Saenai Heroine no Sodatekata - 00`). Not where AniList catalogues the prologue as a one-episode prequel
