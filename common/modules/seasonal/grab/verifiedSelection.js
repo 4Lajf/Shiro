@@ -68,7 +68,10 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // itself, the only delivery a benchmark records, decides as before, so the version is unchanged. A screen ending on a listing refusal
 // reports that refusal, not a deletion (round 36); no decision changes. An NZB is also screened by the file list Anime Tosho catalogues
 // for the torrent it posts, which then decides (round 36); the torrent walk is unchanged. The screened NZB reads its group's rows
-// of the ranked listing as the walk's torrent does (`listedCandidate`, round 37); the walk is unchanged.
+// of the ranked listing as the walk's torrent does (`listedCandidate`, round 37); the walk is unchanged. An NZB whose own row names
+// no nyaa listing is checked against the listing of the pool's torrent with its hash (`nzbSourceListed`), so a Usenet post of a
+// torrent nyaa deleted is refused like the torrent; the walk is unchanged. The strict benchmark records the NZB fallback after a
+// walk that delivered nothing from profile v17 on (`NZB_FALLBACK_VERSION`).
 // v12: an in-band attempt whose fetched manifest reads ambiguous (`delivery_unproven`) no longer holds the size band: a re-poll
 // reads the same files to the same verdict, so the band has no deliverable survivor and the oversized tier may run. A metadata
 // timeout (`delivery_unavailable`) or an unmeasured swarm still holds.
@@ -79,6 +82,12 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // a metadata timeout alone and had a verified or listing-verified oversized copy). The tier still admits only verified rows, and
 // `oversizeFallback: false` still refuses it.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v13'
+/**
+ * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
+ * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
+ * NZB or its torrent names). Bump it with any change to what that screen delivers.
+ */
+export const NZB_FALLBACK_VERSION = 'nzb-fallback-v1'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
 /**
@@ -598,14 +607,23 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  * leaving the pool must not turn an oversized RAW row into a pick. The caller hands the walk
  * `initialResult` as `fullPoolResult`, so a screen re-pick is never mistaken for the full pool.
  *
+ * The listing an NZB's deletion check asks about is its own `sourceNyaaUrl`, else that of the pool's torrent with its hash
+ * (`nzbSourceListed`; `sourceListings`, by default `nzbSourceListings(items)`).
+ *
  * @param {{ items: any[], target: any, settings: any, initialResult: any, ledger?: any,
- *   confirmExists: (item: any) => Promise<any>, fetchListedFiles?: ((item: any) => Promise<any>) | null, picker?: Function }} opts
+ *   confirmExists: (item: any) => Promise<any>, fetchListedFiles?: ((item: any) => Promise<any>) | null, picker?: Function,
+ *   sourceListings?: Map<string, string> | null }} opts
  * @returns {Promise<{ ok: boolean, reason: string | null, result: any, items: any[], attempts: any[], terminalResult: any }>}
  */
-export async function screenNzbDelivery ({ items, target, settings, initialResult, ledger = {}, confirmExists, fetchListedFiles = null, picker = pickAcceptableRelease }) {
+export async function screenNzbDelivery ({ items, target, settings, initialResult, ledger = {}, confirmExists, fetchListedFiles = null, picker = pickAcceptableRelease,
+  sourceListings = null }) {
   if (typeof confirmExists !== 'function') throw new TypeError('confirmExists is required')
   let pool = Array.isArray(items) ? items : []
   const titles = pool.map((item) => item?.title)
+  // The nyaa listing each NZB's deletion check asks about (`nzbSourceListed`): its own `sourceNyaaUrl`, else the listing of the
+  // pool's torrent with its hash. `screenNzbFallback` hands over the full pool's, since the pool it screens holds NZBs only.
+  const listings = sourceListings instanceof Map ? sourceListings : nzbSourceListings(pool)
+  const sourced = (/** @type {any} */ item) => nzbSourceListed(item, listings)
   let result = initialResult
   const attempts = []
   const refused = (/** @type {string} */ reason) => ({ ok: false, reason, result: null, items: pool, attempts, terminalResult: null })
@@ -623,16 +641,16 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     const listedFiles = !row.listedFiles && await Promise.resolve().then(() => fetchListedFiles?.(row)).catch(() => null)
     result = { ...result, item: listedCandidate(listedFiles ? { ...row, listedFiles } : row, titles) }
     const refusal = listingRefusal(result.item, target, { matchedEpisode: result.pick?.winner?.matchedEpisode })
-    const existence = refusal ? null : await existenceOf(confirmExists, result.item)
+    const existence = refusal ? null : await existenceOf(confirmExists, sourced(result.item))
     const gate = refusal ? { decision: 'rejected', reason: refusal } : nyaaExistenceAttemptOutcome(existence)
     attempts.push({ result, decision: gate?.decision || 'accepted', reason: gate?.reason || 'nzb_delivery', existence })
     if (!gate) return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
     if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
       return refused(NYAA_EXISTENCE_UNCONFIRMED_REASON)
     }
-    const deleted = !refusal && nyaaExistenceIdentity(row)?.viewUrl
+    const deleted = !refusal && nyaaExistenceIdentity(sourced(row))?.viewUrl
     const before = pool.length
-    pool = pool.filter(item => item !== row && (!deleted || nyaaExistenceIdentity(item)?.viewUrl !== deleted))
+    pool = pool.filter(item => item !== row && (!deleted || nyaaExistenceIdentity(sourced(item))?.viewUrl !== deleted))
     // A screen ending on a listing refusal ends for that reason, not a deletion.
     if (pool.length === before) return refused(refusal || 'repeated_candidate')
     if (!pool.length) return refused(refusal || 'candidate_pool_exhausted')
@@ -668,12 +686,49 @@ export async function screenNzbFallback ({ walk, items, target, settings, ledger
   if (walk.reason === 'over_size_band' && walk.sizeBandHold !== 'undeliverable') return null
   const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
     .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
-  const nzbs = (Array.isArray(items) ? items : []).filter((item) => item?.kind === 'nzb' &&
+  const pool = Array.isArray(items) ? items : []
+  const nzbs = pool.filter((item) => item?.kind === 'nzb' &&
     !disqualified.has(String(item.infoHash || '').toLowerCase()))
   if (!nzbs.length) return null
   const fullPoolFallbackLanguage = !!(fullPoolResult?.ok && fullPoolResult.item?.fallbackLanguage)
   const initialResult = await picker(nzbs, target, settings,
     repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize }))
   if (!initialResult?.ok || initialResult.item?.kind !== 'nzb') return null
-  return screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker })
+  // The screened pool holds NZBs only; their torrents' nyaa listings come from the whole pool.
+  return screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker,
+    sourceListings: nzbSourceListings(pool) })
+}
+
+/**
+ * The nyaa listing of every torrent in `items`, by v1 info hash: the listing an NZB of the same hash posts the files of. An Anime
+ * Tosho NZB carries that listing itself (`sourceNyaaUrl`, `withNzbVariants`) only when Anime Tosho's own row named it; the same
+ * hash merged from a nyaa row names it all the same.
+ *
+ * @param {any[]} items
+ * @returns {Map<string, string>}
+ */
+export function nzbSourceListings (items) {
+  /** @type {Map<string, string>} */
+  const listings = new Map()
+  for (const item of Array.isArray(items) ? items : []) {
+    const hash = deliverableHash(item)
+    const viewUrl = hash && nyaaExistenceIdentity(item)?.viewUrl
+    if (viewUrl && !listings.has(hash)) listings.set(hash, viewUrl)
+  }
+  return listings
+}
+
+/**
+ * Deletion safety for an NZB as strict as for its torrent: an NZB whose own row names no nyaa listing (`sourceNyaaUrl`) is checked
+ * against the listing of the pool's torrent with its hash, which posts the same files (a torrent nyaa deleted can be malware, and so
+ * is every Usenet post of it). Without either it has no nyaa identity, like a torrent from another tracker. Returns the row itself, or
+ * a copy carrying that listing; the copy is only ever read by the deletion check.
+ *
+ * @param {any} item
+ * @param {Map<string, string>} listings `nzbSourceListings` of the pool
+ */
+export function nzbSourceListed (item, listings) {
+  if (item?.kind !== 'nzb' || item.sourceNyaaUrl) return item
+  const viewUrl = listings?.get(candidateHash(item) || '')
+  return viewUrl ? { ...item, sourceNyaaUrl: viewUrl } : item
 }

@@ -130,6 +130,61 @@ check('certified gate is PASS', () => {
   assert.deepEqual([gate.verdict.state, gate.verdict.reason], [STATE.PASS, null])
 })
 
+/** A v17 row whose torrent walk delivered nothing and whose NZB fallback recorded `certification`. */
+function usenetProbe (certification, status = certification.verdict === 'certified' ? 'ok' : 'miss') {
+  const probe = noPickProbe('candidate_pool_exhausted', {
+    policy: 'all_content_verified_selection_v17',
+    deliverySelection: { attempts: [{ decision: 'unproven', reason: 'delivery_unavailable' }], reason: 'candidate_pool_exhausted' },
+    usenetFallback: { version: 'strict-usenet-fallback-v1', screen: { ok: true, attempts: [{ decision: 'accepted', reason: 'nzb_delivery',
+      nyaaExistence: { verdict: 'exists' } }] }, certification }
+  })
+  probe.status = status
+  if (status === 'ok') probe.missClass = null
+  return probe
+}
+
+check('v17: a certified Usenet delivery is PASS via Usenet, named apart inside PASS', () => {
+  const gate = classifyProbeGates(usenetProbe({ verdict: 'certified', reason: 'usenet_delivery' }))
+  assert.equal(gate.outcome, 'certified')
+  assert.equal(gate.passVia, 'usenet')
+  assert.deepEqual([gate.verdict.state, gate.verdict.reason], [STATE.PASS, 'usenet_delivery'])
+  const counts = emptyGateCounts()
+  addGateCounts(counts, gate)
+  addGateCounts(counts, classifyProbeGates(certifiedProbe()))
+  const headline = passHeadline(counts)
+  assert.deepEqual([headline.pass, headline.passViaUsenet, headline.reachable], [2, 1, 2])
+  assert.match(formatHeadline(headline, { compact: true })[0], /^PASS 2 \/ reachable 2 = 100\.00% · PASS via Usenet 1 \(torrent 1\)$/)
+  // A torrent-only headline reads as before.
+  assert.doesNotMatch(formatHeadline(verdictHeadline(addVerdict(emptyVerdictTally(), { state: STATE.PASS })))[0], /Usenet/)
+  // The compact index form keeps the reason, so a rebuilt tally still splits it.
+  const rebuilt = emptyVerdictTally()
+  addVerdict(rebuilt, gateVerdictOf(compactGate(gate)))
+  assert.equal(rebuilt.passViaUsenet, 1)
+})
+
+check('v17: a Usenet delivery the probe could not certify is never PASS', () => {
+  for (const reason of ['usenet_files_unproven', 'usenet_existence_unproven', 'usenet_not_trusted']) {
+    const v = verdictOf(usenetProbe({ verdict: 'refused', reason }))
+    assert.equal(v.state, STATE.NOT_PASS, reason)
+    // Even a row claiming status ok without the certification stays out.
+    assert.notEqual(verdictOf(usenetProbe({ verdict: 'refused', reason }, 'ok')).state, STATE.PASS, reason)
+  }
+  assert.equal(verdictOf(usenetProbe({ verdict: 'not_applicable', reason: null })).state, STATE.NOT_PASS)
+  // The report: certified selections over Usenet are PASS usenet_delivery; an uncertified delivery names what is missing.
+  assert.deepEqual(Object.values(reportRowVerdict({ delta: { certifiedSelections: 1, certifiedUsenetSelections: 1 } })).slice(0, 2),
+    [STATE.PASS, 'usenet_delivery'])
+  assert.deepEqual(Object.values(reportRowVerdict({ delta: { certifiedSelections: 1 } })).slice(0, 2), [STATE.PASS, null])
+  const unproven = reportRowVerdict({ delta: { noSelection: 1, usenetDeliveryUnproven: 1 },
+    probe: usenetProbe({ verdict: 'refused', reason: 'usenet_files_unproven' }) })
+  assert.deepEqual([unproven.state, unproven.reason, unproven.group], [STATE.NOT_PASS, 'usenet_files_unproven', 'insufficient_evidence'])
+  assert.equal(verdictLabel('usenet_delivery'), 'Delivered over Usenet; Anime Tosho file list proves the episode')
+  // An NZB nyaa could not vouch for waits like a torrent nyaa could not vouch for.
+  const waiting = usenetProbe({ verdict: 'not_delivered', reason: 'existence_unconfirmed' }, 'unproven_source_failure')
+  waiting.productionSelection.usenetFallback.screen = { ok: false, reason: 'existence_unconfirmed', attempts: [] }
+  const gate = classifyProbeGates(waiting)
+  assert.deepEqual([gate.verdict.state, gate.verdict.reason], [STATE.RETRYING, 'nyaa_existence_unconfirmed'])
+})
+
 check('files proven without measured seeders is NOT PASS insufficient evidence', () => {
   const v = verdictOf(certifiedProbe(p => { p.productionSelection.operationalFinality = { verdict: 'unproven' } }))
   assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'seeders_unmeasured', 'insufficient_evidence'])
