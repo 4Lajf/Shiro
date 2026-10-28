@@ -3934,8 +3934,11 @@ export function episodeTitleProof (line, target, packName = '') {
   const key = foldAlnum(spacedLine(leaf))
   if (!proving.some((title) => key.includes(title)) || (target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return false
   const own = [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode, ...(target?.weeklyRelease?.numbers || [])].map(Number).filter((n) => n > 0)
-  const stated = episodesFromFileName(leaf)
-  if (stated.some((n) => !own.includes(Number(n))) || /\bS0*0\s*E\d|(?:\bS\d{1,2}|\b)E0+(?!\d)|(?:^|[\s_.-])0+(?=$|[\s_.v-])/i.test(leaf.replace(/[[(][^\])]*[\])]/g, ' '))) return false
+  const untagged = leaf.replace(/[[(][^\])]*[\])]/g, ' ')
+  // The number in the title's slot counts too when the reader skips it: a long run's four digits (`Pokémon XYZ - 0913 - ...`).
+  const slot = untagged.match(/(?:^|\s[-–—]\s)(?:E|EP|#)?(\d{1,4})(?:v\d+)?\s+[-–—]\s/i)
+  const stated = [...episodesFromFileName(leaf), ...(slot ? [Number(slot[1])] : [])]
+  if (stated.some((n) => !own.includes(Number(n))) || /\bS0*0\s*E\d|(?:\bS\d{1,2}|\b)E0+(?!\d)|(?:^|[\s_.-])0+(?=$|[\s_.v-])/i.test(untagged)) return false
   if (!targetIsExtra(target) && unownedWorkKind(leaf, target)) return false
   return [...String(line).replace(/\\/g, '/').split('/'), packName].some((part) => part && namesFranchise(part, target))
 }

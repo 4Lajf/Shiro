@@ -49,6 +49,10 @@ assert.equal(episodeTitleProof('[Grp] Example Saga - 12 - A Message from the Unk
 assert.equal(episodeTitleProof('Example Saga - S02E00 - Special A Message from the Unknown.mkv', target), false, 'an episode 0 special')
 assert.equal(episodeTitleProof('Example Saga - S00E24 - A Message from the Unknown.mkv', target), false, 'season zero')
 assert.equal(episodeTitleProof('[Grp] Example Saga - A Message from the Unknown [480p].mkv', target), true, 'no number at all')
+// A long run's four-digit number in the title's slot is read too: a pack filed 8 episodes off its keys' titles (Pokémon XYZ `- 0913 -`
+// for key 25, absolute 921) proves nothing.
+assert.equal(episodeTitleProof('Example Saga - 0913 - A Message from the Unknown.mkv', { ...target, absoluteEpisode: 921 }), false, 'another four-digit number')
+assert.equal(episodeTitleProof('Example Saga - 0921 - A Message from the Unknown.mkv', { ...target, absoluteEpisode: 921 }), true, 'the key absolute in four digits')
 assert.equal(verify([{ path: '[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', length: 5e8 }]).proof?.by, 'title')
 assert.notEqual(verify([{ path: '[Grp] Example Saga Kigyou Dai Guard - 02 - A Message from the Unknown [480p].mkv', length: 5e8 }]).verdict, 'verified',
   'another work led by two own words')
