@@ -5666,22 +5666,6 @@ const NUMBERING_WORDS = new Set(['chronological', 'chrono', 'broadcast', 'order'
 /** A name's words in Latin letters, lower case, marks off and long vowels single (`Kyousuke` as `Kyosuke`); run-together capitals apart. */
 const latinWords = (title) => String(title || '').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').normalize('NFKD').replace(/\p{M}|['’`]/gu, '')
   .toLocaleLowerCase('en-US').replace(/ou/g, 'o').match(/[a-z0-9]+/g) || []
-/**
- * Whether a file's own name, its brackets aside and up to its first number, is word for word a related work's title, no title of the
- * target's own being spelled in it (`[Saiko]Kinnikuman Nisei 01` at Kinnikuman II Sei: ULTIMATE MUSCLE, the prequel's `Kinnikuman
- * Nisei`): the name a sibling's alias, whatever catalog filed the file.
- */
-function leafNamesRelatedWork (path, target) {
-  const leaf = leafName(path).replace(/\.[a-z0-9]{2,4}$/i, '')
-  const words = latinWords(leaf.replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】/g, ' '))
-  const numberAt = words.findIndex((word) => /^\d+(?:v\d+)?$/.test(word))
-  const name = (numberAt >= 0 ? words.slice(0, numberAt) : words).join(' ')
-  if (name.replace(/ /g, '').length < 4) return false
-  const spelled = ` ${latinWords(leaf).join(' ')} `
-  if (allTargetTitles(target).some((title) => { const own = latinWords(title); return own.length > 0 && spelled.includes(` ${own.join(' ')} `) })) return false
-  return relatedTitleList(target).some((title) => latinWords(title).join(' ') === name)
-}
-
 /** Whether two folded words differ by one letter at most (a typo of a long word: `Kounshinryou`, `Gekokujoi`). */
 function nearWord (a, b) {
   if (a === b) return true
@@ -6050,14 +6034,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     if (episodeProof && verification?.verdict === 'ambiguous' &&
         verification.conflicts.length === 0 && verification.uncertainties.length === 0 &&
         pathReading?.verdict === 'ambiguous' && pathReading.conflicts.length === 0 && pathReading.uncertainties.length === 0 &&
-        (pathReading.evidence?.includes('literal_alias') ||
-          (videoFileCount === 1 && pathReading.statedEpisode == null && !leafNamesRelatedWork(file.path, originalTarget)) ||
-          (videoFileCount === 1 && benchmarkSeasonHint(target) === 1 &&
+        (pathReading.evidence?.includes('literal_alias') || (videoFileCount === 1 && benchmarkSeasonHint(target) === 1 &&
           pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1)))) {
-      // An exact-hash catalog EID for this very file names its work and episode: it supplies a missing episode number, also to a
-      // torrent's sole video whose name the release spells its own way (`Doraemon Movie 27 - Nobita's New Great Adventure ...`) unless
-      // that name is a related work's (`leafNamesRelatedWork`), or, for a first season's episode 1 as a torrent's sole video, a name the
-      // release spells its own way. A number the file states stays the file's. Every title, season, path and safety veto stays.
+      // An exact-hash catalog EID for this very file names its work and episode: it supplies a missing episode number, or, for a first
+      // season's episode 1 as a torrent's sole video, a name the release spells its own way. Every title, season, path and safety veto
+      // stays.
       verification = { ...verification, verdict: 'verified',
         pathVerification: { ...pathReading, verdict: 'verified',
           evidence: [...pathReading.evidence.filter(value => value !== 'missing_explicit_episode'),
