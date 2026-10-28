@@ -5162,6 +5162,40 @@ ok('ordinary file selection treats an explicit other season as a veto', () => {
   )
 })
 
+ok('file names state an episode in a bracket, glued to an extra kind, or under a season folder of an extras list', () => {
+  // Real packs: Yaoguai Mingdan (98862), [Anime-Keep] Whistle (183), [GuodongSubs] Luo Xiao Hei Zhan Ji (102663), [SkyWalks] Fox
+  // Spirit Matchmaker S2 (102599), [SubsPlease]/[Judas]/[EMBER] Tomozaki OVA (127363), Renkin San-kyuu Magical Pokaan (1489).
+  const yaoguai = 'Yaoguai Mingdan S1 + S2 + Special EP'
+  assert.deepEqual(episodesFromFileName(`${yaoguai}/Yaoguai Mingdan Season 1/Yaoguai Mingdan - 01 - 720p.mp4`), [1])
+  assert.deepEqual(episodesFromFileName(`${yaoguai}/Yaoguai Mingdan Season 1/Yaoguai Mingdan - 02 - 720p.mp4`), [2])
+  // The second season's folder lists its special too: its files stay extras, never the first season's episode 1.
+  assert.deepEqual(episodesFromFileName(`${yaoguai}/Yaoguai Mingdan Season 2 + Special/Yaoguai Mingdan S2 - 01 - 1080p.mp4`), [])
+  assert.deepEqual(episodesFromFileName('Pack S1 + Specials/Specials S1/Pack - 01.mkv'), [])
+  assert.deepEqual(episodesFromFileName('[Anime-Keep] Whistle 01-39/[Anime-Keep]_Whistle_[01].avi'), [1])
+  assert.deepEqual(episodesFromFileName('[GuodongSubs] Luo Xiao Hei/[SoftSubs]/[SoftSubs][EP01][314.38 MB][641332CE].mp4'), [1])
+  assert.deepEqual(episodesFromFileName('[SkyWalks][Fox Spirit Matchmaker][S2][01_14-14_27]/[SkyWalks][狐妖小红娘][Fox Spirit Matchmaker][S2][01_14][简体][720P].mp4'), [1])
+  assert.deepEqual(episodesFromFileName('[SkyWalks][Fox Spirit Matchmaker][S2][08_21][简体][720P].mp4'), [8])
+  const extra = { allowContentExtras: true }
+  assert.deepEqual(episodesFromFileName('[SubsPlease] Jaku-Chara Tomozaki-kun - OVA1 (1080p) [08C3243D].mkv', extra), [1])
+  assert.deepEqual(episodesFromFileName('[Judas] Jaku-Chara Tomozaki-kun - OVA02.mkv', extra), [2])
+  assert.deepEqual(episodesFromFileName('EMBER/OVA/S01OVA01-After the ending [798605A2].mkv', extra), [1])
+  assert.deepEqual(episodesFromFileName('[Tsundere] Renkin San-Kyuu Magical Pokaan - SP1 [DVDRip h264 768x576 FLAC][4CB9E322].mkv', extra), [1])
+  assert.deepEqual(episodesFromFileName('Show - SP01 [1080p].mkv', extra), [1])
+  assert.deepEqual(episodesFromFileName('[Froth-Bite]Magical_Pokan_-_Special1[C463668F].mp4', extra), [1])
+  // Without the extras allowance those stay extras, `Special1[CRC]` too.
+  assert.deepEqual(episodesFromFileName('[SubsPlease] Jaku-Chara Tomozaki-kun - OVA1 (1080p) [08C3243D].mkv'), [])
+  assert.deepEqual(episodesFromFileName('[Froth-Bite]Magical_Pokan_-_Special1[C463668F].mp4'), [])
+  // Never an episode: a resolution after the kind word, a bracketed resolution, size, CRC, year, version or bit depth, two bracketed
+  // counts, or a pair counting down.
+  assert.deepEqual(episodesFromFileName('Show OVA 720p.mkv', extra), [])
+  assert.deepEqual(episodesFromFileName('Show - OVA [1080p].mkv', extra), [])
+  for (const name of ['[Grp] Show [720].mkv', '[Grp] Show [480].mkv', '[Grp] Show [1080].mkv', '[Grp] Show [12345678].mkv', '[Grp] Show [ABCD1234].mkv',
+    '[Grp] Show [2019].mkv', '[Grp] Show [314.38 MB].mkv', '[Grp] Show [v2].mkv', '[Grp] Show [10bit].mkv', '[Grp] Show [10-bit][8bit].mkv',
+    '[Grp] Show [01][02].mkv', '[Grp] Show [14_01].mkv', '[Grp] Show [00].mkv']) {
+    assert.deepEqual(episodesFromFileName(name), [], name)
+  }
+})
+
 console.log('pending decisions')
 ok('a miss becomes a decision a day after the episode aired, and a held one never does', () => {
   const HOUR = 60 * 60 * 1000

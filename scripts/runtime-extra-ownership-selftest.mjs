@@ -85,7 +85,11 @@ assert.equal(verifySeasonalRuntimeFileMapping(mixedProof.candidate,mixedProof.ta
   {catalogReference:mixedRef}).verdict,'verified')
 // The primary ONA owns its own name: no catalog row is needed for its numbered file.
 assert.equal(mixedMap(mixedManifest,mixedIntent,null).mappings.length,1)
-assert.equal(mixedMap(mixedManifest,mixedIntent,makeRef(456)).mappings.length,0)
+// A multi-video pack Anime Tosho files under another work is judged on its files (a pack of several works is filed under one
+// aid; the selected file must still prove itself), while a single video it files under another work stays vetoed.
+assert.equal(mixedMap(mixedManifest,mixedIntent,makeRef(456)).mappings.length,1,'multi-video catalog mismatch is neutral')
+const loneFile={...mixedManifest,files:[mixedFiles[13]]}
+assert.equal(mixedMap(loneFile,mixedIntent,makeRef(456),[0]).mappings.length,0,'a single video filed under another work stays vetoed')
 assert.equal(mixedMap(mixedManifest,mixedIntent,mixedRef,[0]).mappings.length,0)
 // Relations matter only when another work answers to the same name: a series named
 // `Example Adventure (TV)` could hold episode 1, so only the exact catalog binding settles it.

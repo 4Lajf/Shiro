@@ -13,12 +13,12 @@ export const ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS = 15000
 export const BASE_SERIES_MAPPING_VERSION = 'ani-zip-base-series-mapping-v1'
 
 const EXTRA_FORMATS = ['OVA', 'ONA', 'SPECIAL', 'MOVIE']
-/** The one base work an exact-hash row may file the target under besides its own: an extra's (a film's) sole TV PARENT, else, as
- * for a TV sequel, its sole TV prequel. */
+/** The one base work an exact-hash row may file the target under besides its own: an extra's (a film's) sole serial (TV, TV short,
+ * ONA) PARENT, else, as for a TV sequel, its sole serial prequel. */
 function baseSeriesPrequel (target) {
   const sole = (type) => {
     const found = (target?.relatedTitles || []).filter(relation => relation.relationType === type &&
-      ['TV', 'TV_SHORT'].includes(relation.format) && positiveId(relation.id))
+      ['TV', 'TV_SHORT', 'ONA'].includes(relation.format) && positiveId(relation.id))
     return found.length === 1 ? found[0] : null
   }
   return (EXTRA_FORMATS.includes(target?.format) && sole('PARENT')) || sole('PREQUEL')

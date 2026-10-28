@@ -284,7 +284,18 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // retry-until-served policy for every request (the out-of-run ones saved as `transport.outOfRun`), no host
   // deadline / budget / breaker, and a request that ran out of patience defers its row (scripts/strict-transport-v11.mjs).
   all_content_verified_selection_v14: { version: 'verified-selection-v11', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
-    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true }
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true },
+  // v15 (verified-selection-v12): v14's walk where an in-band attempt whose fetched manifest reads ambiguous no longer holds the
+  // size band (`unprovenUnusable`, attemptHoldsSizeBand); older profiles replay the hold they were recorded under.
+  all_content_verified_selection_v15: { version: 'verified-selection-v12', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true },
+  // v16 (verified-selection-v13): v15's walk where one failed in-band attempt of any non-dead kind, a metadata timeout or an
+  // unmeasured swarm included, lets the oversized tier run on the next re-pick (`holdExpiresAfterOne`, attemptHoldsSizeBand);
+  // older profiles replay the hold they were recorded under.
+  all_content_verified_selection_v16: { version: 'verified-selection-v13', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -317,7 +328,9 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v11: STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v12: STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v13: STRICT_AUTOGRAB_TRANSPORT_VERSION,
-  all_content_verified_selection_v14: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v14: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v15: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v16: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -3849,7 +3862,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   privateOut = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11', 'verified-selection-v12', 'verified-selection-v13'].includes(profile?.version) ? Object.create(null) : null
   const pickerSize = profilePickerSize(selection.policy)
   // verified-selection-v11: releases the replayed walk refused for their selected files' size. They stay in
   // the pool, and every later re-pick names them, so only the oversized fallback can take them, on the
@@ -3892,7 +3905,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // in-band attempt ends in anything but a fresh measured-zero swarm, a contradicted manifest, an unsafe
   // torrent or a proven size refusal (metadata unavailable, inspection failed, manifest unproven,
   // availability unmeasured or invalid), every later re-pick (in-loop and terminal) runs with the strict
-  // size ceiling, so an oversized row can never displace a band that still has a survivor.
+  // size ceiling, so an oversized row can never displace a band that still has a survivor. That is the
+  // hold through verified-selection-v11; v12 (`unprovenUnusable`) drops an ambiguous manifest from it, and
+  // v13 (`holdExpiresAfterOne`) keeps only a verified release whose swarm is unmeasured: each profile
+  // replays the rule it was recorded under.
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
   let holdSizeBand = false
   if (privateOut) privateOut.held = () => holdSizeBand
@@ -4083,7 +4099,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
           verification: inspection.proof } })
       if (record && !privateOut.records.some(prior => prior.infoHash === record.infoHash)) privateOut.records.push(record)
     }
-    if (attemptHoldsSizeBand(result.pick?.sizeFallback, inspection.reason, result.pick?.selectedFilesSize?.pending === true)) holdSizeBand = true
+    if (attemptHoldsSizeBand(result.pick?.sizeFallback, inspection.reason, result.pick?.selectedFilesSize?.pending === true,
+      profile?.unprovenUnusable === true, profile?.holdExpiresAfterOne === true)) holdSizeBand = true
     if (attemptedFamilies && inspection.reason !== 'dead_swarm' && inspection.reason !== 'private_tracker_only' && attempt.selectedFileVerification?.manifest &&
         ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
@@ -6283,12 +6300,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

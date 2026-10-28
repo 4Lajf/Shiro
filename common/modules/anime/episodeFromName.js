@@ -135,7 +135,7 @@ const JUNK_EXTRA_RE =
  * episodes; kept — and preferred — when the AniList target is itself an extra.
  */
 const CONTENT_EXTRA_TOKEN_RE =
-  /(?:^|[\s[(_.-])(?:OVAs?|OADs?|ONAs?|Specials?|SPs?)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
+  /(?:^|[\s[(_.-])(?:OVAs?|OADs?|ONAs?|Specials?|SPs?)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-]|(?<=\d)[[(])/i
 
 /**
  * @param {string} sourceTitle
@@ -164,12 +164,15 @@ export function isContentExtraTitle (sourceTitle) {
         terms.every(term => season.test(term) || extra.test(term)) ? ' ' : match
     })
     // Unbracketed lists use the same package convention (`S1 + S2 + OVA +
-    // Movie`, or `Title (2008) + OVA`). Require a positive season on the actual
-    // file before discounting the root's suffix; dedicated extras below it stay
-    // explicit, and unknown suffix words do not fit this complete grammar.
-    if (Number(explicitEpisodeFromTitle(pathParts.at(-1))?.season) > 0) {
+    // Movie`, `Title (2008) + OVA`, `S1 + S2 + Special EP`). Require a positive
+    // season on the actual file, or a folder between the root and the file that
+    // is that one season (`Show Season 1/Show - 01.mp4`), before discounting the
+    // root's suffix; dedicated extras below it stay explicit, and unknown suffix
+    // words do not fit this complete grammar.
+    const seasonFolder = pathParts.slice(1, -1).some((segment) => /(?:^|[\s._-])(?:Season[\s._-]*|S)0*[1-9]\d?$/i.test(segment.trim()))
+    if (Number(explicitEpisodeFromTitle(pathParts.at(-1))?.season) > 0 || seasonFolder) {
       pathParts[0] = pathParts[0].replace(
-        /(?:\s*\+\s*(?:S(?:eason\s*)?0*[1-9]\d?|OVAs?|OADs?|Specials?|Extras?|Movies?))+(?=\s*(?:\[[^\]]*\]\s*)*$)/i,
+        /(?:\s*\+\s*(?:S(?:eason\s*)?0*[1-9]\d?|OVAs?|OADs?|Specials?(?:\s+EPs?)?|Extras?|Movies?))+(?=\s*(?:\[[^\]]*\]\s*)*$)/i,
         ' '
       )
     }
@@ -348,7 +351,9 @@ export function episodesFromFileName (name, opts = {}) {
   // Scene OVA naming: `Wolfs.Rain.Ova. E29.Multi.mkv` — the number sits after the
   // OVA token with no SxxExx / dashed form.
   if (opts.allowContentExtras) {
-    const afterOva = base.match(/\b(?:OVAs?|OADs?|Specials?)\b[.\s_-]*E?(\d{1,3})\b/i)
+    // The count may also be glued to its kind word (`- OVA1`, `- SP01`, `_-_Special1[CRC]`, `S01OVA02-Title`); `SP` is
+    // the specials' short form. A resolution right after the word (`OVA 720p`) is no count: the number must end there.
+    const afterOva = base.match(/(?:^|[^A-Za-z0-9]|S\d{1,2})(?:OVAs?|OADs?|Specials?|SPs?)(?:[.\s_-]*E?|(?=\d))(\d{1,3})(?:v\d+)?(?![0-9A-Za-z])/i)
     if (afterOva) {
       const n = Number(afterOva[1])
       if (Number.isFinite(n) && n > 0) return [n]
@@ -410,7 +415,37 @@ export function episodesFromFileName (name, opts = {}) {
     // Later wins: `Show 2 - 07` is season 2 episode 7, and the episode is the tail.
     found = n
   }
-  return found == null ? [] : [found]
+  if (found != null) return [found]
+  const bracketed = bracketedEpisode(base)
+  return bracketed == null ? [] : [bracketed]
+}
+
+/** Bare bracketed numbers that are resolutions written without their `p` (`[720]`), never episodes. */
+const BRACKET_RESOLUTION = /^(?:240|360|480|540|576|720)$/
+
+/**
+ * The episode a file states only inside a bracket, once every unbracketed reading came up empty:
+ * `[Group]_Show_[01].avi`, `[SoftSubs][EP01][314.38 MB][CRC].mp4`, or the in-season count paired
+ * with the series count (`[S2][01_14]`: season two's first, the series' fourteenth). Exactly one
+ * bracket may say it; two (`[01][02]`) say nothing. Sizes, CRCs, years, versions, bit depths and
+ * resolutions never match: the bracket holds the count alone (or its label), 1-3 digits wide.
+ *
+ * @param {string} base file name without directories
+ * @returns {number | null}
+ */
+function bracketedEpisode (base) {
+  const stem = String(base || '').replace(/\.[a-z0-9]{2,4}$/i, '')
+  const found = []
+  for (const m of stem.matchAll(/\[([^\]]*)\]/g)) {
+    const inner = m[1].trim()
+    const labelled = /^(?:EP?|Episode)[\s._-]*0*(\d{1,3})(?:v\d+)?$/i.exec(inner)
+    const bare = /^0*(\d{1,3})(?:v\d+)?$/.exec(inner)
+    const paired = /^0*(\d{1,3})_0*(\d{1,3})$/.exec(inner)
+    if (labelled) found.push(Number(labelled[1]))
+    else if (bare && !BRACKET_RESOLUTION.test(bare[1])) found.push(Number(bare[1]))
+    else if (paired && Number(paired[2]) > Number(paired[1])) found.push(Number(paired[1]))
+  }
+  return found.length === 1 && found[0] > 0 ? found[0] : null
 }
 
 /**

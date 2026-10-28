@@ -1313,12 +1313,15 @@ export function seasonHintFromMappings (mappings, episode) {
 
 /**
  * Whether the target's first key is a prologue TVDB files as a special before its S01E01 (scene season 0, shift
- * `special`, TVDB's first regular episode AniList's key 2): the episode a group numbers `00`.
+ * `special`, TVDB's first regular episode AniList's key 2): the episode a group numbers `00`. Not when AniList catalogues a
+ * one-episode prequel of its own (`Zenonzard: THE ANIMATION - Episode 0` before the ONA): TVDB's special is that entry, and the
+ * target's key 1 its own episode 1.
  * @param {any} target
  */
 export function prologueFirstKey (target) {
   return Number(target?.nextEpisode) === 1 && target?.sceneNumbering?.shift === 'special' && Number(target.sceneNumbering.season) === 0 &&
-    Number(target.sceneNumbering.sameNumberKey) === 2
+    Number(target.sceneNumbering.sameNumberKey) === 2 &&
+    !relatedOf(target).some((relation) => relation?.relationType === 'PREQUEL' && Number(relation.episodes) === 1)
 }
 
 /**

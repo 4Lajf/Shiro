@@ -270,8 +270,18 @@ const sourceReference = {
     verifyBenchmarkTorrentManifest(candidate, inputTarget, input, { selectedFileIndexes: indexes,
       catalogReference: reference && { ...reference, url: animetoshoCatalogReferenceUrl(candidate) } })
   assert.equal(proof().verdict, 'verified', 'variable second bracket is an evidenced encoder-group slot')
-  assert.notEqual(proof(manifest, { ...sourceReference,
-    json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'verified')
+  // A row filing a torrent of several videos under another work is unavailable as evidence (a pack of several works is filed under one
+  // of them): neither a conflict nor a doubt, the files still proving the target by their own names. A single video's row names its work.
+  const otherAid = { ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }
+  const packRow = proof(manifest, otherAid)
+  assert.equal(packRow.verdict, 'verified', 'a pack row naming another work')
+  assert.equal(packRow.catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.ok(!packRow.conflicts.includes('catalog_reference_wrong_work') && !packRow.uncertainties.some((doubt) => doubt.startsWith('catalog_reference')))
+  const lone = { ...manifest, files: manifest.files.slice(0, 1) }
+  assert.equal(proof(lone).verdict, 'verified', 'the lone video under its own row')
+  assert.ok(proof(lone, otherAid).conflicts.includes('catalog_reference_wrong_work'), 'a lone video filed under another work')
+  assert.notEqual(proof({ ...manifest, files: manifest.files.map((file, index) => index === 0
+    ? { ...file, path: `${base}[Repack]_[Old-m.3.3.w]_Other Work_Ep01.mkv` } : file) }, otherAid).verdict, 'verified', 'a pack row naming another work, the file too')
   assert.notEqual(proof(manifest, sourceReference, sourceTarget, [1]).verdict, 'verified')
   assert.notEqual(proof({ ...manifest, files: manifest.files.map((file, index) => index === 0
     ? { ...file, path: `${base}[Repack]_[Side Story]_Arbor_Ep01.mkv` } : file) }).verdict, 'verified')
@@ -330,6 +340,20 @@ for (const path of [
   '[MiniMTBB] K-ON! S1 (BD 1080p)/[MiniMTBB] K-ON! - 02.mkv',
   '[MiniMTBB] K-ON! S1 (BD 1080p)/[MiniMTBB] K-ON! OVA - 01.mkv'
 ]) assert.notEqual(seasonFolderProof(path).verdict, 'verified', `folder proof rejects ${path}`)
+{
+  // A seasonless target (an ONA with no frozen season) is its own first installment when no serial prequel precedes it:
+  // `Love Between Fairy and Devil - Season 1/Episode - 01.mkv` names episode 1 of the ONA by its folder.
+  const ona = { ...target, format: 'ONA', seasonHint: null, title: 'Cang Lan Jue', english: 'Love Between Fairy and Devil', rawSearchTitles: ['Cang Lan Jue', 'Love Between Fairy and Devil'],
+    titles: ['Cang Lan Jue', 'Love Between Fairy and Devil'], relatedTitles: [{ id: 2, relationType: 'SEQUEL', format: 'ONA', titles: ['Cang Lan Jue Part 2'] }] }
+  const onaProof = (path, inputTarget = ona) => verifyBenchmarkTorrentManifest({ title: '[WEB] Love Between Fairy and Devil - Season 1 [1080P]', infoHash: hash, isPack: true },
+    inputTarget, { infoHash: hash, name: path.split('/')[0], files: [{ path, length: 900000000 }] }, { selectedFileIndexes: [0] })
+  assert.equal(onaProof('Love Between Fairy and Devil - Season 1/Episode - 01.mkv').verdict, 'verified', 'seasonless ONA, Season 1 folder')
+  for (const path of ['Love Between Fairy and Devil - Season 2/Episode - 01.mkv', 'Love Between Fairy and Devil - Season 1/Episode - 02.mkv',
+    'Another Work - Season 1/Episode - 01.mkv']) assert.notEqual(onaProof(path).verdict, 'verified', path)
+  // After a serial prequel, a target with no frozen season is no folder's Season 1.
+  const sequel = { ...ona, relatedTitles: [{ id: 3, relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['Cang Lan Jue Prologue'] }] }
+  assert.notEqual(onaProof('Love Between Fairy and Devil - Season 1/Episode - 01.mkv', sequel).verdict, 'verified', 'serial prequel, no season hint')
+}
 const verifySource = (reference = sourceReference, manifest = sourceManifest, inputTarget = sourceTarget) =>
   verifyBenchmarkTorrentManifest(sourceCandidate, inputTarget, manifest, { selectedFileIndexes: [0], catalogReference: reference })
 assert.equal(verifySource().verdict, 'verified', 'hash-bound source resolves short literal alias')
@@ -610,6 +634,45 @@ const mixedMovieAndEpisodes = verifyBenchmarkTorrentManifest(
     'TV/Princess Forest - 02.mkv', 'TV/Princess Forest - 03.mkv', 'Movies/Princess Forest (1997).mkv']
     .map(path => ({ path, length: 500000000 })) }, { selectedFileIndexes: [3] })
 assert.ok(!mixedMovieAndEpisodes.conflicts.includes('selected_file_movie_component_only'), 'a separately selected whole film in a mixed pack is not an episodic component')
+{
+  // A film collection numbered by place (`[Anime Time] Kara No Kyoukai - Full Series [All Movie]`: `07 Kara No Kyoukai - Satsujin
+  // Kousatsu (Kou)-8.mkv`): a file whose own name holds the target's or a related film's whole title is that film, not an episode.
+  const garden = { ...moviePartsTarget, title: 'Garden Chapters: Murder Part B', rawSearchTitles: ['Garden Chapters: Murder Part B'],
+    titles: ['Garden Chapters: Murder Part B'], relatedTitles: [{ id: 41, relationType: 'PREQUEL', format: 'MOVIE', titles: ['Garden Chapters: Overlook'] },
+      { id: 42, relationType: 'SEQUEL', format: 'OVA', titles: ['Garden Chapters: Epilogue'] }] }
+  const collection = (name, selected, names = ['01 Garden Chapters - Overlook-1.mkv', '02 Garden Chapters - Murder Part A-2.mkv',
+    '03 Garden Chapters - Lingering Pain-3.mkv', '06.5 Garden Chapters Remix-7.mkv', '07 Garden Chapters - Murder Part B-8.mkv',
+    '08 Garden Chapters - Epilogue-9.mkv']) => verifyBenchmarkTorrentManifest({ title: name, infoHash: hash, isPack: true }, garden,
+    { infoHash: hash, name, files: names.map(path => ({ path: `${name}/${path}`, length: 900000000 })) },
+    { selectedFileIndexes: [names.findIndex(path => path.includes(selected))] })
+  const component = (result) => result.conflicts.includes('selected_file_movie_component_only')
+  const name = '[Grp] Garden Chapters - Full Series [All Movie]'
+  assert.ok(!component(collection(name, 'Murder Part B')), 'the target film by its own title')
+  assert.ok(!component(collection('[Grp] Garden Chapters Collection', 'Murder Part B')), 'the target film by its own title, any package name')
+  assert.ok(!component(collection(name, 'Overlook')), 'a related film by its own title is a film component')
+  // A place number with no film title of the target or a related film stays an episode-like component; so does a title most files
+  // spell (each part named by the film).
+  assert.ok(component(collection(name, 'Lingering Pain')), 'an unrelated title by place number')
+  assert.ok(component(collection(name, 'Murder Part B', ['Garden Chapters Murder Part B - 01.mkv', 'Garden Chapters Murder Part B - 02.mkv',
+    'Garden Chapters Murder Part B - 03.mkv'])), 'parts each named by the film')
+  // The collection wording a package states (`All Movie`, `Movie Series`, `Complete Movies`) with every file a numbered film.
+  for (const pack of ['Princess Forest [All Movie]', 'Princess Forest (Complete Movie Series)', 'Princess Forest Complete Movies']) {
+    const films = movieParts(['Princess Forest Movie 1.mkv', 'Princess Forest Movie 2.mkv', 'Princess Forest Movie 3.mkv'], pack)
+    assert.ok(!films.conflicts.includes('selected_file_movie_component_only'), pack)
+  }
+  // `[BlueLobster] City Hunter - (01-140) (Movies)`: the TV series' 001 is never the film, the film's own heading is.
+  const hunter = { ...moviePartsTarget, title: 'Hunter City: .357 Magnum', rawSearchTitles: ['Hunter City: .357 Magnum'], titles: ['Hunter City: .357 Magnum'],
+    relatedTitles: [{ id: 63, relationType: 'PARENT', format: 'TV', titles: ['Hunter City 2'] }] }
+  const hunterPack = '[Grp] Hunter City - (01-140) (Movies) [1080p] (Batch)'
+  const hunterFiles = ['[Grp] Hunter City - 001 [1080p].mkv', '[Grp] Hunter City - 002 [1080p].mkv', '[Grp] Hunter City - 003 [1080p].mkv',
+    '[Grp] Hunter City the Movie 01 - .357 Magnum [480p].mkv', '[Grp] Hunter City the Movie 02 - Bay City Wars [480p].mkv']
+  const hunterProof = (index) => verifyBenchmarkTorrentManifest({ title: hunterPack, infoHash: hash, isPack: true }, hunter,
+    { infoHash: hash, name: hunterPack, files: hunterFiles.map(path => ({ path: `${hunterPack}/${path}`, length: 900000000 })) }, { selectedFileIndexes: [index] })
+  assert.ok(component(hunterProof(0)), 'the TV episode 001 for the film')
+  assert.notEqual(hunterProof(0).verdict, 'verified', 'the TV episode 001 for the film')
+  assert.ok(!component(hunterProof(3)), 'the film by its own heading')
+  assert.ok(component(hunterProof(4)), 'another film no relation names')
+}
 console.log('mixed dimensions and alias-specific metadata year regressions passed')
 const storyTarget = { ...sourceTarget, title: 'Arbor Forest: Dawn Crusaders', seasonHint: 2,
   rawSearchTitles: ['Arbor Forest: Dawn Crusaders', 'Arbor Forest Part 3: Dawn Crusaders'],
@@ -756,17 +819,29 @@ for (const path of ['Arbor Forest S01 + S02/Arbor Forest 2 - 01.mkv', 'Arbor For
   assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }, collectionReference, {},
     collectionCandidate, { ...collectionTarget, rawSearchTitles: ['Arbor Forest Next', 'Arbor Forest 2'], titles: ['Arbor Forest Next', 'Arbor Forest 2'] }).verdict, 'verified', path)
 }
-assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'contradicted')
+// With no ani.zip receipt the pack's row names no validated base: a torrent of several videos filed under another work is unavailable
+// as evidence and the file proves the target by its own name; a lone video so filed stays contradicted.
+assert.equal(collectionProof(collectionManifest, sourceReference).catalogConflict?.reason, 'multi_video_catalog_mismatch')
+assert.equal(collectionProof(collectionManifest, sourceReference).verdict, 'verified')
+assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, sourceReference, { selectedFileIndexes: [0] }).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, files: [collectionManifest.files[1]] }, collectionReference, { selectedFileIndexes: [0] }).verdict, 'verified', 'the lone sequel file names its own season')
 assert.equal(collectionProof(collectionManifest, collectionReference, { selectedFileIndexes: [0] }).verdict, 'contradicted', 'base episode cannot become requested sequel')
 assert.equal(collectionProof(collectionManifest, collectionReference, { wholePackFallback: true }).verdict, 'contradicted')
 assert.equal(collectionProof(collectionManifest, collectionReference, { usedFileIndexHint: true }).verdict, 'contradicted')
 assert.equal(collectionProof({ ...collectionManifest, name: 'Arbor Forest Next' }, collectionReference, {},
   { ...collectionCandidate, title: 'Arbor Forest Next' }).verdict, 'verified', 'a release named as the sequel, its file stating the season')
-assert.equal(collectionProof(collectionManifest, { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
-  json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }).verdict, 'contradicted')
-assert.equal(collectionProof(collectionManifest, collectionReference, {}, collectionCandidate,
-  { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }).verdict, 'contradicted')
+// A row naming neither the target nor its validated base (the receipt files the prequel elsewhere; no prequel at all): for a pack of
+// several videos it is unavailable as evidence, the file proving the target by its own name; a lone video so filed stays contradicted.
+const elsewhere = { ...collectionReference, baseSeriesMapping: { ...collectionReference.baseSeriesMapping,
+  json: JSON.stringify({ mappings: { anilist_id: 2, anidb_id: 99 } }) } }
+const noPrequel = { ...collectionTarget, relatedTitles: collectionTarget.relatedTitles.map(relation => ({ ...relation, relationType: 'SEQUEL' })) }
+const loneSequel = { ...collectionManifest, files: [collectionManifest.files[1]] }
+for (const [reference, inputTarget] of [[elsewhere, collectionTarget], [collectionReference, noPrequel]]) {
+  const packRow = collectionProof(collectionManifest, reference, {}, collectionCandidate, inputTarget)
+  assert.equal(packRow.verdict, 'verified')
+  assert.equal(packRow.catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.equal(collectionProof(loneSequel, reference, { selectedFileIndexes: [0] }, collectionCandidate, inputTarget).verdict, 'contradicted')
+}
 for (const path of ['Arbor Forest S01 + S02/Arbor Forest Next S02E02.mkv', 'Arbor Forest S01 + S02/Arbor Forest S01E02.mkv',
   'Arbor Forest S01 + S02/OVA/Arbor Forest Next S02E01.mkv']) {
   assert.notEqual(collectionProof({ ...collectionManifest, files: [collectionManifest.files[0], { ...collectionManifest.files[1], path }] }).verdict, 'verified', path)
@@ -870,8 +945,12 @@ console.log('selected extra versus related-series regressions passed')
     options = {}, inputCandidate = candidate) => verifyBenchmarkTorrentManifest(inputCandidate, inputTarget,
       inputManifest, { selectedFileIndexes: [0], catalogReference: reference, ...options })
   assert.equal(check().verdict, 'verified')
-  assert.notEqual(check(base, manifest, { ...sourceReference,
-    json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'verified')
+  // A row filing the pack under another work is unavailable as evidence (the files' own names decide, as with no row); a lone video's
+  // row so filed still contradicts it.
+  const otherAid = { ...sourceReference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }
+  assert.equal(check(base, manifest, otherAid).verdict, check(base, manifest, null).verdict)
+  assert.equal(check(base, manifest, otherAid).catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.equal(check(base, { ...manifest, files: manifest.files.slice(0, 1) }, otherAid).verdict, 'contradicted')
   assert.notEqual(check({ ...base, relatedTitles: [...base.relatedTitles,
     { id: 3, relationType: 'PREQUEL', format: 'TV', titles: ['Arbor TV'] }] }, manifest, null).verdict, 'verified',
   'without a source binding, a series answering to the name keeps its episode 01')
@@ -905,8 +984,12 @@ console.log('selected extra versus related-series regressions passed')
       { selectedFileIndexes, catalogReference: inputReference })
   assert.equal(check().verdict, 'verified')
   assert.equal(verifySeasonalRuntimeFileMapping(candidate, ona, manifest, 0, { catalogReference: reference }).verdict, 'verified')
-  assert.equal(check(ona, manifest, { ...reference,
-    json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }).verdict, 'contradicted')
+  // Filed under another work, the pack's row is unavailable as evidence: the files' names decide as with no row; a lone video's row still
+  // contradicts it.
+  const otherAid = { ...reference, json: JSON.stringify({ info_hash: hash, anidb_aid: 43 }) }
+  assert.equal(check(ona, manifest, otherAid).verdict, check(ona, manifest, null).verdict)
+  assert.equal(check(ona, manifest, otherAid).catalogConflict?.reason, 'multi_video_catalog_mismatch')
+  assert.equal(check(ona, { ...manifest, files: manifest.files.slice(0, 1) }, otherAid).verdict, 'contradicted')
   assert.notEqual(check(ona, { ...manifest, files: manifest.files.map(file => ({
     ...file, path: file.path.replace(/S01/g, 'S02') })) }).verdict, 'verified')
   assert.equal(check(ona, manifest, reference, [1]).verdict, 'contradicted')
@@ -1236,4 +1319,25 @@ console.log('selected extra versus related-series regressions passed')
     assert.ok(verifyBenchmarkCandidate({ title }, native).uncertainties.includes('unproven_title_qualifier'), title)
   }
   console.log('round 35 season span and whole native title regressions passed')
+}
+
+// A label an own title spells is the title's, no episode the line states (2346 `Koroshiya 1 THE ANIMATION: EPISODE 0`, an OVA of one
+// episode, whose releases all read `... Episode 0` and were skipped as wrong_episode); another label number still is the line's.
+{
+  const own = ['Koroshiya 1 THE ANIMATION: EPISODE 0', 'Koroshiya Ichi The Animation: Episode 0', 'Koroshiya-1 The Animation', 'Ichi The killer',
+    'Ichi The Killer Episode 0', 'Ichi The Killer: Episode 0', 'Koroshiya 1 The Animation Episode 0', 'Ichi the Killer']
+  const episodeZero = { anilistId: 2346, format: 'OVA', episodes: 1, nextEpisode: 1, allowedEpisodes: [1], seasonHint: null, relatedTitles: [], year: 2002,
+    title: own[0], displayTitle: own[0], rawSearchTitles: own, titles: own, nativeTitles: ['殺し屋１ THE ANIMATION EPISODE 0'], aliasOwners: [] }
+  for (const title of ['Koroshiya 1 The Animation Episode 0 (Ichi the Killer Episode 0)', '[KnF] Koroshiya 1 The Animation Episode 0 [DVD] [Spanish sub]',
+    'Koroshiya 1 The Animation Episode 0 (Ichi the Killer).2002.VOSTFR.DVDREMUX.AC3-GundamGuy']) {
+    const reading = verifyBenchmarkCandidate({ title }, episodeZero)
+    assert.equal(reading.verdict, 'verified', title)
+    assert.equal(reading.statedEpisode, null, title)
+  }
+  assert.ok(verifyBenchmarkCandidate({ title: 'Koroshiya 1 The Animation Episode 2' }, episodeZero).conflicts.includes('wrong_episode'))
+  // A target whose own titles spell no such label keeps reading `Episode 0` as the line's number.
+  const plain = { ...episodeZero, title: 'Koroshiya-1 The Animation', displayTitle: 'Koroshiya-1 The Animation', rawSearchTitles: ['Koroshiya-1 The Animation'],
+    titles: ['Koroshiya-1 The Animation'], nativeTitles: [] }
+  assert.ok(verifyBenchmarkCandidate({ title: 'Koroshiya 1 The Animation Episode 0' }, plain).conflicts.includes('wrong_episode'))
+  console.log('own-title episode label regressions passed')
 }

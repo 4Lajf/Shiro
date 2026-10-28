@@ -59,7 +59,7 @@ const { createHostCircuitBreaker, hostBreakerFailureKind } = await import('../el
 const { mergeByHash } = await import('../common/modules/seasonal/grab/mergeByHash.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { fetchSeederScrape, seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
-const { selectVerifiedRelease, screenNzbDelivery, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { expandTsukihimeRows } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost, cascadeSearch, resetHostBreakers, nyaaHealthForTest, settleNyaaSearchesForTest } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
@@ -975,7 +975,7 @@ await ok('delivery walk: 200 delivers, recording the receipt on the attempt', as
   const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
     confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
   assert.equal(walk.ok, true)
-  assert.equal(walk.version, 'verified-selection-v11')
+  assert.equal(walk.version, 'verified-selection-v13')
   assert.deepEqual(inspected, ['https://nyaa.si/view/1'])
   assert.equal(walk.attempts[0].existence.verdict, 'exists')
 })
@@ -1157,6 +1157,33 @@ await ok('NZB delivery: a deleted source refuses the NZB and its torrent, and th
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.reason, 'candidate_pool_exhausted')
   assert.equal(reasonInfo('nyaa_deleted').label, 'Release was deleted on Nyaa')
+})
+
+await ok('NZB fallback: a walk that ran out of deliverable torrents screens the pool\'s NZBs, never one it proved wrong', async () => {
+  const { t1, n1, t2, n2 } = nzbPool
+  const picker = async pool => ({ ok: true, item: pool[0] })
+  const attempt = (item, reason) => ({ result: { item }, reason })
+  // t1's swarm is dead: its Usenet post of the same files is screened and delivered.
+  const dead = { ok: false, reason: 'no_seeders', attempts: [attempt(t1, 'dead_swarm')] }
+  const delivered = await screenNzbFallback({ walk: dead, items: [t1, n1, t2], target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker })
+  assert.equal(delivered.ok, true)
+  assert.equal(delivered.result.item, n1)
+  // t1's files contradicted the target: its NZB stays out, the next NZB is screened.
+  const wrong = { ok: false, reason: 'candidate_pool_exhausted', attempts: [attempt(t1, 'contradicted_delivery')] }
+  const next = await screenNzbFallback({ walk: wrong, items: [t1, n1, t2, n2], target: nzbTarget, confirmExists: countingExistence({ 2: 200 }).check, picker })
+  assert.equal(next.result.item, n2)
+  // A deleted listing on nyaa refuses the fallback NZB as it would a first pick.
+  const deleted = await screenNzbFallback({ walk: dead, items: [t1, n1], target: nzbTarget, confirmExists: countingExistence({ 1: 404 }).check, picker })
+  assert.equal(deleted.ok, false)
+  // No fallback: a delivered walk, one waiting on nyaa, one held by an in-band torrent still pending, or a pool without NZBs.
+  for (const walk of [{ ok: true }, { ok: false, reason: 'existence_unconfirmed' }, { ok: false, reason: 'over_size_band', sizeBandHold: 'attempt' }]) {
+    assert.equal(await screenNzbFallback({ walk, items: [t1, n1], target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker }), null)
+  }
+  assert.equal(await screenNzbFallback({ walk: dead, items: [t1, t2], target: nzbTarget, confirmExists: countingExistence({}).check, picker }), null)
+  // An in-band NZB the walk could not attempt held the band: it is what the fallback screens.
+  const held = await screenNzbFallback({ walk: { ok: false, reason: 'over_size_band', sizeBandHold: 'undeliverable', attempts: [] }, items: [t1, n1],
+    target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker })
+  assert.equal(held.result.item, n1)
 })
 
 await ok('NZB delivery: a screen ending on a listing refusal ends for that reason, not a deletion', async () => {
@@ -1479,6 +1506,144 @@ await ok('cascade: a stalled Torznab never starves the AniDB routes (sent togeth
   assert.deepEqual(rows.map(item => item.infoHash), [HASH_B])
   assert.ok(Date.now() - t0 < 1000)
   assert.deepEqual(sent.map(call => call.route), ['torznab', 'eid', 'aid'], 'no title route: an id route answered')
+})
+
+console.log('AniDB episode route')
+
+// A `/json/v1/episodes/<eid>` answer as AT NEW recorded it in the full run (full-d4dac591,
+// eid 125315), trimmed to the fields the parsers read.
+const RECORDED_EID_BODY = JSON.stringify({
+  ok: true,
+  data: {
+    anidb_aid: 8014,
+    anidb_eid: 125315,
+    episode_number: 1,
+    title: 'Unrequited Love',
+    releases: [
+      { is_seadex: false, date_added: '2013-05-19T06:46:02Z', ddl_mirrors: [], file_count: 1, id: 33987,
+        info_hash: '8943A4C6FCC08D71F1461C5668E8F57C10C3CD44', is_batch: false, leechers: 0,
+        magnet: 'magnet:?xt=urn:btih:RFB2JRX4YCGXD4KGDRLGR2HVPQIMHTKE', nyaa_id: 184073, nzb_url: null, release_group: 'gg',
+        resolution: null, seeders: 0, size_bytes: 379980256, source: 'nyaa', source_id: '184073', source_label: 'Nyaa',
+        series: { anidb_aid: 8014, anidb_eid: 125315, anidb_gid: 2812, episode_number: null, episode_offset: 0, tvdb_season: 2, tvdbid: 117801 },
+        title: '[gg]_Kimi_ni_Todoke_2nd_Season_-_00_[BF735BC4].mkv', torrent_url: null,
+        urls: { source: 'https://nyaa.si/view/184073', view: 'https://animetosho.net/view/33987' } },
+      { is_seadex: false, date_added: '2012-08-21T02:58:02Z', ddl_mirrors: [], file_count: 1, id: 42215,
+        info_hash: 'FCFDF7705AEC29B04BB3B71FE665A7E5FF6CA26D', is_batch: false, leechers: 0,
+        magnet: 'magnet:?xt=urn:btih:7T67O4C25QU3AS5TW4P6MZNH4X7WZITN', nyaa_id: 344104, nzb_url: null, release_group: 'm.3.3.w',
+        resolution: null, seeders: 0, size_bytes: 330641848, source: 'nyaa', source_id: '344104', source_label: 'Nyaa',
+        series: { anidb_aid: 8014, anidb_eid: 125315, anidb_gid: 3187, episode_number: null, episode_offset: 0, tvdb_season: 2, tvdbid: 117801 },
+        title: '[m.3.3.w]_Kimi_ni_Todoke_2nd_Season_-_00v2_(H.264)_[5C66A4B9].mkv', torrent_url: null,
+        urls: { source: 'https://nyaa.si/view/344104', view: 'https://animetosho.net/view/42215' } }
+    ]
+  },
+  meta: { count: 2, limit: 50, offset: 0, total: 2 }
+})
+const RECORDED_EID_URL = 'https://feed.animetosho.net/json/v1/episodes/125315'
+const RECORDED_EID_HASHES = ['8943a4c6fcc08d71f1461c5668e8f57c10c3cd44', 'fcfdf7705aec29b04bb3b71fe665a7e5ff6ca26d']
+
+await ok('episode route: a recorded episodes/<eid> answer comes back episode-addressed from the app and the benchmark transport', async () => {
+  // App: Electron net answers the episode endpoint with the recorded body.
+  const at = await import('../electron/src/main/seasonal/animetosho.js')
+  globalThis.__atsearchNet = url => url === RECORDED_EID_URL ? { status: 200, body: RECORDED_EID_BODY } : { status: 404, body: '' }
+  electron.requests.length = 0
+  const appRows = (await at.searchAnimetoshoByEid(125315)).filter(item => item.kind !== 'nzb')
+  assert.deepEqual(electron.requests, [RECORDED_EID_URL], 'one request, to the episode endpoint')
+  assert.deepEqual(appRows.map(item => item.infoHash), RECORDED_EID_HASHES)
+  assert.ok(appRows.every(item => item.episodeAddressed === true), 'the endpoint filtered to one AniDB episode')
+  assert.ok(appRows.every(item => Number(item.anidbEid) === 125315))
+
+  // Benchmark: the strict transport sends, records and parses the same request the same way.
+  const seen = []
+  const fetchImpl = async url => {
+    seen.push(String(url))
+    return String(url) === RECORDED_EID_URL
+      ? new Response(RECORDED_EID_BODY, { status: 200, headers: { 'content-type': 'application/json' } })
+      : new Response('', { status: 404 })
+  }
+  const transport = createStrictAutoGrabTransport({ fetchImpl, rawFetchImpl: fetchImpl, timeoutMs: 1000 })
+  const run = transport.beginRun({ targetId: 1 })
+  const answer = await transport.seasonal.searchAnimetosho({ eid: 125315, deadlineAt: Date.now() + 15_000 })
+  assert.equal(answer.ok, true)
+  const benchRows = answer.items.filter(item => item.kind !== 'nzb')
+  assert.deepEqual(benchRows.map(item => item.infoHash), RECORDED_EID_HASHES)
+  assert.ok(benchRows.every(item => item.episodeAddressed === true))
+  assert.deepEqual(seen, [RECORDED_EID_URL])
+  const trace = await transport.endRun(run)
+  const recorded = trace.requests.filter(request => request.url === RECORDED_EID_URL)
+  assert.equal(recorded.length, 1, 'the episode request is in the run\'s transport record')
+  assert.equal(recorded[0].request.payload.route, 'eid')
+  assert.equal(recorded[0].request.payload.eid, 125315)
+})
+
+await ok('episode route: an eid is always asked beside aid and Torznab; without one, the aid shelf is asked and tied by AniDB\'s own episode number', async () => {
+  const answer = new Map()
+  seasonal.searchAnimetosho = async opts => {
+    seasonal.calls.push(opts)
+    const key = opts.torznab ? 'torznab' : opts.eid ? 'eid' : opts.aid ? 'aid' : 'title'
+    return answer.get(key) || { ok: true, items: [] }
+  }
+  const routes = () => seasonal.calls.map(opts => opts.torznab ? 'torznab' : opts.eid ? `eid:${opts.eid}` : opts.aid ? `aid:${opts.aid}` : 'title')
+  const HASH_C = 'c'.repeat(40)
+  const row = (infoHash, extra) => ({ title: `[Grp] Show - ${infoHash.slice(0, 2)} [1080p]`, infoHash, link: `magnet:?xt=urn:btih:${infoHash}`,
+    guid: infoHash.slice(0, 6), host: 'animetosho', kind: 'torrent', seeders: null, ...extra })
+  const ep1 = row(HASH_A, { anidbAid: 8, anidbEid: 70, anidbEpisodeNumber: 1 })
+  const ep2 = row(HASH_B, { anidbAid: 8, anidbEid: 71, anidbEpisodeNumber: 2 })
+  const batch = row(HASH_C, { anidbAid: 8, anidbEid: null, anidbEpisodeNumber: null, isBatch: true })
+
+  // The aid shelf already holds episode 1: the episode endpoint is asked all the same.
+  answer.set('aid', { ok: true, items: [ep1, ep2, batch] })
+  answer.set('eid', { ok: true, items: [] })
+  seasonal.calls.length = 0
+  const withEid = await fetchHostForTest('animetosho', { idMal: 20, format: 'TV', anidbEid: 70, anidbAid: 8, nextEpisode: 1, titles: ['Show'] }, {})
+  assert.deepEqual(routes(), ['torznab', 'eid:70', 'aid:8'])
+  assert.deepEqual(withEid.filter(item => item.episodeAddressed).map(item => item.infoHash), [HASH_A], 'only the row AniDB filed under the wanted eid')
+
+  // No eid for the episode: the aid route still runs, never an eid request, and AniDB's own
+  // episode number ties the episode-1 row (never the batch, never episode 2).
+  seasonal.calls.length = 0
+  const noEid = await fetchHostForTest('animetosho', { idMal: 20, format: 'TV', anidbAid: 8, nextEpisode: 1, titles: ['Show'] }, {})
+  assert.deepEqual(routes(), ['torznab', 'aid:8'])
+  assert.deepEqual(noEid.filter(item => item.episodeAddressed).map(item => item.infoHash), [HASH_A])
+  assert.deepEqual(noEid.map(item => item.infoHash).sort(), [HASH_A, HASH_B, HASH_C], 'every shelf row stays a candidate for the verifier')
+})
+
+await ok('episode route: an eid row stays episode-addressed when it dedupes with the title results, in either merge order', async () => {
+  const eidCopy = { ...AT_ROW }
+  // A copy from a title search, as a host that states the field would send it.
+  const titleCopy = { ...AT_ROW, host: 'nyaa', guid: 'https://nyaa.si/view/2104724', link: 'https://nyaa.si/download/2104724.torrent',
+    seeders: 40, episodeAddressed: false }
+  for (const [a, b] of [[[eidCopy], [titleCopy]], [[titleCopy], [eidCopy]]]) {
+    const merged = mergeByHash(a, b)
+    assert.equal(merged.length, 1, 'one row per info hash')
+    assert.equal(merged[0].episodeAddressed, true, 'the index tied this torrent to the episode, whichever copy came second')
+  }
+  const neither = mergeByHash([{ ...titleCopy }], [{ ...titleCopy, host: 'animetosho' }])
+  assert.equal(neither[0].episodeAddressed, false, 'nothing is invented when no copy was episode-addressed')
+
+  // Through the cascade: Anime Tosho's eid answer and nyaa's title listing name the same torrent.
+  const clock = fakeRetryClock()
+  try {
+    nyaa.resetNyaaResponseCacheForTest()
+    resetHostBreakers()
+    seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
+    seasonal.searchTsukihime = async () => ({ ok: true, items: [] })
+    seasonal.searchTorrentio = async () => ({ ok: true, items: [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    const NYAA_TWIN = rssItem({ title: AT_ROW.title, link: 'https://nyaa.si/download/2104724.torrent',
+      guid: 'https://nyaa.si/view/2104724', hash: HASH_B, seeders: 40, trusted: 'Yes' })
+    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 200, body: rss(NYAA_TWIN) } : { status: 404, body: '' }
+    const out = await cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
+    const twins = out.items.filter(item => item.infoHash === HASH_B && (item.kind || 'torrent') === 'torrent')
+    assert.equal(twins.length, 1, 'deduped by info hash with the title results')
+    assert.equal(twins[0].episodeAddressed, true)
+    assert.equal(twins[0].seeders, 40, 'the nyaa listing\'s measured swarm is kept')
+    assert.equal(out.ok, true, out.reason)
+    assert.equal(out.item.infoHash, HASH_B)
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+  }
 })
 
 console.log('archive removal and host breakers')

@@ -220,8 +220,22 @@ const policy = (ceiling, minutes, pending = true, units = 'binary') => ({ versio
   assert.equal(applySelectedFilesSize('accepted', 'verified_delivery', null).reason, 'verified_delivery')
   assert.ok(IN_BAND_UNUSABLE_REASONS.includes('over_size_band'), 'a measured size refusal leaves the band with no survivor')
   assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', true), false, 'a pack-tier attempt never holds the band')
-  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', false), true)
-  assert.equal(attemptHoldsSizeBand(false, 'over_size_band', false), false)
+  // v13: the hold expires after one failed attempt of any kind, a metadata timeout included.
+  for (const reason of ['delivery_unproven', 'delivery_unavailable', 'availability_invalid', 'not_trusted', 'over_size_band']) {
+    assert.equal(attemptHoldsSizeBand(false, reason, false), false, `${reason}: the hold expires after one failed attempt`)
+  }
+  // Files verified with the swarm unmeasured is no failure: that release is the walk's delivery if nothing better turns up in band.
+  assert.equal(attemptHoldsSizeBand(false, 'availability_unproven', false), true, 'a verified release with an unmeasured swarm still holds')
+  assert.equal(attemptHoldsSizeBand(false, 'availability_unproven', true), false, 'a pack-tier attempt never holds the band')
+  assert.equal(attemptHoldsSizeBand({ ceiling: 'standard' }, 'availability_unproven', false), false, 'an oversized pick never holds the band')
+  // Older profiles replay the hold they were recorded under (holdExpiresAfterOne false).
+  // v12: files read ambiguous leave the band with no deliverable survivor; v11 and older (unprovenUnusable false) still held it.
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', false, true, false), false)
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', false, false, false), true)
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unavailable', false, true, false), true, 'v12: a metadata timeout still held')
+  assert.equal(attemptHoldsSizeBand(false, 'availability_unproven', false, true, false), true, 'v12: an unmeasured swarm still held')
+  assert.equal(attemptHoldsSizeBand(false, 'over_size_band', false, true, false), false)
+  assert.equal(attemptHoldsSizeBand(false, 'delivery_unproven', true, true, false), false, 'v12: a pack-tier attempt never held the band')
   assert.deepEqual(inspectionFileSelection({ manifest: { files: gantzFiles }, deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false,
     deliveryPlan: { wantedEpisodes: [1] } }), gantzSelection)
 }
@@ -233,7 +247,7 @@ const inspectionFor = (item, target, files, verdict = null) => {
   return { manifest, deliveryPlan: inspected.delivery.deliveryPlan, deliverySelectedFileIndexes: inspected.delivery.selectedFileIndexes,
     deliveryWholePackFallback: inspected.delivery.wholePackFallback, verification: verdict ? { ...inspected.verification, verdict } : inspected.verification }
 }
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v11')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v13')
 {
   const ledger = { packSizeBySelectedFiles: true }
   let calls = 0

@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
@@ -602,7 +602,7 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
     opts.extrasTarget
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
       : { seasonHint: opts.seasonHint, target: opts.target }
-  ).filter((index) => isVideoFilePath(names[index]))
+  ).filter((index) => isVideoFilePath(names[index]) && !(opts.target && seriesRunFileForFilm(names, index, opts.target, opts.packName)))
   const root = torrentRootFolder(names)
   const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
   // A file whose name notes it as something beside its episode (`- 01 (Making)`, `Staff Interview`) gives way to one that
@@ -610,8 +610,15 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   // episodes, if any are. For an extra, one naming its own kind (`OVA/`, `Show Specials - 01`) then wins, and of those one
   // outside a folder of notes (`Bonus/Show OVA - 01` beside `Show OVA - 01`).
   const noted = (index) => opts.extrasTarget ? extraNotedPath(below(index), opts.target) : (!!opts.target && extraMarkedPath(names[index], opts.target) ? 'name' : null)
+  // An extra's file in its parent's pack (more plain-numbered files than the extra has episodes): never one of the parent's plain
+  // numbers, only a file the pack marks as the extra's or names by the extra's own name past the run's (`extraParentPack`).
+  const parentPack = opts.extrasTarget && opts.target ? extraParentPack(names, below, episodes, opts.target) : null
+  if (parentPack) {
+    const own = selected.filter((index) => parentPack.marked.has(index) || parentPack.ownNamed(index))
+    selected = own.length ? own : parentPack.chosen
+  }
   let plain = selected.filter((index) => noted(index) !== 'name')
-  if (opts.extrasTarget && !plain.length && selected.length) {
+  if (opts.extrasTarget && !parentPack && !plain.length && selected.length) {
     plain = wantedEpisodeFileIndexes(names, episodes, {}).filter((index) => isVideoFilePath(names[index]) && noted(index) !== 'name')
   }
   if (plain.length) selected = plain
@@ -727,7 +734,9 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     extrasKind: intent?.extrasKind || null,
     seasonHint: intent?.seasonHint,
     target: opts.target,
-    targetTitles: [...titlesOf(opts.target), ...(opts.target?.rawSearchTitles || [])]
+    targetTitles: [...titlesOf(opts.target), ...(opts.target?.rawSearchTitles || [])],
+    // The torrent's own name: a film batch says so there (`{Film 1-6 Batch}`), its files may not (`seriesRunFileForFilm`).
+    packName: opts.candidate?.title || manifest?.name || ''
   }
   const intentEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
   // A later season in a pack numbered on from its direct prequel: its episode n is file P+n, and the local number n is the prequel's.
@@ -784,14 +793,11 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     if (filenameSelection.selectedFileIndexes.length && opts.target && opts.candidate) {
       const verification = proveFiles(filenameSelection.selectedFileIndexes)
       filenameVerified = verification.verdict === 'verified'
-      const contradicts = verification.conflicts.some(conflict => {
-        // Path-only callers do not have torrent metadata yet. Missing metadata
-        // is not a work contradiction; supplied malformed metadata still vetoes.
-        if (conflict === 'manifest_infohash_invalid' && !opts.candidate.infoHash && !manifest?.infoHash) return false
-        if (conflict === 'delivery_selected_video_has_invalid_length' &&
-            filenameSelection.selectedFileIndexes.every(index => files[index]?.length == null)) return false
-        return true
-      })
+      // Only a selected file's own contradiction (`selected_file_*`, `delivery_selected_*`) rejects the choice: a torrent-level one (its
+      // name, its catalog row, its hash) says nothing of which of its files is the target's, and still refuses the delivery in the
+      // verifier. Path-only callers do not have file lengths yet: a missing length is no contradiction there.
+      const contradicts = verification.conflicts.some(conflict => /^(?:selected_file|delivery_selected)_/.test(conflict) &&
+        !(conflict === 'delivery_selected_video_has_invalid_length' && filenameSelection.selectedFileIndexes.every(index => files[index]?.length == null)))
       if (contradicts) {
         // A local episode number can point into the wrong season of an absolute batch. Remove contradicted choices before trying frozen
         // alternatives; recovery below still requires one fully verified replacement file.
@@ -828,6 +834,21 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         .filter((mapped) => mapped.selectedFileIndexes.length === 1 && proveFiles(mapped.selectedFileIndexes).verdict === 'verified')
       if (new Set(proven.map((mapped) => mapped.selectedFileIndexes[0])).size === 1) {
         return chosen(proven[0].selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])], proven[0])
+      }
+    }
+    // A multi-episode extra numbered as a run of its own (`Carnival Phantasm/[DB]Carnival Phantasm_-_01`, its specials beside it or in
+    // `Extras/`): when the extra's reading proved nothing, the plain numbered selection, of which exactly one file the full oracle
+    // proves alone. A one-episode extra keeps its kind's reading: a plain `- 01` beside it is its parent's episode 1; so does any extra in
+    // its parent's pack (`extraParentPack`: more plain numbers than the extra has episodes).
+    const root = torrentRootFolder(names)
+    const parentPack = selectionOpts.extrasTarget && opts.target &&
+      extraParentPack(names, (index) => root ? names[index].slice(root.length + 1) : names[index], wantedEpisodes, opts.target)
+    if (!filenameVerified && selectionOpts.extrasTarget && !parentPack && Number(opts.target?.episodes) > 1 && opts.target && opts.candidate) {
+      const plainSelection = seasonalWantedFileSelection(names, wantedEpisodes, { ...selectionOpts, extrasTarget: false, extrasKind: null })
+      const proven = plainSelection.selectedFileIndexes.filter((index) => proveFiles([index]).verdict === 'verified')
+      if (proven.length === 1) {
+        return chosen(proven, [...new Set([...filenameSelection.rejectedFileIndexes, ...plainSelection.rejectedFileIndexes,
+          ...plainSelection.selectedFileIndexes])].filter((index) => index !== proven[0]))
       }
     }
     // A torrent holding a single video has nothing else to deliver: when the filename reader finds no episode in it (a film, a

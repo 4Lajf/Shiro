@@ -69,7 +69,16 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // reports that refusal, not a deletion (round 36); no decision changes. An NZB is also screened by the file list Anime Tosho catalogues
 // for the torrent it posts, which then decides (round 36); the torrent walk is unchanged. The screened NZB reads its group's rows
 // of the ranked listing as the walk's torrent does (`listedCandidate`, round 37); the walk is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v11'
+// v12: an in-band attempt whose fetched manifest reads ambiguous (`delivery_unproven`) no longer holds the size band: a re-poll
+// reads the same files to the same verdict, so the band has no deliverable survivor and the oversized tier may run. A metadata
+// timeout (`delivery_unavailable`) or an unmeasured swarm still holds.
+// v13: the hold expires after one failed in-band attempt of any non-dead kind (`holdExpiresAfterOne`), a metadata timeout
+// included: the oversized tier may run on the next re-pick. A release whose files verified with its swarm unmeasured is no failure
+// (it is the walk's delivery if nothing better turns up in band), so it still holds. Holding the band for a transient failure ended the walk
+// at over_size_band every poll for releases whose metadata never arrives (27 of the full run's 545 over_size_band shows were held by
+// a metadata timeout alone and had a verified or listing-verified oversized copy). The tier still admits only verified rows, and
+// `oversizeFallback: false` still refuses it.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v13'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 7
 /**
@@ -85,17 +94,32 @@ export const MAX_PREFLIGHT_REFUSALS = 8
  * unavailable or timed out, inspection threw, manifest unproven or ambiguous, availability
  * unmeasured or invalid) is not evidence the release is unusable, so the band still has a
  * survivor: re-picks keep the strict ceiling and end at over_size_band, which the poll
- * loop retries, instead of committing the episode to a far larger download.
+ * loop retries, instead of committing the episode to a far larger download. That was the
+ * rule through verified-selection-v12; from v13 the hold expires after one such attempt
+ * (`attemptHoldsSizeBand`), and this list is what older profiles replay.
  */
 export const IN_BAND_UNUSABLE_REASONS = Object.freeze(['dead_swarm', 'contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'private_tracker_only', 'over_size_band'])
 
 /**
  * True when this attempt keeps the band alive, i.e. later re-picks must stay strict. A pick
  * from the pack tier (`pick.selectedFilesSize.pending`) never does: by its listing it was
- * above the ceiling, exactly like an oversized-fallback pick.
+ * above the ceiling, exactly like an oversized-fallback pick. Nor, from verified-selection-v12
+ * (`unprovenUnusable`), does a release whose fetched files read ambiguous: the next poll reads
+ * the same files.
+ *
+ * From verified-selection-v13 (`holdExpiresAfterOne`) no failed attempt does: the hold expires
+ * once one in-band attempt has failed, whatever the kind (a metadata timeout, an inspection
+ * that threw, invalid availability evidence), so the oversized tier may run on the next
+ * re-pick. One outcome is not a failure and still holds: files verified with the swarm
+ * unmeasured (`availability_unproven`). That release is the walk's delivery when nothing
+ * better-evidenced is found in band (`verified_delivery_availability_unknown`), and an
+ * oversized release must never displace it. The strict report replays older profiles with the
+ * hold they were recorded under.
  */
-export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false) {
-  return !sizeFallback && !pendingPack && !IN_BAND_UNUSABLE_REASONS.includes(reason)
+export function attemptHoldsSizeBand (sizeFallback, reason, pendingPack = false, unprovenUnusable = true, holdExpiresAfterOne = true) {
+  if (sizeFallback || pendingPack || IN_BAND_UNUSABLE_REASONS.includes(reason)) return false
+  if (holdExpiresAfterOne) return reason === 'availability_unproven'
+  return !(unprovenUnusable && reason === 'delivery_unproven')
 }
 
 /** Attempt outcomes the selected-files size refusal never overrides: each is already a stronger refusal. */
@@ -380,9 +404,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
       const learnt = { attemptedFamilies, overBand: [...sizeRefused.keys()],overBandVerified: sizeRefusedVerified, overBandBytes: sizeRefusedBytes }
-      // An in-band attempt failed without proving the release unusable (transient metadata failure, unproven manifest, unmeasured
-      // swarm). Unmeasured is not dead, so the band still has a survivor and the picker's oversized tier must not run: keep looking for
-      // a better-evidenced in-band copy, never an oversized one. The re-pick pool excludes rows the walk cannot deliver. If one of them
+      // Through v12 an in-band attempt that failed without proving the release unusable held the band here (see attemptHoldsSizeBand);
+      // from v13 that hold expires after the one failed attempt, so the oversized tier may run on this re-pick. The re-pick pool
+      // excludes rows the walk cannot deliver. If one of them
       // is an in-band release the picker accepts, the band has a survivor all the same. Probed once, at the first re-pick that could
       // otherwise open the oversized tier; a probe that throws holds.
       if (!holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
@@ -620,4 +644,36 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
       result: null, items: pool, attempts, terminalResult: result ?? null }
   }
   return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
+}
+
+/** Torrent-walk endings an NZB of the pool may still answer: the walk ran out of torrents it could deliver. */
+const NZB_FALLBACK_ENDINGS = Object.freeze(['no_seeders', 'candidate_pool_exhausted', 'no_valid_candidates', 'delivery_attempt_limit',
+  'no_acceptable_release', 'no_verified_release', 'repeated_candidate_hash', 'over_size_band'])
+/** Walk outcomes that prove a torrent's files wrong or unsafe, or its listing deleted: an NZB posting it is no copy either. */
+const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'not_trusted'])
+
+/**
+ * After a torrent walk that delivered nothing, screen the pool's NZB rows as the first pick's screen would (`screenNzbDelivery`):
+ * a dead or unproven swarm says nothing about the Usenet post of the same files, which Anime Tosho's file list must prove. Only a walk
+ * that ran out of deliverable torrents falls back (never one waiting on nyaa or on an in-band torrent still pending), and an NZB
+ * posting a torrent the walk proved wrong, unsafe or deleted stays out. Returns the screen's result, or null when nothing applies.
+ *
+ * @param {{ walk: any, items: any[], target: any, settings: any, ledger?: any, confirmExists: Function, fetchListedFiles?: Function | null,
+ *   fullPoolResult?: any, picker?: Function }} opts
+ */
+export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
+  picker = pickAcceptableRelease }) {
+  if (!walk || walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))) return null
+  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it.
+  if (walk.reason === 'over_size_band' && walk.sizeBandHold !== 'undeliverable') return null
+  const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
+    .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
+  const nzbs = (Array.isArray(items) ? items : []).filter((item) => item?.kind === 'nzb' &&
+    !disqualified.has(String(item.infoHash || '').toLowerCase()))
+  if (!nzbs.length) return null
+  const fullPoolFallbackLanguage = !!(fullPoolResult?.ok && fullPoolResult.item?.fallbackLanguage)
+  const initialResult = await picker(nzbs, target, settings,
+    repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize }))
+  if (!initialResult?.ok || initialResult.item?.kind !== 'nzb') return null
+  return screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker })
 }
