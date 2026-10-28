@@ -199,6 +199,7 @@ const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
 const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
@@ -295,7 +296,18 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // older profiles replay the hold they were recorded under.
   all_content_verified_selection_v16: { version: 'verified-selection-v13', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
-    unprovenUnusable: true, holdExpiresAfterOne: true }
+    unprovenUnusable: true, holdExpiresAfterOne: true },
+  // v17: v16's search and walk, unchanged and with Usenet off, then the app's NZB fallback when the walk (or the cascade) delivered
+  // nothing (`usenetFallback`, scripts/strict-usenet-fallback.mjs): its recorded screen is replayed over the candidate pool from its
+  // own receipts, and a delivery Anime Tosho's file list proves, with nyaa's deletion check and the torrent's trust rule, is a
+  // certified selection counted apart (`certifiedUsenetSelections`, PASS via Usenet). Older profiles carry no fallback.
+  all_content_verified_selection_v17: { version: 'verified-selection-v13', maxAttempts: 7, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true },
+  // v18 (verified-selection-v14): v17 with up to 15 inspected attempts; older profiles replay their own limit.
+  all_content_verified_selection_v18: { version: 'verified-selection-v14', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -330,7 +342,9 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v13: STRICT_AUTOGRAB_TRANSPORT_VERSION,
   all_content_verified_selection_v14: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v15: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v16: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v16: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v17: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v18: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -2040,6 +2054,9 @@ const summary = {
     selectedTitleContradicted: 0,
     selectedOperationalFinalityUnproven: 0,
     certifiedSelections: 0,
+    // v17: certified selections delivered over Usenet (inside certifiedSelections), and NZB deliveries the replay could not certify.
+    certifiedUsenetSelections: 0,
+    usenetDeliveryUnproven: 0,
     selectedFileManifestVerified: 0,
     selectedFileVerified: 0,
     selectedFileAmbiguous: 0,
@@ -3862,7 +3879,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   privateOut = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11', 'verified-selection-v12', 'verified-selection-v13'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11', 'verified-selection-v12', 'verified-selection-v13', 'verified-selection-v14'].includes(profile?.version) ? Object.create(null) : null
   const pickerSize = profilePickerSize(selection.policy)
   // verified-selection-v11: releases the replayed walk refused for their selected files' size. They stay in
   // the pool, and every later re-pick names them, so only the oversized fallback can take them, on the
@@ -3911,7 +3928,14 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // replays the rule it was recorded under.
   // Derived from the replay's own re-pick and its own decision, not the ledger's claims.
   let holdSizeBand = false
-  if (privateOut) privateOut.held = () => holdSizeBand
+  // Why, as the walk's `sizeBandHold` says it: 'undeliverable' when only a row the walk can never attempt held it, 'attempt' once
+  // an in-band attempt did. v17's NZB fallback reads it for an over_size_band ending.
+  /** @type {'attempt' | 'undeliverable' | null} */
+  let holdReason = null
+  if (privateOut) {
+    privateOut.held = () => holdSizeBand
+    privateOut.holdReason = () => holdReason
+  }
   // A re-pick's ledger is the walk's own (verifiedSelection.js repickLedger, the one definition both call), read back as
   // replayStrictPicker's arguments, so the replay cannot drift from the walk it replays.
   const repick = (narrowed, hold = holdSizeBand) => {
@@ -3945,7 +3969,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       // The band's own question (bandSurvivesOutsideWalk): the pack tier is no survivor.
       { ...probed.size, packSizeBySelectedFiles: false })
     if (probe.kind !== 'ok') return probe.issues
-    if (probe.result?.ok && probe.result.item) holdSizeBand = true
+    if (probe.result?.ok && probe.result.item) {
+      holdSizeBand = true
+      holdReason = 'undeliverable'
+    }
     return []
   }
   if (ledger.attempts.length === 0 && selection.selected != null) {
@@ -4100,7 +4127,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       if (record && !privateOut.records.some(prior => prior.infoHash === record.infoHash)) privateOut.records.push(record)
     }
     if (attemptHoldsSizeBand(result.pick?.sizeFallback, inspection.reason, result.pick?.selectedFilesSize?.pending === true,
-      profile?.unprovenUnusable === true, profile?.holdExpiresAfterOne === true)) holdSizeBand = true
+      profile?.unprovenUnusable === true, profile?.holdExpiresAfterOne === true)) {
+      holdSizeBand = true
+      holdReason = 'attempt'
+    }
     if (attemptedFamilies && inspection.reason !== 'dead_swarm' && inspection.reason !== 'private_tracker_only' && attempt.selectedFileVerification?.manifest &&
         ['ambiguous', 'contradicted'].includes(attempt.selectedFileVerification?.verification?.verdict)) {
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
@@ -4162,6 +4192,94 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
   return finish(next.result.reason || 'no_acceptable_release')
+}
+
+/**
+ * v17: replay the row's NZB fallback (`productionSelection.usenetFallback`) after its walk, or its cascade, delivered nothing,
+ * and certify it (scripts/strict-usenet-fallback.mjs `replayUsenetFallback`). The production screen runs again over the candidate
+ * pool under the same isolation as every picker replay (no network, the row's relations and curated-size snapshots, no group
+ * affinity), with Anime Tosho's file lists and nyaa's answers served from the record's receipts and the walk's. `holdReason`: the
+ * replayed walk's size-band hold. Older profiles must carry no record.
+ *
+ * @returns {Promise<{ issues: string[], certification: any }>}
+ */
+async function replayRowUsenetFallback (row, selection, target, cacheEvidence, initialPicker, holdReason) {
+  const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
+  const recorded = Object.hasOwn(selection, 'usenetFallback')
+  if (profile?.usenetFallback !== true) {
+    return { issues: recorded ? ['usenet_fallback_record_unexpected'] : [], certification: null }
+  }
+  if (!recorded) return { issues: ['usenet_fallback_record_missing'], certification: null }
+  const ledger = selection.deliverySelection
+  const replay = row.strictReplay
+  const walk = usenetFallbackWalk({ reason: ledger ? ledger.reason : selection.reason, sizeBandHold: holdReason,
+    attempts: (ledger?.attempts || []).map(attempt => ({ reason: attempt?.reason, infoHash: attempt?.selected?.infoHash })) })
+  let items
+  try {
+    items = replay.cascade.candidatePool.map(pickerCandidateFromPool)
+  } catch {
+    return { issues: ['usenet_fallback_candidate_clone_failed'], certification: null }
+  }
+  const affinityStore = globalThis.localStorage
+  let restorePickerCaches
+  try {
+    restorePickerCaches = prepareStrictPickerReplayCaches(affinityStore)
+    const installedRelations = installRelationsSnapshotForReplay(cacheEvidence.relationsArtifact.snapshot)
+    const installedCuratedSize = installCuratedSizeCacheSnapshotForReplay(cacheEvidence.curatedSizeSnapshot)
+    if (!installedRelations.ok || !sameJson(installedRelations.snapshot, cacheEvidence.relationsArtifact.snapshot) ||
+        !installedCuratedSize.ok || !sameJson(installedCuratedSize.snapshot, cacheEvidence.curatedSizeSnapshot)) {
+      throw new Error('usenet_fallback_runtime_cache_snapshot_invalid')
+    }
+    // Warm the parser's bundled WASM before sealing fetch, as every picker replay does.
+    await parseReleaseTitle(String(items[0]?.title || '[Shiru] picker warmup - 01'))
+  } catch {
+    try { restorePickerCaches?.() } catch {}
+    return { issues: ['usenet_fallback_isolation_unavailable'], certification: null }
+  }
+  let attemptedFetchUrl = null
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch')
+  let priorAffinity = null
+  let result = null
+  let failure = null
+  try {
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true,
+      value: async (/** @type {any} */ input) => {
+        attemptedFetchUrl ||= String(input || '').slice(0, 160)
+        throw new Error('strict_usenet_replay_network_forbidden')
+      } })
+    priorAffinity = affinityStore?.getItem?.(STRICT_GROUP_AFFINITY_STORAGE_KEY) ?? null
+    affinityStore?.removeItem?.(STRICT_GROUP_AFFINITY_STORAGE_KEY)
+    result = await replayUsenetFallback({
+      record: selection.usenetFallback, profileVersion: selection.policy, items, walk, target,
+      settings: canonicalStrictAutograbPolicy().settings,
+      // The walk's base ledger, as the probe hands it to the fallback (no scrape is ever asked of an NZB pool).
+      ledger: { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: profile.confirmListingZeros === true,
+        sizeBandUnits: profilePickerSize(selection.policy).sizeBandUnits, packSizeBySelectedFiles: profile.selectedFilesSize === true,
+        scrapeSeeders: async () => { throw new Error('usenet_fallback_scrape_unexpected') } },
+      walkExistence: (ledger?.attempts || []).map(attempt => attempt?.nyaaExistence).filter(receipt => receipt != null),
+      fullPoolResult: initialPicker?.result ?? null,
+      binding: { strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt }
+    })
+  } catch (error) {
+    failure = String(error?.message || error)
+  } finally {
+    try {
+      if (priorAffinity != null) affinityStore?.setItem?.(STRICT_GROUP_AFFINITY_STORAGE_KEY, priorAffinity)
+      if (fetchDescriptor) Object.defineProperty(globalThis, 'fetch', fetchDescriptor)
+      else delete globalThis.fetch
+      restorePickerCaches()
+    } catch {
+      failure ||= 'usenet_fallback_isolation_restore_failed'
+    }
+  }
+  if (attemptedFetchUrl) return { issues: [`usenet_fallback_unexpected_fetch:${attemptedFetchUrl}`], certification: null }
+  if (failure || !result) return { issues: ['usenet_fallback_replay_failed'], certification: null }
+  // The row's status agrees with the certificate: a certified delivery is its pass, anything else is not (a deferred row aside).
+  if (!result.issues.length && row.status !== 'unproven_source_failure' &&
+      (row.status === 'ok') !== usenetFallbackCertified(selection.usenetFallback)) {
+    return { issues: ['usenet_fallback_status_mismatch'], certification: null }
+  }
+  return result
 }
 
 function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
@@ -6300,12 +6418,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
@@ -6313,10 +6431,13 @@ for (const entry of rowEntries) {
   // itself is still replayed below, and only a walk that really ended unconfirmed qualifies.
   // When the search sources were not healthy either, the row carries the same recorded
   // delivery-health receipt `deferredDelivery` is bound to, and it must match the replay.
+  // v17: so does the NZB fallback's own deletion check (an NZB nyaa could not vouch for), after a walk or a cascade that
+  // delivered nothing; its recorded screen is replayed below and must end there.
   const existenceDeferred = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
     profileNyaaExistence(row.benchmarkPolicy?.profileVersion) && row.productionSelection?.ok === false &&
-    isRecord(row.productionSelection?.deliverySelection) &&
-    row.productionSelection.deliverySelection.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON &&
+    ((isRecord(row.productionSelection?.deliverySelection) &&
+      row.productionSelection.deliverySelection.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) ||
+      (usenetFallbackProfile(row.benchmarkPolicy?.profileVersion) && usenetFallbackUnconfirmed(row.productionSelection?.usenetFallback))) &&
     (sourceHealthReplay.verdict === 'healthy' ||
       (deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)))
   const metadataFailureDeclared = row.status === RETRYABLE_METADATA_FAILURE_STATUS
@@ -6534,6 +6655,36 @@ for (const entry of rowEntries) {
     summary.integrity.strictPickerReplayIssues[String(id)] = pickerReplay.issues
     continue
   }
+  // v17: the NZB fallback after a walk (or a cascade) that delivered nothing, replayed and certified from its record. Files the row
+  // and returns 'integrity' (replay refused), 'certified' (PASS via Usenet), 'deferred' (a retryable hole: nothing counted) or 'none'.
+  const fileUsenetFallback = async (/** @type {string | null} */ holdReason) => {
+    const usenet = await replayStep('usenet_fallback', () => replayRowUsenetFallback(row, selection, effectiveTarget, {
+      relationsArtifact: strictRelationsArtifact.artifact,
+      curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
+    }, pickerReplay, holdReason))
+    if (usenet.issues.length) {
+      summary.integrity.strictPickerReplayMismatchIds.push(id)
+      summary.integrity.strictPickerReplayIssues[String(id)] = usenet.issues
+      return 'integrity'
+    }
+    if (!usenet.certification || deferredDelivery || existenceDeferred) return usenet.certification ? 'deferred' : 'none'
+    if (usenet.certification.verdict === 'certified') {
+      summary.counts.selected++
+      summary.byRank[band].selected++
+      summary.counts.certifiedSelections++
+      summary.counts.certifiedUsenetSelections++
+      summary.byRank[band].certified++
+      return 'certified'
+    }
+    if (usenet.certification.verdict === 'refused') summary.counts.usenetDeliveryUnproven++
+    return 'none'
+  }
+  if (selection.ok && Object.hasOwn(selection, 'usenetFallback')) {
+    // A delivered torrent is never followed, let alone replaced, by an NZB.
+    summary.integrity.strictPickerReplayMismatchIds.push(id)
+    summary.integrity.strictPickerReplayIssues[String(id)] = ['usenet_fallback_after_delivery']
+    continue
+  }
   const finalInspection = {}
   if (verifiedDeliveryProfile && selection.deliverySelection) {
     /** @type {{ records: any[], held: () => boolean, seenAt: string | null }} */
@@ -6545,7 +6696,7 @@ for (const entry of rowEntries) {
         curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
       }, args.dir, pickerReplay, finalInspection, privateOut)
       return { issues, finalInspection: Object.hasOwn(finalInspection, 'value') ? [finalInspection.value] : [],
-        privateRecords: privateOut.records, held: privateOut.held() }
+        privateRecords: privateOut.records, held: privateOut.held(), holdReason: privateOut.holdReason?.() ?? null }
     })
     if (replayingFromWorkers()) {
       if (walk.finalInspection.length) finalInspection.value = walk.finalInspection[0]
@@ -6560,6 +6711,8 @@ for (const entry of rowEntries) {
     }
     if (privateOut.records.length) rowPrivatelyAvailable = privateOut.records
     if (!selection.ok) {
+      const usenet = await fileUsenetFallback(walk.holdReason ?? null)
+      if (usenet === 'integrity' || usenet === 'certified') continue
       if (deferredDelivery || existenceDeferred) continue
       // An unconfirmed existence check is never a miss: filed as one, the row is mislabelled.
       if (selection.deliverySelection?.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
@@ -6581,6 +6734,9 @@ for (const entry of rowEntries) {
       summary.integrity.selectionReplayMismatchIds.push(id)
       continue
     }
+    // v17: the cascade picked no torrent; its NZB fallback ran with the cascade's own ending.
+    const usenet = verifiedDeliveryProfile ? await fileUsenetFallback(null) : 'none'
+    if (usenet !== 'none') continue
     summary.counts.noSelection++
     summary.byRank[band].noSelection++
     continue
@@ -6851,6 +7007,8 @@ summary.unreachable = reportVerdictHeadline.unreachable
 summary.verdicts = {
   version: reportVerdictHeadline.version,
   pass: reportVerdictHeadline.pass,
+  // v17: PASS rows delivered over Usenet, inside `pass`.
+  passViaUsenet: reportVerdictHeadline.passViaUsenet,
   notPass: reportVerdictHeadline.notPass,
   reachable: reportVerdictHeadline.reachable,
   unreachableTotal: reportVerdictHeadline.unreachableTotal,
@@ -6990,6 +7148,9 @@ line('eligible mapped-target coverage', formattedRate(summary.metrics.eligibleMa
 line('stress-profile selection coverage', formattedRate(summary.metrics.stressProfileSelectionCoverage))
 line('no-selection coverage', formattedRate(summary.metrics.noSelectionCoverage))
 line('certified pick coverage', formattedRate(summary.metrics.certifiedPickCoverage))
+// v17: certified picks delivered over Usenet (inside the certified picks above), and Usenet deliveries the replay could not certify.
+line('  of which PASS via Usenet', summary.counts.certifiedUsenetSelections)
+line('uncertified Usenet deliveries', summary.counts.usenetDeliveryUnproven)
 line('certified selection precision', formattedRate(summary.metrics.certifiedSelectionPrecision))
 line('unproven selected file proofs', summary.counts.selectedFileAmbiguous)
 line('contradicted selected file proofs', summary.counts.selectedFileContradicted)

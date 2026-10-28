@@ -59,7 +59,7 @@ const { createHostCircuitBreaker, hostBreakerFailureKind } = await import('../el
 const { mergeByHash } = await import('../common/modules/seasonal/grab/mergeByHash.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { fetchSeederScrape, seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
-const { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, nzbSourceListed, nzbSourceListings, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { expandTsukihimeRows } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost, cascadeSearch, resetHostBreakers, nyaaHealthForTest, settleNyaaSearchesForTest } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
@@ -975,7 +975,7 @@ await ok('delivery walk: 200 delivers, recording the receipt on the attempt', as
   const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
     confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
   assert.equal(walk.ok, true)
-  assert.equal(walk.version, 'verified-selection-v13')
+  assert.equal(walk.version, 'verified-selection-v14')
   assert.deepEqual(inspected, ['https://nyaa.si/view/1'])
   assert.equal(walk.attempts[0].existence.verdict, 'exists')
 })
@@ -1184,6 +1184,39 @@ await ok('NZB fallback: a walk that ran out of deliverable torrents screens the 
   const held = await screenNzbFallback({ walk: { ok: false, reason: 'over_size_band', sizeBandHold: 'undeliverable', attempts: [] }, items: [t1, n1],
     target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker })
   assert.equal(held.result.item, n1)
+})
+
+await ok('NZB fallback: an NZB whose row names no nyaa listing is checked against its torrent\'s, as strictly as the torrent', async () => {
+  const { t1, t2, n2 } = nzbPool
+  const picker = async pool => ({ ok: true, item: pool[0] })
+  const dead = { ok: false, reason: 'no_seeders', attempts: [{ result: { item: t1 }, reason: 'dead_swarm' }] }
+  // Anime Tosho's row named no nyaa source; the nyaa row merged under the same hash does.
+  const bare = { ...nzbPool.n1 }
+  delete bare.sourceNyaaUrl
+  assert.equal(existence.nyaaExistenceIdentity(bare), null, 'the bare NZB has no identity of its own')
+  assert.equal(nzbSourceListed(bare, nzbSourceListings([t1, bare])).sourceNyaaUrl, 'https://nyaa.si/view/1')
+  // nyaa deleted that listing: the NZB is refused, as its torrent would be, and the next NZB is screened.
+  const deletedProbe = countingExistence({ 1: 404, 2: 200 })
+  const next = await screenNzbFallback({ walk: dead, items: [t1, bare, t2, n2], target: nzbTarget, confirmExists: deletedProbe.check, picker })
+  assert.deepEqual(next.attempts.map(a => [a.decision, a.reason]), [['rejected', 'deleted_on_nyaa'], ['accepted', 'nzb_delivery']])
+  assert.equal(next.result.item, n2)
+  assert.deepEqual(deletedProbe.asked, ['https://nyaa.si/view/1', 'https://nyaa.si/view/2'])
+  // Confirmed: delivered on that receipt. The row handed on is the pool's own, not the copy the check read.
+  const confirmed = await screenNzbFallback({ walk: dead, items: [t1, bare], target: nzbTarget, confirmExists: countingExistence({ 1: 200 }).check, picker })
+  assert.equal(confirmed.ok, true)
+  assert.equal(confirmed.attempts[0].existence.url, 'https://nyaa.si/view/1')
+  assert.equal(Object.hasOwn(confirmed.result.item, 'sourceNyaaUrl'), false)
+  // The first-pick screen borrows the listing from its own pool the same way; unconfirmed still waits.
+  const first = await screenNzbDelivery({ target: nzbTarget, items: [bare, t1], initialResult: { ok: true, item: bare },
+    confirmExists: countingExistence({ 1: 503 }).check, picker: async () => { throw new Error('an unconfirmed NZB is not re-picked') } })
+  assert.equal(first.ok, false)
+  assert.equal(first.reason, 'existence_unconfirmed')
+  // No torrent of that hash names a listing: nothing to ask, as for a torrent from another tracker.
+  const { t3, n3 } = nzbPool
+  const asked = countingExistence({})
+  const other = await screenNzbFallback({ walk: dead, items: [t3, n3], target: nzbTarget, confirmExists: asked.check, picker })
+  assert.equal(other.ok, true)
+  assert.deepEqual(asked.asked, [])
 })
 
 await ok('NZB delivery: a screen ending on a listing refusal ends for that reason, not a deletion', async () => {

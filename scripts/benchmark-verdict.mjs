@@ -27,12 +27,21 @@
  * NOT PASS reasons fall into five groups. When reasons conflict, wrong series wins, so a
  * wrong pick is never hidden behind a later size or availability stop.
  *
+ * From profile v17 a row whose torrent walk delivered nothing may PASS over Usenet (owner decision,
+ * 2026-10-28: "Usenet deliveries count if there are no other options"): the app's NZB fallback
+ * delivered an NZB whose files Anime Tosho's file list proves (scripts/strict-usenet-fallback.mjs).
+ * It is a PASS with reason `usenet_delivery`, counted inside PASS and named apart (`passViaUsenet`,
+ * "PASS via Usenet"), so torrent and Usenet passes stay distinguishable.
+ *
  * Shared by the live runner, the dashboards, the independent report and the ledger
  * headline. Labels for app-level codes come from the shipped `reasons.js`.
  */
 import { reasonLabel as appReasonLabel } from '../common/modules/seasonal/grab/reasons.js'
 
 export const VERDICT_VERSION = 'binary-pass-reachable-v1'
+
+/** The PASS reason of a certified Usenet delivery (profile v17's NZB fallback). */
+export const USENET_PASS_REASON = 'usenet_delivery'
 
 export const STATE = Object.freeze({
   CHECKING: 'CHECKING',
@@ -138,7 +147,13 @@ const LOCAL_LABELS = Object.freeze({
   excluded_without_policy: 'Excluded without a named policy',
   current_source_missing: 'No current-source result for this row',
   current_source_uncertified: 'Not certified on current source',
-  runtime_mapping_unproven: 'Selected file proven; runtime file mapping unproven'
+  runtime_mapping_unproven: 'Selected file proven; runtime file mapping unproven',
+  usenet_delivery: 'Delivered over Usenet; Anime Tosho file list proves the episode',
+  usenet_delivery_unproven: 'Delivered over Usenet without proof',
+  usenet_files_unproven: 'Usenet release proven by its listing only, not its files',
+  usenet_existence_unproven: 'Usenet release: its nyaa listing was not confirmed',
+  usenet_not_trusted: 'Usenet release not trusted',
+  usenet_delivery_unbound: 'Usenet delivery not bound to its screen'
 })
 
 /** `candidate_wrong_sibling:18851` carries the sibling id; the reason is the stem. */
@@ -429,14 +444,16 @@ export function gateVerdict (gate, probe, { final = false } = {}) {
   if (status === 'unproven_source_failure') {
     // A walk that stopped because nyaa could not confirm the chosen torrent (deletion safety)
     // is filed as a retryable source hole too, but it is not a search timeout.
-    const reason = probe?.productionSelection?.deliverySelection?.reason === 'existence_unconfirmed'
+    // So is one whose NZB fallback (v17) nyaa could not vouch for.
+    const reason = probe?.productionSelection?.deliverySelection?.reason === 'existence_unconfirmed' ||
+      probe?.productionSelection?.usenetFallback?.screen?.reason === 'existence_unconfirmed'
       ? 'nyaa_existence_unconfirmed' : 'source_timeout'
     return final ? notPassVerdict(reason) : retryingVerdict(reason)
   }
   if (status === 'unproven_metadata_failure') {
     return final ? notPassVerdict('metadata_unavailable', gate.reasons) : retryingVerdict('metadata_unavailable')
   }
-  if (gate.outcome === 'certified') return passVerdict()
+  if (gate.outcome === 'certified') return passVerdict(gate.passVia === 'usenet' ? USENET_PASS_REASON : null)
   const terminal = gate.reason || 'no_pick'
   if (normalizeReasonCode(terminal) === 'no_seeders') {
     return noSeedersVerdict(probe?.productionSelection, probe?.probedAt, gate.reasons, { candidatePool: probeCandidatePool(probe) })
@@ -511,7 +528,7 @@ export function fullRunLedgerRowVerdict (row) {
  * the integrity lists it landed on. The report is final: retries are spent.
  */
 export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libraryExclusion = null } = {}) {
-  if (delta.certifiedSelections) return passVerdict()
+  if (delta.certifiedSelections) return passVerdict(delta.certifiedUsenetSelections ? USENET_PASS_REASON : null)
   if (delta.excluded || libraryExclusion) {
     const exclusion = libraryExclusion || (delta.excludedNotYetReleased ? 'not_yet_released'
       : delta.excludedCancelled ? 'cancelled' : delta.excludedUnsupportedMusic ? 'unsupported_format_music' : 'skipped')
@@ -531,6 +548,8 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
   // (privateTrackerOnlyOutcome). Nothing was picked: the refused releases' conflicts are not a
   // wrong pick, so they do not move it into wrong series.
   if (delta.privateTrackerOnly) return unreachableVerdict('private_tracker_only')
+  // v17: the NZB fallback delivered, and the replay could not certify it: named for what is missing.
+  if (delta.usenetDeliveryUnproven) return notPassVerdict(probe?.productionSelection?.usenetFallback?.certification?.reason || 'usenet_delivery_unproven', conflicts)
   if (delta.noSelection) {
     const terminal = selection?.reason || probe?.missClass || 'no_pick'
     if (normalizeReasonCode(terminal) === 'no_seeders') {
@@ -555,7 +574,9 @@ export function emptyVerdictTally () {
     states: { CHECKING: 0, RETRYING: 0, PASS: 0, NOT_PASS: 0, UNREACHABLE: 0 },
     unreachable: {},
     notPass: Object.fromEntries(NOT_PASS_GROUPS.map(group => [group, { total: 0, reasons: {} }])),
-    retrying: {}
+    retrying: {},
+    // PASS rows delivered over Usenet (reason `usenet_delivery`); every other PASS is a torrent's.
+    passViaUsenet: 0
   }
 }
 
@@ -565,6 +586,7 @@ export function addVerdict (tally, verdict) {
   if (!Object.hasOwn(tally.states, state)) return tally
   tally.states[state]++
   const reason = verdict.reason || 'unspecified'
+  if (state === STATE.PASS && reason === USENET_PASS_REASON) tally.passViaUsenet = (tally.passViaUsenet || 0) + 1
   if (state === STATE.UNREACHABLE) tally.unreachable[reason] = (tally.unreachable[reason] || 0) + 1
   else if (state === STATE.RETRYING) tally.retrying[reason] = (tally.retrying[reason] || 0) + 1
   else if (state === STATE.NOT_PASS) {
@@ -580,6 +602,7 @@ export function mergeVerdictTallies (tallies) {
   for (const tally of tallies) {
     if (!tally) continue
     for (const [state, n] of Object.entries(tally.states || {})) if (Object.hasOwn(out.states, state)) out.states[state] += n
+    out.passViaUsenet += Number(tally.passViaUsenet) || 0
     for (const [reason, n] of Object.entries(tally.unreachable || {})) out.unreachable[reason] = (out.unreachable[reason] || 0) + n
     for (const [reason, n] of Object.entries(tally.retrying || {})) out.retrying[reason] = (out.retrying[reason] || 0) + n
     for (const [group, bucket] of Object.entries(tally.notPass || {})) {
@@ -616,6 +639,8 @@ export function verdictHeadline (tally, { extraUnreachable = {} } = {}) {
   return {
     version: VERDICT_VERSION,
     pass,
+    // Inside `pass`: the torrent passes are `pass - passViaUsenet`.
+    passViaUsenet: Number(tally.passViaUsenet) || 0,
     notPass,
     reachable,
     pct: pct2(pass, reachable),
@@ -658,7 +683,9 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
   const pct = headline.pct == null ? 'N/A' : `${headline.pct.toFixed(2)}%`
   const inFlight = headline.retrying || headline.checking
     ? `   in flight: ${headline.retrying} retrying (in reachable, not PASS), ${headline.checking} checking` : ''
-  const first = `PASS ${headline.pass} / reachable ${headline.reachable} = ${pct}${passNote ? ` (${passNote})` : ''}${inFlight}`
+  // Parsers key on the leading `PASS <n> / reachable`; the Usenet share follows the percentage.
+  const viaUsenet = headline.passViaUsenet ? ` · PASS via Usenet ${headline.passViaUsenet} (torrent ${headline.pass - headline.passViaUsenet})` : ''
+  const first = `PASS ${headline.pass} / reachable ${headline.reachable} = ${pct}${viaUsenet}${passNote ? ` (${passNote})` : ''}${inFlight}`
   const unreachableParts = Object.entries(headline.unreachable).map(([reason, n]) => `${reasonText(reason)} ${n}`)
   const groupParts = NOT_PASS_GROUPS.filter(group => headline.notPassByGroup[group].total)
     .map(group => `${GROUP_LABEL[group]} ${headline.notPassByGroup[group].total}`)
