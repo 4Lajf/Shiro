@@ -3918,10 +3918,11 @@ function provingEpisodeTitles (target) {
 }
 
 /**
- * Whether a file name proves the target's episode by its own title (proof outside the number: `Mushoku Tensei S01E12 - The Woman
- * with the Demon Eyes` is Part 2's episode 1, whatever its number says): the name spells one of the episode's proving titles
- * (`provingEpisodeTitles`) and spells no other key's title, and the franchise is named by the file, a folder above it or the
- * torrent (`namesFranchise`: `EMBER Mushoku Tensei (Season 1 Part 2)/S01E12-The Woman with the Demon Eyes.mkv`).
+ * Whether a file name proves the target's episode by its own title: it decides between the key's own numberings (`Mushoku Tensei
+ * S01E12 - The Woman with the Demon Eyes` is Part 2's episode 1 by its absolute number), never against them. The name spells one of
+ * the episode's proving titles (`provingEpisodeTitles`) and no other key's title; it states no number but the key's own (its key, its
+ * absolute or TVDB number) and no season zero, and no kind word of another work (`unownedWorkKind`: a special reusing the episode's
+ * title, `S02E00 Kataomoi`, `S00E24`); the franchise is named by the file, a folder above it or the torrent (`namesFranchise`).
  * @param {string} line a file path or a one-file release's title
  * @param {any} target
  * @param {string} [packName] the torrent's name
@@ -3931,8 +3932,12 @@ export function episodeTitleProof (line, target, packName = '') {
   if (!proving.length) return false
   const leaf = leafName(line)
   const key = foldAlnum(spacedLine(leaf))
-  return proving.some((title) => key.includes(title)) && !(target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title)) &&
-    [...String(line).replace(/\\/g, '/').split('/'), packName].some((part) => part && namesFranchise(part, target))
+  if (!proving.some((title) => key.includes(title)) || (target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return false
+  const own = [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode, ...(target?.weeklyRelease?.numbers || [])].map(Number).filter((n) => n > 0)
+  const stated = episodesFromFileName(leaf)
+  if (stated.some((n) => !own.includes(Number(n))) || /\bS0*0\s*E\d|(?:\bS\d{1,2}|\b)E0+(?!\d)|(?:^|[\s_.-])0+(?=$|[\s_.v-])/i.test(leaf.replace(/[[(][^\])]*[\])]/g, ' '))) return false
+  if (!targetIsExtra(target) && unownedWorkKind(leaf, target)) return false
+  return [...String(line).replace(/\\/g, '/').split('/'), packName].some((part) => part && namesFranchise(part, target))
 }
 
 /** The video files of a torrent that prove the target's episode by its own title (`episodeTitleProof`). */

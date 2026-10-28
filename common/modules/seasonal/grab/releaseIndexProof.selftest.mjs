@@ -8,7 +8,7 @@ import { rowProof } from './pick.js'
 
 const hash = 'a'.repeat(40)
 const other = 'b'.repeat(40)
-const target = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV', seasonHint: 1, nextEpisode: 2,
+const target = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV', seasonHint: 1, nextEpisode: 2, absoluteEpisode: 7,
   episodes: 12, latestAired: 12, year: 2011, relatedTitles: [], episodeTitles: { own: ['amessagefromtheunknown'], other: ['thefirstdawn'] } }
 const verify = (files, opts = {}) => verifyBenchmarkTorrentManifest({ title: opts.title || files[0].path, infoHash: hash }, target,
   { infoHash: hash, name: opts.name || files[0].path, files }, { selectedFileIndexes: opts.selected || [0] })
@@ -42,7 +42,13 @@ console.log('PASS release-index proof: a connected source proves a file by name 
 // The episode's own title settles which episode once a name settled the work (`Mushoku Tensei S01E12 - The Woman with the Demon Eyes`
 // is Part 2's episode 1): not a file of another work led by the target's words, not another key's title, not a title shorter than
 // eight letters or one a work's name holds.
-assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', target), true)
+assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', target), true, 'the key absolute number')
+// Never against the key's own numbers: another number, an episode 0 or season-0 special reusing the title (Akuma no Riddle 12, Kimi ni
+// Todoke `S02E00 Kataomoi`, Eminence in Shadow `S00E24`), a special's kind word.
+assert.equal(episodeTitleProof('[Grp] Example Saga - 12 - A Message from the Unknown [480p].mkv', target), false, 'another number')
+assert.equal(episodeTitleProof('Example Saga - S02E00 - Special A Message from the Unknown.mkv', target), false, 'an episode 0 special')
+assert.equal(episodeTitleProof('Example Saga - S00E24 - A Message from the Unknown.mkv', target), false, 'season zero')
+assert.equal(episodeTitleProof('[Grp] Example Saga - A Message from the Unknown [480p].mkv', target), true, 'no number at all')
 assert.equal(verify([{ path: '[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', length: 5e8 }]).proof?.by, 'title')
 assert.notEqual(verify([{ path: '[Grp] Example Saga Kigyou Dai Guard - 02 - A Message from the Unknown [480p].mkv', length: 5e8 }]).verdict, 'verified',
   'another work led by two own words')
