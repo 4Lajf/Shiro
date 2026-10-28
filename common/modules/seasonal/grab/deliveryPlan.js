@@ -611,10 +611,10 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
   // outside a folder of notes (`Bonus/Show OVA - 01` beside `Show OVA - 01`).
   const noted = (index) => opts.extrasTarget ? extraNotedPath(below(index), opts.target) : (!!opts.target && extraMarkedPath(names[index], opts.target) ? 'name' : null)
   // An extra's file in its parent's pack (more plain-numbered files than the extra has episodes): never one of the parent's plain
-  // numbers, only a file the pack marks as the extra's (`extraParentPack`).
+  // numbers, only a file the pack marks as the extra's or names by the extra's own name past the run's (`extraParentPack`).
   const parentPack = opts.extrasTarget && opts.target ? extraParentPack(names, below, episodes, opts.target) : null
   if (parentPack) {
-    const own = selected.filter((index) => parentPack.marked.has(index))
+    const own = selected.filter((index) => parentPack.marked.has(index) || parentPack.ownNamed(index))
     selected = own.length ? own : parentPack.chosen
   }
   let plain = selected.filter((index) => noted(index) !== 'name')

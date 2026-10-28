@@ -509,15 +509,37 @@ export function extraParentPack (paths, below, wanted, target) {
   const plainMax = Math.max(0, ...numbers)
   const parents = relatedOf(target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
   if (parents.length !== 1 || numbers.size <= count || plainMax <= count) return null
+  // The pack's plain run is the name most of its plain files bear before their numbers (`packFileBase`). A run bearing one of the extra's
+  // own names and none of its parent's is the extra's own run (`Youkoso Japari Park - 01..36`), no parent's pack.
+  const baseCounts = new Map()
+  for (const index of plain) baseCounts.set(packFileBase(paths[index]), (baseCounts.get(packFileBase(paths[index])) || 0) + 1)
+  const runName = [...baseCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || ''
+  const ownNames = [...new Set(ownTitleList(target).map(foldAlnum))].filter((name) => name.length >= 4)
+  const parentNames = new Set((parents[0].titles || []).map(foldAlnum))
+  if (runName && ownNames.includes(runName) && !parentNames.has(runName)) return null
+  // A file named past the run's name by one of the extra's own names (`Princess Lover! Magical Knight Maria-chan - 01`, `Black Lagoon -
+  // Omake - 01` beside `Black Lagoon - 01..12`) is the extra's, its number the extra's own; a file named past it otherwise (`- 27 Omake
+  // Dayo`) is another work's, whatever number it states.
+  const inRun = (index) => packFileBase(paths[index]) === runName
+  const ownNamed = (index) => {
+    const name = packFileBase(paths[index])
+    return name !== runName && name.length > runName.length && ownNames.some((own) => !parentNames.has(own) && (name.includes(own) || own.includes(name)))
+  }
   const run = Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) : null
   // Counted on past the pack's plain run: the parent's count plus the key, the pack numbering nothing past it.
   const counted = run && plainMax <= run + count ? keys.map((episode) => run + episode) : []
-  const pastRun = (index) => { const stated = plainNumbers(index); return stated.length === 1 && counted.includes(stated[0]) }
+  const pastRun = (index) => { const stated = plainNumbers(index); return stated.length === 1 && counted.includes(stated[0]) && (inRun(index) || ownNamed(index)) }
   const tiers = [kindNamed, seasonZero, half, pastRun].map((test) => videos.filter(test))
   const tier = tiers.find((files) => files.length) || []
   const statesWanted = (index) => pastRun(index) || episodesFromFileName(leaf(index), { allowContentExtras: true }).some((episode) => keys.includes(episode))
   const chosen = count === 1 && tier.length === 1 ? tier : tier.filter(statesWanted)
-  return { marked: new Set(tiers.flat()), tier, tierKind: tiers.indexOf(tier), chosen, plain, plainNumbers }
+  return { marked: new Set(tiers.flat()), tier, tierKind: tiers.indexOf(tier), chosen, plain, plainNumbers, ownNamed }
+}
+
+/** A file's name before its number, its group tags and an extra's kind words dropped (`[Grp] Show - 01`, `Show S01e25`, `Show.v3.SP01`). */
+function packFileBase (path) {
+  return foldAlnum(leafName(path).replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[_.]/g, ' ')
+    .split(/\s(?:-\s*)?(?:S\d{1,2}E|EP?|Episode\s*|#)?\d{1,3}(?=v\d|[\s[(_.-]|$)|[[(]/i)[0].replace(new RegExp(PACK_EXTRA_KIND.source, 'gi'), ' '))
 }
 
 // The doubts a parent's pack settles for its lone extra's file (`parentPackLoneExtra`): whose name it bears and which extra it is.
@@ -545,9 +567,7 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
   const start = instantMs(target?.startAirDate)
   if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published) &&
     !(pack.tierKind === 3 && start != null && premieredAfter(extra, start)))) return null
-  // A file's name before its number, its group tags and an extra's kind words dropped (`[Grp] Show - 01`, `Show S01e25`, `Show.v3.SP01`).
-  const base = (path) => foldAlnum(leafName(path).replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[_.]/g, ' ')
-    .split(/\s(?:-\s*)?(?:S\d{1,2}E|EP?|Episode\s*|#)?\d{1,3}(?=v\d|[\s[(_.-]|$)|[[(]/i)[0].replace(new RegExp(PACK_EXTRA_KIND.source, 'gi'), ' '))
+  const base = packFileBase
   // The parent's run: its plain files, those its names note as another kind beside their number set aside (`Show Recap 01`).
   const recap = (at) => /\s(?:recaps?|summary|digest|omake)\s*\d/i.test(leafName(paths[at]).replace(/[_.]/g, ' '))
   const run = pack.plain.filter((at) => at !== index && extraNotedPath(below(at), target) !== 'name' && !recap(at))
@@ -5765,8 +5785,11 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const prequelAssignment = prequelMapping?.status === 'matched' ? prequelMapping : null
   // A torrent of several videos filed under another work names no file's: AnimeTosho files a pack of several works (`Show + OVA +
   // Movie`, `Show 1+2`, a sequel's season numbered on) under one of them. The row is unavailable as evidence, neither a conflict nor a
-  // doubt; the selected file must still prove the target by its own name. A single video's row still names its work.
-  const packMismatch = reference.proof?.status === 'mismatch' && files.filter((file) => isDeliveryVideoPath(file.path)).length > 1
+  // doubt; the selected file must still prove the target by its own name. A single video's row still names its work, and so does a pack
+  // whose files select no video for the target: there is no file for the row to leave the decision to (the walk would otherwise refuse
+  // the whole pack by its size and hold the band over it).
+  const packMismatch = reference.proof?.status === 'mismatch' && files.filter((file) => isDeliveryVideoPath(file.path)).length > 1 &&
+    selectedFileIndexes.some((index) => isDeliveryVideoPath(files[index]?.path || ''))
   if (reference.proof?.status === 'mismatch' && !prequelAssignment) { if (!packMismatch) conflicts.push('catalog_reference_wrong_work') }
   else if (reference.proof && reference.proof.status !== 'matched' && !prequelAssignment) uncertainties.push(`catalog_reference_${reference.proof.status}`)
 
