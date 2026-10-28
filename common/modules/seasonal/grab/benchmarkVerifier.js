@@ -525,10 +525,13 @@ export function extraParentPack (paths, below, wanted, target) {
   const inRun = (index) => packFileBase(paths[index]) === runName
   // A related work's title is never the extra's own name (`Black Lagoon - 01`, the first season's, beside `Black Lagoon Omake`).
   const relatedNames = new Set(relatedTitleList(target).map(foldAlnum))
+  // Own titles read like file names (`packFileBase`): their kind words dropped (`... Picture Drama Specials` for `... Picture Drama 1`).
+  const ownFileNames = [...new Set(ownTitleList(target).map((title) => foldAlnum(String(title).replace(new RegExp(PACK_EXTRA_KIND.source, 'gi'), ' '))))]
+    .filter((name) => name.length >= 4 && !parentNames.has(name) && !relatedNames.has(name))
   const ownNamed = (index) => {
     const name = packFileBase(paths[index])
     return !!name && name !== runName && !parentNames.has(name) && !relatedNames.has(name) && (namesOwnSubtitle(leafName(paths[index]), target) ||
-      ownNames.some((own) => !parentNames.has(own) && !relatedNames.has(own) && name.includes(own)))
+      ownFileNames.some((own) => name.includes(own)))
   }
   const run = Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) : null
   // Counted on past the pack's plain run: the parent's count plus the key, the pack numbering nothing past it.
