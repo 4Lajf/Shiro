@@ -234,6 +234,13 @@ function strictShowVariables () {
 const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
 const { cascadeNyaaUnavailable } = await import('../../common/modules/seasonal/grab/nyaaRetry.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
+// The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
+// (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
+const { setReleaseIndexProofSource } = await import('../../common/modules/seasonal/grab/releaseIndexProof.js')
+if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
+  const releaseIndexSnapshot = JSON.parse((await import('node:fs')).readFileSync(process.env.SHIRU_RELEASE_INDEX_SNAPSHOT, 'utf8'))
+  setReleaseIndexProofSource((target) => releaseIndexSnapshot.releases?.[`${Number(target?.anilistId)}:${Number(target?.nextEpisode)}`] || [])
+}
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
@@ -7557,6 +7564,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/curatedSize.js',
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
+  'common/modules/seasonal/grab/releaseIndexProof.js',
   // Canonical names and the alias-ownership check decide identity verdicts.
   'common/modules/seasonal/grab/aliasOwnership.js',
   'common/modules/seasonal/grab/catalogReference.js',

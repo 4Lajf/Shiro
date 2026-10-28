@@ -1,0 +1,57 @@
+// Proof outside the name: the release index's hash proof (releaseIndexProof.js) and the episode's own title (episodeTitleProof).
+//   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/releaseIndexProof.selftest.mjs
+import assert from 'node:assert/strict'
+import { hashProvenFileIndex, hashProvenRow, releaseIndexProofs, setReleaseIndexProofSource } from './releaseIndexProof.js'
+import { episodeTitleProof, isDeliveryVideoPath, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
+import { rowProof } from './pick.js'
+
+const hash = 'a'.repeat(40)
+const other = 'b'.repeat(40)
+const target = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV', seasonHint: 1, nextEpisode: 2,
+  episodes: 12, latestAired: 12, year: 2011, relatedTitles: [], episodeTitles: { own: ['amessagefromtheunknown'], other: ['thefirstdawn'] } }
+const verify = (files, opts = {}) => verifyBenchmarkTorrentManifest({ title: opts.title || files[0].path, infoHash: hash }, target,
+  { infoHash: hash, name: opts.name || files[0].path, files }, { selectedFileIndexes: opts.selected || [0] })
+
+// No source connected (the app until the index API is hosted): nothing is hash-proven.
+setReleaseIndexProofSource(null)
+assert.deepEqual(releaseIndexProofs(target), [])
+assert.equal(hashProvenRow(target, hash), false)
+
+// A connected source proves a torrent's file by its name and byte length.
+setReleaseIndexProofSource((t) => Number(t.anilistId) === 1 && Number(t.nextEpisode) === 2 ? [{ btih: hash, file: 'Saga Pack/Saga - 09.mkv', size: 500 }] : [])
+const pack = [{ path: 'Saga Pack/Saga - 08.mkv', length: 400 }, { path: 'Saga Pack/Saga - 09.mkv', length: 500 }, { path: 'Saga Pack/Saga - 10.mkv', length: 600 }]
+assert.equal(hashProvenRow(target, hash), true)
+assert.equal(hashProvenRow(target, other), false, 'another torrent')
+assert.equal(hashProvenRow({ ...target, nextEpisode: 3 }, hash), false, 'another episode')
+assert.equal(hashProvenFileIndex(target, hash, pack, isDeliveryVideoPath), 1)
+assert.equal(hashProvenFileIndex(target, hash, pack.map((f) => ({ ...f, length: f.length + 1 })), isDeliveryVideoPath), -1, 'same name, other bytes')
+// The delivery selects the proven file and the verifier accepts it whatever its number says; never an unsafe torrent.
+const selection = seasonalManifestDeliverySelection(target, 'Saga Pack', { infoHash: hash, name: 'Saga Pack', files: pack })
+assert.deepEqual(selection.selectedFileIndexes, [1])
+assert.equal(selection.proofSelected, 'hash')
+const proven = verify(pack, { selected: [1], name: 'Saga Pack', title: 'Saga Pack' })
+assert.equal(proven.verdict, 'verified')
+assert.equal(proven.proof?.by, 'hash')
+const unsafe = verify([...pack, { path: 'Saga Pack/setup.exe', length: 10 }], { selected: [1], name: 'Saga Pack', title: 'Saga Pack' })
+assert.notEqual(unsafe.proof?.by, 'hash', 'an unsafe torrent is never proven')
+assert.equal(rowProof({ title: 'Saga Pack', infoHash: hash }, target), 'hash', 'the picker admits the proven row')
+setReleaseIndexProofSource(null)
+console.log('PASS release-index proof: a connected source proves a file by name and bytes; nothing without a source; never an unsafe torrent')
+
+// The episode's own title settles which episode once a name settled the work (`Mushoku Tensei S01E12 - The Woman with the Demon Eyes`
+// is Part 2's episode 1): not a file of another work led by the target's words, not another key's title, not a title shorter than
+// eight letters or one a work's name holds.
+assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', target), true)
+assert.equal(verify([{ path: '[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', length: 5e8 }]).proof?.by, 'title')
+assert.notEqual(verify([{ path: '[Grp] Example Saga Kigyou Dai Guard - 02 - A Message from the Unknown [480p].mkv', length: 5e8 }]).verdict, 'verified',
+  'another work led by two own words')
+assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - A Message from the Unknown - The First Dawn [480p].mkv', target), false, 'another key\'s title too')
+assert.equal(episodeTitleProof('[Grp] Another Show - 02 - A Message from the Unknown [480p].mkv', target), false, 'no franchise name')
+assert.equal(episodeTitleProof('Example Saga (Season 1)/S01E07-A Message from the Unknown.mkv', target), true, 'the franchise named by a folder')
+assert.equal(episodeTitleProof('S01E07-A Message from the Unknown.mkv', target, 'Example Saga (Season 1) [BD]'), true, 'the franchise named by the torrent')
+assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - Message [480p].mkv', { ...target, episodeTitles: { own: ['message'], other: [] } }), false, 'a short title')
+assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - Example Saga Returns [480p].mkv',
+  { ...target, episodeTitles: { own: ['examplesagareturns'], other: [] } }), false, 'a title a work\'s name holds')
+assert.equal(rowProof({ title: '[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', infoHash: other }, target), 'title')
+console.log('PASS episode-title proof: the episode\'s own title settles the episode once a name settled the work')

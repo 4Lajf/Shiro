@@ -26,6 +26,7 @@ import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
+import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
@@ -3905,6 +3906,42 @@ function namesOtherEpisodeTitle (line, target) {
 }
 
 /**
+ * The episode's own titles that prove it by themselves (`episodeTitleProof`): ani.zip titles of the key, eight folded letters or more,
+ * that no other key of the record carries and that are no work's name (the target's own, a related work's).
+ */
+function provingEpisodeTitles (target) {
+  const titles = target?.episodeTitles
+  if (!titles?.own?.length) return []
+  const names = [...allTargetTitles(target), ...relatedTitleList(target)].map(foldAlnum).filter((name) => name.length >= 4)
+  return titles.own.filter((title) => title.length >= 8 && !(titles.other || []).some((other) => other.includes(title) || title.includes(other)) &&
+    !names.some((name) => name.includes(title) || title.includes(name)))
+}
+
+/**
+ * Whether a file name proves the target's episode by its own title (proof outside the number: `Mushoku Tensei S01E12 - The Woman
+ * with the Demon Eyes` is Part 2's episode 1, whatever its number says): the name spells one of the episode's proving titles
+ * (`provingEpisodeTitles`) and spells no other key's title, and the franchise is named by the file, a folder above it or the
+ * torrent (`namesFranchise`: `EMBER Mushoku Tensei (Season 1 Part 2)/S01E12-The Woman with the Demon Eyes.mkv`).
+ * @param {string} line a file path or a one-file release's title
+ * @param {any} target
+ * @param {string} [packName] the torrent's name
+ */
+export function episodeTitleProof (line, target, packName = '') {
+  const proving = provingEpisodeTitles(target)
+  if (!proving.length) return false
+  const leaf = leafName(line)
+  const key = foldAlnum(spacedLine(leaf))
+  return proving.some((title) => key.includes(title)) && !(target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title)) &&
+    [...String(line).replace(/\\/g, '/').split('/'), packName].some((part) => part && namesFranchise(part, target))
+}
+
+/** The video files of a torrent that prove the target's episode by its own title (`episodeTitleProof`). */
+export function episodeTitleProofIndexes (paths, target, packName = '') {
+  if (!provingEpisodeTitles(target).length) return []
+  return paths.flatMap((path, index) => isDeliveryVideoPath(path) && episodeTitleProof(path, target, packName) ? [index] : [])
+}
+
+/**
  * The line names the key's own episode title after its number (`episodeTitles.own`, eight letters or more, at least three
  * quarters of the words there), and no other key's: with a number of the key's own (its key, absolute or TVDB number) it
  * says which episode the file is.
@@ -6198,10 +6235,28 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       explicitTitleYears(basename).every((year) => year === Number(target?.year)) && !fileNameNamesOtherWork(file.path, target, ownReadings, [], { ownOnly: true })) settled = 'named'
   }
   if (settled) verdict = 'verified'
+  // Proof outside the name: the delivery's one selected video is a file the release index hash-proves as the target's episode
+  // (`hashProvenFileIndex`), or it spells the episode's own title (`episodeTitleProof`). A hash proof is AniDB's identification of
+  // those bytes and settles every identity doubt and conflict; a title settles the episode (its number's conflicts) once a name
+  // matched the work, never Anime Tosho's row naming another work. A torrent that is unsafe or is not the one listed is never proven so.
+  const proofVideos = selectedFiles.filter((file) => file.video)
+  const proofHash = manifestInfoHash || expectedInfoHash
+  const proofReadings = proofVideos.length === 1 ? [proofVideos[0].verification?.pathVerification, proofVideos[0].verification?.basenameVerification,
+    proofVideos[0].verification?.contextualVerification, candidateVerification, manifestVerification] : []
+  const proof = proofVideos.length !== 1 || torrentSafety.verdict !== 'accepted' || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
+    ? null
+    : hashProvenFileIndex(target, proofHash, files, isDeliveryVideoPath) === proofVideos[0].index
+      ? 'hash'
+      // The title settles which episode only once a name settled which work: a reading matched a name of the target's own (not a
+      // file of another work led by the target's words that happens to spell the title).
+      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !conflicts.includes('catalog_reference_wrong_work') &&
+        proofReadings.some((reading) => reading?.matchedAlias) ? 'title' : null
+  if (proof) verdict = 'verified'
 
   return {
     version: BENCHMARK_FILE_VERIFIER_VERSION,
     verdict,
+    ...(proof ? { proof: { by: proof, conflicts: [...new Set(conflicts)], doubts: [...new Set(uncertainties)] } } : {}),
     expectedInfoHash,
     ...(reference.proof ? { catalogReference: reference.proof } : {}),
     ...(catalogConflict ? { catalogConflict } : {}),
@@ -6220,8 +6275,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     resolvedPackageSiblingConflicts: resolvedSiblingConflicts,
     ...(continuousPack ? { continuousPack } : {}),
     ...(settled ? { settled: { by: settled, doubts: [...new Set(uncertainties)] } } : {}),
-    conflicts: [...new Set(conflicts)],
-    uncertainties: settled ? [] : [...new Set(uncertainties)]
+    conflicts: proof ? [] : [...new Set(conflicts)],
+    uncertainties: settled || proof ? [] : [...new Set(uncertainties)]
   }
 }
 
