@@ -3,7 +3,7 @@
 // AutoGrab and the benchmark probe run (`manifestInspection`), from fixtures/deliveryNumbering.corpus.mjs.
 import assert from 'node:assert/strict'
 import { manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
-import { verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { seriesRunFileForFilm, verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import corpus from '../common/modules/seasonal/grab/fixtures/deliveryNumbering.corpus.mjs'
 
 const inspect = (key) => {
@@ -70,3 +70,21 @@ verifies('146565:1', 'Episode - 01.mkv', 'Love Between Fairy and Devil - Season 
   assert.notEqual(result.verification.verdict, 'verified', 'serial prequel, no season hint')
 }
 console.log('PASS delivery numbering: episode-only files under a season folder of a seasonless target')
+
+// A film target never takes an episode of a series run (`seriesRunFileForFilm`): the identity gate's Little Witch Academia case, the
+// 2013 film offered `[Xrip][Little_Witch_Academia][BDrip][01]` of the 2017 TV series' first BD volume (`[01]`..`[03]` + menu). A file
+// naming itself a film (`Movie 05`) or by the film's own subtitle (`Digimon Adventure Tri - 4 - Soshitsu`) stays the film's.
+{
+  const film = { format: 'MOVIE', episodes: 1, titles: ['Little Witch Academia'], rawSearchTitles: ['Little Witch Academia'], relatedTitles: [] }
+  const lwa = ['Menu', '02', '01', '03'].map((n) => `[Xrip][Little_Witch_Academia][BDrip][${n}][1080P][x264_10bit_flac].mkv`)
+  assert.equal(seriesRunFileForFilm(lwa, 2, film), true, 'LWA [01] beside [02], [03]')
+  assert.equal(seriesRunFileForFilm(lwa, 2, { ...film, format: 'TV', episodes: 25 }), false, 'a TV target is not guarded')
+  const movies = ['Pokemon Movie 04 [Grp].mkv', 'Pokemon Movie 05 [Grp].mkv']
+  assert.equal(seriesRunFileForFilm(movies, 1, film), false, 'a file naming itself a film')
+  const tri = { format: 'MOVIE', episodes: 1, titles: ['Digimon Adventure tri. 4: Soushitsu'], rawSearchTitles: ['Digimon Adventure tri. 4: Soushitsu'], relatedTitles: [] }
+  const triPack = [3, 4, 5].map((n) => `[Koten_Gars] Digimon Adventure Tri - ${n} - ${['Kokuhaku', 'Soushitsu', 'Kyousei'][n - 3]} [JP.BD][1080p].mkv`)
+  assert.equal(seriesRunFileForFilm(triPack, 1, tri, '[Koten_Gars] Digimon Adventure Tri {Film 1-6 Batch} [JP.BD][1080p]'), false, 'a torrent calling itself films')
+  assert.equal(seriesRunFileForFilm(triPack, 1, { ...tri, titles: ['Digimon Adventure tri. 4: Soshitsu'], rawSearchTitles: [] }), false, 'a file spelling the own subtitle')
+  assert.equal(seriesRunFileForFilm(['[Grp] Film Title [BD].mkv'], 0, film), false, 'a lone video')
+}
+console.log('PASS delivery numbering: a film target takes no episode of a series run (Little Witch Academia); film words, film-batch torrents and own subtitles kept')

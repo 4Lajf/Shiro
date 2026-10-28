@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, extraParentPack, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
@@ -602,7 +602,7 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
     opts.extrasTarget
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
       : { seasonHint: opts.seasonHint, target: opts.target }
-  ).filter((index) => isVideoFilePath(names[index]))
+  ).filter((index) => isVideoFilePath(names[index]) && !(opts.target && seriesRunFileForFilm(names, index, opts.target, opts.packName)))
   const root = torrentRootFolder(names)
   const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
   // A file whose name notes it as something beside its episode (`- 01 (Making)`, `Staff Interview`) gives way to one that
@@ -734,7 +734,9 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     extrasKind: intent?.extrasKind || null,
     seasonHint: intent?.seasonHint,
     target: opts.target,
-    targetTitles: [...titlesOf(opts.target), ...(opts.target?.rawSearchTitles || [])]
+    targetTitles: [...titlesOf(opts.target), ...(opts.target?.rawSearchTitles || [])],
+    // The torrent's own name: a film batch says so there (`{Film 1-6 Batch}`), its files may not (`seriesRunFileForFilm`).
+    packName: opts.candidate?.title || manifest?.name || ''
   }
   const intentEpisodes = Array.isArray(intent?.wantedEpisodes) ? intent.wantedEpisodes : []
   // A later season in a pack numbered on from its direct prequel: its episode n is file P+n, and the local number n is the prequel's.
