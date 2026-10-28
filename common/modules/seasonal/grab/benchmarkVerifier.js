@@ -516,14 +516,19 @@ export function extraParentPack (paths, below, wanted, target) {
   const runName = [...baseCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || ''
   const ownNames = [...new Set(ownTitleList(target).map(foldAlnum))].filter((name) => name.length >= 4)
   const parentNames = new Set((parents[0].titles || []).map(foldAlnum))
-  if (runName && ownNames.includes(runName) && !parentNames.has(runName)) return null
-  // A file named past the run's name by one of the extra's own names (`Princess Lover! Magical Knight Maria-chan - 01`, `Black Lagoon -
-  // Omake - 01` beside `Black Lagoon - 01..12`) is the extra's, its number the extra's own; a file named past it otherwise (`- 27 Omake
-  // Dayo`) is another work's, whatever number it states.
+  // (Its names may also spell an own title's subtitle, `namesOwnSubtitle`: `Saiki Kusuo no Psi-nan Kanketsu-hen - 01..02`.)
+  const runFile = plain.find((index) => packFileBase(paths[index]) === runName)
+  if (runName && !parentNames.has(runName) && (ownNames.includes(runName) || (runFile != null && namesOwnSubtitle(leafName(paths[runFile]), target)))) return null
+  // A file named past the run's name by one of the extra's own names or its own subtitle (`Princess Lover! Magical Knight Maria-chan -
+  // 01`, `Black Lagoon - Omake - 01` beside `Black Lagoon - 01..12`, `Hatsukoi Limited - Limited Girl 01`) is the extra's, its number the
+  // extra's own; a file named past it otherwise (`- 27 Omake Dayo`) is another work's, whatever number it states.
   const inRun = (index) => packFileBase(paths[index]) === runName
+  // A related work's title is never the extra's own name (`Black Lagoon - 01`, the first season's, beside `Black Lagoon Omake`).
+  const relatedNames = new Set(relatedTitleList(target).map(foldAlnum))
   const ownNamed = (index) => {
     const name = packFileBase(paths[index])
-    return name !== runName && name.length > runName.length && ownNames.some((own) => !parentNames.has(own) && (name.includes(own) || own.includes(name)))
+    return !!name && name !== runName && !parentNames.has(name) && !relatedNames.has(name) && (namesOwnSubtitle(leafName(paths[index]), target) ||
+      ownNames.some((own) => !parentNames.has(own) && !relatedNames.has(own) && name.includes(own)))
   }
   const run = Number(parents[0].episodes) > 0 ? Number(parents[0].episodes) : null
   // Counted on past the pack's plain run: the parent's count plus the key, the pack numbering nothing past it.
@@ -536,9 +541,12 @@ export function extraParentPack (paths, below, wanted, target) {
   return { marked: new Set(tiers.flat()), tier, tierKind: tiers.indexOf(tier), chosen, plain, plainNumbers, ownNamed }
 }
 
-/** A file's name before its number, its group tags and an extra's kind words dropped (`[Grp] Show - 01`, `Show S01e25`, `Show.v3.SP01`). */
+/**
+ * A file's name before its number, its leading group tags and an extra's kind words dropped (`[Grp] Show - 01`, `(Grp)_Show_-_01`,
+ * `Show S01e25`, `Show.v3.SP01`).
+ */
 function packFileBase (path) {
-  return foldAlnum(leafName(path).replace(/^\s*(?:\[[^\]]*\]\s*)+/, '').replace(/[_.]/g, ' ')
+  return foldAlnum(leafName(path).replace(/^[\s_]*(?:(?:\[[^\]]*\]|\([^)]*\))[\s_]*)+/, '').replace(/[_.]/g, ' ')
     .split(/\s(?:-\s*)?(?:S\d{1,2}E|EP?|Episode\s*|#)?\d{1,3}(?=v\d|[\s[(_.-]|$)|[[(]/i)[0].replace(new RegExp(PACK_EXTRA_KIND.source, 'gi'), ' '))
 }
 
