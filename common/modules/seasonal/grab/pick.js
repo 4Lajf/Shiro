@@ -633,7 +633,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       })
       const refusal = resolved.ok ? listingRefusal(item, target, { filesPending: ledger.nzbFilesPending === true, matchedEpisode: Number(resolved.episode) }) : resolved.reason
       // Proof outside the name (`rowProof`: the release index proves a file of this torrent, or its file names spell the episode's own
-      // title) admits a row its name refuses, as the target's episode; every filter below still runs, and the walk tries it first.
+      // title) admits a row its name refuses, as the target's episode; every filter below still runs, and such rows rank last.
       const proof = rowProof(item, target)
       if (proof && (!resolved.ok || refusal)) {
         resolved = { ...resolved, ok: true, episode: Number(target.nextEpisode) || 1, proof }
@@ -753,8 +753,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         originalParsed: parsed,
         extra: {
           resolved,
-          // Proof outside the name (`rowProof`): the walk tries such rows first.
+          // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
           ...(proof ? { proof } : {}),
+          ...(resolved.proof ? { proofAdmitted: true } : {}),
           // The release's own episode, before the resolved one overwrote it — the key
           // `markOwnRevisions` uses to tell a real v1/v2 pair from two unrelated releases.
           releaseEpisode: parseEpisodeField(parsed?.episodeNumber).single,
@@ -1256,11 +1257,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     : { index: 0, reason: null }
   if (override.index > 0) accepted.unshift(...accepted.splice(override.index, 1))
 
-  // Proof outside the name first (`rowProof`): a release the index hash-proves, then one whose files spell the episode's own title,
-  // each in the comparator's order. The verifier still decides every attempt.
-  const proofRank = (/** @type {any} */ c) => c.proof === 'hash' ? 2 : c.proof === 'title' ? 1 : 0
-  if (accepted.some(proofRank)) {
-    const ordered = [2, 1, 0].flatMap((rank) => accepted.filter((c) => proofRank(c) === rank))
+  // A row only proof admits (`rowProof`, its name refused) comes after every row its name accepts, in the comparator's order: proof
+  // never displaces a delivery the names support, and the walk reaches it once those are spent.
+  if (accepted.some((c) => c.proofAdmitted)) {
+    const ordered = [...accepted.filter((c) => !c.proofAdmitted), ...accepted.filter((c) => c.proofAdmitted)]
     accepted.length = 0
     accepted.push(...ordered)
   }
