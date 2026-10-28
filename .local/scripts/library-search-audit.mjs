@@ -502,7 +502,8 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // (`screenNzbFallback`, nzb-fallback-v1), recorded as `productionSelection.usenetFallback` (scripts/strict-usenet-fallback.mjs). A
 // delivery proven by Anime Tosho's file list, with nyaa's deletion check and the torrent's trust rule, is the row's pass (status ok,
 // `PASS via Usenet`); a torrent delivery is never replaced by one.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v17'
+// v18: v17 with verified-selection-v14 (up to 15 inspected attempts).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v18'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5456,8 +5457,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v17')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v13')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v18')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v14')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {

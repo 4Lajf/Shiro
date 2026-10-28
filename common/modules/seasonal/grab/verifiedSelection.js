@@ -81,7 +81,9 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // at over_size_band every poll for releases whose metadata never arrives (27 of the full run's 545 over_size_band shows were held by
 // a metadata timeout alone and had a verified or listing-verified oversized copy). The tier still admits only verified rows, and
 // `oversizeFallback: false` still refuses it.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v13'
+// v14: up to 15 inspected attempts (was 7). Measured live on the 446 shows a v13 walk ended at delivery_attempt_limit: 59 delivered,
+// 48 of them past the seventh attempt, all hand-reviewed right (2 unsure on episode-00 numbering); every inspection still verifies.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v14'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -89,7 +91,7 @@ export const VERIFIED_SELECTION_VERSION = 'verified-selection-v13'
  */
 export const NZB_FALLBACK_VERSION = 'nzb-fallback-v1'
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
-export const MAX_DELIVERY_ATTEMPTS = 7
+export const MAX_DELIVERY_ATTEMPTS = 15
 /**
  * Refusals made before any fetch (nyaa deleted the listing, untrusted listing) one walk may spend.
  * Each is one nyaa view request; the live arm's worst walks refused 4-6 deleted listings.
