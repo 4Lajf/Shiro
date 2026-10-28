@@ -167,18 +167,20 @@ for (const [key, leaf] of [
   ['596:0', '[a4e]Chobits_Special[divx5.1.1].ogm'],
   ['596:1', '[AnimeRG] Chobits - 25 - (OVA) Chibits Special Sumomo And Kotoko Deliver [1080p] [x265] [pseudo].mkv'],
   ['5332:0', '[sam] Toshokan Sensou - 06.5 (SP) [BD 1080p FLAC].mkv'],
-  ['5332:2', '[Elysium]Toshokan.Sensou.v3.SP01(BD.720p.AAC).mkv'],
-  ['4082:1', '[Cleo]Kaibutsu_Oujo_-_26_(Dual Audio_10bit_DVD480p_x265).mkv'],
-  ['4082:2', '[Exiled-Destiny]_Princess_Resurrection_Ep26v2_(33B7BE30).mkv']
+  ['5332:2', '[Elysium]Toshokan.Sensou.v3.SP01(BD.720p.AAC).mkv']
 ]) accepts(key, leaf)
+// `Kaibutsu Oujo - 26` after the 25 TV episodes is counted on, and the parent has another extra (its later OVA): a counted-on number
+// states no which, so it stays refused (the same reading took `- 27 Omake Dayo` for the Maid-sama LaLa Special).
+for (const key of ['4082:1', '4082:2']) refuses(key)
 // The parent having another extra out by the torrent leaves the lone marked file open: the kind word (Shinsen's `OVA`) states no which;
-// a number counted on right past the run is the first extra's, so only an extra premiering before the target competes for it.
+// a number counted on past the run states no which at all, so any other extra of the parent competes for it, earlier or later (a pack
+// may hold the later one: `Kaichou wa Maid-sama! - 27 Omake Dayo` for the LaLa Special).
 const rival = (premiered) => (target) => ({ ...target, relatedTitles: target.relatedTitles.map((relation) => relation.relationType === 'PARENT'
   ? { ...relation, extras: [...(relation.extras || []), { id: 999999, year: Math.floor(premiered / 10000), premiered }] } : relation) })
 for (const key of ['6793:4', '596:0', '5332:0']) refuses(key, rival(20090101))
 refuses('6793:4', (target) => ({ ...target, relatedTitles: target.relatedTitles.map(({ extras, ...relation }) => relation) }))
 refuses('4082:1', rival(20071201))
-accepts('4082:1', '[Cleo]Kaibutsu_Oujo_-_26_(Dual Audio_10bit_DVD480p_x265).mkv', rival(20120101))
+refuses('4082:1', rival(20120101))
 // Two files the pack marks alike (`- OVA` beside `- OVA 2`) say no which of them the extra is.
 const twinned = (attempt) => {
   const files = attempt.manifest.files

@@ -573,11 +573,11 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
   const below = (at) => root && paths[at].startsWith(`${root}/`) ? paths[at].slice(root.length + 1) : paths[at]
   const pack = extraParentPack(paths, below, [1], target)
   if (!pack || pack.tier.length !== 1 || pack.tier[0] !== index) return null
-  // The parent's other extras out by the torrent compete for its lone marked file; a number counted on right past the parent's run is
-  // the first extra's, so there only extras premiering after the target do not.
-  const start = instantMs(target?.startAirDate)
-  if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published) &&
-    !(pack.tierKind === 3 && start != null && premieredAfter(extra, start)))) return null
+  // The parent's other extras out by the torrent compete for its lone marked file. A number counted on past the parent's run states no
+  // kind and no which: it is the extra's only when the parent has no other extra at all (a pack may hold a later extra and not the
+  // first: `Kaichou wa Maid-sama! - 27 Omake Dayo` for the LaLa Special, `Koi to Senkyo to Chocolate - 13` the OVA, not the drama).
+  const rivals = parents[0].extras.filter((extra) => Number(extra?.id) !== Number(target?.anilistId))
+  if (pack.tierKind === 3 ? rivals.length > 0 : rivals.some((extra) => !premieredAfter(extra, published))) return null
   const base = packFileBase
   // The parent's run: its plain files, those its names note as another kind beside their number set aside (`Show Recap 01`).
   const recap = (at) => /\s(?:recaps?|summary|digest|omake)\s*\d/i.test(leafName(paths[at]).replace(/[_.]/g, ' '))
