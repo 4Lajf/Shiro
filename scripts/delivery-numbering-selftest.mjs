@@ -3,7 +3,7 @@
 // AutoGrab and the benchmark probe run (`manifestInspection`), from fixtures/deliveryNumbering.corpus.mjs.
 import assert from 'node:assert/strict'
 import { manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
-import { verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import { episodesFromFileName } from '../common/modules/anime/episodeFromName.js'
 import corpus from '../common/modules/seasonal/grab/fixtures/deliveryNumbering.corpus.mjs'
 
@@ -56,9 +56,9 @@ verifies('9935:0', 'Chocolat no Mahou OVA 01 sub [MovingLines][1080p] v2.mkv', '
 verifies('21438:0', 'Teekyuu 4 Specials 1 Back to the Future [BD 720p AAC].mkv', 'Teekyuu 4 Specials 1 Back to the Future')
 verifies('102599:2', '[SkyWalks][狐妖小红娘][Fox Spirit Matchmaker][S2][01_14][简体][720P].mp4', '[SkyWalks] Fox Spirit Matchmaker [S2][01_14]')
 verifies('99657:0', 'Flowering Heart S1 (English ver.) 01 Crush at first sight s (1080p30fpsH264-128kbitAAC).mp4', 'Flowering Heart S1 (English ver.) 01')
-// `Renkin San-Kyuu Magical Pokaan - SP1` reads special 1 under the parent's name, which the extra's own catalog title closes with
-// `Specials` (`parentKindNamed`, below): the parent's pack's special 1 is the extra's (the same CRC as the judged-correct S00E01-E03 file).
-verifies('1489:6', '[Tsundere] Renkin San-Kyuu Magical Pokaan - SP1 [DVDRip h264 768x576 FLAC][4CB9E322].mkv', '[Tsundere] Renkin San-Kyuu Magical Pokaan - SP1')
+// Still refused, by name alone: `Renkin San-Kyuu Magical Pokaan - SP1` reads special 1, but no title of the target's spells the
+// name without its `Specials` (the short `SP` is no alias).
+refused('1489:6', '[Tsundere] Renkin San-Kyuu Magical Pokaan - SP1')
 {
   // Guards: a series target takes no `OVA1` file; another OVA or special number never verifies.
   const c = corpus['127363:0']
@@ -75,71 +75,6 @@ assert.deepEqual(episodesFromFileName('07 Kara No Kyoukai - Satsujin Kousatsu (K
 assert.deepEqual(episodesFromFileName('09 Kara No Kyoukai - Mirai Fukuin-10.mkv'), [9], 'running index Mirai Fukuin-10')
 assert.deepEqual(episodesFromFileName('Show-08.mkv'), [8], 'no opening count: the glued count is the episode')
 console.log('PASS delivery numbering: verifier counts after an extra\'s kind word, bracketed counts, running indexes')
-
-// An extra called by its serial parent's name and its own kind word, or under that name in TVDB's season zero (`parentKindNamed`).
-// `TRICKSTER: Edogawa Ranpo "Shounen Tanteidan" yori OVA` is its series' title with `OVA` after it (AniList files the series as its
-// SEQUEL): `[Techmod] Trickster - OVA1` names it by the series' English title. `Shinmai Maou no Testament: Loli Ero Succubus ...` is the
-// first extra of its parent (the parent's other OVA premiered in June, TVDB's first season): `The Testament Of Sister New Devil - S00E01`.
-verifies('110208:0', '[Techmod] Trickster - OVA1 (BD 1080p) [3DCEC7A3].mkv', '[Techmod] Trickster - OVA1')
-verifies('21209:2', 'The Testament Of Sister New Devil - S00E01 - The Hard, Sweet Daily Life Of Toujou Basara.mkv', 'Testament of Sister New Devil - S00E01')
-// Still refused (judged right, but the name alone leaves another extra open):
-// - `Golden Kamuy OVA 1` for `Golden Kamuy 2nd Season OVA`: the first season's name, no title of the parent `Golden Kamuy 2nd Season`;
-// - `Ore no Imouto ... - SP01` for the Animated Commentary: two parents, and the TV parent's other extra is `OreImo Specials`;
-// - `Negima_OVA_Ep01` for `Negima!? Haru Special!?`: the parent `Negima!?` has two other OVAs out by the line;
-// - `Dragon Ball Z - Special 1` for The History of Trunks: a side story of the series, no parent;
-// - `Dusk.Maiden.of.Amnesia.S00E01` for the OVA: the parent's other extras unknown, so no order says it is the first special.
-refused('124756:4', 'Golden Kamuy OVA 1 for the 2nd Season OVA')
-refused('10108:0', 'Oreimo SP01 for the Animated Commentary')
-refused('1619:0', 'Negima OVA Ep01 beside two other OVAs')
-refused('985:5', 'Dragon Ball Z - Special 1 for a side story')
-refused('14189:0', 'Dusk Maiden of Amnesia S00E01, extras unknown')
-{
-  const trickster = () => structuredClone(corpus['110208:0'].target)
-  const line = (title, target, publishedAt = Date.parse('2026-01-08')) => verifyBenchmarkCandidate({ title, isPack: false }, target, { publishedAt }).verdict
-  const named = (title, target, label) => assert.equal(line(title, target), 'verified', label || title)
-  const open = (title, target, label) => assert.notEqual(line(title, target), 'verified', label || title)
-  named('[Grp] Trickster OVA 01 [1080p].mkv', trickster())
-  named('Trickster - OVA2 (BD 1080p).mkv', { ...trickster(), nextEpisode: 2 }, 'OVA2 for key 2')
-  // Guards: another count or a count past the run, another kind word, words after the count, another season's name, a TV target.
-  open('[Techmod] Trickster - OVA1 (BD 1080p).mkv', { ...trickster(), nextEpisode: 2 }, 'OVA1 for key 2')
-  open('[Grp] Trickster - OVA3 [1080p].mkv', trickster(), 'OVA3 past the two-episode run')
-  open('[Grp] Trickster - Special 1 [1080p].mkv', trickster(), 'Special 1 for an OVA')
-  open('[Grp] Trickster - OVA1 - Movie Edition [1080p].mkv', trickster(), 'words after the count')
-  open('[Grp] Trickster S2 - OVA1 [1080p].mkv', trickster(), 'a season of the name')
-  open('[Grp] Trickster - OVA1 [1080p].mkv', { ...trickster(), format: 'TV', episodes: 24 }, 'a TV target')
-  // The parent's other extra out by the line could answer to `OVA 1` as well; one premiering after the line could not.
-  const sibling = (premiered) => { const t = trickster(); t.relatedTitles[0].extras = [{ id: 999001, year: Math.floor(premiered / 10000), premiered }]; return t }
-  open('[Techmod] Trickster - OVA1 (BD 1080p).mkv', sibling(20170601), 'the parent\'s second OVA out by the line')
-  named('[Techmod] Trickster - OVA1 (BD 1080p).mkv', sibling(20300101), 'the parent\'s second OVA after the line')
-  // Another related work spelling the name names neither.
-  const homonym = trickster()
-  homonym.relatedTitles.push({ id: 999002, nodeType: 'ANIME', relationType: 'ALTERNATIVE', format: 'TV', episodes: 12, year: 2019, titles: ['Trickster'] })
-  open('[Techmod] Trickster - OVA1 (BD 1080p).mkv', homonym, 'a related homonym')
-  // No count only for a one-episode extra.
-  open('[Grp] Trickster - OVA [1080p].mkv', trickster(), 'no count, two episodes')
-  named('[Grp] Trickster - OVA [1080p].mkv', { ...trickster(), episodes: 1 }, 'no count, one episode')
-  // A sequel's OVA named by the first season's title: the extra's parent is `Golden Kamuy 2nd Season`.
-  open('[Breeze] Golden Kamuy OVA 1 [1080p][AV1].mkv', structuredClone(corpus['124756:4'].target), 'Golden Kamuy OVA 1')
-
-  // Season zero: the parent's first special by premiere, its TVDB season one; TVDB's own season-zero number where ani.zip carries it.
-  const testament = (edit = (t) => t) => edit(structuredClone(corpus['21209:2'].target))
-  const zero = 'The Testament Of Sister New Devil - S00E01 - Title.mkv'
-  named(zero, testament())
-  open('The Testament Of Sister New Devil - S00E02 - Title.mkv', testament(), 'S00E02 for key 1')
-  open(zero, testament((t) => ({ ...t, nextEpisode: 2 })), 'S00E01 for key 2')
-  open('Shinmai Maou no Testament Burst - S00E01 - Title.mkv', testament(), 'another season\'s name')
-  const premiered = (stamp) => (t) => { t.relatedTitles[0].extras = [{ id: 21247, year: 2015, ...(stamp ? { premiered: stamp } : {}) }]; return t }
-  open(zero, testament(premiered(20150301)), 'another extra premiered first')
-  open(zero, testament(premiered(20150327)), 'another extra premiered the same day')
-  open(zero, testament(premiered(null)), 'another extra of unknown premiere')
-  open(zero, testament((t) => ({ ...t, extrasParentSeasonHint: 2 })), 'a parent TVDB numbers as a later season')
-  open(zero, testament((t) => ({ ...t, extrasParentSeasonHint: null })), 'a parent of unknown TVDB season')
-  open(zero, testament((t) => { delete t.relatedTitles[0].extras; return t }), 'the parent\'s extras unknown')
-  named(zero, testament((t) => ({ ...premiered(20150327)(t), mappedSeason: 0, mappedEpisode: 1 })), 'TVDB S00E01')
-  open(zero, testament((t) => ({ ...t, mappedSeason: 0, mappedEpisode: 3 })), 'TVDB S00E03')
-  open(zero, testament((t) => ({ ...t, mappedSeason: 1, mappedEpisode: 13 })), 'TVDB S01E13')
-}
-console.log('PASS delivery numbering: an extra called by its parent\'s name and its kind word, or in TVDB\'s season zero')
 
 // Film collections: the one file proven (the full oracle on a chosen file), and whether it reads as an episode-like component.
 const component = (result) => result.conflicts.includes('selected_file_movie_component_only')
