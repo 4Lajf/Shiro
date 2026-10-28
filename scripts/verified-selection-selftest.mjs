@@ -4,8 +4,8 @@ import { classifyDeliveryInspection, selectVerifiedRelease, repickLedger, MAX_DE
 import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
-assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v13')
+assert.equal(MAX_DELIVERY_ATTEMPTS, 15)
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v14')
 // The oversized-tier pools below were sized against the decimal 1500 MB ceiling; one unit of them is 1/1500e6 of the
 // binary standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
 const OVER_UNIT = 1.5 * 1024 ** 3 / 1500e6
@@ -43,7 +43,7 @@ assert.equal(limit.reason, 'delivery_attempt_limit')
 assert.equal(calls, MAX_DELIVERY_ATTEMPTS)
 assert.equal(limit.result, null)
 assert.equal(new Set(limit.attempts.map(a => a.result.item.infoHash)).size, MAX_DELIVERY_ATTEMPTS)
-assert.ok(limit.attempts.every(a => a.result.item.infoHash !== items[MAX_DELIVERY_ATTEMPTS].infoHash), 'The eighth candidate must never be inspected')
+assert.ok(limit.attempts.every(a => a.result.item.infoHash !== items[MAX_DELIVERY_ATTEMPTS].infoHash), 'The candidate past the attempt limit must never be inspected')
 
 const inspectedHashes = new Set()
 const lastAllowed = await selectVerifiedRelease({ items: items.flatMap(item => [item, { ...item }]),
@@ -116,7 +116,7 @@ const unknownOnly = await selectVerifiedRelease({ items: unknownItems, picker,
 assert.equal(unknownOnly.ok, true)
 assert.equal(unknownOnly.reason, 'verified_delivery_availability_unknown')
 assert.equal(unknownOnly.continuationReason, 'delivery_attempt_limit')
-assert.equal(unknownOnly.attempts.length, 7)
+assert.equal(unknownOnly.attempts.length, MAX_DELIVERY_ATTEMPTS)
 assert.equal(unknownOnly.finalAttemptIndex, 0)
 assert.equal(unknownOnly.result.item, unknownItems[0])
 assert.equal(unknownOnly.inspection, unknownOnly.attempts[0].inspection)
@@ -241,7 +241,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v13')
+  assert.equal(result.version, 'verified-selection-v14')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)

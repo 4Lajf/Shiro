@@ -93,7 +93,7 @@ const unavailable = await selectVerifiedRelease({ items: variants, target, setti
 assert.equal(unavailable.result.item.infoHash, variants[1].infoHash, 'Transport failure does not imply variant identity failure')
 const wrongFiles = await selectVerifiedRelease({ items: variants, target, settings, inspectCandidate: async () => proof('contradicted') })
 assert.equal(wrongFiles.ok, false)
-assert.equal(MAX_DELIVERY_ATTEMPTS, 7)
+assert.equal(MAX_DELIVERY_ATTEMPTS, 15)
 
 const stop = new AbortController()
 stop.abort()
