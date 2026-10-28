@@ -12,7 +12,8 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { readCatalogReference } from './catalogReference.js'
 
 export const SEASONAL_DELIVERY_PLAN_VERSION = 'seasonal-delivery-plan-v8'
@@ -942,6 +943,14 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
     return { deliveryPlan, selectedFileIndexes: [], wholePackFallback: false }
   }
   const names = (manifest.files || []).map(fileName)
+  // Proof outside the name picks the file itself: the one the release index hash-proves as the target's episode, else the one video
+  // spelling the episode's own title (`episodeTitleProof`); the verifier still judges it.
+  const provenIndex = hashProvenFileIndex(target, manifest.infoHash, manifest.files || [], isVideoFilePath)
+  const titled = provenIndex < 0 ? episodeTitleProofIndexes(names, target, String(releaseTitle || manifest.name || '')) : []
+  if (provenIndex >= 0 || titled.length === 1) {
+    return { deliveryPlan, selectedFileIndexes: [provenIndex >= 0 ? provenIndex : titled[0]], wholePackFallback: false,
+      proofSelected: provenIndex >= 0 ? 'hash' : 'title' }
+  }
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
     // The listing row's publication date: the verifier reads calendar facts against it.

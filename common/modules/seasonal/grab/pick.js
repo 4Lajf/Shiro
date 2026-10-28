@@ -21,7 +21,8 @@ import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEp
 import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { hashProvenRow } from './releaseIndexProof.js'
 import { listedFilesVerdict } from './candidateInspection.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -389,6 +390,24 @@ export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
  * @param {{ filesPending?: boolean, matchedEpisode?: number }} [opts]
  * @returns {string | null}
  */
+/**
+ * Proof that a search row holds the target's episode from evidence outside its name, or null: 'hash' when the release index proves a
+ * file of its torrent (`hashProvenRow`), 'title' when a file of it spells the episode's own title (`episodeTitleProof`: Anime Tosho's
+ * file list bound to the row's hash, else a one-file row's own title).
+ * @param {any} item
+ * @param {any} target
+ * @returns {'hash' | 'title' | null}
+ */
+export function rowProof (item, target) {
+  if (hashProvenRow(target, item?.infoHash)) return 'hash'
+  const hash = String(item?.infoHash || '').toLowerCase()
+  const listed = item?.listedFiles
+  const files = listed && hash && String(listed.infoHash || '').toLowerCase() === hash && Array.isArray(listed.files)
+    ? listed.files.map((/** @type {any} */ file) => String(file?.path || '')) : null
+  if (files) return episodeTitleProofIndexes(files, target, String(listed.name || item?.title || '')).length ? 'title' : null
+  return item?.isBatch !== true && episodeTitleProof(String(item?.title || ''), target) ? 'title' : null
+}
+
 export function listingRefusal (item, target, { filesPending = false, matchedEpisode } = {}) {
   const contradiction = listingContradiction(item, target)
   if (contradiction || item?.kind !== 'nzb') return contradiction
@@ -605,7 +624,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       }
 
       const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-      const resolved = await resolveReleaseToTarget(parsed, target, {
+      let resolved = await resolveReleaseToTarget(parsed, target, {
         seadex,
         host: item.host,
         episodeAddressed: item.episodeAddressed,
@@ -613,7 +632,12 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         pubDate: item.pubDate
       })
       const refusal = resolved.ok ? listingRefusal(item, target, { filesPending: ledger.nzbFilesPending === true, matchedEpisode: Number(resolved.episode) }) : resolved.reason
-      if (!resolved.ok || refusal) {
+      // Proof outside the name (`rowProof`: the release index proves a file of this torrent, or its file names spell the episode's own
+      // title) admits a row its name refuses, as the target's episode; every filter below still runs, and such rows rank last.
+      const proof = rowProof(item, target)
+      if (proof && (!resolved.ok || refusal)) {
+        resolved = { ...resolved, ok: true, episode: Number(target.nextEpisode) || 1, proof }
+      } else if (!resolved.ok || refusal) {
         rejected++
         reasons[refusal] = (reasons[refusal] || 0) + 1
         skips.push({
@@ -729,6 +753,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         originalParsed: parsed,
         extra: {
           resolved,
+          // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
+          ...(proof ? { proof } : {}),
+          ...(resolved.proof ? { proofAdmitted: true } : {}),
           // The release's own episode, before the resolved one overwrote it — the key
           // `markOwnRevisions` uses to tell a real v1/v2 pair from two unrelated releases.
           releaseEpisode: parseEpisodeField(parsed?.episodeNumber).single,
@@ -1229,6 +1256,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     })
     : { index: 0, reason: null }
   if (override.index > 0) accepted.unshift(...accepted.splice(override.index, 1))
+
+  // A row only proof admits (`rowProof`, its name refused) comes after every row its name accepts, in the comparator's order: proof
+  // never displaces a delivery the names support, and the walk reaches it once those are spent.
+  if (accepted.some((c) => c.proofAdmitted)) {
+    const ordered = [...accepted.filter((c) => !c.proofAdmitted), ...accepted.filter((c) => c.proofAdmitted)]
+    accepted.length = 0
+    accepted.push(...ordered)
+  }
 
   /**
    * Take the comparator's first row. The modal still rearranges its *displayed* head with
