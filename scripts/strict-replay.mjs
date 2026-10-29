@@ -22,7 +22,7 @@
 import { createHash } from 'node:crypto'
 import { responseStoreKey } from './strict-response-store.mjs'
 import { CALLER_ABORT_TERMINAL, CASCADE_ABORT_TERMINAL, STRICT_AUTOGRAB_TRANSPORT_V11, answerDrivenRowDeferred } from './strict-transport-v11.mjs'
-import { ANNOUNCE_SCRAPE_VERSION } from '../common/modules/seasonal/grab/seederScrape.js'
+import { ANNOUNCE_SCRAPE_VERSION, PUBLIC_SCRAPE_VERSION } from '../common/modules/seasonal/grab/seederScrape.js'
 
 export const STRICT_REEXECUTION_VERSION = 'strict-reexecution-v1'
 /** How long a replayed request whose row recorded it as abandoned waits for its caller (or the run) to end it. */
@@ -228,7 +228,10 @@ const digest = value => sha256Hex(JSON.stringify(withoutVolatile(value ?? null))
 /** A receipt's measurement, without its timing. @param {any} receipt */
 function scrapeMeasurement (receipt) {
   if (!receipt || typeof receipt !== 'object') return null
-  const rows = receipt.version === ANNOUNCE_SCRAPE_VERSION ? receipt.trackers : receipt.requests
+  const rows = receipt.version === ANNOUNCE_SCRAPE_VERSION ? receipt.trackers
+    : receipt.version === PUBLIC_SCRAPE_VERSION && Array.isArray(receipt.entries)
+      ? receipt.entries.flatMap(entry => Array.isArray(entry?.trackers) ? entry.trackers.map(row => ({ ...row, url: row?.url ?? `${row?.announce}#${entry.hash}` })) : [null])
+      : receipt.requests
   return {
     version: receipt.version ?? null,
     hashes: receipt.hashes ?? null,

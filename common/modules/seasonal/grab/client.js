@@ -349,8 +349,10 @@ async function processTargetBody (target, settings, opts, stats) {
       isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
       isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode),
       // A pool whose every accepted row shows 0 seeders on its listing is scraped once
-      // before the pick gives up (pick.js): a fresh upload's listing can lag its swarm.
+      // before the pick gives up (pick.js): a fresh upload's listing can lag its swarm. Zeros its own
+      // tracker keeps are asked again on this client's public trackers (seeder-scrape-v5).
       confirmListingZeros: true,
+      confirmListingZerosPublic: true,
       // Streamed download fetches only a pack's selected files, so the verified walk below
       // judges a pack by those bytes (pick.js size tiers). Off, the whole torrent downloads
       // and its whole size per episode stays the measure.
@@ -484,6 +486,7 @@ async function processTargetBody (target, settings, opts, stats) {
           isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
           isClaimed: () => false,
           confirmListingZeros: true,
+          confirmListingZerosPublic: true,
           packSizeBySelectedFiles: streamedDownloadOn(),
           nzbFilesPending: true
         },
@@ -604,6 +607,7 @@ async function processTargetBody (target, settings, opts, stats) {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
     isClaimed: () => false,
     confirmListingZeros: true,
+    confirmListingZerosPublic: true,
     packSizeBySelectedFiles: streamedDownloadOn(),
     nzbFilesPending: true
   }

@@ -370,7 +370,7 @@ assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v14')
   assert.equal(client.match(/packSizeBySelectedFiles: streamedDownloadOn\(\)/g)?.length, 3, 'cascade, probe retry and delivery ledgers')
   assert.ok(/torrentStreamedDownload === true/.test(client), 'read as the torrent client reads it: anything but on downloads the whole torrent')
   const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  assert.ok(/oversizeFallback: false, confirmListingZeros: false, packSizeBySelectedFiles: false/.test(cascade))
+  assert.ok(/oversizeFallback: false, confirmListingZeros: false, confirmListingZerosPublic: false, packSizeBySelectedFiles: false/.test(cascade))
 }
 
 console.log('PASS selected-files size: binary bands, settings kept, packs judged by their selected files')

@@ -1040,7 +1040,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       target,
       seasonalSettings,
       // Nor does a pack above the ceiling count as deliverable before its files are measured.
-      { ...ledgerOpts, oversizeFallback: false, confirmListingZeros: false, packSizeBySelectedFiles: false }
+      { ...ledgerOpts, oversizeFallback: false, confirmListingZeros: false, confirmListingZerosPublic: false, packSizeBySelectedFiles: false }
     )
     waveEGate = {
       ...waveEGate,

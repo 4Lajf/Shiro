@@ -83,7 +83,17 @@ export const GROUP_LABEL = Object.freeze({
 /** A receipt this old no longer describes the swarm the probe saw. */
 export const FRESH_SEEDER_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
-const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3', 'seeder-scrape-v4'])
+const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3', 'seeder-scrape-v4', 'seeder-scrape-v5'])
+
+/**
+ * From profile v19 the picker asks listing zeros its own tracker kept at zero again on the client's public
+ * trackers (seeder-scrape-v5), and nyaa's tracker alone no longer proves a dead swarm: every dead hash also
+ * needs a multi-tracker zero (`multiTrackerZeroCoverage`).
+ */
+const PUBLIC_ZERO_PROOF_PROFILE = 19
+const profileNumber = policy => Number(/^all_content_verified_selection_v(\d+)$/.exec(String(policy || ''))?.[1]) || 0
+/** A v5 dead claim needs at least this many trackers counting the hash (seederScrape.js PUBLIC_SCRAPE_MIN_ANSWERS). */
+const PUBLIC_ZERO_MIN_ANSWERS = 2
 
 const WRONG_SERIES_EXACT = new Set([
   'wrong_sibling', 'wrong_named_arc', 'movie_for_tv_target', 'release_year_mismatch',
@@ -257,6 +267,41 @@ function receiptCoverage (receipts, probedAtMs, maxAgeMs) {
   return covered
 }
 
+/** Whether a fetched v4/v5 tracker row answered for this hash: a UDP scrape always does; an HTTP body must name it. */
+function trackerRowAnswered (row, hash) {
+  if (row?.status !== 'fetched') return false
+  if (String(row.announce || '').startsWith('udp:')) return true
+  try {
+    return Buffer.from(String(row.bodyBase64 || ''), 'base64').includes(Buffer.from(hash, 'hex'))
+  } catch { return false }
+}
+
+/**
+ * The hashes a fresh multi-tracker receipt measured as a dead swarm: a seeder-scrape-v5 entry with at least
+ * PUBLIC_ZERO_MIN_ANSWERS trackers answering for the hash (a picker row it counted a seeder for was revived, so a
+ * dead claim never rests on one), or a v4 receipt with two of the torrent's own trackers answering. Structural, like
+ * `receiptCoverage`; the report re-derives every count from the raw bytes when it replays the picker and walk.
+ */
+function multiTrackerZeroCoverage (receipts, probedAtMs, maxAgeMs) {
+  const covered = new Set()
+  for (const receipt of receipts) {
+    if (receipt?.version !== 'seeder-scrape-v5' && receipt?.version !== 'seeder-scrape-v4') continue
+    const finished = Date.parse(receipt.finishedAt)
+    if (!Number.isFinite(finished) || !Number.isFinite(probedAtMs)) continue
+    if (finished > probedAtMs + 60_000 || probedAtMs - finished > maxAgeMs) continue
+    if (receipt.version === 'seeder-scrape-v4') {
+      for (const hash of receiptCoverage([receipt], probedAtMs, maxAgeMs)) covered.add(hash)
+      continue
+    }
+    for (const entry of asList(receipt.entries)) {
+      const hash = String(entry?.hash || '').toLowerCase()
+      if (!/^[a-f0-9]{40}$/.test(hash) || !asList(receipt.hashes).includes(hash)) continue
+      if (asList(entry.trackers).filter(row => trackerRowAnswered(row, hash)).length >= PUBLIC_ZERO_MIN_ANSWERS) covered.add(hash)
+    }
+  }
+  return covered
+}
+
 /**
  * Skip reasons `pickAcceptableRelease` emits AFTER `resolveReleaseToTarget` and
  * `acceptCandidate` admitted the row (pick.js: raw_disc, wrong_group, then the size
@@ -399,7 +444,11 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
     ])
   ]
   const covered = receiptCoverage(receipts, Date.parse(String(probedAt || '')), maxAgeMs)
-  return [...dead].every(hash => covered.has(hash))
+  if (![...dead].every(hash => covered.has(hash))) return false
+  // v19: nyaa's tracker is one swarm view; the client's public trackers must have counted the hash too, and none a seeder.
+  if (profileNumber(selection.policy) < PUBLIC_ZERO_PROOF_PROFILE) return true
+  const multi = multiTrackerZeroCoverage(receipts, Date.parse(String(probedAt || '')), maxAgeMs)
+  return [...dead].every(hash => multi.has(hash))
 }
 
 /**

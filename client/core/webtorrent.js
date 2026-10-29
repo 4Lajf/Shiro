@@ -19,6 +19,7 @@ import { standaloneCatalogReferenceEligible, sourceCatalogReferenceEligible, nee
 import { fetchCatalogReferencePage } from '@client/lib/catalogReferenceFetch.js'
 import { fetchSeederScrape } from '@/modules/seasonal/grab/seederScrape.js'
 import { fetchSeederScrapeResponse } from '@client/lib/seederScrapeFetch.js'
+import { fetchPublicScrape } from '@client/lib/announceScrape.js'
 import { inspectSeasonalCandidate, waitForSeasonalMetadataInspection } from '@client/lib/seasonalInspection.js'
 import { createSeasonalInspectionReferenceCache } from '@client/lib/seasonalInspectionCache.js'
 import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
@@ -1775,6 +1776,13 @@ export default class TorrentClient extends WebTorrent {
    * @returns {Promise<{id: string, result: object[]}>} Scrape results keyed by info hash.
    */
   async _scrape({ id, infoHashes, receipt = false, source = 'nyaa' }) {
+    // 'public': AutoGrab's second look at listing zeros, on this client's own allowlisted trackers (seeder-scrape-v5).
+    if (receipt && source === 'public') {
+      let result = null
+      try { result = await fetchPublicScrape(infoHashes, { clientTrackers: this.settings.trackers }) } catch (err) { debug('Public tracker scrape failed: ' + errorToString(err)) }
+      this.dispatch('scrape_done', { id, result })
+      return { id, result }
+    }
     if ((source !== 'nyaa' && source !== 'sukebei') || (!receipt && source !== 'nyaa')) {
       this.dispatch('scrape_done', { id, result: null })
       return { id, result: null }

@@ -314,18 +314,27 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // v18 (verified-selection-v14): v17 with up to 15 inspected attempts; older profiles replay their own limit.
   all_content_verified_selection_v18: { version: 'verified-selection-v14', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
-    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true }
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true },
+  // v19: v18 where listing zeros nyaa's tracker keeps at zero are asked again on the client's public trackers by hash
+  // (`confirmListingZerosPublic`, a `seeder-scrape-v5` receipt in `pick.seederScrapes`): a counted seeder revives the row,
+  // and a pool is a dead one only when every dead hash also has a v5 entry with >= 2 trackers counting it and none above 0.
+  all_content_verified_selection_v19: { version: 'verified-selection-v14', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, confirmListingZerosPublic: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
 const profileConfirmsListingZeros = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.confirmListingZeros === true
+const profileConfirmsListingZerosPublic = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.confirmListingZerosPublic === true
 /**
  * The size policy a profile's picker ran under: its band units (decimal before v13) and whether packs
  * were judged by their selected files. Every picker replay of the profile passes exactly this.
  */
 const profilePickerSize = profileVersion => {
   const profile = VERIFIED_DELIVERY_PROFILES[profileVersion]
-  return { sizeBandUnits: profile?.binarySizeBands === true ? 'binary' : 'decimal', packSizeBySelectedFiles: profile?.selectedFilesSize === true }
+  return { sizeBandUnits: profile?.binarySizeBands === true ? 'binary' : 'decimal', packSizeBySelectedFiles: profile?.selectedFilesSize === true,
+    // v19: the picker's zeros are asked again on the public trackers; it rides with the size policy to every picker replay.
+    ...(profile?.confirmListingZerosPublic === true ? { confirmListingZerosPublic: true } : {}) }
 }
 /** Tracker receipts bound to the raw torrent they were taken for (v3: one opentrackr exchange; v4: every announced public tracker). */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
@@ -351,7 +360,8 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v15: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v16: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v17: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v18: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v18: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v19: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -3601,6 +3611,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   // ceiling by their selected files. A replay without one bands in decimal units, as every profile before v13.
   const sizeBandUnits = sizePolicy?.sizeBandUnits === 'binary' ? 'binary' : 'decimal'
   const packSizeBySelectedFiles = sizePolicy?.packSizeBySelectedFiles === true
+  const confirmListingZerosPublic = confirmListingZeros && sizePolicy?.confirmListingZerosPublic === true
   const selectedFilesOverBand = packSizeBySelectedFiles && Array.isArray(sizePolicy?.selectedFilesOverBand) && sizePolicy.selectedFilesOverBand.length
     ? [...sizePolicy.selectedFilesOverBand] : null
   const selectedFilesVerified = selectedFilesOverBand && Array.isArray(sizePolicy?.selectedFilesVerified) && sizePolicy.selectedFilesVerified.length
@@ -3617,6 +3628,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(oversizeFallback ? ['oversizeFallback'] : []),
     ...(!fallbackLanguageOversize ? ['fallbackLanguageOversize:false'] : []),
     ...(confirmListingZeros ? ['confirmListingZeros'] : []),
+    ...(confirmListingZerosPublic ? ['confirmListingZerosPublic'] : []),
     ...(sizeBandUnits !== 'decimal' ? [`sizeBandUnits:${sizeBandUnits}`] : []),
     ...(packSizeBySelectedFiles ? ['packSizeBySelectedFiles'] : []),
     ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
@@ -3709,6 +3721,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(fallbackLanguageOversize ? {} : { fallbackLanguageOversize: false }),
       // Profiles from v12 re-measure an all-zero accepted pool before giving up; older ones never did.
       ...(confirmListingZeros ? { confirmListingZeros: true } : {}),
+      // v19 re-asks the zeros its own tracker kept on the public trackers (seeder-scrape-v5); older profiles never did.
+      ...(confirmListingZerosPublic ? { confirmListingZerosPublic: true } : {}),
       // The profile's band units, always explicit: the code default is not what older profiles ran.
       sizeBandUnits,
       // From v13 packs are judged by their selected files (the pack tier and `pick.selectedFilesSize`).
@@ -6425,12 +6439,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v19'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v19'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

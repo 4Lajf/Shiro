@@ -4,9 +4,10 @@ import { createSocket } from 'node:dgram'
 import { get as httpGet } from 'node:http'
 import { get as httpsGet } from 'node:https'
 import parseTorrent from 'parse-torrent'
-import { ANNOUNCE_SCRAPE_BUDGET_MS, ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS,
-  announceScrapeTrackers, announceScrapeUrl, decodeScrapeCounts, normalizeAnnounceUrl, privateTrackerOnly,
-  torrentAnnounceFacts, validateAnnounceScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { ANNOUNCE_SCRAPE_BUDGET_MS, ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_BUDGET_MS,
+  PUBLIC_SCRAPE_MAX_HASHES, PUBLIC_SCRAPE_TRACKERS, PUBLIC_SCRAPE_VERSION, announceScrapeTrackers, announceScrapeUrl,
+  decodeScrapeCounts, normalizeAnnounceUrl, privateTrackerOnly, publicScrapeClientTrackers, torrentAnnounceFacts,
+  validateAnnounceScrapeReceipt, validatePublicScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
 
 const MAX_BYTES = 1024 * 1024
 const DNS_TIMEOUT_MS = 2000
@@ -179,6 +180,42 @@ export async function fetchAnnounceScrape (payload, expectedHash, {
     startedAt, finishedAt: iso(), torrentSha256: hashOf(payload), clientTrackers: client,
     torrentTrackers: torrentAnnounceFacts(payload).publicAnnounces, trackers: rows }
   const replayed = await validateAnnounceScrapeReceipt(receipt, [hash], payload)
+  if (!replayed.ok) throw new Error(replayed.reason)
+  return receipt
+}
+
+/**
+ * Ask the client's own allowlisted trackers about up to PUBLIC_SCRAPE_MAX_HASHES info hashes
+ * (seeder-scrape-v5), every tracker and hash in parallel under one 8 s budget. The picker's second
+ * look at listing zeros nyaa's tracker did not revive; no torrent is needed. Returns null when
+ * there is nothing to ask. The receipt is replayed before it is returned.
+ * @param {string[]} values
+ */
+export async function fetchPublicScrape (values, {
+  clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, signal, httpImpl = nativeScrapeGet, udpImpl = udpExchange
+} = {}) {
+  const hashes = [...new Set((Array.isArray(values) ? values : []).map(value => String(value).toLowerCase().trim())
+    .filter(value => /^[a-f0-9]{40}$/.test(value)))].sort()
+  if (!hashes.length || hashes.length > PUBLIC_SCRAPE_MAX_HASHES) return null
+  const client = publicScrapeClientTrackers(clientTrackers)
+  if (!client.length) return null
+  signal?.throwIfAborted()
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, PUBLIC_SCRAPE_BUDGET_MS)
+  const startedAt = iso()
+  let entries
+  try {
+    entries = await Promise.all(hashes.map(async hash => ({ hash,
+      trackers: await Promise.all(client.map(announce => announce.startsWith('udp:')
+        ? udpTracker(announce, hash, { signal: controller.signal, udpImpl })
+        : httpTracker(announce, hash, { signal: controller.signal, httpImpl }))) })))
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
+  signal?.throwIfAborted()
+  const receipt = { version: PUBLIC_SCRAPE_VERSION, hashes, budgetMs: PUBLIC_SCRAPE_BUDGET_MS, startedAt, finishedAt: iso(),
+    clientTrackers: client, entries }
+  const replayed = await validatePublicScrapeReceipt(receipt, hashes)
   if (!replayed.ok) throw new Error(replayed.reason)
   return receipt
 }

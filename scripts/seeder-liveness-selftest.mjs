@@ -7,8 +7,9 @@ import bencode from 'bencode'
 import parseTorrent from 'parse-torrent'
 import { ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS, announceScrapeTrackers,
   announceScrapeUrl, fetchSeederScrape, normalizeAnnounceUrl, privateTrackerOnly, seederAvailability, torrentAnnounceFacts,
-  validateAnnounceScrapeReceipt, validateSeederScrapeReceipt } from '../common/modules/seasonal/grab/seederScrape.js'
-import { fetchAnnounceScrape } from '../client/lib/announceScrape.js'
+  validateAnnounceScrapeReceipt, validateSeederScrapeReceipt, PUBLIC_SCRAPE_MAX_HASHES, PUBLIC_SCRAPE_VERSION,
+  validatePublicScrapeReceipt } from '../common/modules/seasonal/grab/seederScrape.js'
+import { fetchAnnounceScrape, fetchPublicScrape } from '../client/lib/announceScrape.js'
 import { hydrateSeeders } from '../common/modules/seasonal/grab/hydrateSeeders.js'
 import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 import { attemptHoldsSizeBand, MAX_DELIVERY_ATTEMPTS, MAX_PREFLIGHT_REFUSALS, selectVerifiedRelease } from '../common/modules/seasonal/grab/verifiedSelection.js'
@@ -326,4 +327,113 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
     "a v4 receipt that does not name the torrent's own trackers cannot show its zeros were theirs")
 }
 
-console.log('PASS seeder liveness: v4 announce-list receipts, private-only torrents, free deletion refusals, re-measured listing zeros')
+// --- seeder-scrape-v5 (profile v19): listing zeros nyaa's tracker kept at zero, asked again by hash on the client's trackers.
+{
+  const publicClient = [NYAA, OPENTRACKR, STEALTH].sort()
+  const udpFor = seeders => async (host, port, requested) => {
+    const now = new Date().toISOString()
+    const connection = Buffer.from('0102030405060708', 'hex')
+    const connectRequest = Buffer.alloc(16); connectRequest.writeBigUInt64BE(0x41727101980n); connectRequest.writeUInt32BE(123, 12)
+    const connectResponse = Buffer.alloc(16); connectResponse.writeUInt32BE(123, 4); connection.copy(connectResponse, 8)
+    const scrapeRequest = Buffer.alloc(36); connection.copy(scrapeRequest); scrapeRequest.writeUInt32BE(2, 8)
+    scrapeRequest.writeUInt32BE(456, 12); Buffer.from(requested, 'hex').copy(scrapeRequest, 16)
+    const scrapeResponse = Buffer.alloc(20); scrapeResponse.writeUInt32BE(2); scrapeResponse.writeUInt32BE(456, 4); scrapeResponse.writeUInt32BE(seeders, 8)
+    const packet = (action, tx, request, response) => ({ action, transactionId: tx, startedAt: now, finishedAt: now,
+      requestBase64: request.toString('base64'), requestSha256: sha(request), responseBase64: response.toString('base64'),
+      responseSha256: sha(response), responseAddress: '127.0.0.1', responsePort: port })
+    return { remoteAddress: '127.0.0.1', packets: [packet(0, 123, connectRequest, connectResponse), packet(2, 456, scrapeRequest, scrapeResponse)] }
+  }
+  // counts[hash][tracker]: a number, 'fail', or null (HTTP: answered without the hash; UDP: no reply).
+  const publicScrape = counts => async hashes => fetchPublicScrape(hashes, {
+    clientTrackers: publicClient,
+    httpImpl: async url => {
+      const requested = hashes.find(value => url === announceScrapeUrl(NYAA, [value]))
+      assert.ok(requested, 'one HTTP scrape per hash')
+      const count = counts[requested]?.[NYAA]
+      if (count === 'fail') throw new Error('ECONNREFUSED')
+      return { status: 200, bytes: new Uint8Array(body(count == null ? [] : [[requested, count]])) }
+    },
+    udpImpl: async (host, port, requested) => {
+      const count = counts[requested]?.[normalizeAnnounceUrl(`udp://${host}:${port}/announce`)]
+      if (count === 'fail' || count == null) throw new Error('timeout')
+      return udpFor(count)(host, port, requested)
+    }
+  })
+  const receipt = await publicScrape({ [h1]: { [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 0 }, [h2]: { [NYAA]: 0, [OPENTRACKR]: 2, [STEALTH]: 'fail' } })([h2, h1])
+  assert.equal(receipt.version, PUBLIC_SCRAPE_VERSION)
+  assert.deepEqual(receipt.hashes, [h1, h2])
+  assert.deepEqual(receipt.entries.map(entry => entry.trackers.map(row => row.announce)), [publicClient, publicClient])
+  const checked = await validatePublicScrapeReceipt(receipt, [h1, h2])
+  assert.equal(checked.ok, true, checked.reason)
+  assert.deepEqual([...checked.counts], [[h2, 2]], 'a seeder on any client tracker is live; zeros are no measurement')
+  assert.deepEqual([...checked.answered], [[h1, 3], [h2, 2]])
+  assert.equal((await validateSeederScrapeReceipt(receipt, [h1, h2])).ok, true, 'the shared validator dispatches v5')
+  assert.equal((await seederAvailability({ infoHash: h2 }, receipt)).status, 'measured_live')
+  assert.equal((await seederAvailability({ infoHash: h1 }, receipt)).status, 'measurement_missing', 'a v5 zero is never a dead swarm')
+  for (const [label, mutate] of [
+    ['entry dropped', row => { row.entries.pop() }],
+    ['tracker dropped', row => { row.entries[1].trackers.pop() }],
+    ['foreign client tracker', row => { row.clientTrackers = [...row.clientTrackers, 'udp://evil.invalid:1/announce'].sort() }],
+    ['udp count', row => { row.entries[1].trackers.find(t => t.announce === OPENTRACKR).packets[1].responseBase64 = Buffer.alloc(20).toString('base64') }],
+    ['udp hash', row => {
+      const index = row.entries[1].trackers.findIndex(t => t.announce === OPENTRACKR)
+      row.entries[1].trackers[index] = structuredClone(row.entries[0].trackers[index])
+    }],
+    ['http body', row => { row.entries[0].trackers.find(t => t.announce === NYAA).bodyBase64 = Buffer.from(body([[h1, 7]])).toString('base64') }],
+    ['failure hides an answer', row => { Object.assign(row.entries[1].trackers.find(t => t.announce === OPENTRACKR), { status: 'unavailable', reason: 'whatever' }) }],
+    ['entry order', row => { row.entries.reverse() }],
+    ['budget', row => { row.finishedAt = new Date(Date.parse(row.startedAt) + 60_000).toISOString() }]
+  ]) {
+    const changed = structuredClone(receipt); mutate(changed)
+    assert.equal((await validatePublicScrapeReceipt(changed, [h1, h2])).ok, false, label)
+  }
+  assert.equal(await fetchPublicScrape([h1], { clientTrackers: ['udp://evil.invalid:1/announce'] }), null, 'no allowlisted tracker, nothing asked')
+  assert.equal(await fetchPublicScrape(Array.from({ length: PUBLIC_SCRAPE_MAX_HASHES + 1 }, (_, i) => String(i + 10).repeat(20))), null)
+
+  // The picker: nyaa keeps both zeros, the public trackers revive h2 only.
+  const nyaaZero = hashes => fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 0]]) })
+  const sources = []
+  const revived = await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
+    scrapeSeeders: async (hashes, { source } = {}) => {
+      sources.push(source)
+      return source === 'public' ? publicScrape({ [h1]: { [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 0 }, [h2]: { [NYAA]: 0, [OPENTRACKR]: 3, [STEALTH]: 1 } })(hashes) : nyaaZero(hashes)
+    } })
+  assert.deepEqual(sources, ['nyaa', 'public'])
+  assert.equal(revived.ok, true)
+  assert.equal(revived.item.infoHash, h2, 'a seeder on a client tracker revives the row')
+  assert.equal(revived.item.seederScrape.version, PUBLIC_SCRAPE_VERSION)
+  assert.equal((await hydrateSeeders(revived.item, { scrape: () => { throw new Error('must replay the picker receipt') } })).seeders, 3)
+  assert.equal((await seederAvailability(revived.item, revived.item.seederScrape)).seeders, 3)
+  const without = await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true,
+    scrapeSeeders: async (hashes, { source } = {}) => { assert.notEqual(source, 'public', 'older profiles never ask'); return nyaaZero(hashes) } })
+  assert.equal(without.reason, 'no_seeders')
+  const nyaaRevives = []
+  await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
+    scrapeSeeders: async (hashes, { source } = {}) => { nyaaRevives.push(source); return fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 5]]) }) } })
+  assert.deepEqual(nyaaRevives, ['nyaa'], 'a pool nyaa already revived asks nobody else')
+
+  // The dead pool (v19): nyaa's zero and a v5 entry with >= 2 trackers counting the hash, none above 0.
+  const allZero = { [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 0 }
+  const deadPick = async counts => pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
+    scrapeSeeders: async (hashes, { source } = {}) => source === 'public' ? publicScrape(counts)(hashes) : nyaaZero(hashes) })
+  const v19 = 'all_content_verified_selection_v19'
+  const dead19 = await deadPick({ [h1]: allZero, [h2]: allZero })
+  assert.equal(dead19.reason, 'no_seeders')
+  assert.equal(dead19.pick.seederScrapes.map(r => r.version).join(), 'seeder-scrape-v1,seeder-scrape-v5')
+  const proof = (picked, policy = v19) => noSeedersFreshlyMeasuredDead({ ok: false, reason: 'no_seeders', policy, skips: picked.skips, pick: picked.pick },
+    new Date().toISOString(), { candidatePool: zeros })
+  assert.equal(proof(dead19), true, 'every tracker counted both hashes and none a seeder: a dead pool')
+  const thin = await deadPick({ [h1]: allZero, [h2]: { [NYAA]: null, [OPENTRACKR]: 0, [STEALTH]: 'fail' } })
+  assert.equal(thin.reason, 'no_seeders')
+  assert.equal(proof(thin), false, 'one tracker counting h2 is not enough: the pool stays unconfirmed (fail closed)')
+  const silent19 = await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
+    scrapeSeeders: async (hashes, { source } = {}) => source === 'public'
+      ? publicScrape({ [h1]: { [NYAA]: 'fail', [OPENTRACKR]: 'fail', [STEALTH]: 'fail' }, [h2]: { [NYAA]: 'fail', [OPENTRACKR]: 'fail', [STEALTH]: 'fail' } })(hashes)
+      : nyaaZero(hashes) })
+  assert.equal(silent19.reason, 'no_seeders')
+  assert.equal(proof(silent19), false, 'no public tracker answered: nyaa alone proves nothing under v19 (fail closed)')
+  assert.equal(proof(without, 'all_content_verified_selection_v18'), true, 'v18 rows keep the proof they were recorded under')
+  assert.equal(proof(without), false, 'a v19 row without its public receipt is unconfirmed')
+}
+
+console.log('PASS seeder liveness: v4 announce-list receipts, private-only torrents, free deletion refusals, re-measured listing zeros, public-tracker zeros (v5)')
