@@ -6141,14 +6141,19 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     (respelledPackage && respelledPackage !== packageName && contextDoubt(respelledPackage))) {
     uncertainties.push('manifest_unproven_work_context_identity')
   }
-  // The other version's pack: the selected file's folder numbers 1..N for exactly the episode count of an alternative version of the
-  // target (its remake, or the original of a remake) and not the target's own (`Fruits Basket [Season 1-3]/Season 1/` of 25 files:
-  // the 2019 series, not the 26-episode 2001 one). The names are the same; the count says which.
+  // The other version's pack: the selected file is read by a name an alternative version of the target answers to as well (its remake,
+  // or the original of a remake), and its folder numbers 1..N for exactly that version's episode count, not the target's own
+  // (`Fruits Basket [Season 1-3]/Season 1/` of 25 files: the 2019 series, not the 26-episode 2001 one). The name is shared; the count
+  // says which. An alternative of another name (AniList's link between two different OVAs) says nothing of the file.
   const alternatives = relatedOf(target).filter((relation) => relation?.relationType === 'ALTERNATIVE' && Number(relation.episodes) > 1)
   if (alternatives.length && Number(target?.episodes) > 1 && selectedVideo.some((file) => {
-    const count = new Set(folderNumbers(target, paths, file.path).numbers).size
-    return count > 1 && count !== Number(target.episodes) && Math.max(...folderNumbers(target, paths, file.path).numbers) === count &&
-      alternatives.some((relation) => Number(relation.episodes) === count)
+    const { numbers } = folderNumbers(target, paths, file.path)
+    const count = new Set(numbers).size
+    if (!(count > 1) || count === Number(target.episodes) || Math.max(...numbers) !== count) return false
+    const names = [file.verification?.pathVerification, file.verification?.basenameVerification]
+      .map((reading) => reading?.matchedAlias && canonicalAlias(reading.matchedAlias).base).filter(Boolean)
+    return alternatives.some((relation) => Number(relation.episodes) === count &&
+      titleAny(relation, (title) => names.includes(canonicalAlias(title).base)))
   })) uncertainties.push('manifest_count_names_alternative_version')
   const filesProven = selectedVideo.length > 0 && selectedVideo.every((file) => file.verification?.verdict === 'verified')
   // An extra delivered in its franchise's pack (`Show [BD]` holding `OVA/Show OVA - 01`): files each naming the extra by

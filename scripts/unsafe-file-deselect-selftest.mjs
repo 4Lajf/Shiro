@@ -37,6 +37,12 @@ const realCase = id => fixture.cases.find(entry => entry.audit === id)
 for (const entry of fixture.cases) {
   const { target, item, manifest, recorded } = entry
   const { verification, delivery } = manifestInspection({ ...item }, target, manifest)
+  // The walk's inspection record, as the inspector hands it to `classifyDeliveryInspection`.
+  entry.decision = classifyDeliveryInspection({ manifest, deliveryPlan: delivery.deliveryPlan, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
+    deliveryWholePackFallback: delivery.wholePackFallback, verification })
+  entry.selectedPaths = delivery.selectedFileIndexes.map(index => manifest.files[index].path)
+  entry.uncertainties = verification.uncertainties
+  if (recorded.reason === 'verified_delivery') continue
   assert.equal(recorded.reason, 'unsafe_torrent', `${entry.audit} was refused as unsafe live`)
   // Alien Nine's walk selected the DVD-ROM extras live (9a17c728); at this code it selects `Episode 01` (below).
   if (entry.audit !== 'R395') assert.deepEqual(delivery.selectedFileIndexes, recorded.selectedFileIndexes, `${entry.audit}: the live selection replays`)
@@ -50,10 +56,6 @@ for (const entry of fixture.cases) {
   } else {
     assert.equal(verification.torrentSafety.verdict, 'rejected', `${entry.audit}: no selection keeps the all-files veto`)
   }
-  // The walk's inspection record, as the inspector hands it to `classifyDeliveryInspection`.
-  entry.decision = classifyDeliveryInspection({ manifest, deliveryPlan: delivery.deliveryPlan, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
-    deliveryWholePackFallback: delivery.wholePackFallback, verification })
-  entry.selectedPaths = delivery.selectedFileIndexes.map(index => manifest.files[index].path)
 }
 for (const id of ['R227', 'R230', 'R394', 'R395']) {
   assert.equal(realCase(id).decision, 'accepted', `${id}: the episode is delivered with the dangerous file left out`)
@@ -67,8 +69,12 @@ assert.equal(realCase('R228').decision, 'rejected', 'Food Wars: nothing selected
 // the remake's 25 episodes, not the 2001 series' 26.
 assert.equal(realCase('FB2019').decision, 'accepted', 'the remake\'s own pack for the remake')
 assert.notEqual(realCase('FB2001').decision, 'accepted', 'never for the 26-episode 2001 series')
-assert.ok(manifestInspection({ ...realCase('FB2001').item }, realCase('FB2001').target, realCase('FB2001').manifest)
-  .verification.uncertainties.includes('manifest_count_names_alternative_version'))
+assert.ok(realCase('FB2001').uncertainties.includes('manifest_count_names_alternative_version'))
+// An alternative of another name says nothing: AniList links these OVAs to differently named works of that count.
+for (const id of ['MILK', 'GENMUKAN']) {
+  assert.equal(realCase(id).decision, 'accepted', `${id} is delivered as it was live`)
+  assert.ok(!realCase(id).uncertainties.includes('manifest_count_names_alternative_version'), id)
+}
 
 // Guards on a constructed manifest.
 {

@@ -16482,6 +16482,341 @@
      "1. Change [Default Tracks].bat"
     ]
    }
+  },
+  {
+   "audit": "MILK",
+   "auditVerdict": "RIGHT_IF_ACCEPTED",
+   "source": "abtest-2026-10-10/full-9a17c728/probe-2396.json attempt 1",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 2396,
+    "idMal": 2396,
+    "aliasOwners": [],
+    "displayTitle": "MILK Junkie: Shimai-hen",
+    "title": "MILK Junkie: Shimai-hen",
+    "english": "Boobalicious",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "MILK Junkie: Shimai-hen",
+     "Boobalicious",
+     "Milk Junky Shimai Hen",
+     "Milk Junky Sisters Compilation",
+     "Milk Junkies 2"
+    ],
+    "titles": [
+     "MILK Junkie Shimai-hen",
+     "milk junkie shimai hen",
+     "MILK Junkie: Shimai-hen",
+     "Boobalicious",
+     "boobalicious",
+     "Milk Junky Shimai Hen",
+     "milk junky shimai hen",
+     "Milk Junky Sisters Compilation",
+     "milk junky sisters compilation",
+     "Milk Junkies 2",
+     "milk junkies 2",
+     "Milk Junkies Vol.2",
+     "Milk Junkies Vol. 2",
+     "Milk Junkies Volume 2",
+     "milk junkies Vol.2",
+     "milk junkies Vol. 2",
+     "milk junkies Volume 2"
+    ],
+    "mappingTitles": [],
+    "searchPriority": [
+     "MILK Junkie: Shimai-hen",
+     "Boobalicious",
+     "Milk Junky Shimai Hen",
+     "Milk Junky Sisters Compilation",
+     "Milk Junkies 2"
+    ],
+    "searchQueries": [
+     "milk junkie",
+     "milk junkie shimai hen",
+     "milk junkie shimai-hen",
+     "boobalicious",
+     "milk junky shimai hen",
+     "milk junkies 2"
+    ],
+    "format": "OVA",
+    "episodes": 4,
+    "nextEpisode": 1,
+    "latestAired": 4,
+    "progress": 0,
+    "mappedEpisode": null,
+    "absoluteEpisode": null,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": null,
+    "extrasParentSeasonHint": null,
+    "anidbAid": null,
+    "anidbEid": null,
+    "episodeAirDate": null,
+    "followingAirDate": null,
+    "startAirDate": "2005-03-24T15:00:00.000Z",
+    "mappedSeason": null,
+    "sceneNumbering": null,
+    "episodeTitles": null,
+    "weeklyRelease": null,
+    "year": 2005,
+    "duration": 30,
+    "airing": false,
+    "airingEvaluatedAt": 1793208063731,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-28",
+    "rankingNow": 1793208063731,
+    "evaluationYear": 2026,
+    "mediaIsAdult": true,
+    "mediaGenres": [
+     "Hentai"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "MILK・ジャンキー 姉妹編"
+    ],
+    "relatedTitles": [
+     {
+      "id": 2871,
+      "nodeType": "ANIME",
+      "relationType": "ALTERNATIVE",
+      "format": "OVA",
+      "episodes": 2,
+      "year": 2004,
+      "premiered": 20040611,
+      "titles": [
+       "Bakunyuu Oyako",
+       "Anyone You Can Do... I Can Do Better!",
+       "Explosive Bust Mother and Daughter",
+       "Bomb Milk Mom and Daughter",
+       "Busty Mom and Daughter"
+      ]
+     }
+    ],
+    "sequelChain": [],
+    "mappingSha256": "e461dd6c9c99ff1dd6e44bc1ea6c13707bd61d9df5d44fc7eee55fcda80de9df",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "26ac0d8a190e20438f1c9555e91eb934ee01255ccc01a41705c0949730fe9815"
+   },
+   "item": {
+    "title": "[BBF] Milk Jiyanki Ane Asana Amu (Boobalicious) [HENTAI][DVD SUB ITA UNCUT]",
+    "link": "magnet:?xt=urn:btih:ac2fdb5129257b521050366103b0ce735beab43c&dn=%5BBBF%5D%20Milk%20Jiyanki%20Ane%20Asana%20Amu%20%28Boobalicious%29%20%5BHENTAI%5D%5BDVD%20SUB%20ITA%20UNCUT%5D&tr=http%3A%2F%2Fsukebei.tracker.wf%3A8888%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce",
+    "guid": "https://sukebei.nyaa.si/view/139331",
+    "infoHash": "ac2fdb5129257b521050366103b0ce735beab43c",
+    "infoHashV1": "ac2fdb5129257b521050366103b0ce735beab43c",
+    "host": "sukebei",
+    "kind": "torrent",
+    "trusted": false,
+    "trustLevel": 0,
+    "remake": false,
+    "seeders": 1,
+    "size": "0 Bytes",
+    "sizeIsPerFile": false,
+    "pubDate": "Thu, 07 Jun 2012 08:46:00 -0000",
+    "isBatch": false,
+    "fallbackLanguage": true,
+    "languageLabel": "Italian",
+    "seadex": false,
+    "seadexBest": false,
+    "episodeAddressed": false,
+    "mirrors": [],
+    "queryRoles": [],
+    "sourceFiles": [],
+    "fileIdxConflict": [],
+    "matchedEpisode": 1
+   },
+   "manifest": {
+    "infoHash": "ac2fdb5129257b521050366103b0ce735beab43c",
+    "name": "[BBF] Milk Jiyanki Ane Asana Amu (Boobalicious) [HENTAI][DVD SUB ITA UNCUT]",
+    "files": [
+     {
+      "path": "[BBF] Milk Jiyanki Ane Asana Amu (Boobalicious) [HENTAI][DVD SUB ITA UNCUT]/[BBF] Milk Jiyanki Ane Asana Amu (Boobalicious) - 02.avi",
+      "length": 289894400
+     },
+     {
+      "path": "[BBF] Milk Jiyanki Ane Asana Amu (Boobalicious) [HENTAI][DVD SUB ITA UNCUT]/[BBF] Milk Jiyanki Ane Asana Amu (Boobalicious) - 01.avi",
+      "length": 275003392
+     }
+    ]
+   },
+   "recorded": {
+    "reason": "verified_delivery",
+    "verdict": "verified",
+    "selectedFileIndexes": [
+     1
+    ],
+    "dangerousFiles": []
+   }
+  },
+  {
+   "audit": "GENMUKAN",
+   "auditVerdict": "RIGHT_IF_ACCEPTED",
+   "source": "abtest-2026-10-10/full-9a17c728/probe-8294.json attempt 0",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 8294,
+    "idMal": 8294,
+    "aliasOwners": [],
+    "displayTitle": "Shinshou Genmukan",
+    "title": "Shinshou Genmukan",
+    "english": "Shinsho Genmukan",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "Shinshou Genmukan",
+     "Shinsho Genmukan"
+    ],
+    "titles": [
+     "Shinshou Genmukan",
+     "shinshou genmukan",
+     "Shinsho Genmukan",
+     "shinsho genmukan"
+    ],
+    "mappingTitles": [],
+    "searchPriority": [
+     "Shinshou Genmukan",
+     "Shinsho Genmukan"
+    ],
+    "searchQueries": [
+     "shinshou genmukan",
+     "shinsho genmukan"
+    ],
+    "format": "OVA",
+    "episodes": 4,
+    "nextEpisode": 1,
+    "latestAired": 4,
+    "progress": 0,
+    "mappedEpisode": null,
+    "absoluteEpisode": null,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": null,
+    "extrasParentSeasonHint": null,
+    "anidbAid": null,
+    "anidbEid": null,
+    "episodeAirDate": null,
+    "followingAirDate": null,
+    "startAirDate": "2010-03-19T15:00:00.000Z",
+    "mappedSeason": null,
+    "sceneNumbering": null,
+    "episodeTitles": null,
+    "weeklyRelease": null,
+    "year": 2010,
+    "duration": 15,
+    "airing": false,
+    "airingEvaluatedAt": 1793208063731,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-28",
+    "rankingNow": 1793208063731,
+    "evaluationYear": 2026,
+    "mediaIsAdult": true,
+    "mediaGenres": [
+     "Hentai"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "真章 幻夢館"
+    ],
+    "relatedTitles": [
+     {
+      "id": 2590,
+      "nodeType": "ANIME",
+      "relationType": "ALTERNATIVE",
+      "format": "OVA",
+      "episodes": 2,
+      "year": 2003,
+      "premiered": 20030321,
+      "titles": [
+       "Genmukan: Aiyoku to Ryoujoku no Inzai",
+       "Genmukan: The Sin of Desire & Shame",
+       "Genmukan: Aiyoku to Ryoujoku no Intsumi",
+       "Genmukan: The Sin of Desire & Disgrace"
+      ]
+     }
+    ],
+    "sequelChain": [],
+    "mappingSha256": "1d394950bc5da2abc3b2cfde6ab1566de7df1a18097caf132af62a0ba892e4a0",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "13dba459b98819dced76147bccbf9dd1e9904378c49a791d2f5ebe20539f4bb6"
+   },
+   "item": {
+    "title": "真章 幻夢館 / Shinshou Genmukan (ep. 1-4 of 4) [cen] [2010,DVDRip][jap/eng]",
+    "link": "https://sukebei.nyaa.si/download/2443129.torrent",
+    "guid": "https://sukebei.nyaa.si/view/2443129",
+    "infoHash": "25eae3599c3a0806a62684ea4ba8e5bc199ab9d2",
+    "infoHashV1": "25eae3599c3a0806a62684ea4ba8e5bc199ab9d2",
+    "host": "sukebei",
+    "kind": "torrent",
+    "trusted": false,
+    "trustLevel": 0,
+    "remake": false,
+    "seeders": 8,
+    "size": "562.9 MiB",
+    "sizeIsPerFile": false,
+    "pubDate": "Sun, 25 Feb 2018 12:43:15 -0000",
+    "isBatch": false,
+    "fallbackLanguage": false,
+    "seadex": false,
+    "seadexBest": false,
+    "episodeAddressed": false,
+    "mirrors": [],
+    "queryRoles": [],
+    "sourceFiles": [],
+    "fileIdxConflict": [],
+    "matchedEpisode": 1
+   },
+   "manifest": {
+    "infoHash": "25eae3599c3a0806a62684ea4ba8e5bc199ab9d2",
+    "name": "Shinshou Genmukan",
+    "files": [
+     {
+      "path": "Shinshou Genmukan/Shinshou_genmukan_02_[C2173B91].mkv",
+      "length": 319032829
+     },
+     {
+      "path": "Shinshou Genmukan/Shinshou_genmukan_01_[3FE79418].mkv",
+      "length": 271141662
+     },
+     {
+      "path": "Shinshou Genmukan/ENG/Shinshou_genmukan_01_[3FE79418].eng_EROBEAT.ass",
+      "length": 34213
+     },
+     {
+      "path": "Shinshou Genmukan/ENG/Shinshou_genmukan_02_[C2173B91].eng_EROBEAT.ass",
+      "length": 30000
+     }
+    ]
+   },
+   "recorded": {
+    "reason": "verified_delivery",
+    "verdict": "verified",
+    "selectedFileIndexes": [
+     1
+    ],
+    "dangerousFiles": []
+   }
   }
  ]
 }
