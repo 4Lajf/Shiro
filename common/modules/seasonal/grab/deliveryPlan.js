@@ -9,7 +9,7 @@
  * records it separately and never lets it certify a textually different file.
  */
 import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, titlesOf } from './episodeMapping.js'
-import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
+import { foldAlnum, releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
 import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
@@ -508,6 +508,20 @@ function pathIsSupplementaryContent (path, targetTitles = []) {
   return !ownsCut && parts.slice(0, -1).some(part => alternateCut.test(part))
 }
 
+/**
+ * Whether a file sits in a prologue key's slot by its name: numbered `00` as the run's first (`1x00`, `S01E00`, `Ep00`, `- 00`), or
+ * spelling one of the key's own titles (`Prologue`).
+ * @param {string} path
+ * @param {any} target
+ */
+function prologueSlotPath (path, target) {
+  const base = (filePathSegments(path).at(-1) || '').replace(/[_.]/g, ' ')
+  if (/(?:^|[^\dA-Za-z])(?:\d{1,2}x0{1,2}|S\d{1,2}E0{1,2}|EP?\s*0{1,2}|#\s*0{1,2}|[-–—]\s*0{2})(?!\d)/i.test(base)) return true
+  const own = (target?.episodeTitles?.own || []).filter((title) => title.length >= 6 && !/^(?:episode|ep)\d+/.test(title))
+  const folded = foldAlnum(base)
+  return own.some((title) => folded.includes(title))
+}
+
 /** The most videos a film's package may hold for each to be proven on its own (a franchise box is left to its names). */
 const MOVIE_PROOF_LIMIT = 40
 
@@ -869,8 +883,12 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // 4).
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
     // A prologue key a group numbers `00` (`prologueFirstKey`), which no number asked for reads: the one video the oracle proves alone.
-    if (!filenameSelection.selectedFileIndexes.length && prologueFirstKey(opts.target) && opts.candidate && videoIndexes.length > 1 && videoIndexes.length <= MOVIE_PROOF_LIMIT) {
-      const proven = videoIndexes.filter((index) => proveFiles([index]).verdict === 'verified')
+    // Where the number asked for read files that proved nothing (`1x01`, `Ep01`: TVDB's S01E01, the key after the prologue), only a
+    // file in the prologue's slot (`1x00`, `Ep00`, `- 00`) or spelling the key's own title is tried.
+    if (!filenameVerified && prologueFirstKey(opts.target) && opts.candidate && videoIndexes.length > 1) {
+      const slot = filenameSelection.selectedFileIndexes.length ? videoIndexes.filter((index) => prologueSlotPath(names[index], opts.target))
+        : videoIndexes.length <= MOVIE_PROOF_LIMIT ? videoIndexes : []
+      const proven = slot.filter((index) => proveFiles([index]).verdict === 'verified')
       if (proven.length === 1) return chosen(proven, videoIndexes.filter((index) => index !== proven[0]))
     }
     const movie = formatOf(opts.target) === 'MOVIE'

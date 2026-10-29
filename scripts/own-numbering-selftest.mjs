@@ -98,3 +98,18 @@ refusedFor(ubw, 'work_kind_for_series', 'UBW Special, 1080p', 'Fate Stay Night: 
 refusedFor(pooled(87486, '[Tenrai-Sensei]'), 'movie_for_extra_target', 'My Hero Academia Movie alone for an OVA',
   '[Tenrai-Sensei] My Hero Academia (Boku no Hero Academia) Movies [BD][1080p][HEVC 10bit x265][Dual Audio]V2')
 console.log('PASS own numbering: a kind word listed among a package\'s contents')
+
+// Fate/stay night: Unlimited Blade Works: AniList's key 1 is the #00 Prologue, TVDB's S00E01 before its S01E01 (`prologueFirstKey`).
+// The number asked for reads `1x01` / `Ep01` (TVDB's S01E01, the key after it), which prove nothing: the file in the prologue's slot
+// does (`1x00`, `Ep00`).
+verifies('19603:2', 'Fate Stay Night Unlimited Blade Works 1x00.mkv', '[Cerberus] UBW S1 + S2 + Special')
+verifies('19603:14', '[Exiled-Destiny]_Fate_Stay_Night_Unlimited_Blade_Works_Ep00_(64178239).mkv', '[Exiled-Destiny] UBW')
+// Guards: the prologue's slot is no key for a target TVDB numbers from its S01E01 (no scene slot); TVDB's season-0 file stays a
+// special's (`S00E01 - Prologue`: season_zero_for_non_extra is not relaxed); a pack numbering the prologue as `EP01` proves nothing;
+// a `- 00` of a work AniList catalogues apart (Zenonzard's Episode 0) is not the key.
+assert.ok(!inspect('19603:2', (c) => ({ ...c, target: { ...c.target, sceneNumbering: null } })).leaves.includes('Fate Stay Night Unlimited Blade Works 1x00.mkv'),
+  '[Cerberus] UBW 1x00 without a scene slot')
+refused('19603:0', '[Tenrai-Sensei] UBW S00E01 - Prologue')
+refused('19603:10', '[Animedb.io] UBW EP01')
+refused('112033:1', 'Zenonzard The Animation - 00 beside its own Episode 0 entry')
+console.log('PASS own numbering: a prologue key in its slot numbered 00')
