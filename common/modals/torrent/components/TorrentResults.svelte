@@ -201,8 +201,11 @@
    * @param {string} sort
    * @param {boolean} [trustedFirst]
    * @param {string} [wantRes] rssQuality: '1080' | '720' | … | '' (Any)
+   * @param {string} [preferredGroup]
+   * @param {string} [lastPlayedGroup]
+   * @param {any} [media] the searched media: this module-scope function cannot read the instance's `search` prop
    */
-  function sortResults(results, sort, trustedFirst = true, wantRes = '', preferredGroup = '', lastPlayedGroup = '') {
+  function sortResults(results, sort, trustedFirst = true, wantRes = '', preferredGroup = '', lastPlayedGroup = '', media = null) {
     if (!results) return { results: [], usenetResults: [], deadResults: [], foreignResults: [], possibleResults: [] }
     const engine = sortEngineFromSettings(settings.value?.seasonal)
     const deduped = Array.from(dedupe(results)).map(result => {
@@ -333,7 +336,7 @@
     const diversified = (sort === 'best' || !sort)
       ? arrangeLadder(sorted, {
         // Scale size-band variety by this title's runtime (movies vs 24-min TV).
-        episodeMinutes: episodeMinutesForSize(search?.media),
+        episodeMinutes: episodeMinutesForSize(media),
         // Section 1: the group this show is pinned to or was last actually taken from.
         lastGroup: preferredGroup ? foldGroup(preferredGroup) : '',
         // Section 2. Alive is part of the predicate, not an afterthought — a curated pick
@@ -655,7 +658,8 @@
     $settings.seasonal?.trustedFirst !== false,
     $settings.rssQuality,
     preferredGroupFor(search?.media?.id),
-    rankGroupsFor(search?.media?.id).lastPlayedGroup
+    rankGroupsFor(search?.media?.id).lastPlayedGroup,
+    search?.media
   ))
   $: lookup = queryResults?.results
 
@@ -735,7 +739,8 @@
         $settings.seasonal?.trustedFirst !== false,
         $settings.rssQuality,
         preferredGroupFor(search?.media?.id),
-        rankGroupsFor(search?.media?.id).lastPlayedGroup
+        rankGroupsFor(search?.media?.id).lastPlayedGroup,
+        search?.media
       )
     } catch (e) {
       console.warn('[scrape] failed', e)
