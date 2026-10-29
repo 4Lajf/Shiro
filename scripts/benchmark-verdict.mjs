@@ -41,7 +41,7 @@
  * headline. Labels for app-level codes come from the shipped `reasons.js`.
  */
 import { reasonLabel as appReasonLabel } from '../common/modules/seasonal/grab/reasons.js'
-import { walkUnprovenReason, pickAboveCeiling } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
+import { walkUnprovenReason, pickAboveCeiling, uncertaintyCodes } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 export const VERDICT_VERSION = 'binary-pass-reachable-v1'
 
@@ -646,7 +646,9 @@ export function emptyVerdictTally () {
     // PASS rows delivered over Usenet (reason `usenet_delivery`); every other PASS is a torrent's.
     passViaUsenet: 0,
     // NOT PASS rows flagged possibly inaccurate (`possiblyInaccurateCandidates`); inside NOT PASS.
-    possiblyInaccurate: 0
+    possiblyInaccurate: 0,
+    // ...and the NOT PASS group each of them stays in.
+    possiblyInaccurateByGroup: {}
   }
 }
 
@@ -657,7 +659,12 @@ export function addVerdict (tally, verdict) {
   tally.states[state]++
   const reason = verdict.reason || 'unspecified'
   if (state === STATE.PASS && reason === USENET_PASS_REASON) tally.passViaUsenet = (tally.passViaUsenet || 0) + 1
-  if (state === STATE.NOT_PASS && verdict.possiblyInaccurate) tally.possiblyInaccurate = (tally.possiblyInaccurate || 0) + 1
+  if (state === STATE.NOT_PASS && verdict.possiblyInaccurate) {
+    const group = NOT_PASS_GROUPS.includes(verdict.group) ? verdict.group : notPassGroup(reason)
+    tally.possiblyInaccurate = (tally.possiblyInaccurate || 0) + 1
+    tally.possiblyInaccurateByGroup ||= {}
+    tally.possiblyInaccurateByGroup[group] = (tally.possiblyInaccurateByGroup[group] || 0) + 1
+  }
   if (state === STATE.UNREACHABLE) tally.unreachable[reason] = (tally.unreachable[reason] || 0) + 1
   else if (state === STATE.RETRYING) tally.retrying[reason] = (tally.retrying[reason] || 0) + 1
   else if (state === STATE.NOT_PASS) {
@@ -675,6 +682,9 @@ export function mergeVerdictTallies (tallies) {
     for (const [state, n] of Object.entries(tally.states || {})) if (Object.hasOwn(out.states, state)) out.states[state] += n
     out.passViaUsenet += Number(tally.passViaUsenet) || 0
     out.possiblyInaccurate += Number(tally.possiblyInaccurate) || 0
+    for (const [group, n] of Object.entries(tally.possiblyInaccurateByGroup || {})) {
+      out.possiblyInaccurateByGroup[group] = (out.possiblyInaccurateByGroup[group] || 0) + (Number(n) || 0)
+    }
     for (const [reason, n] of Object.entries(tally.unreachable || {})) out.unreachable[reason] = (out.unreachable[reason] || 0) + n
     for (const [reason, n] of Object.entries(tally.retrying || {})) out.retrying[reason] = (out.retrying[reason] || 0) + n
     for (const [group, bucket] of Object.entries(tally.notPass || {})) {
@@ -716,6 +726,8 @@ export function verdictHeadline (tally, { extraUnreachable = {} } = {}) {
     notPass,
     // Inside `notPass`, beside its groups.
     possiblyInaccurate: Number(tally.possiblyInaccurate) || 0,
+    possiblyInaccurateByGroup: Object.fromEntries(NOT_PASS_GROUPS
+      .filter(group => tally.possiblyInaccurateByGroup?.[group]).map(group => [group, tally.possiblyInaccurateByGroup[group]])),
     reachable,
     pct: pct2(pass, reachable),
     unreachableTotal,
@@ -790,6 +802,9 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
   }
   if (headline.possiblyInaccurate) {
     lines.push('', `POSSIBLY INACCURATE ${headline.possiblyInaccurate} (inside NOT PASS: a release looked right, nothing proved it)`)
+    for (const [group, n] of Object.entries(headline.possiblyInaccurateByGroup || {})) {
+      lines.push(`  ${String(n).padStart(6)}  ${GROUP_LABEL[group] || group}`)
+    }
   }
   if (headline.retrying) {
     lines.push('', `RETRYING ${headline.retrying} (in reachable, not PASS; NOT PASS once retries are spent)`)
@@ -806,7 +821,7 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
  * because its files do not prove the episode (`walkUnprovenReason`, the app's own rule: never a
  * release proven wrong, unsafe, dead, deleted or unreadable). Empty for any other row.
  *
- * @returns {Array<{ infoHash: string | null, title: string | null, reason: string }>}
+ * @returns {Array<{ infoHash: string | null, title: string | null, reason: string, uncertainties: string[] }>}
  */
 export function possiblyInaccurateCandidates (probe) {
   const selection = probe?.productionSelection
@@ -822,7 +837,8 @@ export function possiblyInaccurateCandidates (probe) {
     if (!reason) continue
     const infoHash = String(attempt?.selected?.infoHash || '').trim().toLowerCase() || null
     if (infoHash && out.some(prior => prior.infoHash === infoHash)) continue
-    out.push({ infoHash, title: attempt?.selected?.title ?? null, reason })
+    out.push({ infoHash, title: attempt?.selected?.title ?? null, reason,
+      uncertainties: uncertaintyCodes(attempt?.selectedFileVerification?.verification?.uncertainties) })
   }
   return out
 }

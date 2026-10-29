@@ -2681,10 +2681,35 @@ function checkOversizeHoldEvidence () {
     if (replayIssues(held).length) diagnose(`hold ${outcome}`, held)
     check(`v8 replay keeps the strict ceiling after an in-band ${outcome} attempt (terminal over_size_band)`,
       !replayIssues(held).length && held.counts.selected === 0)
+    // POSSIBLY INACCURATE: a NOT PASS row whose replayed walk read a release's files and could not
+    // prove them is in the bucket, with that release; a metadata failure (nothing read) is not. The
+    // bucket sits inside NOT PASS and moves no PASS / NOT PASS count.
+    const inaccurate = held.rows[0]?.possiblyInaccurate
+    check(`possibly inaccurate: an in-band ${outcome} attempt ${outcome === 'unproven' ? 'files' : 'does not file'} its release in the bucket`,
+      held.rows[0]?.verdict === 'NOT_PASS' && (outcome === 'unproven'
+        ? inaccurate?.length === 1 && inaccurate[0].reason === 'files_unproven' && /^[a-f0-9]{40}$/.test(inaccurate[0].infoHash) &&
+          Array.isArray(inaccurate[0].uncertainties) &&
+          held.verdicts.possiblyInaccurate === 1 && held.verdicts.possiblyInaccurateByGroup.blocked_by_size === 1
+        : inaccurate === undefined && held.verdicts.possiblyInaccurate === 0) &&
+      held.verdicts.pass === 0 && held.verdicts.notPass === 1)
     const displaced = run(outcome, extra, 'taken')
     if (!replayIssues(displaced).includes('delivery_repick_mismatch')) diagnose(`displaced ${outcome}`, displaced)
     check(`v8 replay refuses an oversized release taken after an in-band ${outcome} attempt`,
       replayIssues(displaced).includes('delivery_repick_mismatch') && displaced.counts.certifiedSelections === 0)
+    check(`possibly inaccurate: a refused replay of an in-band ${outcome} walk files nothing`,
+      displaced.rows[0]?.possiblyInaccurate === undefined && displaced.verdicts.possiblyInaccurate === 0)
+  }
+  {
+    // A walk the replay refused files nothing, though its recorded attempts still read unproven: only a
+    // replay-confirmed walk is the report's own finding. The same held walk as above, with its first
+    // attempt's picker skips forged so the re-pick no longer reproduces it.
+    const forged = reportFileProof(({ row }) => {
+      row.productionSelection.deliverySelection.attempts[0].skips = [{ reason: 'forged_skip', title: 'forged', hash: 'f'.repeat(40) }]
+    }, { ...base, primaryFileName: OVERSIZE_HOLD_UNPROVEN_FILE, inBandOutcome: 'unproven', tailOutcome: 'refused' })
+    const attempts = forged.rows[0] && replayIssues(forged)
+    check('possibly inaccurate: a walk the replay refused files nothing, though its attempts read unproven',
+      attempts.length > 0 && forged.rows[0].verdict === 'NOT_PASS' && forged.rows[0].possiblyInaccurate === undefined &&
+      forged.verdicts.possiblyInaccurate === 0)
   }
   for (const [outcome, extra] of [['dead', {}], ['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { dangerousTorrent: true }]]) {
     const taken = run(outcome, extra, 'taken')

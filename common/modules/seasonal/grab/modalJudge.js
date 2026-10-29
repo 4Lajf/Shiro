@@ -18,7 +18,7 @@ import { listingContradiction } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
-import { releaseIndexNameOnlyHashes, sanitizePossiblyInaccurate } from './possiblyInaccurate.js'
+import { releaseIndexNameOnlyAnswers, sanitizePossiblyInaccurate } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
 const POSSIBLE_MATCH_CAP = 24
@@ -84,8 +84,11 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   /** @type {Map<string, { reason: string, record?: any }>} */
   const unprovenByHash = new Map()
   for (const record of sanitizePossiblyInaccurate(opts.unproven)) unprovenByHash.set(record.infoHash, { reason: record.reason, record })
-  for (const hash of releaseIndexNameOnlyHashes(target)) if (!unprovenByHash.has(hash)) unprovenByHash.set(hash, { reason: 'index_name_only' })
-  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string }>} */
+  // A name-only answer carries its name and size, so it is listed even when the search did not return it.
+  for (const answer of releaseIndexNameOnlyAnswers(target)) {
+    if (!unprovenByHash.has(answer.infoHash)) unprovenByHash.set(answer.infoHash, { reason: 'index_name_only', record: answer.title ? answer : undefined })
+  }
+  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string, uncertainties?: string[] }>} */
   const unprovenRows = []
   const unprovenOf = (/** @type {any} */ item) => unprovenByHash.get(String(item?.infoHash || '').toLowerCase())
   /** @type {Record<string, number>} */
@@ -181,7 +184,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   for (const row of judged) {
     const unproven = unprovenOf(row.item)
     if (unproven) {
-      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason })
+      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason, uncertainties: unproven.record?.uncertainties })
       continue
     }
     if (row.reject) {
@@ -253,7 +256,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
 
   /**
    * @param {{ item: import('./types.js').NyaaItem, preferenceRank?: number, qualityScore?: number, totalScore?: number, isBatchRow?: boolean, superseded?: boolean, _breakdown?: any, _axis?: any, _codec?: any, _audio?: any }} row
-   * @param {{ possibleMatch?: boolean, rejectReason?: string }} [extra]
+   * @param {{ possibleMatch?: boolean, rejectReason?: string, uncertainties?: string[] }} [extra]
    */
   const toModalRow = (row, extra = {}) => {
     const { item, preferenceRank: rank = 99, qualityScore = 0, totalScore = 0 } = row
@@ -299,7 +302,9 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       toshoUrl: item.toshoUrl,
       parseObject: row.parsed || undefined,
       possibleMatch: !!extra.possibleMatch,
-      rejectReason: extra.rejectReason || undefined
+      rejectReason: extra.rejectReason || undefined,
+      // What the walk's file check left open, for the section's why line (possiblyInaccurateWhy).
+      uncertainties: extra.uncertainties?.length ? extra.uncertainties : undefined
     }
   }
 
@@ -321,7 +326,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
       if (parsed) parsed = { ...parsed, raw: { ...(parsed.raw || {}), file_name: item.title } }
     } catch {}
-    unprovenRows.push({ item, parsed, reject: reason })
+    unprovenRows.push({ item, parsed, reject: reason, uncertainties: record.uncertainties })
   }
   const nearMisses = [...possiblePool.filter((row) => row.reject === ALWAYS_SURFACED_REJECT),
     ...possiblePool.filter((row) => row.reject !== ALWAYS_SURFACED_REJECT)].slice(0, POSSIBLE_MATCH_CAP)
@@ -334,7 +339,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       seen.add(key)
       mapped.push(toModalRow(
         { item: row.item, parsed: row.parsed, preferenceRank: 99, qualityScore: 0, totalScore: 0 },
-        { possibleMatch: true, rejectReason: row.reject }
+        { possibleMatch: true, rejectReason: row.reject, uncertainties: row.uncertainties }
       ))
     }
   }

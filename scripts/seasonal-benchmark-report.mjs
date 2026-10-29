@@ -6368,6 +6368,9 @@ for (const entry of rowEntries) {
   // Releases this row's replayed walk refused as private-tracker-only (hosts only), for its report row.
   /** @type {any[] | null} */
   let rowPrivatelyAvailable = null
+  // True once this row's delivery walk replayed with no issue: only then are its recorded attempts the
+  // report's own finding, and only then may they put the row in the POSSIBLY INACCURATE bucket.
+  let rowWalkConfirmed = false
   try {
   const rank = Number(entry.malRank)
   const band = rankBand(rank)
@@ -6751,6 +6754,7 @@ for (const entry of rowEntries) {
       continue
     }
     if (privateOut.records.length) rowPrivatelyAvailable = privateOut.records
+    rowWalkConfirmed = true
     if (!selection.ok) {
       const usenet = await fileUsenetFallback(walk.holdReason ?? null)
       if (usenet === 'integrity' || usenet === 'certified') continue
@@ -7009,9 +7013,10 @@ for (const entry of rowEntries) {
       binary = notPassVerdict('integrity_issue')
     }
     if (row?.strictReplay?.transport?.responseStore?.mode === 'pinned') pinnedReplayRows++
-    // Counted beside NOT PASS, never as PASS: releases the walk refused only for lack of proof.
+    // Counted beside NOT PASS, never as PASS: releases the walk refused only for lack of proof. Read
+    // only from a walk the replay confirmed: a walk it refused (an integrity issue) proves nothing.
     let possiblyInaccurate = []
-    if (binary.state === 'NOT_PASS') {
+    if (binary.state === 'NOT_PASS' && rowWalkConfirmed) {
       try { possiblyInaccurate = possiblyInaccurateCandidates(row) } catch { possiblyInaccurate = [] }
     }
     summary.rows.push({ id, format: entry.format, status: row?.status || 'missing', counts: delta, issues,
@@ -7062,7 +7067,8 @@ summary.verdicts = {
   unmappedMalRows: reportVerdictHeadline.unreachable.unmapped || 0,
   notPassByGroup: reportVerdictHeadline.notPassByGroup,
   // Inside `notPass`: shows where a release reached the walk and was refused only for lack of proof.
-  possiblyInaccurate: reportVerdictHeadline.possiblyInaccurate
+  possiblyInaccurate: reportVerdictHeadline.possiblyInaccurate,
+  possiblyInaccurateByGroup: reportVerdictHeadline.possiblyInaccurateByGroup
 }
 // The possibly-inaccurate shows, each with the group it stays in and the releases that put it here.
 summary.possiblyInaccurateShows = summary.rows.filter(row => row.possiblyInaccurate?.length)

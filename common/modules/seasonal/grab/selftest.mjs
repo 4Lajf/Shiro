@@ -11732,7 +11732,7 @@ await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', asy
 console.log('possibly inaccurate')
 {
   const { judgeModalResults } = await import('./modalJudge.js')
-  const { possiblyInaccurateFromWalk, possiblyInaccurateBadge, setReleaseIndexNameOnlySource, walkUnprovenReason } = await import('./possiblyInaccurate.js')
+  const { possiblyInaccurateFromWalk, possiblyInaccurateBadge, possiblyInaccurateWhy, setReleaseIndexNameOnlySource, walkUnprovenReason } = await import('./possiblyInaccurate.js')
   const { selectVerifiedRelease } = await import('./verifiedSelection.js')
   const hex = (/** @type {string} */ c) => c.repeat(40)
   const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
@@ -11796,10 +11796,39 @@ console.log('possibly inaccurate')
     }
   })
 
+  await okAsync('a name-only answer the search did not return is listed from its name; a failing source answers nothing', async () => {
+    setReleaseIndexNameOnlySource(() => [{ btih: hex('f'), name: 'Some Show - 04 [Unknown]', size: '700 MiB' }, { btih: 'bad' }])
+    try {
+      const rows = await judgeModalResults(pool(), target, settings(), { usenetOn: false })
+      const named = rows.find((r) => r.hash === hex('f'))
+      assert.deepEqual([named?.possibleMatch, named?.rejectReason, named?.title, named?.type], [true, 'index_name_only', 'Some Show - 04 [Unknown]', 'alt'])
+      assert.match(named.link, /^magnet:\?xt=urn:btih:f{40}/)
+      setReleaseIndexNameOnlySource(() => { throw new Error('index down') })
+      assert.ok(!(await judgeModalResults(pool(), target, settings(), { usenetOn: false })).some((r) => r.possibleMatch))
+    } finally {
+      setReleaseIndexNameOnlySource(null)
+    }
+  })
+
+  await okAsync('an empty search still yields the section from the walk\'s records alone', async () => {
+    const rows = await judgeModalResults([], target, settings(), { usenetOn: false,
+      unproven: [record(hex('d'), 'files_unproven', { title: 'Some Show S1 BD Box', uncertainties: ['manifest_unproven_season_numbering'] })] })
+    assert.deepEqual(rows.map((r) => [r.hash, r.possibleMatch, r.rejectReason, r.type]), [[hex('d'), true, 'files_unproven', 'alt']])
+    // The row carries what the file check left open, for the section's why line.
+    assert.deepEqual(rows[0].uncertainties, ['manifest_unproven_season_numbering'])
+    assert.equal(possiblyInaccurateWhy(rows[0].rejectReason, rows[0].uncertainties),
+      'AutoGrab opened its file list and could not prove it holds this episode (unclear: season numbering).')
+    assert.deepEqual(await judgeModalResults([], target, settings(), { usenetOn: false }), [], 'nothing recorded: nothing listed')
+    // The built-in search builds that section on an empty pool instead of returning nothing.
+    const { readFileSync } = await import('node:fs')
+    const search = readFileSync(new URL('./torrentSearch.js', import.meta.url), 'utf8')
+    assert.match(search, /return unproven\.length \|\| releaseIndexNameOnlyAnswers\(target\)\.length \? buildResults\(\[\]\) : \[\]/)
+  })
+
   await okAsync('the records are exactly the walk\'s unproven refusals, and never what AutoGrab took', async () => {
     const items = [hex('1'), hex('2'), hex('3'), hex('4')].map((infoHash, i) => ({ title: `Some Show - 04 v${i}`, seeders: 10, infoHash }))
     const files = (/** @type {string} */ verdict) => ({ manifest: { files: [{ path: 'Some Show - 04.mkv' }] }, deliverySelectedFileIndexes: [0],
-      deliveryWholePackFallback: false, verification: { verdict } })
+      deliveryWholePackFallback: false, verification: { verdict, uncertainties: verdict === 'ambiguous' ? ['manifest_unproven_season_numbering'] : [] } })
     const verdicts = ['ambiguous', 'contradicted', 'unavailable', 'verified']
     const walk = await selectVerifiedRelease({ items, initialResult: { ok: true, item: items[0] }, picker: async (rest) => ({ ok: true, item: rest[0] }),
       inspectCandidate: async (item) => files(verdicts[items.indexOf(item)]) })
@@ -11808,6 +11837,7 @@ console.log('possibly inaccurate')
     const records = possiblyInaccurateFromWalk(walk)
     assert.deepEqual(records.map((r) => [r.infoHash, r.reason]), [[hex('1'), 'files_unproven']],
       'only the ambiguous one: not the contradicted, not the unreadable, not the delivered')
+    assert.deepEqual(records[0].uncertainties, ['manifest_unproven_season_numbering'], 'what the file check left open is kept')
     // The same release refused again with nothing else to take: still never delivered.
     const alone = await selectVerifiedRelease({ items: items.slice(0, 1), initialResult: { ok: true, item: items[0] }, picker: async (rest) => ({ ok: true, item: rest[0] }),
       inspectCandidate: async () => files('ambiguous') })

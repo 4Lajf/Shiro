@@ -134,7 +134,8 @@ function mergeReports (reports, workerIds) {
       unreachableTotal: headline.unreachableTotal,
       unmappedMalRows: headline.unreachable.unmapped || 0,
       notPassByGroup: headline.notPassByGroup,
-      possiblyInaccurate: headline.possiblyInaccurate
+      possiblyInaccurate: headline.possiblyInaccurate,
+      possiblyInaccurateByGroup: headline.possiblyInaccurateByGroup
     },
     possiblyInaccurateShows: reports.flatMap(report => report.possiblyInaccurateShows || []).sort((a, b) => Number(a.id) - Number(b.id)),
     // A worker can only preserve readiness if every worker did. The explicit fast-read marker

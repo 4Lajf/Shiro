@@ -13,6 +13,7 @@ import { collectMediaTitles } from './workQueue.js'
 import { expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
 import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
+import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
 import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings } from './episodeMapping.js'
@@ -409,7 +410,9 @@ export async function searchNyaaTorrentResults (options) {
       episode,
       triedQueries: fallbackQueries
     })
-    return []
+    // The search found nothing, but AutoGrab's walk (or the index, by name) may have: the
+    // "Possibly inaccurate" section stands on those records alone, which is the case it exists for.
+    return unproven.length || releaseIndexNameOnlyAnswers(target).length ? buildResults([]) : []
   }
 
   nyaaLog('candidates', {

@@ -17,6 +17,7 @@ import {
   gateVerdict,
   isWrongSeriesCode,
   ledgerRowVerdict,
+  mergeVerdictTallies,
   noSeedersFreshlyMeasuredDead,
   notPassGroup,
   notPassVerdict,
@@ -806,9 +807,30 @@ check('NOW pane: a final verdict or the next CHECK ends a retry', () => {
     const headline = rowsVerdictHeadline(rows)
     const without = rowsVerdictHeadline(rows.map(({ possiblyInaccurate, ...row }) => row))
     assert.deepEqual([headline.pass, headline.notPass, headline.reachable, headline.possiblyInaccurate], [2, 3, 5, 2])
-    assert.deepEqual({ ...headline, possiblyInaccurate: 0 }, without)
+    assert.deepEqual({ ...headline, possiblyInaccurate: 0, possiblyInaccurateByGroup: {} }, without)
     assert.match(formatHeadline(headline, { compact: true })[0], /^PASS 2 \/ reachable 5 = 40\.00% · possibly inaccurate 2 \(NOT PASS\)$/)
     assert.doesNotMatch(formatHeadline(without, { compact: true })[0], /possibly inaccurate/)
+    // ...split by the NOT PASS group each row stays in, in the headline and its full form.
+    assert.deepEqual(headline.possiblyInaccurateByGroup, { wrong_series: 1, blocked_by_size: 1 })
+    const full = formatHeadline(headline)
+    const at = full.findIndex(line => line.startsWith('POSSIBLY INACCURATE 2 '))
+    assert.ok(at > 0)
+    assert.deepEqual(full.slice(at + 1, at + 3).map(line => line.trim()), ['1  wrong series', '1  blocked by size'])
+  })
+
+  check('possibly inaccurate: tallies merge the group split like every other count', () => {
+    const merged = mergeVerdictTallies([
+      addVerdict(emptyVerdictTally(), { state: STATE.NOT_PASS, reason: 'no_match', possiblyInaccurate: true }),
+      addVerdict(emptyVerdictTally(), { state: STATE.NOT_PASS, reason: 'over_size_band', possiblyInaccurate: true }),
+      addVerdict(emptyVerdictTally(), { state: STATE.PASS, possiblyInaccurate: true })
+    ])
+    assert.deepEqual([merged.possiblyInaccurate, merged.possiblyInaccurateByGroup], [2, { no_acceptable_release: 1, blocked_by_size: 1 }])
+  })
+
+  check('possibly inaccurate: each candidate keeps what the file check left open (bounded codes)', () => {
+    const probe = walkProbe([{ ...attempt('delivery_unproven', 'ambiguous'),
+      selectedFileVerification: { verification: { verdict: 'ambiguous', uncertainties: ['manifest_unproven_season_numbering', 'Bad Code', 'manifest_unproven_season_numbering'] } } }])
+    assert.deepEqual(possiblyInaccurateCandidates(probe).map(c => c.uncertainties), [['manifest_unproven_season_numbering']])
   })
 }
 

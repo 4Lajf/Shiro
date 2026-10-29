@@ -88,9 +88,41 @@ export function possiblyInaccurateFromWalk (walk, seenAt = new Date().toISOStrin
     })
     const infoHash = hashOf(item?.infoHash)
     if (!reason || !infoHash || infoHash === delivered || records.some((prior) => prior.infoHash === infoHash)) continue
-    records.push({ infoHash, title: item?.title, reason, size: item?.size, seeders: item?.seeders, seenAt })
+    records.push({ infoHash, title: item?.title, reason, size: item?.size, seeders: item?.seeders, seenAt,
+      uncertainties: attempt?.inspection?.verification?.uncertainties })
   }
   return sanitizePossiblyInaccurate(records)
+}
+
+/** The inspection's open questions a record keeps: bounded codes (`manifest_unproven_season_numbering`). */
+export function uncertaintyCodes (list) {
+  return [...new Set((Array.isArray(list) ? list : []).map((code) => String(code ?? '').trim())
+    .filter((code) => /^[a-z0-9_:]{1,80}$/.test(code)))].slice(0, 8)
+}
+
+/**
+ * An inspection code as words: where it was read (`candidate_`, `manifest_`, `selected_file_`) and
+ * the word "unproven" are dropped, so `manifest_unproven_season_numbering` reads `season numbering`.
+ */
+const uncertaintyText = (/** @type {string} */ code) => code.replace(/:.*$/, '')
+  .replace(/^(candidate|manifest|selected_file)_/, '').split('_').filter((word) => word && word !== 'unproven').join(' ')
+
+/**
+ * Why a row sits in the section, one line under its badge: for a walk refusal, what the file
+ * check left open (each question once).
+ * @param {string | undefined} reason the row's `rejectReason`
+ * @param {string[] | undefined} [uncertainties] the record's `uncertainties`
+ */
+export function possiblyInaccurateWhy (reason, uncertainties = []) {
+  const open = [...new Set(uncertaintyCodes(uncertainties).map(uncertaintyText).filter(Boolean))]
+  const unclear = open.length ? ` (unclear: ${open.join(', ')})` : ''
+  if (reason === 'files_unproven') return `AutoGrab opened its file list and could not prove it holds this episode${unclear}.`
+  if (reason === 'oversized_unproven') return `Larger than your size setting, and its file list did not prove this episode${unclear}.`
+  if (reason === 'index_name_only') return 'The release index matched it by name only.'
+  if (reason === 'wrong_episode') return 'Title names another episode.'
+  if (reason === 'wrong_season') return 'Title names another season.'
+  if (reason === 'derivative_work') return 'Fan re-dub, or a bundle that includes one.'
+  return 'Title only partly matches.'
 }
 
 /**
@@ -113,32 +145,45 @@ export function sanitizePossiblyInaccurate (list) {
       reason,
       size: typeof row?.size === 'number' || typeof row?.size === 'string' ? row.size : null,
       seeders: Number.isFinite(seeders) && seeders >= 0 ? seeders : null,
-      seenAt: typeof row?.seenAt === 'string' ? row.seenAt.slice(0, 40) : null
+      seenAt: typeof row?.seenAt === 'string' ? row.seenAt.slice(0, 40) : null,
+      uncertainties: uncertaintyCodes(row?.uncertainties)
     })
     if (out.length >= RECORD_CAP) break
   }
   return out
 }
 
-/** @type {((target: any) => Array<{ btih: string, name?: string }>) | null} */
+/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | string | null }>) | null} */
 let nameOnlySource = null
 
 /**
  * Connect (or, with null, disconnect) the release index's name-only answers (tier 5):
- * `(target) => [{ btih, name }]`. The app connects the hosted index API here once it exists;
- * until then nothing is connected. These answers are about 90% precise, so they are shown in
- * the section and never accepted.
+ * `(target) => [{ btih, name, size }]`. The app connects the hosted index API here once it exists;
+ * until then nothing is connected ("API only, wait for hosting"). These answers are about 90%
+ * precise, so they are shown in the section and never accepted.
  */
 export function setReleaseIndexNameOnlySource (fn) {
   nameOnlySource = typeof fn === 'function' ? fn : null
 }
 
-/** The info hashes the index names (by name only) for the target's episode; none when nothing is connected. */
-export function releaseIndexNameOnlyHashes (target) {
+/**
+ * The index's name-only answers for the target's episode, as `{ infoHash, title, size }`: the name
+ * and size let the section list a release the search did not return. None when nothing is
+ * connected, and none when the source fails.
+ */
+export function releaseIndexNameOnlyAnswers (target) {
   if (!nameOnlySource || !target) return []
   try {
     const rows = nameOnlySource(target)
-    return Array.isArray(rows) ? rows.map((row) => hashOf(row?.btih)).filter(Boolean) : []
+    /** @type {Array<{ infoHash: string, title: string | null, size: number | string | null }>} */
+    const out = []
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const infoHash = hashOf(row?.btih)
+      if (!infoHash || out.some((prior) => prior.infoHash === infoHash)) continue
+      out.push({ infoHash, title: typeof row?.name === 'string' && row.name.trim() ? row.name.trim().slice(0, 500) : null,
+        size: typeof row?.size === 'number' || typeof row?.size === 'string' ? row.size : null })
+    }
+    return out
   } catch {
     return []
   }

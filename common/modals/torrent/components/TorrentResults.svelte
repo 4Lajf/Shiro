@@ -33,7 +33,7 @@
   import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
-  import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge } from '@/modules/seasonal/grab/possiblyInaccurate.js'
+  import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
 
@@ -1684,6 +1684,7 @@
         {#each filterResults(lookupPossible, searchText) as result}
           <div class='possible-row'>
             <span class='possible-badge'>{possiblyInaccurateBadge(result.rejectReason)}</span>
+            <span class='possible-why font-size-12 text-muted'>{possiblyInaccurateWhy(result.rejectReason, result.uncertainties)}</span>
             <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
           </div>
         {/each}
@@ -1855,6 +1856,10 @@
 
   .possible-row {
     position: relative;
+  }
+
+  .possible-why {
+    margin-left: 0.6rem;
   }
 
   .possible-badge {
