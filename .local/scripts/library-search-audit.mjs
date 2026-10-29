@@ -82,6 +82,7 @@ await assertHarnessReady({ skipNetwork: true })
 // Bound as a namespace too: the audit harness lifts `buildTarget` beside its own `EPISODE_MAPPING` namespace import.
 const EPISODE_MAPPING = await import('../../common/modules/seasonal/grab/episodeMapping.js')
 const { absoluteFromMappings, extrasParentMedia, mappedEpisodeFromMappings, ownEpisodeRenumbering, allowedSearchEpisodes, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, priorPartOffset, targetCalendarFacts } = EPISODE_MAPPING
+const PARENT_SPECIAL = await import('../../common/modules/seasonal/grab/parentSpecial.js')
 const { parseEpisodeField } = await import('../../common/modules/seasonal/grab/episodeField.js')
 // Size and upload date are real terms in the shipped score (`sizeEfficiency: 14`,
 // `freshness: 5`), and nyaa supplies both on every row. The ledger used to drop them, so
@@ -4389,7 +4390,8 @@ function buildTarget (entry, mappings, episode, {
     startAirDate: calendar.startAirDate ?? undefined,
     mappedSeason: calendar.mappedSeason ?? undefined,
     sceneNumbering: calendar.sceneNumbering ?? undefined,
-    episodeTitles: calendar.episodeTitles ?? undefined,
+    // An extra ani.zip files under no AniDB work of its own reads them off its parent's AniDB special, as the app's queue does.
+    episodeTitles: calendar.episodeTitles ?? PARENT_SPECIAL.parentSpecialEpisodeTitles(entry, mappings, parentMappings, episode) ?? undefined,
     weeklyRelease: calendar.weeklyRelease ?? undefined,
     displayTitle: entry.title?.romaji || entry.title?.english || String(entry.id),
     title: entry.title?.romaji || undefined,

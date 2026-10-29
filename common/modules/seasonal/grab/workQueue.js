@@ -17,6 +17,7 @@ import {
   targetEpisodeFacts,
   aniListKeyedMappings
 } from './episodeMapping.js'
+import { parentSpecialEpisodeTitles } from './parentSpecial.js'
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import { benchmarkRelatedTitleSnapshot } from './benchmarkVerifier.js'
@@ -297,8 +298,9 @@ export async function buildGrabWorkQueue (opts = {}) {
         // The TVDB season of `mappedEpisode`: a pack in that season numbering below it holds earlier entries.
         mappedSeason: mappedSeason ?? undefined,
         sceneNumbering: sceneNumbering ?? undefined,
-        // Its ani.zip title and those around it: a line spelling another names that episode.
-        episodeTitles: episodeTitles ?? undefined,
+        // Its ani.zip title and those around it: a line spelling another names that episode. An extra ani.zip files under no AniDB work
+        // of its own reads them off the parent's AniDB special it is (`parentSpecialEpisodeTitles`).
+        episodeTitles: episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, extrasParentMappings, nextEpisode) ?? undefined,
         // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
         weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),
