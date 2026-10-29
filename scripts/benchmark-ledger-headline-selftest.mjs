@@ -31,7 +31,7 @@ const ledger = {
     row(6, null, 'unmapped'),
     row(7, 6, 'unproven', { latestFaultyReplay: { reason: 'over_size_band' } }),
     row(8, 7, 'unproven', { latestFaultyReplay: { reason: 'no_seeders' } }),
-    row(9, 8, 'no_selection', { reasons: ['no_selection', 'catalog_reference_wrong_work'], latestFaultyReplay: { reason: 'delivery_attempt_limit' } }),
+    row(9, 8, 'no_selection', { reasons: ['no_selection', 'wrong_sibling'], latestFaultyReplay: { reason: 'delivery_attempt_limit' } }),
     row(10, 9, 'no_selection', { reasons: ['no_selection'], latestFaultyReplay: { reason: 'no_match' } }),
     row(150, 10, 'saved_gate_pass_pending_independent')
   ]
@@ -46,7 +46,7 @@ assert.deepEqual([h.pass, h.notPass, h.reachable, h.pct], [2, 5, 7, 28.57])
 assert.deepEqual(h.unreachable, { unmapped: 1, unaired: 1, cancelled: 1, music: 1 })
 assert.equal(h.unreachableTotal + h.reachable, ledger.rows.length, 'every row is in exactly one state')
 assert.equal(h.notPassByGroup.blocked_by_size.total, 1)
-assert.equal(h.notPassByGroup.wrong_series.reasons.catalog_reference_wrong_work, 1, 'wrong series beats the terminal stop')
+assert.equal(h.notPassByGroup.wrong_series.reasons.wrong_sibling, 1, 'wrong series beats the terminal stop')
 assert.equal(h.notPassByGroup.no_acceptable_release.reasons.no_match, 1)
 assert.equal(h.notPassByGroup.insufficient_evidence.reasons.no_seeders_unconfirmed, 1, 'a ledger replay is never a fresh seeder measurement')
 assert.equal(h.notPassByGroup.insufficient_evidence.reasons.saved_gate_pass_pending_independent, 1)

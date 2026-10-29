@@ -508,11 +508,27 @@ check('wrong series beats a later all-dead stop', () => {
   assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'candidate_wrong_season', 'wrong_series'])
 })
 
+check('an AnimeTosho filing under another work keeps the entry reachable without naming it wrong series', () => {
+  const probe = deadSwarmProbe({
+    attempts: [{ decision: 'rejected', reason: 'dead_swarm', selected: { infoHash: H('b') },
+      selectedFileVerification: { seederScrape: receipt([H('b')]), verification: { conflicts: ['catalog_reference_wrong_work'] } } }]
+  })
+  for (const v of [verdictOf(probe), reportRowVerdict({ delta: { noSelection: 1 }, probe })]) {
+    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'no_seeders_unconfirmed', 'insufficient_evidence'])
+  }
+  for (const terminal of ['over_size_band', 'delivery_attempt_limit', 'no_match']) {
+    const v = verdictOf(noPickProbe(terminal, {
+      deliverySelection: { reason: terminal, attempts: [{ decision: 'rejected', reason: 'contradicted_delivery',
+        selected: { infoHash: H('f') }, selectedFileVerification: { verification: { conflicts: ['catalog_reference_wrong_work'] } } }] }
+    }))
+    assert.deepEqual([v.state, v.reason], [STATE.NOT_PASS, terminal], terminal)
+  }
+})
+
 // --- negative identity block: wrong work never passes and never leaves the denominator
 
 check('wrong-work signals stay NOT PASS wrong series (never PASS, never UNREACHABLE)', () => {
   const cases = {
-    'wrong work (catalog reference)': ['catalog_reference_wrong_work'],
     'sibling season': ['wrong_season'],
     'sibling season span': ['candidate_wrong_season_span'],
     'wrong episode': ['manifest_wrong_episode'],
@@ -570,9 +586,11 @@ check('ledger: a historical no_seeders replay is not a fresh measurement', () =>
 })
 
 check('ledger: wrong-work evidence in reasons beats the terminal stop', () => {
-  const v = ledgerRowVerdict({ status: 'unproven', reasons: ['selected_file_extra_identity_unproven', 'catalog_reference_wrong_work'],
+  const v = ledgerRowVerdict({ status: 'unproven', reasons: ['selected_file_extra_identity_unproven', 'wrong_sibling'],
     latestFaultyReplay: { reason: 'over_size_band' } })
-  assert.deepEqual([v.reason, v.group], ['catalog_reference_wrong_work', 'wrong_series'])
+  assert.deepEqual([v.reason, v.group], ['wrong_sibling', 'wrong_series'])
+  const filed = ledgerRowVerdict({ status: 'unproven', reasons: ['catalog_reference_wrong_work'], latestFaultyReplay: { reason: 'over_size_band' } })
+  assert.equal(filed.group, 'blocked_by_size', 'an AnimeTosho filing alone does not name wrong series')
   const size = ledgerRowVerdict({ status: 'unproven', reasons: ['selected_file_extra_identity_unproven'], latestFaultyReplay: { reason: 'over_size_band' } })
   assert.equal(size.group, 'blocked_by_size')
 })
@@ -601,6 +619,19 @@ check('report rows: final verdicts from row deltas', () => {
   assert.deepEqual([wrong.reason, wrong.group], ['manifest_wrong_episode', 'wrong_series'])
   assert.equal(reportRowVerdict({ delta: { eligible: 1, selected: 1, selectedOperationalFinalityUnproven: 1 } }).reason, 'seeders_unmeasured')
   assert.equal(reportRowVerdict({ delta: {}, issues: ['missingProbeIds'] }).reason, 'integrity_issue')
+  // A delivered pick is judged on its own conflicts: an earlier refused attempt's wrong-series refusal does not file it as wrong series.
+  const refusedThenDelivered = certifiedProbe(p => {
+    p.productionSelection.deliverySelection = { reason: 'verified_delivery', attempts: [
+      { decision: 'rejected', reason: 'contradicted_delivery', selectedFileVerification: { verification: { conflicts: ['manifest_wrong_season'] } } },
+      { decision: 'accepted', reason: 'verified_delivery', selectedFileVerification: { verification: { conflicts: [] } } }] }
+  })
+  const delivered = reportRowVerdict({ delta: { eligible: 1, selected: 1, selectedOperationalFinalityUnproven: 1 }, probe: refusedThenDelivered })
+  assert.deepEqual([delivered.reason, delivered.group], ['seeders_unmeasured', 'insufficient_evidence'])
+  const nothingDelivered = reportRowVerdict({ delta: { eligible: 1, noSelection: 1 }, probe: refusedThenDelivered })
+  assert.equal(nothingDelivered.group, 'wrong_series', 'a refusal still names the group when nothing was delivered')
+  const refusedOnly = certifiedProbe(p => { p.productionSelection.ok = false; p.productionSelection.deliverySelection = refusedThenDelivered.productionSelection.deliverySelection })
+  assert.equal(reportRowVerdict({ delta: { eligible: 1 }, issues: ['targetEpisodeEvidenceMismatchIds'], probe: refusedOnly }).group, 'wrong_series',
+    'a walk that delivered nothing keeps its refusals, even past an integrity issue')
 })
 
 // --- headline arithmetic and partition ------------------------------------------------
