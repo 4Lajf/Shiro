@@ -7857,6 +7857,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/hydrateSeeders.js',
   'common/modules/seasonal/grab/seederScrape.js',
   'client/lib/seederScrapeFetch.js',
+  'common/modules/seasonal/grab/peerSeed.js',
+  'client/lib/peerSeedProbe.js',
   'capacitor/src/preload/preload.js',
   'common/modules/seasonal/grab/usenetReady.js',
   'common/modules/seasonal/grab/variety.js',
