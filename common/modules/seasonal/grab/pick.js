@@ -19,6 +19,7 @@ import { mergeByHash } from './mergeByHash.js'
 import { foldGroupFamily } from './groupFold.js'
 import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpan, stripSeasonWords } from './titleNormalize.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
+import { PUBLIC_SCRAPE_MAX_HASHES } from './seederScrape.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
@@ -536,7 +537,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} [settings]
- * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, oversizeWalkProof?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
+ * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, confirmListingZerosPublic?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, oversizeWalkProof?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
   const seederScrapes = []
@@ -850,6 +851,12 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     if (ledger.confirmListingZeros === true && accepted.length && accepted.every((c) => aliveRank(c) === 0)) {
       seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders,
         (c) => c.seeders === 0))
+      // Nyaa's tracker is one swarm view of many: a torrent it calls dead is often seeded through the
+      // client's other trackers (`confirmListingZerosPublic`, seeder-scrape-v5). Still all zero, the
+      // rows are asked there by hash; a seeder revives the row, a zero changes nothing.
+      if (ledger.confirmListingZerosPublic === true && accepted.every((c) => aliveRank(c) === 0)) {
+        seederScrapes.push(...await applyPublicScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
+      }
     }
     const dead = accepted.filter((c) => aliveRank(c) === 0)
     for (const c of dead) {
@@ -1138,6 +1145,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       // A counted live preferred rung wins without scraping other resolutions.
       if (poolNeedsSeederScrape(accepted)) {
         seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
+        // A rung its own tracker measured entirely dead is asked again on the client's trackers, as listing zeros are above.
+        if (ledger.confirmListingZerosPublic === true && accepted.length && accepted.every(c => aliveRank(c) === 0)) {
+          seederScrapes.push(...await applyPublicScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
+        }
         const deadAfter = accepted.filter(c => aliveRank(c) === 0)
         scrapedDead += deadAfter.length
         for (const c of deadAfter) {
@@ -1503,6 +1514,31 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape, 
         preferredCodecs: sortEngine.preferredCodecs,
         seadex: !!c.seadex
       })
+    }
+  }
+  return receipts
+}
+
+/**
+ * The listing zeros that are still zero, asked on the client's public trackers (seeder-scrape-v5)
+ * in receipts of at most PUBLIC_SCRAPE_MAX_HASHES hashes. A counted seeder revives the row and
+ * attaches that receipt; a row no tracker counts keeps its zero and its own tracker's receipt.
+ * @param {any[]} accepted @param {string} preferredRes
+ * @param {import('../types.js').SortEngineSettings} sortEngine @param {any} scrape
+ */
+async function applyPublicScrapedSeeders (accepted, preferredRes, sortEngine, scrape) {
+  const receipts = []
+  const rows = accepted.filter(c => c.kind !== 'nzb' && c.seeders === 0 && /^[a-f0-9]{40}$/i.test(String(c.item?.infoHash || '').trim()))
+  const hashes = [...new Set(rows.map(c => String(c.item.infoHash).toLowerCase().trim()))].sort()
+  for (let index = 0; index < hashes.length; index += PUBLIC_SCRAPE_MAX_HASHES) {
+    const counts = await scrapeSeederCounts(hashes.slice(index, index + PUBLIC_SCRAPE_MAX_HASHES), { scrape, source: 'public' })
+    if (counts.receipt) receipts.push(counts.receipt)
+    for (const c of rows) {
+      const hash = String(c.item.infoHash).toLowerCase().trim()
+      if (!(counts.get(hash) > 0)) continue
+      c.seeders = counts.get(hash)
+      if (counts.receipt) c.item = { ...c.item, seederScrape: counts.receipt }
+      enrichResultScores(c, { preferredResolution: preferredRes, preferredCodecs: sortEngine.preferredCodecs, seadex: !!c.seadex })
     }
   }
   return receipts

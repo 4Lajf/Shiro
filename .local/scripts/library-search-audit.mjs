@@ -34,9 +34,9 @@ import { readTargetedScope, assertTargetedProbeIds } from '../../scripts/benchma
 import '../../scripts/windows-fs-retry.mjs'
 import { fetchSeederScrape, seederScrapeRequestUrls, validateSeederScrapeReceipt, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
   DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS, normalizeAnnounceUrl, validateAnnounceScrapeReceipt,
-  privateTrackerOnly, seederAvailability, announceScrapeTrackers, announceScrapeUrl, decodeScrapeCounts } from '../../common/modules/seasonal/grab/seederScrape.js'
+  privateTrackerOnly, seederAvailability, announceScrapeTrackers, announceScrapeUrl, decodeScrapeCounts, PUBLIC_SCRAPE_MAX_HASHES } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
-import { fetchAnnounceScrape, nativeScrapeGet, udpExchange } from '../../client/lib/announceScrape.js'
+import { fetchAnnounceScrape, fetchPublicScrape, nativeScrapeGet, udpExchange } from '../../client/lib/announceScrape.js'
 import dns from 'node:dns'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -512,7 +512,11 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v18: v17 with verified-selection-v14 (up to 15 inspected attempts).
 // v23 (v19-v22 belong to other branches): v18 with verified-selection-v15: a release above the size preference is de-prioritised, never excluded. The oversized
 // torrents the listing verifier only doubts are the picker's last tier (`oversizeWalkProof`), delivered only on the walk's file proof.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v23'
+// v24: v18 where listing zeros nyaa's tracker keeps at zero are asked again by hash on the client's public trackers
+// (`confirmListingZerosPublic`, seeder-scrape-v5, `strictPublicScrape`): a counted seeder revives the row.
+// v28 (integration of 2026-10-29): v23 + v24, the walk that settles oversized rows by their files and the picker that asks
+// listing zeros again on the client's public trackers.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v28'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -2926,6 +2930,7 @@ async function strictMagnetManifest (expected, magnet, progressDir, budget,
  * @param {string[]} hashes @param {{ source?: 'nyaa' | 'sukebei', fetchImpl?: typeof fetch }} [opts]
  */
 async function strictSeederScrape (hashes, { source = 'nyaa', fetchImpl } = {}) {
+  if (source === 'public') return strictPublicScrape(hashes)
   // A re-execution (R6) keeps the gap between batches on a virtual clock (`strictReplayPacing`).
   const scrape = () => fetchSeederScrape(hashes, { source, ...(fetchImpl ? { fetchImpl } : {}),
     ...(strictReplayPacing() ? { pacing: createReplayPacingClock() } : {}) })
@@ -3163,6 +3168,53 @@ async function strictAnnounceScrape (payload, infoHash) {
     } catch (error) {
       console.warn(`  announce receipt store write failed: ${String(error?.message || error).slice(0, 120)}`)
     }
+  }
+  return receipt
+}
+
+/**
+ * The picker's seeder-scrape-v5 measurement (profile v24), answer-driven like `strictAnnounceScrape`: every (tracker, hash)
+ * answer is first obtained under the served policy (`strictTrackerAnswer`, the same stored single-hash answers a v4 receipt
+ * reads), then the receipt is built from them, so which trackers answered never depends on how fast. Without a store (the
+ * app, a v10 run) it is the plain scrape.
+ * @param {string[]} values
+ */
+async function strictPublicScrape (values) {
+  const hashes = [...new Set((values || []).map(value => String(value).toLowerCase().trim()).filter(value => /^[a-f0-9]{40}$/.test(value)))].sort()
+  if (!strictAnswerStore || !strictServedOperationsActive()) return fetchPublicScrape(hashes, { clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS })
+  const client = strictAnnounceClientTrackers()
+  if (!hashes.length || hashes.length > PUBLIC_SCRAPE_MAX_HASHES || !client.length) return null
+  const asked = await Promise.allSettled(hashes.flatMap(hash => client.map(announce => strictTrackerAnswer(announce, hash))))
+  const deferred = asked.find(result => result.status === 'rejected' && strictDeferredError(result.reason))
+  if (deferred) throw deferred.reason
+  const iso = () => new Date().toISOString()
+  const httpAnnounce = new Map(hashes.flatMap(hash => client.filter(announce => !announce.startsWith('udp:'))
+    .map(announce => [announceScrapeUrl(announce, [hash]), { announce, hash }])))
+  const buildReceipt = () => fetchPublicScrape(hashes, {
+    clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS,
+    httpImpl: async (url, { signal } = {}) => {
+      const ask = httpAnnounce.get(url)
+      if (!ask) throw new Error('fetch_failed')
+      const response = await strictTrackerAnswer(ask.announce, ask.hash, signal)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (isUnansweredOutcome(response.status, bytes)) throw new Error('fetch_failed')
+      return { status: response.status, bytes }
+    },
+    udpImpl: async (host, port, expected, { signal } = {}) => {
+      const response = await strictTrackerAnswer(`udp://${host}:${port}/announce`, expected, signal)
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (isUnansweredOutcome(response.status, bytes)) throw new Error('udp_failed')
+      if (response.status !== 200) throw new Error('dns_failed')
+      const exchange = JSON.parse(Buffer.from(bytes).toString('utf8'))
+      return { remoteAddress: exchange.remoteAddress, packets: exchange.packets.map(packet => ({ ...packet, startedAt: iso(), finishedAt: iso() })) }
+    }
+  })
+  // Its 8 s window only replays stored answers; a stall of this process can still lapse it.
+  const lapsed = receipt => (receipt?.entries || []).some(entry => strictReceiptWindowLapsed(entry?.trackers))
+  let receipt = await buildReceipt()
+  for (let tries = 1; tries < STRICT_RECEIPT_REPLAY_TRIES && lapsed(receipt); tries++) {
+    console.warn(`  public tracker receipt ran out of its window on stored answers (try ${tries}); building it again`)
+    receipt = await buildReceipt()
   }
   return receipt
 }
@@ -4960,6 +5012,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             isSeenHash: () => false,
             isClaimed: () => false,
             confirmListingZeros: true,
+            confirmListingZerosPublic: true,
             // The canonical policy downloads streamed (globalSettings.torrentStreamedDownload).
             packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
             // v23: every torrent pick goes through the verified walk, so oversized rows its files settle are ranked last.
@@ -5317,7 +5370,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   // report requires. One checker serves the walk and the NZB fallback, as one serves AutoGrab's.
   const confirmExists = dry ? null : createNyaaExistenceChecker({ request: existenceRequest,
     binding: { strictTransportVersion: transport?.version, cascadeRunId: transport?.runId } })
-  const ledger = { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: true,
+  const ledger = { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: true, confirmListingZerosPublic: true,
     packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
     oversizeWalkProof: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
@@ -5469,7 +5522,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v23')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v28')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v15')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
