@@ -11,7 +11,7 @@ const other = 'b'.repeat(40)
 const target = { anilistId: 1, rawSearchTitles: ['Example Saga'], titles: ['Example Saga'], format: 'TV', seasonHint: 1, nextEpisode: 2, absoluteEpisode: 7,
   episodes: 12, latestAired: 12, year: 2011, relatedTitles: [], episodeTitles: { own: ['amessagefromtheunknown'], other: ['thefirstdawn'] } }
 const verify = (files, opts = {}) => verifyBenchmarkTorrentManifest({ title: opts.title || files[0].path, infoHash: hash }, target,
-  { infoHash: hash, name: opts.name || files[0].path, files }, { selectedFileIndexes: opts.selected || [0] })
+  { infoHash: hash, name: opts.name || files[0].path, files }, { selectedFileIndexes: opts.selected || [0], ...(opts.wholePackFallback ? { wholePackFallback: true } : {}) })
 
 // No source connected (the app until the index API is hosted): nothing is hash-proven.
 setReleaseIndexProofSource(null)
@@ -33,7 +33,11 @@ assert.equal(selection.proofSelected, 'hash')
 const proven = verify(pack, { selected: [1], name: 'Saga Pack', title: 'Saga Pack' })
 assert.equal(proven.verdict, 'verified')
 assert.equal(proven.proof?.by, 'hash')
-const unsafe = verify([...pack, { path: 'Saga Pack/setup.exe', length: 10 }], { selected: [1], name: 'Saga Pack', title: 'Saga Pack' })
+// An executable the delivery leaves out does not stop the proof (refusal audit N2); a whole-pack fallback that would download it does.
+const deselected = verify([...pack, { path: 'Saga Pack/setup.exe', length: 10 }], { selected: [1], name: 'Saga Pack', title: 'Saga Pack' })
+assert.equal(deselected.torrentSafety.verdict, 'deselected')
+assert.equal(deselected.proof?.by, 'hash')
+const unsafe = verify([...pack, { path: 'Saga Pack/setup.exe', length: 10 }], { selected: [1], name: 'Saga Pack', title: 'Saga Pack', wholePackFallback: true })
 assert.notEqual(unsafe.proof?.by, 'hash', 'an unsafe torrent is never proven')
 assert.equal(rowProof({ title: 'Saga Pack', infoHash: hash }, target), 'hash', 'the picker admits the proven row')
 setReleaseIndexProofSource(null)

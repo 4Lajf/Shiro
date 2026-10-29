@@ -413,7 +413,7 @@ ok('episodeResolved skips the membership recheck that absolute/offset numbering 
 
   // Every other gate still applies under the flag.
   assert.equal(
-    acceptCandidate(nyaa({ trusted: false }), parsed, tgt(), settings({ allowUntrustedDownloads: false }), { episodeResolved: true }).reason,
+    acceptCandidate(nyaa({ trusted: false }), parsed, tgt(), settings({ allowUntrustedDownloads: false, untrustedDownloads: 'never' }), { episodeResolved: true }).reason,
     'not_trusted'
   )
 })
@@ -424,13 +424,19 @@ ok('accepts untrusted when allowUntrustedDownloads is on', () => {
   assert.equal(acceptCandidate(item, parsed, tgt(), settings({ allowUntrustedDownloads: true })).ok, true)
 })
 
-ok('rejects untrusted when allowUntrustedDownloads is off', () => {
+ok('with allowUntrustedDownloads off, untrusted is taken last, or refused under untrustedDownloads never', () => {
   const item = nyaa({ trusted: false })
   const parsed = { episodeNumber: 4, releaseGroup: 'SubsPlease', videoResolution: '1080' }
+  // Refusal audit N3: the picker ranks it after every trusted release (`untrustedPolicy`: 'last').
   assert.deepEqual(
     acceptCandidate(item, parsed, tgt(), settings({ allowUntrustedDownloads: false })),
+    { ok: true, untrustedLast: true }
+  )
+  assert.deepEqual(
+    acceptCandidate(item, parsed, tgt(), settings({ allowUntrustedDownloads: false, untrustedDownloads: 'never' })),
     { ok: false, reason: 'not_trusted' }
   )
+  assert.deepEqual(acceptCandidate(nyaa({ trusted: true }), parsed, tgt(), settings({ allowUntrustedDownloads: false })), { ok: true })
 })
 
 ok('per-show allowUntrusted overrides global off', () => {
@@ -2395,11 +2401,11 @@ ok('a title search is read for the anime id, not for its rows', () => {
 })
 
 ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by itself', () => {
-  // AutoGrab refuses untrusted releases outright. A mirror is no screening: Anime Tosho keeps
-  // mirroring torrents nyaa deleted, so a mirrored row is trusted only through its listing
-  // (nyaa still has it, its files are safe: listedTrust.js), never on its trust level.
+  // Under `untrustedDownloads: 'never'` AutoGrab refuses untrusted releases outright (by default it takes them last, below).
+  // A mirror is no screening: Anime Tosho keeps mirroring torrents nyaa deleted, so a mirrored row is trusted only through its
+  // listing (nyaa still has it, its files are safe: listedTrust.js), never on its trust level.
   const target = { anilistId: 1, enabled: true, nextEpisode: 5, latestAired: 12, titles: ['Show'] }
-  const settings = { allowUntrustedDownloads: false, allowRemake: true, resolution: '' }
+  const settings = { allowUntrustedDownloads: false, untrustedDownloads: 'never', allowRemake: true, resolution: '' }
   const parsed = { episodeNumber: 5, releaseGroup: 'Judas', videoResolution: '1080p' }
   const row = (extra) => mapAnimetoshoRow({ title: '[Judas] Show - 05 [1080p]', info_hash: 'AA', ...extra })
 
@@ -2433,6 +2439,9 @@ ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by
   // Unclassified stays strict: every automatic AutoGrab target states airing, so a missing
   // value means some other caller, and the safe reading for a gate is the refusing one.
   assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
+  // By default (refusal audit N3) the mirrored row is still untrusted: taken only after every trusted release.
+  assert.deepEqual(acceptCandidate(row({}), parsed, { ...target, airing: true }, { ...settings, untrustedDownloads: undefined }, {}),
+    { ok: true, untrustedLast: true })
 })
 
 await okAsync('a finished show stays grabbable for the local day its finale aired', async () => {
@@ -11690,8 +11699,9 @@ await okAsync('a curated row is never crowned, so the axis sorts cannot show two
 })
 await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', async () => {
   // Refusing to *commit* to a re-dub unattended is not a reason to hide it from someone
-  // choosing by hand — and the same veto catches bundles that ship the re-dub alongside the
-  // genuine episodes. The "possible matches" fold is otherwise last-resort only
+  // choosing by hand. A bundle that only *lists* the re-dub among its contents (`(OVAs, The
+  // Dawn, Abridged)`) is no re-dub: it is judged as any pack, and its re-dub files are never
+  // selected (refusal audit D7). The "possible matches" fold is otherwise last-resort only
   // (`!englishOk`), so a well-served show like Hellsing — 34 accepted rows — would have
   // dropped these silently, which is exactly the case where the fold has to work.
   const { judgeModalResults } = await import('./modalJudge.js')
@@ -11705,10 +11715,10 @@ await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', asy
   const abridged = rows.find((r) => r.hash === 'bb')
   const bundle = rows.find((r) => r.hash === 'cc')
   assert.ok(abridged, 'the re-dub is listed even though the real encode passed')
-  assert.ok(bundle, 'so is a bundle that carries the re-dub alongside the real episodes')
+  assert.notEqual(bundle?.rejectReason, 'derivative_work', 'a bundle listing the re-dub among its contents is no re-dub')
   // Folded, flagged and never crowned — the component renders `possibleMatch` in its own
   // "Possibly inaccurate" section.
-  for (const r of [abridged, bundle]) {
+  for (const r of [abridged]) {
     assert.equal(r.possibleMatch, true)
     assert.equal(r.rejectReason, 'derivative_work')
     assert.equal(r.accuracy, 'low')
@@ -13226,10 +13236,17 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     unsafeManifest,
     seasonalManifestDeliverySelection(target, selected.title, unsafeManifest)
   )
-  assert.equal(unsafe.verdict, 'contradicted')
-  assert.equal(unsafe.torrentSafety.verdict, 'rejected')
+  // The selected episode is delivered with the installer left out: the worker's store never writes it.
+  assert.equal(unsafe.verdict, 'verified')
+  assert.equal(unsafe.torrentSafety.verdict, 'deselected')
   assert.deepEqual(unsafe.torrentSafety.dangerousFiles, ['Install Player Setup.EXE'])
-  assert.ok(unsafe.conflicts.includes('torrent_safety_dangerous_files'))
+  assert.ok(!unsafe.conflicts.includes('torrent_safety_dangerous_files'))
+  // A whole-pack fallback downloads what it cannot name, so the all-files veto stands.
+  const unsafeFallback = verifyBenchmarkTorrentManifest(selected, target, unsafeManifest,
+    { ...seasonalManifestDeliverySelection(target, selected.title, unsafeManifest), wholePackFallback: true })
+  assert.equal(unsafeFallback.verdict, 'contradicted')
+  assert.equal(unsafeFallback.torrentSafety.verdict, 'rejected')
+  assert.ok(unsafeFallback.conflicts.includes('torrent_safety_dangerous_files'))
 
   const wrongHash = verifyBenchmarkTorrentManifest(
     { ...selected, infoHash: 'b'.repeat(40) }, target, manifest, delivery

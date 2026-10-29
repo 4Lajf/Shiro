@@ -35,10 +35,12 @@ export const DEFAULT_SEASONAL = {
   /** Sort trusted Nyaa uploads ahead of untrusted (search + AutoGrab preference). Not a hard filter. */
   trustedFirst: true,
   /**
-   * When false (default), automatic AutoGrab of airing shows only enqueues Nyaa-trusted
-   * torrents. Per-show `allowUntrusted` can override. Context-menu / library downloads and
-   * the search modal are unaffected — those may take untrusted rows (finished catalogues
-   * rarely still have trusted badges).
+   * When true, automatic AutoGrab of airing shows ranks untrusted torrents with trusted ones
+   * (`untrustedDownloads: 'allow'`). Off, `untrustedDownloads` decides: unset or 'last' takes
+   * an untrusted torrent only after every trusted release (as the oversized tier is taken
+   * after the in-band one), 'never' refuses them. Per-show `allowUntrusted` overrides either
+   * (`untrustedPolicy` in grab/filters.js). Context-menu / library downloads and the search
+   * modal may always take untrusted rows (finished catalogues rarely still have trusted badges).
    */
   allowUntrustedDownloads: false,
   /** Accept Nyaa remake-flagged torrents (often re-encodes / lossy). */
