@@ -5,7 +5,7 @@ import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 15)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v14')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v15')
 // The oversized-tier pools below were sized against the decimal 1500 MB ceiling; one unit of them is 1/1500e6 of the
 // binary standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
 const OVER_UNIT = 1.5 * 1024 ** 3 / 1500e6
@@ -241,7 +241,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v14')
+  assert.equal(result.version, 'verified-selection-v15')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
@@ -279,6 +279,76 @@ try {
   }
 } finally { globalThis.fetch = productionFetch }
 console.log('Oversized tier ranks identity above size: smaller wrong-season rows cannot exhaust the inspection budget.')
+
+globalThis.fetch = async () => { throw new Error('No network in production oversize walk-proof regression') }
+try {
+  // v15: a release above the size preference is de-prioritised, never excluded. Under `oversizeWalkProof` (callers that
+  // deliver every torrent pick through this walk) an oversized pack the listing verifier only doubts is the last tier: it is
+  // tried after every in-band and listing-verified oversized row, and its files decide, as an in-band pack's do.
+  const { listingVerified } = await import('../common/modules/seasonal/grab/pick.js')
+  const sizeTarget = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0, latestAired: 12, episodes: 12, behind: 0, seasonHint: 1, format: 'TV', duration: 24 }
+  const sizeSettings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+  const walkLedger = { oversizeWalkProof: true }
+  const inBand = { ...items[2], title: '[Fit] Example Saga - 01 (1080p)', seeders: 30, trusted: true, size: 1000e6 }
+  const doubted = { ...items[3], title: '[Pack] Example Saga (BD 1080p)', seeders: 40, trusted: true, size: 30e9 }
+  const verifiedOver = { ...items[4], title: '[Over] Example Saga - 01 (1080p)', seeders: 9, trusted: true, size: 9000e6 }
+  assert.equal(listingVerified(doubted, sizeTarget), false, 'the pack is one the listing verifier only doubts')
+  assert.equal(listingVerified(verifiedOver, sizeTarget), true)
+  const run = async (pool, ledger, verdictOf) => {
+    const order = []
+    const result = await selectVerifiedRelease({ items: pool.map(row => ({ ...row })), target: sizeTarget, settings: sizeSettings, ledger,
+      inspectCandidate: async item => { order.push(item.infoHash); return inspected(verdictOf(item.infoHash)) } })
+    return { order, result }
+  }
+  // The in-band release fails; the doubted oversized pack is opened and its files prove the episode.
+  const proven = await run([doubted, inBand], walkLedger, hash => hash === inBand.infoHash ? 'contradicted' : 'verified')
+  assert.deepEqual(proven.order, [inBand.infoHash, doubted.infoHash], 'in band first, then the doubted oversized pack')
+  assert.equal(proven.result.ok, true)
+  assert.equal(proven.result.reason, 'verified_delivery')
+  assert.equal(proven.result.result.item.infoHash, doubted.infoHash)
+  assert.ok(proven.result.result.pick.sizeFallback, 'a walk-proof pick is an oversized pick, with its evidence')
+  // Without the walk's word (a caller that delivers the pick unread) the listing gate is the whole proof: never opened.
+  const unread = await run([doubted, inBand], {}, hash => hash === inBand.infoHash ? 'contradicted' : 'verified')
+  assert.deepEqual(unread.order, [inBand.infoHash], 'no walk proof: the doubted pack is never inspected')
+  assert.equal(unread.result.reason, 'over_size_band')
+  // Its files are the proof: a pack whose files read ambiguous or contradicted is never delivered.
+  for (const verdict of ['ambiguous', 'contradicted']) {
+    const refused = await run([doubted, inBand], walkLedger, hash => hash === inBand.infoHash ? 'contradicted' : verdict)
+    assert.deepEqual(refused.order, [inBand.infoHash, doubted.infoHash])
+    assert.equal(refused.result.ok, false, `${verdict} files deliver nothing`)
+    assert.equal(refused.result.result, null)
+  }
+  // Last, not merely oversized: a listing-verified oversized release is tried first even when the doubted pack is smaller per
+  // episode and healthier, and an in-band release that verifies is never displaced.
+  const ordered = await run([doubted, verifiedOver, inBand], walkLedger, hash => hash === doubted.infoHash ? 'verified' : 'contradicted')
+  assert.deepEqual(ordered.order, [inBand.infoHash, verifiedOver.infoHash, doubted.infoHash])
+  const fits = await run([doubted, inBand], walkLedger, () => 'verified')
+  assert.deepEqual(fits.order, [inBand.infoHash])
+  // The per-call opt-out (a held band, the RAW pass's narrowed re-pick, discovery probes) shuts this tier too.
+  const strict = await run([doubted, inBand], { ...walkLedger, oversizeFallback: false }, hash => hash === inBand.infoHash ? 'contradicted' : 'verified')
+  assert.deepEqual(strict.order, [inBand.infoHash])
+  assert.equal(strict.result.reason, 'over_size_band')
+  // Never an NZB (nothing reads its files; it downloads everything) nor a hashless torrent (the walk cannot attempt it).
+  const usenetSettings = { ...sizeSettings, usenet: { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'fixture', preferDelivery: 'auto' } }
+  const nzb = { ...doubted, kind: 'nzb', infoHash: items[5].infoHash, link: 'http://indexer.invalid/nzb/1' }
+  const hashless = { ...doubted, infoHash: '', link: 'https://example.invalid/t.torrent' }
+  for (const [name, row] of [['NZB', nzb], ['hashless torrent', hashless]]) {
+    const ledger = { ...walkLedger, nzbFilesPending: true }
+    const fitting = await pickAcceptableRelease([{ ...row, size: 1000e6 }], sizeTarget, usenetSettings, ledger)
+    assert.equal(fitting.ok, true, `control: the same ${name} in band is picked`)
+    const direct = await pickAcceptableRelease([{ ...row }], sizeTarget, usenetSettings, ledger)
+    assert.equal(direct.ok, false, `an oversized ${name} the listing doubts is never picked`)
+    assert.equal(direct.reason, 'over_size_band')
+  }
+  // A release the walk already read above the ceiling and did not verify stays out: its files are known not to prove it.
+  const measured = { selectedFilesOverBand: [doubted.infoHash], selectedFilesBytesPerEpisode: { [doubted.infoHash]: 2600e6 } }
+  const readUnproven = await pickAcceptableRelease([{ ...doubted }], sizeTarget, sizeSettings, { ...walkLedger, packSizeBySelectedFiles: true, ...measured })
+  assert.equal(readUnproven.reason, 'over_size_band')
+  const readVerified = await pickAcceptableRelease([{ ...doubted }], sizeTarget, sizeSettings,
+    { ...walkLedger, packSizeBySelectedFiles: true, ...measured, selectedFilesVerified: [doubted.infoHash] })
+  assert.equal(readVerified.ok, true, 'a measured release whose files verified is taken, as before')
+} finally { globalThis.fetch = productionFetch }
+console.log('v15: an oversized release the listing only doubts is tried last under the walk\'s file proof, never unread.')
 
 globalThis.fetch = async () => { throw new Error('No network in production oversize availability regression') }
 try {
