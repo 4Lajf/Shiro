@@ -234,11 +234,27 @@ const OWN_FORMAT_WORD = { OVA: /\b(?:ova|oad|oav)\b/i, ONA: /\bona\b/i, SPECIAL:
 // Where a line's work name ends and its episode begins.
 const EPISODE_MARKER = /\s[-–—~]\s*(?:\d|(?=(?:sp\d{1,2}|specials?|ova|oad)\b))|\bS\d{1,2}E\d|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s\d{1,4}(?:v\d+)?(?=\s*(?:[-–—[(]|$))/i
 
+// An item a package lists beside another (`S1`, `Season 2`, `2nd Season`, `TV Series`, `Movies`, `OVAs`, `Specials`, `SP`, `Extras`).
+const LIST_ITEM = String.raw`(?:S\d{1,2}(?:\s*[-~]\s*S?\d{1,2})?|seasons?\s*\d{1,2}(?:\s*[-~]\s*\d{1,2})?|\d{1,2}(?:st|nd|rd|th)\s+seasons?|tv(?:\s+series)?|series|movies?|films?|ova[sv]?|oads?|onas?|specials?|sps?|extras?|bonus(?:es)?)`
+const LIST_ITEM_AFTER = new RegExp(String.raw`^\s*(?:[+&,]|and\b)\s*${LIST_ITEM}(?![\p{L}\d])`, 'iu')
+const LIST_ITEM_BEFORE = new RegExp(String.raw`(?<![\p{L}\d])${LIST_ITEM}\s*(?:,|\band)\s*$`, 'iu')
+/**
+ * Whether the word at `index` (`length` long) of `line` is an item of an enumerated list, what a package holds rather than the
+ * work it names: joined on with `+` / `&` (`Show S01 + OVA`, `S01-09+Movies`, `main+AAC commentary`), joined to a list item after
+ * it (`(Special + S1-S2 + OVA)`, `Movie+OVA`) or before or after it by a comma or `and` (`Complete Movie, OVA, TV Series`,
+ * `Movies and Specials`).
+ * A `+` closing a word is part of a name (`Disney+`, `DD+`).
+ */
+function listedItem (line, index, length) {
+  const before = line.slice(0, index)
+  return /[+&]$/.test(before) || /(?:^|[^A-Za-z])[+&]\s*(?:\S+\s+){0,3}$|[+&](?=[^\s+&])\S*\s+(?:\S+\s+){0,2}$/.test(before) ||
+    LIST_ITEM_AFTER.test(line.slice(index + length)) || LIST_ITEM_BEFORE.test(before)
+}
+
 /**
  * A work-kind word in `line` a series or film target neither is nor is named with, else null.
- * Extras are judged by ownership. A word joined on with `+` / `&` lists what else a package holds
- * (`Show S01 + OVA`, `S01-09+Movies`, `main+AAC commentary`); the files it selects are judged on their own.
- * A `+` closing a word is part of a name (`Disney+`, `DD+`).
+ * Extras are judged by ownership. A word that is an item of a list (`listedItem`: `Show S01 + OVA`, `(Special + S1-S2 + OVA)`,
+ * `Movie, OVA, TV Series`) lists what else a package holds; the files it selects are judged on their own.
  * - `named`: the word names the work, before the episode (`Show OVA - 03`, `[Side Story] Show S02E01`);
  * - `alone`: after the episode, in a bracket (`Show - 03 [Side Story]`, `- 01 [2 Hours Special]`) or
  *   standing alone, only numbers and tags beside it (`Show S02E01 OVA`, `Show - 01 - Special`): the
@@ -263,7 +279,6 @@ function unownedWorkKind (line, target, extraNotes = false) {
   }
   // A numbered extra's own format word names it (`- 18 - OVA`).
   const own = OWN_WORK_KIND[formatOf(target)] || (afterOnly ? OWN_FORMAT_WORD[formatOf(target)] : undefined)
-  const listed = (before) => /[+&]$/.test(before) || /(?:^|[^A-Za-z])[+&]\s*(?:\S+\s+){0,3}$|[+&](?=[^\s+&])\S*\s+(?:\S+\s+){0,2}$/.test(before)
   // A word the target's own names hold (`Show Gaiden: Subtitle` spelled with other particles) is
   // its own; a word of another script, any own name holding it (`<native title>外伝`).
   const titles = allTargetTitles(target)
@@ -295,8 +310,8 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const titledPhrase = !!phrase && [...ownTitles, ...(ownTitles.length > 1 ? [ownTitles.join('')] : [])].some((title) => phraseNamesTitle(phrase, title, target?.episodeTitles?.parts))
   const titled = (m) => titledPhrase && m.index >= phrase.start && m.index < phrase.end && foldAlnum(m[0]).length >= 4 &&
     !/[[(][^\])]*$/.test(masked.slice(0, m.index)) && ownTitles.some((title) => title.includes(foldAlnum(m[0])))
-  const bonus = !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
-  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0]) || bonus.includes(m)) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
+  const bonus = !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listedItem(masked, m.index, m[0].length))
+  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0]) || bonus.includes(m)) && !own?.test(m[0]) && !listedItem(masked, m.index, m[0].length) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
   if (!afterOnly && kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
@@ -4205,11 +4220,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // A film count the line states, bracketed too (`Show: Subtitle (Movie 2)`), that the film does not answer to (`ownMovieCounts`)
   // counts another film of the name (`filmTypography` reads the unbracketed ones so).
   if (format === 'MOVIE' && filmCounts(leafName(title)).some((n) => !ownMovieCounts(target).includes(n))) uncertainties.push('unproven_stated_numbering')
-  if (['MOVIE', 'OVA', 'SPECIAL'].includes(format) &&
-      /\(\s*TV\s*\)|\bTV\s+series\b/i.test(title) && !ownTitles.some((alias) => /\bTV\b/i.test(alias))) {
-    // A `(TV)` qualifier names the series, never its film or extra.
-    conflicts.push('tv_for_non_tv_target')
-  }
+  const tvWord = ['MOVIE', 'OVA', 'SPECIAL'].includes(format) && !ownTitles.some((alias) => /\bTV\b/i.test(alias)) &&
+    /\(\s*TV\s*\)|\bTV\s+series\b/i.exec(title)
+  // A `(TV)` qualifier names the series, never its film or extra; `TV Series` as one item of a package's list (`Complete Movie, OVA,
+  // TV Series`) says what else it holds, left to the files.
+  if (tvWord && listedItem(title, tvWord.index, tvWord[0].length)) uncertainties.push('unproven_work_kind')
+  else if (tvWord) conflicts.push('tv_for_non_tv_target')
   // An extra's or a film's line stating two kinds of work in a row beyond its own names (`Show OVA Special`, `Show Movie Special
   // Edition`): which of the two works it holds is not said. (`TV` before a kind word says whose extra it is: `Show - TV OAD`.)
   if (['MOVIE', 'OVA', 'ONA', 'SPECIAL'].includes(format) &&
@@ -4346,7 +4362,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   if (filmHead && filmHead.length >= 4 && [...relations.flatMap((relation) => String(relation.format).toUpperCase() === 'MOVIE' ? relation.titles || [] : []),
     ...(target?.aliasOwners || []).filter((owner) => String(owner.format).toUpperCase() === 'MOVIE').map((owner) => String(owner.key).split('|')[0])]
     .some((title) => { const key = foldAlnum(title); return key.length >= 4 && (key.startsWith(filmHead) || filmHead.startsWith(key)) })) {
-    conflicts.push('movie_for_extra_target')
+    // As one item of a package's list (`Show Movie+OVA`, `S1+S2+S3+Movies+OVAs`, `Movies and Specials`) the word says what else it
+    // holds, left to the files.
+    if (listedItem(identityHeadline, filmWord[1].length, identityHeadline.length - filmWord[1].length - filmWord[2].length)) uncertainties.push('unproven_work_kind')
+    else conflicts.push('movie_for_extra_target')
   }
   // Nor is a first season read off an entry with no season fact of its own (`installment` 1 by default)
   // on a line naming it only by a synonym: that name may be another work's, whose first season it states.

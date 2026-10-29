@@ -3,7 +3,7 @@
 // and the benchmark probe run (`manifestInspection`), from fixtures/ownNumbering.corpus.mjs.
 import assert from 'node:assert/strict'
 import { manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
-import { ownTitleSeasonNamed } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { ownTitleSeasonNamed, verifyBenchmarkCandidate } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import corpus from '../common/modules/seasonal/grab/fixtures/ownNumbering.corpus.mjs'
 
 const inspect = (key, edit = (c) => c) => {
@@ -66,3 +66,35 @@ refused('102351:1', '[HorribleSubs] Tokyo Ghoul re - 13 (AT files it under :re; 
 refused('893:6', 'Super Dragon Ball Heroes - Meteor Mission (Batch) for Dragon Ball: Saikyou e no Michi')
 refused('2459:2', 'Maison Ikkoku (BDRip) for Maison Ikkoku: Bangai-hen')
 console.log('PASS own numbering: right refusals of the same shape')
+
+// A kind word as one item of a package's list is what the package holds, left to its files: the listing verifier doubts it, never
+// refuses it (`listedItem`). Its first item too (`(Special + S1-S2 + OVA)`), a film word in `S1+S2+S3+Movies+OVAs`, and `TV Series` in
+// `Complete Movie, OVA, TV Series`.
+const pooled = (show, prefix) => {
+  const key = Object.keys(corpus).find((k) => k.startsWith(`${show}:pool:${prefix}`))
+  assert.ok(key, `fixture ${show}:pool:${prefix}`)
+  return corpus[key]
+}
+const listing = (c, title = c.item.title) => verifyBenchmarkCandidate({ ...c.item, title }, structuredClone(c.target))
+const listedOnly = (c, label) => {
+  const v = listing(c)
+  assert.equal(v.verdict, 'ambiguous', `${label}: ${JSON.stringify([v.conflicts, v.uncertainties])}`)
+}
+const refusedFor = (c, conflict, label, title) => {
+  const v = listing(c, title)
+  assert.ok(v.conflicts.includes(conflict), `${label}: ${JSON.stringify([v.conflicts, v.uncertainties])}`)
+}
+const ubw = pooled(19603, '[AkihitoSubs]')
+listedOnly(ubw, 'UBW (Special + S1-S2 + OVA)')
+listedOnly(pooled(87486, '[Tenrai-Sensei]'), 'My Hero Academia S1+S2+S3+Movies+OVAs for an OVA')
+listedOnly(pooled(1796, 'CRUSHER JOE'), 'Complete Movie, OVA, TV Series for Dirty Pair (Movie)')
+// Guards: `TV Series` that is no list item still names the series for a film (the audit's right refusals), and a kind word standing
+// on its own still names the work.
+refusedFor(pooled(892, 'Dragon Ball GT'), 'tv_for_non_tv_target', 'Dragon Ball GT (TV Series 1996-1997) for the 1986 film')
+refusedFor(pooled(155, 'X 1999'), 'tv_for_non_tv_target', 'X 1999 - TV Series for the film')
+refusedFor(pooled(155017, '[Anime Time]'), 'tv_for_non_tv_target', 'Black Clover (TV) - Full Series for a special')
+refusedFor(ubw, 'work_kind_for_series', 'UBW (Special) alone', '[AkihitoSubs] Fate Stay Night: Unlimited Blade Works (Special) [BDRip 1920x1080 x265 10Bit AC3]')
+refusedFor(ubw, 'work_kind_for_series', 'UBW Special, 1080p', 'Fate Stay Night: Unlimited Blade Works Special, 1080p')
+refusedFor(pooled(87486, '[Tenrai-Sensei]'), 'movie_for_extra_target', 'My Hero Academia Movie alone for an OVA',
+  '[Tenrai-Sensei] My Hero Academia (Boku no Hero Academia) Movies [BD][1080p][HEVC 10bit x265][Dual Audio]V2')
+console.log('PASS own numbering: a kind word listed among a package\'s contents')
