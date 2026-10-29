@@ -510,9 +510,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // delivery proven by Anime Tosho's file list, with nyaa's deletion check and the torrent's trust rule, is the row's pass (status ok,
 // `PASS via Usenet`); a torrent delivery is never replaced by one.
 // v18: v17 with verified-selection-v14 (up to 15 inspected attempts).
-// v19: v18 with verified-selection-v15: a release above the size preference is de-prioritised, never excluded. The oversized
+// v23 (v19-v22 belong to other branches): v18 with verified-selection-v15: a release above the size preference is de-prioritised, never excluded. The oversized
 // torrents the listing verifier only doubts are the picker's last tier (`oversizeWalkProof`), delivered only on the walk's file proof.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v19'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v23'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -4962,7 +4962,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             confirmListingZeros: true,
             // The canonical policy downloads streamed (globalSettings.torrentStreamedDownload).
             packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
-            // v19: every torrent pick goes through the verified walk, so oversized rows its files settle are ranked last.
+            // v23: every torrent pick goes through the verified walk, so oversized rows its files settle are ranked last.
             oversizeWalkProof: true,
             scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, { source })
           },
@@ -5469,7 +5469,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v19')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v23')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v15')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

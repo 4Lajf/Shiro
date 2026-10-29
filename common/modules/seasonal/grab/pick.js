@@ -995,7 +995,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *
    * **Oversized rows settled by the walk** (`ledger.oversizeWalkProof`, set only by callers that
    * deliver every torrent pick through the verified walk, which reads its manifest first: AutoGrab,
-   * and the benchmark from profile v19). A release above the size preference is de-prioritised,
+   * and the benchmark from profile v23). A release above the size preference is de-prioritised,
    * never excluded: the oversized torrents the listing verifier only doubts form a last tier,
    * after the band, the pack tier and the listing-verified oversized rows, ordered like those
    * (smallest first, the one health override). Such a pick is delivered only when the walk's file
