@@ -1,7 +1,7 @@
-// node common/modules/seasonal/grab/parentSpecial.selftest.mjs
+// node common/modules/seasonal/grab/episodeMapping.parentSpecial.selftest.mjs
 // Shapes from the MAL top-10k benchmark's hand-judged mappings (parent-special-v1, 2026-10-29).
 import assert from 'node:assert/strict'
-import { parentSpecialEpisodeTitles, parentSpecialIdentity } from './parentSpecial.js'
+import { parentSpecialEpisodeTitles, parentSpecialIdentity } from './episodeMapping.js'
 
 const date = (s) => { const [year, month, day] = s.split('-').map(Number); return { year, month, day } }
 const parentEdge = (id, romaji, extra = {}) => ({ relationType: 'PARENT', node: { id, type: 'ANIME', format: 'TV', title: { romaji, english: romaji }, ...extra } })

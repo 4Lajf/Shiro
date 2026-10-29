@@ -15,9 +15,9 @@ import {
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget,
   targetEpisodeFacts,
-  aniListKeyedMappings
+  aniListKeyedMappings,
+  parentSpecialEpisodeTitles
 } from './episodeMapping.js'
-import { parentSpecialEpisodeTitles } from './parentSpecial.js'
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import { benchmarkRelatedTitleSnapshot } from './benchmarkVerifier.js'
