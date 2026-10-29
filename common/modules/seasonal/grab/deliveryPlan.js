@@ -9,7 +9,7 @@
  * records it separately and never lets it certify a textually different file.
  */
 import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, titlesOf } from './episodeMapping.js'
-import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
+import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle, unaccountedDerivativeMarker } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
 import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
@@ -508,6 +508,19 @@ function pathIsSupplementaryContent (path, targetTitles = []) {
   return !ownsCut && parts.slice(0, -1).some(part => alternateCut.test(part))
 }
 
+/**
+ * A fan re-dub's own file (`Hellsing Ultimate Abridged/…`, `Show - 01 [Fandub].mkv`): a folder or its name carries a derivative
+ * marker the target's own names do not claim (`unaccountedDerivativeMarker`). A pack that lists one among its contents
+ * (`(OVAs, The Dawn, Abridged)`) is admitted for its other files; these are never selected.
+ *
+ * @param {string} path
+ * @param {string[]} [targetTitles]
+ */
+function pathIsDerivativeWork (path, targetTitles = []) {
+  const titles = targetTitles.length ? targetTitles : ['']
+  return filePathSegments(path).some((segment) => unaccountedDerivativeMarker(segment, titles) != null)
+}
+
 /** The most videos a film's package may hold for each to be proven on its own (a franchise box is left to its names). */
 const MOVIE_PROOF_LIMIT = 40
 
@@ -557,7 +570,8 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   // hint, not a media-format snapshot, so apply package-partition vetoes only where a positive season gives that distinction meaning.
   const seasonScoped = Number.isFinite(Number(opts.seasonHint)) && Number(opts.seasonHint) > 0
   if (opts.extrasTarget) {
-    return { selectedFileIndexes: [...indexes], rejectedFileIndexes: [] }
+    const derivative = indexes.filter((index) => pathIsDerivativeWork(String(names?.[index] || ''), opts.targetTitles))
+    return { selectedFileIndexes: indexes.filter((index) => !derivative.includes(index)), rejectedFileIndexes: derivative }
   }
   const wanted = new Set((episodes || []).map(Number).filter((episode) => Number.isFinite(episode) && episode > 0))
   const selectedFileIndexes = []
@@ -565,6 +579,7 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   for (const index of indexes) {
     const path = String(names?.[index] || '')
     if (
+      pathIsDerivativeWork(path, opts.targetTitles) ||
       pathIsDedicatedCredits(path, opts.targetTitles) ||
       pathIsSupplementaryContent(path, opts.targetTitles) ||
       (seasonScoped && (pathClaimsOtherSeason(path, opts.seasonHint) ||
@@ -603,7 +618,8 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
     opts.extrasTarget
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
       : { seasonHint: opts.seasonHint, target: opts.target }
-  ).filter((index) => isVideoFilePath(names[index]) && !(opts.target && seriesRunFileForFilm(names, index, opts.target, opts.packName)))
+  ).filter((index) => isVideoFilePath(names[index]) && !pathIsDerivativeWork(names[index], opts.targetTitles) &&
+    !(opts.target && seriesRunFileForFilm(names, index, opts.target, opts.packName)))
   const root = torrentRootFolder(names)
   const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
   // A file whose name notes it as something beside its episode (`- 01 (Making)`, `Staff Interview`) gives way to one that

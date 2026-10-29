@@ -11690,8 +11690,9 @@ await okAsync('a curated row is never crowned, so the axis sorts cannot show two
 })
 await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', async () => {
   // Refusing to *commit* to a re-dub unattended is not a reason to hide it from someone
-  // choosing by hand — and the same veto catches bundles that ship the re-dub alongside the
-  // genuine episodes. The "possible matches" fold is otherwise last-resort only
+  // choosing by hand. A bundle that only *lists* the re-dub among its contents (`(OVAs, The
+  // Dawn, Abridged)`) is no re-dub: it is judged as any pack, and its re-dub files are never
+  // selected (refusal audit D7). The "possible matches" fold is otherwise last-resort only
   // (`!englishOk`), so a well-served show like Hellsing — 34 accepted rows — would have
   // dropped these silently, which is exactly the case where the fold has to work.
   const { judgeModalResults } = await import('./modalJudge.js')
@@ -11705,10 +11706,10 @@ await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', asy
   const abridged = rows.find((r) => r.hash === 'bb')
   const bundle = rows.find((r) => r.hash === 'cc')
   assert.ok(abridged, 'the re-dub is listed even though the real encode passed')
-  assert.ok(bundle, 'so is a bundle that carries the re-dub alongside the real episodes')
+  assert.notEqual(bundle?.rejectReason, 'derivative_work', 'a bundle listing the re-dub among its contents is no re-dub')
   // Folded, flagged and never crowned — the component renders `possibleMatch` in its own
   // "Possible matches (unverified)" section.
-  for (const r of [abridged, bundle]) {
+  for (const r of [abridged]) {
     assert.equal(r.possibleMatch, true)
     assert.equal(r.rejectReason, 'derivative_work')
     assert.equal(r.accuracy, 'low')

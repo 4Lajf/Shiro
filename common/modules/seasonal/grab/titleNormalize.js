@@ -6223,6 +6223,12 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
  * the claim goes when the group is someone else: `[TaruCha Productions] Minami-Ke 01
  * [FANDUB]`.
  *
+ * A marker that is one item of a bracketed list of the release's contents (`Complete ORIGINAL
+ * and ULTIMATE (OVAs, The Dawn, Abridged)`) names one part of a pack, not the release: the
+ * pack is left to its files, and the delivery plan never selects the re-dub's own files
+ * (`pathIsDerivativeWork`). A release that is itself the re-dub (`(English Fandub)`,
+ * `[Americanized Gag Dub]`, `(F8L Abridged Cut)`) states it alone and stays refused.
+ *
  * @param {string} releaseTitle
  * @param {string[]} targetTitles the show's own names, so a word cannot veto itself
  * @returns {string | null} the marker the target does not claim, or null when clean
@@ -6230,7 +6236,7 @@ export function unaccountedBrandContext (releaseTitle, targetTitles) {
 export function unaccountedDerivativeMarker (releaseTitle, targetTitles) {
   if (!releaseTitle || !targetTitles?.length) return null
   const line = String(releaseTitle).replace(/^\s*[[(][^\])]*[\])]/, ' ')
-  const m = line.match(DERIVATIVE_WORK_RE)
+  const m = [...line.matchAll(new RegExp(DERIVATIVE_WORK_RE.source, 'gi'))].find((match) => !listedContentItem(line, match))
   if (!m) return null
   // Same normalisation both sides, so a target spelled "Fandub" claims a release's
   // "Fan-Dub". A show whose own AniList title carries the word is never vetoed by it —
@@ -6241,6 +6247,25 @@ export function unaccountedDerivativeMarker (releaseTitle, targetTitles) {
     return !!own && derivativeMarkerKey(own[0]) === key
   })
   return claimed ? null : m[0]
+}
+
+/**
+ * Whether a derivative marker stands alone as one item of a bracketed list of two or more (`(OVAs, The Dawn, Abridged)`,
+ * `[TV + Movie + Abridged]`).
+ * @param {string} line
+ * @param {RegExpMatchArray} match
+ */
+function listedContentItem (line, match) {
+  const at = /** @type {number} */ (match.index)
+  for (const [open, close] of [['(', ')'], ['[', ']']]) {
+    const start = line.lastIndexOf(open, at)
+    const end = line.indexOf(close, at + match[0].length)
+    if (start < 0 || end < 0 || line.slice(start + 1, at).includes(close)) continue
+    const inner = line.slice(start + 1, end)
+    const items = inner.split(/\s*(?:,|\+|&)\s*/).map((item) => item.trim()).filter(Boolean)
+    if (items.length >= 2 && items.some((item) => item.toLowerCase() === match[0].toLowerCase())) return true
+  }
+  return false
 }
 
 /**
