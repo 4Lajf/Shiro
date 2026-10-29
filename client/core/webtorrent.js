@@ -21,7 +21,8 @@ import { fetchSeederScrape } from '@/modules/seasonal/grab/seederScrape.js'
 import { fetchSeederScrapeResponse } from '@client/lib/seederScrapeFetch.js'
 import { inspectSeasonalCandidate, waitForSeasonalMetadataInspection } from '@client/lib/seasonalInspection.js'
 import { createSeasonalInspectionReferenceCache } from '@client/lib/seasonalInspectionCache.js'
-import { findDangerousTorrentFiles, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
+import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
+import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -424,9 +425,13 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
-   * Always-on safety gate: destroy torrents that contain executables / scripts.
+   * Always-on safety gate: executables / scripts never reach the disk.
+   *
+   * A torrent built on `UnsafeFileGuardStore` (every torrent `addTorrent` creates) keeps its other files: the store never opens,
+   * writes or selects the dangerous ones, boundary pieces included. A torrent without that guard, or with no other video to
+   * deliver, is destroyed as before.
    * @param {import('webtorrent').Torrent} torrent
-   * @returns {Promise<{ ok: true } | { ok: false, dangerous: string[] }>}
+   * @returns {Promise<{ ok: true, skipped?: string[] } | { ok: false, dangerous: string[] }>}
    */
   async enforceTorrentSafety (torrent) {
     if (!torrent || torrent.destroyed || this.destroyed) return { ok: false, dangerous: [] }
@@ -446,6 +451,19 @@ export default class TorrentClient extends WebTorrent {
 
     const dangerous = findDangerousTorrentFiles(torrent.files.map((f) => f.name))
     if (!dangerous.length) return { ok: true }
+
+    const dangerousIndexes = dangerousTorrentFileIndexes(torrent.files.map((f) => f.path || f.name))
+    const guarded = torrent._unsafeFileGuard?.fileIndexes
+    const contained = Array.isArray(guarded) && String(guarded) === String(dangerousIndexes) &&
+      torrent.files.some((file, index) => !dangerousIndexes.includes(index) && videoRx.test(file.path || file.name || ''))
+    if (contained) {
+      if (!torrent._unsafeFilesSkippedNotice) {
+        torrent._unsafeFilesSkippedNotice = true
+        debug(`Skipping unsafe files of ${torrent.infoHash}:`, dangerous)
+        this.dispatch('info', formatSkippedDangerousFilesMessage(dangerous))
+      }
+      return { ok: true, skipped: dangerous }
+    }
 
     debug(`Blocked unsafe torrent ${torrent.infoHash}:`, dangerous)
     for (const file of torrent.files) {
@@ -657,6 +675,8 @@ export default class TorrentClient extends WebTorrent {
       : (this.settings.torrentPathNew || undefined)
     const torrent = await this.add(structuredClone(cache ?? id), {
       path,
+      // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
+      store: UnsafeFileGuardStore,
       announce: this.settings.trackers,
       bitfield: cache?._bitfield,
       deselect: this.settings.torrentStreamedDownload

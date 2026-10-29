@@ -13101,10 +13101,17 @@ ok('torrent manifests prove the selected video file, not just the tracker headli
     unsafeManifest,
     seasonalManifestDeliverySelection(target, selected.title, unsafeManifest)
   )
-  assert.equal(unsafe.verdict, 'contradicted')
-  assert.equal(unsafe.torrentSafety.verdict, 'rejected')
+  // The selected episode is delivered with the installer left out: the worker's store never writes it.
+  assert.equal(unsafe.verdict, 'verified')
+  assert.equal(unsafe.torrentSafety.verdict, 'deselected')
   assert.deepEqual(unsafe.torrentSafety.dangerousFiles, ['Install Player Setup.EXE'])
-  assert.ok(unsafe.conflicts.includes('torrent_safety_dangerous_files'))
+  assert.ok(!unsafe.conflicts.includes('torrent_safety_dangerous_files'))
+  // A whole-pack fallback downloads what it cannot name, so the all-files veto stands.
+  const unsafeFallback = verifyBenchmarkTorrentManifest(selected, target, unsafeManifest,
+    { ...seasonalManifestDeliverySelection(target, selected.title, unsafeManifest), wholePackFallback: true })
+  assert.equal(unsafeFallback.verdict, 'contradicted')
+  assert.equal(unsafeFallback.torrentSafety.verdict, 'rejected')
+  assert.ok(unsafeFallback.conflicts.includes('torrent_safety_dangerous_files'))
 
   const wrongHash = verifyBenchmarkTorrentManifest(
     { ...selected, infoHash: 'b'.repeat(40) }, target, manifest, delivery

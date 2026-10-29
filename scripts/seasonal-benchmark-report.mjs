@@ -2147,13 +2147,14 @@ function sameVerificationEvidence (left, right) {
 
 /**
  * The raw torrent commits to every path that WebTorrent will see, not only the video path
- * chosen for delivery. A safe selected episode beside a dangerous executable is still not a
- * safe AutoGrab result. Keep this schema explicit so a verifier regression cannot silently
+ * chosen for delivery. A selected episode beside a dangerous executable is a safe AutoGrab
+ * result only as 'deselected': the selection names no dangerous file and the worker's store
+ * never writes one. Keep this schema explicit so a verifier regression cannot silently
  * make that veto disappear from a benchmark report.
  */
 function torrentSafetyEvidenceIssues (safety) {
   if (!isRecord(safety)) return ['torrent_safety_missing_or_malformed']
-  if (!['accepted', 'rejected', 'unavailable'].includes(safety.verdict)) {
+  if (!['accepted', 'deselected', 'rejected', 'unavailable'].includes(safety.verdict)) {
     return ['torrent_safety_verdict_invalid']
   }
   if (!Array.isArray(safety.dangerousFiles) || safety.dangerousFiles.some((file) => !String(file || '').trim())) {
@@ -2162,8 +2163,8 @@ function torrentSafetyEvidenceIssues (safety) {
   if (safety.verdict === 'accepted' && safety.dangerousFiles.length) {
     return ['torrent_safety_accepted_with_dangerous_files']
   }
-  if (safety.verdict === 'rejected' && !safety.dangerousFiles.length) {
-    return ['torrent_safety_rejected_without_dangerous_file']
+  if (['rejected', 'deselected'].includes(safety.verdict) && !safety.dangerousFiles.length) {
+    return [`torrent_safety_${safety.verdict}_without_dangerous_file`]
   }
   return []
 }

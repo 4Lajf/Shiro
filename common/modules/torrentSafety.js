@@ -66,6 +66,29 @@ export function findDangerousTorrentFiles (files) {
 }
 
 /**
+ * Indexes of the files Shiru never downloads, in the torrent's own file order.
+ * @param {Array<string | { path?: string, name?: string }>} files
+ * @returns {number[]}
+ */
+export function dangerousTorrentFileIndexes (files) {
+  const list = Array.isArray(files) ? files : []
+  return list.flatMap((entry, index) =>
+    isDangerousTorrentFileName(typeof entry === 'string' ? entry : (entry?.path || entry?.name || '')) ? [index] : [])
+}
+
+/**
+ * Toast for a torrent kept with its dangerous files left out (never written to disk).
+ * @param {string[]} dangerousNames
+ * @param {number} [max=4]
+ */
+export function formatSkippedDangerousFilesMessage (dangerousNames, max = 4) {
+  const names = (dangerousNames || []).filter(Boolean)
+  const shown = names.slice(0, max)
+  const more = names.length > max ? ` (+${names.length - max} more)` : ''
+  return `Skipped unsafe files: ${shown.join(', ')}${more}. Shiru never downloads executables or scripts.`
+}
+
+/**
  * Human-readable summary for settings / toasts.
  * @param {string[]} dangerousNames
  * @param {number} [max=4]

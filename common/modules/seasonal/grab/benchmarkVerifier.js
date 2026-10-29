@@ -27,7 +27,7 @@ import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
-import { findDangerousTorrentFiles } from '../../torrentSafety.js'
+import { dangerousTorrentFileIndexes, findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
 import { sizeBandCeilingBytes, episodeMinutesForSize } from './variety.js'
@@ -5901,12 +5901,16 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, verificationOptions)
     : null
   const videoFileCount = files.filter((file) => isVideoFilePath(file.path)).length
-  // This is the same all-files veto `TorrentWorker.enforceTorrentSafety` applies before it stages anything. It intentionally examines
-  // the complete immutable tree, not merely the selected video: a torrent with a correct episode plus `setup.exe` is not a delivery the
-  // app will accept, even if its file-selection plan would leave the executable deselected.
+  // The complete immutable tree is examined, not merely the selected video. The worker never writes a dangerous file
+  // (`UnsafeFileGuardStore` refuses to open, write or select it, boundary pieces included), so a delivery that selects
+  // specific files, none of them dangerous, downloads its episode with them left out ('deselected'). A selection naming a
+  // dangerous file, a whole-pack fallback, or no selection at all keeps the all-files veto.
   const dangerousFiles = [...new Set(findDangerousTorrentFiles(files.map((file) => file.path)))]
+  const dangerousIndexes = new Set(dangerousTorrentFileIndexes(files.map((file) => file.path)))
+  const dangerousDeselected = dangerousFiles.length > 0 && selectedFileIndexes.length > 0 && !wholePackFallback &&
+    selectedFileIndexes.every((index) => !dangerousIndexes.has(index))
   const torrentSafety = {
-    verdict: dangerousFiles.length ? 'rejected' : 'accepted',
+    verdict: !dangerousFiles.length ? 'accepted' : dangerousDeselected ? 'deselected' : 'rejected',
     dangerousFiles
   }
 
@@ -5921,7 +5925,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     uncertainties.push('manifest_name_file_mismatch')
   }
   if (!videoFileCount) conflicts.push('manifest_has_no_video_files')
-  if (dangerousFiles.length) conflicts.push('torrent_safety_dangerous_files')
+  if (torrentSafety.verdict === 'rejected') conflicts.push('torrent_safety_dangerous_files')
   if (!selectedFileIndexes.length) uncertainties.push('delivery_selected_no_files')
   if (wholePackFallback) uncertainties.push('delivery_whole_pack_fallback')
   if (usedFileIndexHint) {
@@ -6251,7 +6255,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const proofHash = manifestInfoHash || expectedInfoHash
   const proofReadings = proofVideos.length === 1 ? [proofVideos[0].verification?.pathVerification, proofVideos[0].verification?.basenameVerification,
     proofVideos[0].verification?.contextualVerification, candidateVerification, manifestVerification] : []
-  const proof = proofVideos.length !== 1 || torrentSafety.verdict !== 'accepted' || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
+  const proof = proofVideos.length !== 1 || !['accepted', 'deselected'].includes(torrentSafety.verdict) || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
     ? null
     : hashProvenFileIndex(target, proofHash, files, isDeliveryVideoPath) === proofVideos[0].index
       ? 'hash'

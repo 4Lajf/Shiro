@@ -87,6 +87,8 @@ export function listedFilesVerdict (item, target, matchedEpisode = item?.matched
   if (!(bytes >= 0.9 && bytes <= 1.25)) return null
   const manifest = { infoHash: hash, ...animetoshoManifestFiles(String(listed.name || item.title || ''), listed.files) }
   const { delivery, verification } = manifestInspection(item, target, manifest, { matchedEpisode })
+  // An NZB downloads every file it posts: a dangerous one cannot be left out, as the torrent worker leaves it ('deselected').
+  if (verification.torrentSafety?.verdict === 'deselected') return 'rejected'
   return classifyDeliveryInspection({ manifest, verification, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
     deliveryWholePackFallback: delivery.wholePackFallback })
 }
