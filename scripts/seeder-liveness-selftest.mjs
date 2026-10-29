@@ -327,7 +327,7 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
     "a v4 receipt that does not name the torrent's own trackers cannot show its zeros were theirs")
 }
 
-// --- seeder-scrape-v5 (profile v19): listing zeros nyaa's tracker kept at zero, asked again by hash on the client's trackers.
+// --- seeder-scrape-v5 (profile v24): listing zeros nyaa's tracker kept at zero, asked again by hash on the client's trackers.
 {
   const publicClient = [NYAA, OPENTRACKR, STEALTH].sort()
   const udpFor = seeders => async (host, port, requested) => {
@@ -426,15 +426,15 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
   assert.equal(rung.item.seederScrape.version, PUBLIC_SCRAPE_VERSION)
   assert.equal((await hydrateSeeders(rung.item, { scrape: () => { throw new Error('must replay the picker receipt') } })).seeders, 4)
 
-  // The dead pool (v19): nyaa's zero and a v5 entry with >= 2 trackers counting the hash, none above 0.
+  // The dead pool (v24): nyaa's zero and a v5 entry with >= 2 trackers counting the hash, none above 0.
   const allZero = { [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 0 }
   const deadPick = async counts => pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
     scrapeSeeders: async (hashes, { source } = {}) => source === 'public' ? publicScrape(counts)(hashes) : nyaaZero(hashes) })
-  const v19 = 'all_content_verified_selection_v19'
+  const v24 = 'all_content_verified_selection_v24'
   const dead19 = await deadPick({ [h1]: allZero, [h2]: allZero })
   assert.equal(dead19.reason, 'no_seeders')
   assert.equal(dead19.pick.seederScrapes.map(r => r.version).join(), 'seeder-scrape-v1,seeder-scrape-v5')
-  const proof = (picked, policy = v19) => noSeedersFreshlyMeasuredDead({ ok: false, reason: 'no_seeders', policy, skips: picked.skips, pick: picked.pick },
+  const proof = (picked, policy = v24) => noSeedersFreshlyMeasuredDead({ ok: false, reason: 'no_seeders', policy, skips: picked.skips, pick: picked.pick },
     new Date().toISOString(), { candidatePool: zeros })
   assert.equal(proof(dead19), true, 'every tracker counted both hashes and none a seeder: a dead pool')
   const thin = await deadPick({ [h1]: allZero, [h2]: { [NYAA]: null, [OPENTRACKR]: 0, [STEALTH]: 'fail' } })
@@ -445,9 +445,9 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
       ? publicScrape({ [h1]: { [NYAA]: 'fail', [OPENTRACKR]: 'fail', [STEALTH]: 'fail' }, [h2]: { [NYAA]: 'fail', [OPENTRACKR]: 'fail', [STEALTH]: 'fail' } })(hashes)
       : nyaaZero(hashes) })
   assert.equal(silent19.reason, 'no_seeders')
-  assert.equal(proof(silent19), false, 'no public tracker answered: nyaa alone proves nothing under v19 (fail closed)')
+  assert.equal(proof(silent19), false, 'no public tracker answered: nyaa alone proves nothing under v24 (fail closed)')
   assert.equal(proof(without, 'all_content_verified_selection_v18'), true, 'v18 rows keep the proof they were recorded under')
-  assert.equal(proof(without), false, 'a v19 row without its public receipt is unconfirmed')
+  assert.equal(proof(without), false, 'a v24 row without its public receipt is unconfirmed')
 }
 
 console.log('PASS seeder liveness: v4 announce-list receipts, private-only torrents, free deletion refusals, re-measured listing zeros, public-tracker zeros (v5)')

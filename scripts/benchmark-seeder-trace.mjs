@@ -4,7 +4,7 @@ import { PUBLIC_SCRAPE_VERSION, validateSeederScrapeReceipt } from '../common/mo
 export async function validateBenchmarkSeederTrace (trace, receipts, profileVersion) {
   const issues = []
   const requests = (trace?.requests || []).filter(row => row?.runtimeInput?.kind === 'seeder_scrape')
-  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v19'].includes(profileVersion)) {
+  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v24'].includes(profileVersion)) {
     return requests.length || receipts?.length ? ['seeder_trace_unsupported_profile'] : []
   }
   if (!Array.isArray(receipts)) return ['seeder_trace_receipts_invalid']
@@ -25,10 +25,10 @@ export async function validateBenchmarkSeederTrace (trace, receipts, profileVers
     if (!Number.isFinite(runStart) || !Number.isFinite(runEnd) || receiptStart < runStart || receiptEnd > runEnd) issues.push('seeder_trace_receipt_outside_run')
     if (receiptStart < previousReceiptEnd) issues.push('seeder_trace_receipt_order')
     previousReceiptEnd = Date.parse(receipt.finishedAt)
-    // v19's public-tracker receipt (seeder-scrape-v5) is built from out-of-run served answers (`transport.outOfRun`), one per
+    // v24's public-tracker receipt (seeder-scrape-v5) is built from out-of-run served answers (`transport.outOfRun`), one per
     // tracker and hash, which the re-execution (R6) serves back from the store; it has no cascade HTTP batches to bind here.
     if (receipt.version === PUBLIC_SCRAPE_VERSION) {
-      if (profileVersion !== 'all_content_verified_selection_v19') issues.push('seeder_trace_public_receipt_unexpected')
+      if (profileVersion !== 'all_content_verified_selection_v24') issues.push('seeder_trace_public_receipt_unexpected')
       continue
     }
     let deadlineObserved = false

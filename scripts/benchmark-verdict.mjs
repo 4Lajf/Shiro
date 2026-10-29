@@ -86,12 +86,12 @@ export const FRESH_SEEDER_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2', 'seeder-scrape-v3', 'seeder-scrape-v4', 'seeder-scrape-v5'])
 
 /**
- * From profile v19 the picker asks listing zeros its own tracker kept at zero again on the client's public
+ * From profile v24 the picker asks listing zeros its own tracker kept at zero again on the client's public
  * trackers (seeder-scrape-v5), and nyaa's tracker alone no longer proves a dead swarm: every dead hash also
- * needs a multi-tracker zero (`multiTrackerZeroCoverage`).
+ * needs a multi-tracker zero (`multiTrackerZeroCoverage`). Named per profile: other branches number theirs
+ * in between.
  */
-const PUBLIC_ZERO_PROOF_PROFILE = 19
-const profileNumber = policy => Number(/^all_content_verified_selection_v(\d+)$/.exec(String(policy || ''))?.[1]) || 0
+const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24'])
 /** A v5 dead claim needs at least this many trackers counting the hash (seederScrape.js PUBLIC_SCRAPE_MIN_ANSWERS). */
 const PUBLIC_ZERO_MIN_ANSWERS = 2
 
@@ -445,8 +445,8 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
   ]
   const covered = receiptCoverage(receipts, Date.parse(String(probedAt || '')), maxAgeMs)
   if (![...dead].every(hash => covered.has(hash))) return false
-  // v19: nyaa's tracker is one swarm view; the client's public trackers must have counted the hash too, and none a seeder.
-  if (profileNumber(selection.policy) < PUBLIC_ZERO_PROOF_PROFILE) return true
+  // v24: nyaa's tracker is one swarm view; the client's public trackers must have counted the hash too, and none a seeder.
+  if (!PUBLIC_ZERO_PROOF_POLICIES.has(String(selection.policy || ''))) return true
   const multi = multiTrackerZeroCoverage(receipts, Date.parse(String(probedAt || '')), maxAgeMs)
   return [...dead].every(hash => multi.has(hash))
 }

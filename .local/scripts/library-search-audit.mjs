@@ -510,9 +510,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // delivery proven by Anime Tosho's file list, with nyaa's deletion check and the torrent's trust rule, is the row's pass (status ok,
 // `PASS via Usenet`); a torrent delivery is never replaced by one.
 // v18: v17 with verified-selection-v14 (up to 15 inspected attempts).
-// v19: v18 where listing zeros nyaa's tracker keeps at zero are asked again by hash on the client's public trackers
+// v24: v18 where listing zeros nyaa's tracker keeps at zero are asked again by hash on the client's public trackers
 // (`confirmListingZerosPublic`, seeder-scrape-v5, `strictPublicScrape`): a counted seeder revives the row.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v19'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v24'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -3169,7 +3169,7 @@ async function strictAnnounceScrape (payload, infoHash) {
 }
 
 /**
- * The picker's seeder-scrape-v5 measurement (profile v19), answer-driven like `strictAnnounceScrape`: every (tracker, hash)
+ * The picker's seeder-scrape-v5 measurement (profile v24), answer-driven like `strictAnnounceScrape`: every (tracker, hash)
  * answer is first obtained under the served policy (`strictTrackerAnswer`, the same stored single-hash answers a v4 receipt
  * reads), then the receipt is built from them, so which trackers answered never depends on how fast. Without a store (the
  * app, a v10 run) it is the plain scrape.
@@ -5515,7 +5515,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v19')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v24')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v14')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
