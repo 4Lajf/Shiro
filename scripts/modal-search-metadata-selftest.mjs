@@ -48,6 +48,7 @@ const context = {
   targetEpisodeFacts: () => ({}),
   aniListKeyedMappings: (media, mappings) => mappings,
   anidbEidFromMappings: () => undefined,
+  parentSpecialEpisodeTitles: () => null,
   lastGroupFor: () => null,
   effectivePreferredGroup: () => '',
   judgeModalResults: rows => rows,
