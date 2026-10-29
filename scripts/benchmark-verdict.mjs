@@ -87,11 +87,18 @@ const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2',
 
 const WRONG_SERIES_EXACT = new Set([
   'wrong_sibling', 'wrong_named_arc', 'movie_for_tv_target', 'release_year_mismatch',
-  'wrong_title_qualifier', 'catalog_reference_wrong_work',
+  'wrong_title_qualifier',
   // Gate-level contradictions without a narrower conflict code.
   'title_contradicted', 'files_contradicted'
 ])
 const WRONG_SERIES_PREFIX = ['wrong_episode', 'wrong_season', 'candidate_wrong_', 'manifest_wrong_']
+/**
+ * Refusals that keep a show in the denominator without naming it wrong series. AnimeTosho filing a torrent under another AniDB work
+ * (`catalog_reference_wrong_work`) only ever refuses a file its own name leaves unproven, and that filing is often of a franchise pack
+ * holding the target, an extra filed under its series, or a sequel under its first season (hand review of full-9a17c728: 55 of 88
+ * judged refusals were another work). It still refuses the file, and the walk's own stop names the group.
+ */
+const DENOMINATOR_HOLDS = new Set(['catalog_reference_wrong_work'])
 
 const SOURCE_TIMEOUT = new Set([
   'source_timeout', 'unproven_source_failure', 'source_failure_retryable', 'unprovenSourceFailureIds',
@@ -411,7 +418,8 @@ export function noSeedersFreshlyMeasuredDead (selection, probedAt, { maxAgeMs = 
  * is an unconfirmed dead pool. A wrong-series code in `otherCodes` still wins.
  */
 export function noSeedersVerdict (selection, probedAt, otherCodes = [], { candidatePool = null } = {}) {
-  if (!asList(otherCodes).some(isWrongSeriesCode) && noSeedersFreshlyMeasuredDead(selection, probedAt, { candidatePool })) {
+  if (!asList(otherCodes).some(code => isWrongSeriesCode(code) || DENOMINATOR_HOLDS.has(normalizeReasonCode(code))) &&
+      noSeedersFreshlyMeasuredDead(selection, probedAt, { candidatePool })) {
     return unreachableVerdict('no_seeders')
   }
   return notPassVerdict(sizeRefusedAcceptedCandidate(selection) ? 'over_size_band' : 'no_seeders_unconfirmed', otherCodes)
@@ -557,15 +565,21 @@ export function reportRowVerdict ({ delta = {}, issues = [], probe = null, libra
     }
     return notPassVerdict(terminal, conflicts)
   }
+  // The walk delivered a pick: its refused attempts (another torrent, often refused on AnimeTosho filing it under another AniDB
+  // work) say nothing of it, so only the delivered pick's own conflicts can file the row as wrong series.
+  const picked = selection?.ok === true ? [
+    ...asList(selection?.verification?.conflicts),
+    ...asList(selection?.selectedFileVerification?.verification?.conflicts)
+  ] : conflicts
   if (delta.selectedFileContradicted || delta.selectedTitleContradicted) {
-    return notPassVerdict(conflicts.find(isWrongSeriesCode) || 'files_contradicted', conflicts)
+    return notPassVerdict(picked.find(isWrongSeriesCode) || 'files_contradicted', picked)
   }
-  if (delta.selectedTorrentSafetyRejected) return notPassVerdict('torrent_safety_dangerous_files', conflicts)
-  if (delta.selectedFileUnavailable) return notPassVerdict('selected_file_metadata_unavailable', conflicts)
-  if (delta.selectedFileAmbiguous) return notPassVerdict('selected_file_identity_unproven', conflicts)
-  if (delta.selectedOperationalFinalityUnproven) return notPassVerdict('seeders_unmeasured', conflicts)
-  if (asList(issues).length) return notPassVerdict('integrity_issue', conflicts)
-  return notPassVerdict(selection?.reason || 'no_pick', conflicts)
+  if (delta.selectedTorrentSafetyRejected) return notPassVerdict('torrent_safety_dangerous_files', picked)
+  if (delta.selectedFileUnavailable) return notPassVerdict('selected_file_metadata_unavailable', picked)
+  if (delta.selectedFileAmbiguous) return notPassVerdict('selected_file_identity_unproven', picked)
+  if (delta.selectedOperationalFinalityUnproven) return notPassVerdict('seeders_unmeasured', picked)
+  if (asList(issues).length) return notPassVerdict('integrity_issue', picked)
+  return notPassVerdict(selection?.reason || 'no_pick', picked)
 }
 
 export function emptyVerdictTally () {
