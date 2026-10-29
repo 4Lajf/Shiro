@@ -963,7 +963,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   Verified delivery passes it on a narrowed re-pick whenever the full-pool pick came from
    *   the English pass: that pick never reached the RAW pass (it does only when English has no
    *   accepted row, or every one was measured dead by a tracker), so a dead English release
-   *   excluded from the re-pick must not turn an oversized RAW row into a pick.
+   *   excluded from the re-pick must not turn an oversized RAW row into a pick. Under
+   *   `oversizeWalkProof` (below) it no longer shuts anything: the walk reached the RAW pass
+   *   only after its English rows failed, and an oversized RAW row is then tried after the RAW
+   *   pass's in-band rows, on its files, as every oversized row is.
    *
    * Every oversized row is still reported as an `over_size_band` skip with its measurement,
    * whether or not the fallback then takes one of them. A pick from the second tier carries
@@ -999,16 +1002,19 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * proof verifies it, exactly as an equally doubtful in-band pack is; the listing gate above
    * stays the whole proof for every caller that does not walk. NZBs never enter (nothing reads
    * their files, and an NZB downloads everything), nor do hashless torrents (the walk cannot
-   * attempt them), nor a release whose files the walk already read and did not verify.
+   * attempt them), nor a release whose files the walk already read and did not verify. Nor is
+   * an oversized row excluded on the RAW / non-English pass of a narrowed re-pick
+   * (`fallbackLanguageOversize`): there too it comes after the pass's in-band rows.
    */
   const sizeCeiling = settings.autoGrabSize || ''
   const sizeUnits = pickSizeBandUnits(ledger)
-  const oversizeFallback = ledger.oversizeFallback !== false &&
-    !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
+  // A walk that settles oversized rows by their files de-prioritises them on the RAW pass too, never excludes them.
+  const languageShut = fallbackLanguagePass && ledger.fallbackLanguageOversize === false && ledger.oversizeWalkProof !== true
+  const oversizeFallback = ledger.oversizeFallback !== false && !languageShut
   // The fallback-language opt-out closes this tier as it closes the oversized one: a narrowed
   // re-pick that lands on the RAW pass must not turn a pack the full pool never reached into a pick.
   const selectedFilesMeasured = ledger.packSizeBySelectedFiles === true
-  const packTierEnabled = selectedFilesMeasured && !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
+  const packTierEnabled = selectedFilesMeasured && !languageShut
   const measuredOverBand = selectedFilesMeasured ? selectedFilesOverBandHashes(ledger) : new Set()
   // Of those, the ones whose manifest the walk verified: that proof stands in for the oversized
   // tier's listing-identity gate (see `selectedFilesVerified` in verifiedSelection.js).

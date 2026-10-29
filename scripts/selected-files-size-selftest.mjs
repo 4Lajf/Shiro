@@ -373,4 +373,27 @@ assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v15')
   assert.ok(/oversizeFallback: false, confirmListingZeros: false, packSizeBySelectedFiles: false/.test(cascade))
 }
 
+// --- v15, the real case (Issho ni H Shiyo, full-9a17c728): the walk measured `[Abysswalker] ... [1080p][WEB-DL]` above the
+// ceiling by its selected file (`- 01-03`, 2.18 GB for a 19-minute OVA) and verified its manifest, but it is a RAW-pass row and
+// every English row had failed, so the narrowed re-pick's fallback-language opt-out shut the oversized tier and the walk never
+// returned to it. Under walk proof it is de-prioritised, not excluded: the re-pick takes it as the oversized fallback.
+{
+  const issho = { anilistId: 7730, idMal: 7730, aliasOwners: [], displayTitle: 'Issho ni H Shiyo', title: 'Issho ni H Shiyo', english: "Let's Have Sex",
+    enabled: true, behind: 0, rawSearchTitles: ['Issho ni H Shiyo', "Let's Have Sex"], titles: ['Issho ni H Shiyo', 'issho ni h shiyo', "Let's Have Sex", 'let s have sex'],
+    searchQueries: ['issho ni h shiyo', 'let s have sex'], format: 'OVA', episodes: 6, nextEpisode: 1, latestAired: 6, progress: 0, allowedEpisodes: [1],
+    year: 2009, duration: 19, startAirDate: '2009-12-19T15:00:00.000Z' }
+  const hash = '4df025692252b6fee1e9972463f64ef7942969c2'
+  const row = { title: '[Abysswalker] Issho ni H Shiyo! (一緒にHしよっ) [1080p][WEB-DL]', infoHash: hash, seeders: 18, size: 5153960755, kind: 'torrent',
+    host: 'sukebei', guid: 'https://sukebei.nyaa.si/view/4448034', link: 'https://sukebei.nyaa.si/download/4448034.torrent', fallbackLanguage: true, languageLabel: 'Japanese' }
+  const measured = { packSizeBySelectedFiles: true, selectedFilesOverBand: [hash], selectedFilesVerified: [hash], selectedFilesBytesPerEpisode: { [hash]: 2184821999 },
+    fallbackLanguageOversize: false }
+  const strict = await pickAcceptableRelease([{ ...row }], issho, settings(), measured)
+  assert.equal(strict.ok, false, 'v14: the RAW pass of a narrowed re-pick never returns to it')
+  assert.equal(strict.reason, 'over_size_band')
+  const walked = await pickAcceptableRelease([{ ...row }], issho, settings(), { ...measured, oversizeWalkProof: true })
+  assert.equal(walked.ok, true, walked.reason)
+  assert.equal(walked.item.infoHash, hash)
+  assert.equal(walked.pick.sizeFallback.bytesPerEpisode, 2184821999, 'sized by its measured episode download')
+}
+
 console.log('PASS selected-files size: binary bands, settings kept, packs judged by their selected files')

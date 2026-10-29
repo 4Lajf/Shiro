@@ -595,13 +595,13 @@ try {
   const deadOn = deadHashes => async item => deadHashes.includes(item.infoHash)
     ? inspected('verified', { seederScrape: await fetchSeederScrape([item.infoHash], { fetchImpl: mockTracker(item.infoHash, 0) }) })
     : inspected('verified')
-  const walk = async (rows, deadHashes, { withInitial = true } = {}) => {
+  const walk = async (rows, deadHashes, { withInitial = true, ledger = {}, contradicted = [] } = {}) => {
     const items = rows.map(row => ({ ...row }))
-    const initialResult = withInitial ? await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, sizeSettings, {}) : undefined
+    const initialResult = withInitial ? await pickAcceptableRelease(items.map(row => ({ ...row })), sizeTarget, sizeSettings, ledger) : undefined
     const order = []
     const inspect = deadOn(deadHashes)
-    const result = await selectVerifiedRelease({ items, target: sizeTarget, settings: sizeSettings, initialResult, ledger: {},
-      inspectCandidate: async item => { order.push(item.infoHash); return inspect(item) } })
+    const result = await selectVerifiedRelease({ items, target: sizeTarget, settings: sizeSettings, initialResult, ledger,
+      inspectCandidate: async item => { order.push(item.infoHash); return contradicted.includes(item.infoHash) ? inspected('contradicted') : inspect(item) } })
     return { order, result, initialResult }
   }
   // The picker itself: the opt-out shuts the tier only on the fallback-language pass.
@@ -637,8 +637,24 @@ try {
   }
   const rawOversizeOnly = await walk([rawBig], [], { withInitial: false })
   assert.ok(rawOversizeOnly.result.ok && rawOversizeOnly.result.result.pick.sizeFallback, 'a walk that sees the whole pool takes it as the picker does')
+  // v15 (`oversizeWalkProof`): de-prioritised, never excluded. After the English rows fail, the RAW pass's in-band rows are
+  // tried first and its oversized row last, on its files; the picker's own full-pool answer is unchanged.
+  const walkLedger = { oversizeWalkProof: true }
+  assert.ok((await pickAcceptableRelease([{ ...rawBig }], sizeTarget, sizeSettings, { ...walkLedger, fallbackLanguageOversize: false })).pick.sizeFallback)
+  assert.equal((await pickAcceptableRelease([{ ...fit, seeders: 0 }, { ...rawBig }], sizeTarget, sizeSettings, walkLedger)).reason, 'no_seeders')
+  for (const withInitial of [true, false]) {
+    const last = await walk([fit, rawFit, rawBig], [fitHash], { withInitial, ledger: walkLedger, contradicted: [rawFitHash] })
+    assert.deepEqual(last.order, [fitHash, rawFitHash, rawHash], `withInitial=${withInitial}: the oversized RAW row comes after the RAW in-band row`)
+    assert.ok(last.result.ok && last.result.result.pick.sizeFallback)
+    const ambiguous = await walk([fit, rawBig], [fitHash, rawHash], { withInitial, ledger: walkLedger })
+    assert.deepEqual(ambiguous.order, [fitHash, rawHash])
+    assert.equal(ambiguous.result.ok, false, 'a dead oversized RAW release is still refused')
+  }
+  // An in-band RAW row that verifies is never displaced.
+  const rawFirst = await walk([fit, rawFit, rawBig], [fitHash], { ledger: walkLedger })
+  assert.deepEqual(rawFirst.order, [fitHash, rawFitHash])
 } finally { globalThis.fetch = productionFetch }
-console.log('A narrowed re-pick on the RAW pass keeps the oversized tier shut when the full pool held an English release.')
+console.log('A narrowed re-pick on the RAW pass keeps the oversized tier shut when the full pool held an English release (v15 walk proof: tried last).')
 
 globalThis.fetch = async () => { throw new Error('No network in production oversize health regression') }
 try {
