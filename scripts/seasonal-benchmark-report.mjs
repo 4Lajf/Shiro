@@ -74,6 +74,7 @@ import {
   extrasParentMedia,
   ownEpisodeRenumbering,
   ownMappedEpisode,
+  parentSpecialEpisodeTitles,
   targetCalendarFacts,
   preferredSearchEpisode,
   priorPartOffset,
@@ -82,7 +83,6 @@ import {
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from '../common/modules/seasonal/grab/episodeMapping.js'
-import { parentSpecialEpisodeTitles } from '../common/modules/seasonal/grab/parentSpecial.js'
 import {
   CURATED_SIZE_REPLAY_OUTCOMES,
   CURATED_SIZE_REPLAY_REQUEST_METHOD,
