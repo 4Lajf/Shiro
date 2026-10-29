@@ -190,7 +190,8 @@ const megazone = show('1935')
   assert.equal(audit.match(/oversizeWalkProof: true/g)?.length, 2, 'the probe cascade and the walk ledger')
   assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v28'"))
   const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  assert.ok(/oversizeFallback: false, confirmListingZeros: false, packSizeBySelectedFiles: false/.test(cascade))
+  // the seeder lever's public second opinion rides in the same preflight opt-out (integration of 2026-10-29)
+  assert.ok(/oversizeFallback: false, confirmListingZeros: false, (confirmListingZerosPublic: false, )?packSizeBySelectedFiles: false/.test(cascade))
 }
 
 console.log('PASS oversized walk: releases above the size setting ranked last, proven by the walk\'s manifest check')
