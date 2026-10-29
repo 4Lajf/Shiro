@@ -197,6 +197,7 @@ const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/
 const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
   DEFAULT_CLIENT_SCRAPE_TRACKERS } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
+const { peerSeedAvailability } = await import('../common/modules/seasonal/grab/peerSeed.js')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
@@ -5114,8 +5115,8 @@ function normalizeTorrentManifest (parsed) {
 }
 
 /** Read an exact saved torrent only for the alternate UDP receipt's announce binding. */
-function udpTorrentPayload (progressDir, record) {
-  if (!torrentBoundReceipt(record?.seederScrape)) return null
+function udpTorrentPayload (progressDir, record, { peerSeed = false } = {}) {
+  if (!(peerSeed ? record?.peerSeed : torrentBoundReceipt(record?.seederScrape))) return null
   const stored = String(record.torrentEvidencePath || '').replace(/\\/g, '/')
   if (!stored || path.isAbsolute(stored) || stored.split('/').some(part => !part || part === '.' || part === '..')) return null
   const base = path.resolve(progressDir)
@@ -6832,9 +6833,22 @@ for (const entry of rowEntries) {
   if (metadataFailureDeclared !== metadataProofRetryable) {
     summary.integrity.metadataFailureStatusMismatchIds.push(id)
   }
+  // No count from the listing or any tracker: a peer-seed-v1 receipt (a peer holding every piece of the selected files),
+  // re-derived here from its raw peer bytes against the saved torrent, is the live swarm's proof.
+  let peerMeasured = false
+  if (selectedSeeders == null && fileRecord?.peerSeed) {
+    const torrentPayload = udpTorrentPayload(args.dir, fileRecord, { peerSeed: true })
+    const peers = torrentPayload ? await peerSeedAvailability(fileRecord.peerSeed, selected.infoHash, torrentPayload, fileRecord.deliverySelectedFileIndexes) : null
+    if (peers?.status === 'measured_live') {
+      selectedSeeders = peers.seeders
+      peerMeasured = true
+    }
+  }
+  const finalityVerdict = peerMeasured ? 'verified_peer_seed' : trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders'
+  const finalityReason = peerMeasured ? 'peer_held_selected_pieces' : trackerMeasured ? 'tracker_measured_live_seeders' : 'source_measured_live_seeders'
   const operationalFinalityVerified = !(
-    operationalFinality?.verdict !== (trackerMeasured ? 'verified_tracker_seeders' : 'verified_measured_seeders') ||
-    operationalFinality?.reason !== (trackerMeasured ? 'tracker_measured_live_seeders' : 'source_measured_live_seeders') ||
+    operationalFinality?.verdict !== finalityVerdict ||
+    operationalFinality?.reason !== finalityReason ||
     !(Number.isFinite(selectedSeeders) && selectedSeeders > 0) ||
     Number(operationalFinality?.seeders) !== selectedSeeders
   )

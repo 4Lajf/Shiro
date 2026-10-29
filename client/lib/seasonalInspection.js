@@ -8,6 +8,7 @@ import { inspectCandidateManifest } from '../../common/modules/seasonal/grab/can
 import { fetchCatalogReferencePage } from './catalogReferenceFetch.js'
 import { seederAvailability, privateTrackerOnly } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { fetchAnnounceScrape } from './announceScrape.js'
+import { fetchPeerSeedReceipt } from './peerSeedProbe.js'
 import { ANIMETOSHO_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
 
 export const INSPECTION_DIRECT_TIMEOUT_MS = 30_000
@@ -134,7 +135,7 @@ export function inspectPeerMetadata (client, hash, magnet, { signal, timeoutMs =
 export async function inspectSeasonalCandidate (client, { item, target, matchedEpisode }, {
   signal, fetchImpl = fetchTorrentMetadataNative, catalogFetchImpl = fetchCatalogReferencePage,
   directTimeoutMs = INSPECTION_DIRECT_TIMEOUT_MS, peerTimeoutMs = INSPECTION_PEER_TIMEOUT_MS,
-  announceScrapeImpl = fetchAnnounceScrape
+  announceScrapeImpl = fetchAnnounceScrape, peerSeedImpl = fetchPeerSeedReceipt
 } = {}) {
   const hash = selectedTorrentV1InfoHash(item)
   if (!hash) return { verification: { verdict: 'unavailable' }, reason: 'invalid_candidate_hash' }
@@ -188,6 +189,16 @@ export async function inspectSeasonalCandidate (client, { item, target, matchedE
       } catch { /* Optional tracker failure retains the original unknown observation. */ }
     }
   }
+  // Still no tracker counting a seeder: the swarm is asked from its peers (peer-seed-v1, the client's own DHT included).
+  let peerSeed = null
+  if (inspection.verification?.verdict === 'verified' && item.seeders == null && !privateTrackerOnly(bytes) &&
+      ['unmeasured', 'measurement_missing', 'scrape_failed'].includes((await seederAvailability(item, alternateReceipt || item.seederScrape,
+        new Uint8Array(bytes))).status)) {
+    try {
+      peerSeed = await peerSeedImpl(new Uint8Array(bytes), hash, { signal, clientTrackers: client.settings?.trackers, dht: client.dht || null,
+        fileIndexes: inspection.deliverySelectedFileIndexes })
+    } catch { /* No receipt retains the unknown observation. */ }
+  }
   return { ...inspection, preparedPayload: new Uint8Array(bytes), metadataResolver: { ...resolved, payload: undefined },
-    ...(alternateReceipt ? { seederScrape: alternateReceipt } : {}) }
+    ...(alternateReceipt ? { seederScrape: alternateReceipt } : {}), ...(peerSeed ? { peerSeed } : {}) }
 }

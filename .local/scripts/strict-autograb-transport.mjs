@@ -2104,7 +2104,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * error says `servedRetryable: false`). A 2xx is served only when `validate(bytes)` returns
    * null (else it is retried, like an unparsable body); 408 / 425 / 429 / 5xx are retried; any
    * other status is a definitive answer the caller judges. Resolves the final Response.
-   * @param {{ method: 'MAGNET' | 'UDP' | 'GET', url: string, kind: string, pacingHost?: string,
+   * @param {{ method: 'MAGNET' | 'UDP' | 'GET' | 'PEER', url: string, kind: string, pacingHost?: string,
    *   operate: (signal: AbortSignal) => Promise<{ status: number, bytes: Uint8Array }>,
    *   validate?: (bytes: Uint8Array) => string | null, callerSignal?: AbortSignal | null,
    *   freshness?: boolean, unansweredAfterMs?: number | null }} spec  `freshness`: a measurement of now (a
@@ -2130,6 +2130,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     let host = 'out-of-run'
     try { host = new URL(rawUrl).hostname.toLowerCase() || verb.toLowerCase() } catch (_) {}
     if (verb === 'MAGNET') host = 'magnet'
+    if (verb === 'PEER') host = 'peer'
     const record = {
       id: log.requests.length + 1,
       host,

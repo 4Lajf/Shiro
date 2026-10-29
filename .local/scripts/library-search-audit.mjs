@@ -37,6 +37,8 @@ import { fetchSeederScrape, seederScrapeRequestUrls, validateSeederScrapeReceipt
   privateTrackerOnly, seederAvailability, announceScrapeTrackers, announceScrapeUrl, decodeScrapeCounts, PUBLIC_SCRAPE_MAX_HASHES } from '../../common/modules/seasonal/grab/seederScrape.js'
 import { hydrateSeeders } from '../../common/modules/seasonal/grab/hydrateSeeders.js'
 import { fetchAnnounceScrape, fetchPublicScrape, nativeScrapeGet, udpExchange } from '../../client/lib/announceScrape.js'
+import { fetchPeerSeedReceipt } from '../../client/lib/peerSeedProbe.js'
+import { PEER_SEED_VERSION, peerSeedAvailability, validatePeerSeedReceipt } from '../../common/modules/seasonal/grab/peerSeed.js'
 import dns from 'node:dns'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -3105,6 +3107,62 @@ function strictAnnounceClientTrackers () {
  * refused before any tracker is asked, as `fetchAnnounceScrape` does.
  * @param {Uint8Array} payload @param {string} infoHash
  */
+/** The DHT a live probe asks for a swarm's peers (peer-seed-v1): one per process, warmed once (the default bootstrap list never
+ * fills its table from here; these nodes answer). */
+let peerSeedDhtReady = null
+function peerSeedDht () {
+  peerSeedDhtReady ||= (async () => {
+    const { default: DHT } = await import('bittorrent-dht')
+    const dht = new DHT({ bootstrap: ['router.bittorrent.com:6881', 'router.utorrent.com:6881', 'dht.transmissionbt.com:6881',
+      'dht.libtorrent.org:25401', 'dht.aelitis.com:6881'] })
+    dht.on('warning', () => {})
+    dht.on('error', () => {})
+    await new Promise(resolve => dht.listen(0, resolve))
+    await new Promise(resolve => { dht.once('ready', resolve); setTimeout(resolve, 30000).unref?.() })
+    for (let lookup = 0; lookup < 3; lookup++) {
+      await new Promise(resolve => { const timer = setTimeout(resolve, 15000); dht.lookup(Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(20))).toString('hex'), () => { clearTimeout(timer); resolve() }) })
+    }
+    dht.socket?.unref?.()
+    return dht
+  })().catch(() => null)
+  return peerSeedDhtReady
+}
+
+/**
+ * The delivery walk's peer-seed-v1 receipt for a file-verified torrent no tracker counted (`fetchPeerSeedReceipt`), as one
+ * served operation (transport v11): asked once per row (a measurement of now), recorded whole, and replayed from the store by
+ * a pinned rerun and the report's re-execution. Without a store (the app's own path, a v10 run) it is the plain probe.
+ * @param {Uint8Array} payload @param {string} infoHash @param {number[]} fileIndexes
+ */
+async function strictPeerSeed (payload, infoHash, fileIndexes) {
+  const hash = String(infoHash || '').toLowerCase()
+  const files = [...new Set((fileIndexes || []).filter(Number.isInteger))].sort((a, b) => a - b)
+  if (!/^[a-f0-9]{40}$/.test(hash) || !files.length) return null
+  if (!strictAnswerStore || !strictServedOperationsActive()) {
+    return fetchPeerSeedReceipt(payload, hash, { fileIndexes: files, dht: await peerSeedDht() })
+  }
+  const response = await strictAutoGrabTransport.servedOperation({
+    method: 'PEER',
+    url: `peer://${hash}/seed?torrent=${sha256(Buffer.from(payload))}&files=${files.join(',')}`,
+    kind: 'peer_seed',
+    freshness: true,
+    operate: async () => {
+      const receipt = await fetchPeerSeedReceipt(payload, hash, { fileIndexes: files, dht: await peerSeedDht() })
+      if (!receipt) throw Object.assign(new Error('peer_seed_refused'), { servedRetryable: false })
+      return { status: 200, bytes: Buffer.from(JSON.stringify(receipt)) }
+    },
+    validate: (bytes) => {
+      try {
+        const receipt = JSON.parse(Buffer.from(bytes).toString('utf8'))
+        return receipt?.version === PEER_SEED_VERSION && receipt.hash === hash ? null : 'parse:peer_seed_invalid'
+      } catch { return 'parse:peer_seed_invalid' }
+    }
+  })
+  if (response.status !== 200) return null
+  const receipt = JSON.parse(Buffer.from(await response.arrayBuffer()).toString('utf8'))
+  return (await validatePeerSeedReceipt(receipt, hash, payload, files)).ok ? receipt : null
+}
+
 async function strictAnnounceScrape (payload, infoHash) {
   const store = strictAnswerStore
   const hash = String(infoHash || '').toLowerCase()
@@ -5176,6 +5234,14 @@ async function strictOperationalFinality (selected, inspection, progressDir = nu
       trackerMeasured = true
     }
   }
+  // No tracker count: a peer-seed-v1 receipt showing a peer that holds every piece of the selected files (validated against
+  // the raw torrent) is the live swarm's proof.
+  if ((seeders == null || !Number.isFinite(seeders)) && inspection?.peerSeed && progressDir && inspection.torrentEvidencePath) {
+    let payload = null
+    try { payload = new Uint8Array(fs.readFileSync(path.join(progressDir, inspection.torrentEvidencePath))) } catch {}
+    const peers = payload ? await peerSeedAvailability(inspection.peerSeed, selected.infoHash, payload, inspection.deliverySelectedFileIndexes) : null
+    if (peers?.status === 'measured_live') return { verdict: 'verified_peer_seed', reason: 'peer_held_selected_pieces', seeders: peers.seeders }
+  }
   if (seeders == null || !Number.isFinite(seeders)) {
     return {
       verdict: 'unproven',
@@ -5428,8 +5494,21 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
           } catch { alternateReceipt = null }
         }
       }
+      // Still no tracker counting a seeder: the swarm's peers are asked (peer-seed-v1), as the app asks them.
+      let peerSeed = null
+      if (preparedPayload && inspection.verification?.verdict === 'verified' && hydrated.seeders == null && !privateTrackerOnly(preparedPayload) &&
+          ['unmeasured', 'measurement_missing', 'scrape_failed'].includes((await seederAvailability(hydrated, alternateReceipt || hydrated.seederScrape,
+            preparedPayload, torrentBoundReceipt(alternateReceipt) ? { asOfMs: Date.parse(alternateReceipt.finishedAt) } : undefined)).status)) {
+        try {
+          peerSeed = await strictPeerSeed(preparedPayload, item.infoHash, inspection.deliverySelectedFileIndexes)
+        } catch (error) {
+          if (strictDeferredError(error)) throw error
+          peerSeed = null
+        }
+      }
       return { ...inspection, ...(preparedPayload ? { preparedPayload } : {}),
-        ...((alternateReceipt || hydrated.seederScrape) ? { seederScrape: alternateReceipt || hydrated.seederScrape } : {}) }
+        ...((alternateReceipt || hydrated.seederScrape) ? { seederScrape: alternateReceipt || hydrated.seederScrape } : {}),
+        ...(peerSeed ? { peerSeed } : {}) }
     }
   })
   const attempts = selection.attempts.map(attempt => {
