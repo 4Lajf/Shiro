@@ -80,7 +80,7 @@ const inspections = new Map([
   assert.match(read('../common/modals/torrent/components/TorrentResults.svelte'), /possiblyInaccurateWhy\(result\.rejectReason, result\.uncertainties\)/)
   // The report reads the bucket only off a walk its replay confirmed.
   const report = read('./seasonal-benchmark-report.mjs')
-  assert.match(report, /if \(privateOut\.records\.length\) rowPrivatelyAvailable = privateOut\.records\n\s+rowWalkConfirmed = true/)
+  assert.match(report, /if \(privateOut\.records\.length\) rowPrivatelyAvailable = privateOut\.records\r?\n\s+rowWalkConfirmed = true/)
   assert.match(report, /if \(binary\.state === 'NOT_PASS' && rowWalkConfirmed\) \{/)
   assert.doesNotMatch(report, /function (possiblyInaccurateCandidates|walkUnprovenReason)\b/)
 }
