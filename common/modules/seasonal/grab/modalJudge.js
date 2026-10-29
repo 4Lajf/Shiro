@@ -314,7 +314,14 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   const inPool = new Set(unprovenRows.map((row) => String(row.item.infoHash || '').toLowerCase()))
   for (const [infoHash, { reason, record }] of unprovenByHash) {
     if (!record || inPool.has(infoHash)) continue
-    unprovenRows.push({ item: { title: record.title || infoHash, infoHash, size: record.size, seeders: record.seeders }, parsed: null, reject: reason })
+    const item = { title: record.title || infoHash, infoHash, size: record.size, seeders: record.seeders }
+    // Parsed like every search row: the card and the resolution filter read the parse.
+    let parsed = null
+    try {
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
+      if (parsed) parsed = { ...parsed, raw: { ...(parsed.raw || {}), file_name: item.title } }
+    } catch {}
+    unprovenRows.push({ item, parsed, reject: reason })
   }
   const nearMisses = [...possiblePool.filter((row) => row.reject === ALWAYS_SURFACED_REJECT),
     ...possiblePool.filter((row) => row.reject !== ALWAYS_SURFACED_REJECT)].slice(0, POSSIBLE_MATCH_CAP)

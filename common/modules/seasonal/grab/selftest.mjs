@@ -11770,6 +11770,9 @@ console.log('possibly inaccurate')
     assert.equal(pack?.rejectReason, 'oversized_unproven')
     assert.equal(possiblyInaccurateBadge(pack.rejectReason), 'Pack too big and unproven')
     assert.match(pack.link, /^magnet:\?xt=urn:btih:d{40}/, 'downloadable by hand from its hash')
+    // Parsed like a search row: the component's resolution filter and the card read the parse.
+    assert.equal(pack.parseObject?.raw?.file_name, 'Some Show S1 BD Box')
+    assert.ok(pack.parseObject?.anime_title || pack.parseObject?.animeTitle, 'the recorded title is parsed')
     assert.equal(pack.type, 'alt')
     assert.equal(rows.find((r) => r.type === 'best')?.hash, hex('a'), 'the list is ranked as without the record')
     // A malformed record (bad hash, a reason the walk never records) is dropped, not shown.
