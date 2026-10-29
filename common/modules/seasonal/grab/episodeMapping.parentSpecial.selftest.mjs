@@ -18,7 +18,8 @@ const row = (title, { airdate = '', airDate, length, season, episode, eid = 100,
 // a run of two from there (`Angel Beats! Tokubetsu-hen`: S2 `Stairway to Heaven`, S3 `Hell's Kitchen`; S1 is a 3-minute epilogue).
 const angelParent = parentEdge(6547, 'Angel Beats!')
 const angelRecord = parentRecord(6547, 6564, {
-  1: row('Departure', { airdate: '2010-04-03', length: 25 }),
+  1: row('Departure to the Afterlife', { airdate: '2010-04-03', length: 25 }),
+  13: row('Graduation Day Arrives', { airdate: '2010-06-26', length: 25 }),
   S1: row('Another Epilogue', { airdate: '2010-12-22', length: 3, eid: 126387 }),
   S2: row('Stairway to Heaven', { airdate: '2010-12-04', airDate: '2010-12-22', length: 25, season: 0, episode: 1, eid: 126311 }),
   S3: row('Hell`s Kitchen', { airdate: '2015-06-24', length: 30, season: 0, episode: 3, eid: 164820 }),
@@ -42,6 +43,9 @@ assert.deepEqual(titles.own, ['anotherepilogue'])
 assert.ok(titles.other.includes('stairwaytoheaven') && titles.other.includes('weeklytorostation29angelbeatsjoint'))
 assert.ok(!('extras' in titles) && !('through' in titles), 'the parent keys number none of the entry\'s own')
 assert.equal(parentSpecialEpisodeTitles(epilogue, null, angelRecord, 2), null)
+// The parent's regular episodes count within the broadcast half-year around the special only (key 13 six months before it, key 1
+// eight and a half).
+assert.ok(titles.other.includes('graduationdayarrives') && !titles.other.includes('departuretotheafterlife'))
 
 // A TVDB number on a row TVDB merged onto a regular episode (season 1) is no special number.
 const toro = media({ romaji: 'Angel Beats! Shuukan Toro Station', synonyms: ['Weekly Toro Station 29: Angel Beats! Joint'], start: '2010-05-21', duration: 25, parent: angelParent })

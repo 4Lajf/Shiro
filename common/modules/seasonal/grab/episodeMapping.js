@@ -1665,9 +1665,16 @@ export function parentSpecialEpisodeTitles (media, mappings, parentMappings, epi
   if (Number(episode) !== 1) return null
   const identity = parentSpecialIdentity(media, mappings, parentMappings)
   if (!identity) return null
-  // The parent's other rows under keys no reader takes for the entry's own episodes or AniDB specials.
-  const rows = { 1: parentMappings.episodes[identity.key] }
-  for (const [key, row] of Object.entries(parentMappings.episodes)) if (key !== identity.key) rows[`P${key}`] = row
+  // The parent's other rows under keys no reader takes for the entry's own episodes or AniDB specials: every other special, and the
+  // regular episodes of the broadcast half-year around the special's air date (`episodeTitleKeys`' own window; a long run's thousand
+  // titles are no confusion of this special's).
+  const special = parentMappings.episodes[identity.key]
+  const aired = Date.parse(episodeRowAirDate(special) || '')
+  const near = (row) => Math.abs(Date.parse(episodeRowAirDate(row) || '') - aired) <= EPISODE_TITLE_WINDOW * 7 * DAY_MS
+  const rows = { 1: special }
+  for (const [key, row] of Object.entries(parentMappings.episodes)) {
+    if (key !== identity.key && (!/^\d+$/.test(key) || near(row))) rows[`P${key}`] = row
+  }
   const titles = episodeTitleKeys({ episodes: rows }, 1)
   if (!titles?.own?.length) return null
   return { own: titles.own, ...(titles.parts ? { parts: titles.parts } : {}), other: titles.other }
