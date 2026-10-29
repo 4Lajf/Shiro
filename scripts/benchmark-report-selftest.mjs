@@ -2121,7 +2121,13 @@ function reportFileProof (tamper, opts = {}) {
         const unsafeInfo = bencode.decode(rawTorrent).info
         const executable = `install-${index}.exe`
         if (opts.availabilityRetry) unsafeInfo.comment = Buffer.from(`availability-${index}`)
-        else unsafeInfo.files.push({ length: 1, path: [Buffer.from(executable)] })
+        else {
+          // The episode itself is an executable (`- 01.mkv.exe`): nothing can be delivered with it left out, so the
+          // all-files veto stands. An executable beside a real episode is left out instead (refusal audit N2).
+          const video = unsafeInfo.files.find(file => Buffer.from(file.path.at(-1)).toString() === primaryFileName)
+          video.path = [...video.path.slice(0, -1), Buffer.from(`${primaryFileName}.exe`)]
+          unsafeInfo.files.push({ length: 1, path: [Buffer.from(executable)] })
+        }
         const unsafeTorrent = toTorrentFile({ info: unsafeInfo })
         const unsafeHash = createHash('sha1').update(bencode.encode(unsafeInfo)).digest('hex')
         const first = JSON.parse(JSON.stringify(selection.deliverySelection.attempts[0]).replaceAll(infoHash, unsafeHash))
@@ -2130,7 +2136,11 @@ function reportFileProof (tamper, opts = {}) {
         first.selected.strictCandidateInput.seeders = first.selected.seeders
         first.pick.ranked[0].seeders = first.selected.seeders
         const record = first.selectedFileVerification
-        if (!opts.availabilityRetry) record.manifest.files.push({ path: `${torrentName}/${executable}`, length: 1 })
+        if (!opts.availabilityRetry) {
+          const video = record.manifest.files.find(file => file.path.endsWith(`/${primaryFileName}`))
+          video.path = `${video.path}.exe`
+          record.manifest.files.push({ path: `${torrentName}/${executable}`, length: 1 })
+        }
         record.manifestSha256 = sha256(JSON.stringify(record.manifest))
         record.torrentSha256 = sha256(unsafeTorrent)
         record.torrentBytes = unsafeTorrent.byteLength
@@ -2376,7 +2386,7 @@ function reportFileProof (tamper, opts = {}) {
         const expected = { deadline: 'delivery_unavailable', unavailable: 'delivery_unavailable', dead: 'dead_swarm',
           unproven: 'delivery_unproven', contradicted: 'contradicted_delivery', unsafe: 'unsafe_torrent' }[outcome]
         // 'unproven', 'contradicted' and 'unsafe' come from the in-band torrent's own files
-        // (opts.primaryFileName, opts.dangerousTorrent); derive the class from that real
+        // (opts.primaryFileName); derive the class from that real
         // manifest proof exactly as the replay will, so the fixture cannot drift silently.
         if (['unproven', 'contradicted', 'unsafe'].includes(outcome)) {
           const proof = first.selectedFileVerification.verification
@@ -2670,6 +2680,8 @@ function checkMetadataLedgerEvidence () {
 const OVERSIZE_HOLD_UNPROVEN_FILE = 'Example Saga S02 - NCOP.mkv'
 // The only file the delivery plan can select is not a video: a contradicted manifest.
 const OVERSIZE_HOLD_CONTRADICTED_FILE = 'Example Saga S02 - 01.txt'
+// The episode itself an executable: no file can be delivered with it left out, so the all-files veto stands.
+const EXECUTABLE_EPISODE_FILE = 'Example Saga S02 - 01.mkv.exe'
 function checkOversizeHoldEvidence () {
   const base = { verifiedDelivery: true, seederProfile: true, v8Profile: true }
   const replayIssues = report => [...Object.values(report.integrity.strictReplayIssues || {}).flat(),
@@ -2711,7 +2723,7 @@ function checkOversizeHoldEvidence () {
       attempts.length > 0 && forged.rows[0].verdict === 'NOT_PASS' && forged.rows[0].possiblyInaccurate === undefined &&
       forged.verdicts.possiblyInaccurate === 0)
   }
-  for (const [outcome, extra] of [['dead', {}], ['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { dangerousTorrent: true }]]) {
+  for (const [outcome, extra] of [['dead', {}], ['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { primaryFileName: EXECUTABLE_EPISODE_FILE }]]) {
     const taken = run(outcome, extra, 'taken')
     if (replayIssues(taken).length) diagnose(`taken ${outcome}`, taken)
     check(`v8 replay opens the oversized tier after an in-band ${outcome} attempt`,
@@ -2724,7 +2736,7 @@ function checkOversizeHoldEvidence () {
   // in-band row the picker accepts is still in the pool: the replay must refuse the taken
   // tail and accept the strict refusal. A hashless row the strict picker refuses (here a
   // listed-dead one) holds nothing.
-  for (const [outcome, extra] of [['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { dangerousTorrent: true }]]) {
+  for (const [outcome, extra] of [['contradicted', { primaryFileName: OVERSIZE_HOLD_CONTRADICTED_FILE }], ['unsafe', { primaryFileName: EXECUTABLE_EPISODE_FILE }]]) {
     const held = run(outcome, { ...extra, hashlessInBand: true }, 'refused')
     if (replayIssues(held).length) diagnose(`hashless hold ${outcome}`, held)
     check(`v8 replay keeps the strict ceiling after an in-band ${outcome} attempt while a hashless in-band row survives`,
@@ -4383,9 +4395,16 @@ check('worker proof truncation does not redefine a hash-pinned provider-selected
         ?.includes('runtime_mapping_worker_selected_files_mismatch')
   })())
 
-check('a dangerous file anywhere in the raw torrent vetoes an otherwise correct delivery',
+check('a dangerous file outside the delivery plan is left out: the selected episode still certifies',
   (() => {
     const report = reportFileProof(null, { dangerousTorrent: true })
+    return report.frozenEvidenceReady === true && report.counts.certifiedSelections === 1 &&
+      report.integrity.selectedTorrentSafetyRejectedIds.length === 0 && report.counts.selectedTorrentSafetyRejected === 0
+  })())
+
+check('an episode that is itself an executable vetoes the torrent',
+  (() => {
+    const report = reportFileProof(null, { primaryFileName: EXECUTABLE_EPISODE_FILE })
     return report.frozenEvidenceReady === false &&
       report.integrity.selectedTorrentSafetyRejectedIds.includes(1) &&
       report.counts.selectedTorrentSafetyRejected === 1
@@ -4945,7 +4964,7 @@ check('verified selection profile independently accepts its first delivery',
   reportFileProof(null, { verifiedDelivery: true }).counts.certifiedSelections === 1)
 check('verified selection rejects an unsafe first swarm and independently accepts the second',
   reportFileProof(null, { verifiedDelivery: true, verifiedRetry: true }).counts.certifiedSelections === 1)
-const allRejectedReport = reportFileProof(null, { verifiedDelivery: true, verifiedAllRejected: true, dangerousTorrent: true })
+const allRejectedReport = reportFileProof(null, { verifiedDelivery: true, verifiedAllRejected: true, primaryFileName: EXECUTABLE_EPISODE_FILE })
 check('exhausted unsafe attempts remain a valid no-selection outcome', allRejectedReport.counts.noSelection === 1 && allRejectedReport.integrity.strictPickerReplayMismatchIds.length === 0)
 for (const [label, mutate] of [
   ['omitted failed first attempt', ledger => { ledger.attempts.shift(); ledger.initialSelectedCandidateIndex = 1; ledger.finalAttemptIndex = 0 }],

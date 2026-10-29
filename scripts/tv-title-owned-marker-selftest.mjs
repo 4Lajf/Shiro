@@ -27,7 +27,9 @@ for (const name of ['[Group] Unit Special 12 - Other Bureau - 01 [1080p]',
 }
 assert.equal((await pickAcceptableRelease([candidate('[Group] Unit Special 12 - Control Bureau - 02 [1080p]')], target, settings)).ok, false)
 assert.equal((await pickAcceptableRelease([candidate(release.title, { seeders: 0 })], target, settings)).reason, 'no_seeders')
-assert.equal((await pickAcceptableRelease([candidate(release.title, { trusted: false })], target, settings)).reason, 'not_trusted')
+// An untrusted copy is taken last (refusal audit N3), or refused under untrustedDownloads 'never'.
+assert.equal((await pickAcceptableRelease([candidate(release.title, { trusted: false })], target, settings)).pick?.untrustedLast, true)
+assert.equal((await pickAcceptableRelease([candidate(release.title, { trusted: false })], target, { ...settings, untrustedDownloads: 'never' })).reason, 'not_trusted')
 const oversizedRelease = candidate(release.title, { size: 2e9 })
 assert.equal((await pickAcceptableRelease([oversizedRelease], target, settings, { oversizeFallback: false })).reason, 'over_size_band')
 const oversizedPick = await pickAcceptableRelease([oversizedRelease], target, settings)

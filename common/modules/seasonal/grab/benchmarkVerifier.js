@@ -27,7 +27,7 @@ import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js
 import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
-import { findDangerousTorrentFiles } from '../../torrentSafety.js'
+import { dangerousTorrentFileIndexes, findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { catalogReferenceTarget, readCatalogReference, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
 import { sizeBandCeilingBytes, episodeMinutesForSize } from './variety.js'
@@ -234,11 +234,27 @@ const OWN_FORMAT_WORD = { OVA: /\b(?:ova|oad|oav)\b/i, ONA: /\bona\b/i, SPECIAL:
 // Where a line's work name ends and its episode begins.
 const EPISODE_MARKER = /\s[-–—~]\s*(?:\d|(?=(?:sp\d{1,2}|specials?|ova|oad)\b))|\bS\d{1,2}E\d|\b(?:EP?|Episode|Ep\.)\s*\d|\s#\d|\s\d{1,4}(?:v\d+)?(?=\s*(?:[-–—[(]|$))/i
 
+// An item a package lists beside another (`S1`, `Season 2`, `2nd Season`, `TV Series`, `Movies`, `OVAs`, `Specials`, `SP`, `Extras`).
+const LIST_ITEM = String.raw`(?:S\d{1,2}(?:\s*[-~]\s*S?\d{1,2})?|seasons?\s*\d{1,2}(?:\s*[-~]\s*\d{1,2})?|\d{1,2}(?:st|nd|rd|th)\s+seasons?|tv(?:\s+series)?|series|movies?|films?|ova[sv]?|oads?|onas?|specials?|sps?|extras?|bonus(?:es)?)`
+const LIST_ITEM_AFTER = new RegExp(String.raw`^\s*(?:[+&,]|and\b)\s*${LIST_ITEM}(?![\p{L}\d])`, 'iu')
+const LIST_ITEM_BEFORE = new RegExp(String.raw`(?<![\p{L}\d])${LIST_ITEM}\s*(?:,|\band)\s*$`, 'iu')
+/**
+ * Whether the word at `index` (`length` long) of `line` is an item of an enumerated list, what a package holds rather than the
+ * work it names: joined on with `+` / `&` (`Show S01 + OVA`, `S01-09+Movies`, `main+AAC commentary`), joined to a list item after
+ * it (`(Special + S1-S2 + OVA)`, `Movie+OVA`) or before or after it by a comma or `and` (`Complete Movie, OVA, TV Series`,
+ * `Movies and Specials`).
+ * A `+` closing a word is part of a name (`Disney+`, `DD+`).
+ */
+function listedItem (line, index, length) {
+  const before = line.slice(0, index)
+  return /[+&]$/.test(before) || /(?:^|[^A-Za-z])[+&]\s*(?:\S+\s+){0,3}$|[+&](?=[^\s+&])\S*\s+(?:\S+\s+){0,2}$/.test(before) ||
+    LIST_ITEM_AFTER.test(line.slice(index + length)) || LIST_ITEM_BEFORE.test(before)
+}
+
 /**
  * A work-kind word in `line` a series or film target neither is nor is named with, else null.
- * Extras are judged by ownership. A word joined on with `+` / `&` lists what else a package holds
- * (`Show S01 + OVA`, `S01-09+Movies`, `main+AAC commentary`); the files it selects are judged on their own.
- * A `+` closing a word is part of a name (`Disney+`, `DD+`).
+ * Extras are judged by ownership. A word that is an item of a list (`listedItem`: `Show S01 + OVA`, `(Special + S1-S2 + OVA)`,
+ * `Movie, OVA, TV Series`) lists what else a package holds; the files it selects are judged on their own.
  * - `named`: the word names the work, before the episode (`Show OVA - 03`, `[Side Story] Show S02E01`);
  * - `alone`: after the episode, in a bracket (`Show - 03 [Side Story]`, `- 01 [2 Hours Special]`) or
  *   standing alone, only numbers and tags beside it (`Show S02E01 OVA`, `Show - 01 - Special`): the
@@ -263,7 +279,6 @@ function unownedWorkKind (line, target, extraNotes = false) {
   }
   // A numbered extra's own format word names it (`- 18 - OVA`).
   const own = OWN_WORK_KIND[formatOf(target)] || (afterOnly ? OWN_FORMAT_WORD[formatOf(target)] : undefined)
-  const listed = (before) => /[+&]$/.test(before) || /(?:^|[^A-Za-z])[+&]\s*(?:\S+\s+){0,3}$|[+&](?=[^\s+&])\S*\s+(?:\S+\s+){0,2}$/.test(before)
   // A word the target's own names hold (`Show Gaiden: Subtitle` spelled with other particles) is
   // its own; a word of another script, any own name holding it (`<native title>外伝`).
   const titles = allTargetTitles(target)
@@ -295,8 +310,8 @@ function unownedWorkKind (line, target, extraNotes = false) {
   const titledPhrase = !!phrase && [...ownTitles, ...(ownTitles.length > 1 ? [ownTitles.join('')] : [])].some((title) => phraseNamesTitle(phrase, title, target?.episodeTitles?.parts))
   const titled = (m) => titledPhrase && m.index >= phrase.start && m.index < phrase.end && foldAlnum(m[0]).length >= 4 &&
     !/[[(][^\])]*$/.test(masked.slice(0, m.index)) && ownTitles.some((title) => title.includes(foldAlnum(m[0])))
-  const bonus = !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listed(masked.slice(0, m.index)))
-  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0]) || bonus.includes(m)) && !own?.test(m[0]) && !listed(masked.slice(0, m.index)) &&
+  const bonus = !marker ? [] : [...masked.matchAll(BONUS_KIND)].filter((m) => m.index > marker.index && !listedItem(masked, m.index, m[0].length))
+  const kinds = [...masked.matchAll(WORK_KIND), ...masked.matchAll(DVD_ANIMATION), ...bonus].filter(m => (!extraNotes || EXTRA_NOTE_WORD.test(m[0]) || bonus.includes(m)) && !own?.test(m[0]) && !listedItem(masked, m.index, m[0].length) &&
     !(ownWord(m[0]) && !(marker && m.index >= marker.index) && !labels(m)) && !(m.index < lead && NOTE_WORD.test(m[0])) && !titled(m))
   if (!afterOnly && kinds.some((m) => !bonus.includes(m) && (!marker || m.index < marker.index || labels(m)))) return 'named'
   const words = (text) => text.split(/[\s\-–—~:,.]+/).filter(Boolean)
@@ -1098,9 +1113,35 @@ function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, publ
   const based = (titles) => (titles || []).some((title) => latinProjection(title) == null && canonicalTitle(title).base === leadBase)
   const prequel = leadBase && relatedOf(target).find((relation) => serialPrequel(relation) && based(relation.titles) &&
     ((countsOn(target) && n === Number(target.chainEpisodes) && based(target.rawSearchTitles)) ||
-      (n === Number(relation.episodes) && n === Number(target.absoluteEpisode) - Number(target.nextEpisode))))
+      (n === Number(relation.episodes) && (n === Number(target.absoluteEpisode) - Number(target.nextEpisode) || prequelCountedInTvdbSeason(target, n)))))
   return prequel ? { alias: leadBase, aliasKey: leadBase } : null
 }
+
+/**
+ * TVDB numbers a serial target's key on within one season, just past a prequel run of `count` episodes (`Tokyo Ghoul:re 2` key 1
+ * is S03E13 after the 12 of `Tokyo Ghoul:re`): the count a line naming that prequel numbers on by, where ani.zip's absolute counts
+ * the whole franchise instead (37). Not an extra's (TVDB numbers it in season 0), nor a slot TVDB shares between keys.
+ */
+/**
+ * The season an own catalog title states beside its name (`Tokyo Ghoul:re 2`: 2) where TVDB files the target under another season
+ * (3), when `text` (a release's name, one folder of its files) names the target by that name and season (`Tokyo Ghoul re 2nd
+ * Season`, `Tokyo Ghoul Re Season 2`): the sub-series' own numbering. Else null; null too where a related work's title states that
+ * name and season, or for an extra.
+ * @param {string} text
+ * @param {any} target
+ * @returns {number | null}
+ */
+export function ownTitleSeasonNamed (text, target) {
+  const tvdb = benchmarkSeasonHint(target)
+  if (targetIsExtra(target) || !(tvdb > 0)) return null
+  const stated = canonicalTitle(releaseTitlePrefix(String(text || '')))
+  if (!stated.base || !(stated.season > 1) || stated.season === tvdb || stated.part != null) return null
+  const same = (title) => { const c = canonicalTitle(title); return c.base === stated.base && c.season === stated.season }
+  return literalTitles(target).some(same) && !relatedOf(target).some((relation) => titleAny(relation, same)) ? stated.season : null
+}
+
+const prequelCountedInTvdbSeason = (target, count) => serialFormat(target) && !targetIsExtra(target) && !target?.sceneNumbering &&
+  Number(target?.mappedSeason) > 0 && count > 0 && Number(target?.mappedEpisode) - Number(target?.nextEpisode) === count
 
 /** The target's own part stated as a season (`Show 2nd Season` for `Show Part 2`) out before any serial sequel had premiered. */
 export const partSeason = (target, season, published) => season > 1 && season === targetPart(target) &&
@@ -4179,11 +4220,12 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // A film count the line states, bracketed too (`Show: Subtitle (Movie 2)`), that the film does not answer to (`ownMovieCounts`)
   // counts another film of the name (`filmTypography` reads the unbracketed ones so).
   if (format === 'MOVIE' && filmCounts(leafName(title)).some((n) => !ownMovieCounts(target).includes(n))) uncertainties.push('unproven_stated_numbering')
-  if (['MOVIE', 'OVA', 'SPECIAL'].includes(format) &&
-      /\(\s*TV\s*\)|\bTV\s+series\b/i.test(title) && !ownTitles.some((alias) => /\bTV\b/i.test(alias))) {
-    // A `(TV)` qualifier names the series, never its film or extra.
-    conflicts.push('tv_for_non_tv_target')
-  }
+  const tvWord = ['MOVIE', 'OVA', 'SPECIAL'].includes(format) && !ownTitles.some((alias) => /\bTV\b/i.test(alias)) &&
+    /\(\s*TV\s*\)|\bTV\s+series\b/i.exec(title)
+  // A `(TV)` qualifier names the series, never its film or extra; `TV Series` as one item of a package's list (`Complete Movie, OVA,
+  // TV Series`) says what else it holds, left to the files.
+  if (tvWord && listedItem(title, tvWord.index, tvWord[0].length)) uncertainties.push('unproven_work_kind')
+  else if (tvWord) conflicts.push('tv_for_non_tv_target')
   // An extra's or a film's line stating two kinds of work in a row beyond its own names (`Show OVA Special`, `Show Movie Special
   // Edition`): which of the two works it holds is not said. (`TV` before a kind word says whose extra it is: `Show - TV OAD`.)
   if (['MOVIE', 'OVA', 'ONA', 'SPECIAL'].includes(format) &&
@@ -4320,7 +4362,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   if (filmHead && filmHead.length >= 4 && [...relations.flatMap((relation) => String(relation.format).toUpperCase() === 'MOVIE' ? relation.titles || [] : []),
     ...(target?.aliasOwners || []).filter((owner) => String(owner.format).toUpperCase() === 'MOVIE').map((owner) => String(owner.key).split('|')[0])]
     .some((title) => { const key = foldAlnum(title); return key.length >= 4 && (key.startsWith(filmHead) || filmHead.startsWith(key)) })) {
-    conflicts.push('movie_for_extra_target')
+    // As one item of a package's list (`Show Movie+OVA`, `S1+S2+S3+Movies+OVAs`, `Movies and Specials`) the word says what else it
+    // holds, left to the files.
+    if (listedItem(identityHeadline, filmWord[1].length, identityHeadline.length - filmWord[1].length - filmWord[2].length)) uncertainties.push('unproven_work_kind')
+    else conflicts.push('movie_for_extra_target')
   }
   // Nor is a first season read off an entry with no season fact of its own (`installment` 1 by default)
   // on a line naming it only by a synonym: that name may be another work's, whose first season it states.
@@ -5222,8 +5267,10 @@ function pathLocalSeasonVerification (path, target) {
   const uncertainties = []
   // Multi-season directories describe a broad container, not an owner. Each single-season
   // directory is different: it asserts where the file belongs, regardless of nesting depth.
+  // A folder naming the target by an own title's season (`Tokyo Ghoul re 2nd Season/` of `Tokyo Ghoul:re 2`) claims the target, whatever
+  // season TVDB files it under.
   const singleSeasonClaims = context.directories
-    .filter((directory) => directory.seasons.length === 1)
+    .filter((directory) => directory.seasons.length === 1 && ownTitleSeasonNamed(directory.segment, target) !== directory.seasons[0])
     .map((directory) => directory.seasons[0])
   const claimedSeasons = [...new Set(singleSeasonClaims)]
   if (Number.isFinite(wantedSeason) && wantedSeason > 0 && claimedSeasons.some((season) => season !== wantedSeason)) {
@@ -5999,12 +6046,16 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     ? verifyBenchmarkCandidate({ title: manifestName, isPack: true, infoHash: manifestInfoHash || undefined }, target, verificationOptions)
     : null
   const videoFileCount = files.filter((file) => isVideoFilePath(file.path)).length
-  // This is the same all-files veto `TorrentWorker.enforceTorrentSafety` applies before it stages anything. It intentionally examines
-  // the complete immutable tree, not merely the selected video: a torrent with a correct episode plus `setup.exe` is not a delivery the
-  // app will accept, even if its file-selection plan would leave the executable deselected.
+  // The complete immutable tree is examined, not merely the selected video. The worker never writes a dangerous file
+  // (`UnsafeFileGuardStore` refuses to open, write or select it, boundary pieces included), so a delivery that selects
+  // specific files, none of them dangerous, downloads its episode with them left out ('deselected'). A selection naming a
+  // dangerous file, a whole-pack fallback, or no selection at all keeps the all-files veto.
   const dangerousFiles = [...new Set(findDangerousTorrentFiles(files.map((file) => file.path)))]
+  const dangerousIndexes = new Set(dangerousTorrentFileIndexes(files.map((file) => file.path)))
+  const dangerousDeselected = dangerousFiles.length > 0 && selectedFileIndexes.length > 0 && !wholePackFallback &&
+    selectedFileIndexes.every((index) => !dangerousIndexes.has(index))
   const torrentSafety = {
-    verdict: dangerousFiles.length ? 'rejected' : 'accepted',
+    verdict: !dangerousFiles.length ? 'accepted' : dangerousDeselected ? 'deselected' : 'rejected',
     dangerousFiles
   }
 
@@ -6019,7 +6070,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     uncertainties.push('manifest_name_file_mismatch')
   }
   if (!videoFileCount) conflicts.push('manifest_has_no_video_files')
-  if (dangerousFiles.length) conflicts.push('torrent_safety_dangerous_files')
+  if (torrentSafety.verdict === 'rejected') conflicts.push('torrent_safety_dangerous_files')
   if (!selectedFileIndexes.length) uncertainties.push('delivery_selected_no_files')
   if (wholePackFallback) uncertainties.push('delivery_whole_pack_fallback')
   if (usedFileIndexHint) {
@@ -6242,6 +6293,20 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     (respelledPackage && respelledPackage !== packageName && contextDoubt(respelledPackage))) {
     uncertainties.push('manifest_unproven_work_context_identity')
   }
+  // The other version's pack: the selected file is read by a name an alternative version of the target answers to as well (its remake,
+  // or the original of a remake), and its folder numbers 1..N for exactly that version's episode count, not the target's own
+  // (`Fruits Basket [Season 1-3]/Season 1/` of 25 files: the 2019 series, not the 26-episode 2001 one). The name is shared; the count
+  // says which. An alternative of another name (AniList's link between two different OVAs) says nothing of the file.
+  const alternatives = relatedOf(target).filter((relation) => relation?.relationType === 'ALTERNATIVE' && Number(relation.episodes) > 1)
+  if (alternatives.length && Number(target?.episodes) > 1 && selectedVideo.some((file) => {
+    const { numbers } = folderNumbers(target, paths, file.path)
+    const count = new Set(numbers).size
+    if (!(count > 1) || count === Number(target.episodes) || Math.max(...numbers) !== count) return false
+    const names = [file.verification?.pathVerification, file.verification?.basenameVerification]
+      .map((reading) => reading?.matchedAlias && canonicalAlias(reading.matchedAlias).base).filter(Boolean)
+    return alternatives.some((relation) => Number(relation.episodes) === count &&
+      titleAny(relation, (title) => names.includes(canonicalAlias(title).base)))
+  })) uncertainties.push('manifest_count_names_alternative_version')
   const filesProven = selectedVideo.length > 0 && selectedVideo.every((file) => file.verification?.verdict === 'verified')
   // An extra delivered in its franchise's pack (`Show [BD]` holding `OVA/Show OVA - 01`): files each naming the extra by
   // its own kind word or its own title settle the pack line's extra doubt too, unless the pack's own episodes are a
@@ -6356,7 +6421,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   const proofHash = manifestInfoHash || expectedInfoHash
   const proofReadings = proofVideos.length === 1 ? [proofVideos[0].verification?.pathVerification, proofVideos[0].verification?.basenameVerification,
     proofVideos[0].verification?.contextualVerification, candidateVerification, manifestVerification] : []
-  const proof = proofVideos.length !== 1 || torrentSafety.verdict !== 'accepted' || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
+  const proof = proofVideos.length !== 1 || !['accepted', 'deselected'].includes(torrentSafety.verdict) || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
     ? null
     : hashProvenFileIndex(target, proofHash, files, isDeliveryVideoPath) === proofVideos[0].index
       ? 'hash'

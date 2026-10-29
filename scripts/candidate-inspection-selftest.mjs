@@ -29,8 +29,14 @@ for (const files of [
   const result = await inspect(files)
   assert.notEqual(result.verification.verdict, 'verified', files.join(', '))
 }
+// The episode is delivered with the script left out (the worker's store never writes it); with nothing selected the veto stands.
 const unsafe = await inspect(['Example Show S01/Example Show S01E01.mkv', 'install.bat'])
-assert.equal(unsafe.verification.torrentSafety.verdict, 'rejected')
+assert.equal(unsafe.verification.torrentSafety.verdict, 'deselected')
+assert.deepEqual(unsafe.deliverySelectedFileIndexes, [0])
+assert.equal(classifyDeliveryInspection(unsafe), 'accepted')
+const unsafeOnly = await inspect(['Example Show S01/Example Show S01E07.mkv', 'install.bat'])
+assert.equal(unsafeOnly.verification.torrentSafety.verdict, 'rejected')
+assert.equal(classifyDeliveryInspection(unsafeOnly), 'rejected')
 const swapped = await inspect(['Example Show S01/Example Show S01E01.mkv'], { infoHash: 'b'.repeat(40) })
 assert.equal(swapped.verification.verdict, 'contradicted')
 console.log('PASS shared candidate inspection: season pack subset, missing episode, other work, OVA, unsafe files, swapped hash')

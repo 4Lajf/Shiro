@@ -1,0 +1,157 @@
+import FSChunkStore from 'fs-chunk-store'
+import { dangerousTorrentFileIndexes } from '../../common/modules/torrentSafety.js'
+
+/**
+ * The chunk store every worker torrent writes through: fs-chunk-store with the files Shiru never downloads
+ * (`isDangerousTorrentFileName`) taken out of it.
+ *
+ * Deselecting a file is not enough on its own. A piece can span a file boundary, fs-chunk-store writes a piece into every file
+ * it spans, and its first read or close of a file creates that file's folder. So a deselected `setup.exe` that shares a piece
+ * with the selected episode would still get that piece's bytes, and a startup verify would select its pieces again
+ * (`Torrent#_markUnverified`). This store closes every path to a refused file:
+ * - its path is never opened, closed or removed, so nothing for it is ever created on disk (and nothing already there is touched);
+ * - its slice of a boundary piece is dropped on write, and a read touching it fails (the piece is then simply not held);
+ * - the torrent can never select a piece made only of refused bytes, whatever asks for it: a file, a stream, a re-verify;
+ * - a refused file counts as complete, so the rest of the torrent can still finish and seed;
+ * - after a restart, a boundary piece the saved bitfield holds counts as held once its kept slices read back whole.
+ *
+ * WebTorrent builds the store (and passes `opts.torrent`) before it makes any selection, so the guard is in place before the
+ * first piece is requested.
+ */
+export default class UnsafeFileGuardStore extends FSChunkStore {
+  constructor (chunkLength, opts = {}) {
+    super(chunkLength, opts)
+    const refusedIndexes = Array.isArray(opts.files) ? dangerousTorrentFileIndexes(opts.files) : []
+    /** @type {number[]} */
+    this.refusedFileIndexes = refusedIndexes
+    /** @type {Set<number>} Pieces holding some refused byte. */
+    this.guardedPieces = new Set()
+    /** @type {Set<number>} Pieces holding nothing but refused bytes. */
+    this.refusedPieces = new Set()
+    this.refusedFiles = new Set()
+    if (!refusedIndexes.length) return
+    // The guard depends on fs-chunk-store's layout (one entry per file, a chunk map of file slices). Fail closed if it moved.
+    if (this.files?.length !== opts.files.length || !Array.isArray(this.chunkMap) || this.length === Infinity) {
+      throw new Error('Unsafe file guard: unexpected chunk store layout')
+    }
+    const refused = this.refusedFiles = new Set(refusedIndexes.map((index) => this.files[index]))
+    for (const file of refused) {
+      file.open = (cb) => queueMicrotask(() => cb(new Error('Unsafe file guard: refused file is never opened')))
+    }
+    this.chunkMap.forEach((targets, index) => {
+      if (!targets?.some((target) => refused.has(target.file))) return
+      this.guardedPieces.add(index)
+      if (targets.every((target) => refused.has(target.file) || target.to <= target.from)) this.refusedPieces.add(index)
+    })
+    // `close` and `destroy` walk this list; a refused path is never theirs to open or remove.
+    this.files = this.files.filter((file) => !refused.has(file))
+    if (opts.torrent) {
+      // WebTorrent wraps a store in cache-chunk-store right after building it, and that cache reads whole pieces and slices
+      // them, which a boundary piece can never give. Unwrapped, every read reaches this store with its own range: a kept file's
+      // range reads back, a refused one fails (a peer asking for it gets a reject, never invented bytes).
+      opts.torrent._storeCacheSlots = 0
+      guardTorrentSelections(opts.torrent, this)
+    }
+  }
+
+  /**
+   * Whether the kept slices of a guarded piece read back whole from disk.
+   * @param {number} index
+   * @param {(err: Error | null, whole?: boolean) => void} cb
+   */
+  readKept (index, cb) {
+    const targets = (this.chunkMap[index] || []).filter((target) => !this.refusedFiles.has(target.file) && target.to > target.from)
+    let pending = targets.length
+    if (!pending) return queueMicrotask(() => cb(null, false))
+    let failed = false
+    for (const target of targets) {
+      super.get(index, { offset: target.from, length: target.to - target.from }, (err, buf) => {
+        if (failed) return
+        if (err || buf?.length !== target.to - target.from) { failed = true; return cb(null, false) }
+        if (--pending === 0) cb(null, true)
+      })
+    }
+  }
+
+  put (index, buf, cb) {
+    if (!this.guardedPieces.has(index)) return super.put(index, buf, cb)
+    if (typeof cb !== 'function') cb = () => {}
+    if (this.closed) return queueMicrotask(() => cb(new Error('Storage is closed')))
+    const expected = index === this.lastChunkIndex ? this.lastChunkLength : this.chunkLength
+    if (buf.length !== expected) return queueMicrotask(() => cb(new Error('Chunk length must be ' + expected)))
+    // Only the slices of files Shiru keeps, each at its own range: never the whole piece into one file.
+    const targets = this.chunkMap[index].filter((target) => !this.refusedFiles.has(target.file))
+    let pending = targets.length
+    if (!pending) return queueMicrotask(() => cb(null))
+    let failed = false
+    for (const target of targets) {
+      target.file.open((err, file) => {
+        if (failed) return
+        if (err) { failed = true; return cb(err) }
+        file.write(target.offset, buf.subarray(target.from, target.to), (error) => {
+          if (failed) return
+          if (error) { failed = true; return cb(error) }
+          if (--pending === 0) cb(null)
+        })
+      })
+    }
+  }
+}
+
+/**
+ * The runs of `start..end` that hold some byte Shiru keeps.
+ * @param {number} start
+ * @param {number} end
+ * @param {Set<number>} refusedPieces
+ */
+function keptRuns (start, end, refusedPieces) {
+  const runs = []
+  let from = null
+  for (let index = start; index <= end + 1; index++) {
+    const kept = index <= end && !refusedPieces.has(index)
+    if (kept && from === null) from = index
+    if (!kept && from !== null) {
+      runs.push([from, index - 1])
+      from = null
+    }
+  }
+  return runs
+}
+
+/**
+ * Clip every selection of `torrent` to pieces holding some byte Shiru keeps, and count refused files as complete.
+ * @param {any} torrent
+ * @param {UnsafeFileGuardStore} store
+ */
+function guardTorrentSelections (torrent, store) {
+  const { refusedPieces } = store
+  const refusedFileIndexes = new Set(store.refusedFileIndexes)
+  torrent._unsafeFileGuard = { fileIndexes: [...store.refusedFileIndexes], refusedPieces: [...refusedPieces].sort((a, b) => a - b) }
+  // `select`, file selections, streams and `_markUnverified` all go through `_select`.
+  const select = torrent._select.bind(torrent)
+  torrent._select = (start = 0, end = torrent.pieces.length - 1, ...rest) => {
+    for (const [from, to] of keptRuns(start, end, refusedPieces)) select(from, to, ...rest)
+  }
+  const critical = torrent.critical.bind(torrent)
+  torrent.critical = (start, end) => {
+    for (const [from, to] of keptRuns(start, end, refusedPieces)) critical(from, to)
+  }
+  // A boundary piece's refused slice is never stored, so its hash cannot be recomputed after a restart. It was hash-verified
+  // before it was written (WebTorrent puts only a verified piece), so trust the bitfield that recorded it, as WebTorrent itself
+  // trusts a startup bitfield, once its kept slices read back whole. Never a piece of refused bytes only.
+  const verifyPiece = torrent._verifyPiece.bind(torrent)
+  torrent._verifyPiece = (index, cb) => {
+    if (!store.guardedPieces.has(index)) return verifyPiece(index, cb)
+    // As `_verifyPiece` does: a torrent destroyed mid-verify ends the scan instead of marking pieces on it.
+    const destroyed = () => torrent.destroyed && (cb(new Error('torrent is destroyed')), true)
+    if (destroyed()) return
+    if (store.refusedPieces.has(index) || !torrent.bitfield?.get(index)) return queueMicrotask(() => destroyed() || cb(null, false))
+    store.readKept(index, (_, whole) => destroyed() || cb(null, !!whole))
+  }
+  const checkDone = torrent._checkDone.bind(torrent)
+  torrent._checkDone = () => {
+    // Nothing of a refused file is ever fetched; without this a torrent holding one would never finish.
+    torrent.files?.forEach((file, index) => { if (refusedFileIndexes.has(index)) file.done = true })
+    return checkDone()
+  }
+}

@@ -9,10 +9,10 @@
  * records it separately and never lets it certify a textually different file.
  */
 import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, titlesOf } from './episodeMapping.js'
-import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
+import { foldAlnum, releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle, unaccountedDerivativeMarker } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { readCatalogReference } from './catalogReference.js'
 
@@ -508,6 +508,33 @@ function pathIsSupplementaryContent (path, targetTitles = []) {
   return !ownsCut && parts.slice(0, -1).some(part => alternateCut.test(part))
 }
 
+/**
+ * Whether a file sits in a prologue key's slot by its name: numbered `00` as the run's first (`1x00`, `S01E00`, `Ep00`, `- 00`), or
+ * spelling one of the key's own titles (`Prologue`).
+ * @param {string} path
+ * @param {any} target
+ */
+function prologueSlotPath (path, target) {
+  const base = (filePathSegments(path).at(-1) || '').replace(/[_.]/g, ' ')
+  if (/(?:^|[^\dA-Za-z])(?:\d{1,2}x0{1,2}|S\d{1,2}E0{1,2}|EP?\s*0{1,2}|#\s*0{1,2}|[-–—]\s*0{2})(?!\d)/i.test(base)) return true
+  const own = (target?.episodeTitles?.own || []).filter((title) => title.length >= 6 && !/^(?:episode|ep)\d+/.test(title))
+  const folded = foldAlnum(base)
+  return own.some((title) => folded.includes(title))
+}
+
+/**
+ * A fan re-dub's own file (`Hellsing Ultimate Abridged/…`, `Show - 01 [Fandub].mkv`): a folder or its name carries a derivative
+ * marker the target's own names do not claim (`unaccountedDerivativeMarker`). A pack that lists one among its contents
+ * (`(OVAs, The Dawn, Abridged)`) is admitted for its other files; these are never selected.
+ *
+ * @param {string} path
+ * @param {string[]} [targetTitles]
+ */
+function pathIsDerivativeWork (path, targetTitles = []) {
+  const titles = targetTitles.length ? targetTitles : ['']
+  return filePathSegments(path).some((segment) => unaccountedDerivativeMarker(segment, titles) != null)
+}
+
 /** The most videos a film's package may hold for each to be proven on its own (a franchise box is left to its names). */
 const MOVIE_PROOF_LIMIT = 40
 
@@ -557,7 +584,8 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   // hint, not a media-format snapshot, so apply package-partition vetoes only where a positive season gives that distinction meaning.
   const seasonScoped = Number.isFinite(Number(opts.seasonHint)) && Number(opts.seasonHint) > 0
   if (opts.extrasTarget) {
-    return { selectedFileIndexes: [...indexes], rejectedFileIndexes: [] }
+    const derivative = indexes.filter((index) => pathIsDerivativeWork(String(names?.[index] || ''), opts.targetTitles))
+    return { selectedFileIndexes: indexes.filter((index) => !derivative.includes(index)), rejectedFileIndexes: derivative }
   }
   const wanted = new Set((episodes || []).map(Number).filter((episode) => Number.isFinite(episode) && episode > 0))
   const selectedFileIndexes = []
@@ -565,6 +593,7 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
   for (const index of indexes) {
     const path = String(names?.[index] || '')
     if (
+      pathIsDerivativeWork(path, opts.targetTitles) ||
       pathIsDedicatedCredits(path, opts.targetTitles) ||
       pathIsSupplementaryContent(path, opts.targetTitles) ||
       (seasonScoped && (pathClaimsOtherSeason(path, opts.seasonHint) ||
@@ -603,7 +632,8 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
     opts.extrasTarget
       ? { extrasTarget: true, extrasKind: opts.extrasKind || null }
       : { seasonHint: opts.seasonHint, target: opts.target }
-  ).filter((index) => isVideoFilePath(names[index]) && !(opts.target && seriesRunFileForFilm(names, index, opts.target, opts.packName)))
+  ).filter((index) => isVideoFilePath(names[index]) && !pathIsDerivativeWork(names[index], opts.targetTitles) &&
+    !(opts.target && seriesRunFileForFilm(names, index, opts.target, opts.packName)))
   const root = torrentRootFolder(names)
   const below = (index) => root ? names[index].slice(root.length + 1) : names[index]
   // A file whose name notes it as something beside its episode (`- 01 (Making)`, `Staff Interview`) gives way to one that
@@ -837,6 +867,16 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         return chosen(proven[0].selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])], proven[0])
       }
     }
+    // A release naming the target by an own title's season (`[DB] Tokyo Ghoul:re 2nd Season` of `Tokyo Ghoul:re 2`, TVDB's season 3)
+    // numbers its files in that season: they are read so, and exactly one file, independently proven, is delivered.
+    const ownSeason = !filenameVerified && opts.target && opts.candidate && !selectionOpts.extrasTarget
+      ? [opts.candidate.title, Array.isArray(manifest) ? null : manifest?.name].map((name) => ownTitleSeasonNamed(name || '', opts.target)).find((season) => season != null) : null
+    if (ownSeason != null && ownSeason !== Number(selectionOpts.seasonHint)) {
+      const own = seasonalWantedFileSelection(names, wantedEpisodes, { ...selectionOpts, seasonHint: ownSeason })
+      if (own.selectedFileIndexes.length === 1 && proveFiles(own.selectedFileIndexes).verdict === 'verified') {
+        return chosen(own.selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...own.rejectedFileIndexes])], own)
+      }
+    }
     // A multi-episode extra numbered as a run of its own (`Carnival Phantasm/[DB]Carnival Phantasm_-_01`, its specials beside it or in
     // `Extras/`): when the extra's reading proved nothing, the plain numbered selection, of which exactly one file the full oracle
     // proves alone. A one-episode extra keeps its kind's reading: a plain `- 01` beside it is its parent's episode 1; so does any extra in
@@ -859,8 +899,12 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
     // 4).
     const videoIndexes = names.flatMap((name, index) => isVideoFilePath(name) ? [index] : [])
     // A prologue key a group numbers `00` (`prologueFirstKey`), which no number asked for reads: the one video the oracle proves alone.
-    if (!filenameSelection.selectedFileIndexes.length && prologueFirstKey(opts.target) && opts.candidate && videoIndexes.length > 1 && videoIndexes.length <= MOVIE_PROOF_LIMIT) {
-      const proven = videoIndexes.filter((index) => proveFiles([index]).verdict === 'verified')
+    // Where the number asked for read files that proved nothing (`1x01`, `Ep01`: TVDB's S01E01, the key after the prologue), only a
+    // file in the prologue's slot (`1x00`, `Ep00`, `- 00`) or spelling the key's own title is tried.
+    if (!filenameVerified && prologueFirstKey(opts.target) && opts.candidate && videoIndexes.length > 1) {
+      const slot = filenameSelection.selectedFileIndexes.length ? videoIndexes.filter((index) => prologueSlotPath(names[index], opts.target))
+        : videoIndexes.length <= MOVIE_PROOF_LIMIT ? videoIndexes : []
+      const proven = slot.filter((index) => proveFiles([index]).verdict === 'verified')
       if (proven.length === 1) return chosen(proven, videoIndexes.filter((index) => index !== proven[0]))
     }
     const movie = formatOf(opts.target) === 'MOVIE'
