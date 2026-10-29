@@ -21,6 +21,7 @@ import {
   notPassGroup,
   notPassVerdict,
   parseResultLine,
+  possiblyInaccurateCandidates,
   reportRowVerdict,
   rowsVerdictHeadline,
   verdictHeadline,
@@ -723,6 +724,62 @@ check('NOW pane: a final verdict or the next CHECK ends a retry', () => {
 // --- the real picker, offline: over-size alive + in-band receipt-dead ------------------
 // Runs pickAcceptableRelease under the strict size ceiling with an offline fake tracker
 // (a fetched seeder-scrape receipt saying complete=0). Needs scripts/shiru-node-hooks.mjs.
+
+// "Possibly inaccurate": counted beside NOT PASS, never as PASS, and it moves no row between groups.
+{
+  const attempt = (reason, verdict, { decision = 'unproven', hash = 'a', pick = {} } = {}) => ({
+    decision, reason, pick, selected: { infoHash: H(hash), title: `[G] Show - 01 (${reason})` },
+    selectedFileVerification: { verification: { verdict } }
+  })
+  const walkProbe = (attempts, { ok = false } = {}) => ({
+    id: 900400, status: ok ? 'ok' : 'miss', probedAt: PROBED_AT,
+    productionSelection: { ok, reason: ok ? 'verified_delivery' : 'over_size_band', deliverySelection: { attempts } }
+  })
+  const reasonsOf = probe => possiblyInaccurateCandidates(probe).map(c => c.reason)
+
+  check('possibly inaccurate: ambiguous files, in band and oversized, are the bucket', () => {
+    assert.deepEqual(reasonsOf(walkProbe([
+      attempt('delivery_unproven', 'ambiguous', { hash: 'a' }),
+      attempt('delivery_unproven', 'ambiguous', { hash: 'b', pick: { sizeFallback: true } }),
+      attempt('over_size_band', 'ambiguous', { decision: 'rejected', hash: 'c', pick: { selectedFilesSize: { pending: true } } })
+    ])), ['files_unproven', 'oversized_unproven', 'oversized_unproven'])
+  })
+
+  check('possibly inaccurate: proven wrong, unsafe, dead, deleted, unreadable or verified-but-big never count', () => {
+    assert.deepEqual(reasonsOf(walkProbe([
+      attempt('contradicted_delivery', 'contradicted', { decision: 'rejected', hash: '1' }),
+      attempt('unsafe_torrent', 'contradicted', { decision: 'rejected', hash: '2' }),
+      attempt('dead_swarm', 'ambiguous', { decision: 'rejected', hash: '3' }),
+      attempt('deleted_on_nyaa', undefined, { decision: 'rejected', hash: '4' }),
+      attempt('delivery_unavailable', 'unavailable', { hash: '5' }),
+      attempt('over_size_band', 'verified', { decision: 'rejected', hash: '6' }),
+      attempt('over_size_band', 'unavailable', { decision: 'rejected', hash: '7' }),
+      attempt('not_trusted', 'ambiguous', { decision: 'rejected', hash: '8' })
+    ])), [])
+  })
+
+  check('possibly inaccurate: a row that delivered something is never in the bucket', () => {
+    assert.deepEqual(reasonsOf(walkProbe([attempt('delivery_unproven', 'ambiguous'),
+      attempt('verified_delivery', 'verified', { decision: 'accepted', hash: 'b' })], { ok: true })), [])
+  })
+
+  check('possibly inaccurate: counted inside NOT PASS, beside the groups; PASS and the groups do not move', () => {
+    const rows = [
+      { verdict: STATE.PASS, verdictReason: null, verdictGroup: null },
+      { verdict: STATE.NOT_PASS, verdictReason: 'over_size_band', verdictGroup: 'blocked_by_size', possiblyInaccurate: [{ reason: 'oversized_unproven' }] },
+      { verdict: STATE.NOT_PASS, verdictReason: 'catalog_reference_wrong_work', verdictGroup: 'wrong_series', possiblyInaccurate: [{ reason: 'files_unproven' }] },
+      { verdict: STATE.NOT_PASS, verdictReason: 'no_seeders_unconfirmed', verdictGroup: 'insufficient_evidence', possiblyInaccurate: [] },
+      // A PASS row carrying the field (never written by the report) still counts only as PASS.
+      { verdict: STATE.PASS, verdictReason: null, verdictGroup: null, possiblyInaccurate: [{ reason: 'files_unproven' }] }
+    ]
+    const headline = rowsVerdictHeadline(rows)
+    const without = rowsVerdictHeadline(rows.map(({ possiblyInaccurate, ...row }) => row))
+    assert.deepEqual([headline.pass, headline.notPass, headline.reachable, headline.possiblyInaccurate], [2, 3, 5, 2])
+    assert.deepEqual({ ...headline, possiblyInaccurate: 0 }, without)
+    assert.match(formatHeadline(headline, { compact: true })[0], /^PASS 2 \/ reachable 5 = 40\.00% · possibly inaccurate 2 \(NOT PASS\)$/)
+    assert.doesNotMatch(formatHeadline(without, { compact: true })[0], /possibly inaccurate/)
+  })
+}
 
 async function realPickerCheck (name, fn) {
   try {
