@@ -4062,5 +4062,563 @@
 "reason": "delivery_unproven",
 "verdict": "ambiguous"
 }
+},
+"guardBibleBlackRecap": {
+"show": 13223,
+"attempt": 4,
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 13223,
+"idMal": 13223,
+"aliasOwners": [
+{
+"key": "bibleblack|1|1",
+"id": 368,
+"episodes": 6,
+"year": 2001,
+"premiered": 20010721,
+"ended": 20030625,
+"format": "OVA",
+"native": "158j9",
+"spellings": [
+"0"
+],
+"main": true
+},
+{
+"key": "shinbibleblack|1|1",
+"id": 1401,
+"episodes": 6,
+"year": 2004,
+"premiered": 20040425,
+"ended": 20071225,
+"format": "OVA",
+"native": "8lhm9",
+"spellings": [
+"0"
+]
+}
+],
+"displayTitle": "Shin Bible Black: Kanzenban - Restored ~ Rinne",
+"title": "Shin Bible Black: Kanzenban - Restored ~ Rinne",
+"english": null,
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"Shin Bible Black: Kanzenban - Restored ~ Rinne",
+"Bible Black: New Testament Complete Version - Restored: Samsara",
+"Bible Black: New Testament Recap"
+],
+"titles": [
+"Shin Bible Black Kanzenban Restored ~",
+"shin bible black kanzenban restored",
+"Shin Bible Black Kanzenban",
+"shin bible black kanzenban",
+"Shin Bible Black: Kanzenban - Restored ~ Rinne",
+"shin bible black kanzenban restored rinne",
+"Bible Black New Testament Complete",
+"bible black new testament complete",
+"Bible Black New Testament Complete Samsara",
+"bible black new testament complete samsara",
+"Bible Black: New Testament Complete Version - Restored: Samsara",
+"bible black new testament complete version restored samsara",
+"Bible Black New Testament Recap",
+"bible black new testament recap",
+"Bible Black: New Testament Recap",
+"Shin Bible Black Restored ~ Rinne",
+"shin bible black restored rinne"
+],
+"mappingTitles": [],
+"format": "OVA",
+"episodes": 1,
+"nextEpisode": 1,
+"latestAired": 1,
+"progress": 0,
+"mappedEpisode": null,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": null,
+"tvSlotEpisode": null,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+1
+],
+"seasonHint": null,
+"extrasParentSeasonHint": null,
+"anidbAid": null,
+"anidbEid": null,
+"episodeAirDate": null,
+"followingAirDate": null,
+"startAirDate": "2008-06-24T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": null,
+"weeklyRelease": null,
+"year": 2008,
+"duration": 80,
+"airing": false,
+"airingEvaluatedAt": 1793208063731,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-28",
+"rankingNow": 1793208063731,
+"evaluationYear": 2026,
+"mediaIsAdult": true,
+"mediaGenres": [
+"Hentai"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [
+"新バイブルブラック 完全版 「Restored ～輪廻～」"
+],
+"relatedTitles": [
+{
+"id": 1401,
+"nodeType": "ANIME",
+"relationType": "PARENT",
+"format": "OVA",
+"episodes": 6,
+"year": 2004,
+"premiered": 20040425,
+"titles": [
+"Shin Bible Black",
+"Bible Black: New Testement",
+"Bible Black: Revival",
+"New Bible Black"
+]
+}
+],
+"sequelChain": [],
+"mappingSha256": "7612240f664f486cee3ed40a5057fb8d2edfed6d2bfb56826b814578f39becc2",
+"parentMappingSha256": "8e85457ca7783f5d5622e665a4f9e9972a3b0002a47298d6b6309c1ca6885d76",
+"relationSnapshotSha256": "af8fb50cfe124feda10548045b34b77e1e0e0df14374cf10f57b345355050d30"
+},
+"candidate": {
+"title": "[RCUHC] Bible Black Full Anthology / バイブルブラック / Origins / New Testament / Only / Чорна Біблія: Вальпургієва ніч / Чорна Біблія: Єдина версія (ENG JAP UKR)",
+"infoHash": "4e196c8db4e3f5fd484edf62250841b49fca36dc",
+"size": 5153960755,
+"seeders": 13,
+"host": "sukebei",
+"pubDate": "Mon, 16 Apr 2018 03:03:34 -0000",
+"date": "Mon, 16 Apr 2018 03:03:34 -0000",
+"guid": "https://sukebei.nyaa.si/view/2469678",
+"isPack": false,
+"matchedEpisode": 1,
+"trusted": false
+},
+"manifest": {
+"infoHash": "4e196c8db4e3f5fd484edf62250841b49fca36dc",
+"name": "Bible Black",
+"files": [
+{
+"path": "Bible Black/Bible Black - Episode 1 [073E8ABB].mkv",
+"length": 346895202
+},
+{
+"path": "Bible Black/Bible Black - Episode 1 [073E8ABB].ukr.ass",
+"length": 32162
+},
+{
+"path": "Bible Black/Bible Black - Episode 2 [1467F7B7].mkv",
+"length": 347367969
+},
+{
+"path": "Bible Black/Bible Black - Episode 2 [1467F7B7].ukr.ass",
+"length": 31240
+},
+{
+"path": "Bible Black/Bible Black - Episode 3 [09FEAACF].mkv",
+"length": 347407718
+},
+{
+"path": "Bible Black/Bible Black - Episode 3 [09FEAACF].ukr.ass",
+"length": 33977
+},
+{
+"path": "Bible Black/Bible Black - Episode 4 [138189DE].mkv",
+"length": 347277611
+},
+{
+"path": "Bible Black/Bible Black - Episode 4 [138189DE].ukr.ass",
+"length": 27882
+},
+{
+"path": "Bible Black/Bible Black - Episode 5 [E4816D53].mkv",
+"length": 347283498
+},
+{
+"path": "Bible Black/Bible Black - Episode 5 [E4816D53].ukr.ass",
+"length": 25407
+},
+{
+"path": "Bible Black/Bible Black - Episode 6 [4F9D1C87].mkv",
+"length": 347320274
+},
+{
+"path": "Bible Black/Bible Black - Episode 6 [4F9D1C87].ukr.ass",
+"length": 19059
+},
+{
+"path": "Bible Black/Bible Black Origin - Episode 1 [B5D073A4].mkv",
+"length": 346986531
+},
+{
+"path": "Bible Black/Bible Black Origin - Episode 2 [FCF9CB75].mkv",
+"length": 347078071
+},
+{
+"path": "Bible Black/Bible_Black_New_Testament_01_(h264)_[04995C14].mkv",
+"length": 265592231
+},
+{
+"path": "Bible Black/Bible_Black_New_Testament_02_(h264)_[C6C82269].mkv",
+"length": 269563212
+},
+{
+"path": "Bible Black/Bible_Black_New_Testament_03_(h264)_[107EA007].mkv",
+"length": 270606152
+},
+{
+"path": "Bible Black/Bible_Black_New_Testament_04_(h264)_[CAA9DF34].mkv",
+"length": 259734863
+},
+{
+"path": "Bible Black/Bible_Black_New_Testament_05_(h264)_[EAFCDE8A].mkv",
+"length": 297212437
+},
+{
+"path": "Bible Black/Bible_Black_New_Testament_06_(h264)_[66AFD20D].mkv",
+"length": 346846676
+},
+{
+"path": "Bible Black/Bible_Black_Only_01_(h264)_[88D9C2AA].mkv",
+"length": 245576981
+},
+{
+"path": "Bible Black/Bible_Black_Only_01_(h264)_[88D9C2AA].ukr.ass",
+"length": 7353
+},
+{
+"path": "Bible Black/Bible_Black_Only_02_(h264)_[0B1F8A7D].mkv",
+"length": 294235069
+},
+{
+"path": "Bible Black/Bible_Black_Only_02_(h264)_[0B1F8A7D].ukr.ass",
+"length": 12436
+},
+{
+"path": "Bible Black/Bible_Black_Only_-_Imari_Rape_Scene_[x264][2C2EB5AF].mp4",
+"length": 89123439
+}
+]
+},
+"catalogReference": null,
+"recorded": {
+"reason": "delivery_unproven",
+"verdict": "ambiguous"
+}
+},
+"efRecollectionsTarget": {
+"show": 6783,
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 6783,
+"idMal": 6783,
+"aliasOwners": [],
+"displayTitle": "ef: a tale of memories. - Recollections",
+"title": "ef: a tale of memories. - Recollections",
+"english": "ef ~ A Tale of Melodies - Recollections",
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"ef: a tale of memories. - Recollections",
+"ef ~ A Tale of Melodies - Recollections"
+],
+"titles": [
+"ef: a tale of memories. - Recollections",
+"ef a tale of memories recollections",
+"ef ~ A Tale of Melodies Recollections",
+"ef a tale of melodies recollections",
+"ef ~ A Tale of Melodies",
+"ef a tale of melodies",
+"ef ~ A Tale of Melodies - Recollections"
+],
+"mappingTitles": [],
+"format": "SPECIAL",
+"episodes": 1,
+"nextEpisode": 1,
+"latestAired": 1,
+"progress": 0,
+"mappedEpisode": null,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": null,
+"tvSlotEpisode": null,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+1
+],
+"seasonHint": null,
+"extrasParentSeasonHint": 1,
+"anidbAid": null,
+"anidbEid": null,
+"episodeAirDate": null,
+"followingAirDate": null,
+"startAirDate": "2008-09-25T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": null,
+"weeklyRelease": null,
+"year": 2008,
+"duration": 58,
+"airing": false,
+"airingEvaluatedAt": 1793208063731,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-28",
+"rankingNow": 1793208063731,
+"evaluationYear": 2026,
+"mediaIsAdult": false,
+"mediaGenres": [
+"Drama",
+"Mystery",
+"Romance"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [],
+"relatedTitles": [
+{
+"id": 2924,
+"nodeType": "ANIME",
+"relationType": "PARENT",
+"format": "TV",
+"episodes": 12,
+"year": 2007,
+"premiered": 20071007,
+"titles": [
+"ef: a tale of memories.",
+"ef ~ A Tale of Memories"
+],
+"extras": [
+{
+"id": 6361,
+"year": 2007,
+"premiered": 20070824
+}
+]
+}
+],
+"sequelChain": [],
+"mappingSha256": "f876452036b94c2fb93aa72638a930c323e73ae34b6e5555f27d58ac8d188292",
+"parentMappingSha256": "81bef2124191b369290455af07e5333d20cf29de0ac56fa6607f78bf90636b2b",
+"relationSnapshotSha256": "df9c99242914d071db4a1601d6ab8ee1d256344aa8b251cdc3a47cc1b709f5a9"
+}
+},
+"kabaneriUnatoTarget": {
+"show": 97918,
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 97918,
+"idMal": 34544,
+"aliasOwners": [
+{
+"key": "kabaneridelafortalezadehierro|1|1",
+"id": 21196,
+"episodes": 12,
+"year": 2016,
+"premiered": 20160408,
+"ended": 20160701,
+"format": "TV",
+"native": "2ol18",
+"spellings": [
+"0"
+],
+"reach": 12,
+"chain": []
+},
+{
+"key": "kabanerioftheironfortress|1|1",
+"id": 21196,
+"episodes": 12,
+"year": 2016,
+"premiered": 20160408,
+"ended": 20160701,
+"format": "TV",
+"native": "2ol18",
+"spellings": [
+"0"
+],
+"reach": 12,
+"chain": []
+},
+{
+"key": "kotetsujonokabaneri|1|1",
+"id": 21196,
+"episodes": 12,
+"year": 2016,
+"premiered": 20160408,
+"ended": 20160701,
+"format": "TV",
+"native": "2ol18",
+"spellings": [
+"0"
+],
+"reach": 12,
+"chain": []
+}
+],
+"displayTitle": "Koutetsujou no Kabaneri: Unato Kessen",
+"title": "Koutetsujou no Kabaneri: Unato Kessen",
+"english": "Kabaneri of the Iron Fortress: The Battle of Unato",
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"Koutetsujou no Kabaneri: Unato Kessen",
+"Kabaneri of the Iron Fortress: The Battle of Unato",
+"Kabaneri de la Fortaleza de Hierro: La Batalla de Unato",
+"Kabaneri da Fortaleza de Ferro: A Batalha de Unato",
+"حماة الحصون المنيعة: معركة الحصن المهجور",
+"Les Kabaneri de la Forteresse de fer : la bataille d'Unato",
+"kabaneri movie"
+],
+"titles": [
+"kabaneri movie",
+"Kabaneri of the Iron Fortress The Battle of Unato",
+"kabaneri of the iron fortress the battle of unato",
+"Kabaneri of the Iron Fortress: The Battle of Unato",
+"Koutetsujou no Kabaneri Unato Kessen",
+"koutetsujou no kabaneri unato kessen",
+"Koutetsujou no Kabaneri: Unato Kessen",
+"Kabaneri de la Fortaleza de Hierro La Batalla de Unato",
+"kabaneri de la fortaleza de hierro la batalla de unato",
+"Kabaneri de la Fortaleza de Hierro: La Batalla de Unato",
+"Kabaneri da Fortaleza de Ferro A Batalha de Unato",
+"kabaneri da fortaleza de ferro a batalha de unato",
+"Kabaneri da Fortaleza de Ferro: A Batalha de Unato",
+"Les Kabaneri de la Forteresse de fer la bataille d'Unato",
+"les kabaneri de la forteresse de fer la bataille d unato",
+"Les Kabaneri de la Forteresse de fer : la bataille d'Unato"
+],
+"mappingTitles": [
+"kabaneri movie",
+"Kabaneri of the Iron Fortress: The Battle of Unato"
+],
+"format": "MOVIE",
+"episodes": 1,
+"nextEpisode": 1,
+"latestAired": 1,
+"progress": 0,
+"mappedEpisode": 6,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": 2,
+"tvSlotEpisode": null,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+1,
+6
+],
+"seasonHint": null,
+"extrasParentSeasonHint": null,
+"anidbAid": 12654,
+"anidbEid": 213595,
+"episodeAirDate": "2019-05-09T15:00:00.000Z",
+"followingAirDate": "2019-05-09T15:00:00.000Z",
+"startAirDate": "2019-05-09T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": {
+"own": [
+"completemovie"
+],
+"other": [
+"part3ending"
+],
+"extras": [
+1,
+2
+],
+"through": 4
+},
+"weeklyRelease": {
+"numbers": [
+1
+],
+"until": "2019-05-08T15:00:00.000Z"
+},
+"year": 2019,
+"duration": 82,
+"airing": false,
+"airingEvaluatedAt": 1793208063731,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-28",
+"rankingNow": 1793208063731,
+"evaluationYear": 2026,
+"mediaIsAdult": false,
+"mediaGenres": [
+"Action",
+"Drama",
+"Fantasy",
+"Horror",
+"Supernatural"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [
+"甲鉄城のカバネリ 〜海門決戦〜",
+"甲鉄城のカバネリ~海門決戦~",
+"갑철성의 카바네리: 해문결전",
+"甲鐵城的卡巴內里 海門決戰",
+"甲铁城的卡巴内瑞：海门决战"
+],
+"relatedTitles": [
+{
+"id": 21196,
+"nodeType": "ANIME",
+"relationType": "PREQUEL",
+"format": "TV",
+"episodes": 12,
+"year": 2016,
+"premiered": 20160408,
+"titles": [
+"Koutetsujou no Kabaneri",
+"Kabaneri of the Iron Fortress",
+"Kabaneri de la Fortaleza de Hierro"
+]
+},
+{
+"id": 98663,
+"nodeType": "ANIME",
+"relationType": "PREQUEL",
+"format": "MOVIE",
+"episodes": 1,
+"year": 2017,
+"premiered": 20170107,
+"titles": [
+"Koutetsujou no Kabaneri Soushuuhen Kouhen: Moeru Inochi",
+"Kabaneri of the Iron Fortress: Life That Burns"
+]
+}
+],
+"sequelChain": [],
+"mappingSha256": "6571dff8d2e6d5a824dd491ce638a12e0d5d8c3eb097e147df8e1cc46b6d062b",
+"parentMappingSha256": null,
+"relationSnapshotSha256": "7739740d9c6bffbdd9ddac48550a502402be0858eed79f2df246355884f0377a"
+}
 }
 }

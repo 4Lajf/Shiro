@@ -5041,8 +5041,12 @@ const SUBTITLE_TECH_WORD = /^(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|x26[45]|h26[45]|hevc
 /** A title's words, folded and stemmed: lower case, a possessive or a plural `s` dropped (`Kingdom's`, `Miracles`). */
 const subtitleWords = (text) => String(text || '').normalize('NFKC').toLowerCase().replace(/[’'`´]s\b/g, '').replace(/[’'`´]/g, '')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((word) => /^\p{L}{4,}s$/u.test(word) && !/ss$/.test(word) ? word.slice(0, -1) : word)
-// The separators cutting a title into its head and subtitles (`Head: Sub`, `Head - Sub`, `Head ~Sub~`, `Head/ Other`, `Head (Sub)`).
-const SUBTITLE_CUT = /\s*[:：]\s+|\s+[-–—~]\s*|\s*[~〜]\s*|\s*\/\s*|\s*[(（)）]\s*/u
+// The separators cutting a title into its head and subtitles (`Head: Sub`, `Head - Sub`, `Head ~Sub~`, `Head (Sub)`).
+const SUBTITLE_CUT = /\s*[:：]\s+|\s+[-–—~]\s*|\s*[~〜]\s*|\s*[(（)）]\s*/u
+// The names one title lists side by side (`Show: Sub/ Other Name`, `Name | Other`): each a title of its own.
+const TITLE_ALTERNATIVES = /\s+\/\s*|\s*\/\s+|\s*\|\s*/
+// The words a subtitle may leave out or spell otherwise: articles, conjunctions, prepositions and particles.
+const SUBTITLE_JOINERS = new Set(['a', 'an', 'the', 'and', 'of', 'in', 'on', 'at', 'for', 'with', 'from', 'to', 'no', 'wo', 'o', 'wa', 'ga', 'ni', 'de', 'e'])
 // The doubts of a file's own name an own subtitle stated with its head settles: which work answers to the name it matched.
 const SUBTITLE_SETTLES = new Set(['unproven_unqualified_head', 'unproven_alias_ownership'])
 
@@ -5054,13 +5058,15 @@ const SUBTITLE_SETTLES = new Set(['unproven_unqualified_head', 'unproven_alias_o
  * - every word it states is a word of the target's own titles, past a kind word fitting the target (`Special` of an OVA, `Movie` of a
  *   film) and a number one of its own titles states (`Chapter 8`, `Movie 32`), the target's absolute number, or 1;
  * - a year it states is the target's own;
- * - it states every distinctive word of one own title's subtitle (eight letters or more past its plain words; five where the line states
- *   the number that title's head counts), and a distinctive word of that title's head;
+ * - it states every word but the joiners of one own title's subtitle, its last part (`Fujiko's Unlucky Days`, not `Ai no Da Capo`;
+ *   `New Testament Recap` with its `Recap`), eight letters or more past its plain words (five where the line states the number that
+ *   title's head counts), and a distinctive word of a head;
  * - no related work's title holds that subtitle's words.
- * A head and a kind word alone (`Show - Movie`), a subtitle of plain words (`Picture Drama`, `Mini Anime`), or a word of no own title
- * (`Macross Delta - Passionate Walkure Picture Drama` for another picture drama) prove nothing.
+ * A head and a kind word alone (`Show - Movie`), a subtitle of plain words (`Picture Drama`, `Mini Anime`), a word of no own title
+ * (`Macross Delta - Passionate Walkure Picture Drama` for another picture drama), or a part before the last one (`ef - A Tale of
+ * Melodies 01` of `ef ~ A Tale of Melodies - Recollections`: the series the special recalls) prove nothing.
  */
-export function ownSubtitleNamed (path, target) {
+export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
   if (!target || !(formatOf(target) === 'MOVIE' || Number(target?.episodes) === 1) || Number(target?.nextEpisode) !== 1) return false
   const leaf = ownSpelling(spacedLine(leafName(path)).replace(/\.[a-z0-9]{2,4}$/i, ''), target)
   // A bracket's year stays (`(2005)`, `[1999]`): it states a version.
@@ -5083,7 +5089,7 @@ export function ownSubtitleNamed (path, target) {
     if (number) {
       const n = Number(number[1])
       if (number[1].length === 4 && n >= 1900 && n <= 2099) { if (n !== year) return false; continue }
-      if (!ownNumbers.has(n)) return false
+      if (!ownNumbers.has(n) && !anyNumber) return false
       numbers.push(n)
       continue
     }
@@ -5094,7 +5100,9 @@ export function ownSubtitleNamed (path, target) {
   const stated = new Set(words)
   const distinctive = (text) => subtitleWords(text).filter((word) => !SUBTITLE_PLAIN_WORDS.has(word) && !/^\d+$/.test(word) && !formatKinds(word).size)
   const related = relatedTitleList(target).map((title) => new Set(subtitleWords(title)))
-  const cuts = own.map((title) => String(title).split(SUBTITLE_CUT).filter((part) => part.trim()))
+  // The catalog's titles as it spells them (`literalTitles`): a derived spelling cut short (`ef ~ A Tale of Melodies` of `... - Recollections`)
+  // has no last part of its own.
+  const cuts = literalTitles(target).flatMap((title) => String(title).split(TITLE_ALTERNATIVES)).map((title) => title.split(SUBTITLE_CUT).filter((part) => part.trim()))
   // A head the line states: of any own title (`Chuunibyou demo Koi ga Shitai! Ren` beside the English title's `The Rikka Wars`).
   if (!cuts.some((parts) => parts.length > 1 && distinctive(parts[0]).some((word) => stated.has(word)))) return false
   return cuts.some((parts) => {
@@ -5102,12 +5110,20 @@ export function ownSubtitleNamed (path, target) {
     const head = distinctive(parts[0])
     const headNumbers = subtitleWords(parts[0]).filter((word) => /^\d+$/.test(word)).map(Number)
     const least = numbers.some((n) => headNumbers.includes(n)) ? 5 : 8
-    return parts.slice(1).some((part) => {
-      const sub = distinctive(part).filter((word) => !head.includes(word))
-      return sub.length > 0 && sub.join('').length >= least && sub.every((word) => stated.has(word)) &&
-        !related.some((words) => sub.every((word) => words.has(word)))
-    })
+    const last = parts.at(-1)
+    const sub = distinctive(last).filter((word) => !head.includes(word))
+    return sub.length > 0 && sub.join('').length >= least &&
+      subtitleWords(last).every((word) => SUBTITLE_JOINERS.has(word) || /^\d+$/.test(word) || stated.has(word)) &&
+      !related.some((words) => sub.every((word) => words.has(word)))
   })
+}
+
+/** The one video of a torrent's paths whose own name states the target's own subtitle (`ownSubtitleNamed`), else null: two videos
+ * stating it, under any numbers (`anyNumber`), are the parts or copies of one work (`Unato Kessen - 01..03`, a film aired in three),
+ * no single file of it. */
+function soleOwnSubtitleVideo (paths, target) {
+  const named = paths.filter((path) => isDeliveryVideoPath(path) && ownSubtitleNamed(path, target, { anyNumber: true }))
+  return named.length === 1 && ownSubtitleNamed(named[0], target) ? named[0] : null
 }
 
 /**
@@ -5509,9 +5525,10 @@ function selectedMovieComponentOnly (target, manifestName, files, selectedFileIn
     const reading = verifyBenchmarkCandidate({ title: leafName(path), isPack: false }, target)
     return reading.verdict !== 'contradicted' && reading.evidence.includes('literal_alias') && filmKeys.includes(foldAlnum(reading.matchedAlias || ''))
   }
-  // So is one stating the target's own subtitle with its head (`ownSubtitleNamed`: `Digimon Adventure Tri - 01 - Reunion` in a box of the six).
+  // So is the one video stating the target's own subtitle with its head (`soleOwnSubtitleVideo`: `Digimon Adventure Tri - 01 - Reunion` in a
+  // box of the six; not `Unato Kessen - 01` beside its `- 02` and `- 03`).
   if (selectedVideos.every((index, i) => selectedNumbered[i] && (namesFilm(selectedNumbered[i].basename) || ownFilm(files[index].path) ||
-    ownSubtitleNamed(files[index].path, target)))) return false
+    soleOwnSubtitleVideo(videos.map((video) => video.path), target) === files[index].path))) return false
   const filmCollection = /\b(?:all\s+movies?|(?:complete\s+)?movies?\s+series|complete\s+movies?|movies?\s+\d+\s*[-–~]\s*\d+|film\s+collection|movie\s+collection)\b/i.test(manifestName || '')
   const separatelyNamedFilms = numbered.every(file => /\b(?:movie|film)\s*[-_.]?\s*(?:0*[1-9]|[IVX]+)\b/i.test(file.basename) || namesFilm(file.basename))
   return !(filmCollection && separatelyNamedFilms)
@@ -6077,8 +6094,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       verification = { ...verification, verdict: 'verified' }
     } else if (video && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint && verification?.verdict === 'ambiguous' &&
       !verification.conflicts.length && verification.uncertainties.every((doubt) => SUBTITLE_SETTLES.has(doubt)) &&
-      ownSubtitleNamed(file.path, originalTarget)) {
-      // The one selected video of a one-work target, its own name stating the target's own subtitle with its head (`ownSubtitleNamed`),
+      soleOwnSubtitleVideo(paths, originalTarget) === file.path) {
+      // The one selected video of a one-work target, the torrent's only one stating the target's own subtitle with its head (`soleOwnSubtitleVideo`),
       // its readings doubting nothing but which work answers to the name it matched: the subtitle no related work holds says which.
       // Every torrent, folder, catalog and safety gate below stays.
       verification = { ...verification, verdict: 'verified', uncertainties: [], ownSubtitle: true }

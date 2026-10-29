@@ -72,4 +72,25 @@ for (const name of Object.keys(fixtures).filter((key) => key.startsWith('guard')
   assert.notEqual(inspect(name).verification.verdict, 'verified', name)
 }
 
+// 5. The wrong deliveries the first form of the rule made in the full replay (their file names as the torrents spell them).
+// `ef: a tale of memories. - Recollections` also answers to `ef ~ A Tale of Melodies - Recollections`: the series it recalls is a part
+// before its subtitle, and `ef - A Tale of Melodies 01` is that series' first episode.
+const ef = fixtures.efRecollectionsTarget.target
+assert.ok(!ownSubtitleNamed('[Anime.Awmn] Ef - A Tale of Melodies/[Anime.Awmn] Ef - A Tale of Melodies 01.mkv', ef))
+assert.ok(ownSubtitleNamed('[Grp] ef - a tale of memories - Recollections.mkv', ef))
+// `Bible Black: New Testament Recap`: the recap states its `Recap`; `Bible Black New Testament 01` is the OVA series' first episode.
+const recap = fixtures.guardBibleBlackRecap.target
+assert.ok(!ownSubtitleNamed('Bible Black/Bible_Black_New_Testament_01_(h264)_[04995C14].mkv', recap))
+// The film `Koutetsujou no Kabaneri: Unato Kessen`, aired in three parts: each part's file states the subtitle, so none is the film.
+const unato = fixtures.kabaneriUnatoTarget.target
+const parts = ['01', '02', '03'].map((n) => `[Erai-raws] Koutetsujou no Kabaneri - Unato Kessen - 01 ~ 03 [1080p][Multiple Subtitle]/[Erai-raws] Koutetsujou no Kabaneri - Unato Kessen - ${n} [1080p][Multiple Subtitle].mkv`)
+assert.ok(ownSubtitleNamed(parts[0], unato))
+const partsManifest = { infoHash: 'a'.repeat(40), name: parts[0].split('/')[0], files: parts.map((path) => ({ path, length: 700e6 })) }
+const partsCandidate = { title: '[Erai-raws] Koutetsujou no Kabaneri - Unato Kessen - 01 ~ 03 [1080p][Multiple Subtitle]', infoHash: 'a'.repeat(40) }
+const partsInspection = manifestInspection(partsCandidate, unato, partsManifest, {})
+assert.notEqual(partsInspection.verification.verdict, 'verified', JSON.stringify(partsInspection.delivery.selectedFileIndexes))
+// One of them alone, a torrent of its own, is still a part the name states no differently: not the film.
+const one = { infoHash: 'b'.repeat(40), name: parts[0].split('/')[1], files: [{ path: parts[0].split('/')[1], length: 700e6 }] }
+assert.ok(ownSubtitleNamed(one.files[0].path, unato), 'the name alone cannot tell the part from the film')
+
 console.log('fileNameProof selftest: ok')
