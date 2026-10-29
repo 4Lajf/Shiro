@@ -62,6 +62,13 @@ for (const id of ['R227', 'R230', 'R394', 'R395']) {
 assert.deepEqual(realCase('R395').selectedPaths, ['[Obscurerips] Alien Nine/[Obscurerips] Alien Nine Episode 01.mkv'], 'beside DVDROM.EXE')
 for (const id of ['R226', 'R228', 'R231']) assert.notEqual(realCase(id).decision, 'accepted', `${id} is a right refusal`)
 assert.equal(realCase('R228').decision, 'rejected', 'Food Wars: nothing selected, so the all-files veto stands')
+// The safety veto had been hiding an identity question: the 2019 remake's neoHEVC `Season 1-3` pack (its `Language Options/`
+// holds mkvmerge.exe and .bat files) names its files `Fruits Basket - S01E01` like the 2001 series'. Its `Season 1/` numbers
+// the remake's 25 episodes, not the 2001 series' 26.
+assert.equal(realCase('FB2019').decision, 'accepted', 'the remake\'s own pack for the remake')
+assert.notEqual(realCase('FB2001').decision, 'accepted', 'never for the 26-episode 2001 series')
+assert.ok(manifestInspection({ ...realCase('FB2001').item }, realCase('FB2001').target, realCase('FB2001').manifest)
+  .verification.uncertainties.includes('manifest_count_names_alternative_version'))
 
 // Guards on a constructed manifest.
 {

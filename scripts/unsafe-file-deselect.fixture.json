@@ -14786,6 +14786,1702 @@
      "disc.inf"
     ]
    }
+  },
+  {
+   "audit": "FB2001",
+   "auditVerdict": "WRONG_IF_ACCEPTED",
+   "source": "abtest-2026-10-10/full-9a17c728/probe-120.json attempt 0",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 120,
+    "idMal": 120,
+    "aliasOwners": [
+     {
+      "key": "fruba|1|1",
+      "id": 105334,
+      "episodes": 25,
+      "year": 2019,
+      "premiered": 20190406,
+      "ended": 20190921,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 63,
+      "chain": [
+       111762,
+       124194
+      ]
+     },
+     {
+      "key": "fruba|1|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ],
+      "later": true
+     },
+     {
+      "key": "fruba|1|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": [],
+      "later": true
+     },
+     {
+      "key": "fruitsbasket|1|1",
+      "id": 105334,
+      "episodes": 25,
+      "year": 2019,
+      "premiered": 20190406,
+      "ended": 20190921,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 63,
+      "chain": [
+       111762,
+       124194
+      ]
+     },
+     {
+      "key": "fruitsbasket|1|1",
+      "id": 136192,
+      "episodes": 1,
+      "year": 2022,
+      "premiered": 20220218,
+      "ended": 20220218,
+      "format": "MOVIE",
+      "native": "jndf",
+      "spellings": [
+       "0f"
+      ],
+      "later": true
+     },
+     {
+      "key": "furuba|1|1",
+      "id": 105334,
+      "episodes": 25,
+      "year": 2019,
+      "premiered": 20190406,
+      "ended": 20190921,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 63,
+      "chain": [
+       111762,
+       124194
+      ]
+     },
+     {
+      "key": "furuba|1|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ],
+      "later": true
+     },
+     {
+      "key": "furuba|1|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": [],
+      "later": true
+     },
+     {
+      "key": "フルバ|1|1",
+      "id": 105334,
+      "episodes": 25,
+      "year": 2019,
+      "premiered": 20190406,
+      "ended": 20190921,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 63,
+      "chain": [
+       111762,
+       124194
+      ]
+     },
+     {
+      "key": "フルバ|1|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ],
+      "later": true
+     },
+     {
+      "key": "フルバ|1|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": [],
+      "later": true
+     },
+     {
+      "key": "fruitsbasket|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "furuba|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "fruba|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "フルバ|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "fruitsbasket|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     },
+     {
+      "key": "furuba|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     },
+     {
+      "key": "fruba|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     },
+     {
+      "key": "フルバ|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     }
+    ],
+    "displayTitle": "Fruits Basket",
+    "title": "Fruits Basket",
+    "english": "Fruits Basket",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "Fruits Basket",
+     "Furuba",
+     "Fruba",
+     "フルバ",
+     "FB"
+    ],
+    "titles": [
+     "Fruits Basket",
+     "fruits basket",
+     "Furuba",
+     "furuba",
+     "Fruba",
+     "fruba"
+    ],
+    "mappingTitles": [
+     "Fruits Basket"
+    ],
+    "searchPriority": [
+     "Fruits Basket"
+    ],
+    "searchQueries": [
+     "fruits basket"
+    ],
+    "format": "TV",
+    "episodes": 26,
+    "nextEpisode": 1,
+    "latestAired": 26,
+    "progress": 0,
+    "mappedEpisode": 1,
+    "absoluteEpisode": 1,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": 1,
+    "extrasParentSeasonHint": null,
+    "anidbAid": 34,
+    "anidbEid": 1383,
+    "episodeAirDate": "2001-07-04T15:00:00.000Z",
+    "followingAirDate": "2001-07-11T15:00:00.000Z",
+    "startAirDate": "2001-07-04T15:00:00.000Z",
+    "mappedSeason": 1,
+    "sceneNumbering": null,
+    "episodeTitles": {
+     "own": [
+      "thestrangestday",
+      "daiichiwa"
+     ],
+     "other": [
+      "thesohmacurse",
+      "allshapesandsizes",
+      "herecomeskagura",
+      "ariceballinafruitsbasket",
+      "invinciblefriendship",
+      "aplumontheback",
+      "dontcryforthesnowwillsurelymelt",
+      "daihachiwa",
+      "asolitarynewyear",
+      "makeitclearifitsblackorwhite",
+      "everybodyloveschocolate",
+      "daijuuichiwa",
+      "daijuuniwa",
+      "anewschooltermstarts",
+      "daijuusanwa",
+      "theadultsepisodeyukisamessedupsnake",
+      "daijuuyonwa",
+      "therearenomemoriesitsoktoforget",
+      "daijuugowa",
+      "ifwevethreethenwedontneedtofearjason",
+      "daijuurokuwa",
+      "itsbecauseivebeenlovedthativebecomestronger",
+      "daijuunanawa",
+      "thestrongesttagthecursedelectricwavebrotherandsister",
+      "daijuuhachiwa",
+      "thesourceofcheercanbeaffectedbycoldstoo",
+      "daijuukyuuwa",
+      "ayamessecretlife",
+      "dainijuuwa",
+      "sophistboyhascapturedtheprince",
+      "dainijuuichiwa",
+      "princeyukifanclub",
+      "dainijuunibanashi",
+      "istherumoredrithatmothersdaughter",
+      "dainijuusanwa",
+      "thecurseofthecat",
+      "dainijuuyonwa",
+      "dainijuugowa",
+      "letsgohome",
+      "saishuukai"
+     ],
+     "extras": [
+      1,
+      2,
+      3
+     ],
+     "through": 26,
+     "unplaced": 2
+    },
+    "weeklyRelease": {
+     "numbers": [
+      1
+     ],
+     "until": "2001-07-11T14:00:00.000Z"
+    },
+    "year": 2001,
+    "duration": 24,
+    "airing": false,
+    "airingEvaluatedAt": 1793208063731,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-28",
+    "rankingNow": 1793208063731,
+    "evaluationYear": 2026,
+    "mediaIsAdult": false,
+    "mediaGenres": [
+     "Comedy",
+     "Drama",
+     "Romance",
+     "Slice of Life",
+     "Supernatural"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "フルーツバスケット",
+     "フルバ",
+     "幻影天使",
+     "후르츠 바스켓",
+     "水果篮子"
+    ],
+    "relatedTitles": [
+     {
+      "id": 105334,
+      "nodeType": "ANIME",
+      "relationType": "ALTERNATIVE",
+      "format": "TV",
+      "episodes": 25,
+      "year": 2019,
+      "premiered": 20190406,
+      "titles": [
+       "Fruits Basket: 1st Season",
+       "Fruits Basket (2019)",
+       "Fruits Basket (Zenpen)",
+       "Furuba",
+       "Fruba",
+       "フルバ",
+       "水果篮子（第一季）",
+       "水果篮子（2019）",
+       "เสน่ห์สาวข้าวปั้น",
+       "Корзинка фруктов"
+      ]
+     }
+    ],
+    "sequelChain": [],
+    "mappingSha256": "df3223cd684c146745c3e06ad629f3c4777d4585f4d6b105ce83508e4a79a7c8",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "cc8b5e4dcd92baa7e2dcc5fd0a276328a5841bd72e5d006893066435587cc224"
+   },
+   "item": {
+    "title": "[neoHEVC] Fruits Basket [Season 1 + 2 + 3] [BD 1080p x265 HEVC AAC] [Dual Audio]",
+    "link": "https://nyaa.si/download/1473708.torrent",
+    "guid": "https://nyaa.si/view/1473708",
+    "infoHash": "153adbdf5585b19be7ddc6b3410e4e3f23ce0e1b",
+    "infoHashV1": "153adbdf5585b19be7ddc6b3410e4e3f23ce0e1b",
+    "host": "nyaa",
+    "kind": "torrent",
+    "trusted": false,
+    "trustLevel": 1,
+    "remake": false,
+    "seeders": 16,
+    "size": "18.7 GiB",
+    "sizeIsPerFile": false,
+    "pubDate": "Tue, 04 Jan 2022 13:10:43 -0000",
+    "isBatch": true,
+    "videoResolution": "1080p",
+    "fallbackLanguage": false,
+    "seadex": false,
+    "seadexBest": false,
+    "releaseGroup": "neoHEVC",
+    "episodeAddressed": false,
+    "toshoUrl": "https://animetosho.net/view/348394",
+    "nyaaUrl": "https://nyaa.si/view/1473708",
+    "mirrors": [],
+    "queryRoles": [],
+    "sourceFiles": [],
+    "fileIdxConflict": [],
+    "matchedEpisode": 1
+   },
+   "manifest": {
+    "infoHash": "153adbdf5585b19be7ddc6b3410e4e3f23ce0e1b",
+    "name": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]",
+    "files": [
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E18.mkv",
+      "length": 430765424
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/2. Make [Single Audio] Japanese.bat",
+      "length": 166
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/3. Make [Single Audio] English.bat",
+      "length": 124
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/mkvmerge.exe",
+      "length": 10014184
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/readme.txt",
+      "length": 513
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E01.mkv",
+      "length": 331942560
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E02.mkv",
+      "length": 305032183
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E03.mkv",
+      "length": 335246108
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E04.mkv",
+      "length": 291828496
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E05.mkv",
+      "length": 259753791
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E06.mkv",
+      "length": 304257791
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E07.mkv",
+      "length": 277431935
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E08.mkv",
+      "length": 276307774
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E09.mkv",
+      "length": 367488672
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E10.mkv",
+      "length": 241416747
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E11.mkv",
+      "length": 313848578
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E12.mkv",
+      "length": 271142843
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E13.mkv",
+      "length": 276254176
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E14.mkv",
+      "length": 287141224
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E15.mkv",
+      "length": 370514814
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E16.mkv",
+      "length": 310734389
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E17.mkv",
+      "length": 322203294
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E18.mkv",
+      "length": 302603266
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E19.mkv",
+      "length": 361483450
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E20.mkv",
+      "length": 327726365
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E21.mkv",
+      "length": 314038816
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E22.mkv",
+      "length": 280803434
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E23.mkv",
+      "length": 329432046
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E24.mkv",
+      "length": 247671511
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E25.mkv",
+      "length": 311864781
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E01.mkv",
+      "length": 387294950
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E02.mkv",
+      "length": 332213523
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E03.mkv",
+      "length": 371403572
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E04.mkv",
+      "length": 339096810
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E05.mkv",
+      "length": 373388829
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E06.mkv",
+      "length": 360554819
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E07.mkv",
+      "length": 336477772
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E08.mkv",
+      "length": 389515304
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E09.mkv",
+      "length": 327358208
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E10.mkv",
+      "length": 322896486
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E11.mkv",
+      "length": 304856006
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E12.mkv",
+      "length": 287611625
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E13.mkv",
+      "length": 372084196
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E14.mkv",
+      "length": 307073970
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E15.mkv",
+      "length": 423350065
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E16.mkv",
+      "length": 314841743
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E17.mkv",
+      "length": 376759887
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/1. Change [Default Tracks].bat",
+      "length": 162
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E19.mkv",
+      "length": 318690389
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E20.mkv",
+      "length": 302613002
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E21.mkv",
+      "length": 330136940
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E22.mkv",
+      "length": 304687597
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E23.mkv",
+      "length": 266730830
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E24.mkv",
+      "length": 312881743
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E25.mkv",
+      "length": 292605262
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E01.mkv",
+      "length": 288244508
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E02.mkv",
+      "length": 289054617
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E03.mkv",
+      "length": 305848396
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E04.mkv",
+      "length": 249596426
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E05.mkv",
+      "length": 286927873
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E06.mkv",
+      "length": 322564770
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E07.mkv",
+      "length": 308757434
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E08.mkv",
+      "length": 368524623
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E09.mkv",
+      "length": 298824371
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E10.mkv",
+      "length": 284902332
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E11.mkv",
+      "length": 273985528
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E12.mkv",
+      "length": 340653163
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E13.mkv",
+      "length": 336652723
+     }
+    ]
+   },
+   "recorded": {
+    "reason": "unsafe_torrent",
+    "verdict": "contradicted",
+    "selectedFileIndexes": [
+     5
+    ],
+    "dangerousFiles": [
+     "2. Make [Single Audio] Japanese.bat",
+     "3. Make [Single Audio] English.bat",
+     "mkvmerge.exe",
+     "1. Change [Default Tracks].bat"
+    ]
+   }
+  },
+  {
+   "audit": "FB2019",
+   "auditVerdict": "RIGHT_IF_ACCEPTED",
+   "source": "abtest-2026-10-10/full-9a17c728/probe-105334.json attempt 1",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 105334,
+    "idMal": 38680,
+    "aliasOwners": [
+     {
+      "key": "fruba|1|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ],
+      "later": true
+     },
+     {
+      "key": "fruba|1|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": [],
+      "later": true
+     },
+     {
+      "key": "fruba|1|1",
+      "id": 120,
+      "episodes": 26,
+      "year": 2001,
+      "premiered": 20010705,
+      "ended": 20011227,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 26,
+      "chain": []
+     },
+     {
+      "key": "fruitsbasket|1|1",
+      "id": 120,
+      "episodes": 26,
+      "year": 2001,
+      "premiered": 20010705,
+      "ended": 20011227,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 26,
+      "chain": []
+     },
+     {
+      "key": "fruitsbasket|1|1",
+      "id": 136192,
+      "episodes": 1,
+      "year": 2022,
+      "premiered": 20220218,
+      "ended": 20220218,
+      "format": "MOVIE",
+      "native": "jndf",
+      "spellings": [
+       "0f"
+      ],
+      "later": true
+     },
+     {
+      "key": "furuba|1|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ],
+      "later": true
+     },
+     {
+      "key": "furuba|1|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": [],
+      "later": true
+     },
+     {
+      "key": "furuba|1|1",
+      "id": 120,
+      "episodes": 26,
+      "year": 2001,
+      "premiered": 20010705,
+      "ended": 20011227,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 26,
+      "chain": []
+     },
+     {
+      "key": "フルバ|1|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ],
+      "later": true
+     },
+     {
+      "key": "フルバ|1|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": [],
+      "later": true
+     },
+     {
+      "key": "フルバ|1|1",
+      "id": 120,
+      "episodes": 26,
+      "year": 2001,
+      "premiered": 20010705,
+      "ended": 20011227,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 26,
+      "chain": []
+     },
+     {
+      "key": "fruitsbasket|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "корзинкафруктов|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "furuba|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "fruba|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "フルバ|2|1",
+      "id": 111762,
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "format": "TV",
+      "native": "1qof1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 38,
+      "chain": [
+       124194
+      ]
+     },
+     {
+      "key": "fruitsbasket|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     },
+     {
+      "key": "furuba|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     },
+     {
+      "key": "fruba|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     },
+     {
+      "key": "フルバ|3|1",
+      "id": 124194,
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "ended": 20210629,
+      "format": "TV",
+      "native": "47rq1",
+      "spellings": [
+       "0"
+      ],
+      "reach": 13,
+      "chain": []
+     }
+    ],
+    "displayTitle": "Fruits Basket: 1st Season",
+    "title": "Fruits Basket: 1st Season",
+    "english": "Fruits Basket (2019)",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "Fruits Basket: 1st Season",
+     "Fruits Basket (2019)",
+     "Fruits Basket (Zenpen)",
+     "Furuba",
+     "Fruba",
+     "フルバ",
+     "水果篮子（第一季）",
+     "水果篮子（2019）",
+     "เสน่ห์สาวข้าวปั้น",
+     "Корзинка фруктов",
+     "fb s1"
+    ],
+    "titles": [
+     "Fruits Basket (2019)",
+     "fruits basket 2019",
+     "fb s1",
+     "fb",
+     "Fruits Basket 1st Season",
+     "Fruits Basket",
+     "fruits basket 1st season",
+     "fruits basket",
+     "Fruits Basket: 1st Season",
+     "Fruits Basket:",
+     "Fruits Basket (Zenpen)",
+     "fruits basket zenpen",
+     "Furuba",
+     "furuba",
+     "Fruba",
+     "fruba"
+    ],
+    "mappingTitles": [
+     "Fruits Basket (2019)",
+     "fb s1"
+    ],
+    "searchPriority": [
+     "Fruits Basket (2019)",
+     "fb s1",
+     "Fruits Basket: 1st Season",
+     "Fruits Basket (Zenpen)"
+    ],
+    "searchQueries": [
+     "fruits basket 2019",
+     "fruits basket"
+    ],
+    "format": "TV",
+    "episodes": 25,
+    "nextEpisode": 1,
+    "latestAired": 25,
+    "progress": 0,
+    "mappedEpisode": 1,
+    "absoluteEpisode": 1,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": 1,
+    "extrasParentSeasonHint": null,
+    "anidbAid": 14490,
+    "anidbEid": 213572,
+    "episodeAirDate": "2019-04-05T15:00:00.000Z",
+    "followingAirDate": "2019-04-12T15:00:00.000Z",
+    "startAirDate": "2019-04-05T15:00:00.000Z",
+    "mappedSeason": 1,
+    "sceneNumbering": null,
+    "episodeTitles": {
+     "own": [
+      "seeyouafterschool",
+      "ittekimasu"
+     ],
+     "other": [
+      "theyreallanimals",
+      "minasangadoubutsunandesu",
+      "letsplayrichmanpoorman",
+      "daihinminoyarimashou",
+      "whatyearisshe",
+      "nanidoshinokatananodesuka",
+      "ivebeenfoolingmyself",
+      "kanchigaioshiteimashita",
+      "perhapsweshouldinviteourselvesover",
+      "ojamasasetemoraoukashira",
+      "springcomes",
+      "haruninarimasune",
+      "seeyouwhenyougetback",
+      "yukiwasmyfirstlove",
+      "yukiwawatashinohatsukoidakara",
+      "itsvalentinesafterall",
+      "dattevalentinedamon",
+      "thisisawonderfulinn",
+      "tottemosutekinaoyadodesu",
+      "youlooklikeyourehavingfun",
+      "tanoshisoudane",
+      "howhaveyoubeenmybrother",
+      "genkideitakanawagaotoutoyo",
+      "thatsasecret",
+      "himitsudayo",
+      "iwouldntsaythat",
+      "soudemonaisa",
+      "shesaiddontsteponthem",
+      "fumunattsuttendaroga",
+      "thisisforuochan",
+      "uochannobundesu",
+      "whatsimportantis",
+      "taisetsunanowa",
+      "icantbelieveyoupickeditup",
+      "nanimagidehirottennosa",
+      "ineverbackdownfromawavefight",
+      "uraretadenpawakawanakucha",
+      "becauseiwashappy",
+      "datteureshikattanoyo",
+      "youlookwell",
+      "genkisoudana",
+      "letsgohome",
+      "summerwillbeheresoon",
+      "mousugunatsugayattekimasu"
+     ],
+     "through": 25
+    },
+    "weeklyRelease": {
+     "numbers": [
+      1
+     ],
+     "until": "2019-04-12T14:00:00.000Z"
+    },
+    "year": 2019,
+    "duration": 24,
+    "airing": false,
+    "airingEvaluatedAt": 1793208063731,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-28",
+    "rankingNow": 1793208063731,
+    "evaluationYear": 2026,
+    "mediaIsAdult": false,
+    "mediaGenres": [
+     "Comedy",
+     "Drama",
+     "Romance",
+     "Slice of Life",
+     "Supernatural"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "フルーツバスケット 1st Season",
+     "フルバ",
+     "水果篮子（第一季）",
+     "水果篮子（2019）",
+     "フルーツバスケット 1st season",
+     "水果篮子(2019)"
+    ],
+    "relatedTitles": [
+     {
+      "id": 120,
+      "nodeType": "ANIME",
+      "relationType": "ALTERNATIVE",
+      "format": "TV",
+      "episodes": 26,
+      "year": 2001,
+      "premiered": 20010705,
+      "titles": [
+       "Fruits Basket",
+       "Furuba",
+       "Fruba",
+       "フルバ"
+      ]
+     },
+     {
+      "id": 111762,
+      "nodeType": "ANIME",
+      "relationType": "SEQUEL",
+      "format": "TV",
+      "episodes": 25,
+      "year": 2020,
+      "premiered": 20200407,
+      "ended": 20200922,
+      "titles": [
+       "Fruits Basket: 2nd Season",
+       "Fruits Basket Season 2",
+       "Furuba",
+       "Fruba",
+       "フルバ",
+       "水果篮子 第二季",
+       "เสน่ห์สาวข้าวปั้น ภาค 2",
+       "Fruits Basket (2019) 2",
+       "Корзинка фруктов 2"
+      ]
+     }
+    ],
+    "sequelChain": [
+     {
+      "id": 124194,
+      "nodeType": "ANIME",
+      "relationType": "SEQUEL",
+      "format": "TV",
+      "episodes": 13,
+      "year": 2021,
+      "premiered": 20210406,
+      "titles": [
+       "Fruits Basket: The Final",
+       "Fruits Basket The Final Season",
+       "Furuba",
+       "Fruba",
+       "フルバ",
+       "Fruits Basket Season 3",
+       "水果篮子 最终季",
+       "เสน่ห์สาวข้าวปั้น ภาค 3",
+       "เสน่ห์สาวข้าวปั้น ภาคสุดท้าย",
+       "Корзинка фруктов: Финал"
+      ]
+     }
+    ],
+    "mappingSha256": "66d03302ebd264cd27f456c297833dbda6456af3cee84821422b8b4a0fea4570",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "7bfb4004afa1787cfaeec58a46eba58785298c52ca35c338de9b92b0d2077a01"
+   },
+   "item": {
+    "title": "[neoHEVC] Fruits Basket [Season 1 + 2 + 3] [BD 1080p x265 HEVC AAC] [Dual Audio]",
+    "link": "https://nyaa.si/download/1473708.torrent",
+    "guid": "https://nyaa.si/view/1473708",
+    "infoHash": "153adbdf5585b19be7ddc6b3410e4e3f23ce0e1b",
+    "infoHashV1": "153adbdf5585b19be7ddc6b3410e4e3f23ce0e1b",
+    "host": "nyaa",
+    "kind": "torrent",
+    "trusted": false,
+    "trustLevel": 0,
+    "remake": false,
+    "seeders": 15,
+    "size": "18.7 GiB",
+    "sizeIsPerFile": false,
+    "pubDate": "Tue, 04 Jan 2022 13:10:43 -0000",
+    "isBatch": false,
+    "fallbackLanguage": false,
+    "seadex": false,
+    "seadexBest": false,
+    "episodeAddressed": false,
+    "mirrors": [],
+    "queryRoles": [],
+    "sourceFiles": [],
+    "fileIdxConflict": [],
+    "matchedEpisode": 1
+   },
+   "manifest": {
+    "infoHash": "153adbdf5585b19be7ddc6b3410e4e3f23ce0e1b",
+    "name": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]",
+    "files": [
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E18.mkv",
+      "length": 430765424
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/2. Make [Single Audio] Japanese.bat",
+      "length": 166
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/3. Make [Single Audio] English.bat",
+      "length": 124
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/mkvmerge.exe",
+      "length": 10014184
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/readme.txt",
+      "length": 513
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E01.mkv",
+      "length": 331942560
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E02.mkv",
+      "length": 305032183
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E03.mkv",
+      "length": 335246108
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E04.mkv",
+      "length": 291828496
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E05.mkv",
+      "length": 259753791
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E06.mkv",
+      "length": 304257791
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E07.mkv",
+      "length": 277431935
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E08.mkv",
+      "length": 276307774
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E09.mkv",
+      "length": 367488672
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E10.mkv",
+      "length": 241416747
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E11.mkv",
+      "length": 313848578
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E12.mkv",
+      "length": 271142843
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E13.mkv",
+      "length": 276254176
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E14.mkv",
+      "length": 287141224
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E15.mkv",
+      "length": 370514814
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E16.mkv",
+      "length": 310734389
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E17.mkv",
+      "length": 322203294
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E18.mkv",
+      "length": 302603266
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E19.mkv",
+      "length": 361483450
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E20.mkv",
+      "length": 327726365
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E21.mkv",
+      "length": 314038816
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E22.mkv",
+      "length": 280803434
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E23.mkv",
+      "length": 329432046
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E24.mkv",
+      "length": 247671511
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 1/Fruits Basket - S01E25.mkv",
+      "length": 311864781
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E01.mkv",
+      "length": 387294950
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E02.mkv",
+      "length": 332213523
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E03.mkv",
+      "length": 371403572
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E04.mkv",
+      "length": 339096810
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E05.mkv",
+      "length": 373388829
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E06.mkv",
+      "length": 360554819
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E07.mkv",
+      "length": 336477772
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E08.mkv",
+      "length": 389515304
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E09.mkv",
+      "length": 327358208
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E10.mkv",
+      "length": 322896486
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E11.mkv",
+      "length": 304856006
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E12.mkv",
+      "length": 287611625
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E13.mkv",
+      "length": 372084196
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E14.mkv",
+      "length": 307073970
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E15.mkv",
+      "length": 423350065
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E16.mkv",
+      "length": 314841743
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E17.mkv",
+      "length": 376759887
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Language Options/1. Change [Default Tracks].bat",
+      "length": 162
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E19.mkv",
+      "length": 318690389
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E20.mkv",
+      "length": 302613002
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E21.mkv",
+      "length": 330136940
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E22.mkv",
+      "length": 304687597
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E23.mkv",
+      "length": 266730830
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E24.mkv",
+      "length": 312881743
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 2/Fruits Basket - S02E25.mkv",
+      "length": 292605262
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E01.mkv",
+      "length": 288244508
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E02.mkv",
+      "length": 289054617
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E03.mkv",
+      "length": 305848396
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E04.mkv",
+      "length": 249596426
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E05.mkv",
+      "length": 286927873
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E06.mkv",
+      "length": 322564770
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E07.mkv",
+      "length": 308757434
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E08.mkv",
+      "length": 368524623
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E09.mkv",
+      "length": 298824371
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E10.mkv",
+      "length": 284902332
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E11.mkv",
+      "length": 273985528
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E12.mkv",
+      "length": 340653163
+     },
+     {
+      "path": "[neoHEVC] Fruits Basket [Season 1-3] [BD 1080p x265 HEVC AAC] [Dual Audio]/Season 3/Fruits Basket - S03E13.mkv",
+      "length": 336652723
+     }
+    ]
+   },
+   "recorded": {
+    "reason": "unsafe_torrent",
+    "verdict": "contradicted",
+    "selectedFileIndexes": [
+     5
+    ],
+    "dangerousFiles": [
+     "2. Make [Single Audio] Japanese.bat",
+     "3. Make [Single Audio] English.bat",
+     "mkvmerge.exe",
+     "1. Change [Default Tracks].bat"
+    ]
+   }
   }
  ]
 }
