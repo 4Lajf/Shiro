@@ -133,8 +133,10 @@ function mergeReports (reports, workerIds) {
       reachable: headline.reachable,
       unreachableTotal: headline.unreachableTotal,
       unmappedMalRows: headline.unreachable.unmapped || 0,
-      notPassByGroup: headline.notPassByGroup
+      notPassByGroup: headline.notPassByGroup,
+      possiblyInaccurate: headline.possiblyInaccurate
     },
+    possiblyInaccurateShows: reports.flatMap(report => report.possiblyInaccurateShows || []).sort((a, b) => Number(a.id) - Number(b.id)),
     // A worker can only preserve readiness if every worker did. The explicit fast-read marker
     // is already present in integrity.runManifestIssues, so this can never silently certify.
     frozenEvidenceReady: reports.every(report => report.frozenEvidenceReady),

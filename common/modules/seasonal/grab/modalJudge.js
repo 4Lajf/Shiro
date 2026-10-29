@@ -18,6 +18,7 @@ import { listingContradiction } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
+import { releaseIndexNameOnlyHashes, sanitizePossiblyInaccurate } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
 const POSSIBLE_MATCH_CAP = 24
@@ -26,14 +27,15 @@ const POSSIBLE_MATCH_CAP = 24
 // exactly the shape a user may want to override by hand.
 const POSSIBLE_REJECT_REASONS = new Set(['no_match', 'wrong_episode', 'wrong_season', 'wrong_sibling', 'derivative_work'])
 /**
- * The one reject reason that reaches the fold even when the main list is full.
+ * The one reject reason that keeps its place in the section however many near-misses crowd it.
  *
  * A fan re-dub is refused for AutoGrab because it must commit unattended, not because the
  * row is junk — and the same veto also catches bundles that ship the re-dub *alongside*
  * the genuine episodes ("HELLSING Anime (2001-2018) - Complete ORIGINAL and ULTIMATE
  * (OVAs, The Dawn, Abridged)"). Someone choosing by hand can read a title and decide;
- * hiding these behind "only when nothing else matched" makes them unreachable in exactly
- * the case that matters, since a well-served show always has something else.
+ * hiding these behind "only when nothing else matched" made them unreachable in exactly
+ * the case that matters, since a well-served show always has something else. The section now
+ * shows whenever it has rows; re-dubs lead its near-misses, so the cap never drops them.
  */
 const ALWAYS_SURFACED_REJECT = 'derivative_work'
 
@@ -56,7 +58,13 @@ const ALWAYS_SURFACED_REJECT = 'derivative_work'
  * @param {import('./types.js').NyaaItem[]} sourceItems
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ usenetOn?: boolean, lastPlayedGroup?: string, preferredGroup?: string, logContext?: { mediaId?: number, episode?: number } }} [opts]
+ * `opts.unproven` is what AutoGrab's verified walk recorded for this episode: releases it
+ * inspected and refused only because their files do not prove it (`possiblyInaccurate.js`).
+ * Those rows, and the release index's name-only answers, go to the "Possibly inaccurate"
+ * section whatever this judge makes of them, so they are never ranked or crowned. A refused
+ * release the search did not return this time is listed from the record itself.
+ *
+ * @param {{ usenetOn?: boolean, lastPlayedGroup?: string, preferredGroup?: string, logContext?: { mediaId?: number, episode?: number }, unproven?: any[] }} [opts]
  * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
  */
 export async function judgeModalResults (sourceItems, target, settings, opts = {}) {
@@ -72,6 +80,14 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   const accepted = []
   /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string }>} */
   const possiblePool = []
+  // Releases nothing proves (walk refusals first, then the index's name-only answers), by hash.
+  /** @type {Map<string, { reason: string, record?: any }>} */
+  const unprovenByHash = new Map()
+  for (const record of sanitizePossiblyInaccurate(opts.unproven)) unprovenByHash.set(record.infoHash, { reason: record.reason, record })
+  for (const hash of releaseIndexNameOnlyHashes(target)) if (!unprovenByHash.has(hash)) unprovenByHash.set(hash, { reason: 'index_name_only' })
+  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string }>} */
+  const unprovenRows = []
+  const unprovenOf = (/** @type {any} */ item) => unprovenByHash.get(String(item?.infoHash || '').toLowerCase())
   /** @type {Record<string, number>} */
   const skipCounts = { parse: 0, no_match: 0, wrong_episode: 0, wrong_season: 0, wrong_sibling: 0, remake: 0, derivative_work: 0, other: 0 }
   /** @type {Array<{ title: string, reason: string, parsedEp?: any, animeTitle?: string, group?: string }>} */
@@ -163,6 +179,11 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   }))
 
   for (const row of judged) {
+    const unproven = unprovenOf(row.item)
+    if (unproven) {
+      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason })
+      continue
+    }
     if (row.reject) {
       noteReject(row.reject, row.item, row.parsed)
       continue
@@ -283,18 +304,31 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   }
 
   const mapped = accepted.map((row) => toModalRow(row))
-  // Two different reasons a row reaches the "possible matches" fold, and they are not the
-  // same rule. Soft title overlaps are a *last resort* — shown only when nothing English
-  // passed, because otherwise they are noise beside a full list. Fan re-dubs are shown
-  // whatever else passed: see ALWAYS_SURFACED_REJECT.
+  // The "Possibly inaccurate" section, shown whenever it has rows (owner, 2026-10-29). First the
+  // releases nothing proves although they look like this episode (the walk refused their files,
+  // or the index names them by name only), each from the search row when the pool has it, else
+  // from the walk's record. Then the title near-misses (wrong season / episode, naming drift,
+  // fan re-dubs). Every row is `possibleMatch`: the component keeps them out of the ranked list,
+  // so none is crowned "Best Release" or reached by autoplay.
   // Foreign/RAW rows that already resolved stay in their own fold via fallbackLanguage.
-  const englishOk = accepted.some((row) => !row.item?.fallbackLanguage)
-  const surfacing = englishOk
-    ? possiblePool.filter((row) => row.reject === ALWAYS_SURFACED_REJECT)
-    : possiblePool
+  const inPool = new Set(unprovenRows.map((row) => String(row.item.infoHash || '').toLowerCase()))
+  for (const [infoHash, { reason, record }] of unprovenByHash) {
+    if (!record || inPool.has(infoHash)) continue
+    const item = { title: record.title || infoHash, infoHash, size: record.size, seeders: record.seeders }
+    // Parsed like every search row: the card and the resolution filter read the parse.
+    let parsed = null
+    try {
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
+      if (parsed) parsed = { ...parsed, raw: { ...(parsed.raw || {}), file_name: item.title } }
+    } catch {}
+    unprovenRows.push({ item, parsed, reject: reason })
+  }
+  const nearMisses = [...possiblePool.filter((row) => row.reject === ALWAYS_SURFACED_REJECT),
+    ...possiblePool.filter((row) => row.reject !== ALWAYS_SURFACED_REJECT)].slice(0, POSSIBLE_MATCH_CAP)
+  const surfacing = [...unprovenRows, ...nearMisses]
   if (surfacing.length) {
     const seen = new Set(mapped.map((r) => r.hash || r.link || r.title))
-    for (const row of surfacing.slice(0, POSSIBLE_MATCH_CAP)) {
+    for (const row of surfacing) {
       const key = row.item.infoHash || row.item.link || row.item.title
       if (seen.has(key)) continue
       seen.add(key)

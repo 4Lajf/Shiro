@@ -170,7 +170,7 @@ function catalogReceiptValid (reference, candidate, target, manifest, ordinaryPr
 }
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
-import { formatHeadline, notPassVerdict, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
+import { formatHeadline, notPassVerdict, possiblyInaccurateCandidates, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
 import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from '../common/modules/seasonal/grab/animetoshoHosts.js'
 import {
   HOST_BREAKER_SKIP_REASON,
@@ -7009,13 +7009,19 @@ for (const entry of rowEntries) {
       binary = notPassVerdict('integrity_issue')
     }
     if (row?.strictReplay?.transport?.responseStore?.mode === 'pinned') pinnedReplayRows++
+    // Counted beside NOT PASS, never as PASS: releases the walk refused only for lack of proof.
+    let possiblyInaccurate = []
+    if (binary.state === 'NOT_PASS') {
+      try { possiblyInaccurate = possiblyInaccurateCandidates(row) } catch { possiblyInaccurate = [] }
+    }
     summary.rows.push({ id, format: entry.format, status: row?.status || 'missing', counts: delta, issues,
       independentVerdict: delta.certifiedSelections ? 'verified' : delta.excluded ? 'excluded' : delta.noSelection ? 'no_selection' : 'unproven',
       verdict: binary.state,
       verdictReason: binary.reason,
       verdictGroup: binary.group,
       notPassReason: binary.state === 'NOT_PASS' ? binary.reason : null,
-      ...(rowPrivatelyAvailable ? { privatelyAvailable: rowPrivatelyAvailable } : {}) })
+      ...(rowPrivatelyAvailable ? { privatelyAvailable: rowPrivatelyAvailable } : {}),
+      ...(possiblyInaccurate.length ? { possiblyInaccurate } : {}) })
     reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id }, summary.rows.length % 25 === 0)
   }
 }
@@ -7054,8 +7060,14 @@ summary.verdicts = {
   reachable: reportVerdictHeadline.reachable,
   unreachableTotal: reportVerdictHeadline.unreachableTotal,
   unmappedMalRows: reportVerdictHeadline.unreachable.unmapped || 0,
-  notPassByGroup: reportVerdictHeadline.notPassByGroup
+  notPassByGroup: reportVerdictHeadline.notPassByGroup,
+  // Inside `notPass`: shows where a release reached the walk and was refused only for lack of proof.
+  possiblyInaccurate: reportVerdictHeadline.possiblyInaccurate
 }
+// The possibly-inaccurate shows, each with the group it stays in and the releases that put it here.
+summary.possiblyInaccurateShows = summary.rows.filter(row => row.possiblyInaccurate?.length)
+  .map(row => ({ id: row.id, format: row.format, verdictGroup: row.verdictGroup, notPassReason: row.notPassReason,
+    candidates: row.possiblyInaccurate }))
 
 summary.run.allPickerSelectionsFileManifestVerified =
   summary.counts.selectedFileManifestVerified === summary.counts.selected

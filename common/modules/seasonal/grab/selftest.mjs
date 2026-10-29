@@ -11707,7 +11707,7 @@ await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', asy
   assert.ok(abridged, 'the re-dub is listed even though the real encode passed')
   assert.ok(bundle, 'so is a bundle that carries the re-dub alongside the real episodes')
   // Folded, flagged and never crowned — the component renders `possibleMatch` in its own
-  // "Possible matches (unverified)" section.
+  // "Possibly inaccurate" section.
   for (const r of [abridged, bundle]) {
     assert.equal(r.possibleMatch, true)
     assert.equal(r.rejectReason, 'derivative_work')
@@ -11717,14 +11717,109 @@ await okAsync('a fan re-dub AutoGrab refuses is still offered in the modal', asy
   const real = rows.find((r) => r.hash === 'aa')
   assert.equal(real?.possibleMatch, false, 'the genuine encode is an ordinary row')
   assert.equal(real?.type, 'best', 'and is still the one crowned')
-  // An ordinary title miss stays hidden while the list has content — only re-dubs are
-  // promoted past the last-resort gate.
+  // The section shows whenever it has rows (owner, 2026-10-29): an ordinary title miss is
+  // listed beside a full list too, in the section, after the re-dubs, and never crowned.
   const withMiss = await judgeModalResults([
     ...items,
     nyaa({ title: '[G] Hellsing Ultimate - 09 [1080p]', infoHash: 'dd', seeders: 5, size: '1.4 GiB' })
   ], target, settings(), { usenetOn: false })
-  assert.ok(!withMiss.some((r) => r.hash === 'dd'), 'a wrong-episode row is not promoted')
+  const miss = withMiss.find((r) => r.hash === 'dd')
+  assert.equal(miss?.possibleMatch, true, 'a wrong-episode row is in the section')
+  assert.equal(miss?.type, 'alt')
+  assert.equal(withMiss.find((r) => r.hash === 'aa')?.type, 'best', 'the genuine encode keeps the badge')
 })
+
+console.log('possibly inaccurate')
+{
+  const { judgeModalResults } = await import('./modalJudge.js')
+  const { possiblyInaccurateFromWalk, possiblyInaccurateBadge, setReleaseIndexNameOnlySource, walkUnprovenReason } = await import('./possiblyInaccurate.js')
+  const { selectVerifiedRelease } = await import('./verifiedSelection.js')
+  const hex = (/** @type {string} */ c) => c.repeat(40)
+  const target = tgt({ nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  const pool = () => [
+    // The strongest row on every axis: crowned whenever it is allowed in the list.
+    nyaa({ title: '[SubsPlease] Some Show - 04 (1080p) [ABCD1234].mkv', infoHash: hex('a'), seeders: 400, size: '1.4 GiB' }),
+    nyaa({ title: '[Erai-raws] Some Show - 04 [1080p][Multiple Subtitle]', infoHash: hex('b'), seeders: 90, size: '1.3 GiB' }),
+    nyaa({ title: '[Judas] Some Show - 04 [1080p][HEVC x265 10bit]', infoHash: hex('c'), seeders: 40, size: '500 MiB' })
+  ]
+  /** The record a walk leaves after refusing `hash` for its files (`client.js` stores it on the grab). */
+  const record = (/** @type {string} */ hash, reason = 'files_unproven', extra = {}) => ({ infoHash: hash, title: `walk row ${hash.slice(0, 4)}`, reason, size: '1.4 GiB', seeders: 12, ...extra })
+
+  await okAsync('a release the walk refused for its files lands in the section, never crowned', async () => {
+    const rows = await judgeModalResults(pool(), target, settings(), { usenetOn: false, unproven: [record(hex('a'))] })
+    const refused = rows.find((r) => r.hash === hex('a'))
+    assert.equal(refused?.possibleMatch, true, 'in the section')
+    assert.equal(refused?.rejectReason, 'files_unproven')
+    assert.equal(refused?.type, 'alt', 'never Best Release, though it is the strongest row')
+    assert.equal(refused?.accuracy, 'low')
+    assert.equal(refused?.title, pool()[0].title, 'listed from the search row the pool has')
+    const best = rows.filter((r) => r.type === 'best')
+    assert.equal(best.length, 1, 'the list still crowns exactly one row')
+    // Ranked and crowned exactly as the same pool without the refused row.
+    const without = await judgeModalResults(pool().slice(1), target, settings(), { usenetOn: false })
+    assert.equal(best[0].hash, without.find((r) => r.type === 'best')?.hash, 'the strongest row the walk did not refuse')
+    assert.deepEqual(rows.filter((r) => !r.possibleMatch).map((r) => r.hash), without.map((r) => r.hash), 'the ranked list is the rest, in order')
+    assert.equal(possiblyInaccurateBadge(refused.rejectReason), 'Files don\'t prove this episode')
+  })
+
+  await okAsync('a refused release the search did not return is listed from the walk\'s record', async () => {
+    const rows = await judgeModalResults(pool(), target, settings(), { usenetOn: false,
+      unproven: [record(hex('d'), 'oversized_unproven', { title: 'Some Show S1 BD Box', size: '60 GiB' })] })
+    const pack = rows.find((r) => r.hash === hex('d'))
+    assert.equal(pack?.possibleMatch, true)
+    assert.equal(pack?.rejectReason, 'oversized_unproven')
+    assert.equal(possiblyInaccurateBadge(pack.rejectReason), 'Pack too big and unproven')
+    assert.match(pack.link, /^magnet:\?xt=urn:btih:d{40}/, 'downloadable by hand from its hash')
+    // Parsed like a search row: the component's resolution filter and the card read the parse.
+    assert.equal(pack.parseObject?.raw?.file_name, 'Some Show S1 BD Box')
+    assert.ok(pack.parseObject?.anime_title || pack.parseObject?.animeTitle, 'the recorded title is parsed')
+    assert.equal(pack.type, 'alt')
+    assert.equal(rows.find((r) => r.type === 'best')?.hash, hex('a'), 'the list is ranked as without the record')
+    // A malformed record (bad hash, a reason the walk never records) is dropped, not shown.
+    const junk = await judgeModalResults(pool(), target, settings(), { usenetOn: false,
+      unproven: [{ infoHash: 'nothex', reason: 'files_unproven' }, record(hex('e'), 'contradicted_delivery')] })
+    assert.ok(!junk.some((r) => r.possibleMatch), 'nothing malformed reaches the section')
+  })
+
+  await okAsync('the release index\'s name-only answers go to the section (hook, nothing connected by default)', async () => {
+    const plain = await judgeModalResults(pool(), target, settings(), { usenetOn: false })
+    assert.ok(!plain.some((r) => r.possibleMatch), 'no source connected: no row moves')
+    setReleaseIndexNameOnlySource(() => [{ btih: hex('a'), name: 'whatever' }])
+    try {
+      const rows = await judgeModalResults(pool(), target, settings(), { usenetOn: false })
+      const named = rows.find((r) => r.hash === hex('a'))
+      assert.equal(named?.rejectReason, 'index_name_only')
+      assert.equal(named?.type, 'alt')
+      assert.equal(possiblyInaccurateBadge('index_name_only'), 'Matched by name only')
+    } finally {
+      setReleaseIndexNameOnlySource(null)
+    }
+  })
+
+  await okAsync('the records are exactly the walk\'s unproven refusals, and never what AutoGrab took', async () => {
+    const items = [hex('1'), hex('2'), hex('3'), hex('4')].map((infoHash, i) => ({ title: `Some Show - 04 v${i}`, seeders: 10, infoHash }))
+    const files = (/** @type {string} */ verdict) => ({ manifest: { files: [{ path: 'Some Show - 04.mkv' }] }, deliverySelectedFileIndexes: [0],
+      deliveryWholePackFallback: false, verification: { verdict } })
+    const verdicts = ['ambiguous', 'contradicted', 'unavailable', 'verified']
+    const walk = await selectVerifiedRelease({ items, initialResult: { ok: true, item: items[0] }, picker: async (rest) => ({ ok: true, item: rest[0] }),
+      inspectCandidate: async (item) => files(verdicts[items.indexOf(item)]) })
+    assert.equal(walk.ok, true, 'AutoGrab delivers the verified release')
+    assert.equal(walk.result.item.infoHash, hex('4'))
+    const records = possiblyInaccurateFromWalk(walk)
+    assert.deepEqual(records.map((r) => [r.infoHash, r.reason]), [[hex('1'), 'files_unproven']],
+      'only the ambiguous one: not the contradicted, not the unreadable, not the delivered')
+    // The same release refused again with nothing else to take: still never delivered.
+    const alone = await selectVerifiedRelease({ items: items.slice(0, 1), initialResult: { ok: true, item: items[0] }, picker: async (rest) => ({ ok: true, item: rest[0] }),
+      inspectCandidate: async () => files('ambiguous') })
+    assert.equal(alone.ok, false, 'a possibly-inaccurate release is never AutoGrab\'s pick')
+    assert.deepEqual(possiblyInaccurateFromWalk(alone).map((r) => r.reason), ['files_unproven'])
+    // Oversized: the pick sat above the ceiling (oversized tier, or a pack measured over it).
+    assert.equal(walkUnprovenReason({ decision: 'unproven', reason: 'delivery_unproven', verdict: 'ambiguous', oversized: true }), 'oversized_unproven')
+    assert.equal(walkUnprovenReason({ decision: 'rejected', reason: 'over_size_band', verdict: 'ambiguous' }), 'oversized_unproven')
+    assert.equal(walkUnprovenReason({ decision: 'rejected', reason: 'over_size_band', verdict: 'verified' }), null, 'proven but big is not "possibly"')
+    assert.equal(walkUnprovenReason({ decision: 'rejected', reason: 'dead_swarm', verdict: 'ambiguous' }), null)
+  })
+}
 
 ok('the group ladder opens one rung per step after the episode airs', () => {
   const HOUR = 60 * 60 * 1000

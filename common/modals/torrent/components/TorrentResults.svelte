@@ -33,6 +33,7 @@
   import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
+  import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
 
@@ -218,7 +219,8 @@
       })
       return result
     }).filter((r) => matchesPreferredResolution(r.title, r.parseObject, wantRes))
-    // Soft title overlaps that failed resolve — only shown when English is empty.
+    // "Possibly inaccurate": releases nothing proves (AutoGrab's walk refused their files, title
+    // near-misses). Their own section whenever there are any; never ranked, crowned or autoplayed.
     const possibleResults = deduped.filter((r) => r.possibleMatch)
     const possibleKeys = new Set(possibleResults.map((r) => r.hash || r.link || r.title))
     // Three buckets, each rendered in its own section. Usenet is split out whether or
@@ -1665,18 +1667,18 @@
         {/each}
       {/if}
     {/if}
-    {#if !lookup?.length && lookupPossible?.length && filterResults(lookupPossible, searchText)?.length}
+    {#if lookupPossible?.length && filterResults(lookupPossible, searchText)?.length}
       <button type='button' class='long-button fold-bar fold-possible mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={() => { viewPossible = !viewPossible }}>
-        <span class='ml-20 text-left text-truncate'>{lookupPossible.length} Possible match{lookupPossible.length > 1 ? 'es' : ''} (unverified)</span>
+        <span class='ml-20 text-left text-truncate'>{POSSIBLY_INACCURATE_TITLE} ({lookupPossible.length})</span>
         <svelte:component this={ viewPossible ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewPossible}
         <p class='text-muted font-size-12 px-20 mb-10'>
-          No confident English match for this episode. These share some title words but failed strict matching (wrong season/episode, Part gate, or naming drift) &mdash; they are <strong>probably wrong</strong>, but occasionally a weird release title is actually correct. Check carefully before downloading.
+          Shiru <strong>could not prove</strong> these are this episode, and AutoGrab never downloads them. Some look right by their title but their files did not prove the episode; others only share title words (wrong season or episode, naming drift). The badge says why. Check carefully before downloading.
         </p>
         {#each filterResults(lookupPossible, searchText) as result}
           <div class='possible-row'>
-            <span class='possible-badge'>{result.rejectReason === 'wrong_episode' ? 'Wrong episode?' : result.rejectReason === 'wrong_season' ? 'Wrong season?' : 'Title unsure'}</span>
+            <span class='possible-badge'>{possiblyInaccurateBadge(result.rejectReason)}</span>
             <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
           </div>
         {/each}

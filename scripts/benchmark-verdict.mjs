@@ -33,10 +33,15 @@
  * It is a PASS with reason `usenet_delivery`, counted inside PASS and named apart (`passViaUsenet`,
  * "PASS via Usenet"), so torrent and Usenet passes stay distinguishable.
  *
+ * "Possibly inaccurate" (owner decision, 2026-10-29) is counted beside the groups, never as PASS:
+ * a NOT PASS row that delivered nothing, where at least one release reached the walk and was
+ * refused only for lack of proof (`possiblyInaccurateCandidates`). It moves no row between groups.
+ *
  * Shared by the live runner, the dashboards, the independent report and the ledger
  * headline. Labels for app-level codes come from the shipped `reasons.js`.
  */
 import { reasonLabel as appReasonLabel } from '../common/modules/seasonal/grab/reasons.js'
+import { walkUnprovenReason, pickAboveCeiling } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 export const VERDICT_VERSION = 'binary-pass-reachable-v1'
 
@@ -639,7 +644,9 @@ export function emptyVerdictTally () {
     notPass: Object.fromEntries(NOT_PASS_GROUPS.map(group => [group, { total: 0, reasons: {} }])),
     retrying: {},
     // PASS rows delivered over Usenet (reason `usenet_delivery`); every other PASS is a torrent's.
-    passViaUsenet: 0
+    passViaUsenet: 0,
+    // NOT PASS rows flagged possibly inaccurate (`possiblyInaccurateCandidates`); inside NOT PASS.
+    possiblyInaccurate: 0
   }
 }
 
@@ -650,6 +657,7 @@ export function addVerdict (tally, verdict) {
   tally.states[state]++
   const reason = verdict.reason || 'unspecified'
   if (state === STATE.PASS && reason === USENET_PASS_REASON) tally.passViaUsenet = (tally.passViaUsenet || 0) + 1
+  if (state === STATE.NOT_PASS && verdict.possiblyInaccurate) tally.possiblyInaccurate = (tally.possiblyInaccurate || 0) + 1
   if (state === STATE.UNREACHABLE) tally.unreachable[reason] = (tally.unreachable[reason] || 0) + 1
   else if (state === STATE.RETRYING) tally.retrying[reason] = (tally.retrying[reason] || 0) + 1
   else if (state === STATE.NOT_PASS) {
@@ -666,6 +674,7 @@ export function mergeVerdictTallies (tallies) {
     if (!tally) continue
     for (const [state, n] of Object.entries(tally.states || {})) if (Object.hasOwn(out.states, state)) out.states[state] += n
     out.passViaUsenet += Number(tally.passViaUsenet) || 0
+    out.possiblyInaccurate += Number(tally.possiblyInaccurate) || 0
     for (const [reason, n] of Object.entries(tally.unreachable || {})) out.unreachable[reason] = (out.unreachable[reason] || 0) + n
     for (const [reason, n] of Object.entries(tally.retrying || {})) out.retrying[reason] = (out.retrying[reason] || 0) + n
     for (const [group, bucket] of Object.entries(tally.notPass || {})) {
@@ -705,6 +714,8 @@ export function verdictHeadline (tally, { extraUnreachable = {} } = {}) {
     // Inside `pass`: the torrent passes are `pass - passViaUsenet`.
     passViaUsenet: Number(tally.passViaUsenet) || 0,
     notPass,
+    // Inside `notPass`, beside its groups.
+    possiblyInaccurate: Number(tally.possiblyInaccurate) || 0,
     reachable,
     pct: pct2(pass, reachable),
     unreachableTotal,
@@ -726,7 +737,10 @@ export function verdictHeadline (tally, { extraUnreachable = {} } = {}) {
 export function rowsVerdictHeadline (rows, { unmapped = 0 } = {}) {
   const tally = emptyVerdictTally()
   for (const row of rows || []) {
-    if (row?.verdict) addVerdict(tally, { state: row.verdict, reason: row.verdictReason, group: row.verdictGroup })
+    if (row?.verdict) {
+      addVerdict(tally, { state: row.verdict, reason: row.verdictReason, group: row.verdictGroup,
+        possiblyInaccurate: Array.isArray(row.possiblyInaccurate) && row.possiblyInaccurate.length > 0 })
+    }
   }
   return verdictHeadline(tally, { extraUnreachable: { unmapped } })
 }
@@ -748,7 +762,8 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
     ? `   in flight: ${headline.retrying} retrying (in reachable, not PASS), ${headline.checking} checking` : ''
   // Parsers key on the leading `PASS <n> / reachable`; the Usenet share follows the percentage.
   const viaUsenet = headline.passViaUsenet ? ` · PASS via Usenet ${headline.passViaUsenet} (torrent ${headline.pass - headline.passViaUsenet})` : ''
-  const first = `PASS ${headline.pass} / reachable ${headline.reachable} = ${pct}${viaUsenet}${passNote ? ` (${passNote})` : ''}${inFlight}`
+  const unproven = headline.possiblyInaccurate ? ` · possibly inaccurate ${headline.possiblyInaccurate} (NOT PASS)` : ''
+  const first = `PASS ${headline.pass} / reachable ${headline.reachable} = ${pct}${viaUsenet}${unproven}${passNote ? ` (${passNote})` : ''}${inFlight}`
   const unreachableParts = Object.entries(headline.unreachable).map(([reason, n]) => `${reasonText(reason)} ${n}`)
   const groupParts = NOT_PASS_GROUPS.filter(group => headline.notPassByGroup[group].total)
     .map(group => `${GROUP_LABEL[group]} ${headline.notPassByGroup[group].total}`)
@@ -773,6 +788,9 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
       lines.push(`  ${String(n).padStart(12)}  ${reason.padEnd(42)} ${verdictLabel(reason)}`)
     }
   }
+  if (headline.possiblyInaccurate) {
+    lines.push('', `POSSIBLY INACCURATE ${headline.possiblyInaccurate} (inside NOT PASS: a release looked right, nothing proved it)`)
+  }
   if (headline.retrying) {
     lines.push('', `RETRYING ${headline.retrying} (in reachable, not PASS; NOT PASS once retries are spent)`)
     for (const [reason, n] of Object.entries(headline.retryingReasons || {})) {
@@ -780,6 +798,33 @@ export function formatHeadline (headline, { compact = false, passNote = '' } = {
     }
   }
   return lines
+}
+
+/**
+ * The releases that make a NOT PASS row "possibly inaccurate": nothing was delivered (the
+ * production walk did not end `ok`), and the walk inspected each of these and refused it only
+ * because its files do not prove the episode (`walkUnprovenReason`, the app's own rule: never a
+ * release proven wrong, unsafe, dead, deleted or unreadable). Empty for any other row.
+ *
+ * @returns {Array<{ infoHash: string | null, title: string | null, reason: string }>}
+ */
+export function possiblyInaccurateCandidates (probe) {
+  const selection = probe?.productionSelection
+  if (!selection || typeof selection !== 'object' || selection.ok) return []
+  const out = []
+  for (const attempt of asList(selection.deliverySelection?.attempts)) {
+    const reason = walkUnprovenReason({
+      decision: attempt?.decision,
+      reason: attempt?.reason,
+      verdict: attempt?.selectedFileVerification?.verification?.verdict,
+      oversized: pickAboveCeiling(attempt?.pick)
+    })
+    if (!reason) continue
+    const infoHash = String(attempt?.selected?.infoHash || '').trim().toLowerCase() || null
+    if (infoHash && out.some(prior => prior.infoHash === infoHash)) continue
+    out.push({ infoHash, title: attempt?.selected?.title ?? null, reason })
+  }
+  return out
 }
 
 /**
