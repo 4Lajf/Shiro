@@ -413,7 +413,7 @@ ok('episodeResolved skips the membership recheck that absolute/offset numbering 
 
   // Every other gate still applies under the flag.
   assert.equal(
-    acceptCandidate(nyaa({ trusted: false }), parsed, tgt(), settings({ allowUntrustedDownloads: false }), { episodeResolved: true }).reason,
+    acceptCandidate(nyaa({ trusted: false }), parsed, tgt(), settings({ allowUntrustedDownloads: false, untrustedDownloads: 'never' }), { episodeResolved: true }).reason,
     'not_trusted'
   )
 })
@@ -424,13 +424,19 @@ ok('accepts untrusted when allowUntrustedDownloads is on', () => {
   assert.equal(acceptCandidate(item, parsed, tgt(), settings({ allowUntrustedDownloads: true })).ok, true)
 })
 
-ok('rejects untrusted when allowUntrustedDownloads is off', () => {
+ok('with allowUntrustedDownloads off, untrusted is taken last, or refused under untrustedDownloads never', () => {
   const item = nyaa({ trusted: false })
   const parsed = { episodeNumber: 4, releaseGroup: 'SubsPlease', videoResolution: '1080' }
+  // Refusal audit N3: the picker ranks it after every trusted release (`untrustedPolicy`: 'last').
   assert.deepEqual(
     acceptCandidate(item, parsed, tgt(), settings({ allowUntrustedDownloads: false })),
+    { ok: true, untrustedLast: true }
+  )
+  assert.deepEqual(
+    acceptCandidate(item, parsed, tgt(), settings({ allowUntrustedDownloads: false, untrustedDownloads: 'never' })),
     { ok: false, reason: 'not_trusted' }
   )
+  assert.deepEqual(acceptCandidate(nyaa({ trusted: true }), parsed, tgt(), settings({ allowUntrustedDownloads: false })), { ok: true })
 })
 
 ok('per-show allowUntrusted overrides global off', () => {
@@ -2395,11 +2401,11 @@ ok('a title search is read for the anime id, not for its rows', () => {
 })
 
 ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by itself', () => {
-  // AutoGrab refuses untrusted releases outright. A mirror is no screening: Anime Tosho keeps
-  // mirroring torrents nyaa deleted, so a mirrored row is trusted only through its listing
-  // (nyaa still has it, its files are safe: listedTrust.js), never on its trust level.
+  // Under `untrustedDownloads: 'never'` AutoGrab refuses untrusted releases outright (by default it takes them last, below).
+  // A mirror is no screening: Anime Tosho keeps mirroring torrents nyaa deleted, so a mirrored row is trusted only through its
+  // listing (nyaa still has it, its files are safe: listedTrust.js), never on its trust level.
   const target = { anilistId: 1, enabled: true, nextEpisode: 5, latestAired: 12, titles: ['Show'] }
-  const settings = { allowUntrustedDownloads: false, allowRemake: true, resolution: '' }
+  const settings = { allowUntrustedDownloads: false, untrustedDownloads: 'never', allowRemake: true, resolution: '' }
   const parsed = { episodeNumber: 5, releaseGroup: 'Judas', videoResolution: '1080p' }
   const row = (extra) => mapAnimetoshoRow({ title: '[Judas] Show - 05 [1080p]', info_hash: 'AA', ...extra })
 
@@ -2433,6 +2439,9 @@ ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by
   // Unclassified stays strict: every automatic AutoGrab target states airing, so a missing
   // value means some other caller, and the safe reading for a gate is the refusing one.
   assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
+  // By default (refusal audit N3) the mirrored row is still untrusted: taken only after every trusted release.
+  assert.deepEqual(acceptCandidate(row({}), parsed, { ...target, airing: true }, { ...settings, untrustedDownloads: undefined }, {}),
+    { ok: true, untrustedLast: true })
 })
 
 await okAsync('a finished show stays grabbable for the local day its finale aired', async () => {

@@ -184,14 +184,29 @@ export function configuredGroup (target, settings) {
  * @returns {boolean}
  */
 export function allowsUntrustedDownloads (target, settings) {
+  return untrustedPolicy(target, settings) === 'allow'
+}
+
+/**
+ * How AutoGrab treats an untrusted release for this target: `'allow'` ranks it with the rest, `'last'` (the default for
+ * automatic AutoGrab of an airing show) takes it only after every trusted release, as the oversized tier is taken after the
+ * in-band one, and `'never'` refuses it (`untrustedDownloads: 'never'`, or a show's own `allowUntrusted: false`).
+ * Untrusted only changes the order: every identity, safety, existence and private-tracker check applies as to any row.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {import('../types.js').SeasonalSettings} settings
+ * @returns {'allow' | 'last' | 'never'}
+ */
+export function untrustedPolicy (target, settings) {
   const per = settings.perShow?.[target.anilistId]
-  if (per && typeof per.allowUntrusted === 'boolean') return per.allowUntrusted
-  if (!!settings.allowUntrustedDownloads) return true
+  if (per && typeof per.allowUntrusted === 'boolean') return per.allowUntrusted ? 'allow' : 'never'
+  if (!!settings.allowUntrustedDownloads || settings.untrustedDownloads === 'allow') return 'allow'
   // User asked for this download by hand (poster menu, library click, Grab next).
-  if (target.userInitiated) return true
+  if (target.userInitiated) return 'allow'
   // Unset airing means the caller did not classify — automatic AutoGrab always states it,
   // so the strict reading is kept for anything that has not been classified.
-  return target.airing === false
+  if (target.airing === false) return 'allow'
+  return settings.untrustedDownloads === 'never' ? 'never' : 'last'
 }
 
 /**
@@ -274,7 +289,10 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
 
   // NZB / Usenet hits are not Nyaa-trusted flags — skip this gate for them. A row trusted only
   // through its Anime Tosho listing passes here and is proven at delivery (listedTrust.js).
-  if (item.kind !== 'nzb' && !mayBeTrusted(item) && !allowsUntrustedDownloads(target, settings)) {
+  // An untrusted row under the 'last' policy passes, marked so the picker ranks it after every trusted one.
+  const untrusted = item.kind !== 'nzb' && !mayBeTrusted(item)
+  const trustPolicy = untrusted ? untrustedPolicy(target, settings) : 'allow'
+  if (trustPolicy === 'never') {
     return { ok: false, reason: 'not_trusted' }
   }
 
@@ -287,7 +305,7 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
     return { ok: false, reason: 'duplicate' }
   }
 
-  return { ok: true }
+  return trustPolicy === 'last' ? { ok: true, untrustedLast: true } : { ok: true }
 }
 
 /**

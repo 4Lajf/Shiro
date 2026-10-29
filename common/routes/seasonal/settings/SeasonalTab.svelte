@@ -416,21 +416,24 @@
   </SettingCard>
 
   <SettingCard
-    title="Allow Untrusted Downloads"
-    description="Automatic AutoGrab of airing shows only — when off, AutoGrab takes only trusted uploads: ones Nyaa (or nekoBT) marks trusted, or ones AnimeTosho lists that have not been deleted from Nyaa and contain no dangerous files (override per show in Fix the search). Context-menu / library downloads and the search modal may still take untrusted releases. Shiru always blocks executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, and duplicates."
+    title="Untrusted Downloads"
+    description="Automatic AutoGrab of airing shows only. Trusted uploads are ones Nyaa (or nekoBT) marks trusted, or ones AnimeTosho lists that have not been deleted from Nyaa and contain no dangerous files. Last resort (default): an untrusted upload is taken only when no trusted release can be downloaded. Never: AutoGrab takes only trusted uploads. Allowed: untrusted uploads rank with the rest. Override per show in Fix the search. Context-menu / library downloads and the search modal may still take untrusted releases. Every identity check applies either way, and Shiru never downloads executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, or duplicates."
   >
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-allow-untrusted"
-        checked={!!settings.seasonal.allowUntrustedDownloads}
-        on:change={(e) => {
-          settings.seasonal.allowUntrustedDownloads = e.currentTarget.checked
-          persist()
-        }}
-      />
-      <label for="seasonal-allow-untrusted">{settings.seasonal.allowUntrustedDownloads ? 'On' : 'Off'}</label>
-    </div>
+    <select
+      class="form-control bg-dark w-200 mw-full text-truncate"
+      id="seasonal-allow-untrusted"
+      value={settings.seasonal.allowUntrustedDownloads ? 'allow' : settings.seasonal.untrustedDownloads === 'never' ? 'never' : 'last'}
+      on:change={(e) => {
+        const value = /** @type {'allow' | 'last' | 'never'} */ (e.currentTarget.value)
+        settings.seasonal.allowUntrustedDownloads = value === 'allow'
+        settings.seasonal.untrustedDownloads = value
+        persist()
+      }}
+    >
+      <option value="last">Last resort</option>
+      <option value="never">Never</option>
+      <option value="allow">Allowed</option>
+    </select>
   </SettingCard>
 
   <SettingCard

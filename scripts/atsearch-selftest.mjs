@@ -1924,7 +1924,8 @@ await ok('feed breaker: three 200-but-malformed answers (maintenance page) open 
 const { listingTrusted, mayBeTrusted } = await import('../common/modules/seasonal/grab/listedTrust.js')
 const { acceptCandidate } = await import('../common/modules/seasonal/grab/filters.js')
 const strictTarget = { anilistId: 4242, airing: true, nextEpisode: 1, format: 'TV', title: 'Example', titles: ['Example'] }
-const strictSettings = { allowUntrustedDownloads: false, allowRemake: true }
+// The strict gate: untrusted refused (`untrustedDownloads: 'never'`). By default an untrusted row is taken last instead (N3).
+const strictSettings = { allowUntrustedDownloads: false, untrustedDownloads: 'never', allowRemake: true }
 const listedRow = id => ({ title: '[Grp] Example - 01 [1080p]', seeders: 10, infoHash: String(id).repeat(40).slice(0, 40),
   guid: String(id), host: 'animetosho', kind: 'torrent', trusted: false, animetoshoListed: true, nyaaUrl: `https://nyaa.si/view/${id}` })
 const strictGate = item => acceptCandidate(item, { episodeNumber: 1 }, strictTarget, strictSettings, { episodeResolved: true })
@@ -1951,6 +1952,8 @@ await ok('trust: AT-listed + still on nyaa + safe files -> trusted, and AutoGrab
   assert.equal(listingTrusted(item, { verdict: 'exists' }, ['Example - 01.mkv']), true)
   assert.deepEqual(strictGate(item), { ok: true })
   assert.deepEqual(strictGate({ ...item, animetoshoListed: false }), { ok: false, reason: 'not_trusted' })
+  assert.deepEqual(acceptCandidate({ ...item, animetoshoListed: false }, { episodeNumber: 1 }, strictTarget, { ...strictSettings, untrustedDownloads: undefined },
+    { episodeResolved: true }), { ok: true, untrustedLast: true }, 'by default: taken after every trusted release')
   const walk = await strictWalk(item, { confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async () => verifiedFiles(['Example - 01.mkv']) })
   assert.equal(walk.ok, true)
   assert.deepEqual(walk.attempts.map(a => a.reason), ['verified_delivery'])

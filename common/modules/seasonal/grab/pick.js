@@ -503,6 +503,8 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
     if (!verdict.ok) continue
+    // An untrusted row taken only after every trusted one never ends discovery: a later query may still find a trusted copy.
+    if (verdict.untrustedLast) continue
     // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
     const candidate = toRankCandidate(item, parsedForFilter, {
       target,
@@ -753,6 +755,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         originalParsed: parsed,
         extra: {
           resolved,
+          // An untrusted row the trust policy takes only after every trusted one (`untrustedPolicy`: 'last').
+          ...(verdict.untrustedLast ? { untrustedLast: true } : {}),
           // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
           ...(proof ? { proof } : {}),
           ...(resolved.proof ? { proofAdmitted: true } : {}),
@@ -1077,6 +1081,20 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     }
   }
 
+  // Untrusted rows the trust policy takes last (`untrustedPolicy`: 'last') form tiers of their own after every trusted
+  // tier, the oversized one included, in the same size order: one is taken only when nothing trusted is left alive.
+  /** @type {Map<any[], any[]>} each split tier's size tier, for the tier identities below */
+  const sizeTierOf = new Map()
+  if (tiers.some((tier) => tier.some((c) => c.untrustedLast))) {
+    const split = [...tiers.map((tier) => [tier, tier.filter((c) => !c.untrustedLast)]),
+      ...tiers.map((tier) => [tier, tier.filter((c) => c.untrustedLast)])].filter(([, rows]) => rows.length)
+    tiers.length = 0
+    for (const [tier, rows] of split) {
+      sizeTierOf.set(rows, tier)
+      tiers.push(rows)
+    }
+  }
+
   // Keep hard-policy survivors until availability is known. A preferred rung
   // that scrapes entirely dead must not hide an eligible fallback release, and an
   // in-band tier that scrapes entirely dead must not hide the oversized tier.
@@ -1085,6 +1103,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let scrapedDead = 0
   let sizeFallbackUsed = false
   let packTierUsed = false
+  let untrustedLastUsed = false
   for (const tier of tiers) {
     const eligible = tier.slice()
     const rungs = preferredRes
@@ -1129,8 +1148,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       if (accepted.length) break
     }
     if (accepted.length) {
-      sizeFallbackUsed = tier === oversizeTier
-      packTierUsed = tier === packTier
+      const sizeTier = sizeTierOf.get(tier) || tier
+      sizeFallbackUsed = sizeTier === oversizeTier
+      packTierUsed = sizeTier === packTier
+      untrustedLastUsed = accepted.some((c) => c.untrustedLast)
       break
     }
   }
@@ -1369,7 +1390,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     },
     attempts,
     ...(sizeFallback ? { sizeFallback: { ...sizeFallback } } : {}),
-    ...(selectedFilesSize ? { selectedFilesSize } : {})
+    ...(selectedFilesSize ? { selectedFilesSize } : {}),
+    // Taken from the untrusted tier: nothing trusted was left alive (`untrustedPolicy`: 'last').
+    ...(untrustedLastUsed ? { untrustedLast: true } : {})
   }
 
   return {
