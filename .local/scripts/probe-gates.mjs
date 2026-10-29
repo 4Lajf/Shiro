@@ -266,7 +266,9 @@ function classifyProbeGatesRaw (probe) {
       Number.isSafeInteger(finality.seeders) && finality.seeders > 0 &&
       (receipt?.version === 'seeder-scrape-v1' ||
         (pickBlock?.selected?.host === 'sukebei' && receipt?.version === 'seeder-scrape-v2') ||
-        (seeders == null && LISTING_ZERO_PROFILES.has(pickBlock?.policy) && receipt?.version === 'seeder-scrape-v4')) &&
+        (seeders == null && LISTING_ZERO_PROFILES.has(pickBlock?.policy) && receipt?.version === 'seeder-scrape-v4') ||
+        // v24: a row the picker revived on the client's public trackers is delivered on that seeder-scrape-v5 receipt.
+        (pickBlock?.policy === 'all_content_verified_selection_v24' && receipt?.version === 'seeder-scrape-v5')) &&
       Array.isArray(receipt.hashes) && receipt.hashes.includes(String(pickBlock.selected.infoHash || '').toLowerCase())
     const measuredFinality = sourceFinality || trackerFinality
     outcome = measuredFinality ? 'certified' : 'unproven'
