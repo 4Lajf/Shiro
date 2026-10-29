@@ -1098,9 +1098,35 @@ function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, publ
   const based = (titles) => (titles || []).some((title) => latinProjection(title) == null && canonicalTitle(title).base === leadBase)
   const prequel = leadBase && relatedOf(target).find((relation) => serialPrequel(relation) && based(relation.titles) &&
     ((countsOn(target) && n === Number(target.chainEpisodes) && based(target.rawSearchTitles)) ||
-      (n === Number(relation.episodes) && n === Number(target.absoluteEpisode) - Number(target.nextEpisode))))
+      (n === Number(relation.episodes) && (n === Number(target.absoluteEpisode) - Number(target.nextEpisode) || prequelCountedInTvdbSeason(target, n)))))
   return prequel ? { alias: leadBase, aliasKey: leadBase } : null
 }
+
+/**
+ * TVDB numbers a serial target's key on within one season, just past a prequel run of `count` episodes (`Tokyo Ghoul:re 2` key 1
+ * is S03E13 after the 12 of `Tokyo Ghoul:re`): the count a line naming that prequel numbers on by, where ani.zip's absolute counts
+ * the whole franchise instead (37). Not an extra's (TVDB numbers it in season 0), nor a slot TVDB shares between keys.
+ */
+/**
+ * The season an own catalog title states beside its name (`Tokyo Ghoul:re 2`: 2) where TVDB files the target under another season
+ * (3), when `text` (a release's name, one folder of its files) names the target by that name and season (`Tokyo Ghoul re 2nd
+ * Season`, `Tokyo Ghoul Re Season 2`): the sub-series' own numbering. Else null; null too where a related work's title states that
+ * name and season, or for an extra.
+ * @param {string} text
+ * @param {any} target
+ * @returns {number | null}
+ */
+export function ownTitleSeasonNamed (text, target) {
+  const tvdb = benchmarkSeasonHint(target)
+  if (targetIsExtra(target) || !(tvdb > 0)) return null
+  const stated = canonicalTitle(releaseTitlePrefix(String(text || '')))
+  if (!stated.base || !(stated.season > 1) || stated.season === tvdb || stated.part != null) return null
+  const same = (title) => { const c = canonicalTitle(title); return c.base === stated.base && c.season === stated.season }
+  return literalTitles(target).some(same) && !relatedOf(target).some((relation) => titleAny(relation, same)) ? stated.season : null
+}
+
+const prequelCountedInTvdbSeason = (target, count) => serialFormat(target) && !targetIsExtra(target) && !target?.sceneNumbering &&
+  Number(target?.mappedSeason) > 0 && count > 0 && Number(target?.mappedEpisode) - Number(target?.nextEpisode) === count
 
 /** The target's own part stated as a season (`Show 2nd Season` for `Show Part 2`) out before any serial sequel had premiered. */
 export const partSeason = (target, season, published) => season > 1 && season === targetPart(target) &&
@@ -5127,8 +5153,10 @@ function pathLocalSeasonVerification (path, target) {
   const uncertainties = []
   // Multi-season directories describe a broad container, not an owner. Each single-season
   // directory is different: it asserts where the file belongs, regardless of nesting depth.
+  // A folder naming the target by an own title's season (`Tokyo Ghoul re 2nd Season/` of `Tokyo Ghoul:re 2`) claims the target, whatever
+  // season TVDB files it under.
   const singleSeasonClaims = context.directories
-    .filter((directory) => directory.seasons.length === 1)
+    .filter((directory) => directory.seasons.length === 1 && ownTitleSeasonNamed(directory.segment, target) !== directory.seasons[0])
     .map((directory) => directory.seasons[0])
   const claimedSeasons = [...new Set(singleSeasonClaims)]
   if (Number.isFinite(wantedSeason) && wantedSeason > 0 && claimedSeasons.some((season) => season !== wantedSeason)) {

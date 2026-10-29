@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { readCatalogReference } from './catalogReference.js'
 
@@ -835,6 +835,16 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         .filter((mapped) => mapped.selectedFileIndexes.length === 1 && proveFiles(mapped.selectedFileIndexes).verdict === 'verified')
       if (new Set(proven.map((mapped) => mapped.selectedFileIndexes[0])).size === 1) {
         return chosen(proven[0].selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...proven[0].rejectedFileIndexes])], proven[0])
+      }
+    }
+    // A release naming the target by an own title's season (`[DB] Tokyo Ghoul:re 2nd Season` of `Tokyo Ghoul:re 2`, TVDB's season 3)
+    // numbers its files in that season: they are read so, and exactly one file, independently proven, is delivered.
+    const ownSeason = !filenameVerified && opts.target && opts.candidate && !selectionOpts.extrasTarget
+      ? [opts.candidate.title, Array.isArray(manifest) ? null : manifest?.name].map((name) => ownTitleSeasonNamed(name || '', opts.target)).find((season) => season != null) : null
+    if (ownSeason != null && ownSeason !== Number(selectionOpts.seasonHint)) {
+      const own = seasonalWantedFileSelection(names, wantedEpisodes, { ...selectionOpts, seasonHint: ownSeason })
+      if (own.selectedFileIndexes.length === 1 && proveFiles(own.selectedFileIndexes).verdict === 'verified') {
+        return chosen(own.selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...own.rejectedFileIndexes])], own)
       }
     }
     // A multi-episode extra numbered as a run of its own (`Carnival Phantasm/[DB]Carnival Phantasm_-_01`, its specials beside it or in
