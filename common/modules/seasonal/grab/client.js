@@ -18,6 +18,7 @@ import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome } from './verifiedSelection.js'
+import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
@@ -596,6 +597,10 @@ async function processTargetBody (target, settings, opts, stats) {
   // Releases the walk refused as private-tracker-only: never downloaded, kept on the grab (hosts only).
   /** @type {any[]} */
   let privatelyAvailable = []
+  // Releases the walk refused only because their files do not prove the episode: never downloaded,
+  // shown in the torrent modal's "Possibly inaccurate" section. Null until a walk runs.
+  /** @type {any[] | null} */
+  let possiblyInaccurate = null
   // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
   // listing deleted uploads, which can be malware). The gate is never skipped: a caller
   // without the sweep's shared checker gets one for this target.
@@ -714,6 +719,7 @@ async function processTargetBody (target, settings, opts, stats) {
       if (verified.privatelyAvailable?.length) dbg.privatelyAvailable = verified.privatelyAvailable
     }
     privatelyAvailable = verified.privatelyAvailable || []
+    possiblyInaccurate = possiblyInaccurateFromWalk(verified)
     // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
     // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
     const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
@@ -744,6 +750,7 @@ async function processTargetBody (target, settings, opts, stats) {
         displayTitle: activeTarget.displayTitle,
         cover: activeTarget.cover,
         ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
+        possiblyInaccurate,
         updatedAt: Date.now()
       })
       if (dbg) {
@@ -770,7 +777,9 @@ async function processTargetBody (target, settings, opts, stats) {
     hash: activeItem.infoHash,
     group: (activeResult.event || result.event)?.group,
     // A public release was taken, but the private-tracker copies the walk refused stay on record.
-    ...(privatelyAvailable.length ? { privatelyAvailable } : {})
+    ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
+    // The latest walk's word replaces the last one's (an empty list clears it); no walk, no change.
+    ...(possiblyInaccurate ? { possiblyInaccurate } : {})
   }
   await SEASONAL.upsertGrab(event)
   if (dbg) {

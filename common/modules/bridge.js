@@ -130,6 +130,7 @@ const seasonalDefaults = {
   // No answer from nyaa: the deletion check fails closed and nothing nyaa-sourced is delivered.
   nyaaExists: async () => ({ ok: false, status: null, error: 'seasonal IPC unavailable' }),
   ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null }),
+  possiblyInaccurate: async () => [],
   markSeen: noopAsyncVoid,
   upsertGrab: noopAsyncVoid,
   dismissGrab: noopAsyncVoid,

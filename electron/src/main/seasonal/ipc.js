@@ -21,6 +21,7 @@ import {
   isDeclined,
   pruneGrabsByProgress
 } from './ledger.js'
+import { sanitizePossiblyInaccurate } from '../../../../common/modules/seasonal/grab/possiblyInaccurate.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:ipc')
 
@@ -259,6 +260,13 @@ export function registerSeasonalIpc (appCtx) {
       declined: anilistId != null && episode != null ? isDeclined(anilistId, episode) : false,
       grabStatus: grab?.status || null
     }
+  })
+
+  // What AutoGrab's last walk for this episode refused only for lack of proof (the torrent modal's
+  // "Possibly inaccurate" section).
+  ipcMain.handle('seasonal:possiblyInaccurate', (_e, { anilistId, episode } = {}) => {
+    const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
+    return sanitizePossiblyInaccurate(grab?.possiblyInaccurate)
   })
 
   ipcMain.handle('seasonal:markSeen', (_e, item) => {

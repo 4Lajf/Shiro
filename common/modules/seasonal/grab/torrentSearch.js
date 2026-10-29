@@ -287,6 +287,9 @@ export async function searchNyaaTorrentResults (options) {
     }
   }
   const usenetOn = !!settings.usenet?.enabled
+  // What AutoGrab's last walk for this episode refused only for lack of proof: shown in the
+  // "Possibly inaccurate" section, never ranked. A bridge without the call has no record.
+  const unproven = await Promise.resolve(SEASONAL.possiblyInaccurate?.({ anilistId: media.id, episode })).catch(() => []) || []
 
   // Judge + rank + map, shared by both phases. Phase 1 renders the fast hosts alone and
   // phase 2 re-runs over the full pool, so the two lists are produced by identical code —
@@ -299,7 +302,8 @@ export async function searchNyaaTorrentResults (options) {
     // comparator unable to tell a decision from a standing wish.
     lastPlayedGroup: lastGroupFor(media.id)?.group || '',
     preferredGroup: perShow.preferredGroup || '',
-    logContext: { mediaId: media.id, episode }
+    logContext: { mediaId: media.id, episode },
+    unproven
   })
 
   // Claimed before the cascade starts so a phase from an abandoned search is discarded
