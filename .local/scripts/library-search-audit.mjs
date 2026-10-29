@@ -3242,9 +3242,10 @@ async function strictPublicScrape (values) {
   if (!strictAnswerStore || !strictServedOperationsActive()) return fetchPublicScrape(hashes, { clientTrackers: DEFAULT_CLIENT_SCRAPE_TRACKERS })
   const client = strictAnnounceClientTrackers()
   if (!hashes.length || hashes.length > PUBLIC_SCRAPE_MAX_HASHES || !client.length) return null
-  const asked = await Promise.allSettled(hashes.flatMap(hash => client.map(announce => strictTrackerAnswer(announce, hash))))
-  const deferred = asked.find(result => result.status === 'rejected' && strictDeferredError(result.reason))
-  if (deferred) throw deferred.reason
+  // A deferred answer is not thrown: the picker (a walk re-pick has no catch) would crash the probe process. The transport
+  // already records it, which defers the row (`answerDrivenRowDeferred`); the receipt reads that tracker as unanswered, as
+  // the nyaa scrape's own prefetch does. Live run sl-e98de449 lost both processes of a pass to the throw.
+  await Promise.allSettled(hashes.flatMap(hash => client.map(announce => strictTrackerAnswer(announce, hash))))
   const iso = () => new Date().toISOString()
   const httpAnnounce = new Map(hashes.flatMap(hash => client.filter(announce => !announce.startsWith('udp:'))
     .map(announce => [announceScrapeUrl(announce, [hash]), { announce, hash }])))
