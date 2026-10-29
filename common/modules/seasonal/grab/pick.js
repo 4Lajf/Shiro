@@ -536,7 +536,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} [settings]
- * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
+ * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, oversizeWalkProof?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
   const seederScrapes = []
@@ -945,6 +945,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   prequel-named pack must never reach them; with no verified oversized row the result
    *   is the strict `over_size_band` refusal. The proof uses the catalog's literal titles
    *   (`rawSearchTitles`, or production's `oversizeIdentity`), never the expanded stems.
+   *   A caller whose walk reads every pick's manifest may open one more tier after it
+   *   (`oversizeWalkProof`, below), where the files are the proof.
    * - **Usenet is not eligible for the second tier.** An NZB downloads every file it names,
    *   with no file selection and no manifest verification, so an oversized one would land
    *   its whole size. Torrents deselect the files they do not need.
@@ -961,7 +963,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   Verified delivery passes it on a narrowed re-pick whenever the full-pool pick came from
    *   the English pass: that pick never reached the RAW pass (it does only when English has no
    *   accepted row, or every one was measured dead by a tracker), so a dead English release
-   *   excluded from the re-pick must not turn an oversized RAW row into a pick.
+   *   excluded from the re-pick must not turn an oversized RAW row into a pick. Under
+   *   `oversizeWalkProof` (below) it no longer shuts anything: the walk reached the RAW pass
+   *   only after its English rows failed, and an oversized RAW row is then tried after the RAW
+   *   pass's in-band rows, on its files, as every oversized row is.
    *
    * Every oversized row is still reported as an `over_size_band` skip with its measurement,
    * whether or not the fallback then takes one of them. A pick from the second tier carries
@@ -987,15 +992,29 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * measured download (`ledger.selectedFilesBytesPerEpisode`). The tier relaxes no
    * identity check: its rows passed every gate the band's did, and nothing from it is
    * delivered without the walk's verified manifest.
+   *
+   * **Oversized rows settled by the walk** (`ledger.oversizeWalkProof`, set only by callers that
+   * deliver every torrent pick through the verified walk, which reads its manifest first: AutoGrab,
+   * and the benchmark from profile v23). A release above the size preference is de-prioritised,
+   * never excluded: the oversized torrents the listing verifier only doubts form a last tier,
+   * after the band, the pack tier and the listing-verified oversized rows, ordered like those
+   * (smallest first, the one health override). Such a pick is delivered only when the walk's file
+   * proof verifies it, exactly as an equally doubtful in-band pack is; the listing gate above
+   * stays the whole proof for every caller that does not walk. NZBs never enter (nothing reads
+   * their files, and an NZB downloads everything), nor do hashless torrents (the walk cannot
+   * attempt them), nor a release whose files the walk already read and did not verify. Nor is
+   * an oversized row excluded on the RAW / non-English pass of a narrowed re-pick
+   * (`fallbackLanguageOversize`): there too it comes after the pass's in-band rows.
    */
   const sizeCeiling = settings.autoGrabSize || ''
   const sizeUnits = pickSizeBandUnits(ledger)
-  const oversizeFallback = ledger.oversizeFallback !== false &&
-    !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
+  // A walk that settles oversized rows by their files de-prioritises them on the RAW pass too, never excludes them.
+  const languageShut = fallbackLanguagePass && ledger.fallbackLanguageOversize === false && ledger.oversizeWalkProof !== true
+  const oversizeFallback = ledger.oversizeFallback !== false && !languageShut
   // The fallback-language opt-out closes this tier as it closes the oversized one: a narrowed
   // re-pick that lands on the RAW pass must not turn a pack the full pool never reached into a pick.
   const selectedFilesMeasured = ledger.packSizeBySelectedFiles === true
-  const packTierEnabled = selectedFilesMeasured && !(fallbackLanguagePass && ledger.fallbackLanguageOversize === false)
+  const packTierEnabled = selectedFilesMeasured && !languageShut
   const measuredOverBand = selectedFilesMeasured ? selectedFilesOverBandHashes(ledger) : new Set()
   // Of those, the ones whose manifest the walk verified: that proof stands in for the oversized
   // tier's listing-identity gate (see `selectedFilesVerified` in verifiedSelection.js).
@@ -1009,6 +1028,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   let oversizeTier = null
   /** @type {any[] | null} */
   let packTier = null
+  /** @type {any[] | null} */
+  let walkProofTier = null
   if (accepted.length && sizeCeiling && SIZE_BAND_NAMES.includes(/** @type {any} */ (sizeCeiling))) {
     const minutes = episodeMinutesForSize(target)
     sizeMinutes = minutes
@@ -1053,7 +1074,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         return (measuredOverBand.has(hash) && manifestVerifiedOver.has(hash)) || listingVerified(c.item, target)
       })
       : []
-    if (!inBand.length && !fallbackRows.length && !packRows.length) {
+    const walkProofRows = oversizeFallback && ledger.oversizeWalkProof === true
+      ? oversized.filter((c) => {
+        if (c.kind === 'nzb' || fallbackRows.includes(c)) return false
+        const hash = String(c.item?.infoHash || '').trim().toLowerCase()
+        return /^[a-f\d]{40}$/.test(hash) && !measuredOverBand.has(hash)
+      })
+      : []
+    if (!inBand.length && !fallbackRows.length && !packRows.length && !walkProofRows.length) {
       return {
         ok: false,
         reason: /** @type {const} */ ('over_size_band'),
@@ -1074,6 +1102,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     if (fallbackRows.length) {
       oversizeTier = fallbackRows
       tiers.push(fallbackRows)
+    }
+    if (walkProofRows.length) {
+      walkProofTier = walkProofRows
+      tiers.push(walkProofRows)
     }
   }
 
@@ -1129,7 +1161,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       if (accepted.length) break
     }
     if (accepted.length) {
-      sizeFallbackUsed = tier === oversizeTier
+      // The walk-proof tier is oversized like the listing-verified one: same order, same evidence.
+      sizeFallbackUsed = tier === oversizeTier || tier === walkProofTier
       packTierUsed = tier === packTier
       break
     }
@@ -1144,7 +1177,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         attempts,
         deadOnly: dead.length + scrapedDead,
         // Only when the oversized tier was actually tried, so the strict shape is unchanged.
-        ...(oversizeTier || packTier ? { overCeiling } : {})
+        ...(oversizeTier || packTier || walkProofTier ? { overCeiling } : {})
       })
     }
   }

@@ -1,0 +1,555 @@
+{
+ "note": "Real targets, candidates and file lists from the full-9a17c728 live run (profile v18).",
+ "shows": {
+  "7730": {
+   "source": "abtest-2026-10-10/full-9a17c728/probe-7730.json",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 7730,
+    "idMal": 7730,
+    "aliasOwners": [],
+    "displayTitle": "Issho ni H Shiyo",
+    "title": "Issho ni H Shiyo",
+    "english": "Let's Have Sex",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "Issho ni H Shiyo",
+     "Let's Have Sex",
+     "Let's Have Sex - Akina Miyazawa's Story",
+     "Let's Have Sex - Haruka Takai's Story",
+     "Let's Have Sex - Suzuran Tsuji's Story",
+     "Let's Have Sex - Yui Hamada & Aoi Fukunaga's Story",
+     "Let's Have Sex - Hina Natsukawa's Story"
+    ],
+    "titles": [
+     "Issho ni H Shiyo",
+     "issho ni h shiyo",
+     "Let's Have Sex",
+     "let s have sex",
+     "Let's Have Sex Akina Miyazawa's Story",
+     "let s have sex akina miyazawa s story",
+     "Let's Have Sex - Akina Miyazawa's Story",
+     "Let's Have Sex Haruka Takai's Story",
+     "let s have sex haruka takai s story",
+     "Let's Have Sex - Haruka Takai's Story",
+     "Let's Have Sex Suzuran Tsuji's Story",
+     "let s have sex suzuran tsuji s story",
+     "Let's Have Sex - Suzuran Tsuji's Story",
+     "Let's Have Sex Yui Hamada &",
+     "let s have sex yui hamada and",
+     "Let's Have Sex - Yui Hamada & Aoi Fukunaga's Story",
+     "let s have sex yui hamada and aoi fukunaga s story",
+     "Let's Have Sex Hina Natsukawa's Story",
+     "let s have sex hina natsukawa s story",
+     "Let's Have Sex - Hina Natsukawa's Story"
+    ],
+    "mappingTitles": [],
+    "searchPriority": [
+     "Issho ni H Shiyo",
+     "Let's Have Sex",
+     "Let's Have Sex - Akina Miyazawa's Story",
+     "Let's Have Sex - Haruka Takai's Story",
+     "Let's Have Sex - Suzuran Tsuji's Story",
+     "Let's Have Sex - Yui Hamada & Aoi Fukunaga's Story",
+     "Let's Have Sex - Hina Natsukawa's Story"
+    ],
+    "searchQueries": [
+     "issho ni h shiyo",
+     "let s have sex",
+     "let s have sex akina miyazawa s story",
+     "let s have sex haruka takai s story",
+     "let s have sex suzuran tsuji s story",
+     "let s have sex hina natsukawa s story"
+    ],
+    "format": "OVA",
+    "episodes": 6,
+    "nextEpisode": 1,
+    "latestAired": 6,
+    "progress": 0,
+    "mappedEpisode": null,
+    "absoluteEpisode": null,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": null,
+    "extrasParentSeasonHint": null,
+    "anidbAid": null,
+    "anidbEid": null,
+    "episodeAirDate": null,
+    "followingAirDate": null,
+    "startAirDate": "2009-12-19T15:00:00.000Z",
+    "mappedSeason": null,
+    "sceneNumbering": null,
+    "episodeTitles": null,
+    "weeklyRelease": null,
+    "year": 2009,
+    "duration": 19,
+    "airing": false,
+    "airingEvaluatedAt": 1793208063731,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-28",
+    "rankingNow": 1793208063731,
+    "evaluationYear": 2026,
+    "mediaIsAdult": true,
+    "mediaGenres": [
+     "Hentai",
+     "Romance"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "一緒にHしよっ"
+    ],
+    "relatedTitles": [
+     {
+      "id": 9849,
+      "nodeType": "ANIME",
+      "relationType": "SIDE_STORY",
+      "format": "OVA",
+      "episodes": 1,
+      "year": 2010,
+      "premiered": 20101117,
+      "titles": [
+       "Akina to Onsen de H Shiyo!",
+       "Let's Have Sex with Akina in the Hot Springs- Akina Miyazawa's Story"
+      ]
+     }
+    ],
+    "sequelChain": [],
+    "mappingSha256": "e88118b60d8e77a4f283ac1bbdd223b4bf60561e8391b1bd32edf892a902ed41",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "5ea6cd1ce4f9c2998b6f2b26513e78d38d274b59018284dd85d2d94368114f63"
+   },
+   "rows": [
+    {
+     "item": {
+      "title": "[HentaiHub] Lets Have Sex EP01 Akina Miyazawas Story 720p OV WEB-DL AAC2.0 H.264 (Issho ni H Shiyo, English-Sub)",
+      "link": "https://sukebei.nyaa.si/download/4285571.torrent",
+      "guid": "https://sukebei.nyaa.si/view/4285571",
+      "infoHash": "bc03bfdc553f7c4d950baf5b947972428794f260",
+      "host": "sukebei",
+      "kind": "torrent",
+      "trusted": false,
+      "seeders": 9,
+      "size": "134.6 MiB",
+      "fallbackLanguage": false
+     },
+     "files": [
+      {
+       "path": "Lets.Have.Sex.Akina.Miyazawas.Story.720p.OV.WEB-DL.JPN.AAC2.0.H.264.ESub-ToonsHub.mkv",
+       "length": 141153599
+      }
+     ],
+     "recorded": {
+      "reason": "delivery_unproven",
+      "verdict": "ambiguous"
+     }
+    },
+    {
+     "item": {
+      "title": "一緒にHしよっ / Issho ni H Shiyo! (ep. 1-6 of 6) [cen][2009-2011, DVDRip][jap / eng / rus]",
+      "link": "https://sukebei.nyaa.si/download/2443912.torrent",
+      "guid": "https://sukebei.nyaa.si/view/2443912",
+      "infoHash": "67c91fdf9d23dc1f2874deaf0f9cccb873f6f3a3",
+      "host": "sukebei",
+      "kind": "torrent",
+      "trusted": false,
+      "seeders": 3,
+      "size": "863.9 MiB",
+      "fallbackLanguage": false
+     },
+     "files": [
+      {
+       "path": "Issho ni H Shiyo!/Issho_ni_H_shiyo!_05_[82F25701].mkv",
+       "length": 194467931
+      },
+      {
+       "path": "Issho ni H Shiyo!/Issho_ni_H_shiyo!_03_[36F3A183].mkv",
+       "length": 170423962
+      },
+      {
+       "path": "Issho ni H Shiyo!/Issho_ni_H_shiyo!_06_[3628FBE1].mkv",
+       "length": 160998158
+      },
+      {
+       "path": "Issho ni H Shiyo!/Issho_ni_H_shiyo!_04_[773CBB23].mkv",
+       "length": 160689675
+      },
+      {
+       "path": "Issho ni H Shiyo!/Issho_ni_H_shiyo!_02_[9C09BAD3].mkv",
+       "length": 117717878
+      },
+      {
+       "path": "Issho ni H Shiyo!/Issho_ni_H_shiyo!_01_[D8434F9C].mkv",
+       "length": 101401027
+      },
+      {
+       "path": "Issho ni H Shiyo!/ENG/Issho_ni_H_shiyo!_05_[82F25701].eng_SubDESU-H.ass",
+       "length": 25899
+      },
+      {
+       "path": "Issho ni H Shiyo!/RUS/Issho_ni_H_shiyo!_05_[82F25701].rus.ass",
+       "length": 25211
+      },
+      {
+       "path": "Issho ni H Shiyo!/ENG/Issho_ni_H_shiyo!_06_[3628FBE1].eng_SubDESU-H.ass",
+       "length": 19179
+      },
+      {
+       "path": "Issho ni H Shiyo!/RUS/Issho_ni_H_shiyo!_06_[3628FBE1].rus.ass",
+       "length": 18186
+      },
+      {
+       "path": "Issho ni H Shiyo!/RUS/Issho_ni_H_shiyo!_04_[773CBB23].rus.ass",
+       "length": 17927
+      },
+      {
+       "path": "Issho ni H Shiyo!/RUS/Issho_ni_H_shiyo!_03_[36F3A183].rus.ass",
+       "length": 17637
+      },
+      {
+       "path": "Issho ni H Shiyo!/ENG/Issho_ni_H_shiyo!_03_[36F3A183].eng_FFS.ass",
+       "length": 15873
+      },
+      {
+       "path": "Issho ni H Shiyo!/RUS/Issho_ni_H_shiyo!_01_[D8434F9C].rus.ass",
+       "length": 15287
+      },
+      {
+       "path": "Issho ni H Shiyo!/ENG/Issho_ni_H_shiyo!_04_[773CBB23].eng_FFS.ass",
+       "length": 14396
+      },
+      {
+       "path": "Issho ni H Shiyo!/ENG/Issho_ni_H_shiyo!_01_[D8434F9C].eng_FFS.ass",
+       "length": 12812
+      },
+      {
+       "path": "Issho ni H Shiyo!/RUS/Issho_ni_H_shiyo!_02_[9C09BAD3].rus.ass",
+       "length": 11099
+      },
+      {
+       "path": "Issho ni H Shiyo!/ENG/Issho_ni_H_shiyo!_02_[9C09BAD3].eng_FFS.ass",
+       "length": 9608
+      },
+      {
+       "path": "Issho ni H Shiyo!/Прочти меня.txt",
+       "length": 326
+      }
+     ],
+     "recorded": {
+      "reason": "delivery_unproven",
+      "verdict": "ambiguous"
+     }
+    },
+    {
+     "item": {
+      "title": "[Abysswalker] Issho ni H Shiyo! (一緒にHしよっ) [1080p][WEB-DL]",
+      "link": "https://sukebei.nyaa.si/download/4448034.torrent",
+      "guid": "https://sukebei.nyaa.si/view/4448034",
+      "infoHash": "4df025692252b6fee1e9972463f64ef7942969c2",
+      "host": "sukebei",
+      "kind": "torrent",
+      "trusted": false,
+      "seeders": 18,
+      "size": "4.8 GiB",
+      "fallbackLanguage": true,
+      "languageLabel": "Japanese"
+     },
+     "files": [
+      {
+       "path": "[Abysswalker] Issho ni H Shiyo! [1080p][WEB-DL]/[Abysswalker] Issho ni H Shiyo! - 01-03 [1080p][WEB-DL][Fanza].mkv",
+       "length": 2184821999
+      },
+      {
+       "path": "[Abysswalker] Issho ni H Shiyo! [1080p][WEB-DL]/[Abysswalker] Issho ni H Shiyo! - 04 [1080p][WEB-DL][Fanza].mkv",
+       "length": 819957622
+      },
+      {
+       "path": "[Abysswalker] Issho ni H Shiyo! [1080p][WEB-DL]/[Abysswalker] Issho ni H Shiyo! - 05 [1080p][WEB-DL][Fanza].mkv",
+       "length": 1213470388
+      },
+      {
+       "path": "[Abysswalker] Issho ni H Shiyo! [1080p][WEB-DL]/[Abysswalker] Issho ni H Shiyo! - 06 [1080p][WEB-DL][Fanza].mkv",
+       "length": 891245248
+      }
+     ],
+     "recorded": {
+      "reason": "over_size_band",
+      "verdict": "verified"
+     }
+    },
+    {
+     "item": {
+      "title": "[ちちのや] 一緒にHしよっ～辻すずらん編～ / [CHICHINOYA] Let's have sex - Suzuran Edition -",
+      "link": "https://sukebei.nyaa.si/download/2873742.torrent",
+      "guid": "https://sukebei.nyaa.si/view/2873742",
+      "infoHash": "5798b38748c1a9df1aa4c2be10dfb5116c36d42b",
+      "host": "sukebei",
+      "kind": "torrent",
+      "trusted": true,
+      "seeders": 2,
+      "size": "1.2 GiB",
+      "fallbackLanguage": true,
+      "languageLabel": "Japanese"
+     },
+     "files": [
+      {
+       "path": "[CHICHINOYA] Let's have sex - Suzuran Edition -/CCYA008.mov",
+       "length": 477900186
+      },
+      {
+       "path": "[CHICHINOYA] Let's have sex - Suzuran Edition -/CCYA008.wmv",
+       "length": 838482211
+      }
+     ],
+     "recorded": {
+      "reason": "delivery_unproven",
+      "verdict": "ambiguous"
+     }
+    },
+    {
+     "item": {
+      "title": "[ちちのや] 一緒にHしよっ ～二葉勇希編～ / [CHICHINOYA] Let's have sex - Yuki Futaba Edition",
+      "link": "https://sukebei.nyaa.si/download/2861231.torrent",
+      "guid": "https://sukebei.nyaa.si/view/2861231",
+      "infoHash": "b5db3cda055046e2f1f8dba046604f9c932564c1",
+      "host": "sukebei",
+      "kind": "torrent",
+      "trusted": true,
+      "seeders": 1,
+      "size": "412.1 MiB",
+      "fallbackLanguage": true,
+      "languageLabel": "Japanese"
+     },
+     "files": [
+      {
+       "path": "[CHICHINOYA] Let's have sex - Yuki Futaba Edition/CCYA015.wmv",
+       "length": 432112797
+      }
+     ],
+     "recorded": {
+      "reason": "delivery_unproven",
+      "verdict": "ambiguous"
+     }
+    }
+   ]
+  },
+  "1935": {
+   "source": "abtest-2026-10-10/full-9a17c728/probe-1935.json",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 1935,
+    "idMal": 1935,
+    "aliasOwners": [
+     {
+      "key": "megazone23|1|2",
+      "id": 129595,
+      "episodes": 1,
+      "year": 1986,
+      "premiered": 19860426,
+      "format": "OVA",
+      "native": "8j82b",
+      "spellings": [
+       "0"
+      ],
+      "main": true,
+      "later": true
+     }
+    ],
+    "displayTitle": "Megazone 23",
+    "title": "Megazone 23",
+    "english": "Megazone 23",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "Megazone 23",
+     "Megazone 23 Part II",
+     "Robotech: The Untold Story (U.S.)"
+    ],
+    "titles": [
+     "Megazone 23",
+     "megazone 23",
+     "Megazone Vol.23",
+     "Megazone Vol. 23",
+     "Megazone Volume 23",
+     "megazone Vol.23",
+     "megazone Vol. 23",
+     "megazone Volume 23",
+     "Megazone 23 Part II",
+     "Megazone 23 Part",
+     "megazone 23 part ii",
+     "megazone 23 partii",
+     "megazone 23 part",
+     "megazone 23 part 2nd Season",
+     "megazone 23 part Season 2",
+     "megazone 23 part S2",
+     "megazone 23 part II",
+     "Robotech The Untold Story",
+     "robotech the untold story",
+     "Robotech: The Untold Story (U.S.)",
+     "robotech the untold story u s"
+    ],
+    "mappingTitles": [],
+    "searchPriority": [
+     "Megazone 23",
+     "Megazone 23 Part II",
+     "Robotech: The Untold Story (U.S.)"
+    ],
+    "searchQueries": [
+     "megazone 23 part II",
+     "robotech the untold story",
+     "robotech the untold story u s",
+     "megazone 23 part S2",
+     "megazone 23 part 2nd Season",
+     "megazone 23"
+    ],
+    "format": "OVA",
+    "episodes": 1,
+    "nextEpisode": 1,
+    "latestAired": 1,
+    "progress": 0,
+    "mappedEpisode": null,
+    "absoluteEpisode": null,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": null,
+    "extrasParentSeasonHint": null,
+    "anidbAid": null,
+    "anidbEid": null,
+    "episodeAirDate": null,
+    "followingAirDate": null,
+    "startAirDate": "1985-03-08T15:00:00.000Z",
+    "mappedSeason": null,
+    "sceneNumbering": null,
+    "episodeTitles": null,
+    "weeklyRelease": null,
+    "year": 1985,
+    "duration": 81,
+    "airing": false,
+    "airingEvaluatedAt": 1793208063731,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-28",
+    "rankingNow": 1793208063731,
+    "evaluationYear": 2026,
+    "mediaIsAdult": false,
+    "mediaGenres": [
+     "Action",
+     "Mecha",
+     "Mystery",
+     "Romance",
+     "Sci-Fi"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "メガゾーン23"
+    ],
+    "relatedTitles": [
+     {
+      "id": 102674,
+      "nodeType": "ANIME",
+      "relationType": "ALTERNATIVE",
+      "format": "TV",
+      "episodes": null,
+      "year": null,
+      "titles": [
+       "Megazone 23 SIN"
+      ]
+     },
+     {
+      "id": 102675,
+      "nodeType": "ANIME",
+      "relationType": "ALTERNATIVE",
+      "format": "TV",
+      "episodes": null,
+      "year": null,
+      "titles": [
+       "Megazone 23 XI"
+      ]
+     },
+     {
+      "id": 129595,
+      "nodeType": "ANIME",
+      "relationType": "SEQUEL",
+      "format": "OVA",
+      "episodes": 1,
+      "year": 1986,
+      "premiered": 19860426,
+      "titles": [
+       "Megazone 23 PART II Himitsu Kudasai",
+       "Megazone 23 Part II",
+       "Megazone 23 Part II: International",
+       "Megazone 23 Part II: Please Give Me Your Secret"
+      ]
+     }
+    ],
+    "sequelChain": [],
+    "mappingSha256": "10ef274979257f729b2b920964c579cca70efe68420b549ed2446fe4934d1194",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "09245425f7476d1d8b527f0bae4779983ae2d271d6019cd628829555b7246330"
+   },
+   "rows": [
+    {
+     "item": {
+      "title": "[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features)",
+      "link": "https://nyaa.si/download/1929760.torrent",
+      "guid": "https://nyaa.si/view/1929760",
+      "infoHash": "4b42b369a2801e0491299d978f3fac30ce19cfa8",
+      "host": "nyaa",
+      "kind": "torrent",
+      "trusted": false,
+      "seeders": 31,
+      "size": "12.4 GiB",
+      "fallbackLanguage": false
+     },
+     "files": [
+      {
+       "path": "[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features)/[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features).mkv",
+       "length": 12861153961
+      },
+      {
+       "path": "[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features)/Featurettes/Blu-Ray Credits.mkv",
+       "length": 91096172
+      },
+      {
+       "path": "[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features)/Featurettes/Japanese Promo.mkv",
+       "length": 141104761
+      },
+      {
+       "path": "[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features)/Featurettes/Japanese Release Trailer.mkv",
+       "length": 148658209
+      },
+      {
+       "path": "[MrManager] Megazone 23 (1985) BDRemux (Dual Audio, Special Features)/Featurettes/US DVD Trailer.mkv",
+       "length": 112591363
+      }
+     ],
+     "recorded": {
+      "reason": "over_size_band",
+      "verdict": "ambiguous"
+     }
+    }
+   ]
+  }
+ }
+}

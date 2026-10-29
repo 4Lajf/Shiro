@@ -4,7 +4,7 @@ import { validateSeederScrapeReceipt } from '../common/modules/seasonal/grab/see
 export async function validateBenchmarkSeederTrace (trace, receipts, profileVersion) {
   const issues = []
   const requests = (trace?.requests || []).filter(row => row?.runtimeInput?.kind === 'seeder_scrape')
-  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18'].includes(profileVersion)) {
+  if (!['all_content_verified_selection_v4', 'all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23'].includes(profileVersion)) {
     return requests.length || receipts?.length ? ['seeder_trace_unsupported_profile'] : []
   }
   if (!Array.isArray(receipts)) return ['seeder_trace_receipts_invalid']

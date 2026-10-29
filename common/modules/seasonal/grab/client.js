@@ -355,6 +355,9 @@ async function processTargetBody (target, settings, opts, stats) {
       // judges a pack by those bytes (pick.js size tiers). Off, the whole torrent downloads
       // and its whole size per episode stays the measure.
       packSizeBySelectedFiles: streamedDownloadOn(),
+      // Every torrent pick is delivered through the verified walk below, which reads its files first, so an
+      // oversized release the listing only doubts is ranked last instead of excluded (pick.js size tiers).
+      oversizeWalkProof: true,
       // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
       nzbFilesPending: true
     },
@@ -485,6 +488,7 @@ async function processTargetBody (target, settings, opts, stats) {
           isClaimed: () => false,
           confirmListingZeros: true,
           packSizeBySelectedFiles: streamedDownloadOn(),
+          oversizeWalkProof: true,
           nzbFilesPending: true
         },
         debug: false
@@ -605,6 +609,7 @@ async function processTargetBody (target, settings, opts, stats) {
     isClaimed: () => false,
     confirmListingZeros: true,
     packSizeBySelectedFiles: streamedDownloadOn(),
+    oversizeWalkProof: true,
     nzbFilesPending: true
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an

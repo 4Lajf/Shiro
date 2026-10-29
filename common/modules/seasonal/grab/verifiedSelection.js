@@ -83,7 +83,15 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // `oversizeFallback: false` still refuses it.
 // v14: up to 15 inspected attempts (was 7). Measured live on the 446 shows a v13 walk ended at delivery_attempt_limit: 59 delivered,
 // 48 of them past the seventh attempt, all hand-reviewed right (2 unsure on episode-00 numbering); every inspection still verifies.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v14'
+// v15: a release above the size preference is de-prioritised, never excluded. Callers that deliver through this walk pass
+// `oversizeWalkProof`, and the picker then ranks the oversized torrents the listing verifier only doubts as a last tier, after every
+// in-band, pack-tier and listing-verified oversized row; this walk's file proof decides them as it decides an in-band pack. Measured
+// at 9a17c728: 116 size-blocked shows had no listing-verified oversized row, so the tier never opened, and 66 more ended no_seeders
+// with only such rows. A release the walk already read and did not verify stays out; NZBs and hashless torrents never enter.
+// Under the same flag a narrowed re-pick on the RAW / non-English pass (`fallbackLanguageOversize`) no longer shuts the oversized
+// tiers: once the English rows have failed, the RAW pass's oversized rows come after its in-band ones (Issho ni H Shiyo: a pack
+// whose verified files were refused for size was never returned to).
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v15'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the

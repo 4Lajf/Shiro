@@ -37,7 +37,8 @@ export const STRICT_USENET_FALLBACK_VERSION = 'strict-usenet-fallback-v1'
 export const USENET_LISTED_FILES_RECEIPT_VERSION = 'usenet-listed-files-v1'
 /** Profiles whose rows carry the fallback (and the screen version each was recorded under). */
 export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_selection_v17: NZB_FALLBACK_VERSION,
-  all_content_verified_selection_v18: NZB_FALLBACK_VERSION })
+  all_content_verified_selection_v18: NZB_FALLBACK_VERSION,
+  all_content_verified_selection_v23: NZB_FALLBACK_VERSION })
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 
 /** Certification verdicts of a recorded fallback. Only `certified` is a PASS (`PASS via Usenet`). */
