@@ -390,6 +390,7 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
   assert.equal(await fetchPublicScrape([h1], { clientTrackers: ['udp://evil.invalid:1/announce'] }), null, 'no allowlisted tracker, nothing asked')
   assert.equal(await fetchPublicScrape(Array.from({ length: PUBLIC_SCRAPE_MAX_HASHES + 1 }, (_, i) => String(i + 10).repeat(20))), null)
 
+  const allZeroCounts = { [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 0 }
   // The picker: nyaa keeps both zeros, the public trackers revive h2 only.
   const nyaaZero = hashes => fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 0]]) })
   const sources = []
@@ -411,6 +412,19 @@ const zeros = [h1, h2].map((value, i) => ({ title: `[SubsPlease] Boundary Show -
   await pickAcceptableRelease(zeros, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
     scrapeSeeders: async (hashes, { source } = {}) => { nyaaRevives.push(source); return fetchSeederScrape(hashes, { fetchImpl: mock([[h1, 0], [h2, 5]]) }) } })
   assert.deepEqual(nyaaRevives, ['nyaa'], 'a pool nyaa already revived asks nobody else')
+  // Rows no listing counted (SeaDex ships none) are scraped per resolution rung; a rung nyaa measures all dead is asked again too.
+  const unmeasured = zeros.map(row => ({ ...row, seeders: null }))
+  const rungSources = []
+  const rung = await pickAcceptableRelease(unmeasured, target, settings, { confirmListingZeros: true, confirmListingZerosPublic: true,
+    scrapeSeeders: async (hashes, { source } = {}) => {
+      rungSources.push(source)
+      return source === 'public' ? publicScrape({ [h1]: { [NYAA]: 0, [OPENTRACKR]: 4, [STEALTH]: 0 }, [h2]: allZeroCounts })(hashes) : nyaaZero(hashes)
+    } })
+  assert.deepEqual(rungSources, ['nyaa', 'public'])
+  assert.equal(rung.ok, true)
+  assert.equal(rung.item.infoHash, h1, 'an unmeasured row nyaa counts 0 is revived by a client tracker seeder')
+  assert.equal(rung.item.seederScrape.version, PUBLIC_SCRAPE_VERSION)
+  assert.equal((await hydrateSeeders(rung.item, { scrape: () => { throw new Error('must replay the picker receipt') } })).seeders, 4)
 
   // The dead pool (v19): nyaa's zero and a v5 entry with >= 2 trackers counting the hash, none above 0.
   const allZero = { [NYAA]: 0, [OPENTRACKR]: 0, [STEALTH]: 0 }

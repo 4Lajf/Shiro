@@ -1113,6 +1113,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       // A counted live preferred rung wins without scraping other resolutions.
       if (poolNeedsSeederScrape(accepted)) {
         seederScrapes.push(...await applyScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
+        // A rung its own tracker measured entirely dead is asked again on the client's trackers, as listing zeros are above.
+        if (ledger.confirmListingZerosPublic === true && accepted.length && accepted.every(c => aliveRank(c) === 0)) {
+          seederScrapes.push(...await applyPublicScrapedSeeders(accepted, preferredRes, sortEngine, ledger.scrapeSeeders))
+        }
         const deadAfter = accepted.filter(c => aliveRank(c) === 0)
         scrapedDead += deadAfter.length
         for (const c of deadAfter) {
