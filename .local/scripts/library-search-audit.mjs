@@ -4040,6 +4040,8 @@ function frozenJson (value) {
  * reachable nodes that its resolver could have returned, rather than serialising a whole
  * 1,000-entry corpus into every probe. Their relation edges remain intact, so an offline report
  * can run the exact same walk and notices a forged absolute/continuous episode number.
+ * The walk's edges (`prequelWalkEdges`): the PREQUELs of the entry's own format, and where a node has none, for a TV or
+ * streamed (ONA) entry, its TV and ONA prequels (`Baki (2018)`, an ONA after the TV series).
  * @param {any} entry
  * @param {(id: number) => any} [resolveMedia]
  */
@@ -4055,12 +4057,10 @@ function frozenPrequelMedia (entry, resolveMedia) {
   // A valid season/part chain is tiny. This cap makes a malformed cyclic/branching library
   // explicit evidence failure instead of silently creating an enormous probe record.
   const LIMIT = 32
+  const format = String(entry?.format || '')
   while (pending.length) {
     const current = pending.shift()
-    const format = String(current?.format || '')
-    const edges = (current?.relations?.edges || []).filter(
-      (edge) => edge?.relationType === 'PREQUEL' && String(edge?.node?.format || '') === format
-    )
+    const edges = EPISODE_MAPPING.prequelWalkEdges(current, format)
     for (const edge of edges) {
       const id = Number(edge?.node?.id)
       if (!Number.isFinite(id) || seen.has(id)) continue

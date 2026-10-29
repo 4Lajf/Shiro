@@ -71,6 +71,7 @@ import {
   allowedSearchEpisodes,
   aniListKeyedMappings,
   chainEpisodesOf,
+  prequelWalkEdges,
   extrasParentMedia,
   ownEpisodeRenumbering,
   ownMappedEpisode,
@@ -4549,35 +4550,43 @@ function prequelResolverFromEvidence (evidence, media) {
     if (graph.media.length || unresolvedIds.size) return { resolveMedia: null, issues: ['prequel_graph_resolver_shape_invalid'] }
     return { resolveMedia: null, issues: [] }
   }
-  // The frozen graph must account for every same-format PREQUEL edge the original resolver
-  // could inspect. Otherwise an edited row could simply omit a known prior cour, causing an
-  // absolute/continuous number to become null while still looking internally well formed.
-  const pending = [media]
-  const walked = new Set([rootId])
-  const usedUnresolved = new Set()
-  while (pending.length) {
-    const current = pending.shift()
-    const format = String(current?.format || '')
-    for (const edge of current?.relations?.edges || []) {
-      if (edge?.relationType !== 'PREQUEL' || String(edge?.node?.format || '') !== format) continue
-      const id = Number(edge?.node?.id)
-      if (!Number.isFinite(id) || walked.has(id)) continue
-      walked.add(id)
-      const next = mediaById.get(id)
-      if (next) {
-        pending.push(next)
-        continue
+  // The frozen graph must account for every PREQUEL edge the original resolver could inspect.
+  // Otherwise an edited row could simply omit a known prior cour, causing an absolute/continuous
+  // number to become null while still looking internally well formed. The probe freezes the
+  // edges `sumPrequelEpisodes` walks: the entry's own format, and where a node has none, for a
+  // TV or ONA entry, its TV and ONA prequels (`Baki (2018)`, an ONA after the TV series). A probe
+  // recorded before that froze its own format's edges only: such a graph accounts for those.
+  // Either way the chain is then rebuilt from the frozen nodes alone and compared with the
+  // target's own numbers, so a graph missing a node still reads as a mismatch.
+  const format = String(media?.format || '')
+  const accounting = (crossFormat) => {
+    const pending = [media]
+    const walked = new Set([rootId])
+    const usedUnresolved = new Set()
+    while (pending.length) {
+      const current = pending.shift()
+      const edges = crossFormat ? prequelWalkEdges(current, format) : (current?.relations?.edges || [])
+        .filter((edge) => edge?.relationType === 'PREQUEL' && String(edge?.node?.format || '') === String(current?.format || ''))
+      for (const edge of edges) {
+        const id = Number(edge?.node?.id)
+        if (!Number.isFinite(id) || walked.has(id)) continue
+        walked.add(id)
+        const next = mediaById.get(id)
+        if (next) {
+          pending.push(next)
+          continue
+        }
+        if (unresolvedIds.has(id)) {
+          usedUnresolved.add(id)
+          continue
+        }
+        return 'prequel_graph_edge_unaccounted_for'
       }
-      if (unresolvedIds.has(id)) {
-        usedUnresolved.add(id)
-        continue
-      }
-      return { resolveMedia: null, issues: ['prequel_graph_edge_unaccounted_for'] }
     }
+    return usedUnresolved.size !== unresolvedIds.size ? 'prequel_graph_unresolved_ids_unreachable' : null
   }
-  if (usedUnresolved.size !== unresolvedIds.size) {
-    return { resolveMedia: null, issues: ['prequel_graph_unresolved_ids_unreachable'] }
-  }
+  const issue = accounting(true) && accounting(false)
+  if (issue) return { resolveMedia: null, issues: [issue] }
   return {
     resolveMedia: (id) => mediaById.get(Number(id)) || null,
     issues: []
