@@ -16,6 +16,7 @@ import { judgeModalResults } from './modalJudge.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
 import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings } from './episodeMapping.js'
+import { parentSpecialEpisodeTitles } from './parentSpecial.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -230,7 +231,7 @@ export async function searchNyaaTorrentResults (options) {
     startAirDate: facts.startAirDate ?? undefined,
     mappedSeason: facts.mappedSeason ?? undefined,
     sceneNumbering: facts.sceneNumbering ?? undefined,
-    episodeTitles: facts.episodeTitles ?? undefined,
+    episodeTitles: facts.episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, extrasParentMappings, episode) ?? undefined,
     weeklyRelease: facts.weeklyRelease ?? undefined,
     nativeTitles: nativeTitlesFor(media, mappings),
     mediaIsAdult: !!media.isAdult,

@@ -82,6 +82,7 @@ import {
   resolveSeasonHint,
   resolveTvSlotEpisodeForTarget
 } from '../common/modules/seasonal/grab/episodeMapping.js'
+import { parentSpecialEpisodeTitles } from '../common/modules/seasonal/grab/parentSpecial.js'
 import {
   CURATED_SIZE_REPLAY_OUTCOMES,
   CURATED_SIZE_REPLAY_REQUEST_METHOD,
@@ -4815,7 +4816,9 @@ function replayTargetEvidence (target, libraryEntry = null, {
       extrasParentSeasonHint,
       anidbAid: nullableFiniteNumber(mappings?.mappings?.anidb_id),
       anidbEid: nullableFiniteNumber(mappingEpisode(mappings, episode)?.anidbEid ?? mappingEpisode(mappings, episode)?.anidb_eid),
-      ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }))(targetCalendarFacts(media, mappings, episode, chainEpisodesOf({ priorPartEpisodes, priorChainComplete }))),
+      // An extra ani.zip files under no AniDB work of its own reads its episode titles off its parent's AniDB special (as the builders do).
+      ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering,
+        episodeTitles: episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, parentMappings, episode), weeklyRelease }))(targetCalendarFacts(media, mappings, episode, chainEpisodesOf({ priorPartEpisodes, priorChainComplete }))),
       duration: nullablePositiveNumber(media.duration),
       airing: expectedAiring,
       airingEvaluatedAt: runtimeAiringAt,
