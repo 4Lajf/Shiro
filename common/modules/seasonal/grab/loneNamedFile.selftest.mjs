@@ -53,4 +53,10 @@ for (const mark of ['textless_ending', 'NCED', 'Clean Opening']) {
   assert.notEqual(manifestInspection(candidate, target, credits, {}).verification.loneNamedFile, true, mark)
 }
 
+// 6. A head cut from the target's title, the parent's name too, is no own name: the full replay's `[HorribleSubs] Kateikyoushi Hitman
+// Reborn! - 01` in the parent's 124-episode batch, for the special `Kateikyoushi Hitman REBORN!: Mr. Rebokku no Ciao Ciao Interview`.
+const reborn = inspect('guardRebornSpecial')
+assert.notEqual(reborn.verdict, 'accepted')
+assert.notEqual(reborn.inspection.verification.loneNamedFile, true)
+
 console.log('loneNamedFile selftest: ok')

@@ -80,12 +80,18 @@ const LONE_FILE_SETTLES = new Set([...LONE_FILE_NAME_DOUBTS.flatMap((doubt) =>
 function loneNamedFile (item, target, manifest, delivery, verification, catalogReference) {
   if (verification?.verdict !== 'ambiguous' || verification.conflicts?.length || verification.torrentSafety?.verdict === 'rejected') return null
   const files = Array.isArray(manifest?.files) ? manifest.files : []
+  // The file names the target by one of its catalog titles whole, which no related work bears: a head cut from one is the franchise's
+  // (`Kateikyoushi Hitman Reborn! - 01` in the parent's pack, for `Kateikyoushi Hitman REBORN!: Mr. Rebokku no Ciao Ciao Interview`).
+  const fold = (title) => String(title || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const relatedNames = new Set((Array.isArray(target?.relatedTitles) ? target.relatedTitles : []).flatMap((related) => related?.titles || []).map(fold).filter(Boolean))
+  const ownNames = new Set([target?.title, target?.english, target?.displayTitle, ...(target?.titles || []), ...(target?.rawSearchTitles || [])]
+    .map(fold).filter((name) => name && !relatedNames.has(name)))
   const named = files.flatMap((file, index) => {
     const path = String(file?.path || file?.name || '')
     const leaf = path.split('/').at(-1)
     if (!isVideoFilePath(path) || isJunkExtraTitle(leaf) || LONE_FILE_CREDITS.test(leaf.replace(/_/g, ' '))) return []
     const reading = verifyBenchmarkCandidate({ title: leaf, isPack: false, pubDate: item?.pubDate ?? item?.date }, target)
-    return reading.verdict === 'verified' ? [index] : []
+    return reading.verdict === 'verified' && ownNames.has(fold(reading.matchedAlias)) ? [index] : []
   })
   if (named.length !== 1) return null
   const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
