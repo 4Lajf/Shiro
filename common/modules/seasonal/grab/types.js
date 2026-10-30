@@ -29,6 +29,8 @@
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]
  * @property {number} [anidbEid]
+ * @property {number} [extrasParentAnidbAid] the AniDB id of an OVA/ONA/SPECIAL's one AniList parent, where ani.zip maps the
+ *   extra to no AniDB work of its own (`extrasParentAnidbAid`): AnimeTosho files its releases under the parent
  * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`), the
  *   premiere year the target's identity is read against.
  * @property {number} [duration] AniList episode runtime in minutes. Scales download-size
