@@ -619,6 +619,9 @@ async function processTargetBody (target, settings, opts, stats) {
     confirmListingZerosPublic: true,
     packSizeBySelectedFiles: streamedDownloadOn(),
     oversizeWalkProof: true,
+    // A release the walk set aside for size whose files verified and whose swarm counted a seeder is its delivery when nothing
+    // else counted delivers (verifiedSelection.js v16): big releases go last, never out.
+    oversizeProvenReturn: true,
     nzbFilesPending: true
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
