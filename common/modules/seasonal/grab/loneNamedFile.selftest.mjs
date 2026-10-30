@@ -83,4 +83,19 @@ assert.notEqual(reborn.inspection.verification.loneNamedFile, true)
   assert.notEqual(manifestInspection(ember, eris, twice, {}).verification.verdict, 'verified')
 }
 
+// 8. A several-episode extra's run in its parent's pack (`parentPackKindTier`): `[sam] Pandora Hearts - Special 01..09` beside the
+// parent's 25 episodes, for `Pandora Hearts Specials` (9 episodes): the tier holds the extra's count, the parent no other extra.
+{
+  const { inspection, manifest: pandora, verdict } = inspect('pandoraSpecials')
+  assert.equal(verdict, 'accepted', JSON.stringify(inspection.verification.uncertainties))
+  assert.deepEqual(inspection.delivery.selectedFileIndexes.map((index) => leaf(pandora.files[index].path)), [leaf(fixtures.pandoraSpecials.reviewer.file)])
+  const { target: specials, candidate: sam } = fixtures.pandoraSpecials
+  // Another extra of the parent out by then: which extra the marked run is stays open.
+  const rival = { ...specials, relatedTitles: specials.relatedTitles.map((related) => ['PARENT', 'PREQUEL'].includes(related.relationType)
+    ? { ...related, extras: [...(related.extras || []), { id: 1, year: 2000, premiered: 20000101 }] } : related) }
+  assert.notEqual(manifestInspection(sam, rival, pandora, {}).verification.verdict, 'verified')
+  // A marked run of another count than the extra's: not its run.
+  assert.notEqual(manifestInspection(sam, { ...specials, episodes: 8 }, pandora, {}).verification.verdict, 'verified')
+}
+
 console.log('loneNamedFile selftest: ok')
