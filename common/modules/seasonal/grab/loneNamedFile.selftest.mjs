@@ -18,13 +18,19 @@ const inspect = (name) => {
 }
 
 // 1. The reviewer's file, selected alone and proven.
-for (const name of ['promareGalo', 'dirtyPairFlash', 'bokuNoYayoi']) {
+for (const name of ['promareGalo', 'dirtyPairFlash']) {
   const { inspection, manifest, verdict } = inspect(name)
   assert.equal(verdict, 'accepted', `${name}: ${JSON.stringify(inspection.verification.uncertainties)}`)
   assert.equal(inspection.verification.loneNamedFile, true, name)
   assert.deepEqual(inspection.delivery.selectedFileIndexes.map((index) => leaf(manifest.files[index].path)), [leaf(fixtures[name].reviewer.file)], name)
   assert.ok(inspection.delivery.deliveryPlan, `${name}: the delivery plan is kept`)
 }
+
+// An episode of a work of several: only the doubt of which extra the name means is settled. `[HH] Boku no Yayoi-san - 01` in a pack
+// whose folder names another listing keeps its work-context doubt (one file of a run always reads as the wanted episode).
+const yayoi = inspect('bokuNoYayoi')
+assert.notEqual(yayoi.verdict, 'accepted')
+assert.notEqual(yayoi.inspection.verification.loneNamedFile, true)
 
 // 2. A qualifier the pack's name states stays a doubt (`Rinkan Club - (りんかん倶楽 部) Ep.01-04`: the listing's own words), though its
 // one video named as the target is the reviewer's file.

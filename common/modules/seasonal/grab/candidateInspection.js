@@ -65,9 +65,12 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
 const LONE_FILE_NAME_DOUBTS = ['extra_identity', 'work_context_identity', 'path_context_identity', 'season_for_unsuffixed_target']
 // A video its name marks as the credits or a bonus clip (`dragon_ball_gt_-_65_-_textless_ending`, where the special's TVDB number is 65).
 const LONE_FILE_CREDITS = /(?:^|[\s[(.-])(?:nc|non[\s-]*credit(?:ed)?|clean|creditless|textless)[\s-]*(?:op|ed|opening|ending)s?(?=$|[\s\])\d.-])|(?:^|[\s[(.-])credit[\s-]*scroll/i
-const LONE_FILE_SETTLES = new Set([...LONE_FILE_NAME_DOUBTS.flatMap((doubt) =>
-  ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`)),
-'selected_file_identity_or_episode_unproven', 'delivery_selected_no_files'])
+const scoped = (doubts) => doubts.flatMap((doubt) => ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`))
+const LONE_FILE_SETTLES = new Set([...scoped(LONE_FILE_NAME_DOUBTS), 'selected_file_identity_or_episode_unproven', 'delivery_selected_no_files'])
+// Of an episode's file in a package of several, only which extra the name means: one file of a run reads as the wanted episode whatever
+// the package holds (`Mob Psycho 100 2/Mob Psycho 100 - 03` for the first season's 3), so its folder and season doubts stay, and the
+// selection must be the one the package's own plan made.
+const LONE_EPISODE_SETTLES = new Set([...scoped(['extra_identity']), 'selected_file_identity_or_episode_unproven'])
 
 /**
  * A package whose proof doubts only which work its own name means, holding exactly one video whose own file name proves the target read
@@ -94,11 +97,15 @@ function loneNamedFile (item, target, manifest, delivery, verification, catalogR
     return reading.verdict === 'verified' && ownNames.has(fold(reading.matchedAlias)) ? [index] : []
   })
   if (named.length !== 1) return null
+  // A one-work target (a film, a single episode): the one video named as it among all of them is its file.
+  const oneWork = String(target?.format || '').toUpperCase() === 'MOVIE' || Number(target?.episodes) === 1
+  if (!oneWork && !(delivery?.selectedFileIndexes?.length === 1 && delivery.selectedFileIndexes[0] === named[0])) return null
+  const settles = oneWork ? LONE_FILE_SETTLES : LONE_EPISODE_SETTLES
   const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
   const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
-  if (proof.verdict === 'verified') return { delivery: { ...selection, loneNamedFile: true }, verification: proof }
+  if (proof.verdict === 'verified') return oneWork ? { delivery: { ...selection, loneNamedFile: true }, verification: proof } : null
   if (proof.verdict !== 'ambiguous' || proof.conflicts?.length || proof.torrentSafety?.verdict === 'rejected' ||
-    !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt))) return null
+    !(proof.uncertainties || []).every((doubt) => settles.has(doubt))) return null
   return { delivery: { ...selection, loneNamedFile: true },
     verification: { ...proof, verdict: 'verified', uncertainties: [], loneNamedFile: true, settledUncertainties: proof.uncertainties } }
 }
