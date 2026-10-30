@@ -1,5 +1,6 @@
 import { pickAcceptableRelease, listingRefusal } from './pick.js'
 import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts } from './seederScrape.js'
+import { peerSeedAvailability } from './peerSeed.js'
 import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -524,8 +525,15 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     // `availabilityAsOf` (strict benchmark only): judge a stored tracker receipt as of when it was taken, so a resumed or pinned row
     // reads the same swarm the receipt measured. The app passes nothing and judges every receipt against the clock.
     const availabilityAt = availabilityAsOf ? availabilityAsOf(availabilityReceipt) : null
-    const availability = await seederAvailability(result.item, availabilityReceipt,
+    let availability = await seederAvailability(result.item, availabilityReceipt,
       inspection?.preparedPayload, Number.isFinite(availabilityAt) ? { asOfMs: availabilityAt } : undefined)
+    // A swarm no tracker counted, seen from its peers (peer-seed-v1): a peer holding every piece of the selected files is a
+    // source the download finishes from. Nothing else it shows changes the tracker reading.
+    if (['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status) && inspection?.peerSeed) {
+      const peers = await peerSeedAvailability(inspection.peerSeed, result.item?.infoHash, inspection.preparedPayload,
+        inspection.deliverySelectedFileIndexes)
+      if (peers.status === 'measured_live') availability = peers
+    }
     // seederAvailability validates and decodes the exact receipt. Repeating that
     // digest here doubled the work for every inspected candidate.
     if (inspection?.seederScrape && availability.status === 'invalid_evidence') {

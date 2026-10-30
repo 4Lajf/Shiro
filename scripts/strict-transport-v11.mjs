@@ -135,10 +135,11 @@ export function servedChainMs (attempts) {
 }
 /**
  * Out-of-run answers that are not fetches (R2/R7), recorded as `outOfRunOperation` requests: BEP-9
- * magnet metadata, a BEP-15 UDP tracker scrape, and a raw HTTP tracker scrape. Each record's URL
- * names what was asked (an info hash; a public tracker's scrape address) and nothing else.
+ * magnet metadata, a BEP-15 UDP tracker scrape, a raw HTTP tracker scrape, and a peer-seed-v1 receipt (`PEER`: the
+ * swarm's peers asked for their pieces). Each record's URL names what was asked (an info hash; a public tracker's scrape
+ * address) and nothing else.
  */
-export const SERVED_OPERATION_METHODS = Object.freeze(['MAGNET', 'UDP', 'GET'])
+export const SERVED_OPERATION_METHODS = Object.freeze(['MAGNET', 'UDP', 'GET', 'PEER'])
 
 /** Whether an out-of-run record's method and URL are a known operation (or a plain GET fetch). */
 function outOfRunRequestShapeValid (request) {
@@ -147,6 +148,7 @@ function outOfRunRequestShapeValid (request) {
   if (request?.transportMethod !== 'outOfRunOperation' || !SERVED_OPERATION_METHODS.includes(request?.method)) return false
   if (request.method === 'MAGNET') return /^magnet:\?xt=urn:btih:[a-f0-9]{40}$/.test(url)
   if (request.method === 'UDP') return /^udp:\/\/[^/?#\s]+:\d+\/scrape\?info_hash=[a-f0-9]{40}$/.test(url)
+  if (request.method === 'PEER') return /^peer:\/\/[a-f0-9]{40}\/seed\?torrent=[a-f0-9]{64}&files=\d+(?:,\d+)*$/.test(url)
   return /^https?:\/\//i.test(url)
 }
 

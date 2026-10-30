@@ -224,6 +224,18 @@ export function resolveExtrasParentSeasonHint (media, parentMappings) {
 
 const STREAMED_SERIAL = new Set(['TV', 'ONA'])
 /**
+ * The PREQUEL edges of `node` a prior-part walk (`sumPrequelEpisodes`) of an entry of `format` may follow: those of the entry's own
+ * format, and where the node has none, for a TV or streamed (ONA) entry, its TV and ONA prequels (`Baki (2018)`, an ONA after the TV
+ * series). The benchmark probe freezes the nodes these reach for the report, which replays the walk over them.
+ * @param {any} node
+ * @param {string} format
+ */
+export function prequelWalkEdges (node, format) {
+  const prequels = (node?.relations?.edges || []).filter((e) => e?.relationType === 'PREQUEL')
+  const own = prequels.filter((e) => String(e?.node?.format || '') === format)
+  return own.length || !STREAMED_SERIAL.has(format) ? own : prequels.filter((e) => STREAMED_SERIAL.has(String(e?.node?.format || '')))
+}
+/**
  * Sum same-format PREQUEL episode counts by walking the relation chain.
  *
  * One hop is what a bare relations edge gives; Part 3+ needs every earlier cour's
@@ -258,11 +270,8 @@ export function sumPrequelEpisodes (media, opts = {}) {
     // A TV series and a streamed one count on as one serial chain (`Kanojo, Okarishimasu 4th Season`, an ONA after three TV
     // seasons): the other of the two is followed where no prequel of the walk's own format is, a season at least half the
     // entry's own count (no one-episode prologue).
-    const prequels = (current.relations?.edges || []).filter((e) => e?.relationType === 'PREQUEL')
-    const own = prequels.filter((e) => String(e?.node?.format || '') === format)
-    const edges = own.length || !STREAMED_SERIAL.has(format) ? own
-      : prequels.filter((e) => STREAMED_SERIAL.has(String(e?.node?.format || '')) && Number(media?.episodes) > 0 &&
-        Number(e?.node?.episodes) * 2 >= Number(media.episodes))
+    const edges = prequelWalkEdges(current, format).filter((e) => String(e?.node?.format || '') === format ||
+      (Number(media?.episodes) > 0 && Number(e?.node?.episodes) * 2 >= Number(media.episodes)))
     if (edges.length === 0) {
       return depth > 0
         ? { episodes: sum, complete: true, depth }
