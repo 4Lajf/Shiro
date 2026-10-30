@@ -3,7 +3,7 @@ import { SEASONAL, TORRENT } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours } from './filters.js'
-import { missingEpisodeList, runMissingSequence } from './runMissing.js'
+import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
@@ -24,6 +24,7 @@ import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } fr
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
+import { deadRetriesExhausted } from './hashRematch.js'
 import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
@@ -108,6 +109,17 @@ function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/**
+ * The episode's AniList airing time, for a ledger row this sweep writes. The pending-decisions
+ * banner fires 24 hours after it (`decisionClock`), and the cached media the banner reads often
+ * has no schedule node, while the target was built with one.
+ * @param {import('./types.js').GrabTarget} target
+ */
+function airedAtField (target) {
+  const at = Number(target?.airedAt)
+  return Number.isFinite(at) && at > 0 ? { airedAt: at } : {}
+}
+
 export function syncSettingsToMain (settings = getSeasonalSettings()) {
   try {
     SEASONAL.settingsUpdated(settings)
@@ -157,15 +169,23 @@ function tallySkips (skips = []) {
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
- * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
+ * @param {{ matched: number, skipped: number, searched: number, enqueued: number, misses?: Array<{ anilistId: number, episode: number, reason: string }> }} stats
  */
 async function processTarget (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) return
 
   grabSearching.value = { anilistId: target.anilistId, episode: target.nextEpisode }
+  const before = { matched: stats.matched, enqueued: stats.enqueued }
   try {
     await processTargetBody(target, settings, opts, stats)
+    // A hand-asked episode that took nothing is the user's to pick (`grabShow` hands it to the
+    // search modal): matched counts a release taken or already on disk, so neither moving means
+    // the sweep ended at a skip or a failed delivery — whose reason the ledger row now holds.
+    if (opts.manual && stats.matched === before.matched && stats.enqueued === before.enqueued) {
+      const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
+      ;(stats.misses ||= []).push({ anilistId: target.anilistId, episode: target.nextEpisode, reason: flags?.grabReason || 'no_match' })
+    }
   } finally {
     const cur = grabSearching.value
     if (cur?.anilistId === target.anilistId && cur?.episode === target.nextEpisode) {
@@ -267,6 +287,17 @@ async function processTargetBody (target, settings, opts, stats) {
     if (dbg) {
       dbg.outcome = 'skipped_active'
       dbg.reason = flags.grabStatus
+      activeDebugTargets?.push(dbg)
+    }
+    return
+  }
+  // The dead-swarm cap: its last dead pick left the row `skipped`, which no sweep may search
+  // again. It waits on the pending-decisions banner; a hand grab or retry still runs.
+  if (deadRetriesExhausted({ status: flags?.grabStatus, reason: flags?.grabReason, deadRetries: flags?.deadRetries }) && !opts.manual) {
+    debug(`skip dead-swarm cap ${target.anilistId}:${target.nextEpisode}`)
+    if (dbg) {
+      dbg.outcome = 'skipped_dead_swarm_cap'
+      dbg.reason = 'dead_swarm'
       activeDebugTargets?.push(dbg)
     }
     return
@@ -566,6 +597,7 @@ async function processTargetBody (target, settings, opts, stats) {
       group: lastSkip?.group,
       displayTitle: target.displayTitle,
       cover: target.cover,
+      ...airedAtField(target),
       ...(heldDetail ? { detail: heldDetail } : {}),
       updatedAt: Date.now()
     })
@@ -664,6 +696,7 @@ async function processTargetBody (target, settings, opts, stats) {
         hash: activeItem.infoHash,
         displayTitle: activeTarget.displayTitle,
         cover: activeTarget.cover,
+        ...airedAtField(activeTarget),
         updatedAt: Date.now()
       })
       if (dbg) {
@@ -758,6 +791,7 @@ async function processTargetBody (target, settings, opts, stats) {
         hash: activeItem.infoHash,
         displayTitle: activeTarget.displayTitle,
         cover: activeTarget.cover,
+        ...airedAtField(activeTarget),
         ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
         possiblyInaccurate,
         updatedAt: Date.now()
@@ -785,6 +819,8 @@ async function processTargetBody (target, settings, opts, stats) {
     title: activeItem.title,
     hash: activeItem.infoHash,
     group: (activeResult.event || result.event)?.group,
+    // Kept on the row so a dead swarm that later uses up its retries reaches the banner on the airing clock.
+    ...airedAtField(target),
     // A public release was taken, but the private-tracker copies the walk refused stay on record.
     ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
     // The latest walk's word replaces the last one's (an empty list clears it); no walk, no change.
@@ -1028,11 +1064,16 @@ export function startGrabClient () {
 
 /**
  * Manual grab for one show (bypasses quiet hours).
+ *
+ * When it takes nothing for the asked episode, the result carries `picker`: the episode and why,
+ * for the caller to open the search modal on (`openGrabPicker`). A hand grab never falls back to
+ * another group on the user's behalf — when the group it waits for is absent, the user picks.
+ *
  * @param {{ anilistId: number, episode?: number }} opts
  */
 export async function grabShow ({ anilistId, episode, debug = false, thorough = false, preferredGroup = '' } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  return checkNow({
+  const res = await checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
@@ -1040,6 +1081,7 @@ export async function grabShow ({ anilistId, episode, debug = false, thorough = 
     thorough,
     preferredGroup
   })
+  return withManualPicker(res, anilistId, episode)
 }
 
 /**
@@ -1064,7 +1106,9 @@ export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, m
     grabShow({ anilistId, episode, debug: debug && index === 0, thorough: true, preferredGroup })
   )
   const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
-  return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug }
+  // The run's first miss opens the picker; the rest stay on the ledger for the banner.
+  const picker = results.find((r) => r?.picker)?.picker
+  return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug, ...(picker ? { picker } : {}) }
 }
 
 /**

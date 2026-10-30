@@ -12,11 +12,15 @@ export const DEFAULT_SEASONAL = {
   /**
    * How `groups` is read.
    *
-   * `equivalent` is the historical behaviour and stays the default: the list is a membership
-   * set, order means nothing, and a non-listed group is demoted by ranking rather than
-   * refused. Switching to `ladder` is a real change of contract — the list becomes a
-   * priority order *and* a hard gate for unattended grabs — so it is opt-in. Upgrading
-   * users keep exactly what they had.
+   * `equivalent` stays the default: the list is a membership set, order means nothing, and a
+   * non-listed group is demoted by ranking rather than refused. Switching to `ladder` is a real
+   * change of contract — the list becomes a priority order *and* a hard gate for unattended
+   * grabs — so it is opt-in.
+   *
+   * In both modes the group a show was last played in is a gate for unattended grabs, not a
+   * preference (`groupLadderAt`): while it is absent the episode waits, a hand grab opens the
+   * search modal, and an automatic one reaches the pending-decisions banner 24 hours after the
+   * episode aired. AutoGrab never silently takes another group; only the ladder may widen.
    *
    * @type {'equivalent' | 'ladder'}
    */

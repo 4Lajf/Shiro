@@ -14,19 +14,19 @@ import { privatelyAvailableText } from './privateAvailability.js'
 /** @type {Record<string, ReasonInfo>} */
 const REASONS = {
   wrong_group: {
-    // Emitted only under Group priority = Ladder, where it is a *hold* rather than a dead
-    // end: the episode is waiting on a higher rung and the search re-runs every poll,
-    // widening as the episode ages. Phrased so a user reading it on a poster does not
-    // conclude the grab has failed and start fixing things that are not broken. The
-    // accompanying `detail.message` names the groups being waited for and the one that
-    // joins next.
+    // A *hold* rather than a dead end: the episode is waiting for the group the show was last
+    // played in (either Group priority mode), or for a higher rung of the ladder, and the
+    // search re-runs every poll. Phrased so a user reading it on a poster does not conclude
+    // the grab has failed and start fixing things that are not broken. The accompanying
+    // `detail.message` names the groups being waited for and, on a ladder, the one that
+    // joins next. A day after airing it joins the pending-decisions banner.
     label: 'Waiting for your group',
-    summary: 'Releases exist, but not yet from a group high enough on your ladder.',
+    summary: 'Releases exist, but not from the group you watch this show in (or one high enough on your ladder).',
     steps: [
-      'Nothing to do — the ladder widens as the episode ages, and the next sweep re-checks.',
+      'Nothing to do — the next sweep re-checks, and a day after airing the episode is listed for you to decide.',
       'To take one of the releases now, open the search modal and pick it by hand.',
-      'To wait less, shorten the step or reorder Settings → Seasonal → Group priority.',
-      'To stop waiting altogether, set Group priority back to “All groups equivalent”.'
+      'To follow another group from now on, pick it in the search modal or pin it in Fix the search.',
+      'On a ladder, shorten the step or reorder Settings → Seasonal → Group priority to wait less.'
     ]
   },
   blacklisted_group: {

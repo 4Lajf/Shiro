@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
-import { missingEpisodeList, runMissingSequence } from './runMissing.js'
+import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { arrangeLadder, varietyProfile, sizeBand, sizeBandCeilingBytes, DEFAULT_SIZE_BAND_UNITS, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
 import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio, detectStreamingService } from './releaseQuality.js'
@@ -104,7 +104,7 @@ import { DEFAULT_SEASONAL } from '../defaults.js'
 import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { describeEpisodeFiles } from '../../anime/episodeFiles.js'
-import { pendingDecisions, pruneDismissed, decisionKey } from './pendingDecisions.js'
+import { pendingDecisions, pruneDismissed, decisionKey, decisionClock, DECISION_DELAY_MS } from './pendingDecisions.js'
 import {
   animetoshoRows,
   mapAnimetoshoRow,
@@ -135,7 +135,7 @@ import {
   seadexRowSize,
   tagSourceBucket
 } from './cascadeSearch.js'
-import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
+import { collectDeadTorrentHashes, deadSwarmVerdict, deadRetriesExhausted, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia, listingContradiction, listingRefusal, listingVerified, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
@@ -5231,9 +5231,11 @@ ok('a miss becomes a decision a day after the episode aired, and a held one neve
   // Once the hold's own deadline passes, the group not showing up is evidence.
   const expired = ev(0, { reason: 'wrong_group', detail: { heldUntil: now - HOUR } })
   assert.equal(pendingDecisions([expired], { now, airedAt: aired(72 * HOUR) }).length, 1)
-  // A hold that never says when it ends is still a hold.
+  // A hold that never says when it ends is not held forever: the decision clock decides. Reading
+  // it as held kept an episode whose group never came off the banner for good.
   const openEnded = ev(0, { reason: 'wrong_group' })
-  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(72 * HOUR) }).length, 0)
+  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(72 * HOUR) }).length, 1)
+  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(23 * HOUR) }).length, 0)
 
   // In-flight and finished rows are not decisions, and neither is a download the user paused.
   for (const status of ['queued', 'downloading', 'ready', 'matched', 'candidate']) {
@@ -12007,12 +12009,156 @@ ok('a held episode says what it is waiting for and when that widens', () => {
   // stated cause is indistinguishable from a broken search, so the hold has to be legible.
   const held = heldForGroupDetail(target, cfg, airedAt)
   assert.equal(held.waitingFor, 'Erai-raws')
-  assert.equal(held.heldUntil, airedAt + 3 * HOUR)
+  // `heldUntil` is when the hold may reach the banner: a day after airing, later than the 3h step.
+  assert.equal(held.heldUntil, airedAt + DECISION_DELAY_MS)
   assert.match(held.message, /SubsPlease/, 'and names the group that joins next')
 
+  // A fully open ladder has no further step, but its hold still ends: 24 hours after airing it
+  // becomes a pending decision. With no end stated, the banner never fired for a group that
+  // never came.
   const open = heldForGroupDetail(target, cfg, airedAt + 3 * HOUR)
   assert.equal(open.waitingFor, 'Erai-raws, SubsPlease')
-  assert.equal(open.heldUntil, undefined, 'a fully open ladder promises no further step')
+  assert.equal(open.heldUntil, airedAt + DECISION_DELAY_MS, 'a fully open ladder holds until a day after airing')
+  // A step later than the day keeps the hold to the step: the app is still widening the search.
+  const slow = settings({ groups: ['Erai-raws', 'SubsPlease'], groupPriority: 'ladder', groupLadderStepMins: 1440 + 60 })
+  assert.equal(heldForGroupDetail(target, slow, airedAt).heldUntil, airedAt + 25 * HOUR)
+  // No airing clock: no end is stated, and the decision clock (first attempt) decides.
+  assert.equal(heldForGroupDetail(tgt({ groupScope: 'autograb', anilistId: 88 }), cfg).heldUntil, undefined)
+
+  // The ladder's own hold, end to end on the banner rule: held a day, then a decision.
+  const row = (detail) => ({ anilistId: 84, episode: 4, status: 'skipped', reason: 'wrong_group', detail, updatedAt: airedAt + 23 * HOUR })
+  const at = (now) => pendingDecisions([row(heldForGroupDetail(target, cfg, airedAt + 3 * HOUR))], { now, airedAt: () => airedAt }).length
+  assert.equal(at(airedAt + 23 * HOUR), 0)
+  assert.equal(at(airedAt + 25 * HOUR), 1)
+})
+
+ok('the group a show was last played in gates unattended grabs in the default mode', () => {
+  const HOUR = 60 * 60 * 1000
+  const airedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
+  const cfg = settings({ groups: ['SubsPlease', 'Erai-raws'], groupLadderStepMins: 180 })
+  assert.equal(cfg.groupPriority, undefined, 'the default mode')
+  const id = 89
+  rememberGroup(id, 'Erai-raws', 3)
+  try {
+    const auto = tgt({ groupScope: 'autograb', airedAt, anilistId: id })
+    const state = groupLadderAt(auto, cfg, airedAt + 99 * HOUR)
+    assert.equal(state.gated, true, 'a last-played group is a gate, not a ranking preference')
+    assert.deepEqual(state.groups, ['Erai-raws'])
+    // Never a silent fall back: SubsPlease is listed and present, and still not taken, however late.
+    assert.equal(groupAdmissibleNow('SubsPlease', auto, cfg, airedAt + 99 * HOUR), false)
+    assert.equal(groupAdmissibleNow('erai raws', auto, cfg, airedAt), true)
+    assert.equal(groupAdmissibleNow('', auto, cfg, airedAt), false, 'an unnamed group is not the one waited for')
+    // The modal is someone choosing by hand.
+    assert.equal(groupAdmissibleNow('SubsPlease', tgt({ groupScope: 'modal', airedAt, anilistId: id }), cfg, airedAt), true)
+
+    const held = heldForGroupDetail(auto, cfg, airedAt)
+    assert.equal(held.waitingFor, 'Erai-raws')
+    assert.match(held.message, /last played/)
+    assert.equal(held.heldUntil, airedAt + DECISION_DELAY_MS, 'the banner fires a day after airing')
+
+    // A group pinned for the show is admitted beside it, or the pin could never move the show.
+    const pinned = settings({ groups: [], perShow: { [id]: { autoGrabGroup: 'ASW' } } })
+    assert.deepEqual(groupLadderAt(auto, pinned, airedAt).groups, ['Erai-raws', 'ASW'])
+    assert.equal(groupAdmissibleNow('ASW', auto, pinned, airedAt), true)
+    assert.equal(groupAdmissibleNow('SubsPlease', auto, pinned, airedAt), false)
+  } finally {
+    clearGroup(id)
+  }
+  // No last-played group: the full logic, ungated — and a pin alone is a preference, not a gate.
+  const fresh = tgt({ groupScope: 'autograb', airedAt, anilistId: id })
+  assert.equal(groupLadderAt(fresh, cfg, airedAt).gated, false)
+  assert.equal(groupLadderAt(fresh, settings({ perShow: { [id]: { autoGrabGroup: 'ASW' } } }), airedAt).gated, false)
+  // A run-level lock (a multi-episode download's first group) is the run's last-played group.
+  const locked = tgt({ groupScope: 'autograb', airedAt, anilistId: id, preferredGroup: 'Erai-raws' })
+  assert.equal(groupAdmissibleNow('SubsPlease', locked, cfg, airedAt), false)
+})
+
+await okAsync('AutoGrab holds an episode whose last-played group is absent, instead of taking another', async () => {
+  const id = 90
+  const cfg = settings({ groups: ['SubsPlease', 'Erai-raws'], resolution: '' })
+  const items = [nyaa({ title: '[SubsPlease] Some Show - 04 (1080p)', infoHash: 'cc', seeders: 120, size: '1.4 GiB' })]
+  const target = tgt({ groupScope: 'autograb', airedAt: Date.now() - 48 * 60 * 60 * 1000, anilistId: id, nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  // Control: nothing learned, the full logic takes SubsPlease.
+  assert.equal((await pickAcceptableRelease(items, target, cfg)).ok, true)
+  assert.equal(await hasAcceptableRelease(items, target, cfg), true)
+  rememberGroup(id, 'Erai-raws', 3)
+  try {
+    const pick = await pickAcceptableRelease(items, target, cfg)
+    assert.equal(pick.ok, false, 'the other group is not taken')
+    const skip = pick.skips?.find((s) => s.reason === 'wrong_group')
+    assert.ok(skip, 'the hold is reported as wrong_group')
+    assert.equal(skip.detail?.waitingFor, 'Erai-raws')
+    assert.equal(skip.detail?.heldUntil, target.airedAt + DECISION_DELAY_MS)
+    assert.equal(await hasAcceptableRelease(items, target, cfg), false, 'and the cascade does not stop early on it')
+    // The group it waits for arrives: taken.
+    const arrived = [...items, nyaa({ title: '[Erai-raws] Some Show - 04 [1080p]', infoHash: 'dd', seeders: 30, size: '1.3 GiB' })]
+    const taken = await pickAcceptableRelease(arrived, target, cfg)
+    assert.equal(taken.ok, true)
+    assert.equal(taken.item?.infoHash, 'dd')
+  } finally {
+    clearGroup(id)
+  }
+})
+
+ok('the decision clock is the airing time, else the first attempt', () => {
+  const HOUR = 60 * 60 * 1000
+  const airedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
+  const first = airedAt + 2 * HOUR
+  const ev = { anilistId: 1, episode: 4, status: 'skipped', reason: 'wrong_group', firstAttemptAt: first, updatedAt: airedAt + 70 * HOUR }
+  const releasing = (nodes = []) => ({ status: 'RELEASING', airingSchedule: { nodes } })
+  // The schedule node for that episode.
+  assert.equal(decisionClock(ev, releasing([{ episode: 3, airingAt: 1 }, { episode: 4, airingAt: airedAt / 1000 }])), airedAt)
+  // No node cached (the lean list query carries none): the airing time the sweep recorded.
+  assert.equal(decisionClock({ ...ev, airedAt }, releasing()), airedAt)
+  assert.equal(decisionClock({ ...ev, airedAt }, null), airedAt)
+  // Neither: the first attempt — never the row's updatedAt, which every sweep rewrites, and
+  // which pushed the decision a day further out on every poll.
+  assert.equal(decisionClock(ev, releasing()), first)
+  // Back-catalogue: the first attempt, giving the sweeps a day before the user is asked.
+  assert.equal(decisionClock({ ...ev, airedAt: Date.UTC(2011, 0, 1) }, { status: 'FINISHED' }), first)
+  // A row written before firstAttemptAt existed falls back to its timestamp.
+  assert.equal(decisionClock({ anilistId: 1, episode: 4, updatedAt: 5 }, null), 5)
+
+  // On the banner rule: a day after the first attempt, however many sweeps rewrote the row since.
+  const queue = [{ ...ev, reason: 'no_match' }]
+  const clock = (e) => decisionClock(e, releasing())
+  assert.equal(pendingDecisions(queue, { now: first + 23 * HOUR, airedAt: clock }).length, 0)
+  assert.equal(pendingDecisions(queue, { now: first + 25 * HOUR, airedAt: clock }).length, 1)
+})
+
+ok('a used-up dead-swarm cap holds the episode and feeds the banner', () => {
+  const HOUR = 60 * 60 * 1000
+  const now = Date.UTC(2026, 0, 10, 12, 0, 0)
+  // The status bridge's cycle: each dead pick adds one; the last allowed one is `skipped`.
+  let row = { anilistId: 1, episode: 4, status: 'queued', updatedAt: now - DEAD_SWARM_MS - 1 }
+  const stalled = { progress: 0, numSeeders: 0 }
+  for (let pick = 1; pick <= MAX_DEAD_RETRIES; pick++) {
+    const { dead, exhausted } = deadSwarmVerdict(stalled, row, { now })
+    assert.equal(dead, true)
+    row = { ...row, status: exhausted ? 'skipped' : 'failed', reason: 'dead_swarm', deadRetries: (Number(row.deadRetries) || 0) + 1 }
+    assert.equal(deadRetriesExhausted(row), pick === MAX_DEAD_RETRIES, `pick ${pick}`)
+    // The sweep picks the next release; the row's count carries over (the ledger merges rows).
+    if (pick < MAX_DEAD_RETRIES) row = { ...row, status: 'queued', reason: undefined, updatedAt: now - DEAD_SWARM_MS - 1 }
+  }
+  // Only a used-up cap holds: an earlier dead pick stays retriable, and so does any other skip.
+  assert.equal(deadRetriesExhausted({ status: 'failed', reason: 'dead_swarm', deadRetries: 1 }), false)
+  assert.equal(deadRetriesExhausted({ status: 'skipped', reason: 'no_match', deadRetries: 9 }), false)
+  assert.equal(deadRetriesExhausted(null), false)
+  // The held row is a decision once its clock has run a day.
+  assert.equal(pendingDecisions([row], { now: now + 25 * HOUR, airedAt: () => now }).length, 1)
+  assert.equal(pendingDecisions([row], { now: now + 25 * HOUR, airedAt: () => now })[0].reason, 'dead_swarm')
+})
+
+ok('a hand grab that took nothing hands its episode to the picker', () => {
+  const res = { ok: true, matched: 0, enqueued: 0, misses: [{ anilistId: 7, episode: 3, reason: 'wrong_group' }, { anilistId: 8, episode: 1, reason: 'no_match' }] }
+  const picked = withManualPicker(res, 7, 3)
+  assert.deepEqual(picked.picker, { anilistId: 7, episode: 3, reason: 'wrong_group' })
+  assert.equal(picked.reason, 'wrong_group', 'the toast says why')
+  // Another show's miss in a sweep already running is not this click's.
+  assert.equal(withManualPicker(res, 9, 1).picker, undefined)
+  assert.equal(withManualPicker(res, 7, 4).picker, undefined)
+  assert.equal(withManualPicker(res, 8).picker?.episode, 1, 'no episode asked: any episode of that show')
+  assert.equal(withManualPicker({ ok: true }, 7, 3).picker, undefined)
 })
 
 await okAsync('AutoGrab holds a later rung until the step elapses, then takes it', async () => {

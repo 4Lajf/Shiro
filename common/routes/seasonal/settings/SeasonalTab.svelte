@@ -323,7 +323,7 @@
 
   <SettingCard
     title="Group Priority"
-    description="How Preferred Groups is read. All groups equivalent (default) treats the list as a set — a non-listed group is ranked lower, never refused. Ladder reads it top-down and holds an episode for the highest-priority group, letting the next one join only after the step below has passed. The group you last played or pinned for a show always leads its ladder. Applies to everything unattended — automatic sweeps, context-menu downloads and backfill. The search modal is unaffected: you are there to choose."
+    description="How Preferred Groups is read. Either way, the group you last played a show in comes first, and AutoGrab never silently takes another group instead: while it is absent the episode waits. A download you started opens the search modal for that episode so you can pick; an automatic one joins the "episodes need your decision" banner 24 hours after the episode aired. All groups equivalent (default) treats the list as a set for shows with no last-played group — a non-listed group is ranked lower, never refused. Ladder reads it top-down and holds an episode for the highest-priority group, letting the next one join only after the step below has passed; the group you last played or pinned for a show leads its ladder. Applies to everything unattended — automatic sweeps, context-menu downloads and backfill. The search modal is unaffected: you are there to choose."
   >
     <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
       <div class="d-flex align-items-center" style="gap: 1rem;">

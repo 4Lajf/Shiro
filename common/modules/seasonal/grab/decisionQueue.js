@@ -8,7 +8,7 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { grabQueue } from './client.js'
-import { pendingDecisions, pruneDismissed, decisionKey } from './pendingDecisions.js'
+import { pendingDecisions, pruneDismissed, decisionKey, decisionClock } from './pendingDecisions.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:decisions')
@@ -51,44 +51,15 @@ function writeDismissed (keys) {
   }
 }
 
-/**
- * When the episode this row is about aired.
- *
- * Three sources, in the order they are trustworthy — and the fallbacks are about *media*
- * rather than about the ledger, which is why they live here and not in the rule:
- *
- * 1. **The AniList schedule node** for that episode. The real answer when there is one.
- * 2. **The epoch, for a show that is not airing.** A 2011 back-catalogue episode has an
- *    airing time years in the past, so its first miss is a decision immediately. That falls
- *    out of using one clock rather than two, and it is the behaviour we want: nothing is
- *    going to release later for a show that finished fifteen years ago.
- * 3. **The ledger row's own timestamp**, when the show is still airing but the schedule is
- *    not in cache. The lean bulk list query carries no `airingSchedule`, so this is common
- *    rather than exotic — and waiting a day from the attempt is the safe direction to be
- *    wrong in. The alternative, firing at once, asks the user to intervene before the sweep
- *    that would have succeeded has run twice.
- *
- * @param {import('./types.js').GrabEvent} ev
- * @param {Record<string, any>} media
- */
-function airedAtFor (ev, media) {
-  const show = media?.[ev.anilistId]
-  for (const node of show?.airingSchedule?.nodes || []) {
-    if (Number(node?.episode) !== Number(ev.episode)) continue
-    const at = Number(node?.airingAt) * 1000
-    if (Number.isFinite(at) && at > 0) return at
-  }
-  const status = String(show?.status || '')
-  if (status && status !== 'RELEASING' && status !== 'NOT_YET_RELEASED') return 0
-  return Number(ev.updatedAt) || 0
-}
-
 function recompute () {
   const queue = grabQueue.value || []
   const media = mediaCache?.value || {}
   decisionQueue.value = pendingDecisions(queue, {
     now: Date.now(),
-    airedAt: (ev) => airedAtFor(ev, media),
+    // The AniList airing time, else the first attempt (`decisionClock`). It used to fall back to
+    // the row's `updatedAt`, which every sweep rewrites, so a still-airing show without a cached
+    // schedule node pushed its own decision a day further out on every poll.
+    airedAt: (ev) => decisionClock(ev, media?.[ev.anilistId]),
     dismissed: dismissedDecisions.value
   })
 }

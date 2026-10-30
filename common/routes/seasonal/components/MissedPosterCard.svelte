@@ -512,7 +512,8 @@
         openGrabDebug({ anilistId: media?.id })
         return
       }
-      if (res?.ok) toast.success(okMsg)
+      if (res?.picker) openGrabPicker(res.picker)
+      else if (res?.ok) toast.success(okMsg)
       else toast.message(`Grab: ${reasonLabel(res?.reason || 'no_match')}`)
     } catch (err) {
       toast.error(err?.message || 'Grab failed')
@@ -617,7 +618,19 @@
 
   async function onRetryGrab (ev) {
     grabHover = false
-    await retryGrab({ anilistId: ev.anilistId, episode: ev.episode })
+    const res = await retryGrab({ anilistId: ev.anilistId, episode: ev.episode })
+    if (res?.picker) openGrabPicker(res.picker)
+  }
+
+  /**
+   * A hand grab that took nothing for its episode (`grabShow`'s `picker`): the user picks, in
+   * the search modal for that episode, rather than AutoGrab falling back to another group.
+   * @param {{ episode: number, reason: string }} picker
+   */
+  function openGrabPicker (picker) {
+    if (!media?.id) return
+    toast.message(`Grab: ${reasonLabel(picker.reason)}`, { description: `Pick a release for episode ${picker.episode}` })
+    modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
 
   $: showEnabled = $seasonalSettings.perShow?.[media?.id]?.enabled !== false

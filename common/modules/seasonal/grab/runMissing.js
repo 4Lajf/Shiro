@@ -32,9 +32,10 @@ export function missingEpisodeList (progress, latestAired, max = 8) {
  * thing a user avoids by asking for the whole set at once. The first episode is chosen on
  * merit; whatever group it settles on is then preferred for the rest.
  *
- * The lock is a *preference*, not a filter. It is handed to the ranking, which still falls
- * through to other groups when the locked one never released a given episode — a hole in
- * the middle of a season would be worse than a mismatched episode.
+ * The lock is the run's last-played group (`groupPreferencesFor`), so it is a gate like the
+ * learned one: an episode the locked group never released is not filled from another group on
+ * the user's behalf. It misses, and the run's first miss opens the search modal for that
+ * episode (`withManualPicker`), where the user can take whichever group they like.
  *
  * Episodes run in sequence rather than in parallel, because the lock is only knowable once
  * the first has finished.
@@ -56,4 +57,23 @@ export async function runMissingSequence (episodes, grabOne) {
     if (!group && res?.group) group = String(res.group)
   }
   return { results, group }
+}
+
+/**
+ * A hand grab's result, with `picker` set when the asked episode took nothing.
+ *
+ * The sweep lists every hand-asked target that took nothing in `misses` (with the ledger's reason);
+ * this picks the one the user asked for — a sweep already running may answer for other shows too —
+ * so the caller can open the search modal on it instead of reporting a download that never started.
+ *
+ * @template {{ reason?: string, misses?: Array<{ anilistId: number, episode: number, reason: string }> }} R
+ * @param {R} res
+ * @param {number} anilistId
+ * @param {number} [episode] unset: any episode of that show
+ * @returns {R & { picker?: { anilistId: number, episode: number, reason: string } }}
+ */
+export function withManualPicker (res, anilistId, episode) {
+  const miss = (res?.misses || []).find((m) => Number(m.anilistId) === Number(anilistId) &&
+    (episode == null || Number(m.episode) === Number(episode)))
+  return miss ? { ...res, reason: res.reason || miss.reason, picker: miss } : res
 }

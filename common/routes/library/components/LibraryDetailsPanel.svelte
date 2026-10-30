@@ -189,7 +189,12 @@
       // on, extended mirrors if nothing turns up. The library is mostly finished shows,
       // where the fast unattended path is the wrong trade.
       const res = await grabShow({ anilistId: media.id, episode: ep, thorough: true })
-      if (res?.ok) {
+      if (res?.picker) {
+        // Nothing was taken (the group it waits for is absent, or no release would do): the
+        // user picks, in the search modal for that episode, rather than AutoGrab picking another.
+        toast.message(`Grab: ${reasonLabel(res.picker.reason)}`, { description: `Pick a release for episode ${res.picker.episode}` })
+        playAnime(media, res.picker.episode, true)
+      } else if (res?.ok) {
         toast.success(`Grabbing episode ${ep}`, {
           description: title,
           duration: 4000

@@ -123,7 +123,8 @@ Object.assign(seasonal, {
   nyaaExists: async () => ({ ok: true, status: 200, error: null }),
   ledgerFlags: async ({ anilistId, episode }) => {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
-    return { seenHash: false, claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false, grabStatus: ev?.status || null }
+    return { seenHash: false, claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false, grabStatus: ev?.status || null,
+      grabReason: ev?.reason || null, deadRetries: Number(ev?.deadRetries) || 0 }
   },
   upsertGrab: async (ev) => {
     events.push(structuredClone(ev))
@@ -296,6 +297,84 @@ await ok('one query nyaa never answers in time defers only its own show (never t
   } finally {
     globalThis.__pollTargets = [TARGET]
     nyaa.resetNyaaSlowQueriesForTest()
+  }
+})
+
+console.log('AutoGrab poll: a group that is absent, and a dead-swarm cap that is used up')
+
+await ok('a used-up dead-swarm cap: the automatic poll never searches the episode again; a hand grab still does', async () => {
+  freshPoll()
+  scriptNyaa(0, null)
+  const key = `${TARGET.anilistId}:1`
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: 'e'.repeat(40) }
+  const out = await poll()
+  assert.equal(out.ok, true, String(out.error))
+  assert.deepEqual(globalThis.__enqueued, [], 'nothing enqueued')
+  assert.deepEqual(events, [], 'the held row is left as it is, for the banner')
+  assert.equal(electron.requests.length, 0, 'and nothing was searched')
+  assert.equal(out.debug?.targets?.[0]?.outcome, 'skipped_dead_swarm_cap')
+  // An earlier dead pick (failed, under the cap) stays retriable.
+  freshPoll()
+  scriptNyaa(0, null)
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'dead_swarm', deadRetries: 1 }
+  await poll()
+  assert.equal(globalThis.__enqueued.length, 1, 'a dead pick under the cap is retried with the next release')
+  // The user asking by hand overrides the cap.
+  freshPoll()
+  scriptNyaa(0, null)
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3 }
+  const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+  assert.equal(manual.ok, true, String(manual.error))
+  assert.equal(globalThis.__enqueued.length, 1, 'a hand grab still runs')
+  assert.equal(manual.picker, undefined, 'and took something, so there is nothing to pick')
+})
+
+await ok('a last-played group that is absent: nothing else is taken; a hand grab opens the picker, an automatic one waits a day for the banner', async () => {
+  const { rememberGroup, clearGroup } = await import('../common/modules/seasonal/grab/groupAffinity.js')
+  // Just before the scripted rows' pubDate, so no row reads as released before the episode aired.
+  const AIRED = Date.parse('2026-04-30T18:00:00Z')
+  const DAY = 24 * 60 * 60 * 1000
+  globalThis.__pollTargets = [{ ...TARGET, groupScope: 'autograb', airedAt: AIRED }]
+  // Both releases in the pool ([Group] on nyaa, [SubsPlease] on Anime Tosho) are other groups.
+  rememberGroup(TARGET.anilistId, 'Erai-raws', 0)
+  try {
+    freshPoll()
+    scriptNyaa(0, null)
+    const res = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1, debug: true })
+    assert.equal(res.ok, true, String(res.error))
+    assert.deepEqual(globalThis.__enqueued, [], 'no other group is taken on the user\'s behalf')
+    // Every row was refused by the group gate, not by something else.
+    assert.deepEqual(Object.keys(res.debug?.targets?.[0]?.skipReasons || {}), ['wrong_group'], JSON.stringify(res.debug?.targets?.[0]?.skipReasons))
+    assert.deepEqual(res.picker, { anilistId: TARGET.anilistId, episode: 1, reason: 'wrong_group' }, 'the episode goes to the picker')
+    const row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.equal(row.status, 'skipped')
+    assert.equal(row.reason, 'wrong_group')
+    assert.equal(row.detail?.waitingFor, 'Erai-raws')
+    assert.equal(row.detail?.heldUntil, AIRED + DAY, 'held until a day after airing')
+    assert.equal(row.airedAt, AIRED, 'the airing time is kept on the row for the banner clock')
+
+    freshPoll()
+    scriptNyaa(0, null)
+    const auto = await poll()
+    assert.equal(auto.ok, true, String(auto.error))
+    assert.deepEqual(globalThis.__enqueued, [])
+    assert.equal(auto.picker, undefined, 'an automatic poll opens nothing')
+    assert.equal(auto.misses, undefined, 'and reports no hand-asked miss')
+    assert.equal(ledger.grabs[`${TARGET.anilistId}:1`]?.reason, 'wrong_group')
+
+    // The group arrives: taken at once.
+    freshPoll()
+    globalThis.__pollNet = url => {
+      if (!url.startsWith('https://nyaa.si/')) return { status: 404, body: '' }
+      return { status: 200, body: rss(NYAA_ROW, rssItem({ title: '[Erai-raws] Boundary Show - 01 [1080p]', link: 'https://nyaa.si/download/2104725.torrent',
+        guid: 'https://nyaa.si/view/2104725', hash: 'f'.repeat(40), seeders: 9, trusted: 'Yes' })) }
+    }
+    const arrived = await poll()
+    const why = JSON.stringify({ events: summary().events, debug: (arrived.debug?.targets || []).map(t => ({ outcome: t.outcome, reason: t.reason, skipReasons: t.skipReasons, attempts: t.deliveryAttempts })) })
+    assert.deepEqual(globalThis.__enqueued.map(e => e.item.infoHash), ['f'.repeat(40)], why)
+  } finally {
+    clearGroup(TARGET.anilistId)
+    globalThis.__pollTargets = [TARGET]
   }
 })
 

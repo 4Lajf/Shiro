@@ -46,5 +46,5 @@ export function describeAutoGrabGroup (mediaId, explicit) {
   const last = lastGroupFor(mediaId)
   const ep = Number(last?.episode)
   const from = Number.isFinite(ep) && ep > 0 ? ` (episode ${ep})` : ''
-  return `AutoGrab prefers ${group} for this show.\nLearned from your last download${from} so the season stays consistent.\nRight-click to reset, or pin a different group in Fix the search.`
+  return `AutoGrab waits for ${group} for this show.\nLearned from your last download${from} so the season stays consistent: no other group is taken, and you are asked when ${group} has not released an episode.\nRight-click to reset, or pin a different group in Fix the search.`
 }

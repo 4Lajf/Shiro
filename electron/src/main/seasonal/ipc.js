@@ -258,7 +258,10 @@ export function registerSeasonalIpc (appCtx) {
       seenHash: !!(infoHash && isSeenHash(infoHash)),
       claimedEpisode: anilistId != null && episode != null ? isClaimed(anilistId, episode) : false,
       declined: anilistId != null && episode != null ? isDeclined(anilistId, episode) : false,
-      grabStatus: grab?.status || null
+      grabStatus: grab?.status || null,
+      // With the status, enough for the sweep to tell a used-up dead-swarm cap (`deadRetriesExhausted`).
+      grabReason: grab?.reason || null,
+      deadRetries: Number(grab?.deadRetries) || 0
     }
   })
 
