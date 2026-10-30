@@ -568,6 +568,31 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, confirmListingZerosPublic?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, oversizeWalkProof?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
+  /**
+   * Rows only an id lead found (`idLead`: the parent's AniDB id, the release index) are picked from only when the rows the
+   * target's own routes and hosts listed give nothing: not in the same pool, where they would change what the listed rows are
+   * judged against (an English lead ends the fallback-language pass that took a listed RAW, a lead `v2` supersedes a listed
+   * `v1`). A show its own search serves keeps that search's pick; once the walk has refused or exhausted every listed row, the
+   * leads are picked from alone. The skips of both passes are reported.
+   */
+  const pool = Array.isArray(items) ? items : []
+  const leads = pool.filter((item) => item?.idLead === true)
+  if (!leads.length || leads.length === pool.length) return pickFromPool(items, target, settings, ledger)
+  const listed = await pickFromPool(pool.filter((item) => item?.idLead !== true), target, settings, ledger)
+  if (listed.ok) return listed
+  const led = await pickFromPool(leads, target, settings, ledger)
+  const skips = [...(listed.skips || []), ...(led.skips || [])]
+  return led.ok ? { ...led, skips } : { ...listed, skips }
+}
+
+/**
+ * One pool's pick (`pickAcceptableRelease` without the id-lead split).
+ * @param {import('./types.js').NyaaItem[]} items
+ * @param {import('./types.js').GrabTarget} target
+ * @param {any} settings
+ * @param {any} ledger
+ */
+async function pickFromPool (items, target, settings, ledger) {
   const seederScrapes = []
   const result = await pickRelease(items, target, settings, ledger, seederScrapes)
   if (seederScrapes.length) result.pick = { ...result.pick, seederScrapes }
@@ -784,8 +809,6 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
           resolved,
           // An untrusted row the trust policy takes only after every trusted one (`untrustedPolicy`: 'last').
           ...(verdict.untrustedLast ? { untrustedLast: true } : {}),
-          // A row only an id lead found (the parent's AniDB id, the release index): taken after every row a host listed.
-          ...(item.idLead === true ? { idLead: true } : {}),
           // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
           ...(proof ? { proof } : {}),
           ...(resolved.proof ? { proofAdmitted: true } : {}),
@@ -1149,16 +1172,12 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   }
 
   // Untrusted rows the trust policy takes last (`untrustedPolicy`: 'last') form tiers of their own after every trusted
-  // tier, the oversized one included, in the same size order: one is taken only when nothing trusted is left alive. Rows only
-  // an id lead found (`idLead`: the parent's AniDB id, the release index) come after those: a show its own search serves keeps
-  // that search's order, and a lead is walked only once every listed row is refused or dead.
+  // tier, the oversized one included, in the same size order: one is taken only when nothing trusted is left alive.
   /** @type {Map<any[], any[]>} each split tier's size tier, for the tier identities below */
   const sizeTierOf = new Map()
-  if (tiers.some((tier) => tier.some((c) => c.untrustedLast || c.idLead))) {
-    const listed = (c) => !c.untrustedLast && !c.idLead
-    const split = [...tiers.map((tier) => [tier, tier.filter(listed)]),
-      ...tiers.map((tier) => [tier, tier.filter((c) => c.untrustedLast && !c.idLead)]),
-      ...tiers.map((tier) => [tier, tier.filter((c) => c.idLead)])].filter(([, rows]) => rows.length)
+  if (tiers.some((tier) => tier.some((c) => c.untrustedLast))) {
+    const split = [...tiers.map((tier) => [tier, tier.filter((c) => !c.untrustedLast)]),
+      ...tiers.map((tier) => [tier, tier.filter((c) => c.untrustedLast)])].filter(([, rows]) => rows.length)
     tiers.length = 0
     for (const [tier, rows] of split) {
       sizeTierOf.set(rows, tier)
