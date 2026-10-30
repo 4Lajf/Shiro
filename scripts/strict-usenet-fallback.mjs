@@ -25,7 +25,7 @@
  * An NZB of a torrent the walk proved wrong, unsafe, untrusted or deleted never reaches the screen (`NZB_FALLBACK_DISQUALIFYING`).
  */
 import { createHash } from 'node:crypto'
-import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION, NZB_FALLBACK_FILES_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { listedFilesVerdict } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { animetoshoCatalogReferenceUrl, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES } from '../common/modules/seasonal/grab/catalogReference.js'
 import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues } from '../common/modules/seasonal/grab/nyaaExistence.js'
@@ -40,7 +40,9 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v18: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v23: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v24: NZB_FALLBACK_VERSION,
-  all_content_verified_selection_v28: NZB_FALLBACK_VERSION })
+  all_content_verified_selection_v28: NZB_FALLBACK_VERSION,
+  // v33: the screen reads each post's files as the walk reads a torrent's, sizes the selection and ranks a big post last.
+  all_content_verified_selection_v33: NZB_FALLBACK_FILES_VERSION })
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 
 /** Certification verdicts of a recorded fallback. Only `certified` is a PASS (`PASS via Usenet`). */
@@ -57,9 +59,16 @@ export function strictUsenetFallbackSettings (settings) {
     clientApiKey: 'strict-benchmark-no-downloader' } }
 }
 
-/** The walk's ledger as AutoGrab's delivery ledger hands it to the screen: an NZB's file list is fetched before delivery. */
-export function strictUsenetFallbackLedger (ledger) {
-  return { ...ledger, nzbFilesPending: true }
+/**
+ * The walk's ledger as AutoGrab's delivery ledger hands it to the screen: an NZB's file list is fetched before delivery. From
+ * nzb-fallback-files-v1 the screen proves, selects and sizes a post by its files (`usenetFileProof`). The benchmark never fetches an NZB
+ * itself (no `nzbManifestPending`): Anime Tosho's file list of the torrent a post mirrors is its manifest, the same file names the
+ * post states.
+ * @param {any} ledger
+ * @param {string} [screenVersion] the screen the row is recorded (or replayed) under
+ */
+export function strictUsenetFallbackLedger (ledger, screenVersion = NZB_FALLBACK_VERSION) {
+  return { ...ledger, nzbFilesPending: true, ...(screenVersion === NZB_FALLBACK_FILES_VERSION ? { usenetFileProof: true } : {}) }
 }
 
 /**
@@ -122,7 +131,10 @@ export function usenetScreenRecord (screen, items, listedFilesFetches) {
       winner: jsonCopy(attempt.result?.pick?.winner ?? null),
       decision: attempt.decision ?? null,
       reason: attempt.reason ?? null,
-      nyaaExistence: jsonCopy(attempt.existence ?? null)
+      nyaaExistence: jsonCopy(attempt.existence ?? null),
+      // nzb-fallback-files-v1: the post's file check (source, verdict, selected paths) and its selection's size verdict.
+      ...(attempt.files ? { files: jsonCopy(attempt.files) } : {}),
+      ...(attempt.selectedFilesSize ? { selectedFilesSize: jsonCopy(attempt.selectedFilesSize) } : {})
     })),
     listedFilesFetches: jsonCopy(listedFilesFetches || [])
   }
@@ -216,9 +228,11 @@ export function usenetListedFilesFromReceipt (receipt, item) {
  * Probe side: run the app's fallback after a walk that delivered nothing and return its record for the row.
  *
  * @param {{ walk: any, items: any[], target: any, settings: any, ledger: any, confirmExists: Function, fetchImpl: Function,
- *   fullPoolResult: any }} opts `walk`: the walk's own result, or `usenetFallbackWalk` of the cascade's ending when no walk ran
+ *   fullPoolResult: any, screenVersion?: string }} opts `walk`: the walk's own result, or `usenetFallbackWalk` of the cascade's ending
+ *   when no walk ran; `screenVersion`: the profile's (`USENET_FALLBACK_PROFILES`)
  */
-export async function runUsenetFallback ({ walk: ran, items, target, settings, ledger, confirmExists, fetchImpl, fullPoolResult }) {
+export async function runUsenetFallback ({ walk: ran, items, target, settings, ledger, confirmExists, fetchImpl, fullPoolResult,
+  screenVersion = NZB_FALLBACK_VERSION }) {
   // A delivered torrent is never followed, let alone replaced, by an NZB.
   if (ran?.ok !== false) throw new Error('usenet_fallback_after_delivery')
   // The screen reads the walk only through this view, which the report rebuilds from the row's ledger.
@@ -231,15 +245,15 @@ export async function runUsenetFallback ({ walk: ran, items, target, settings, l
     return usenetListedFilesFromReceipt(receipt, item)
   }
   const screen = await screenNzbFallback({ walk, items, target, settings: strictUsenetFallbackSettings(settings),
-    ledger: strictUsenetFallbackLedger(ledger), confirmExists, fetchListedFiles, fullPoolResult })
-  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches })
+    ledger: strictUsenetFallbackLedger(ledger, screenVersion), confirmExists, fetchListedFiles, fullPoolResult })
+  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, screenVersion })
 }
 
 /** The row's record of one fallback run. */
-export function usenetFallbackRecord ({ walk, items, target, screen, listedFilesFetches }) {
+export function usenetFallbackRecord ({ walk, items, target, screen, listedFilesFetches, screenVersion = NZB_FALLBACK_VERSION }) {
   return {
     version: STRICT_USENET_FALLBACK_VERSION,
-    screenVersion: NZB_FALLBACK_VERSION,
+    screenVersion,
     walk: walkView(walk),
     nzbRows: usenetNzbRows(items),
     screen: usenetScreenRecord(screen, items, listedFilesFetches),
@@ -335,12 +349,13 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   let screen
   try {
     screen = await screenNzbFallback({ walk, items: pool, target, settings: strictUsenetFallbackSettings(settings),
-      ledger: strictUsenetFallbackLedger(ledger), confirmExists, fetchListedFiles, fullPoolResult })
+      ledger: strictUsenetFallbackLedger(ledger, record.screenVersion), confirmExists, fetchListedFiles, fullPoolResult })
   } catch {
     return fail('usenet_fallback_replay_failed')
   }
   if (served < fetches.length) issues.push('usenet_listed_files_receipt_unused')
-  const replayed = usenetFallbackRecord({ walk, items: pool, target, screen, listedFilesFetches: fetches.slice(0, served) })
+  const replayed = usenetFallbackRecord({ walk, items: pool, target, screen, listedFilesFetches: fetches.slice(0, served),
+    screenVersion: record.screenVersion })
   if (!sameJson(replayed.screen, screenRecord)) issues.push('usenet_screen_mismatch')
   if (!sameJson(replayed.certification, record.certification)) issues.push('usenet_certification_mismatch')
   return { issues: [...new Set(issues)], certification: issues.length ? null : replayed.certification }

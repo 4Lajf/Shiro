@@ -401,6 +401,7 @@ contextBridge.exposeInMainWorld('seasonal', {
   searchNewznab: (opts) => ipcRenderer.invoke('seasonal:searchNewznab', opts),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),
   downloadNzbDirect: (opts) => ipcRenderer.invoke('seasonal:downloadNzbDirect', opts),
+  nzbManifest: (opts) => ipcRenderer.invoke('seasonal:nzbManifest', opts),
   toshoMirrors: (url) => ipcRenderer.invoke('seasonal:toshoMirrors', url),
   toshoByHash: (hashes) => ipcRenderer.invoke('seasonal:toshoByHash', hashes),
   toshoFind: (opts) => ipcRenderer.invoke('seasonal:toshoFind', opts),

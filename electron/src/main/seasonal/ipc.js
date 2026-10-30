@@ -6,6 +6,7 @@ import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorren
 import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
+import { nzbManifestFromXml, nzbSelectionByNames, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
 import {
   loadLedger,
   getGrabs,
@@ -171,6 +172,14 @@ export function registerSeasonalIpc (appCtx) {
       if (!nzbContent && opts.nzbUrl) {
         nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
       }
+      // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
+      // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
+      if (opts.selection) {
+        if (!nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
+        const keep = nzbSelectionByNames(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
+        if (!keep) return { ok: false, error: 'The NZB no longer holds the files AutoGrab proved.' }
+        nzbContent = trimNzb(nzbContent, keep)
+      }
       const result = await enqueueNzb({
         client: opts.client || 'sabnzbd',
         url: opts.url,
@@ -207,6 +216,12 @@ export function registerSeasonalIpc (appCtx) {
       if (!nzb) {
         return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
       }
+      // The selected episode's files, never the post's largest file, when the caller proved a selection.
+      if (opts.selection) {
+        const keep = nzbSelectionByNames(nzbManifestFromXml(nzb, opts.name), opts.selection)
+        if (!keep) return { ok: false, reason: 'bad_nzb', detail: 'The NZB no longer holds the selected files.' }
+        return await downloadNzb({ nzb, destDir: opts.destDir, server: provider, selectedFiles: keep })
+      }
       return await downloadNzb({ nzb, destDir: opts.destDir, server: provider })
     } catch (error) {
       debug('downloadNzbDirect failed', error)
@@ -227,6 +242,21 @@ export function registerSeasonalIpc (appCtx) {
     } catch (error) {
       debug('toshoFind failed', error)
       return { ok: false, reason: 'error', error: error?.message || String(error) }
+    }
+  })
+
+  /**
+   * An NZB's manifest (nzbManifest.js): every posted file's name and decoded size, PAR2 and archive sets apart. AutoGrab's NZB
+   * screen proves and selects a Usenet post by these files before anything downloads. `{ ok: false }` when the NZB cannot be read.
+   */
+  ipcMain.handle('seasonal:nzbManifest', async (_e, opts = {}) => {
+    try {
+      if (!opts.nzbUrl) return { ok: false, error: 'missing nzb url' }
+      const manifest = nzbManifestFromXml(await fetchNzbContent(opts.nzbUrl, opts.apikey), opts.name)
+      return manifest ? { ok: true, manifest } : { ok: false, error: 'The NZB holds no files.' }
+    } catch (error) {
+      debug('nzbManifest failed', error)
+      return { ok: false, error: error?.message || String(error) }
     }
   })
 

@@ -362,7 +362,11 @@ async function processTargetBody (target, settings, opts, stats) {
       // oversized release the listing only doubts is ranked last instead of excluded (pick.js size tiers).
       oversizeWalkProof: true,
       // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
-      nzbFilesPending: true
+      nzbFilesPending: true,
+      // The screen reads the NZB itself, proves and selects a post by its files and downloads that selection, so an NZB is sized
+      // by its selected files and a big one is ranked last, never excluded (pick.js size tiers, verifiedSelection.js screen).
+      usenetFileProof: true,
+      nzbManifestPending: true
     },
     debug: !!opts.debug,
     // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
@@ -493,7 +497,9 @@ async function processTargetBody (target, settings, opts, stats) {
           confirmListingZerosPublic: true,
           packSizeBySelectedFiles: streamedDownloadOn(),
           oversizeWalkProof: true,
-          nzbFilesPending: true
+          nzbFilesPending: true,
+          usenetFileProof: true,
+          nzbManifestPending: true
         },
         debug: false
       })
@@ -619,7 +625,9 @@ async function processTargetBody (target, settings, opts, stats) {
     confirmListingZerosPublic: true,
     packSizeBySelectedFiles: streamedDownloadOn(),
     oversizeWalkProof: true,
-    nzbFilesPending: true
+    nzbFilesPending: true,
+    usenetFileProof: true,
+    nzbManifestPending: true
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
@@ -630,13 +638,19 @@ async function processTargetBody (target, settings, opts, stats) {
   // The file list Anime Tosho catalogues for the torrent an NZB posts (its exact-hash record).
   const fetchListedFiles = async (/** @type {any} */ item) => (await SEASONAL.toshoByHash([item.infoHash]))?.rows
     ?.find((/** @type {any} */ row) => row?.listedFiles?.infoHash === String(item.infoHash || '').toLowerCase())?.listedFiles ?? null
+  // The NZB itself: every posted file's name and size, read before anything downloads (nzbManifest.js).
+  const fetchNzbManifest = async (/** @type {any} */ item) => {
+    const res = await SEASONAL.nzbManifest({ nzbUrl: item.nzbUrl || item.link, apikey: settings.usenet?.amenzbApiKey, name: item.title })
+    return res?.ok ? res.manifest : null
+  }
   // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check
   // on the listing it was posted from. A deleted one is refused with its whole listing and
   // the pick moves on (a torrent re-pick then takes the verified walk below); one nyaa cannot
   // vouch for right now waits for the next poll.
   if (activeItem.kind === 'nzb') {
     const screened = await screenNzbDelivery({
-      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists, fetchListedFiles
+      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists, fetchListedFiles,
+      fetchNzbManifest
     })
     const screenAttempts = screened.attempts.map(attempt => ({
       title: attempt.result?.item?.title,
@@ -652,8 +666,10 @@ async function processTargetBody (target, settings, opts, stats) {
       // tried was deleted on nyaa; one that also refused unproven listings proved nothing.
       const ranOut = ['candidate_pool_exhausted', 'repeated_candidate', 'delivery_attempt_limit'].includes(screened.reason)
       const allDeleted = screened.attempts.length > 0 && screened.attempts.every((attempt) => attempt.reason === NYAA_DELETED_REASON)
+      // Every post left was measured above the size preference with the oversized tiers shut: a size ending, as the walk's.
       const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed'
-        : ranOut ? (allDeleted ? 'nyaa_deleted' : 'delivery_unproven') : UNREAD_DELIVERY_UNVERIFIED
+        : screened.reason === 'over_size_band' ? deliveryWalkFailureReason('over_size_band', null)
+          : ranOut ? (allDeleted ? 'nyaa_deleted' : 'delivery_unproven') : UNREAD_DELIVERY_UNVERIFIED
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
         episode: activeTarget.nextEpisode,
@@ -732,7 +748,7 @@ async function processTargetBody (target, settings, opts, stats) {
     // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
     // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
     const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
-      ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result })
+      ledger: deliveryLedger, confirmExists, fetchListedFiles, fetchNzbManifest, fullPoolResult: result })
     if (dbg && nzbFallback) {
       dbg.nzbFallbackAttempts = nzbFallback.attempts.map(attempt => ({ title: attempt.result?.item?.title, decision: attempt.decision,
         reason: attempt.reason, source: attempt.existence?.url || null }))
