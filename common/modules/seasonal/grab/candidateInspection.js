@@ -1,5 +1,5 @@
 import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { groupListing, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { groupListing, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { sizeToBytes } from './rankCandidates.js'
@@ -47,17 +47,49 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
   const delivery = catalogReference
     ? seasonalManifestDeliverySelection(target, item?.title || '', manifest, { ...options, catalogReference })
     : ordinary
-  return {
-    ordinary,
-    ordinaryProof,
-    delivery,
-    // Without additional catalog evidence, ordinary TV delivery has already passed
-    // this exact check. Standalone films use a hypothetical all-video proof above,
-    // so they still need verification of the actual final selection.
-    verification: !catalogReference && !standalone
-      ? ordinaryProof
-      : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
-  }
+  // Without additional catalog evidence, ordinary TV delivery has already passed
+  // this exact check. Standalone films use a hypothetical all-video proof above,
+  // so they still need verification of the actual final selection.
+  const verification = !catalogReference && !standalone
+    ? ordinaryProof
+    : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
+  const lone = loneNamedFile(item, target, manifest, delivery, verification, catalogReference)
+  return lone ? { ordinary, ordinaryProof, delivery: lone.delivery, verification: lone.verification } : { ordinary, ordinaryProof, delivery, verification }
+}
+
+// The doubts the pack's own name, folder or listing leaves that the one file named as the target settles (`loneNamedFile`): whose name the
+// torrent bears and which work it means. Never a numbering, season-run, catalog, safety or selection doubt of the files themselves.
+const LONE_FILE_NAME_DOUBTS = ['title_year', 'title_qualifier', 'unqualified_head', 'extra_identity', 'work_context_identity',
+  'path_context_identity', 'season_for_unsuffixed_target', 'alias_ownership']
+const LONE_FILE_SETTLES = new Set([...LONE_FILE_NAME_DOUBTS.flatMap((doubt) =>
+  ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`)),
+'selected_file_identity_or_episode_unproven', 'delivery_selected_no_files'])
+
+/**
+ * A package whose proof doubts only which work its own name means, holding exactly one video whose own file name proves the target read
+ * alone (`[Flaming] Promare - Side Galo` in `[Flaming] Promare (BD)` for `Promare: SIDE Galo`; `Rinkan_Club_-_01` in `Rinkan Club -
+ * (りんかん倶楽 部) Ep.01-04`): that file is the target's, selected alone. The package proved again with it selected must keep no conflict
+ * and no doubt but the name's (`LONE_FILE_SETTLES`): another season's numbering (`Gintama S04E01` in a Gintama° pack for `Gintama.`),
+ * a catalog row, an unsafe file or a whole-pack fallback stays. Never when two videos read as the target. Returns
+ * `{ delivery, verification }`, else null.
+ */
+function loneNamedFile (item, target, manifest, delivery, verification, catalogReference) {
+  if (verification?.verdict !== 'ambiguous' || verification.conflicts?.length || verification.torrentSafety?.verdict === 'rejected') return null
+  const files = Array.isArray(manifest?.files) ? manifest.files : []
+  const named = files.flatMap((file, index) => {
+    const path = String(file?.path || file?.name || '')
+    if (!isVideoFilePath(path)) return []
+    const reading = verifyBenchmarkCandidate({ title: path.split('/').at(-1), isPack: false, pubDate: item?.pubDate ?? item?.date }, target)
+    return reading.verdict === 'verified' ? [index] : []
+  })
+  if (named.length !== 1) return null
+  const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
+  const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
+  if (proof.verdict === 'verified') return { delivery: { ...selection, loneNamedFile: true }, verification: proof }
+  if (proof.verdict !== 'ambiguous' || proof.conflicts?.length || proof.torrentSafety?.verdict === 'rejected' ||
+    !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt))) return null
+  return { delivery: { ...selection, loneNamedFile: true },
+    verification: { ...proof, verdict: 'verified', uncertainties: [], loneNamedFile: true, settledUncertainties: proof.uncertainties } }
 }
 
 /** Inspectors provide the actual manifest oracle result, never a title-only verdict. */
