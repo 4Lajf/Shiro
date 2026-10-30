@@ -332,6 +332,11 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // v28 (integration of 2026-10-29): v23 + v24.
   all_content_verified_selection_v28: { version: 'verified-selection-v15', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true },
+  // v30 (v29 belongs to another branch): v28 whose NZB fallback also asks Anime Tosho's exact-hash record of the dead torrents the
+  // pool holds no NZB of (`nzb-fallback-v2`, strict-usenet-fallback.mjs); the walk is unchanged.
+  all_content_verified_selection_v30: { version: 'verified-selection-v15', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
@@ -377,7 +382,8 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v18: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v23: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v24: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v28: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v28: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v30: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -4300,7 +4306,9 @@ async function replayRowUsenetFallback (row, selection, target, cacheEvidence, i
         scrapeSeeders: async () => { throw new Error('usenet_fallback_scrape_unexpected') } },
       walkExistence: (ledger?.attempts || []).map(attempt => attempt?.nyaaExistence).filter(receipt => receipt != null),
       fullPoolResult: initialPicker?.result ?? null,
-      binding: { strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt }
+      binding: { strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt },
+      // v30: the pick's skips name the dead torrents the screen asks Anime Tosho about, as the probe handed them over.
+      deadHashes: replay?.cascade?.skips || []
     })
   } catch (error) {
     failure = String(error?.message || error)
@@ -6473,12 +6481,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

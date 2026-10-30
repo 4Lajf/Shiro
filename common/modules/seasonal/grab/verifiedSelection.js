@@ -8,6 +8,7 @@ import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAt
 import { allowsUntrustedDownloads } from './filters.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate } from './candidateInspection.js'
+import { nzbVariant } from './nzbVariant.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in band survives — the smallest live one, or one
 // within 1.25x of it for a named health reason (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each
@@ -99,6 +100,16 @@ export const VERIFIED_SELECTION_VERSION = 'verified-selection-v15'
  * NZB or its torrent names). Bump it with any change to what that screen delivers.
  */
 export const NZB_FALLBACK_VERSION = 'nzb-fallback-v1'
+/**
+ * v2 (profile v30): the screen also asks Anime Tosho's exact-hash record of the dead torrents the pick or the walk refused that the
+ * pool holds no NZB of (`deadHashNzbRows`): a nyaa-only row never brought Anime Tosho's NZB of the same files into the pool.
+ */
+export const NZB_FALLBACK_DEAD_HASH_VERSION = 'nzb-fallback-v2'
+/**
+ * Dead torrents whose Anime Tosho record one fallback asks for. Measured on the 696 dead-swarm shows of integ-1b270bf1: the proven NZB
+ * was the first uncovered dead hash for 5 of the 7 shows it reaches, the 2nd and 6th for the others.
+ */
+export const MAX_DEAD_HASH_NZB_LOOKUPS = 6
 /** Inspected attempts (metadata fetched, files checked) one walk may spend. */
 export const MAX_DELIVERY_ATTEMPTS = 15
 /**
@@ -698,23 +709,73 @@ const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsa
  *   fullPoolResult?: any, picker?: Function }} opts
  */
 export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
-  picker = pickAcceptableRelease }) {
+  picker = pickAcceptableRelease, deadHashes = [], lookupHash = null }) {
   if (!walk || walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))) return null
   // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it.
   if (walk.reason === 'over_size_band' && walk.sizeBandHold !== 'undeliverable') return null
   const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
     .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
-  const pool = Array.isArray(items) ? items : []
+  // v2: the NZBs Anime Tosho posted of the dead torrents the pool holds none of (`deadHashNzbRows`), screened like the pool's own. A
+  // screen that asked about any keeps its result, even an empty one: those answers are part of what it decided on.
+  const lookup = typeof lookupHash === 'function'
+    ? await deadHashNzbRows(items, deadTorrentHashes(deadHashes, walk.attempts).filter((hash) => !disqualified.has(hash)), lookupHash)
+    : { asked: 0, rows: [] }
+  const added = lookup.rows
+  const ended = (/** @type {string} */ reason, /** @type {any} */ terminalResult = null) => lookup.asked
+    ? { ok: false, reason, result: null, items: [], attempts: [], terminalResult, added }
+    : null
+  const pool = [...(Array.isArray(items) ? items : []), ...added]
   const nzbs = pool.filter((item) => item?.kind === 'nzb' &&
     !disqualified.has(String(item.infoHash || '').toLowerCase()))
-  if (!nzbs.length) return null
+  if (!nzbs.length) return ended('no_acceptable_release')
   const fullPoolFallbackLanguage = !!(fullPoolResult?.ok && fullPoolResult.item?.fallbackLanguage)
   const initialResult = await picker(nzbs, target, settings,
     repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize }))
-  if (!initialResult?.ok || initialResult.item?.kind !== 'nzb') return null
+  if (!initialResult?.ok || initialResult.item?.kind !== 'nzb') return ended(initialResult?.reason || 'no_acceptable_release', initialResult ?? null)
   // The screened pool holds NZBs only; their torrents' nyaa listings come from the whole pool.
-  return screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker,
+  const screen = await screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker,
     sourceListings: nzbSourceListings(pool) })
+  return lookup.asked ? { ...screen, added } : screen
+}
+
+/**
+ * The dead torrents a fallback asks Anime Tosho about, in order, once each: the pick's `no_seeders` skips (rows it accepted and found
+ * dead), then the walk's `dead_swarm` attempts.
+ * @param {any[]} skips
+ * @param {any[]} [attempts] the walk's attempts (its own, or the `usenetFallbackWalk` view)
+ * @returns {string[]}
+ */
+export function deadTorrentHashes (skips, attempts = []) {
+  const hashes = [
+    ...(Array.isArray(skips) ? skips : []).filter((skip) => skip?.reason === 'no_seeders').map((skip) => skip.hash),
+    ...(Array.isArray(attempts) ? attempts : []).filter((attempt) => attempt?.reason === 'dead_swarm')
+      .map((attempt) => attempt.result?.item?.infoHash ?? attempt.infoHash)
+  ].map((hash) => String(hash || '').toLowerCase()).filter((hash) => /^[a-f\d]{40}$/.test(hash))
+  return [...new Set(hashes)]
+}
+
+/**
+ * The NZB rows of dead torrents a pool lacks. A torrent found only on nyaa never brings the NZB Anime Tosho posted of its files into
+ * the pool, so for each dead hash (`deadTorrentHashes`) with no NZB row, up to MAX_DEAD_HASH_NZB_LOOKUPS, Anime Tosho's exact-hash
+ * record is asked (`lookupHash(hash)`: the mapped row, the request `toshoByHash` makes). One bound to that hash, carrying an NZB and the
+ * torrent's file list, becomes its NZB row (`nzbVariant`). Nothing here delivers: the screen still proves, deletion-checks and trusts
+ * each row as it does the pool's own NZBs.
+ * @param {any[]} items
+ * @param {string[]} hashes
+ * @param {(hash: string) => Promise<any>} lookupHash
+ * @returns {Promise<{ asked: number, rows: any[] }>}
+ */
+export async function deadHashNzbRows (items, hashes, lookupHash) {
+  const covered = new Set((Array.isArray(items) ? items : []).filter((item) => item?.kind === 'nzb')
+    .map((item) => String(item.infoHash || '').toLowerCase()))
+  const asked = hashes.filter((hash) => !covered.has(hash)).slice(0, MAX_DEAD_HASH_NZB_LOOKUPS)
+  const rows = []
+  for (const hash of asked) {
+    const row = await Promise.resolve().then(() => lookupHash(hash)).catch(() => null)
+    if (!row?.nzbUrl || String(row.infoHash || '').toLowerCase() !== hash || row.listedFiles?.infoHash !== hash) continue
+    rows.push(nzbVariant(row))
+  }
+  return { asked: asked.length, rows }
 }
 
 /**

@@ -1,5 +1,5 @@
 import { ANIMETOSHO_SITE } from '../../../../common/modules/seasonal/grab/animetoshoHosts.js'
-import { nyaaIdentity } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
+import { nzbVariant } from '../../../../common/modules/seasonal/grab/nzbVariant.js'
 /**
  * Pure AnimeTosho JSON shape handling (no Electron imports, unit testable).
  */
@@ -321,16 +321,7 @@ export function withNzbVariants (items) {
   const out = []
   for (const it of items) {
     out.push(it)
-    if (it.nzbUrl) {
-      const nzb = { ...it, kind: 'nzb', link: it.nzbUrl, guid: `nzb:${it.guid}`, host: 'animetosho' }
-      // The NZB is not the nyaa torrent; it must not inherit that torrent's listing as its own
-      // identity or metadata URL. It is a post of the same files, though, so the listing it
-      // came from rides along for AutoGrab's deletion check (`sourceNyaaUrl`).
-      delete nzb.nyaaUrl
-      const source = nyaaIdentity(it)
-      if (source) nzb.sourceNyaaUrl = source.viewUrl
-      out.push(nzb)
-    }
+    if (it.nzbUrl) out.push(nzbVariant(it))
   }
   return out
 }

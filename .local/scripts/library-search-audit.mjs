@@ -245,7 +245,7 @@ if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
 }
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } =
+const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified, usenetFallbackUnconfirmed } =
   await import('../../scripts/strict-usenet-fallback.mjs')
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
@@ -518,7 +518,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // (`confirmListingZerosPublic`, seeder-scrape-v5, `strictPublicScrape`): a counted seeder revives the row.
 // v28 (integration of 2026-10-29): v23 + v24, the walk that settles oversized rows by their files and the picker that asks
 // listing zeros again on the client's public trackers.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v28'
+// v30 (v29 belongs to another branch): v28 whose NZB fallback also asks Anime Tosho's exact-hash record of the dead torrents the
+// pool holds no NZB of (`nzb-fallback-v2`, `strict-usenet-fallback-v2`): a nyaa-only torrent never brought Anime Tosho's post of
+// the same files into the pool.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v30'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5426,6 +5429,7 @@ async function strictNyaaViewStatus (url) {
 async function prepareStrictDeliverySelection (cascade, transport, target, {
   dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles, existenceRequest = strictNyaaViewStatus,
   usenetFallback = usenetFallbackProfile(STRICT_AUTOGRAB_PROFILE_VERSION),
+  usenetDeadHashLookups = usenetFallbackDeadHashLookups(STRICT_AUTOGRAB_PROFILE_VERSION),
   listedFilesFetch = (url, init) => strictAutoGrabTransport.fetchPostCascadeVerification(url, init)
 } = {}) {
   const candidatePool = strictCandidatePool(cascade.items)
@@ -5449,7 +5453,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   // asks nothing and records none.
   const fallback = walk => usenetFallback && !dry
     ? runUsenetFallback({ walk, items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, ledger, confirmExists,
-      fetchImpl: listedFilesFetch, fullPoolResult: cascade })
+      fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null })
     : undefined
   // A failed optional search does not prevent inspecting an existing candidate. A corrupt
   // source receipt still does; only a fully proved live delivery may settle degraded search.
@@ -5604,7 +5608,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v28')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v30')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v15')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
@@ -5691,7 +5695,8 @@ async function usenetFallbackHarnessSelftest ({ target, items, transport, cascad
   assert.equal(usenet.ok, false, 'the torrent walk itself delivered nothing')
   assert.equal(usenet.deliverySelection.attempts[0].reason, 'delivery_unavailable')
   const record = usenet.usenetFallback
-  assert.equal(record.version, 'strict-usenet-fallback-v1')
+  assert.equal(record.version, 'strict-usenet-fallback-v2')
+  assert.deepEqual(record.addedNzbRows, [], 'no dead torrent, so nothing was asked about and nothing added')
   assert.deepEqual(record.walk, { reason: usenet.deliverySelection.reason, sizeBandHold: null })
   assert.deepEqual(record.screen.attempts.map(attempt => [attempt.index, attempt.decision, attempt.reason]), [[1, 'accepted', 'nzb_delivery']])
   assert.equal(record.screen.attempts[0].nyaaExistence.verdict, 'exists')
