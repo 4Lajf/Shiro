@@ -56,13 +56,17 @@ assert.ok(!ownSubtitleNamed('Kara no Kyoukai 8 - Shuushou Recut.mkv', kara), 'a 
 assert.ok(!ownSubtitleNamed('Shuushou.mkv', kara), 'the subtitle without a head')
 assert.ok(!ownSubtitleNamed('Kara no Kyoukai 8 - The Final Chapter.mkv', kara), 'a subtitle of plain words')
 assert.ok(!ownSubtitleNamed('Kara no Kyoukai 8 - Shuushou OVA.mkv', { ...kara, format: 'MOVIE' }), 'another kind of work')
-// A word naming a kind of release of its own, which no own title states (the gate's `Gintama Jump Festa 2005 Recap Special` for
-// `Gintama: Jump Festa 2005 Special`): the recap, picture drama or omake of the work, not the work.
-for (const kind of ['Recap', 'Picture Drama', 'Omake', 'Extras', 'Prologue']) {
+// A word naming a release made from another one, which no own title states (the gate's `Gintama Jump Festa 2005 Recap Special` for
+// `Gintama: Jump Festa 2005 Special`): the recap, omake or bonus of the work, not the work.
+for (const kind of ['Recap', 'Omake', 'Extras', 'Bonus']) {
   assert.ok(!ownSubtitleNamed(`Kara no Kyoukai 8 - Shuushou ${kind}.mkv`, kara), `a ${kind} of no own title`)
   assert.ok(!ownSubtitleNamed(`Kara no Kyoukai ${kind} 8 - Shuushou.mkv`, kara), `a ${kind} of no own title, before the subtitle`)
 }
 assert.ok(ownSubtitleNamed('Bible Black - New Testament Recap.mkv', fixtures.guardBibleBlackRecap.target), 'a recap its own title names')
+// The form a special takes is no other release (the full replay's `[NoobSubs] IS Infinite Stratos 2 OVA` pack).
+const wedding = { anilistId: 98860, format: 'SPECIAL', episodes: 1, nextEpisode: 1, title: 'IS: Infinite Stratos 2 - Infinite Wedding',
+  titles: ['IS: Infinite Stratos 2 - Infinite Wedding'] }
+assert.ok(ownSubtitleNamed('[NoobSubs] IS Infinite Stratos 2 OVA (1080p Blu-ray Dual Audio 10bit FLAC)/[NoobSubs] IS Infinite Stratos 2 - Wedding Picture Drama (1080p Blu-ray 10bit FLAC)[87C1177E].mkv', wedding))
 // A plural kind word names several works: `Bakuretsu Tenshi Infinity Specials` is the specials entry, not the one OVA (the gate's
 // synonym case, with no relation to tell them apart).
 const infinity = { anilistId: 2205, format: 'OVA', episodes: 1, nextEpisode: 1, title: 'Bakuretsu Tenshi: Infinity',

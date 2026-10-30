@@ -5081,10 +5081,10 @@ const SUBTITLE_PLAIN_WORDS = new Set([...GENERIC_TITLE_WORDS, 'and', 'of', 'in',
   'ga', 'ni', 'de', 'e', 'oav', 'sp', 'picture', 'drama', 'chapter', 'edition', 'final', 'recap', 'omake', 'bonus', 'extra', 'extras',
   'mini', 'theater', 'theatre', 'gekijouban', 'gekijoban', 'tokubetsu', 'hen', 'prologue', 'epilogue', 'short', 'shorts', 'case', 'vol',
   'volume', 'act', 'story', 'stories'])
-// The plain words that name a kind of release of their own (`Recap Special` is no `Special`): a name states one only where an own
-// title does.
-const SUBTITLE_KIND_WORDS = new Set(['picture', 'drama', 'recap', 'omake', 'bonus', 'extra', 'extras', 'mini', 'theater', 'theatre',
-  'prologue', 'epilogue', 'short', 'shorts'])
+// The plain words that name a release made from another one (`Recap Special` is no `Special`, an `Omake` rides on its volume): a
+// name states one only where an own title does. The forms a special itself takes (`Wedding Picture Drama` of `IS: Infinite Stratos 2
+// - Infinite Wedding`, a short, a prologue) stay plain.
+const SUBTITLE_KIND_WORDS = new Set(['recap', 'omake', 'bonus', 'extra', 'extras'])
 // A release's first encode or source tag: the words after it are its copy's, no name's.
 const SUBTITLE_TECH_WORD = /^(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|x26[45]|h26[45]|hevc|avc|aac\d*|flac|ac3|eac3|opus|dts|blu|bluray|bdrip|brrip|bdremux|bd|dvd|dvdrip|web|webrip|webdl|hdtv|remux|10bit|8bit|hi10p?|dual|multi|uncensored|censored|raw|raws)$/i
 /** A title's words, folded and stemmed: lower case, a possessive or a plural `s` dropped (`Kingdom's`, `Miracles`). */
