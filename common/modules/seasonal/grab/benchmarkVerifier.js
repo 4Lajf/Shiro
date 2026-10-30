@@ -3958,22 +3958,48 @@ function provingEpisodeTitles (target) {
     !names.some((name) => name.includes(title) || title.includes(name)))
 }
 
+// TVDB's season-0 number in a file name (`S00E10`, `S0E3`).
+const SEASON_ZERO_EPISODE = /(?:^|[^A-Za-z0-9])S0*0\s*E(\d{1,3})(?!\d)/gi
+// A note naming a season-0 file as a bonus beside the specials (credits, a music clip, a disc's tokuten).
+const SEASON_ZERO_NOTE = new RegExp(String.raw`\b(?:${CREDIT_LATIN}|${NOTE_LATIN}|${BONUS_LATIN}|tokuten)\b|特典`, 'i')
+/**
+ * Whether a torrent's season 0 numbers the franchise's specials rather than the target's keys: its videos state more season-0
+ * numbers than the target has episodes (`Specials/Ah! My Goddess - S00E01..E12` beside the 3-episode 2011 OVA, which is S00E10-E12).
+ * There `S00E01` is the first special of the franchise, whichever work it belongs to. A bonus filed in season 0 by its note (`S00E07 -
+ * Tokuten Disc Music Clip` beside the six `Special N` of `Ladies versus Butlers! Specials`) is no work of its own and counts nothing.
+ * @param {any} target
+ * @param {string[]} paths every path in the torrent
+ */
+export function specialsRunOutrunsTarget (target, paths) {
+  const own = Number(target?.episodes)
+  if (!(own > 0)) return false
+  const numbers = new Set((paths || []).filter((path) => isDeliveryVideoPath(path)).flatMap((path) => {
+    const leaf = leafName(path).replace(/_/g, ' ')
+    return [...leaf.matchAll(SEASON_ZERO_EPISODE)].filter((m) => !SEASON_ZERO_NOTE.test(leaf.slice(m.index + m[0].length))).map((m) => Number(m[1]))
+  }))
+  return numbers.size > own
+}
+
 /**
  * Whether a file name proves the target's episode by its own title: it decides between the key's own numberings (`Mushoku Tensei
  * S01E12 - The Woman with the Demon Eyes` is Part 2's episode 1 by its absolute number), never against them. The name spells one of
  * the episode's proving titles (`provingEpisodeTitles`) and no other key's title; it states no number but the key's own (its key, its
  * absolute or TVDB number) and no season zero, and no kind word of another work (`unownedWorkKind`: a special reusing the episode's
  * title, `S02E00 Kataomoi`, `S00E24`); the franchise is named by the file, a folder above it or the torrent (`namesFranchise`).
+ * An extra's file in a torrent whose season 0 numbers the franchise's specials (`specialsRun`: `specialsRunOutrunsTarget`) states
+ * no number of the extra's by its `S00Exx`: that number is read past (`S00E10 - Always Together`, the 2011 OVA's first).
  * @param {string} line a file path or a one-file release's title
  * @param {any} target
  * @param {string} [packName] the torrent's name
+ * @param {{ specialsRun?: boolean }} [opts]
  */
-export function episodeTitleProof (line, target, packName = '') {
+export function episodeTitleProof (line, target, packName = '', opts = {}) {
   const proving = provingEpisodeTitles(target)
   if (!proving.length) return false
-  const leaf = leafName(line)
-  const key = foldAlnum(spacedLine(leaf))
+  const named = leafName(line)
+  const key = foldAlnum(spacedLine(named))
   if (!proving.some((title) => key.includes(title)) || (target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return false
+  const leaf = opts.specialsRun && targetIsExtra(target) ? named.replace(/_/g, ' ').replace(SEASON_ZERO_EPISODE, ' ') : named
   const own = [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode, ...(target?.weeklyRelease?.numbers || [])].map(Number).filter((n) => n > 0)
   const untagged = leaf.replace(/[[(][^\])]*[\])]/g, ' ')
   // The number in the title's slot counts too when the reader skips it: a long run's four digits (`Pokémon XYZ - 0913 - ...`).
@@ -3987,7 +4013,8 @@ export function episodeTitleProof (line, target, packName = '') {
 /** The video files of a torrent that prove the target's episode by its own title (`episodeTitleProof`). */
 export function episodeTitleProofIndexes (paths, target, packName = '') {
   if (!provingEpisodeTitles(target).length) return []
-  return paths.flatMap((path, index) => isDeliveryVideoPath(path) && episodeTitleProof(path, target, packName) ? [index] : [])
+  const specialsRun = specialsRunOutrunsTarget(target, paths)
+  return paths.flatMap((path, index) => isDeliveryVideoPath(path) && episodeTitleProof(path, target, packName, { specialsRun }) ? [index] : [])
 }
 
 /**
@@ -6316,6 +6343,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     return alternatives.some((relation) => Number(relation.episodes) === count &&
       titleAny(relation, (title) => names.includes(canonicalAlias(title).base)))
   })) uncertainties.push('manifest_count_names_alternative_version')
+  // A torrent whose season 0 numbers the franchise's specials (`specialsRunOutrunsTarget`): a selected file's `S00Exx` is that list's
+  // place, under whatever name the pack spells, no key of the target; only the file's own episode title (`episodeTitleProof`) says
+  // which episode it is.
+  const specialsRun = specialsRunOutrunsTarget(target, paths)
+  if (specialsRun && selectedVideo.some((file) => [...leafName(file.path).replace(/_/g, ' ').matchAll(SEASON_ZERO_EPISODE)].length)) {
+    uncertainties.push('manifest_unproven_specials_numbering')
+  }
   const filesProven = selectedVideo.length > 0 && selectedVideo.every((file) => file.verification?.verdict === 'verified')
   // An extra delivered in its franchise's pack (`Show [BD]` holding `OVA/Show OVA - 01`): files each naming the extra by
   // its own kind word or its own title settle the pack line's extra doubt too, unless the pack's own episodes are a
@@ -6436,7 +6470,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       ? 'hash'
       // The title settles which episode only once a name settled which work: a reading matched a name of the target's own (not a
       // file of another work led by the target's words that happens to spell the title).
-      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !conflicts.includes('catalog_reference_wrong_work') &&
+      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '', { specialsRun }) && !conflicts.includes('catalog_reference_wrong_work') &&
         proofReadings.some((reading) => reading?.matchedAlias) ? 'title' : null
   if (proof) verdict = 'verified'
 
