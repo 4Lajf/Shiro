@@ -5081,6 +5081,10 @@ const SUBTITLE_PLAIN_WORDS = new Set([...GENERIC_TITLE_WORDS, 'and', 'of', 'in',
   'ga', 'ni', 'de', 'e', 'oav', 'sp', 'picture', 'drama', 'chapter', 'edition', 'final', 'recap', 'omake', 'bonus', 'extra', 'extras',
   'mini', 'theater', 'theatre', 'gekijouban', 'gekijoban', 'tokubetsu', 'hen', 'prologue', 'epilogue', 'short', 'shorts', 'case', 'vol',
   'volume', 'act', 'story', 'stories'])
+// The plain words that name a kind of release of their own (`Recap Special` is no `Special`): a name states one only where an own
+// title does.
+const SUBTITLE_KIND_WORDS = new Set(['picture', 'drama', 'recap', 'omake', 'bonus', 'extra', 'extras', 'mini', 'theater', 'theatre',
+  'prologue', 'epilogue', 'short', 'shorts'])
 // A release's first encode or source tag: the words after it are its copy's, no name's.
 const SUBTITLE_TECH_WORD = /^(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|x26[45]|h26[45]|hevc|avc|aac\d*|flac|ac3|eac3|opus|dts|blu|bluray|bdrip|brrip|bdremux|bd|dvd|dvdrip|web|webrip|webdl|hdtv|remux|10bit|8bit|hi10p?|dual|multi|uncensored|censored|raw|raws)$/i
 /** A title's words, folded and stemmed: lower case, a possessive or a plural `s` dropped (`Kingdom's`, `Miracles`). */
@@ -5100,7 +5104,7 @@ const SUBTITLE_SETTLES = new Set(['unproven_unqualified_head', 'unproven_alias_o
  * `Lupin III Fujiko's Unlucky Days (1999)` of `Lupin III: Ai no Da Capo - Fujiko's Unlucky Days`, `Digimon Adventure Tri - 01 - Reunion`
  * of `Digimon Adventure tri. Chapter 1: Reunion`): read in the target's own spelling (`ownSpelling`), up to its first encode or source
  * tag, square-bracketed tags and technical parentheses dropped,
- * - every word it states is a word of the target's own titles, past a kind word fitting the target (`Special` of an OVA, `Movie` of a
+ * - every word it states is a word of the target's own titles, past a joiner, a kind word fitting the target (`Special` of an OVA, `Movie` of a
  *   film) and a number one of its own titles states (`Chapter 8`, `Movie 32`), the target's absolute number, or 1;
  * - a year it states is the target's own;
  * - it states every word but the joiners of one own title's subtitle, its last part (`Fujiko's Unlucky Days`, not `Ai no Da Capo`;
@@ -5123,6 +5127,11 @@ export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
   const words = cut >= 0 ? tokens.slice(0, cut) : tokens
   if (!words.length) return false
   const own = allTargetTitles(target)
+  // A plural kind word names several works (`Bakuretsu Tenshi Infinity Specials` of `Bakuretsu Tenshi: Infinity Specials`, beside the
+  // one OVA `Bakuretsu Tenshi: Infinity`): never the one work, unless an own title states it so.
+  const PLURAL_KIND = /(?:^|[^\p{L}])(specials|ovas|oads|onas|movies|films)(?![\p{L}])/iu
+  const plural = PLURAL_KIND.exec(line)
+  if (plural && !own.some((title) => new RegExp(`(?:^|[^\\p{L}])${plural[1]}(?![\\p{L}])`, 'iu').test(title))) return false
   const ownWords = new Set(own.flatMap(subtitleWords))
   const ownNumbers = new Set([1, Number(target?.absoluteEpisode), ...own.flatMap((title) => subtitleWords(title).filter((word) => /^\d+$/.test(word)).map(Number))])
   const kinds = { MOVIE: ['movie'], OVA: ['ova', 'special'], SPECIAL: ['ova', 'special'], ONA: ['ona', 'special'] }[formatOf(target)] || []
@@ -5140,7 +5149,7 @@ export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
     }
     const kind = formatKinds(word)
     if (kind.size) { if ([...kind].some((k) => !kinds.includes(k) && !ownKinds.has(k))) return false; continue }
-    if (!ownWords.has(word) && !SUBTITLE_PLAIN_WORDS.has(word)) return false
+    if (!ownWords.has(word) && (!SUBTITLE_PLAIN_WORDS.has(word) || SUBTITLE_KIND_WORDS.has(word))) return false
   }
   const stated = new Set(words)
   const distinctive = (text) => subtitleWords(text).filter((word) => !SUBTITLE_PLAIN_WORDS.has(word) && !/^\d+$/.test(word) && !formatKinds(word).size)

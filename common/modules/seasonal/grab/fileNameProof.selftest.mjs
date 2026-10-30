@@ -56,6 +56,22 @@ assert.ok(!ownSubtitleNamed('Kara no Kyoukai 8 - Shuushou Recut.mkv', kara), 'a 
 assert.ok(!ownSubtitleNamed('Shuushou.mkv', kara), 'the subtitle without a head')
 assert.ok(!ownSubtitleNamed('Kara no Kyoukai 8 - The Final Chapter.mkv', kara), 'a subtitle of plain words')
 assert.ok(!ownSubtitleNamed('Kara no Kyoukai 8 - Shuushou OVA.mkv', { ...kara, format: 'MOVIE' }), 'another kind of work')
+// A word naming a kind of release of its own, which no own title states (the gate's `Gintama Jump Festa 2005 Recap Special` for
+// `Gintama: Jump Festa 2005 Special`): the recap, picture drama or omake of the work, not the work.
+for (const kind of ['Recap', 'Picture Drama', 'Omake', 'Extras', 'Prologue']) {
+  assert.ok(!ownSubtitleNamed(`Kara no Kyoukai 8 - Shuushou ${kind}.mkv`, kara), `a ${kind} of no own title`)
+  assert.ok(!ownSubtitleNamed(`Kara no Kyoukai ${kind} 8 - Shuushou.mkv`, kara), `a ${kind} of no own title, before the subtitle`)
+}
+assert.ok(ownSubtitleNamed('Bible Black - New Testament Recap.mkv', fixtures.guardBibleBlackRecap.target), 'a recap its own title names')
+// A plural kind word names several works: `Bakuretsu Tenshi Infinity Specials` is the specials entry, not the one OVA (the gate's
+// synonym case, with no relation to tell them apart).
+const infinity = { anilistId: 2205, format: 'OVA', episodes: 1, nextEpisode: 1, title: 'Bakuretsu Tenshi: Infinity',
+  titles: ['Bakuretsu Tenshi: Infinity', 'Burst Angel: Infinity', 'Bakuretsu Tenshi OVA', 'Burst Angel OVA'] }
+assert.ok(ownSubtitleNamed('[Grp] Bakuretsu Tenshi Infinity - 01 [1080p][ABCDEF01].mkv', infinity), 'the OVA named by its subtitle')
+assert.ok(!ownSubtitleNamed('[Grp] Bakuretsu Tenshi Infinity Specials - 01 [1080p][ABCDEF01].mkv', infinity), 'its specials')
+assert.ok(ownSubtitleNamed('[Grp] Bakuretsu Tenshi Infinity Specials - 01 [1080p][ABCDEF01].mkv',
+  { ...infinity, anilistId: 2212, format: 'SPECIAL', title: 'Bakuretsu Tenshi: Infinity Specials', titles: ['Bakuretsu Tenshi: Infinity Specials'] }),
+'the specials entry its own title names')
 const lupin = fixtures.lupinFujiko.target
 assert.ok(!ownSubtitleNamed("Lupin III Fujiko's Unlucky Days Movie.mkv", lupin), 'a film word for a special')
 assert.ok(!ownSubtitleNamed('Lupin III - Ai no Da Capo.mkv', { ...lupin, episodes: 2 }), 'a target of several episodes')
