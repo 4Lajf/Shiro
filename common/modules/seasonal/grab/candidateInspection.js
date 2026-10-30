@@ -58,20 +58,21 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
 }
 
 // The doubts the pack's own name, folder or listing leaves that the one file named as the target settles (`loneNamedFile`): whose name the
-// torrent bears and which work it means. Never a numbering, season-run, catalog, safety or selection doubt of the files themselves.
-const LONE_FILE_NAME_DOUBTS = ['title_year', 'title_qualifier', 'unqualified_head', 'extra_identity', 'work_context_identity',
-  'path_context_identity', 'season_for_unsuffixed_target', 'alias_ownership']
+// torrent bears and which work it means. Never a numbering, season-run, catalog, safety or selection doubt of the files themselves, nor a
+// year or a qualifier the name states (another version's, an episode's: `Saimin Seishidou - 01 (OVA催眠性指導 ＃1 小幡優衣の場合)`).
+const LONE_FILE_NAME_DOUBTS = ['unqualified_head', 'extra_identity', 'work_context_identity', 'path_context_identity',
+  'season_for_unsuffixed_target', 'alias_ownership']
 const LONE_FILE_SETTLES = new Set([...LONE_FILE_NAME_DOUBTS.flatMap((doubt) =>
   ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`)),
 'selected_file_identity_or_episode_unproven', 'delivery_selected_no_files'])
 
 /**
  * A package whose proof doubts only which work its own name means, holding exactly one video whose own file name proves the target read
- * alone (`[Flaming] Promare - Side Galo` in `[Flaming] Promare (BD)` for `Promare: SIDE Galo`; `Rinkan_Club_-_01` in `Rinkan Club -
- * (りんかん倶楽 部) Ep.01-04`): that file is the target's, selected alone. The package proved again with it selected must keep no conflict
- * and no doubt but the name's (`LONE_FILE_SETTLES`): another season's numbering (`Gintama S04E01` in a Gintama° pack for `Gintama.`),
- * a catalog row, an unsafe file or a whole-pack fallback stays. Never when two videos read as the target. Returns
- * `{ delivery, verification }`, else null.
+ * alone (`[Flaming] Promare - Side Galo` in `[Flaming] Promare (BD)` for `Promare: SIDE Galo`; `Dirty_Pair_Flash_Ep01v2` in
+ * `[Exiled-Destiny] Dirty Pair Flash` for `Dirty Pair FLASH`): that file is the target's, selected alone. The package proved again with
+ * it selected must keep no conflict and no doubt but the name's (`LONE_FILE_SETTLES`): another season's numbering (`Gintama S04E01` in a
+ * Gintama° pack for `Gintama.`), a stated year or qualifier, a catalog row, an unsafe file or a whole-pack fallback stays. Never when
+ * two videos read as the target. Returns `{ delivery, verification }`, else null.
  */
 function loneNamedFile (item, target, manifest, delivery, verification, catalogReference) {
   if (verification?.verdict !== 'ambiguous' || verification.conflicts?.length || verification.torrentSafety?.verdict === 'rejected') return null

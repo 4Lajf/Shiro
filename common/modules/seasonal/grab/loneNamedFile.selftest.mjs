@@ -18,7 +18,7 @@ const inspect = (name) => {
 }
 
 // 1. The reviewer's file, selected alone and proven.
-for (const name of ['promareGalo', 'rinkanClub', 'dirtyPairFlash', 'bokuNoYayoi']) {
+for (const name of ['promareGalo', 'dirtyPairFlash', 'bokuNoYayoi']) {
   const { inspection, manifest, verdict } = inspect(name)
   assert.equal(verdict, 'accepted', `${name}: ${JSON.stringify(inspection.verification.uncertainties)}`)
   assert.equal(inspection.verification.loneNamedFile, true, name)
@@ -26,13 +26,19 @@ for (const name of ['promareGalo', 'rinkanClub', 'dirtyPairFlash', 'bokuNoYayoi'
   assert.ok(inspection.delivery.deliveryPlan, `${name}: the delivery plan is kept`)
 }
 
-// 2. The pack's one video read as `Gintama.` is `Gintama S04E01` of a Gintama° (2015) pack: its pack numbering doubt stays.
+// 2. A qualifier the pack's name states stays a doubt (`Rinkan Club - (りんかん倶楽 部) Ep.01-04`: the listing's own words), though its
+// one video named as the target is the reviewer's file.
+const rinkan = inspect('rinkanClub')
+assert.notEqual(rinkan.verdict, 'accepted')
+assert.ok(rinkan.inspection.verification.uncertainties.some((doubt) => doubt.endsWith('unproven_title_qualifier')))
+
+// 3. The pack's one video read as `Gintama.` is `Gintama S04E01` of a Gintama° (2015) pack: its pack numbering doubt stays.
 const gintama = inspect('guardGintama')
 assert.equal(fixtures.guardGintama.reviewer.verdict, 'NOT IN')
 assert.notEqual(gintama.verdict, 'accepted')
 assert.ok(gintama.inspection.verification.uncertainties.includes('selected_file_unproven_pack_numbering'))
 
-// 3. Two videos read as the target: neither is settled by the rule (the Promare box with its other side named as the target too).
+// 4. Two videos read as the target: neither is settled by the rule (the Promare box with its other side named as the target too).
 const { target, candidate, manifest } = fixtures.promareGalo
 const galo = manifest.files.find((file) => /Side Galo/.test(file.path))
 const twice = { ...manifest, files: [...manifest.files, { ...galo, path: galo.path.replace('[011CE485]', '[v2]') }] }
