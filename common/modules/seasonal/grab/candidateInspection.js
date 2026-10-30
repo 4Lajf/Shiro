@@ -2,6 +2,7 @@ import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection }
 import { groupListing, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { sizeToBytes } from './rankCandidates.js'
 
 /**
@@ -59,9 +60,11 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
 
 // The doubts the pack's own name, folder or listing leaves that the one file named as the target settles (`loneNamedFile`): whose name the
 // torrent bears and which work it means. Never a numbering, season-run, catalog, safety or selection doubt of the files themselves, nor a
-// year or a qualifier the name states (another version's, an episode's: `Saimin Seishidou - 01 (OVA催眠性指導 ＃1 小幡優衣の場合)`).
-const LONE_FILE_NAME_DOUBTS = ['unqualified_head', 'extra_identity', 'work_context_identity', 'path_context_identity',
-  'season_for_unsuffixed_target', 'alias_ownership']
+// year or a qualifier the name states (another version's, an episode's: `Saimin Seishidou - 01 (OVA催眠性指導 ＃1 小幡優衣の場合)`), nor
+// whose a bare head is (`Kateikyoushi Hitman Reborn! - 01` in the parent's pack reads alone as the special the head also names).
+const LONE_FILE_NAME_DOUBTS = ['extra_identity', 'work_context_identity', 'path_context_identity', 'season_for_unsuffixed_target']
+// A video its name marks as the credits or a bonus clip (`dragon_ball_gt_-_65_-_textless_ending`, where the special's TVDB number is 65).
+const LONE_FILE_CREDITS = /(?:^|[\s[(.-])(?:nc|non[\s-]*credit(?:ed)?|clean|creditless|textless)[\s-]*(?:op|ed|opening|ending)s?(?=$|[\s\])\d.-])|(?:^|[\s[(.-])credit[\s-]*scroll/i
 const LONE_FILE_SETTLES = new Set([...LONE_FILE_NAME_DOUBTS.flatMap((doubt) =>
   ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`)),
 'selected_file_identity_or_episode_unproven', 'delivery_selected_no_files'])
@@ -79,8 +82,9 @@ function loneNamedFile (item, target, manifest, delivery, verification, catalogR
   const files = Array.isArray(manifest?.files) ? manifest.files : []
   const named = files.flatMap((file, index) => {
     const path = String(file?.path || file?.name || '')
-    if (!isVideoFilePath(path)) return []
-    const reading = verifyBenchmarkCandidate({ title: path.split('/').at(-1), isPack: false, pubDate: item?.pubDate ?? item?.date }, target)
+    const leaf = path.split('/').at(-1)
+    if (!isVideoFilePath(path) || isJunkExtraTitle(leaf) || LONE_FILE_CREDITS.test(leaf.replace(/_/g, ' '))) return []
+    const reading = verifyBenchmarkCandidate({ title: leaf, isPack: false, pubDate: item?.pubDate ?? item?.date }, target)
     return reading.verdict === 'verified' ? [index] : []
   })
   if (named.length !== 1) return null

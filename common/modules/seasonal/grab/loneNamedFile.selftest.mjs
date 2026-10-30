@@ -46,4 +46,11 @@ const doubled = manifestInspection(candidate, target, twice, {})
 assert.notEqual(doubled.verification.loneNamedFile, true)
 assert.notEqual(doubled.verification.verdict, 'verified')
 
+// 5. A video its name marks as the credits is never the target's file, whatever number it states (the full replay's
+// `[a-s]_dragon_ball_gt_-_65_-_textless_ending` for the GT special TVDB numbers 65).
+for (const mark of ['textless_ending', 'NCED', 'Clean Opening']) {
+  const credits = { ...manifest, files: manifest.files.map((file) => file === galo ? { ...file, path: galo.path.replace('Side Galo', `Side Galo - ${mark}`) } : file) }
+  assert.notEqual(manifestInspection(candidate, target, credits, {}).verification.loneNamedFile, true, mark)
+}
+
 console.log('loneNamedFile selftest: ok')
