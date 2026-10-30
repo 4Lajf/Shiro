@@ -14,7 +14,7 @@
 // - Megazone 23: the [MrManager] (1985) BDRemux, an oversized pack the listing verifier doubts and whose files read ambiguous.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { pickAcceptableRelease, listingVerified } from '../common/modules/seasonal/grab/pick.js'
+import { pickAcceptableRelease, listingVerified, listingRefusal, adultTrackerRow, ADULT_TRACKER_UNPROVEN } from '../common/modules/seasonal/grab/pick.js'
 import { selectVerifiedRelease, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
@@ -33,8 +33,9 @@ const show = id => {
 // The real manifest inspection over the real file list, as the walk's inspector returns it.
 const inspector = (target, rows, log = []) => async item => {
   log.push(item.infoHash)
-  const files = rows.find(row => row.item.infoHash === item.infoHash).files
-  const manifest = { infoHash: item.infoHash, files }
+  const row = rows.find(row => row.item.infoHash === item.infoHash)
+  // The torrent's own name, where the fixture records it (a one-file torrent is judged by it).
+  const manifest = { infoHash: item.infoHash, ...(row.name ? { name: row.name } : {}), files: row.files }
   const inspected = manifestInspection({ ...item }, target, manifest)
   return { manifest, deliveryPlan: inspected.delivery.deliveryPlan, deliverySelectedFileIndexes: inspected.delivery.selectedFileIndexes,
     deliveryWholePackFallback: inspected.delivery.wholePackFallback, verification: inspected.verification }
@@ -180,6 +181,54 @@ const megazone = show('1935')
   const whole = await pickAcceptableRelease([{ ...otherRaw }], target, settings(), { oversizeWalkProof: true })
   assert.equal(whole.item.infoHash, otherRaw.infoHash)
   assert.ok(whole.pick.sizeFallback)
+}
+
+// --- The adult tracker for a work AniList does not mark adult: the listing must prove it, the files cannot. Kokuhaku (AniList
+// 101086, a one-minute horror ONA, `mediaIsAdult: false`) was delivered `[SakuraCircle] Kokuhaku...... - 01`, a 141 MiB adult DVD
+// of another work, from the walk-proof tier: its listing only doubted, its one file named `Kokuhaku...... - 01` verified.
+const kokuhaku = show('101086')
+{
+  const { target, rows } = kokuhaku
+  const [row] = rows
+  assert.equal(target.mediaIsAdult, false)
+  assert.equal(row.item.host, 'sukebei')
+  assert.equal(adultTrackerRow(row.item), true)
+  assert.equal(listingVerified(row.item, target), false)
+  // Why the files could not refuse it: the torrent's own name drops the listing's native subtitle, and the real inspection
+  // verifies its one file on `Kokuhaku` plus `- 01`.
+  assert.equal((await inspector(target, rows)(row.item)).verification.verdict, 'verified')
+  assert.equal(listingRefusal(row.item, target), ADULT_TRACKER_UNPROVEN)
+  for (const ledger of [WALK, { oversizeWalkProof: true }, {}]) {
+    const log = []
+    const walk = await walkOf(target, rows, ledger, {}, log)
+    assert.equal(walk.ok, false, JSON.stringify(ledger))
+    assert.equal(walk.result, null)
+    assert.deepEqual(log, [], 'never inspected')
+  }
+  const picked = await pickAcceptableRelease(rows.map(r => ({ ...r.item })), target, settings({ autoGrabSize: '' }), {})
+  assert.equal(picked.ok, false, 'refused in band too, without a size ceiling')
+  // Guards. The same row for a work AniList marks adult (or Hentai) is delivered as before, on its files.
+  for (const adult of [{ mediaIsAdult: true }, { mediaGenres: ['Hentai'] }]) {
+    const walk = await walkOf({ ...target, ...adult }, rows, WALK)
+    assert.equal(walk.ok, true, JSON.stringify(adult))
+    assert.equal(walk.result.item.infoHash, row.item.infoHash)
+  }
+  // A target that does not state the flag (older callers) is not judged by it.
+  const { mediaIsAdult, ...unflagged } = target
+  assert.equal(listingRefusal(row.item, unflagged), null)
+  // A sukebei row whose listing proves the target is taken for a non-adult work (the escalation's own purpose).
+  const saga = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0,
+    latestAired: 12, episodes: 12, behind: 0, seasonHint: 1, format: 'TV', duration: 24, mediaIsAdult: false, mediaGenres: ['Action'] }
+  const proven = { title: '[Over] Example Saga - 01 (1080p)', seeders: 9, trusted: true, size: 2500e6, infoHash: 'cd'.repeat(20), host: 'sukebei',
+    guid: 'https://sukebei.nyaa.si/view/2', link: '' }
+  assert.equal(listingVerified(proven, saga), true)
+  assert.equal(listingRefusal(proven, saga), null)
+  const mz = megazone.target
+  assert.equal(mz.mediaIsAdult, false)
+  assert.equal(listingRefusal({ ...megazone.rows[0].item, host: 'sukebei' }, mz), ADULT_TRACKER_UNPROVEN, 'a doubted pack on sukebei is not')
+  assert.equal(listingRefusal({ ...megazone.rows[0].item }, mz), null, 'the same doubted pack on nyaa is settled by its files, as before')
+  assert.equal(adultTrackerRow({ host: 'nyaa', guid: 'https://sukebei.nyaa.si/view/1' }), true, 'a sukebei listing however the row was found')
+  assert.equal(adultTrackerRow({ host: 'nyaa', guid: 'https://nyaa.si/view/1' }), false)
 }
 
 // --- Production and the benchmark pass the flag on every ledger that feeds the walk; the Wave E preflight never opens the tier.

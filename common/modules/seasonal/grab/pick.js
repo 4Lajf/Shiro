@@ -377,6 +377,21 @@ export function listingContradiction (item, target) {
 /** The refusal of a row delivered without its files ever being read (an NZB: the Usenet downloader owns its delivery). */
 export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
 
+/** The refusal of an adult-tracker row for a work AniList does not mark adult, without a listing (or hash) proof of its identity. */
+export const ADULT_TRACKER_UNPROVEN = 'adult_tracker_unproven'
+
+/** True for a row listed on the adult tracker (sukebei): its own host, or a sukebei listing page or download. */
+export function adultTrackerRow (item) {
+  if (item?.host === 'sukebei') return true
+  return [item?.guid, item?.link, item?.nyaaUrl].some((url) => /^https?:\/\/sukebei\.nyaa\./i.test(String(url || '')))
+}
+
+/** True when the target is a work AniList marks neither adult nor Hentai (known: the target carries `mediaIsAdult: false`). */
+function nonAdultTarget (target) {
+  if (target?.mediaIsAdult !== false) return false
+  return !(Array.isArray(target.mediaGenres) && target.mediaGenres.some((genre) => String(genre || '').toLowerCase() === 'hentai'))
+}
+
 /**
  * Why the search ladder, the picker and NZB delivery may not take a row the resolver admitted, or null: the listing
  * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing downloads before it is delivered
@@ -385,6 +400,12 @@ export const UNREAD_DELIVERY_UNVERIFIED = 'unread_delivery_unverified'
  * `listedFilesVerdict`), which decides whenever the row carries it; without one, only a single episode's listing `verified` for the
  * target (`listingVerified`) delivers it. `filesPending` (the picker, when the NZB screen will fetch that list before delivery):
  * a row with a hash and no list yet is ranked, and the screen settles it.
+ *
+ * An adult-tracker row (`adultTrackerRow`) for a work AniList marks neither adult nor Hentai is refused
+ * (`ADULT_TRACKER_UNPROVEN`) unless its listing is `verified` for the target or the release index proves its hash. The sukebei
+ * escalation (cascadeSearch.js) looks there for adult OVAs AniList left unflagged, but a doubted row there is usually another
+ * work that shares a word of the title: the walk's file proof cannot tell them apart (full-9a17c728 follow-up: AniList 101086
+ * "Kokuhaku", a one-minute horror ONA, was delivered `[SakuraCircle] Kokuhaku...... - 01`, an adult DVD of another work).
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target
@@ -411,7 +432,11 @@ export function rowProof (item, target) {
 
 export function listingRefusal (item, target, { filesPending = false, matchedEpisode } = {}) {
   const contradiction = listingContradiction(item, target)
-  if (contradiction || item?.kind !== 'nzb') return contradiction
+  if (contradiction) return contradiction
+  if (adultTrackerRow(item) && nonAdultTarget(target) && !listingVerified(item, target) && !hashProvenRow(target, item?.infoHash)) {
+    return ADULT_TRACKER_UNPROVEN
+  }
+  if (item?.kind !== 'nzb') return null
   const files = listedFilesVerdict(item, target, matchedEpisode)
   if (files) return files === 'accepted' ? null : UNREAD_DELIVERY_UNVERIFIED
   return listingVerified(item, target, true) || (filesPending && /^[a-f\d]{40}$/i.test(String(item.infoHash || ''))) ? null : UNREAD_DELIVERY_UNVERIFIED

@@ -550,6 +550,135 @@
      }
     }
    ]
+  },
+  "101086": {
+   "source": ".local/abtest-2026-10-10/ow-5ebbf975/probe-101086.json (walk v15, the wrong delivery)",
+   "target": {
+    "builderVersion": "audit-target-v57",
+    "anilistId": 101086,
+    "idMal": 31634,
+    "aliasOwners": [],
+    "displayTitle": "Kokuhaku",
+    "title": "Kokuhaku",
+    "english": "Kokuhaku",
+    "enabled": true,
+    "behind": 0,
+    "listStatus": "PLANNING",
+    "rawSearchTitles": [
+     "Kokuhaku"
+    ],
+    "titles": [
+     "Kokuhaku",
+     "kokuhaku"
+    ],
+    "mappingTitles": [
+     "Kokuhaku"
+    ],
+    "searchPriority": [
+     "Kokuhaku"
+    ],
+    "searchQueries": [
+     "kokuhaku"
+    ],
+    "format": "ONA",
+    "episodes": 1,
+    "nextEpisode": 1,
+    "latestAired": 1,
+    "progress": 0,
+    "mappedEpisode": null,
+    "absoluteEpisode": null,
+    "absoluteEpisodePrior": null,
+    "chainEpisodes": null,
+    "tvSlotEpisode": null,
+    "episodeNumbering": null,
+    "episodeOffset": null,
+    "partHint": null,
+    "allowedEpisodes": [
+     1
+    ],
+    "seasonHint": null,
+    "extrasParentSeasonHint": null,
+    "anidbAid": 11617,
+    "anidbEid": 171895,
+    "episodeAirDate": "2015-08-26T15:00:00.000Z",
+    "followingAirDate": null,
+    "startAirDate": "2015-08-26T15:00:00.000Z",
+    "mappedSeason": null,
+    "sceneNumbering": null,
+    "episodeTitles": {
+     "own": [
+      "web"
+     ],
+     "other": [],
+     "through": 1
+    },
+    "weeklyRelease": {
+     "numbers": [
+      1
+     ],
+     "until": "2015-09-02T15:00:00.000Z"
+    },
+    "year": 2015,
+    "duration": 1,
+    "airing": false,
+    "airingEvaluatedAt": 1793277400365,
+    "airingTimeZone": "Europe/Berlin",
+    "airingLocalDate": "2026-10-29",
+    "rankingNow": 1793277400365,
+    "evaluationYear": 2026,
+    "mediaIsAdult": false,
+    "mediaGenres": [
+     "Horror"
+    ],
+    "airedAt": null,
+    "groupScope": "autograb",
+    "preferredGroup": null,
+    "resolution": "1080",
+    "nativeTitles": [
+     "コクハク"
+    ],
+    "relatedTitles": [],
+    "sequelChain": [],
+    "mappingSha256": "cc59311fd74824ab8efffda8e6d11f9954777ad0f992fb798c8b97f26c0afb8b",
+    "parentMappingSha256": null,
+    "relationSnapshotSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "targetEvidenceSha256": "20a5759e347fe08288f5837710ba2e6b32ed0688ae1df2fba31ed646bc5d8654"
+   },
+   "rows": [
+    {
+     "item": {
+      "title": "[SakuraCircle] Kokuhaku...... - 01 (告白…… 〜生イキ苛めギャルの矜持♥〜) - English Softsubs",
+      "link": "https://sukebei.nyaa.si/download/3880294.torrent",
+      "guid": "https://sukebei.nyaa.si/view/3880294",
+      "infoHash": "fd255fc350d187725efabe2e31c7420a0a7eab6f",
+      "infoHashV1": "fd255fc350d187725efabe2e31c7420a0a7eab6f",
+      "host": "sukebei",
+      "kind": "torrent",
+      "trusted": true,
+      "remake": false,
+      "seeders": 36,
+      "size": "140.7 MiB",
+      "sizeIsPerFile": false,
+      "pubDate": "Sat, 13 May 2023 16:48:42 -0000",
+      "isBatch": false,
+      "fallbackLanguage": false,
+      "seadex": false,
+      "seadexBest": false,
+      "episodeAddressed": false
+     },
+     "files": [
+      {
+       "path": "[SakuraCircle] Kokuhaku...... - 01 (DVD 720x480 h264 AAC) [814D2E45].mkv",
+       "length": 147518143
+      }
+     ],
+     "recorded": {
+      "reason": "verified_delivery",
+      "verdict": "verified"
+     },
+     "name": "[SakuraCircle] Kokuhaku...... - 01 (DVD 720x480 h264 AAC) [814D2E45].mkv"
+    }
+   ]
   }
  }
 }
