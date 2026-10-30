@@ -1,8 +1,8 @@
 import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { groupListing, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { groupListing, ownSubtitleNamed, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
-import { isJunkExtraTitle } from '../../anime/episodeFromName.js'
+import { episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { sizeToBytes } from './rankCandidates.js'
 
 /**
@@ -96,7 +96,8 @@ function loneNamedFile (item, target, manifest, delivery, verification, catalogR
     const reading = verifyBenchmarkCandidate({ title: leaf, isPack: false, pubDate: item?.pubDate ?? item?.date }, target)
     return reading.verdict === 'verified' && ownNames.has(fold(reading.matchedAlias)) ? [index] : []
   })
-  if (named.length !== 1) return null
+  if (named.length > 1) return null
+  if (!named.length) return subtitleNamedFile(item, target, manifest, delivery, catalogReference)
   const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
   const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
   if (proof.verdict === 'verified') return { delivery: { ...selection, loneNamedFile: true }, verification: proof }
@@ -104,6 +105,47 @@ function loneNamedFile (item, target, manifest, delivery, verification, catalogR
     !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt))) return null
   return { delivery: { ...selection, loneNamedFile: true },
     verification: { ...proof, verdict: 'verified', uncertainties: [], loneNamedFile: true, settledUncertainties: proof.uncertainties } }
+}
+
+// The doubts of a year the package's name states, settled for its subtitle-named file only where that name states the target's own year
+// among them (`Mushoku Tensei: Jobless Reincarnation (2021-2022)` for the 2022 special).
+const SUBTITLE_YEAR_DOUBTS = new Set(scoped(['title_year']))
+
+/**
+ * A one-work target's package (`[EMBER] Mushoku Tensei: Jobless Reincarnation (2021-2022) (Season 1 Part 02 + Special)`) whose one video
+ * states the target's own subtitle whole, its head left to the folders or the torrent's name (`ownSubtitleNamed` with `context`:
+ * `.../S01E24 [OVA]-Eris the Goblin Slayer` of `Mushoku Tensei: Jobless Reincarnation Cour 2 - Eris the Goblin Slayer`), where no video
+ * proves the target by its name alone. The number it states, if any, is 1 or the extra's own slot past every number the package's other
+ * videos state (`S01E24` after `S01E12`..`S01E23`): that number's wrong-episode reading is the one conflict it settles. The package proved
+ * again with that file selected keeps no other conflict and no doubt but the name's (`LONE_FILE_SETTLES`) and a year its name states
+ * beside the target's own; credits videos and two videos so named settle nothing. Returns `{ delivery, verification }`, else null.
+ */
+function subtitleNamedFile (item, target, manifest, delivery, catalogReference) {
+  const files = Array.isArray(manifest?.files) ? manifest.files : []
+  const videos = files.map((file, index) => ({ index, path: String(file?.path || file?.name || '') })).filter(({ path }) => isVideoFilePath(path))
+  const context = (path) => [manifest?.name, item?.title, ...path.split('/').slice(0, -1)].filter(Boolean).join(' ')
+  const subtitled = videos.filter(({ path }) => {
+    const leaf = path.split('/').at(-1)
+    return !isJunkExtraTitle(leaf) && !LONE_FILE_CREDITS.test(leaf.replace(/_/g, ' ')) &&
+      ownSubtitleNamed(path, target, { anyNumber: true, context: context(path) })
+  })
+  if (subtitled.length !== 1) return null
+  const [{ index, path }] = subtitled
+  const numbers = (file) => episodesFromFileName(file.split('/').at(-1), { allowContentExtras: true })
+  const stated = numbers(path)
+  const others = videos.filter((video) => video.index !== index).flatMap((video) => numbers(video.path))
+  const slot = stated.length === 1 && stated[0] !== 1 && others.length > 0 && stated[0] > Math.max(...others)
+  if (stated.length > 1 || (stated.length === 1 && stated[0] !== 1 && !slot)) return null
+  const years = [item?.title, manifest?.name].join(' ').match(/(?<!\d)(?:19|20)\d{2}(?!\d)/g) || []
+  const ownYear = years.includes(String(Number(target?.year)))
+  const selection = { ...delivery, selectedFileIndexes: [index], wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
+  const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
+  if (proof.verdict === 'verified') return { delivery: { ...selection, loneNamedFile: true }, verification: proof }
+  if (proof.torrentSafety?.verdict === 'rejected' || !(proof.conflicts || []).every((conflict) => slot && conflict === 'selected_file_wrong_episode') ||
+    !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt) || (ownYear && SUBTITLE_YEAR_DOUBTS.has(doubt)))) return null
+  return { delivery: { ...selection, loneNamedFile: true },
+    verification: { ...proof, verdict: 'verified', conflicts: [], uncertainties: [], loneNamedFile: true, ownSubtitle: true,
+      settledConflicts: proof.conflicts, settledUncertainties: proof.uncertainties } }
 }
 
 /** Inspectors provide the actual manifest oracle result, never a title-only verdict. */

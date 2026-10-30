@@ -65,4 +65,22 @@ const reborn = inspect('guardRebornSpecial')
 assert.notEqual(reborn.verdict, 'accepted')
 assert.notEqual(reborn.inspection.verification.loneNamedFile, true)
 
+// 7. A one-work target's file named by its own subtitle, the head left to the folder (`Mushoku Tensei S01P02+SP .../S01E24
+// [OVA]-Eris the Goblin Slayer` for `Mushoku Tensei: Jobless Reincarnation Cour 2 - Eris the Goblin Slayer`): its `S01E24` is the
+// special's slot past the pack's `S01E12`..`S01E23`, the pack's `(2021-2022)` states the special's year.
+{
+  const { inspection, manifest: mushoku, verdict } = inspect('mushokuEris')
+  assert.equal(verdict, 'accepted', JSON.stringify(inspection.verification.uncertainties))
+  assert.equal(inspection.verification.ownSubtitle, true)
+  assert.deepEqual(inspection.delivery.selectedFileIndexes.map((index) => leaf(mushoku.files[index].path)), [leaf(fixtures.mushokuEris.reviewer.file)])
+  const { target: eris, candidate: ember } = fixtures.mushokuEris
+  const withFiles = (rename) => ({ ...mushoku, files: mushoku.files.map((file) => ({ ...file, path: rename(file.path) })) })
+  // Numbered inside the run, the file is no extra's slot: refused.
+  const inside = withFiles((path) => path.replace('S01E24 [OVA]-Eris', 'S01E13 [OVA]-Eris').replace('S01E13-Missed', 'S01E24-Missed'))
+  assert.notEqual(manifestInspection(ember, eris, inside, {}).verification.verdict, 'verified')
+  // Its subtitle on two videos: neither is the one.
+  const twice = { ...mushoku, files: [...mushoku.files, { ...mushoku.files.find((file) => /Goblin Slayer/.test(file.path)), path: 'Mushoku Tensei S01P02+SP/Remux/Mushoku Tensei - Eris the Goblin Slayer [v2].mkv' }] }
+  assert.notEqual(manifestInspection(ember, eris, twice, {}).verification.verdict, 'verified')
+}
+
 console.log('loneNamedFile selftest: ok')

@@ -5111,11 +5111,14 @@ const SUBTITLE_SETTLES = new Set(['unproven_unqualified_head', 'unproven_alias_o
  *   `New Testament Recap` with its `Recap`), eight letters or more past its plain words (five where the line states the number that
  *   title's head counts), and a distinctive word of a head;
  * - no related work's title holds that subtitle's words.
+ * `context` (the file's folders and the torrent's name) may state the head the file leaves to them (`Mushoku Tensei S01P02+SP .../S01E24
+ * [OVA]-Eris the Goblin Slayer` of `Mushoku Tensei: Jobless Reincarnation Cour 2 - Eris the Goblin Slayer`); the subtitle stays the
+ * file's own. Under `anyNumber` a season-episode slot (`S01E24`) is one more number the file states.
  * A head and a kind word alone (`Show - Movie`), a subtitle of plain words (`Picture Drama`, `Mini Anime`), a word of no own title
  * (`Macross Delta - Passionate Walkure Picture Drama` for another picture drama), or a part before the last one (`ef - A Tale of
  * Melodies 01` of `ef ~ A Tale of Melodies - Recollections`: the series the special recalls) prove nothing.
  */
-export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
+export function ownSubtitleNamed (path, target, { anyNumber = false, context = '' } = {}) {
   if (!target || !(formatOf(target) === 'MOVIE' || Number(target?.episodes) === 1) || Number(target?.nextEpisode) !== 1) return false
   const leaf = ownSpelling(spacedLine(leafName(path)).replace(/\.[a-z0-9]{2,4}$/i, ''), target)
   // A bracket's year stays (`(2005)`, `[1999]`): it states a version.
@@ -5139,7 +5142,7 @@ export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
   const year = Number(target?.year)
   const numbers = []
   for (const word of words) {
-    const number = /^(\d{1,4})(?:v\d)?$/.exec(word)
+    const number = /^(\d{1,4})(?:v\d)?$/.exec(word) || (anyNumber ? /^s\d{1,2}e(\d{1,4})(?:v\d)?$/.exec(word) : null)
     if (number) {
       const n = Number(number[1])
       if (number[1].length === 4 && n >= 1900 && n <= 2099) { if (n !== year) return false; continue }
@@ -5152,13 +5155,14 @@ export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
     if (!ownWords.has(word) && (!SUBTITLE_PLAIN_WORDS.has(word) || SUBTITLE_KIND_WORDS.has(word))) return false
   }
   const stated = new Set(words)
+  const headStated = new Set([...words, ...subtitleWords(ownSpelling(spacedLine(String(context || '')), target).replace(/\./g, ' '))])
   const distinctive = (text) => subtitleWords(text).filter((word) => !SUBTITLE_PLAIN_WORDS.has(word) && !/^\d+$/.test(word) && !formatKinds(word).size)
   const related = relatedTitleList(target).map((title) => new Set(subtitleWords(title)))
   // The catalog's titles as it spells them (`literalTitles`): a derived spelling cut short (`ef ~ A Tale of Melodies` of `... - Recollections`)
   // has no last part of its own.
   const cuts = literalTitles(target).flatMap((title) => String(title).split(TITLE_ALTERNATIVES)).map((title) => title.split(SUBTITLE_CUT).filter((part) => part.trim()))
   // A head the line states: of any own title (`Chuunibyou demo Koi ga Shitai! Ren` beside the English title's `The Rikka Wars`).
-  if (!cuts.some((parts) => parts.length > 1 && distinctive(parts[0]).some((word) => stated.has(word)))) return false
+  if (!cuts.some((parts) => parts.length > 1 && distinctive(parts[0]).some((word) => headStated.has(word)))) return false
   return cuts.some((parts) => {
     if (parts.length < 2) return false
     const head = distinctive(parts[0])
