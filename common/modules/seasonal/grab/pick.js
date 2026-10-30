@@ -22,7 +22,7 @@ import { scrapeSeederCounts } from './hydrateSeeders.js'
 import { PUBLIC_SCRAPE_MAX_HASHES } from './seederScrape.js'
 import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
-import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
+import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, seadexProvenRow, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { hashProvenRow } from './releaseIndexProof.js'
 import { listedFilesVerdict } from './candidateInspection.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
@@ -286,6 +286,9 @@ export function listingVerified (item, target, single = false) {
     // SeaDex lists for an extra) is the target's torrent to the size tier; its files, read by the walk, decide whether it holds the extra.
     const pinnedBatch = !single && listing?.evidence?.includes('source_id_pinned') && !listing.conflicts.length && listing.statedEpisode == null &&
       !listing.episodeSpan && String(listing.uncertainties) === 'unproven_alias_ownership'
+    // A row SeaDex's listing of the target's id names the key's file in (`seadexProvenRow`) is the target's torrent to the size tier
+    // too; the walk delivers that file only.
+    if (!single && seadexProvenRow(item, target)) return true
     return (listing?.verdict === 'verified' || pinnedBatch) && (!single || (!listing.isPack && !(listing.statedEpisodes?.length > 1) &&
       (video || !/\.(?![xh]26[45]$|v\d+$)(?=[a-z\d]{2,4}$)[a-z\d]*[a-z]/i.test(title)) && (statedEpisode(title, proofTarget, false) != null ||
         (video && allowedSearchEpisodes(proofTarget).includes(statedEpisode(title, proofTarget))))))
@@ -414,14 +417,16 @@ function nonAdultTarget (target) {
  */
 /**
  * Proof that a search row holds the target's episode from evidence outside its name, or null: 'hash' when the release index proves a
- * file of its torrent (`hashProvenRow`), 'title' when a file of it spells the episode's own title (`episodeTitleProof`: Anime Tosho's
- * file list bound to the row's hash, else a one-file row's own title).
+ * file of its torrent (`hashProvenRow`), 'seadex' when SeaDex's listing for the target's own id names the key as a file of it
+ * (`seadexProvenRow`), 'title' when a file of it spells the episode's own title (`episodeTitleProof`: Anime Tosho's file list bound to
+ * the row's hash, else a one-file row's own title).
  * @param {any} item
  * @param {any} target
- * @returns {'hash' | 'title' | null}
+ * @returns {'hash' | 'seadex' | 'title' | null}
  */
 export function rowProof (item, target) {
   if (hashProvenRow(target, item?.infoHash)) return 'hash'
+  if (seadexProvenRow(item, target)) return 'seadex'
   const hash = String(item?.infoHash || '').toLowerCase()
   const listed = item?.listedFiles
   const files = listed && hash && String(listed.infoHash || '').toLowerCase() === hash && Array.isArray(listed.files)

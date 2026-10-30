@@ -1463,6 +1463,8 @@ async function fetchSeadexAsItems (target) {
         // request identity on every resulting row so an independent benchmark can verify
         // that a curated candidate came from the target-specific lookup it claims.
         sourceAnilistId: Number(t.sourceAnilistId),
+        // Every torrent SeaDex lists under that id, by its video files (`seadexKeyFiles` reads which file is the key from it).
+        ...(t.listing?.length ? { sourceFiles: t.listing } : {}),
         releaseGroup: t.releaseGroup || ''
       }
     })

@@ -997,9 +997,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // the catalog name alone gives it (`targetInstallment`: `GANTZ Season 2` of `GANTZ 2`, its one serial prequel `GANTZ`).
   const catalogSeason = otherSeason && (Number(target.seasonHint) > 0
     ? catalogOwnSeason(target, releaseSeason, single) : releaseSeason > 1 && releaseSeason === targetInstallment(target))
+  // `Gintama Season 8` for `Gintama.` (AniList's fourth season, TVDB's eighth): the season the target's own TVDB mapping gives it, where
+  // no related work answers to a name of that season nor owns a name keyed to it. A season mapping of 1 (TVDB numbering on) is the
+  // continuous-numbering waivers' above. The files still prove the episode.
+  const mappedSeason = Number(target.mappedSeason)
+  const mappedSeasonOwn = otherSeason && mappedSeason > 1 && releaseSeason === mappedSeason && releaseStatesSeason && !span &&
+    !relatedOf(target).some((relation) => titlesOf(relation).some((title) => [explicitSeasonFromTitle(title), seasonTokenFromReleaseTitle(title)].includes(mappedSeason))) &&
+    !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== Number(target.anilistId) && Number(String(owner?.key || '').split('|')[1]) === mappedSeason)
   if (otherSeason && !noOwnNumberingForSeason && (!partAligned || releaseStatesSeason) && !spanCoversTarget && (!episodeIdMatched || seasonIsExplicit) &&
       !romanIsName && !arabicIsName && !brandDigitIsName && !seasonDigitIsName && !seasonNamesInstallment && !seasonStandsInForPart &&
-      !seasonOneNumbersContinuously && !aliasOwnsSeason && !ownTitleSeasonOneWaived && !seasonWordsAreName && !catalogSeason) {
+      !seasonOneNumbersContinuously && !aliasOwnsSeason && !ownTitleSeasonOneWaived && !seasonWordsAreName && !catalogSeason && !mappedSeasonOwn) {
     // The season gate finally says so. Until now `SkipReason` had no season word at all, so a season mismatch was reported as
     // `wrong_episode` and the defect was invisible from inside the resolver — the reason every measurement of it had to come from a
     // checker re-deriving season independently.
