@@ -1008,16 +1008,6 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     ...(answerDriven ? { answerDriven: true } : {})
   }
 
-  // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected): only
-  // torrents no host returned (a host's copy keeps its own row untouched), each a lead the picker takes after every listed row
-  // (`idLead`). The name stage and the walk's file proof decide them.
-  const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
-  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
-  if (indexRows.length) {
-    items = [...items, ...indexRows]
-    waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
-  }
-
   // Revive dead torrents via Newznab info_hash= (same release as NZB). One pass now
   // covers both host families, since they no longer run in separate waves.
   items = await rematchDeadHashes(items, hosts, usenet, waves, 'A', { serial, requestGapMs, pacing: pacingOf(hostCtx) })
@@ -1111,6 +1101,16 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // when that pool is empty, pickAcceptableRelease may approve RAW / any language
   // from the 1_0 fallback rows still sitting in `items`.
   items = tagForeignReleases(items)
+  // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected), once
+  // every wave has answered: only torrents no host returned, so a host's copy keeps its own row (link, existence route) untouched,
+  // each a lead the picker takes from only once the listed rows give nothing (`idLead`). The name stage and the walk's file proof
+  // decide them.
+  const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
+  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
+  if (indexRows.length) {
+    items = [...items, ...indexRows]
+    waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
+  }
   const pick = await pickAcceptableRelease(items, target, seasonalSettings, ledgerOpts)
 
   if (timedOutHosts.length) {

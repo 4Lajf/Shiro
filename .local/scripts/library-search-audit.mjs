@@ -531,7 +531,8 @@ const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // picker replay must receive every item property that can affect merging, acceptance,
 // hydrate routing, or ranking, without silently normalising an unknown swarm count into a
 // different semantic value. Bump it whenever that replay contract changes.
-const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v2'
+// v3: rows carry `idLead` (found only by an id lead: the parent's AniDB id, the release index; pick.js takes them last).
+const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v3'
 const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_FANSUB_STORAGE_KEY = 'seasonalFansubGroups'
@@ -4702,7 +4703,9 @@ function strictCandidateRecord (item) {
       fileIdx: item?.fileIdx != null && Number.isInteger(Number(item.fileIdx)) ? Number(item.fileIdx) : null,
       fileIdxPath: strictCandidateScalar(item?.fileIdxPath),
       fileIdxSource: strictCandidateScalar(item?.fileIdxSource),
-      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict)
+      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict),
+      // A row only an id lead found: the picker takes from it only once the listed rows give nothing (pick.js).
+      idLead: item?.idLead === true
     }
 }
 
