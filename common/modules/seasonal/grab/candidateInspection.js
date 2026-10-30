@@ -67,21 +67,21 @@ const LONE_FILE_NAME_DOUBTS = ['extra_identity', 'work_context_identity', 'path_
 const LONE_FILE_CREDITS = /(?:^|[\s[(.-])(?:nc|non[\s-]*credit(?:ed)?|clean|creditless|textless)[\s-]*(?:op|ed|opening|ending)s?(?=$|[\s\])\d.-])|(?:^|[\s[(.-])credit[\s-]*scroll/i
 const scoped = (doubts) => doubts.flatMap((doubt) => ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`))
 const LONE_FILE_SETTLES = new Set([...scoped(LONE_FILE_NAME_DOUBTS), 'selected_file_identity_or_episode_unproven', 'delivery_selected_no_files'])
-// Of an episode's file in a package of several, only which extra the name means: one file of a run reads as the wanted episode whatever
-// the package holds (`Mob Psycho 100 2/Mob Psycho 100 - 03` for the first season's 3), so its folder and season doubts stay, and the
-// selection must be the one the package's own plan made.
-const LONE_EPISODE_SETTLES = new Set([...scoped(['extra_identity']), 'selected_file_identity_or_episode_unproven'])
 
 /**
  * A package whose proof doubts only which work its own name means, holding exactly one video whose own file name proves the target read
- * alone (`[Flaming] Promare - Side Galo` in `[Flaming] Promare (BD)` for `Promare: SIDE Galo`; `Dirty_Pair_Flash_Ep01v2` in
- * `[Exiled-Destiny] Dirty Pair Flash` for `Dirty Pair FLASH`): that file is the target's, selected alone. The package proved again with
+ * alone (`[Flaming] Promare - Side Galo` in `[Flaming] Promare (BD)` for `Promare: SIDE Galo`), the target one work (a film, a single
+ * episode): that file is the target's, selected alone. The package proved again with
  * it selected must keep no conflict and no doubt but the name's (`LONE_FILE_SETTLES`): another season's numbering (`Gintama S04E01` in a
  * Gintama° pack for `Gintama.`), a stated year or qualifier, a catalog row, an unsafe file or a whole-pack fallback stays. Never when
  * two videos read as the target. Returns `{ delivery, verification }`, else null.
  */
 function loneNamedFile (item, target, manifest, delivery, verification, catalogReference) {
   if (verification?.verdict !== 'ambiguous' || verification.conflicts?.length || verification.torrentSafety?.verdict === 'rejected') return null
+  // Only a one-work target (a film, a single episode): the one video named as it among all of them is its file. In a package of an
+  // episode run one file always reads as the wanted episode (`Mob Psycho 100 2/Mob Psycho 100 - 03` for the first season's 3), and
+  // which extra a work of several means is the package name's to say (`Maidragon S Mini Dra OVA` for the Mini Dra shorts).
+  if (!(String(target?.format || '').toUpperCase() === 'MOVIE' || Number(target?.episodes) === 1)) return null
   const files = Array.isArray(manifest?.files) ? manifest.files : []
   // The file names the target by one of its catalog titles whole, which no related work bears: a head cut from one is the franchise's
   // (`Kateikyoushi Hitman Reborn! - 01` in the parent's pack, for `Kateikyoushi Hitman REBORN!: Mr. Rebokku no Ciao Ciao Interview`).
@@ -97,15 +97,11 @@ function loneNamedFile (item, target, manifest, delivery, verification, catalogR
     return reading.verdict === 'verified' && ownNames.has(fold(reading.matchedAlias)) ? [index] : []
   })
   if (named.length !== 1) return null
-  // A one-work target (a film, a single episode): the one video named as it among all of them is its file.
-  const oneWork = String(target?.format || '').toUpperCase() === 'MOVIE' || Number(target?.episodes) === 1
-  if (!oneWork && !(delivery?.selectedFileIndexes?.length === 1 && delivery.selectedFileIndexes[0] === named[0])) return null
-  const settles = oneWork ? LONE_FILE_SETTLES : LONE_EPISODE_SETTLES
   const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
   const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
-  if (proof.verdict === 'verified') return oneWork ? { delivery: { ...selection, loneNamedFile: true }, verification: proof } : null
+  if (proof.verdict === 'verified') return { delivery: { ...selection, loneNamedFile: true }, verification: proof }
   if (proof.verdict !== 'ambiguous' || proof.conflicts?.length || proof.torrentSafety?.verdict === 'rejected' ||
-    !(proof.uncertainties || []).every((doubt) => settles.has(doubt))) return null
+    !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt))) return null
   return { delivery: { ...selection, loneNamedFile: true },
     verification: { ...proof, verdict: 'verified', uncertainties: [], loneNamedFile: true, settledUncertainties: proof.uncertainties } }
 }
