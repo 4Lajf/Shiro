@@ -96,7 +96,7 @@ const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2',
  * needs a multi-tracker zero (`multiTrackerZeroCoverage`). Named per profile: other branches number theirs
  * in between.
  */
-const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v33'])
+const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v35'])
 /** A v5 dead claim needs at least this many trackers counting the hash (seederScrape.js PUBLIC_SCRAPE_MIN_ANSWERS). */
 const PUBLIC_ZERO_MIN_ANSWERS = 2
 

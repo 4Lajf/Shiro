@@ -41,7 +41,7 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v23: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v24: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v28: NZB_FALLBACK_VERSION,
-  all_content_verified_selection_v33: NZB_FALLBACK_VERSION })
+  all_content_verified_selection_v35: NZB_FALLBACK_VERSION })
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 
 /** Certification verdicts of a recorded fallback. Only `certified` is a PASS (`PASS via Usenet`). */
