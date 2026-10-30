@@ -227,6 +227,10 @@ export function mergeByHash (a, b) {
       ...(prev.episodeAddressed === true || it.episodeAddressed === true ? { episodeAddressed: true } : {}),
       nzbUrl: it.nzbUrl || prev.nzbUrl
     }
+    // A row found only by an id lead (`idLead`: the parent's AniDB id, the release index) stays one only while no other route
+    // returned it: a copy any host listed for the target is that host's row, taken in its own order.
+    if (prev.idLead === true && it.idLead === true) merged.idLead = true
+    else delete merged.idLead
     // A copy a live nyaa listing measured is no longer "discovered via" a mirror: keeping the
     // other copy's provenance would make a later merge distrust the measured count.
     if (prev.discoveredVia !== it.discoveredVia && (isNyaaSeederSource(prev) || isNyaaSeederSource(it))) {

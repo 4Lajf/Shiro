@@ -12,6 +12,9 @@ import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../commo
 import { resolveReleaseToTarget } from '../common/modules/seasonal/grab/resolve.js'
 import { manifestInspection, classifyDeliveryInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { parseReleaseTitle, applyIndexerMetadata } from '../common/modules/anime/anitomyParse.js'
+import { pickAcceptableRelease, hasAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
+import { mergeByHash } from '../common/modules/seasonal/grab/mergeByHash.js'
+import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
 
 const fixture = JSON.parse(fs.readFileSync(new URL('./release-index-search.fixture.json', import.meta.url), 'utf8'))
 const leaf = (path) => String(path).split('/').at(-1)
@@ -68,5 +71,33 @@ for (const name of ['guardIchigoSibling', 'guardConanMovieForRecap']) {
   assert.ok(!resolved.ok || verdict === 'rejected', `${name}: ${verdict}`)
 }
 setReleaseIndexCandidateSource(null)
+
+// 4. A lead (`idLead`: a row only the release index or the parent's AniDB id found) is taken after every row a host listed, and stays
+// one only while no host lists the same torrent. Real pools of the full-9a17c728 run (untrusted-last fixture).
+const pools = JSON.parse(fs.readFileSync(new URL('./untrusted-last.fixture.json', import.meta.url), 'utf8')).shows
+const settings = { ...DEFAULT_SEASONAL, enabled: true, autoGrab: true, allowUntrustedDownloads: true, allowRemake: true, autoGrabSize: 'standard',
+  groupPriority: 'equivalent', adult: 'hentai', usenet: { ...DEFAULT_SEASONAL.usenet, enabled: false } }
+const pickFrom = (pool, target) => pickAcceptableRelease(structuredClone(pool), target, settings, { packSizeBySelectedFiles: true })
+let reordered = 0
+for (const { audit, target, pool } of pools) {
+  const plain = await pickFrom(pool, target)
+  if (!plain.ok) continue
+  const asLead = pool.map((row) => row.infoHash === plain.item.infoHash ? { ...row, idLead: true } : row)
+  const led = await pickFrom(asLead, target)
+  assert.equal(led.ok, true, audit)
+  // Another listed row wins wherever one is acceptable; with none, the lead is still taken.
+  if (led.item.infoHash !== plain.item.infoHash) reordered++
+  else assert.ok(led.item.idLead, `${audit}: the lead is taken only as the last tier`)
+  const allLeads = await pickFrom(pool.map((row) => ({ ...row, idLead: true })), target)
+  assert.equal(allLeads.ok, true, `${audit}: leads alone are still walked`)
+  assert.equal(await hasAcceptableRelease(structuredClone(pool.map((row) => ({ ...row, idLead: true }))), target, settings, {}), false,
+    `${audit}: a lead never ends discovery`)
+}
+assert.ok(reordered >= 1, 'a real pool where the lead copy of the pick yields to a listed row')
+const lead = { title: 'Lead - 01', infoHash: 'e'.repeat(40), idLead: true, link: 'https://nyaa.si/download/9.torrent' }
+const hostCopy = { title: '[Grp] Show - 01', infoHash: 'e'.repeat(40), link: 'https://feed.example/x.torrent', trusted: true }
+assert.equal(mergeByHash([hostCopy], [lead])[0].idLead, undefined, 'a host lists it: no longer a lead')
+assert.equal(mergeByHash([lead], [hostCopy])[0].idLead, undefined)
+assert.equal(mergeByHash([lead], [{ ...lead, title: 'Lead - 01 v2' }])[0].idLead, true, 'two leads stay a lead')
 
 console.log('release-index-search selftest: ok')

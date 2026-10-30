@@ -1008,13 +1008,14 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     ...(answerDriven ? { answerDriven: true } : {})
   }
 
-  // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected). Merged
-  // last, so a copy a host already returned keeps that host's richer row; the name stage and the walk's file proof decide the rest.
-  const indexRows = releaseIndexSearchRows(target)
+  // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected): only
+  // torrents no host returned (a host's copy keeps its own row untouched), each a lead the picker takes after every listed row
+  // (`idLead`). The name stage and the walk's file proof decide them.
+  const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
+  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
   if (indexRows.length) {
-    const before = items.length
-    items = mergeByHash(items, indexRows)
-    waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: items.length - before })
+    items = [...items, ...indexRows]
+    waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
   }
 
   // Revive dead torrents via Newznab info_hash= (same release as NZB). One pass now
@@ -1334,7 +1335,7 @@ async function fetchHost (host, target, ctx) {
       const routeRows = () => mergeByHash(mergeByHash(
         mergeByHash(completed.torznab?.items || [], completed.eid?.items || []),
         markEpisodeAddressed(completed.aid?.items || [], target, ep)
-      ), completed.parent?.items || [])
+      ), parentRows())
       // Keep each finished route while its peers are still in flight. The aid route
       // can answer in 100ms while eid exhausts the host budget; those rows remain
       // useful to production, with the host still explicitly marked timed out.
@@ -1347,7 +1348,7 @@ async function fetchHost (host, target, ctx) {
         completed[route] = response
         if (Array.isArray(ctx.partial) && !deadlineExpired()) {
           const rows = route === 'title'
-            ? mergeByHash(mergeByHash(completed.torznab?.items || [], completed.title?.items || []), completed.parent?.items || [])
+            ? mergeByHash(mergeByHash(completed.torznab?.items || [], completed.title?.items || []), parentRows())
             : routeRows()
           ctx.partial.splice(0, ctx.partial.length, ...rows)
         }
@@ -1378,6 +1379,8 @@ async function fetchHost (host, target, ctx) {
        * extra's own id routes are empty, which they always are here).
        */
       const parentAid = !target.anidbAid && Number(target.extrasParentAnidbAid) > 0 ? Number(target.extrasParentAnidbAid) : null
+      /** The parent route's rows, each a lead the picker takes after every row the target's own routes and hosts return (`idLead`). */
+      const parentRows = () => (completed.parent?.items || []).map((row) => ({ ...row, idLead: true }))
       /**
        * The episode and series endpoints return disjoint sets, so both are asked every
        * time rather than one falling back to the other.
@@ -1415,7 +1418,7 @@ async function fetchHost (host, target, ctx) {
         onResponse: keepPartial('title')
       })
       if (deadlineExpired()) return []
-      return mergeByHash(mergeByHash(torznabItems, titled), completed.parent?.items || [])
+      return mergeByHash(mergeByHash(torznabItems, titled), parentRows())
     }
     case 'torrentio': {
       const ep = ctx.ep || target.nextEpisode

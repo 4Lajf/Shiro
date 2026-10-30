@@ -47,6 +47,8 @@ try {
   assert.ok(calls.some((opts) => opts.title), 'the title route is still asked')
   assert.deepEqual(rows.map((row) => row.infoHash), [titled.infoHash, pack.infoHash])
   assert.notEqual(rows[1].episodeAddressed, true)
+  assert.equal(rows[1].idLead, true, "a lead: taken after every row the extra's own routes and hosts return")
+  assert.notEqual(rows[0].idLead, true)
   // A target with an AniDB id of its own never asks the parent.
   calls.length = 0
   await fetchHostForTest('animetosho', { ...target, anidbAid: 5000 }, {})

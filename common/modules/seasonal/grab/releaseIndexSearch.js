@@ -59,7 +59,9 @@ export function releaseIndexSearchRows (target) {
       leechers: null,
       size: Number.isFinite(size) && size > 0 ? size : '',
       pubDate: typeof row?.uploaded === 'string' ? row.uploaded : '',
-      releaseIndex: true
+      releaseIndex: true,
+      // Found by id only: taken after every row a host listed (`idLead` in pick.js).
+      idLead: true
     }))
   }
   return out
