@@ -47,7 +47,8 @@ const inspections = new Map([
   assert.deepEqual(sanitizePossiblyInaccurate(app), app)
   assert.equal(possiblyInaccurateWhy('files_unproven', app[0].uncertainties),
     'AutoGrab opened its file list and could not prove it holds this episode (unclear: season numbering, identity or episode).')
-  assert.equal(possiblyInaccurateWhy('oversized_unproven', []), 'Larger than your size setting, and its file list did not prove this episode.')
+  assert.equal(possiblyInaccurateWhy('oversized_unproven', []), "AutoGrab opened this pack's file list and could not prove it holds this episode.")
+  assert.ok(!/size/i.test(possiblyInaccurateWhy('oversized_unproven', [])), 'size is never the reason')
   assert.deepEqual(sanitizePossiblyInaccurate([{ ...app[0], uncertainties: ['ok_code', 'Bad Code', 7, 'ok_code'] }])[0].uncertainties, ['ok_code', '7'])
 }
 
