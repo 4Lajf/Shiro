@@ -254,7 +254,7 @@ const inspectionFor = (item, target, files, verdict = null) => {
   return { manifest, deliveryPlan: inspected.delivery.deliveryPlan, deliverySelectedFileIndexes: inspected.delivery.selectedFileIndexes,
     deliveryWholePackFallback: inspected.delivery.wholePackFallback, verification: verdict ? { ...inspected.verification, verdict } : inspected.verification }
 }
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v18')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v19')
 {
   const ledger = { packSizeBySelectedFiles: true }
   let calls = 0

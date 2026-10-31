@@ -400,6 +400,8 @@ async function processTargetBody (target, settings, opts, stats) {
       // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
       sizeOrdersOnly: true,
       stopOnDeliverable: true,
+      // Stop early only on a counted live swarm of known size within the setting (pick.js `stopOnLiveInBand`).
+      stopOnLiveInBand: true,
       // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
       nzbFilesPending: true,
       // The screen reads the NZB itself, proves and selects a post by its files and downloads that selection, so an NZB is sized
@@ -515,6 +517,8 @@ async function processTargetBody (target, settings, opts, stats) {
           // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
           sizeOrdersOnly: true,
           stopOnDeliverable: true,
+          // Stop early only on a counted live swarm of known size within the setting (pick.js `stopOnLiveInBand`).
+          stopOnLiveInBand: true,
           nzbFilesPending: true,
           usenetFileProof: true,
           nzbManifestPending: true
@@ -664,9 +668,13 @@ async function processTargetBody (target, settings, opts, stats) {
     // every weaker release (verifiedSelection.js v18): unknown seeders count normally.
     uncountedStands: true,
     stopOnDeliverable: true,
+    // Stop early only on a counted live swarm of known size within the setting (pick.js `stopOnLiveInBand`).
+    stopOnLiveInBand: true,
     // A release the walk set aside for size whose files verified and whose swarm counted a seeder is its delivery when nothing
     // else counted delivers (verifiedSelection.js v16): big releases go last, never out.
     oversizeProvenReturn: true,
+    // A transient failure holds back every weaker release, not only one of lower standing (verifiedSelection.js v19).
+    holdEveryWeaker: true,
     nzbFilesPending: true,
     usenetFileProof: true,
     nzbManifestPending: true
