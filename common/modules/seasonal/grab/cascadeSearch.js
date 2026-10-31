@@ -23,6 +23,7 @@ import { torrentSizeFromSeadexFiles } from './curatedSize.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
+import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { NYAA_UNAVAILABLE_REASON } from './nyaaRetry.js'
 import Debug from 'debug'
 
@@ -1104,6 +1105,17 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   await settleNyaa()
   if (nyaaHealth.failures.length) return nyaaDeferred(waveEGate)
 
+  // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected), once
+  // every wave has answered: only torrents no host returned, so a host's copy keeps its own row (link, existence route) untouched,
+  // each a lead the picker takes from only once the listed rows give nothing (`idLead`). The name stage and the walk's file proof
+  // decide them.
+  const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
+  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
+  if (indexRows.length) {
+    items = [...items, ...indexRows]
+    waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
+  }
+
   // Single final rank/pick after all scheduled waves (+ rematch). Prefer English;
   // when that pool is empty, pickAcceptableRelease may approve RAW / any language
   // from the 1_0 fallback rows still sitting in `items`.
@@ -1329,10 +1341,10 @@ async function fetchHost (host, target, ctx) {
        * release (mirrors and their trust level, group, resolution, batch flag) win while
        * keeping the higher trust of the two.
        */
-      const routeRows = () => mergeByHash(
+      const routeRows = () => mergeByHash(mergeByHash(
         mergeByHash(completed.torznab?.items || [], completed.eid?.items || []),
         markEpisodeAddressed(completed.aid?.items || [], target, ep)
-      )
+      ), parentRows())
       // Keep each finished route while its peers are still in flight. The aid route
       // can answer in 100ms while eid exhausts the host budget; those rows remain
       // useful to production, with the host still explicitly marked timed out.
@@ -1345,7 +1357,7 @@ async function fetchHost (host, target, ctx) {
         completed[route] = response
         if (Array.isArray(ctx.partial) && !deadlineExpired()) {
           const rows = route === 'title'
-            ? mergeByHash(completed.torznab?.items || [], completed.title?.items || [])
+            ? mergeByHash(mergeByHash(completed.torznab?.items || [], completed.title?.items || []), parentRows())
             : routeRows()
           ctx.partial.splice(0, ctx.partial.length, ...rows)
         }
@@ -1368,6 +1380,17 @@ async function fetchHost (host, target, ctx) {
        */
       const torznab = animetoshoTorznabRequest(target, ep)
       /**
+       * An extra AniDB keeps as its parent's S-episode has no id of its own, so its releases (and the parent's packs that hold it)
+       * sit under the parent's id: `C³ Special` <- `C3 - Cube x Cursed x Curious (BD)`, `Kobayashi-san Chi no ○○ Dragon` <-
+       * `[RH] Kobayashi-san Chi no OO Dragon`, neither reachable by the extra's MAL id or title. Those rows are the parent's
+       * series, so nothing marks them episode-addressed: the name stage refuses the parent's own episodes and the walk's file
+       * proof decides a pack, as for any row. They merge last, and they never stand in for the title route (asked only when the
+       * extra's own id routes are empty, which they always are here).
+       */
+      const parentAid = !target.anidbAid && Number(target.extrasParentAnidbAid) > 0 ? Number(target.extrasParentAnidbAid) : null
+      /** The parent route's rows, each a lead the picker takes after every row the target's own routes and hosts return (`idLead`). */
+      const parentRows = () => (completed.parent?.items || []).map((row) => ({ ...row, idLead: true }))
+      /**
        * The episode and series endpoints return disjoint sets, so both are asked every
        * time rather than one falling back to the other.
        *
@@ -1385,6 +1408,9 @@ async function fetchHost (host, target, ctx) {
           : null,
         target.anidbAid
           ? SEASONAL.searchAnimetosho({ aid: target.anidbAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('aid')).catch(routeFailure)
+          : null,
+        parentAid
+          ? SEASONAL.searchAnimetosho({ aid: parentAid, limit: 100, deadlineAt: ctx.deadlineAt }).then(keepPartial('parent')).catch(routeFailure)
           : null
       ])
       const torznabItems = completed.torznab?.items || []
@@ -1401,7 +1427,7 @@ async function fetchHost (host, target, ctx) {
         onResponse: keepPartial('title')
       })
       if (deadlineExpired()) return []
-      return mergeByHash(torznabItems, titled)
+      return mergeByHash(mergeByHash(torznabItems, titled), parentRows())
     }
     case 'torrentio': {
       const ep = ctx.ep || target.nextEpisode

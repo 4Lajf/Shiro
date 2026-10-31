@@ -106,9 +106,10 @@ await ok('a hash the pool already holds an NZB of is not asked again; at most MA
   ['b'.repeat(40), 'd'.repeat(40)])
 })
 
-await ok('profiles v30 and v43 ask; v28 and v34 records keep the v1 shape and ask nothing', async () => {
+await ok('profiles v30, v43 and v44 ask; v28 and v34 records keep the v1 shape and ask nothing', async () => {
   assert.equal(usenetFallbackDeadHashLookups(PROFILE), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v43'), true)
+  assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v44'), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v28'), false)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v34'), false)
   const record = await probe({ deadHashes: null })

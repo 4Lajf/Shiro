@@ -542,8 +542,9 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       claimedEpisode: !!ledger.isClaimed?.(target.anilistId, target.nextEpisode)
     })
     if (!verdict.ok) continue
-    // An untrusted row taken only after every trusted one never ends discovery: a later query may still find a trusted copy.
-    if (verdict.untrustedLast) continue
+    // An untrusted row taken only after every trusted one never ends discovery: a later query may still find a trusted copy. Nor
+    // does a row only an id lead found (`idLead`), which the picker takes after every listed one.
+    if (verdict.untrustedLast || item.idLead === true) continue
     if (deliverableOnly && (!mayBeTrusted(item) || (preferredRes && !matchesPreferredResolution(item.title, parsed, preferredRes)))) continue
     // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
     const candidate = toRankCandidate(item, parsedForFilter, {
@@ -581,6 +582,31 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  * @param {{ isSeenHash?: (h: string) => boolean, isClaimed?: (id: number, ep: number) => boolean, preferDelivery?: 'auto' | 'torrent' | 'usenet', confirmListingZeros?: boolean, confirmListingZerosPublic?: boolean, sizeBandUnits?: 'binary' | 'decimal', packSizeBySelectedFiles?: boolean, oversizeWalkProof?: boolean, selectedFilesOverBand?: string[], selectedFilesVerified?: string[], selectedFilesBytesPerEpisode?: Record<string, number>, [key: string]: any }} [ledger]
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
+  /**
+   * Rows only an id lead found (`idLead`: the parent's AniDB id, the release index) are picked from only when the rows the
+   * target's own routes and hosts listed give nothing: not in the same pool, where they would change what the listed rows are
+   * judged against (an English lead ends the fallback-language pass that took a listed RAW, a lead `v2` supersedes a listed
+   * `v1`). A show its own search serves keeps that search's pick; once the walk has refused or exhausted every listed row, the
+   * leads are picked from alone. The skips of both passes are reported.
+   */
+  const pool = Array.isArray(items) ? items : []
+  const leads = pool.filter((item) => item?.idLead === true)
+  if (!leads.length || leads.length === pool.length) return pickFromPool(items, target, settings, ledger)
+  const listed = await pickFromPool(pool.filter((item) => item?.idLead !== true), target, settings, ledger)
+  if (listed.ok) return listed
+  const led = await pickFromPool(leads, target, settings, ledger)
+  const skips = [...(listed.skips || []), ...(led.skips || [])]
+  return led.ok ? { ...led, skips } : { ...listed, skips }
+}
+
+/**
+ * One pool's pick (`pickAcceptableRelease` without the id-lead split).
+ * @param {import('./types.js').NyaaItem[]} items
+ * @param {import('./types.js').GrabTarget} target
+ * @param {any} settings
+ * @param {any} ledger
+ */
+async function pickFromPool (items, target, settings, ledger) {
   const seederScrapes = []
   const result = await pickRelease(items, target, settings, ledger, seederScrapes)
   if (seederScrapes.length) result.pick = { ...result.pick, seederScrapes }

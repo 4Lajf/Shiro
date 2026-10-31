@@ -239,9 +239,13 @@ const { selectVerifiedRelease } = await import('../../common/modules/seasonal/gr
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
 // (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
 const { setReleaseIndexProofSource } = await import('../../common/modules/seasonal/grab/releaseIndexProof.js')
+const { setReleaseIndexCandidateSource } = await import('../../common/modules/seasonal/grab/releaseIndexSearch.js')
 if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
   const releaseIndexSnapshot = JSON.parse((await import('node:fs')).readFileSync(process.env.SHIRU_RELEASE_INDEX_SNAPSHOT, 'utf8'))
   setReleaseIndexProofSource((target) => releaseIndexSnapshot.releases?.[`${Number(target?.anilistId)}:${Number(target?.nextEpisode)}`] || [])
+  // Its search rows (releaseIndexSearch.js): the snapshot's `candidates`, the index's attributed releases (tiers 1, 2 and 5) of the
+  // same (AniList id, episode). A snapshot without them adds none.
+  setReleaseIndexCandidateSource((target) => releaseIndexSnapshot.candidates?.[`${Number(target?.anilistId)}:${Number(target?.nextEpisode)}`] || [])
 }
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
@@ -528,7 +532,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // pool holds no NZB of (`nzb-fallback-v2`, `strict-usenet-fallback-v2`): a nyaa-only torrent never brought Anime Tosho's post of
 // the same files into the pool.
 // v43 (v35-v42 belong to other branches): v34 with v30's NZB fallback.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v43'
+// v44: v43 with the id-search routes (the parent's AniDB id at Anime Tosho, the release index's answers): rows only an id
+// lead found (`idLead`) are picked from after every listed row gives nothing; pool projection strict-candidate-pool-v3.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v44'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -537,7 +543,8 @@ const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // picker replay must receive every item property that can affect merging, acceptance,
 // hydrate routing, or ranking, without silently normalising an unknown swarm count into a
 // different semantic value. Bump it whenever that replay contract changes.
-const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v2'
+// v3: rows carry `idLead` (found only by an id lead: the parent's AniDB id, the release index; pick.js takes them last).
+const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v3'
 const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_FANSUB_STORAGE_KEY = 'seasonalFansubGroups'
@@ -4453,6 +4460,7 @@ function buildTarget (entry, mappings, episode, {
     extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
     anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
     anidbEid: anidbEid ?? undefined,
+    extrasParentAnidbAid: EPISODE_MAPPING.extrasParentAnidbAid(entry, mappings, parentMappings) ?? undefined,
     episodeAirDate: calendar.episodeAirDate ?? undefined,
     followingAirDate: calendar.followingAirDate ?? undefined,
     startAirDate: calendar.startAirDate ?? undefined,
@@ -4707,7 +4715,9 @@ function strictCandidateRecord (item) {
       fileIdx: item?.fileIdx != null && Number.isInteger(Number(item.fileIdx)) ? Number(item.fileIdx) : null,
       fileIdxPath: strictCandidateScalar(item?.fileIdxPath),
       fileIdxSource: strictCandidateScalar(item?.fileIdxSource),
-      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict)
+      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict),
+      // A row only an id lead found: the picker takes from it only once the listed rows give nothing (pick.js).
+      idLead: item?.idLead === true
     }
 }
 
@@ -5621,7 +5631,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v43')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v44')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
@@ -7886,6 +7896,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
   'common/modules/seasonal/grab/releaseIndexProof.js',
+  'common/modules/seasonal/grab/releaseIndexSearch.js',
   // Canonical names and the alias-ownership check decide identity verdicts.
   'common/modules/seasonal/grab/aliasOwnership.js',
   'common/modules/seasonal/grab/catalogReference.js',
