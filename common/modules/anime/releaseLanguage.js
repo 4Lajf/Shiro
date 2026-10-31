@@ -172,7 +172,7 @@ export function detectReleaseLanguage (title) {
   // [US][BR][MX][ES]…[RU]`, `[EN-US][ES-LA][PT-BR]`, `[EN]`. Without this the list's other codes
   // (`[RU]`, `[PL]`, `PT-BR`) folded releases that carry English subtitles (owner C4: fold only on
   // evidence of no English sub). Found reading the bracket-code titles of the 91afc4db replay.
-  if (ENGLISH_CODE_RX.test(t)) return null
+  if (namesEnglishCode(t)) return null
   for (const [code, re] of LANGUAGE_TAGS) {
     if (re.test(t)) return code
     // Script sits where the bare-ideograph rule did: after every Chinese tag, before Korean.
@@ -201,6 +201,16 @@ export function detectReleaseLanguage (title) {
 
 /** English as a code: `[US]`, `[UK]`, `[EN]` alone in a bracket, or `EN-US` / `EN-GB` as a list item. */
 const ENGLISH_CODE_RX = /[[(]\s*(?:US|UK|EN)\s*[\])]|(?:^|[\s[(,|/+&_.-])EN-(?:US|GB)(?=$|[\s\]),|/+&_.-])/i
+/**
+ * `EN` among other codes in a bracket holding nothing but codes: geckyzz's `DUAL-AUD (JA EN)`
+ * and `DUAL (EN FR/VOSTFR)`. Upper case only, and every other item must be a code too, so
+ * `[EN ROUTE]` or the French "en" of a title never reads as English. Found in the replay of
+ * 418f4216: the 18-seeder `DUAL (EN FR/VOSTFR)` episode still read French, so a 1-seeder
+ * `DUBBED (EN)` copy went first.
+ */
+const EN_CODE_LIST_RX = /[[(]\s*(?:(?:[A-Z]{2,3}(?:-[A-Z]{2})?|VOSTFR|VOSTA)[\s,/+&|;]+)*EN(?:-(?:US|GB))?(?:[\s,/+&|;]+(?:[A-Z]{2,3}(?:-[A-Z]{2})?|VOSTFR|VOSTA))*\s*[\])]/
+/** @param {string} t */
+const namesEnglishCode = (t) => ENGLISH_CODE_RX.test(t) || EN_CODE_LIST_RX.test(t)
 
 /**
  * Two-letter codes that stand for a subtitle language when they fill a bracket alone. Not JP
@@ -264,7 +274,7 @@ const EXPLICIT_ENGLISH_RX = /(?:^|[\s[(_./+,:;|&-])(?:ENG|English|Eng(?:lish)?[\
  */
 const EN_LISTED_RX = /(?<=[[(,|&+/:;]\s*)EN(?:-US)?(?=\s*[\]),|&+/;])/
 /** @param {string} t */
-const namesEnglish = (t) => EXPLICIT_ENGLISH_RX.test(t) || EN_LISTED_RX.test(t) || ENGLISH_CODE_RX.test(t)
+const namesEnglish = (t) => EXPLICIT_ENGLISH_RX.test(t) || EN_LISTED_RX.test(t) || namesEnglishCode(t)
 /** "Multi-Sub" releases carry every common track, English first among them. */
 const MULTI_SUB_RX = /(?:^|[\s[(_./+,-])(?:Multi[\s_.-]?Subs?|MultiSubs?|Multiple[\s_.-]Subtitles?)(?:$|[\s\])_./+,-])/i
 /** Japanese plus an English dub, in the English scene's own vocabulary. */

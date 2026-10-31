@@ -344,7 +344,10 @@ console.log('re-audit follow-ups 2026-10-31 (A2, A4, B5, C4)')
     '[Erai-raws] Kanojo Okarishimasu 2nd Season - 05 [1080p][Multiple Subtitle] [US][BR][MX][ES][SA][FR][DE][IT][RU]',
     '[Erai-raws] Boku no Hero Academia (ONA) - 01 [1080p][Multiple Subtitle] [US][BR][MX][ES][IT]',
     '[Erai-raws] Detective Conan - Zero no Tea Time - 01 ~ 06 [720p][Multiple Subtitle] [US][BR][MX][ES][SA][FR][DE][IT][RU][JP][PT][PL]',
-    '[Crocante] Girls und Panzer Saishuushou - 03 (1080p) [x264][EN-US][ES-LA][PT-BR][FR].mkv'
+    '[Crocante] Girls und Panzer Saishuushou - 03 (1080p) [x264][EN-US][ES-LA][PT-BR][FR].mkv',
+    // EN inside a list of codes (the 418f4216 replay: this 18-seeder episode read French, so a 1-seeder dub led).
+    '[geckyzz] Unexpectedly Naughty Fukami S01E01 | Yatara Yarashii Fukami-kun (2025) [UNCENSORED, OVEIL.WEB-DL 1280x720 AVC 8bit, AAC 2.0 DUAL-AUD (JA EN), DUAL (EN FR/VOSTFR)][EC7FD23D]',
+    '[geckyzz] Show - S01E01 [OVEIL.WEB-DL 1080P AVC, AAC 2.0, DUAL (EN FR)]'
   ]) {
     assert.equal(detectReleaseLanguage(t), null, t)
     assert.equal(statedReleaseLanguage(t), null, t)
@@ -353,6 +356,8 @@ console.log('re-audit follow-ups 2026-10-31 (A2, A4, B5, C4)')
   assert.equal(detectReleaseLanguage('[GendaI] Ikkitousen Xtreme Xecutor [ES] - 01'), 'es')
   assert.equal(detectReleaseLanguage('[Pokémon Fansub] Pocket Monsters Advanced Generation 057 VOSTFR (FR)'), 'fr')
   assert.equal(detectReleaseLanguage('[Nisemono-Subs] Hiiro no Kakera - 01 [720p][PL]'), 'pl')
+  assert.equal(detectReleaseLanguage('[geckyzz] Show - S01E01 [MDON.WEB-DL 720p, HARD SUB (FR (VOSTFR))]'), 'fr')
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [EN ROUTE] VOSTFR'), 'fr', 'a word after EN is no code list')
   passed++
   console.log('  ok  A2 pack span, A4 health over size, B5 weak swarms, C4 bracket codes')
 }
