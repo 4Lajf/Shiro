@@ -534,9 +534,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v43 (v35-v42 belong to other branches): v34 with v30's NZB fallback.
 // v44: v43 with the id-search routes (the parent's AniDB id at Anime Tosho, the release index's answers): rows only an id
 // lead found (`idLead`) are picked from after every listed row gives nothing; pool projection strict-candidate-pool-v3.
-// v45: v44 with verified-selection-v19 (a transient failure holds back every weaker release, `holdEveryWeaker`) and a ladder
+// v48: v44 with verified-selection-v19 (a transient failure holds back every weaker release, `holdEveryWeaker`) and a ladder
 // that stops early only on a release of known in-band size with counted live seeders (`stopOnLiveInBand`).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v45'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v48'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5104,7 +5104,7 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             sizeOrdersOnly: true,
             // v34: the ladder and Wave E stop only on a trusted release at the preferred resolution the user's filters accept.
             stopOnDeliverable: true,
-            // v45: and only on a counted live swarm of known in-band size.
+            // v48: and only on a counted live swarm of known in-band size.
             stopOnLiveInBand: true,
             scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, { source })
           },
@@ -5473,7 +5473,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     oversizeWalkProof: true,
     oversizeProvenReturn: true,
     sizeOrdersOnly: true,
-    // v45: a transient failure holds back every weaker release (walk v19).
+    // v48: a transient failure holds back every weaker release (walk v19).
     holdEveryWeaker: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
@@ -5637,7 +5637,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v45')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v48')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

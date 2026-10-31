@@ -512,7 +512,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   const acceptTarget = deliverableOnly ? target : rankingTarget(target)
   const preferredRes = deliverableOnly ? (target.resolution || userSettings.resolution || '') : ''
   /**
-   * And only on one whose availability and size are known (`ledger.stopOnLiveInBand`, profile v45): its seeders counted and
+   * And only on one whose availability and size are known (`ledger.stopOnLiveInBand`, profile v48): its seeders counted and
    * live (an uncounted swarm is no find; `aliveRank` lets it through), and its size known and at or under the setting (an
    * unknown size may be anything). Such a row is a lead: the next tier is asked.
    */

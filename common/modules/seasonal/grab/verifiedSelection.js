@@ -116,7 +116,7 @@ import { nzbVariant } from './nzbVariant.js'
 // the proven set-aside return. Such an attempt reads `stronger_release_pending`, and a walk that delivers nothing for it ends
 // `stronger_release_pending` (its natural ending in `continuationReason`), so the next poll retries the stronger release.
 // Releases of the same standing still deliver.
-// v19 (v18 is unproven-stronger's): under `ledger.holdEveryWeaker` (benchmark profile v45) the hold covers every release weaker
+// v19 (v18 is unproven-stronger's): under `ledger.holdEveryWeaker` (benchmark profile v48) the hold covers every release weaker
 // than one whose attempt ended transiently, not only one of lower standing: weaker is ranked below it by the picker's own
 // comparator (`rankedBelowPending`: identity, standing, size order, MKV, score; `standingOrder`, the size preference in megabytes).
 // Only a release the comparator cannot tell from it (a tie) still delivers; the next poll retries the stronger one.
