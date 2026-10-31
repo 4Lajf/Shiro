@@ -465,9 +465,24 @@ function releaseHasUnanchoredSingleWordAlias (identityTitle, target) {
 }
 
 /**
+ * Whether a release line names the target by one of its own titles exactly, punctuation and all (`... | Gintama.` for `Gintama.`), as a
+ * part of its own (an alias segment), that no related work bears, and names no related work by a title of its own.
+ * @param {string} release
+ * @param {any} target
+ */
+function namesExactOwnTitle (release, target) {
+  const written = (title) => String(title || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+  const related = new Set(relatedOf(target).flatMap((relation) => titlesOf(relation)).map(written).filter(Boolean))
+  const own = new Set([target?.title, target?.english, target?.displayTitle, ...(target?.rawSearchTitles || []), ...(target?.nativeTitles || [])]
+    .map(written).filter((title) => title.length >= 3 && !related.has(title)))
+  const segments = releaseAliasSegments(release).map(written)
+  return segments.some((segment) => own.has(segment)) && !segments.some((segment) => related.has(segment))
+}
+
+/**
  * @param {import('./types.js').ParsedRelease} parsed
  * @param {import('./types.js').GrabTarget} target
- * @param {{ seadex?: boolean, host?: string, releaseTitle?: string }} [opts]
+ * @param {{ seadex?: boolean, host?: string, releaseTitle?: string, sourceAnilistId?: number }} [opts]
  * @returns {Promise<{ ok: true, episode: number } | { ok: false, reason: import('./types.js').SkipReason }>}
  */
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
@@ -490,7 +505,7 @@ export async function resolveReleaseToTarget (parsed, target, opts = {}) {
     ? null
     // `episodeAddressed` belongs in the key: the same release can arrive both from the
     // episode endpoint and from the series one, and the two get different answers.
-    : `${opts.host || ''}|${opts.seadex ? 1 : 0}|${opts.episodeAddressed ? 1 : 0}|${opts.pubDate || ''}|${parsed?.animeTitle || ''}|${opts.releaseTitle || parsed?.raw?.file_name || ''}`
+    : `${opts.host || ''}|${opts.seadex ? 1 : 0}|${Number(opts.sourceAnilistId) || ''}|${opts.episodeAddressed ? 1 : 0}|${opts.pubDate || ''}|${parsed?.animeTitle || ''}|${opts.releaseTitle || parsed?.raw?.file_name || ''}`
   if (cacheKey) {
     const perTarget = RESOLVE_CACHE.get(target)
     const hit = perTarget?.get(cacheKey)
@@ -521,6 +536,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     parsed = { ...parsed, episodeNumber: extraSeries ? String(extraSeries.episode) : undefined }
   }
   const seadex = !!(opts.seadex || opts.host === 'seadex')
+  // SeaDex's lookup for this very entry: its rows keep the AniList id they were asked for.
+  const seadexPinned = seadex && Number(opts.sourceAnilistId) > 0 && Number(opts.sourceAnilistId) === Number(target?.anilistId)
   // AniDB episode ids pin the episode, so numbering drift is expected and safe to ignore. They do NOT prove the series: upstream id
   // mappings can point at the wrong entry, so AnimeTosho still has to satisfy the title check.
   //
@@ -997,11 +1014,19 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // the catalog name alone gives it (`targetInstallment`: `GANTZ Season 2` of `GANTZ 2`, its one serial prequel `GANTZ`).
   const catalogSeason = otherSeason && (Number(target.seasonHint) > 0
     ? catalogOwnSeason(target, releaseSeason, single) : releaseSeason > 1 && releaseSeason === targetInstallment(target))
-  // `Gintama Season 8` for `Gintama.` (AniList's fourth season, TVDB's eighth): the season the target's own TVDB mapping gives it, where
-  // no related work answers to a name of that season nor owns a name keyed to it. A season mapping of 1 (TVDB numbering on) is the
-  // continuous-numbering waivers' above. The files still prove the episode.
+  // `Gintama Season 8 | Gintama.` for `Gintama.` (AniList's fourth season, TVDB's eighth): the season the target's own TVDB mapping gives
+  // it stands for its own only where the row is tied to this very entry apart from its season word: SeaDex lists it under the target's
+  // id (`seadexPinned`), or it names the target by an own title of its, punctuation and all, that no related work bears, and names no
+  // related work (`namesExactOwnTitle`). TVDB counts specials and side series as seasons and splits cours its own way, so its number
+  // alone proves nothing. A number the line states must fit the target's run under that season; no related work may answer to a name of
+  // that season nor own a name keyed to it. A season mapping of 1 (TVDB numbering on) is the continuous-numbering waivers' above. The
+  // files still prove the episode.
   const mappedSeason = Number(target.mappedSeason)
+  const mappedFrom = Number(target.mappedEpisode) || 1
+  const statesInMappedRun = (n) => n == null || (n >= 1 && n <= Number(target.episodes)) || (n >= mappedFrom && n < mappedFrom + Number(target.episodes))
   const mappedSeasonOwn = otherSeason && mappedSeason > 1 && releaseSeason === mappedSeason && releaseStatesSeason && !span &&
+    (seadexPinned || namesExactOwnTitle(release, target)) && Number(target.episodes) > 0 &&
+    statesInMappedRun(field.single) && statesInMappedRun(field.lo) && statesInMappedRun(field.hi) &&
     !relatedOf(target).some((relation) => titlesOf(relation).some((title) => [explicitSeasonFromTitle(title), seasonTokenFromReleaseTitle(title)].includes(mappedSeason))) &&
     !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== Number(target.anilistId) && Number(String(owner?.key || '').split('|')[1]) === mappedSeason)
   if (otherSeason && !noOwnNumberingForSeason && (!partAligned || releaseStatesSeason) && !spanCoversTarget && (!episodeIdMatched || seasonIsExplicit) &&

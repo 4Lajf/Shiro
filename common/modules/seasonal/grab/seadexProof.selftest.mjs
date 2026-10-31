@@ -102,16 +102,28 @@ assert.ok(seadexKeyFiles(row('makenKiOva', '3536e98b8697'), fixtures.makenKiOva.
 // An entry whose episode count is unknown (an airing ONA) has no run to count.
 assert.deepEqual(seadexKeyFiles(row('gintama', '24be73035c1f'), { ...fixtures.gintama.target, episodes: null }), [])
 
-// 3. The name gate: a release stating the season the target's own TVDB mapping gives it passes to the file proof; not where a related
-// work answers to a name of that season, nor on a target mapped to another season.
+// 3. The name gate: the season the target's own TVDB mapping gives it (`Season 8` for AniList's `Gintama Season 4`) stands for its own
+// only on a row tied to this very entry apart from the season: SeaDex's listing for the target's id, or the line naming the target by an
+// own title exactly (`| Gintama.`, the full stop and all) and no related work. A number the line states must fit the target's run.
 {
-  const line = '[Sylvar] Gintama Season 8 (BD Remux 1080p x264 8-bit FLAC) | Gintama.'
-  const resolve = async (target) => resolveReleaseToTarget(await parseReleaseTitle(line), target, { host: 'nyaa', releaseTitle: line })
   const target = fixtures.gintama.target
-  assert.equal((await resolve(target)).ok, true)
+  const resolve = async (line, opts = {}, against = target) => resolveReleaseToTarget(await parseReleaseTitle(line), against, { host: 'nyaa', releaseTitle: line, ...opts })
+  const titled = '[Sylvar] Gintama Season 8 (BD Remux 1080p x264 8-bit FLAC) | Gintama.'
+  const bare = '[Sylvar] Gintama Season 8 (BD Remux 1080p x264 8-bit FLAC)'
+  assert.equal((await resolve(titled)).ok, true)
+  assert.equal((await resolve(bare, { seadex: true, sourceAnilistId: target.anilistId })).ok, true)
+  // TVDB's number alone, the franchise head without the target's own punctuation, or SeaDex's lookup for another entry: refused.
+  assert.equal((await resolve(bare)).ok, false)
+  assert.equal((await resolve(`${bare} | Gintama`)).ok, false)
+  assert.equal((await resolve(bare, { seadex: true, sourceAnilistId: 20996 })).reason, 'wrong_season')
+  // A number past the target's run under that season, or a line also naming a related work.
+  assert.equal((await resolve('[Grp] Gintama Season 8 - 13 | Gintama.')).ok, false)
+  const related = { ...target, relatedTitles: [...(target.relatedTitles || []), { id: 2, relationType: 'PREQUEL', format: 'TV', episodes: 51, year: 2015, titles: ['Gintama°'] }] }
+  assert.equal((await resolve(`${titled} | Gintama°`, {}, related)).reason, 'wrong_season')
+  // A related work answering to a name of that season, or a target TVDB maps to another season.
   const named = { ...target, relatedTitles: [...(target.relatedTitles || []), { id: 1, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2018, titles: ['Gintama Season 8'] }] }
-  assert.equal((await resolve(named)).reason, 'wrong_season')
-  assert.equal((await resolve({ ...target, mappedSeason: 7 })).reason, 'wrong_season')
+  assert.equal((await resolve(titled, {}, named)).reason, 'wrong_season')
+  assert.equal((await resolve(titled, {}, { ...target, mappedSeason: 7 })).reason, 'wrong_season')
 }
 
 console.log('seadexProof selftest: ok')

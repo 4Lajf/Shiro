@@ -471,6 +471,7 @@ export async function listForeignMatches (items, target) {
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
     const resolved = await resolveReleaseToTarget(parsed, target, {
       seadex,
+      sourceAnilistId: item.sourceAnilistId,
       host: item.host,
       episodeAddressed: item.episodeAddressed,
       releaseTitle: item.title,
@@ -517,7 +518,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
       continue
     }
     const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
+    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, sourceAnilistId: item.sourceAnilistId, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
     if (!resolved.ok || listingRefusal(item, target, { matchedEpisode: Number(resolved.episode) })) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
@@ -659,6 +660,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
       let resolved = await resolveReleaseToTarget(parsed, target, {
         seadex,
+        sourceAnilistId: item.sourceAnilistId,
         host: item.host,
         episodeAddressed: item.episodeAddressed,
         releaseTitle: item.title,
