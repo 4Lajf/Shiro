@@ -134,6 +134,7 @@ const FI = await import(R('common/modules/seasonal/grab/filters.js'))
 const AP = await import(R('common/modules/anime/anitomyParse.js'))
 const REL = await import(R('common/modules/seasonal/grab/relations.js'))
 const CUR = await import(R('common/modules/seasonal/grab/curatedSize.js'))
+const FT = await import(R('common/modules/seasonal/grab/fansubTier.js'))
 const GT = fs.existsSync(path.join(ROOT, 'common/modules/seasonal/grab/grabTarget.js')) ? await import(R('common/modules/seasonal/grab/grabTarget.js')) : null
 const { settings: globalSettings } = await import('@/modules/settings.js')
 
@@ -319,6 +320,8 @@ try {
       }
       if (!GT) rec.noBuilder = true
       rec.targets = Object.fromEntries(Object.entries(targets).map(([k, t]) => [k, brief(t)]))
+      // Shows where the per-group fansub follow-up can ask nyaa (the affected ids of a discovery change).
+      rec.knownFansubGroups = FT.fansubGroupsForShow([targets.probe.displayTitle, ...(targets.probe.titles || [])]).length
       const rel = row.strictReplay?.runtimeCache?.relations
       REL.resetRelationsCacheForTest(); CUR.resetCuratedSizeCacheForTest()
       if (rel?.artifactPath && fs.existsSync(path.join(CORPUS, rel.artifactPath))) REL.installRelationsSnapshotForReplay(JSON.parse(fs.readFileSync(path.join(CORPUS, rel.artifactPath), 'utf8')).snapshot)

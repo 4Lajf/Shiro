@@ -15,6 +15,12 @@ import sys
 from pathlib import Path
 
 
+# The shared judgement's wrong-show/episode refusals (the resolver's; every `listing:` conflict is one too). modalJudge.js
+# `MODAL_IDENTITY_UNPROVEN` is the rest: shown, never hidden.
+IDENTITY_JUDGEMENTS = {"resolve:no_match", "resolve:wrong_episode", "resolve:wrong_season", "resolve:wrong_sibling", "resolve:derivative_work",
+                       "accept:wrong_episode"}
+
+
 def rows_of(p: Path):
     if p.is_dir():
         p = p / "rows.jsonl.gz" if (p / "rows.jsonl.gz").exists() else p / "rows.jsonl"
@@ -134,6 +140,16 @@ def cross_run(a, ok):
     bd = sum(1 for r in withd if base.get(r["id"]) and r["delivered"][:12] in base[r["id"]].get("listedHashes", {}).get("old", []))
     nd = sum(1 for r in withd if r["delivered"][:12] in r.get("listedHashes", {}).get("new", []))
     print(f"  live deliveries listed: old modal {bd}/{len(withd)}, new modal {nd}/{len(withd)}")
+    # The owner's rule (2026-10-31): the modal hides a release only when the shared judgement calls it the wrong show or episode.
+    hidden = [x for x in dropped if not x["folded"]]
+    def why_new(x):
+        w = (x.get("why") or {}).get("new") or ""
+        return ":".join(w.split(" ")[0].split(":")[:2]) or "?"
+    judged = collections.Counter(why_new(x) for x in hidden)
+    not_identity = {k: v for k, v in judged.items() if not (k.startswith("listing:") or k in IDENTITY_JUDGEMENTS)}
+    print(f"  hidden (neither listed nor shown as possibly inaccurate): {len(hidden)}; new's reason: "
+          + ", ".join(f"{k} {v}" for k, v in judged.most_common(14)))
+    print(f"  hidden for a reason that is not a wrong-show/episode judgement: {sum(not_identity.values())} {not_identity}")
     if a.json:
         Path(a.json).with_name(Path(a.json).stem + "-cross.json").write_text(json.dumps({"dropped": dropped, "added": added}, ensure_ascii=False, indent=0), encoding="utf-8")
 
