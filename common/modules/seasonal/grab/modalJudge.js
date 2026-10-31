@@ -13,8 +13,7 @@ import { preferenceRank, compareReleaseCandidates, toRankCandidate, markSupersed
 import { sortEngineFromSettings, computeRankScore } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { normalizeTorrentId } from './torrentId.js'
-import { resolveReleaseToTarget } from './resolve.js'
-import { listingContradiction } from './pick.js'
+import { judgeRelease } from './identity.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
@@ -136,18 +135,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       return { item, reject: 'parse' }
     }
 
-    const resolved = await resolveReleaseToTarget(parsed, target, {
-      seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
-      sourceAnilistId: item.sourceAnilistId,
-      host: item.host,
-      episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title,
-      pubDate: item.pubDate
-    })
-    // The same listing contradiction the picker consults (`listingContradiction`).
-    const contradiction = resolved.ok ? listingContradiction(item, target) : null
-    if (!resolved.ok || contradiction) {
-      return { item, parsed, reject: contradiction || resolved.reason || 'no_match' }
+    // The one identity judgement the picker asks (`judgeRelease`), with the listing's contradiction alone: the user chooses here.
+    const resolved = await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'modal' })
+    if (!resolved.ok) {
+      return { item, parsed, reject: resolved.reason || 'no_match' }
     }
 
     const parsedForFilter = { ...parsed, episodeNumber: resolved.episode }

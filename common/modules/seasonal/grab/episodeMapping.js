@@ -127,10 +127,12 @@ export function resolveSeasonHint (media, mappings, episode) {
     const season = stripSeasonWords(title).season
     const roman = /\s(II|III|IV|V|VI|VII|VIII|IX|X)(?=\s*$|\s*[-–~[(])(?![-–]\p{L})/iu.exec(title)
     if (!season || !roman || stripSeasonWords(title.replace(roman[0], ' ')).season) return season
+    // Nor where the numeral is the work's name (`titleNumeralIsShowName`: `Combattler V`, every form carrying it, no prequel).
+    if (titleNumeralIsShowName(media, roman[1])) return null
     return roman[1] === roman[1].toUpperCase() && !(fromMap && season - fromMap > 1) ? season : null
   }
   const fromTitle = titleSeason(romaji) || titleSeason(english) || null
-  if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle) && !titleNumeralIsShowName(media?.id)) {
+  if (fromTitle && fromTitle > 1 && (!fromMap || fromMap < fromTitle)) {
     return fromTitle
   }
   if (format === 'OVA' || format === 'ONA' || format === 'SPECIAL' || format === 'MUSIC') {

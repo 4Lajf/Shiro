@@ -36,7 +36,6 @@ import {
   nativeTitlesFor,
   titlesFromAniMappings
 } from '../common/modules/seasonal/grab/titleNormalize.js'
-import { shouldSearchUntagged } from '../common/modules/seasonal/grab/showAliases.js'
 import {
   absoluteFromMappings,
   allowedSearchEpisodes,
@@ -436,7 +435,7 @@ function fixtureTargetSnapshot () {
   })
   const expanded = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
-    seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
+    seasonHint: seasonHint || undefined
   })
   const mediaTitles = [media.title.romaji, media.title.english, media.title.userPreferred].filter(Boolean)
   const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, {
@@ -602,7 +601,7 @@ function fixtureRuntimeExtraTargetSnapshot () {
   })
   const expanded = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
-    seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
+    seasonHint: seasonHint || undefined
   })
   const mediaTitles = [media.title.romaji, media.title.english, media.title.userPreferred].filter(Boolean)
   const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, {

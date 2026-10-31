@@ -11,7 +11,6 @@ import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getSeasonalSettings } from '../settings.js'
 import { collectMediaTitles } from './workQueue.js'
 import { expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
-import { shouldSearchUntagged } from './showAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
@@ -108,22 +107,15 @@ function handlerEpisodeMappings (options, episode) {
 }
 
 /**
- * @param {import('../../../../extensions').TorrentQuery & { extendedOnly?: boolean, retryHosts?: string[] }} options
- * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
+ * The torrent modal's target for one episode of one AniList entry: its titles and search stems, the episode facts AutoGrab
+ * derives the same way (`targetEpisodeFacts`), and the per-show rules. The identity service (identityService.js) judges a
+ * release against this same target.
+ *
+ * @param {any} media an AniList media
+ * @param {number} episode
+ * @param {{ season?: number, absoluteEpisode?: number, resolution?: string }} [options] the extension handler's facts
  */
-export async function searchNyaaTorrentResults (options) {
-  const media = options?.media
-  const episode = Number(options?.episode)
-  const extendedOnly = !!options?.extendedOnly
-  if (!media?.id || !Number.isFinite(episode) || episode < 1) {
-    nyaaLog('abort', { reason: 'bad_input', mediaId: media?.id, episode: options?.episode })
-    return []
-  }
-
-  // Claim the search before asynchronous mapping lookups. An older lookup or host
-  // response must not publish metadata for a newer modal search.
-  const token = ++searchToken
-
+export async function buildModalTarget (media, episode, options = {}) {
   const settings = getSeasonalSettings()
   const perShow = settings.perShow?.[media.id] || {}
 
@@ -184,7 +176,7 @@ export async function searchNyaaTorrentResults (options) {
   })
   const { titles, searchQueries } = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
-    seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
+    seasonHint: seasonHint || undefined
   })
   const epRules = pickEpisodeRules(perShow)
 
@@ -239,6 +231,30 @@ export async function searchNyaaTorrentResults (options) {
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
     ...epRules
   }
+
+  return { target, settings, perShow, epRules, mappings, mappingTitles, matchTitles, searchPriority, seasonHint, absoluteEpisode }
+}
+
+/**
+ * @param {import('../../../../extensions').TorrentQuery & { extendedOnly?: boolean, retryHosts?: string[] }} options
+ * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
+ */
+export async function searchNyaaTorrentResults (options) {
+  const media = options?.media
+  const episode = Number(options?.episode)
+  const extendedOnly = !!options?.extendedOnly
+  if (!media?.id || !Number.isFinite(episode) || episode < 1) {
+    nyaaLog('abort', { reason: 'bad_input', mediaId: media?.id, episode: options?.episode })
+    return []
+  }
+
+  // Claim the search before asynchronous mapping lookups. An older lookup or host
+  // response must not publish metadata for a newer modal search.
+  const token = ++searchToken
+
+  const { target, settings, perShow, epRules, mappingTitles, matchTitles, searchPriority, seasonHint, absoluteEpisode } =
+    await buildModalTarget(media, episode, options)
+  const { titles, searchQueries } = target
 
   nyaaLog(extendedOnly ? 'extended_start' : 'start', {
     mediaId: media.id,

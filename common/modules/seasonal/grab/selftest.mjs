@@ -152,7 +152,6 @@ import { SEARCH_STEM_CORPUS } from './fixtures/searchStems.corpus.mjs'
 import { LIVE_QUERY_CORPUS } from './fixtures/liveQuery.corpus.mjs'
 import { SEASON_ADJUDICATION_CASES } from './fixtures/seasonAdjudication.corpus.mjs'
 import baseFiled from './fixtures/baseFiled.corpus.mjs'
-import { SHOW_ALIASES } from './showAliases.js'
 import {
   META_VS_YEAR_CASES,
   SEASON_SYNONYM_CASES,
@@ -6948,6 +6947,74 @@ await okAsync('ToonsHub unique-title tail beats a wrong headline season', async 
   assert.ok(searchPriority.some((t) => /princess catch/i.test(t)), String(searchPriority))
 })
 
+await okAsync('the catalog names each Tiniping season with no shipped alias', async () => {
+  // AniList and ani.zip as read on 2026-10-31 (titles, synonyms, anime relations; ani.zip titles; no TVDB id on any of them).
+  // The shipped alias table these entries once had only repeated these names: the targets built from the catalog alone must
+  // still give the ToonsHub rows (`Catch! Teenieping S0N ... (<this season's name>)`, live on nyaa) to the one season they name.
+  const node = (id, romaji, english) => ({ id, type: 'ANIME', format: 'TV_SHORT', title: { romaji, english } })
+  const s1 = node(132034, 'Catch! Tiniping', 'Catch! Teenieping: Fairies of Emotion')
+  const s2 = node(157304, 'Banjjagbanjjag Catch! Tiniping', 'Twinkle Catch! Teenieping')
+  const s3 = node(166046, 'Alssongdalssong Catch! Tiniping', 'Secret Catch! Teenieping')
+  const s4 = node(180520, 'Seakomdalkom Catch! Tiniping', 'Dessert Catch! Teenieping')
+  const s5 = node(182159, 'Shooting Star Catch! Tiniping', 'Star Catch! Teenieping')
+  const s6 = node(199603, 'Princess Catch! Tiniping', null)
+  const chain = [s1, s2, s3, s4, s5, s6]
+  const catalog = {
+    132034: { synonyms: [], episodes: 52, anizip: { 'x-kot': 'Catch! Tiniping', en: 'Catch! Teenieping: Fairies of Emotion' } },
+    157304: { synonyms: [], episodes: 26, anizip: { 'x-kot': 'Banjjagbanjjag Catch! Tiniping', en: 'Twinkle Catch! Teenieping' } },
+    166046: { synonyms: ['Secret Catch! Teenieping'], episodes: 26, anizip: { 'x-kot': 'Alssongdalssong Catch! Tiniping', en: 'Secret Catch! Teenieping' } },
+    180520: { synonyms: ['Sweet and Sour Catch! Teenieping'], episodes: 26, anizip: { 'x-kot': 'Seakomdalkom Catch! Tiniping', en: 'Dessert Catch! Teenieping' } },
+    182159: { synonyms: [], episodes: 26, anizip: { 'x-kot': 'Shooting Star Catch! Tiniping', en: 'Star Catch! Teenieping' } },
+    199603: { synonyms: [], episodes: 26, anizip: { 'x-kot': 'Princess Catch! Tiniping', en: 'Princess Catch! Teenieping' } }
+  }
+  const built = chain.map((own, i) => {
+    const edges = [
+      ...(i > 0 ? [{ relationType: 'PREQUEL', node: chain[i - 1] }] : []),
+      ...(i < chain.length - 1 ? [{ relationType: 'SEQUEL', node: chain[i + 1] }] : [])
+    ]
+    const media = { id: own.id, format: 'TV_SHORT', episodes: catalog[own.id].episodes, title: own.title, synonyms: catalog[own.id].synonyms, relations: { edges } }
+    const mappings = { titles: catalog[own.id].anizip }
+    const seasonHint = resolveSeasonHint(media, mappings, 1)
+    const { searchPriority, matchTitles } = collectTitleSources(media, {}, { mappingTitles: titlesFromAniMappings(mappings) })
+    const { titles } = expandTitleVariants(matchTitles, { forSearch: searchPriority, seasonHint: seasonHint || undefined })
+    return { id: own.id, seasonHint, searchPriority, target: tgt({ anilistId: own.id, nextEpisode: 1, latestAired: media.episodes, format: 'TV_SHORT', seasonHint: seasonHint || undefined, titles }) }
+  })
+  // No season hint on any of them: the search was never season-tagged, so the shipped `untaggedSearch` flag changed no query.
+  for (const { id, seasonHint } of built) assert.equal(seasonHint ?? null, null, `${id} season hint`)
+  // ani.zip's English names Princess's Teenieping spelling, which AniList leaves empty.
+  assert.ok(built[5].searchPriority.some((t) => /^princess catch! teenieping$/i.test(t)), String(built[5].searchPriority))
+  const rows = {
+    182159: '[ToonsHub] Catch! Teenieping S02E01 1080p AMZN WEB-DL DDP2.0 H.264 (Shooting Star Catch! Tiniping, Japanese Dub)',
+    132034: '[ToonsHub] Catch! Teenieping S01E01 1080p AMZN WEB-DL DDP2.0 H.264 (Catch! Tiniping, Japanese Dub)'
+  }
+  for (const [owner, line] of Object.entries(rows)) {
+    const parsed = await parseReleaseTitle(line)
+    for (const { id, target } of built) {
+      const got = (await resolveReleaseToTarget(parsed, target, { releaseTitle: line })).ok
+      assert.equal(got, String(id) === owner, `${id} on ${line}`)
+    }
+  }
+})
+
+await okAsync('Fei Ren Zai Xianzhi takes no 2025-26 Bilibili season by a Gecko label', async () => {
+  // AniList 130447 `Fei Ren Zai: Xianzhi Pian` is a 2021 ONA (12 x 5 min, synonym `Non-human Part 4`; ani.zip `Fei Ren Zai Part 5`,
+  // no TVDB). A shipped alias named it `Fei Ren Zai 3rd Season Part 2`, Gecko's label for episodes Bilibili put out weekly in
+  // June-July 2026 after a `3rd Season` tagged 2025 (nyaa, read 2026-10-31). No catalog source ties the entry to that label.
+  const xianzhi = tgt({
+    anilistId: 130447,
+    nextEpisode: 1,
+    latestAired: 12,
+    format: 'ONA',
+    titles: ['Fei Ren Zai: Xianzhi Pian', 'Non-human Part 4', 'Fei Ren Zai Part 5']
+  })
+  for (const line of [
+    '[Gecko] Nonhuman - S03E13-E20 (非人哉; Fei Ren Zai 3rd Season Part 2) [BILI.WEB-DL 1080P AVC, AAC, SUB][BATCH]',
+    '[Gecko] Nonhuman - S03E21 (非人哉; Fei Ren Zai 3rd Season Part 2) [BILI.WEB-DL 1080P AVC, AAC, SUB][295E34D1]'
+  ]) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(line), xianzhi, { releaseTitle: line })).ok, false, line)
+  }
+})
+
 await okAsync('Fei Ren Zai Xianzhi does not take the S01-S02 Nonhuman batch', async () => {
   const xianzhi = tgt({
     anilistId: 130447,
@@ -7689,15 +7756,37 @@ await okAsync('a Roman numeral that is the show name is not a season', async () 
   )
   // Overlord II is a real season tag when the target is unmarked Overlord.
   assert.equal(romanSeasonIsTitleIdentity('Overlord II - 01', ['Overlord']), false)
-  // The season *hint* side of the same problem is a list, not a rule. `stripSeasonWords`
-  // reads a trailing Roman numeral as a season for every one of these, and no structural
-  // test separates the name from the tag — asking whether a title contains its own numeral
-  // says yes to all of them. So Combattler V is named, and the real second seasons are not.
+  // The season *hint* side of the same problem. `stripSeasonWords` reads a trailing Roman
+  // numeral as a season for every one of these, and the string alone does not separate the
+  // name from the tag. The catalog does: the numeral is the name where every AniList title
+  // form carries it and AniList records relations with no prequel (`Overlord II` has one).
   assert.equal(stripSeasonWords('Chou Denji Robo Combattler V').season, 5)
   assert.equal(stripSeasonWords('Overlord II').season, 2)
-  assert.equal(titleNumeralIsShowName(1068), true)
-  assert.equal(titleNumeralIsShowName(98437), false)
-  assert.equal(titleNumeralIsShowName(null), false)
+  // AniList 1068 as the MAL-10k library recorded it (relations: two CHARACTER manga edges).
+  const combattler = {
+    id: 1068,
+    format: 'TV',
+    episodes: 54,
+    title: { romaji: 'Chou Denji Robo Combattler V', english: 'Combattler V', native: '超電磁ロボ コン・バトラーV' },
+    relations: { edges: [{ relationType: 'CHARACTER', node: { id: 138644, type: 'MANGA', format: 'MANGA', title: { romaji: 'God Bird' } } }] }
+  }
+  const overlord2 = {
+    id: 98437,
+    format: 'TV',
+    episodes: 13,
+    title: { romaji: 'Overlord II', english: 'Overlord II', native: 'オーバーロードⅡ' },
+    relations: { edges: [{ relationType: 'PREQUEL', node: { id: 20832, type: 'ANIME', format: 'TV', title: { romaji: 'Overlord' } } }] }
+  }
+  assert.equal(titleNumeralIsShowName(combattler, 'V'), true)
+  assert.equal(titleNumeralIsShowName(overlord2, 'II'), false)
+  // Relations not given answer nothing; nor does a form without the numeral.
+  assert.equal(titleNumeralIsShowName({ ...combattler, relations: { edges: [] } }, 'V'), false)
+  assert.equal(titleNumeralIsShowName({ ...combattler, title: { ...combattler.title, english: 'Combattler' } }, 'V'), false)
+  assert.equal(titleNumeralIsShowName(null, 'V'), false)
+  // Without TVDB's season the title alone would make it season 5; with TVDB's season 1 too.
+  assert.equal(resolveSeasonHint(combattler, null, 1), null)
+  assert.equal(resolveSeasonHint(combattler, { episodes: { 1: { seasonNumber: 1, episodeNumber: 1 } } }, 1), 1)
+  assert.equal(resolveSeasonHint(overlord2, null, 1), 2)
   const parsed = await parseReleaseTitle('Chou Denji Robo Combattler V (1976)(480p BD)[scs]')
   const r = await resolveReleaseToTarget(
     parsed,
@@ -12663,35 +12752,6 @@ await okAsync('season adjudication corpus preserves every adjudicated verdict an
     }
   }
   assert.equal(failures.length, 0, `${failures.length} of ${SEASON_ADJUDICATION_CASES.length} shapes changed verdict:\n    ${failures.slice(0, 12).join('\n    ')}`)
-})
-ok('every shipped alias is identity-shaped, not a franchise head a sibling shares', () => {
-  // `showAliases.js` opens by stating the rule — "Keep this list identity-shaped (unique
-  // titles), never franchise-head aliases that would steal a sibling season" — and until now
-  // nothing enforced it. That is the exact failure the table exists to fix: a head that is a
-  // proper substring of a sibling's name matches every season of the franchise, which is how
-  // `Lupin III` took Part IV and `Catch! Teenieping` took all four Tiniping seasons.
-  //
-  // An alias may repeat within one entry (spellings of the same work). It may never be a
-  // proper substring of a *different* entry's alias, because then the shorter one claims the
-  // longer one's releases.
-  const entries = Object.entries(SHOW_ALIASES)
-  assert.ok(entries.length > 0, 'alias table should not be empty')
-  const bad = []
-  for (const [idA, a] of entries) {
-    for (const titleA of a.titleOverrides || []) {
-      const fa = foldAlnum(titleA)
-      if (!fa) continue
-      for (const [idB, b] of entries) {
-        if (idA === idB) continue
-        for (const titleB of b.titleOverrides || []) {
-          const fb = foldAlnum(titleB)
-          if (!fb || fb === fa) continue
-          if (fb.includes(fa)) bad.push(`${idA} "${titleA}" is contained in ${idB} "${titleB}"`)
-        }
-      }
-    }
-  }
-  assert.equal(bad.length, 0, 'franchise-head aliases would steal a sibling release: ' + bad.join(' | '))
 })
 await okAsync('an extras entry takes its own installment, not its siblings', async () => {
   // AniList numbers extras one entry per installment, and the extras-pack shortcut accepted on
