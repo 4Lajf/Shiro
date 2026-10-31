@@ -11,18 +11,28 @@
 // A row lists a release when judgeModalResults returns it without `possibleMatch`. Nothing here fetches.
 // Supersedes modal-vs-auto-target.mjs, which modelled the modal as the AutoGrab target minus three fields.
 //
+// --pool recorded (default): the row's recorded candidate pool. --pool replayed: the pool the commit's own cascade builds from the
+// run's response store (reexec_fl.mjs's re-execution, network blocked), which carries what the commit's sources add (SeaDex's
+// file listing as `sourceFiles`, the proof `rowProof` reads). At a commit without grabTarget.js only the old and probe arms run,
+// so the old modal (its target and its judge) can be measured at its own commit; every row lists each arm's listed hashes
+// (`listedHashes`, 12 hex) for a comparison across two runs.
+//
 // usage: node --import file:///<root>/scripts/shiru-node-hooks.mjs --experimental-default-type=module modal-vs-autograb-pools.mjs \
-//   --root <root> --corpus <dir with probes/ or probe-<id>.json, and library-all.json> --ids <ids.json|a,b> --out <out.jsonl> [--scratch <ignored>]
+//   --root <root> --corpus <dir with probes/ or probe-<id>.json, and library-all.json> --ids <ids.json|a,b> --out <out.jsonl> \
+//   [--scratch <new dir, --pool replayed>] [--pool recorded|replayed]
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { gunzipSync } from 'node:zlib'
+import { register } from 'node:module'
 
 const argv = process.argv.slice(2)
 const opt = (name, dflt = null) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt }
 const ROOT = path.resolve(opt('--root'))
 const CORPUS = path.resolve(opt('--corpus'))
 const OUT = path.resolve(opt('--out'))
+const POOL = opt('--pool', 'recorded')
+const SCRATCH = opt('--scratch') ? path.resolve(opt('--scratch')) : null
 const idsArg = opt('--ids')
 const ids = (fs.existsSync(idsArg) ? JSON.parse(fs.readFileSync(idsArg, 'utf8')) : idsArg.split(',')).map(Number).filter(n => n > 0)
 function readProbe (id) {
@@ -30,8 +40,88 @@ function readProbe (id) {
   if (fs.existsSync(gz)) return JSON.parse(gunzipSync(fs.readFileSync(gz)).toString('utf8'))
   return JSON.parse(fs.readFileSync(path.join(CORPUS, `probe-${id}.json`), 'utf8'))
 }
+if (!['recorded', 'replayed'].includes(POOL)) throw new Error('--pool recorded|replayed')
+if (POOL === 'replayed' && (!SCRATCH || fs.existsSync(SCRATCH))) throw new Error('--pool replayed needs a new --scratch dir')
 process.env.SHIRU_BENCHMARK_NETWORKING_STUB ??= '1'
 const R = (p) => pathToFileURL(path.join(ROOT, p)).href
+
+// ---- --pool replayed: reexec_fl.mjs's re-execution, as it sets it up (policy pin, answer store, evidence links).
+let replayPool = null
+if (POOL === 'replayed') {
+  const PIN_NEEDLE = 'policySha256: strictAutograbPolicy().policySha256'
+  register('data:text/javascript,' + encodeURIComponent(`
+export async function load (url, context, next) {
+  const r = await next(url, context)
+  if (!url.endsWith('/.local/scripts/library-search-audit.mjs') || r.source == null) return r
+  const text = typeof r.source === 'string' ? r.source : new TextDecoder().decode(r.source)
+  const n = text.split(${JSON.stringify(PIN_NEEDLE)}).length - 1
+  if (n !== 1) throw new Error('replay policy pin: expected one runtimeContext policySha256 line, found ' + n)
+  return { ...r, source: text.replace(${JSON.stringify(PIN_NEEDLE)},
+    'policySha256: (globalThis.__shiruReplayPolicySha256 || strictAutograbPolicy().policySha256)') }
+}`))
+  process.argv.push('--strict-replay-probes')
+  const audit = await import(R('.local/scripts/library-search-audit.mjs'))
+  const { probeEntryStrictAutograb, useStrictAnswerStore, setStrictRuntimeClock } = audit.strictReplaySelftestSeams
+  const SR = await import(R('scripts/strict-replay.mjs'))
+  const RS = await import(R('scripts/strict-response-store.mjs'))
+  const BV = await import(R('common/modules/seasonal/grab/benchmarkVerifier.js'))
+  const libAll = JSON.parse(fs.readFileSync(path.join(CORPUS, 'library-all.json'), 'utf8'))
+  const byId = new Map(libAll.entries.map((e) => [Number(e.id), e]))
+  const ledger = BV.listAliasOwnershipIndex(libAll.entries)
+  const archive = RS.openResponseStoreArchive(path.join(CORPUS, 'responses'))
+  const base = SR.createReplayAnswerStore(archive)
+  const store = {
+    ...base,
+    lookup (key, lookupOpts) {
+      const hit = base.lookup(key, lookupOpts)
+      if (hit) return hit
+      const entries = [...archive.entriesFor(key)].sort((a, b) => (a.fetchedAt > b.fetchedAt ? -1 : a.fetchedAt < b.fetchedAt ? 1 : 0))
+      for (const entry of entries) {
+        const bytes = archive.readBody(entry.bodySha256)
+        if (bytes && bytes.byteLength === entry.byteLength) return { entry, bytes, from: 'run' }
+      }
+      return null
+    }
+  }
+  const linkTree = (src, dst) => {
+    if (!fs.existsSync(src)) return
+    fs.mkdirSync(dst, { recursive: true })
+    for (const it of fs.readdirSync(src, { withFileTypes: true })) {
+      const a = path.join(src, it.name); const b = path.join(dst, it.name)
+      if (it.isDirectory()) linkTree(a, b)
+      else if (it.isFile() && !fs.existsSync(b)) { try { fs.linkSync(a, b) } catch { fs.copyFileSync(a, b) } }
+    }
+  }
+  fs.mkdirSync(SCRATCH, { recursive: true })
+  for (const d of ['evidence', 'selected-torrent-metadata', 'selected-torrent-metadata-index', 'selected-torrent-metadata-cache']) linkTree(path.join(CORPUS, d), path.join(SCRATCH, d))
+  fs.copyFileSync(path.join(CORPUS, 'entries.jsonl'), path.join(SCRATCH, 'entries.jsonl'))
+  const policyCache = new Map()
+  const recordedPolicy = (row) => {
+    const rel = row?.strictReplay?.runtimeCache?.relations?.artifactPath
+    if (!rel) return null
+    if (!policyCache.has(rel)) {
+      let sha = null
+      try { sha = JSON.parse(fs.readFileSync(path.join(CORPUS, rel), 'utf8'))?.source?.policySha256 || null } catch {}
+      policyCache.set(rel, sha)
+    }
+    return policyCache.get(rel)
+  }
+  replayPool = async (row) => {
+    if (!SR.strictRowReexecutable(row)) throw new Error('not_reexecutable')
+    const entry = byId.get(Number(row.id))
+    if (!entry) throw new Error('library_entry_missing')
+    globalThis.__shiruReplayPolicySha256 = recordedPolicy(row)
+    setStrictRuntimeClock(row.strictReplay.runtimeClock)
+    store.beginRow(row)
+    useStrictAnswerStore(store, null)
+    const replayed = await probeEntryStrictAutograb(entry, { resolveMedia: (id) => byId.get(Number(id)) || null, aliasOwnership: ledger,
+      progressDir: SCRATCH, runManifestFingerprint: row.runManifestFingerprint ?? null })
+    store.takeMisses()
+    const pool = replayed?.strictReplay?.cascade?.candidatePool
+    if (!Array.isArray(pool)) throw new Error('replay_without_pool:' + String(replayed?.strictReplay?.cascade?.debug?.error || replayed?.status || '?').slice(0, 120))
+    return pool
+  }
+}
 
 const TN = await import(R('common/modules/seasonal/grab/titleNormalize.js'))
 const SA = await import(R('common/modules/seasonal/grab/showAliases.js'))
@@ -44,7 +134,7 @@ const FI = await import(R('common/modules/seasonal/grab/filters.js'))
 const AP = await import(R('common/modules/anime/anitomyParse.js'))
 const REL = await import(R('common/modules/seasonal/grab/relations.js'))
 const CUR = await import(R('common/modules/seasonal/grab/curatedSize.js'))
-const GT = await import(R('common/modules/seasonal/grab/grabTarget.js'))
+const GT = fs.existsSync(path.join(ROOT, 'common/modules/seasonal/grab/grabTarget.js')) ? await import(R('common/modules/seasonal/grab/grabTarget.js')) : null
 const { settings: globalSettings } = await import('@/modules/settings.js')
 
 const lib = JSON.parse(fs.readFileSync(path.join(CORPUS, 'library-all.json'), 'utf8'))
@@ -182,12 +272,15 @@ async function whyNot (item, target, settings) {
     const parsed = AP.applyIndexerMetadata(await AP.parseReleaseTitle(item.title), item)
     const resolved = await RES.resolveReleaseToTarget(parsed, target, { seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'), host: item.host,
       episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok) return `resolve:${resolved.reason || 'no_match'}`
-    const contradiction = PK.listingContradiction(item, target)
-    if (contradiction) return `listing:${contradiction}`
-    const verdict = FI.acceptCandidate(item, { ...parsed, episodeNumber: resolved.episode }, FI.rankingTarget(target),
+    const contradiction = resolved.ok ? PK.listingContradiction(item, target) : null
+    // The judge's proof outside the name, where the commit has it (`rowProof`).
+    const proof = (!resolved.ok || contradiction) && PK.rowProof ? PK.rowProof(item, target) : null
+    if (!proof && !resolved.ok) return `resolve:${resolved.reason || 'no_match'}`
+    if (!proof && contradiction) return `listing:${contradiction}`
+    const episode = proof ? Number(target.nextEpisode) || 1 : resolved.episode
+    const verdict = FI.acceptCandidate(item, { ...parsed, episodeNumber: episode }, FI.rankingTarget(target),
       { ...FI.rankingSettings(settings), allowUntrustedDownloads: true }, { episodeResolved: true })
-    return verdict.ok ? `ok ep=${resolved.episode}` : `accept:${verdict.reason}`
+    return verdict.ok ? `ok ep=${episode}${proof ? ` proof=${proof}` : ''}` : `accept:${verdict.reason}`
   } catch (e) { return 'error:' + String(e?.message || e).slice(0, 80) }
 }
 
@@ -207,7 +300,7 @@ try {
       const media = withStatus(ev.media || mediaById.get(id))
       const episode = Number(row.episode) || 1
       const now = new Date(Number(row.strictReplay?.runtimeClock?.airingEvaluatedAt) || Date.now())
-      const pool = row.strictReplay?.cascade?.candidatePool || []
+      const pool = replayPool ? await replayPool(row) : (row.strictReplay?.cascade?.candidatePool || [])
       rec.title = row.title; rec.format = row.format; rec.pool = pool.length
       rec.recordedStatus = row.status ?? null
       const fin = row.productionSelection?.deliverySelection?.finalAttemptIndex
@@ -219,11 +312,12 @@ try {
       const probe = structuredClone({ ...snap, targetEvidence: undefined })
       for (const m of row.strictReplay?.targetMutations || []) if (m.field === 'anidbAid') probe.anidbAid = m.after
       const targets = {
-        auto: autoTarget(media, episode, mappings, parentMappings, settings, now),
+        ...(GT ? { auto: autoTarget(media, episode, mappings, parentMappings, settings, now) } : {}),
         old: oldModalTarget(media, episode, mappings, parentMappings, settings),
-        new: newModalTarget(media, episode, mappings, parentMappings, settings, now),
+        ...(GT ? { new: newModalTarget(media, episode, mappings, parentMappings, settings, now) } : {}),
         probe
       }
+      if (!GT) rec.noBuilder = true
       rec.targets = Object.fromEntries(Object.entries(targets).map(([k, t]) => [k, brief(t)]))
       const rel = row.strictReplay?.runtimeCache?.relations
       REL.resetRelationsCacheForTest(); CUR.resetCuratedSizeCacheForTest()
@@ -241,6 +335,7 @@ try {
           top[arm] = matches[0] ? String(matches[0].hash || '').toLowerCase() : null
         }
         rec.listed = Object.fromEntries(Object.entries(listed).map(([k, s]) => [k, s.size]))
+        rec.listedHashes = Object.fromEntries(Object.entries(listed).map(([k, s]) => [k, [...s].map((h) => h.slice(0, 12)).sort()]))
         rec.top = top
         rec.deliveredListed = rec.delivered ? Object.fromEntries(Object.entries(listed).map(([k, s]) => [k, s.has(rec.delivered)])) : null
         const arms = Object.keys(targets)

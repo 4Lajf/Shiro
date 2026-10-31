@@ -14,7 +14,7 @@ import { sortEngineFromSettings, computeRankScore } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { normalizeTorrentId } from './torrentId.js'
 import { resolveReleaseToTarget } from './resolve.js'
-import { listingContradiction } from './pick.js'
+import { listingContradiction, rowProof } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
@@ -136,7 +136,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       return { item, reject: 'parse' }
     }
 
-    const resolved = await resolveReleaseToTarget(parsed, target, {
+    let resolved = await resolveReleaseToTarget(parsed, target, {
       seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
       sourceAnilistId: item.sourceAnilistId,
       host: item.host,
@@ -146,7 +146,12 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     })
     // The same listing contradiction the picker consults (`listingContradiction`).
     const contradiction = resolved.ok ? listingContradiction(item, target) : null
-    if (!resolved.ok || contradiction) {
+    // And the same proof outside the name (`rowProof`: the release index, SeaDex's listing of the target's own id, or a file
+    // spelling the episode's title), which admits a row its name refuses as the target's episode, as the picker does.
+    const proof = !resolved.ok || contradiction ? rowProof(item, target) : null
+    if (proof) {
+      resolved = { ...resolved, ok: true, episode: Number(target.nextEpisode) || 1, proof }
+    } else if (!resolved.ok || contradiction) {
       return { item, parsed, reject: contradiction || resolved.reason || 'no_match' }
     }
 
