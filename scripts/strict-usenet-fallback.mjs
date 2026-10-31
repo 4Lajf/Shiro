@@ -70,7 +70,9 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v62: NZB_FALLBACK_DEAD_HASH_FILES_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION
-const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION
+const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION,
+  all_content_verified_selection_v42: NZB_FALLBACK_DEAD_HASH_VERSION,
+  all_content_verified_selection_v54: NZB_FALLBACK_DEAD_HASH_FILES_VERSION
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 /** Profiles whose fallback asks about the pool's dead torrents (screen v2). */
 export const usenetFallbackDeadHashLookups = profileVersion => deadHashScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])

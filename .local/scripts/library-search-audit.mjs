@@ -561,7 +561,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // preference measures, and a post above it is ordered after every post that fits, never excluded.
 // v50: v44 with v36's files screen on top of v44's dead-hash lookups (nzb-fallback-v2-files-v1).
 // v62: v60 with v50's change (the NZB files screen).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v62'
+// v42 (v35-v41 belong to other branches): v44 with `kindNumberedFileClaim` (an OVA's or special's own file numbered by its kind
+// word under an own title states that episode).
+// v54: v62 with v42's change (kindNumberedFileClaim and the 247-case reviewer selftest).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v54'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5680,7 +5683,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v62')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v54')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v18')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
