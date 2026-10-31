@@ -814,8 +814,10 @@ const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsa
 export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
   picker = pickAcceptableRelease, fetchNzbManifest = null }) {
   if (!walk || walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))) return null
-  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it.
-  if (walk.reason === 'over_size_band' && walk.sizeBandHold !== 'undeliverable') return null
+  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it. Through v1 a walk the
+  // size preference ended without any hold stayed out too; under `usenetFileProof` no torrent worked there, and a post is sized and
+  // ranked by its own files, so only the attempt's hold keeps Usenet out.
+  if (walk.reason === 'over_size_band' && (ledger?.usenetFileProof === true ? walk.sizeBandHold === 'attempt' : walk.sizeBandHold !== 'undeliverable')) return null
   const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
     .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
   const pool = Array.isArray(items) ? items : []

@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs'
 const { parseNzb, nzbManifest, nzbManifestFromXml, nzbSelectedFiles, nzbSelectionByNames, trimNzb, nzbFileBytes, fileNameFromSubject } =
   await import('../common/modules/seasonal/grab/nzbManifest.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
-const { screenNzbDelivery, nzbDeliveryInspection, NZB_FALLBACK_VERSION, NZB_FALLBACK_FILES_VERSION } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { screenNzbDelivery, screenNzbFallback, nzbDeliveryInspection, NZB_FALLBACK_VERSION, NZB_FALLBACK_FILES_VERSION } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker } = await import('../common/modules/seasonal/grab/nyaaExistence.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { runUsenetFallback, replayUsenetFallback, usenetFallbackWalk, USENET_FALLBACK_PROFILES } = await import('./strict-usenet-fallback.mjs')
@@ -171,6 +171,19 @@ await ok('guards: a dangerous file refuses the post, and a selection the NZB doe
   // PAR2 for one whole-post set (no file-named set) rides with any selection.
   const single = nzbManifest(parseNzb(postXml('P', [['a.mkv', 10], ['b.mkv', 10], ['P.par2', 1], ['P.vol0+1.par2', 1]])), { title: 'P' })
   assert.deepEqual(nzbSelectedFiles(single, [0]), [0, 2, 3])
+})
+
+await ok('a walk the size preference ended with no torrent held falls back to Usenet under v2; an attempt\'s hold still waits', async () => {
+  const remux = nzbRow(51, '[Remux] Pipeline Show - 01 [BD 1080p Remux]', 6 * GiB)
+  const manifest = post(remux.title, [['[Remux] Pipeline Show - 01 [BD 1080p Remux].mkv', 6 * GiB]])
+  const fallback = (walk, ledger) => screenNzbFallback({ walk, items: [remux], target: pipeline, settings, ledger, confirmExists: exists,
+    fetchNzbManifest: async () => manifest })
+  const exhausted = { ok: false, reason: 'over_size_band', sizeBandHold: null, attempts: [] }
+  assert.equal(await fallback(exhausted, v1), null, 'v1: a size ending never reached Usenet')
+  const screened = await fallback(exhausted, v2)
+  assert.equal(screened.ok, true)
+  assert.equal(screened.result.item.guid, remux.guid)
+  assert.equal(await fallback({ ...exhausted, sizeBandHold: 'attempt' }, v2), null, 'an in-band torrent the next poll may still deliver')
 })
 
 await ok('strict benchmark: v33 records the files screen and replays it from receipts; v28 replays v1 unchanged', async () => {
