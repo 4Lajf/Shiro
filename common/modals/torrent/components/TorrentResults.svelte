@@ -139,7 +139,8 @@
     return {
       trustedFirst,
       sortEngine: sortEngineFromSettings(seasonal),
-      settings: { ...seasonal, resolution: wantRes },
+      // `dualAudioBonus`: the modal's dual-audio rule (C8); AutoGrab's score never sets it.
+      settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true },
       ...rankGroupsFor(mediaId)
     }
   }

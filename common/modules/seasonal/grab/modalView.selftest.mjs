@@ -213,10 +213,13 @@ ok('dual audio is a small score bonus', () => {
   assert.ok(!isDualAudioRelease('[Grp] Dual Masters - 04 [1080p]'))
   const dual = scored(row('Grp', 'Show - 04 (Dual Audio) [1080p]', GIB))
   const plain = scored(row('Grp', 'Show - 04 [1080p]', GIB))
-  const pts = (r) => formatScoreBreakdown(r, { sortEngine: engine, settings: { resolution: '1080' } })
+  const pts = (r, modal = true) => formatScoreBreakdown(r, { sortEngine: engine, settings: { resolution: '1080', ...(modal ? { dualAudioBonus: true } : {}) } })
   const bonus = pts(dual).total - pts(plain).total
   assert.ok(bonus >= 5 && bonus <= 10, `bonus ${bonus}`)
   assert.ok(pts(dual).rows.some((x) => x.label === 'Dual audio'))
+  // Modal only: AutoGrab's settings never carry the flag, so its score and replays are unchanged.
+  assert.equal(pts(dual, false).total, pts(plain, false).total)
+  assert.ok(!pts(dual, false).rows.some((x) => x.label === 'Dual audio'))
 })
 
 console.log('pack size (C9)')

@@ -439,7 +439,8 @@
   $: scoreTable = scorePeek
     ? formatScoreBreakdown(result, {
       sortEngine: sortEngineFromSettings(settings.value?.seasonal),
-      settings: settings.value?.seasonal
+      // The same flag the list sorts with, so the peek's Sum is the list's.
+      settings: { ...(settings.value?.seasonal || {}), dualAudioBonus: true }
     })
     : { rows: [], total: 0 }
 
