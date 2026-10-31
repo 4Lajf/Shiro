@@ -50,6 +50,8 @@
     document.addEventListener('fullscreenchange', updateFullscreen)
     // Seasonal feature pack (decoupled) — no-op until enabled in Settings
     import('@/modules/seasonal/index.js').then(({ registerSeasonal }) => registerSeasonal())
+    // Fansub list: load the bundled fansubdb list once per launch
+    import('@/modules/seasonal/grab/fansubTier.js').then(({ loadFansubGroupsAtStart }) => loadFansubGroupsAtStart()).catch(() => {})
     // Library disk map: load cache, verify stale paths, optional full rescan on startup
     import('@/modules/library/index.js').then(({ initLibrary }) => initLibrary())
   })

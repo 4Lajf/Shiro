@@ -16,7 +16,8 @@ import {
   resolveTvSlotEpisodeForTarget,
   targetEpisodeFacts,
   aniListKeyedMappings,
-  parentSpecialEpisodeTitles
+  parentSpecialEpisodeTitles,
+  extrasParentAnidbAid
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
@@ -279,6 +280,8 @@ export async function buildGrabWorkQueue (opts = {}) {
         extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
         anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
         anidbEid: anidbEid != null ? anidbEid : undefined,
+        // An extra AniDB files under its parent: the parent's id, which AnimeTosho's parent route asks (`extrasParentAnidbAid`).
+        extrasParentAnidbAid: extrasParentAnidbAid(media, mappings, extrasParentMappings) ?? undefined,
         // Drives the trusted-uploader requirement: it is a rule about unattended grabbing
         // of currently-airing shows, not about every release the app can reach.
         airing: isAiringOrJustFinished(media),

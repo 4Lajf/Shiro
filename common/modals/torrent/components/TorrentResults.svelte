@@ -3,7 +3,7 @@
   import { debounce, matchPhrase } from '@/modules/util.js'
   import { sanitiseTerms } from '@/modals/torrent/components/TorrentCard.svelte'
   import { add, stage } from '@/modules/torrent.js'
-  import { scoreReleaseQuality, matchesPreferredResolution } from '@/modules/seasonal/grab/releaseQuality.js'
+  import { scoreReleaseQuality } from '@/modules/seasonal/grab/releaseQuality.js'
   import {
     aliveRank,
     totalReleaseScore,
@@ -11,7 +11,8 @@
   } from '@/modules/seasonal/grab/rankCandidates.js'
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
-  import { foldGroup } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -30,7 +31,7 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
-  import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink } from 'lucide-svelte'
+  import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Telescope, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -73,8 +74,9 @@
    * @param {Result[]} results
    * @param {string} audioLang
    * @param {string[]} torrentProvider
+   * @param {string} [wantRes] the modal's effective resolution ('' = Any)
    */
-  async function getBest(search, results, audioLang, torrentProvider = []) {
+  async function getBest(search, results, audioLang, torrentProvider = [], wantRes = '') {
     if (!results || !results.length) return null
     /** @type {Result[]} */
     let pool = results.filter((r) => r.type === 'best' || r.type === 'alt')
@@ -104,27 +106,17 @@
       if (filteredByProvider.length) pool = filteredByProvider
     }
 
-    return [...pool].sort((x, y) => compareByQuality(x, y, preferredGroupFor(search?.media?.id)))[0] || results[0]
+    const rank = rankContext(search?.media?.id, settings.value?.seasonal?.trustedFirst !== false, wantRes)
+    return [...pool].sort((x, y) => compareModal(x, y, rank))[0] || results[0]
   }
 
   /**
-   * The group ranking pins to the top for this show — a group set in Fix the search if
-   * there is one, otherwise whatever was taken last. Read here rather than passed in so
-   * the module-scope sort helpers, which have no access to component state, agree with
-   * the card badges on what "preferred" means.
-   * @param {number} [mediaId]
-   */
-  function preferredGroupFor (mediaId) {
-    return effectivePreferredGroup(mediaId, settings.value?.seasonal?.perShow?.[mediaId]?.preferredGroup)?.group || ''
-  }
-
-  /**
-   * The two group signals, kept apart for *ranking* only.
+   * The two group signals, kept apart for *ranking*.
    *
-   * `preferredGroupFor` above blends them, which is right for the badges and for deciding
-   * which rows variety must not move — a group is a group there. The comparator needs them
-   * separate, because it now places SeaDex between them: a group the user actually took
-   * outranks a curated pick, a group merely pinned in settings does not.
+   * The comparator places SeaDex between them: a group the user actually took outranks a
+   * curated pick, a group merely pinned in Fix the search does not. And only the taken one
+   * may fill the ladder's "recently selected" section. The cards still blend them for the
+   * PINNED / LAST USED badge, which is a different question.
    * @param {number} [mediaId]
    */
   function rankGroupsFor (mediaId) {
@@ -134,16 +126,36 @@
     }
   }
 
-  /** @param {Result} a @param {Result} b @param {string} [preferredGroup] @param {string} [lastPlayedGroup] */
-  function compareByQuality (a, b, preferredGroup, lastPlayedGroup) {
-    const engine = sortEngineFromSettings(settings.value?.seasonal)
-    return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
-      trustedFirst: settings.value?.seasonal?.trustedFirst !== false,
-      sortEngine: engine,
-      settings: settings.value?.seasonal,
-      preferredGroup,
-      lastPlayedGroup
-    })
+  /**
+   * Everything the modal comparator reads, built once per sort.
+   *
+   * `settings` carries the modal's effective resolution in place of AutoGrab's, so the
+   * identity prelude's resolution gate (the rule AutoGrab ranks by) gates on what this list
+   * shows. Without an override the two are the same setting (owner B4).
+   * @param {number} [mediaId] @param {boolean} trustedFirst @param {string} wantRes
+   */
+  function rankContext (mediaId, trustedFirst, wantRes) {
+    const seasonal = settings.value?.seasonal || {}
+    return {
+      trustedFirst,
+      sortEngine: sortEngineFromSettings(seasonal),
+      // `dualAudioBonus`: the modal's dual-audio rule (C8); AutoGrab's score never sets it.
+      settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true },
+      ...rankGroupsFor(mediaId)
+    }
+  }
+
+  /**
+   * The modal's order: AutoGrab's prelude (alive, season, resolution, last played, SeaDex,
+   * pinned group), then the group standing (known group > named > no name), then the score.
+   *
+   * The standing sits above the score so its size points can never carry a no-name release
+   * over a known group (owner A4 / audit "modal no-name first"). It is one shared function
+   * (`knownGroup.js`) so AutoGrab's prelude can call the same rule.
+   * @param {Result} a @param {Result} b @param {ReturnType<typeof rankContext>} rank
+   */
+  function compareModal (a, b, rank) {
+    return compareModalCandidates(asCandidate(a), asCandidate(b), rank)
   }
 
   /**
@@ -162,7 +174,7 @@
     const engine = sortEngineFromSettings(settings.value?.seasonal)
     if (!result._breakdown) {
       enrichResultScores(result, {
-        preferredResolution: settings.value?.seasonal?.resolution || settings.value?.rssQuality,
+        preferredResolution: settings.value?.seasonal?.resolution,
         preferredCodecs: engine.preferredCodecs,
         seadex: !!result.seadex
       })
@@ -200,15 +212,16 @@
    * @param {Result[]} results
    * @param {string} sort
    * @param {boolean} [trustedFirst]
-   * @param {string} [wantRes] rssQuality: '1080' | '720' | … | '' (Any)
-   * @param {string} [preferredGroup]
-   * @param {string} [lastPlayedGroup]
+   * @param {string} [wantRes] the modal's effective resolution (`modalResolution`): '1080' | '720' | … | '' (Any)
    * @param {any} [media] the searched media: this module-scope function cannot read the instance's `search` prop
+   * @param {((row: Result) => boolean) | null} [recent] recognises the release last selected for this episode
    */
-  function sortResults(results, sort, trustedFirst = true, wantRes = '', preferredGroup = '', lastPlayedGroup = '', media = null) {
-    if (!results) return { results: [], usenetResults: [], deadResults: [], foreignResults: [], possibleResults: [] }
+  function sortResults(results, sort, trustedFirst = true, wantRes = '', media = null, recent = null) {
+    const empty = { results: [], usenetResults: [], deadResults: [], foreignResults: [], possibleResults: [], unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: 0, wanted: '' } }
+    if (!results) return empty
     const engine = sortEngineFromSettings(settings.value?.seasonal)
-    const deduped = Array.from(dedupe(results)).map(result => {
+    const rank = rankContext(media?.id, trustedFirst, wantRes)
+    const parsedRows = Array.from(dedupe(results)).map(result => {
       if (!result.parseObject) result.parseObject = {}
       // Re-infer from the torrent title — Anitomy often misses unbracketed groups like VARYG.
       applyInferredReleaseGroup(result.parseObject, result.title || result.parseObject.file_name || '')
@@ -216,12 +229,29 @@
         result.parseObject = { ...result.parseObject, release_group: 'No Group' }
       }
       enrichResultScores(result, {
-        preferredResolution: settings.value?.seasonal?.resolution || wantRes,
+        preferredResolution: wantRes,
         preferredCodecs: engine.preferredCodecs,
         seadex: !!result.seadex
       })
       return result
-    }).filter((r) => matchesPreferredResolution(r.title, r.parseObject, wantRes))
+    })
+    /**
+     * Resolution: AutoGrab's rule, not a hard filter (owner B4 / C7).
+     *
+     * The rows at the chosen resolution, while they are a real choice; when fewer than
+     * `MIN_ROWS_AT_RESOLUTION` live torrents are, every resolution is shown and the list says
+     * so. A hard filter here left a blank list at 1080p for a show that only exists at 720p,
+     * while AutoGrab's ladder would have taken the 720p.
+     */
+    const resolution = relaxResolution(parsedRows, wantRes, {
+      count: (rows) => rows.filter((r) => r.kind !== 'nzb' && !r.usenetUnconfigured && !r.possibleMatch && !r.fallbackLanguage && aliveRank(r) > 0).length
+    })
+    /**
+     * A release its own group replaced (the v1 beside its v2) is hidden, unless the newer copy
+     * is dead and this is the only live one (owner B8). AutoGrab only scores it down.
+     */
+    const revisions = hideSupersededRevisions(resolution.rows, (r) => aliveRank(r) > 0)
+    const deduped = revisions.visible
     // "Possibly inaccurate": releases nothing proves (AutoGrab's walk refused their files, title
     // near-misses). Their own section whenever there are any; never ranked, crowned or autoplayed.
     const possibleResults = deduped.filter((r) => r.possibleMatch)
@@ -257,26 +287,13 @@
     const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
     const visible = torrents.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
     const ranked = [...visible].sort((a, b) => {
-      if (sort === 'best' || sort === 'seeders' || !sort) {
-        return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
-          trustedFirst,
-          sortEngine: engine,
-          settings: settings.value?.seasonal,
-          preferredGroup,
-          lastPlayedGroup
-        })
-      }
+      if (sort === 'best' || sort === 'seeders' || !sort) return compareModal(a, b, rank)
       // Dead last, then the group the show is being watched in, then SeaDex — the same
       // gates the comparator applies above its score, called rather than restated. The
       // copy that used to live here had already drifted: it ranked SeaDex without the
       // alive gate and knew nothing about the group affinity, so two rows could order one
       // way under "Best" and the other way under "Newest".
-      const prelude = compareSortPrelude(a, b, {
-        sortEngine: engine,
-        settings: settings.value?.seasonal,
-        preferredGroup,
-        lastPlayedGroup
-      })
+      const prelude = compareSortPrelude(a, b, rank)
       if (prelude) return prelude
       // Trust stays here rather than moving into the prelude. The comparator scores it
       // (60 points, weighable in the Sort Engine) instead of gating on it, and the axis
@@ -292,11 +309,7 @@
         case 'batch': return (b.batch ? 1 : 0) - (a.batch ? 1 : 0)
         case 'new': return new Date(b.date) - new Date(a.date)
         case 'old': return new Date(a.date) - new Date(b.date)
-        default: return compareReleaseCandidates(asCandidate(a), asCandidate(b), {
-          trustedFirst,
-          sortEngine: engine,
-          settings: settings.value?.seasonal
-        })
+        default: return compareModal(a, b, rank)
       }
     })
 
@@ -309,7 +322,14 @@
      * It runs over the whole list rather than the arranged head, because `diversifyTop` only
      * reorders: a duplicate removed from the head would reappear immediately behind it.
      */
-    const sorted = dedupeByIdentity(ranked)
+    /**
+     * Copies of a listed release whose seeders nobody measured fold into their own section
+     * (owner C5). Unmeasured is not dead — a lone unmeasured release stays in the list and
+     * counts normally (B5) — but a second, uncounted copy of something already listed only
+     * pads the list.
+     */
+    const copies = splitUnconfirmedCopies(dedupeByIdentity(ranked))
+    const sorted = copies.rows
 
     // "Best Release" badge on the top sorted playable non-curated hit (matches CTRL+ALT Sum).
     // Shared with the audit probe so the two cannot disagree about which row is crowned.
@@ -335,10 +355,12 @@
      */
     const diversified = (sort === 'best' || !sort)
       ? arrangeLadder(sorted, {
-        // Scale size-band variety by this title's runtime (movies vs 24-min TV).
+        // Scale the fansub section's size-band profile by this title's runtime.
         episodeMinutes: episodeMinutesForSize(media),
-        // Section 1: the group this show is pinned to or was last actually taken from.
-        lastGroup: preferredGroup ? foldGroup(preferredGroup) : '',
+        // Section 1: the release last selected, else the group last actually taken from.
+        // Never the Fix-the-search pin: that is a standing wish, ranked by the comparator.
+        recent: typeof recent === 'function' ? recent : undefined,
+        lastGroup: rank.lastPlayedGroup,
         // Section 2. Alive is part of the predicate, not an afterthought — a curated pick
         // nobody is seeding is a recommendation the list cannot honour.
         curated: (r) => !!r.seadex && aliveRank(r) > 0
@@ -354,7 +376,10 @@
       usenetResults: dedupeByIdentity(usenetResults),
       deadResults: dedupeByIdentity(deadResults),
       foreignResults: dedupeByIdentity(foreignResults),
-      possibleResults: dedupeByIdentity(possibleResults)
+      possibleResults: dedupeByIdentity(possibleResults),
+      unconfirmedResults: copies.unconfirmed,
+      hiddenRevisions: revisions.hidden.length,
+      resolution: { relaxed: resolution.relaxed, matched: resolution.matched, wanted: resolution.wanted }
     }
   }
 
@@ -436,6 +461,8 @@
   } from '@/modules/seasonal/grab/torrentSearch.js'
   import { LONG_HOST_TIMEOUT_MS, LADDER_HOST_TIMEOUT_MS } from '@/modules/seasonal/grab/cascadeSearch.js'
   import { hostLabel } from '@/modules/seasonal/grab/nsfwHosts.js'
+  import { grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import {
     rememberGroup,
     clearGroup,
@@ -454,7 +481,14 @@
   const maxEpisode = 10_000
   const updateEpisode = debounce((value) => { if (search.episode !== value) search.episode = value }, 500)
   $: sortLabel = SORT_OPTIONS.find((o) => o.value === $settings.torrentSort)?.label || 'Best'
-  $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === $settings.rssQuality)?.label || 'Any'
+  /**
+   * The Quality menu's choice for this modal only; `null` follows AutoGrab's resolution
+   * (Seasonal settings), which is what the list applies by default so the two never drift.
+   * @type {string | null}
+   */
+  let resolutionOverride = null
+  $: wantRes = modalResolution($settings, resolutionOverride)
+  $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === wantRes)?.label || 'Any'
   $: sortMenuItems = SORT_OPTIONS.map((o) => ({
     label: o.label,
     value: $settings.torrentSort === o.value ? '✓' : undefined,
@@ -464,11 +498,15 @@
   }))
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
     label: o.label,
-    value: $settings.rssQuality === o.value ? '✓' : undefined,
+    value: wantRes === o.value ? '✓' : undefined,
     valueCSS: 'text-primary font-size-18 font-weight-very-bold',
     close: true,
-    onSelect: () => { $settings.rssQuality = o.value }
+    onSelect: () => chooseResolution(o.value)
   }))
+  /** Back to following AutoGrab when the choice is AutoGrab's own value. @param {string} value */
+  function chooseResolution (value) {
+    resolutionOverride = value === modalResolution(settings.value) ? null : value
+  }
 
   $: episodeSearch = search?.episode
   /** One-shot from middle-click, or persistent RSS autoplay setting. */
@@ -603,7 +641,7 @@
     debug(`Querying extensions for torrent sources for ${search?.media?.id}`)
     let promises
     try {
-      // Fetch all resolutions; rssQuality filters the list in sortResults.
+      // Fetch all resolutions; sortResults applies the modal's resolution (relaxing it when thin).
       promises = await getTorrentResults({ ...request, batch, movie, resolution: '' })
     } catch (error) {
       if (search != null && search.media?.id === request?.media?.id && search.episode === request?.episode) {
@@ -652,26 +690,33 @@
 
   // `$groupAffinityVersion` is read for its dependency, not its value: the preference
   // lives in localStorage, so resetting it from the toolbar has to re-run this sort.
+  /** The release last selected for this episode (or the batch), the ladder's section 1. */
+  const isRecentRelease = (r) => !!lastMagnet && sameRelease(r, lastMagnet) && aliveRank(r) > 0
   $: queryResults = ($groupAffinityVersion, sortResults(
     $results?.torrents,
     $settings.torrentSort,
     $settings.seasonal?.trustedFirst !== false,
-    $settings.rssQuality,
-    preferredGroupFor(search?.media?.id),
-    rankGroupsFor(search?.media?.id).lastPlayedGroup,
-    search?.media
+    wantRes,
+    search?.media,
+    isRecentRelease
   ))
   $: lookup = queryResults?.results
+  $: lookupUnconfirmed = queryResults?.unconfirmedResults
+  // Private-tracker copies AutoGrab recorded for this episode (owner F5). Never offered for
+  // download; the row only says they exist.
+  $: privateCopies = privatelyAvailableFor($grabQueue, search?.media?.id, search?.episode)
+  $: privateNote = privatelyAvailableNote(privateCopies)
+  $: resolutionView = queryResults?.resolution
 
   $: best = null
   let current = 0
   let bestPromiseId = current
   $: {
     bestPromiseId = ++current
-    resolveBest(search, lookup, $settings.audioLanguage, $settings.torrentProvider)
+    resolveBest(search, lookup, $settings.audioLanguage, $settings.torrentProvider, wantRes)
   }
-  async function resolveBest(search, lookup, audioLanguage, torrentProvider = []) {
-    const result = await getBest(search, lookup, audioLanguage, torrentProvider)
+  async function resolveBest(search, lookup, audioLanguage, torrentProvider = [], wantRes = '') {
+    const result = await getBest(search, lookup, audioLanguage, torrentProvider, wantRes)
     if (bestPromiseId === current) best = result
   }
 
@@ -690,6 +735,7 @@
   let viewDead = false
   let viewForeign = false
   let viewPossible = false
+  let viewUnconfirmed = false
   let scraping = false
   /** Hashes measured this session: hash -> seeders. */
   let scrapedSeeders = {}
@@ -703,18 +749,42 @@
    * cleared. Only rows with an infoHash can be scraped; a magnet-less RSS row cannot.
    */
   async function scrapeSeeders () {
-    if (scraping) return
-    const pool = [
+    const pool = scrapePool()
+    const hashes = [...new Set(pool
+      .filter((r) => r.seeders == null || Number(r.seeders) === 0)
+      .map(scrapeableHash)
+      .filter(Boolean))]
+    await scrapeHashes(hashes, pool)
+  }
+
+  function scrapePool () {
+    return [
       ...(queryResults?.results || []),
+      ...(queryResults?.unconfirmedResults || []),
       ...(queryResults?.foreignResults || []),
       ...(queryResults?.possibleResults || []),
       ...(queryResults?.deadResults || [])
     ]
-    const hashes = [...new Set(pool
-      .filter((r) => r.seeders == null || Number(r.seeders) === 0)
-      .map((r) => String(r.hash || r.infoHash || '').toLowerCase())
-      .filter((h) => h.length === 40))]
-    if (!hashes.length) return
+  }
+
+  /**
+   * One row's seeder badge, clicked (owner B5: "the user can click the badge to scrape").
+   * Scrapes that torrent alone, measured or not — a stale count is as worth refreshing as a
+   * missing one.
+   * @param {Result} row
+   */
+  async function scrapeRow (row) {
+    const hash = scrapeableHash(row)
+    if (!hash) {
+      toast.message('Cannot check seeders', { description: 'This release has no info hash to ask the trackers about.' })
+      return
+    }
+    await scrapeHashes([hash], scrapePool())
+  }
+
+  /** @param {string[]} hashes @param {Result[]} pool */
+  async function scrapeHashes (hashes, pool) {
+    if (scraping || !hashes.length) return
     scraping = true
     try {
       const result = await TORRENT.scrape(`scrape-${Date.now()}`, hashes)
@@ -737,10 +807,9 @@
         $results?.torrents,
         $settings.torrentSort,
         $settings.seasonal?.trustedFirst !== false,
-        $settings.rssQuality,
-        preferredGroupFor(search?.media?.id),
-        rankGroupsFor(search?.media?.id).lastPlayedGroup,
-        search?.media
+        wantRes,
+        search?.media,
+        isRecentRelease
       )
     } catch (e) {
       console.warn('[scrape] failed', e)
@@ -774,6 +843,7 @@
     viewDead = false
     viewForeign = false
     viewPossible = false
+    viewUnconfirmed = false
   }
 
   $: extendedAvailable = $torrentSearchMeta?.extendedAvailable !== false
@@ -1209,6 +1279,11 @@
       return
     }
     mirrors = []
+    // No AnimeTosho listing to read mirrors from: the dialog still offers the release page.
+    if (!result.toshoUrl) {
+      mirrorsLoading = false
+      return
+    }
     mirrorsLoading = true
     try {
       const res = await SEASONAL.toshoMirrors(result.toshoUrl)
@@ -1272,6 +1347,7 @@
     viewDead = false
     viewForeign = false
     viewPossible = false
+    viewUnconfirmed = false
     $results = {}
     search = null
     best = null
@@ -1592,20 +1668,31 @@
     {/if}
     {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
-    {:else if $results?.torrents?.length}
-      {#if best}<TorrentCard type='best' countdown={autoplayEnabled && $results?.resolved ? countdown : -1} result={best} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />{/if}
-      {#if lastMagnet}
-        {#each filterResults(lookup, searchText) as result}
-          {#if ((result.link === lastMagnet.link) || (result.hash === lastMagnet.hash)) && (result.seeders ?? 0) > 1 && ((best?.link !== lastMagnet.link) && (best?.hash !== lastMagnet.hash)) }
-            <TorrentCard type='magnet' result={result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
-          {/if}
-        {/each}
-      {/if}
     {/if}
+    <!-- Too few releases at the chosen resolution: every resolution is shown (owner C7),
+         ranked with the chosen one first, and the list says so rather than going blank. -->
+    {#if resolutionView?.relaxed && $results?.resolved && lookup?.length}
+      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13'>
+        <MonitorCog size='1.6rem' class='mr-10 flex-shrink-0' />
+        <span>
+          {resolutionView.matched ? `Only ${resolutionView.matched}` : 'No'} release{resolutionView.matched === 1 ? '' : 's'} at {resolutionView.wanted}p &mdash;
+          showing all resolutions, {resolutionView.wanted}p first.
+        </span>
+      </div>
+    {/if}
+    {#if privateNote && $results?.resolved}
+      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' title={privateCopies.map((r) => r.name).filter(Boolean).join('\n')}>
+        <Lock size='1.6rem' class='mr-10 flex-shrink-0' />
+        <span class='text-truncate'>
+          {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}. Shiru never downloads from private trackers.
+        </span>
+      </div>
+    {/if}
+    <!-- The ladder in its own order (owner C1): recently selected, SeaDex, fansubs, the disc
+         pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
+         autoplay would take, in its place, never as a separate first card. -->
     {#each filterResults(lookup, searchText) as result}
-      {#if ((best?.link !== result.link) && (best?.hash !== result.hash)) && (!lastMagnet || (((result.link !== lastMagnet.link) || (result.hash !== lastMagnet.hash)) || (result.seeders ?? 0) <= 1))}
-        <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
-      {/if}
+      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
     {/each}
     {#if queries}
       {#await queries then queries}
@@ -1646,9 +1733,9 @@
         {/if}
         {#each filterResults(lookupUsenet, searchText) as result}
           {#if usenetConfigured}
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
           {:else}
-            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} /></div>
+            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} /></div>
           {/if}
         {/each}
       {/if}
@@ -1665,7 +1752,7 @@
         {#each filterResults(lookupForeign, searchText) as result}
           <div class='foreign-row'>
             <span class='lang-badge'>{result.languageLabel || 'Non-English'}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
           </div>
         {/each}
       {/if}
@@ -1683,8 +1770,22 @@
           <div class='possible-row'>
             <span class='possible-badge'>{possiblyInaccurateBadge(result.rejectReason)}</span>
             <span class='possible-why font-size-12 text-muted'>{possiblyInaccurateWhy(result.rejectReason, result.uncertainties)}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
           </div>
+        {/each}
+      {/if}
+    {/if}
+    {#if lookupUnconfirmed?.length && filterResults(lookupUnconfirmed, searchText)?.length}
+      <button type='button' class='long-button fold-bar fold-unconfirmed mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUnconfirmed} class:bg-primary={viewUnconfirmed} use:click={() => { viewUnconfirmed = !viewUnconfirmed }}>
+        <span class='ml-20 text-left text-truncate'>{lookupUnconfirmed.length} Unconfirmed seeders (other cop{lookupUnconfirmed.length > 1 ? 'ies' : 'y'})</span>
+        <svelte:component this={ viewUnconfirmed ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
+      </button>
+      {#if viewUnconfirmed}
+        <p class='text-muted font-size-12 px-20 mb-10'>
+          Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
+        </p>
+        {#each filterResults(lookupUnconfirmed, searchText) as result}
+          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
@@ -1695,7 +1796,7 @@
       </button>
       {#if viewDead}
         {#each filterResults(lookupDead, searchText) as result}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} directDownload={queueNzb} media={search.media} episode={search.episode} /></div>
+          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} /></div>
         {/each}
       {/if}
     {/if}
@@ -1752,6 +1853,15 @@
         </div>
       {/if}
       <div class='d-flex justify-content-end mt-15'>
+        <!-- The manual route (owner C12): the release's own listing page, where the user can
+             read the description, the file list and the comments, and take a link from there.
+             Offered whether or not any mirror was published. -->
+        {#if releasePageUrl(mirrorFor)}
+          <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
+            <ExternalLink size='1.5rem' class='mr-5' />
+            Open release page
+          </button>
+        {/if}
         <button type='button' class='btn btn-secondary' use:click={() => { mirrorFor = null }}>Close</button>
       </div>
     </div>
@@ -1921,6 +2031,13 @@
   .extended-cta {
     background: hsla(210, 70%, 45%, 0.18);
     border: 1px solid hsla(210, 70%, 60%, 0.4);
+  }
+
+  /* Information, not a warning: the list is complete, just wider than asked. */
+  .relax-note {
+    background: hsla(0, 0%, 100%, 0.05);
+    border: 1px solid hsla(0, 0%, 100%, 0.14);
+    color: hsla(0, 0%, 100%, 0.8);
   }
 
   .controls {

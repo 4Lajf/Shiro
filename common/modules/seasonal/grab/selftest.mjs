@@ -14,7 +14,7 @@ import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadde
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { arrangeLadder, varietyProfile, sizeBand, sizeBandCeilingBytes, DEFAULT_SIZE_BAND_UNITS, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
-import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
+import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest, setFansubSourceUrl } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio, detectStreamingService } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { titleQueries as literalTitleQueries } from './cascadeSearch.js'
@@ -2120,37 +2120,37 @@ ok('the modal head shows as many kinds of release as the results contain', () =>
     c('Epsilon', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
     c('Zeta', 'Show - 01 [HDTV 720p]', 700 * 1024 * 1024)
   ]
-  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2, perGroup: 1 })
+  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2 })
   assert.equal(out.length, ranked.length, 'nothing is dropped, only reordered')
 
-  // Disc sources lead, and both disc *kinds* are represented rather than two encodes of one.
-  assert.equal(detectSourceClass(out[0].title), 'remux')
-  assert.equal(detectSourceClass(out[1].title), 'bd')
+  // The disc pair is two disc *kinds* (remux + encode) rather than two encodes of one.
+  const disc = out.filter((r) => r.ladderSection === 'disc').map((r) => detectSourceClass(r.title))
+  assert.deepEqual(disc, ['remux', 'bd'])
 
-  const headSources = out.slice(0, 5).map((r) => detectSourceClass(r.title))
-  assert.ok(new Set(headSources).size >= 4, `expected a spread, got ${headSources.join(',')}`)
-  const headGroups = out.slice(0, 5).map((r) => r.parseObject.release_group)
-  assert.equal(new Set(headGroups).size, 5, `one entry per group: ${headGroups.join(',')}`)
+  // Section 6 is the comparator's order (owner 2026-10-30, "the rest by points"): the rows
+  // no section claimed keep their ranked sequence — no variety fill reorders them.
+  const unclaimed = out.filter((r) => r.ladderSection === null)
+  assert.deepEqual(unclaimed, ranked.filter((r) => unclaimed.includes(r)))
 
-  // Everything not promoted keeps its ranked position behind the head — never filtered out.
   assert.equal(out.length, new Set(out.map((r) => r.title)).size, 'no duplicates')
 })
 
-ok('unattributed releases do not all count as one group', () => {
-  // Upstream folds every group it cannot identify to the single label "No Group", and on
-  // real pools that is the *majority* key. Capping it like a real group would let one
-  // unattributed release into the head and suppress the rest — the opposite of the point.
+ok('unattributed releases are never promoted for being a new kind', () => {
+  // Upstream folds every group it cannot identify to the single label "No Group". The old
+  // section-6 fill promoted such a row for its size band alone — how a 280 MiB no-name row
+  // reached the head. Section 6 is plain comparator order now: unattributed rows stay where
+  // they ranked, and none is lost.
   const GB = 1024 ** 3
   const c = (group, title, size) => ({ title, parseObject: { release_group: group }, size })
   const ranked = [
-    c('No Group', 'Show S01 (BD 1080p x264)', 4 * GB),
     c('No Group', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB),
+    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024),
     c('No Group', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
-    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024)
+    c('No Group', 'Show - 01 [WEB 480p]', 120 * 1024 * 1024)
   ]
-  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1, perGroup: 1 })
-  const headSources = out.slice(0, 4).map((r) => detectSourceClass(r.title))
-  assert.ok(new Set(headSources).size >= 3, `unattributed rows must still spread: ${headSources.join(',')}`)
+  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1 })
+  assert.equal(out[0].parseObject.release_group, 'Erai-raws', 'the ripper section')
+  assert.deepEqual(out.slice(1), [ranked[0], ranked[2], ranked[3]], 'the rest in ranked order')
 })
 
 ok('a raw disc dump cannot claim a variety slot', () => {
@@ -2178,11 +2178,13 @@ ok('a raw disc dump cannot claim a variety slot', () => {
     c('BDMV', 'Show', 40 * GB),
     c('Beta', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB)
   ]
-  const out = arrangeLadder(ranked, { topN: 3, bdLead: 1, perGroup: 1 })
-  // The unreadable row still appears — it is never filtered — but it does not get promoted
-  // ahead of a release we can actually describe.
+  const out = arrangeLadder(ranked, { topN: 3, bdLead: 2 })
+  // The unreadable row still appears — it is never filtered — but it never claims a disc
+  // slot: it holds no playable episode.
   assert.equal(out.length, 3)
-  assert.equal(out[out.length - 1].parseObject.release_group, 'BDMV')
+  const dump = out.find((r) => r.parseObject.release_group === 'BDMV')
+  assert.notEqual(dump.ladderSection, 'disc')
+  assert.deepEqual(out.filter((r) => r.ladderSection === 'disc').map((r) => r.parseObject.release_group), ['Alpha'])
 })
 
 ok('the ladder never reorders rows the user or a curator already decided about', () => {
@@ -2250,10 +2252,8 @@ ok('no release appears twice, by hash or by folded title', () => {
   assert.deepEqual(dedupeByIdentity(null), [])
 })
 
-ok('the arranged head is twenty rows', () => {
-  // The ladder's guaranteed slots are identity-based — who released it — and the shape fill
-  // is the only thing that guarantees the mini/tiny tier appears at all. At ten, the two
-  // compete for the same slots; the head is widened so they do not.
+ok('the arranged head is up to twenty rows', () => {
+  // Owner: "head may be up to 20". The sections are identity-based — who released it.
   assert.equal(VARIETY_TOP_N, 20)
   const GB = 1024 ** 3
   const pool = []
@@ -9107,10 +9107,9 @@ ok('slash-paired language tags are still tags', () => {
     'it'
   )
   assert.equal(detectReleaseLanguage('[Grp] Show - 01 [ESP/CAT]'), 'es')
-  // Known limitation: a mixed sub/audio pair resolves to whichever tag sits earlier in
-  // the table, so "CHS/JPN" reads as Japanese. Not reordered on purpose — the zh rule
-  // also matches any CJK glyph, so promoting it would relabel Japanese-titled raws.
-  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'ja')
+  // "CHS/JPN" is Chinese subtitles over the Japanese track: JPN names the audio and is not
+  // a language tag at all (owner C4), so the subtitle tag decides.
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'zh')
 })
 ok('an English marker still wins over a paired tag', () => {
   // A dual ENG/ITA release is usable in English — it is not a foreign-only result.
@@ -9813,6 +9812,9 @@ ok('the show mapping survives fansubdb\'s free-text title annotations', () => {
 
 await okAsync('a failed refresh keeps the committed fansub list', async () => {
   const realFetch = globalThis.fetch
+  // There is no remote by default (the GitHub repo was taken down); the optional source path
+  // is what this exercises, so configure one for the duration.
+  setFansubSourceUrl('https://fansub-source.test/fansubGroups.json')
   try {
     // Non-vacuous half: a *good* refresh really does change the set, so the fallback
     // assertions below are testing the fallback and not an inert code path.
@@ -9885,6 +9887,7 @@ await okAsync('a failed refresh keeps the committed fansub list', async () => {
     assert.equal(failedRefreshes, 1, 'a failed refresh is attempted only once per in-memory TTL')
   } finally {
     globalThis.fetch = realFetch
+    setFansubSourceUrl('')
     resetFansubGroupsForTest()
   }
 })
@@ -9901,14 +9904,44 @@ await okAsync('the targeted follow-up asks for the groups that subbed this show'
       return { ok: true, items: [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'ff', seeders: 3 })] }
     }
     const target = tgt({ nextEpisode: 4, titles: ['Steins;Gate'], displayTitle: 'Steins;Gate' })
+    const modalTarget = { ...target, groupScope: 'modal' }
 
-    // A pool that already carries a fansub release must not spend a request.
-    const filled = await fetchFansubFollowUp(
+    /**
+     * The search modal, owner rule C2: one targeted query per known group whose release of the
+     * episode is missing. A pool that already carries Commie's episode 4 spends no request on
+     * Commie, but Steins;Sub's episode 4 is still missing, so Steins;Sub alone is asked for.
+     */
+    const partial = await fetchFansubFollowUp(
+      [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
+      modalTarget, {}
+    )
+    assert.deepEqual(partial.specs.map((s) => s.groups), [['Steins;Sub']])
+    assert.deepEqual(asked, ['"Steins;Gate" "Steins;Sub"'], 'only the group whose episode is missing is asked for')
+    // Every known group's episode already in the pool: no request at all.
+    asked.length = 0
+    const filled = await fetchFansubFollowUp([
+      nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 }),
+      nyaa({ title: '[Steins;Sub] Steins;Gate - 04 [720p]', infoHash: 'ab', seeders: 2 })
+    ], modalTarget, {})
+    assert.equal(filled.skipped, 'tier_filled')
+    assert.equal(asked.length, 0, 'no query issued when every known group is present')
+
+    /**
+     * AutoGrab (any target that is not the modal's) asks once, and only when no fansub row
+     * came back at all: nyaa is the live bottleneck, and one fansub release in hand is enough
+     * for an unattended pick. The pool above that carries Commie alone spends nothing.
+     */
+    asked.length = 0
+    const autograbPartial = await fetchFansubFollowUp(
       [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
       target, {}
     )
-    assert.equal(filled.skipped, 'tier_filled')
-    assert.equal(asked.length, 0, 'no query issued when the tier is already filled')
+    assert.equal(autograbPartial.skipped, 'tier_filled')
+    assert.equal(asked.length, 0, 'AutoGrab spends no request once any fansub row is present')
+    asked.length = 0
+    assert.equal((await fetchFansubFollowUp([nyaa({ title: '[Commie] Steins;Gate - 01 [1080p]', infoHash: 'ac', seeders: 9 })],
+      { ...target, groupScope: 'autograb' }, {})).skipped, 'tier_filled', 'even with another episode of it')
+    assert.equal(asked.length, 0)
 
     // The case it exists for: only re-encodes came back, so nobody asked for the fansub.
     const pool = [nyaa({ title: '[Erai-raws] Steins;Gate - 04 [1080p]', infoHash: 'bb', seeders: 90 })]
@@ -11478,11 +11511,11 @@ await okAsync('AutoGrab refuses a raw disc dump even when it scores first', asyn
   assert.ok(reasonInfo('raw_disc')?.label, 'the reason needs user-facing copy')
 })
 
-console.log('disc cap in the variety head')
-ok('a pool of Blu-rays cannot own the whole head', () => {
-  // Measured on Mushoku Tensei: 8 of the top 10 were disc, across 10 *distinct* variety
-  // profiles — BD-avc, BD-av1 and BD-hevc each read as a different kind, so phase 2 took
-  // them all. `bdLead` only ever bounded phase 1.
+console.log('disc pair in the ladder')
+ok('the ladder pins two disc rows and leaves the rest in ranked order', () => {
+  // The disc section pins two rows of different category. Past it the list is the
+  // comparator's order (owner 2026-10-30): the old disc cap and variety fill reordered the
+  // tail, and the variety fill's size band is what promoted small no-name rows.
   const disc = (i, codec) => ({
     title: `[G${i}] Show - 04 [BD 1080p ${codec}]`,
     parseObject: { release_group: `G${i}` },
@@ -11503,14 +11536,11 @@ ok('a pool of Blu-rays cannot own the whole head', () => {
     ...['x264', 'HEVC', 'AV1', 'x265', 'AVC', 'HEVC 10bit', 'AV1 10bit', 'x264 10bit'].map((c, i) => web(i, c))
   ]
   const out = arrangeLadder(pool, { topN: 10 })
-  const head = out.slice(0, 10)
-  const discInHead = head.filter((r) => /\bBD\b/.test(r.title)).length
-  assert.ok(discInHead <= 3, `disc rows in head: ${discInHead}`)
-  assert.ok(head.some((r) => /WEB/.test(r.title)), 'and other kinds get slots')
-
-  // Non-vacuous: lifting the cap reproduces the old behaviour on the same pool.
-  const uncapped = arrangeLadder(pool, { topN: 10, maxDisc: 99 }).slice(0, 10)
-  assert.ok(uncapped.filter((r) => /\bBD\b/.test(r.title)).length > 3, 'without the cap, disc dominates')
+  const pinned = out.filter((r) => r.ladderSection === 'disc')
+  assert.equal(pinned.length, 2)
+  assert.notEqual(pinned[0].title.replace(/^\[G\d+\]/, ''), pinned[1].title.replace(/^\[G\d+\]/, ''), 'of different category')
+  const unclaimed = out.filter((r) => r.ladderSection === null)
+  assert.deepEqual(unclaimed, pool.filter((r) => unclaimed.includes(r)), 'the rest keeps ranked order')
 })
 ok('the cap never leaves the head short when only disc rows exist', () => {
   // A disc-only pool must still fill: the cap bounds *arrangement*, and everything not
