@@ -6897,10 +6897,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !otherWork &&
         proofReadings.some((reading) => reading?.matchedAlias) ? 'title'
         // SeaDex's listing for the target's own id names this file as the key (`seadexProvenFileIndex`): it settles which work and which
-        // episode the names leave open or read as another's (`Gintama Season 8` for `Gintama.`); never Anime Tosho's row naming another
-        // work, nor a torrent published before the target aired.
+        // episode the names leave open or read as another's (`Gintama Season 8` for `Gintama.`); never Anime Tosho's row or a listed name naming
+        // another work, nor a torrent published before the target aired.
         : manifestInfoHash && seadexProvenFileIndex(candidate, target, files) === proofVideos[0].index &&
-          !conflicts.some((conflict) => conflict === 'catalog_reference_wrong_work' || /released_before_(?:target|episode)_aired$/.test(conflict)) ? 'seadex' : null
+          !otherWork && !conflicts.some((conflict) => /released_before_(?:target|episode)_aired$/.test(conflict)) ? 'seadex' : null
   if (proof) verdict = 'verified'
 
   return {

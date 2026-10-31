@@ -140,6 +140,8 @@ const seasonalDefaults = {
   undeclineGrab: noopAsyncVoid,
   pruneByProgress: noopAsyncVoid,
   settingsUpdated: noopVoid,
+  identify: async () => ({ verdict: 'error', error: 'seasonal IPC unavailable' }),
+  onIdentityRequest: () => noopVoid,
   onQueueUpdated: () => noopVoid
 }
 const syncplayDefaults = {

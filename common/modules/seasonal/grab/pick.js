@@ -7,7 +7,7 @@
 import { acceptCandidate, groupLadder, configuredGroup, groupPreferencesFor, rankingSettings, rankingTarget, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
 import { getSeasonalSettings } from '../settings.js'
-import { resolveReleaseToTarget } from './resolve.js'
+import { judgeRelease } from './identity.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
@@ -373,7 +373,7 @@ function oversizeProofTarget (target) {
 
 /**
  * The listing verifier's contradiction of a row the resolver admitted, or null: the one cheap check the modal and (through
- * `listingRefusal`) the search ladder (`hasAcceptableRelease`) and the picker ask after `resolveReleaseToTarget`, before a row
+ * `listingRefusal`) the search ladder (`hasAcceptableRelease`) and the picker ask after `resolveReleaseToTarget` (`judgeRelease`), before a row
  * may stop discovery or be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
  * verdict, so such a row can never deliver; only sibling names on a pack spanning the target's season may be set aside there,
  * by its own files (`resolvedPackageSiblingConflicts`), and that pack is left to that check. Every resolver pre-filter this
@@ -492,16 +492,8 @@ export async function listForeignMatches (items, target) {
     } catch {
       continue
     }
-    const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, {
-      seadex,
-      sourceAnilistId: item.sourceAnilistId,
-      host: item.host,
-      episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title,
-      pubDate: item.pubDate
-    })
-    if (!resolved.ok || listingContradiction(item, target)) continue
+    // A scan that only names the miss (`foreign_only`), delivering nothing: the contradiction alone refuses.
+    if (!(await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'foreign' })).ok) continue
     out.push({
       item,
       languageLabel: String(item.languageLabel || 'Non-English')
@@ -557,9 +549,8 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     } catch {
       continue
     }
-    const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, sourceAnilistId: item.sourceAnilistId, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok || listingRefusal(item, target, { matchedEpisode: Number(resolved.episode) })) continue
+    const resolved = await judgeRelease(item, target, parsed, { gate: 'ladder' })
+    if (!resolved.ok) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
@@ -725,23 +716,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         continue
       }
 
-      const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-      let resolved = await resolveReleaseToTarget(parsed, target, {
-        seadex,
-        sourceAnilistId: item.sourceAnilistId,
-        host: item.host,
-        episodeAddressed: item.episodeAddressed,
-        releaseTitle: item.title,
-        pubDate: item.pubDate
-      })
-      const refusal = resolved.ok ? listingRefusal(item, target, { filesPending: ledger.nzbFilesPending === true,
-        manifestPending: ledger.nzbManifestPending === true, matchedEpisode: Number(resolved.episode) }) : resolved.reason
       // Proof outside the name (`rowProof`: the release index proves a file of this torrent, or its file names spell the episode's own
       // title) admits a row its name refuses, as the target's episode; every filter below still runs, and such rows rank last.
-      const proof = rowProof(item, target)
-      if (proof && (!resolved.ok || refusal)) {
-        resolved = { ...resolved, ok: true, episode: Number(target.nextEpisode) || 1, proof }
-      } else if (!resolved.ok || refusal) {
+      const judged = await judgeRelease(item, target, parsed, { filesPending: ledger.nzbFilesPending === true,
+        manifestPending: ledger.nzbManifestPending === true, proof: true, gate: 'picker' })
+      const resolved = judged.resolved
+      const refusal = judged.reason
+      const proof = judged.proof || null
+      if (!judged.ok) {
         rejected++
         reasons[refusal] = (reasons[refusal] || 0) + 1
         skips.push({
