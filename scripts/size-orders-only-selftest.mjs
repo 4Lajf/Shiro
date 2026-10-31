@@ -276,3 +276,55 @@ console.log('PASS size orders only: standing before size, health and resolution 
   assert.equal(walked.result.item.infoHash, raw.infoHash)
   console.log('PASS: an unverified pack over the ceiling is not set aside, so it never holds a later release back')
 }
+
+// --- A5 (walk v19, `holdEveryWeaker`): a transient failure holds back every release the picker's comparator ranks below the
+// unsettled one, not only one of lower standing; a release it cannot tell from it still delivers.
+{
+  const { STRONGER_RELEASE_PENDING } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+  const hashOf = (n) => n.toString(16).padStart(40, '0')
+  const row = (n, group, seeders, title = `[${group}] Cobalt Journey - 01 [1080p]`) => ({ title, infoHash: hashOf(n), seeders, kind: 'torrent',
+    host: 'other', group, size: 1200 * MB })
+  const picker = async (pool) => pool[0] ? { ok: true, item: pool[0], parsed: { releaseGroup: pool[0].group || '' }, pick: {} } : { ok: false, reason: 'no_acceptable_release' }
+  const inspect = (timedOut) => async (r) => timedOut.includes(r.infoHash)
+    ? { verification: { verdict: 'unavailable' }, fetchReason: 'metadata_timeout' }
+    : { manifest: { infoHash: r.infoHash, files: [{ path: 'Cobalt Journey - 01.mkv', length: 1e9 }] }, deliverySelectedFileIndexes: [0],
+        deliveryWholePackFallback: false, verification: { verdict: 'verified' } }
+  const HOLD = { ...ORDER, holdEveryWeaker: true }
+  const walk = (items, timedOut, ledger) => selectVerifiedRelease({ items, target, settings, ledger, picker, inspectCandidate: inspect(timedOut) })
+  // Same standing (both known groups, same resolution), but the timed-out release is ranked higher on its swarm.
+  const strong = row(1, 'SubsPlease', 200)
+  const weakerPeer = row(2, 'Erai-raws', 8)
+  const v17 = await walk([strong, weakerPeer], [strong.infoHash], ORDER)
+  assert.equal(v17.result?.item?.infoHash, weakerPeer.infoHash, 'v17: the same standing delivered')
+  const held = await walk([strong, weakerPeer], [strong.infoHash], HOLD)
+  assert.equal(held.ok, false)
+  assert.equal(held.reason, STRONGER_RELEASE_PENDING)
+  assert.deepEqual(held.attempts.map(attempt => attempt.reason), ['delivery_unavailable', STRONGER_RELEASE_PENDING])
+  // A release the comparator cannot tell from the unsettled one (same group standing, same title shape and swarm) still delivers.
+  const twin = row(3, 'SubsPlease', 200)
+  const tie = await walk([strong, twin], [strong.infoHash], HOLD)
+  assert.equal(tie.result?.item?.infoHash, twin.infoHash, 'a tie is no weaker')
+  // Nothing timed out: the walk delivers as before.
+  const plain = await walk([weakerPeer], [], HOLD)
+  assert.equal(plain.result?.item?.infoHash, weakerPeer.infoHash)
+  console.log('PASS A5: after a transient failure every weaker release is held; a tie still delivers')
+}
+
+// --- B11 (`stopOnLiveInBand`): the ladder stops only on a counted live swarm of known size within the setting.
+{
+  const { hasAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+  const waived = { ...settings, allowUntrustedDownloads: true }
+  const stop = { stopOnDeliverable: true, userSettings: settings }
+  const strict = { ...stop, stopOnLiveInBand: true }
+  const uncounted = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1400 * MB, null)
+  const unknownSize = item('[SubsPlease] Cobalt Journey - 01 (1080p)', null, 40)
+  const tooBig = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 2600 * MB, 40)
+  const good = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1400 * MB, 40)
+  assert.equal(await hasAcceptableRelease([uncounted], target, waived, stop), true, 'before: an uncounted swarm ended the ladder')
+  assert.equal(await hasAcceptableRelease([unknownSize], target, waived, stop), true, 'before: an unknown size ended the ladder')
+  assert.equal(await hasAcceptableRelease([uncounted], target, waived, strict), false)
+  assert.equal(await hasAcceptableRelease([unknownSize], target, waived, strict), false)
+  assert.equal(await hasAcceptableRelease([tooBig], target, waived, strict), false)
+  assert.equal(await hasAcceptableRelease([good], target, waived, strict), true)
+  console.log('PASS B11 v45: the ladder stops only on a counted live swarm of known size within the setting')
+}

@@ -511,6 +511,12 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   const acceptSettings = deliverableOnly ? userSettings : rankingSettings(settings)
   const acceptTarget = deliverableOnly ? target : rankingTarget(target)
   const preferredRes = deliverableOnly ? (target.resolution || userSettings.resolution || '') : ''
+  /**
+   * And only on one whose availability and size are known (`ledger.stopOnLiveInBand`, profile v45): its seeders counted and
+   * live (an uncounted swarm is no find; `aliveRank` lets it through), and its size known and at or under the setting (an
+   * unknown size may be anything). Such a row is a lead: the next tier is asked.
+   */
+  const liveInBandOnly = deliverableOnly && ledger.stopOnLiveInBand === true
 
   for (const item of items || []) {
     if (item.kind === 'nzb' && !usenetPickable) continue
@@ -546,6 +552,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     // does a row only an id lead found (`idLead`), which the picker takes after every listed one.
     if (verdict.untrustedLast || item.idLead === true) continue
     if (deliverableOnly && (!mayBeTrusted(item) || (preferredRes && !matchesPreferredResolution(item.title, parsed, preferredRes)))) continue
+    if (liveInBandOnly && !(kind === 'torrent' && Number.isFinite(Number(item.seeders)) && item.seeders != null && Number(item.seeders) > 0)) continue
     // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
     const candidate = toRankCandidate(item, parsedForFilter, {
       target,
@@ -563,7 +570,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     // skip the later waves that might still carry an in-band copy.
     if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
       const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target), pickSizeBandUnits(ledger))
-      if (band !== 'unknown' && SIZE_BAND_NAMES.indexOf(band) > SIZE_BAND_NAMES.indexOf(settings.autoGrabSize)) continue
+      if ((band !== 'unknown' || liveInBandOnly) && !(SIZE_BAND_NAMES.indexOf(band) >= 0 && SIZE_BAND_NAMES.indexOf(band) <= SIZE_BAND_NAMES.indexOf(settings.autoGrabSize))) continue
     }
     // A row the picker is going to hold must not stop the search. This gate exists to end
     // the cascade early once the episode is in hand, and a closed ladder rung means it is

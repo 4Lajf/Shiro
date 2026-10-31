@@ -118,7 +118,8 @@ export function possiblyInaccurateWhy (reason, uncertainties = []) {
   const open = [...new Set(uncertaintyCodes(uncertainties).map(uncertaintyText).filter(Boolean))]
   const unclear = open.length ? ` (unclear: ${open.join(', ')})` : ''
   if (reason === 'files_unproven') return `AutoGrab opened its file list and could not prove it holds this episode${unclear}.`
-  if (reason === 'oversized_unproven') return `Larger than your size setting, and its file list did not prove this episode${unclear}.`
+  // A large pack, opened like any other: its size is no part of the reason (size only orders releases).
+  if (reason === 'oversized_unproven') return `AutoGrab opened this pack's file list and could not prove it holds this episode${unclear}.`
   if (reason === 'index_name_only') return 'The release index matched it by name only.'
   if (reason === 'wrong_episode') return 'Title names another episode.'
   if (reason === 'wrong_season') return 'Title names another season.'
