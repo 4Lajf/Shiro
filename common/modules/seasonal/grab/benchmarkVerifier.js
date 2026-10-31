@@ -4079,6 +4079,12 @@ export function seadexKeyFiles (candidate, target) {
   const key = Number(target?.nextEpisode)
   if (!(episodes >= 1) || !(key >= 1 && key <= episodes)) return []
   const named = new Map()
+  // Another key's title that is no name of the work or a related one (`Hibike! Euphonium`, the first episode's, is the franchise's).
+  const workNames = [...allTargetTitles(target), ...(target?.relatedTitles || []).flatMap((related) => related?.titles || [])].map((title) => foldAlnum(spacedLine(title)))
+  const otherTitles = (target?.episodeTitles?.other || []).filter((title) => title.length >= 8 && !workNames.some((work) => work.includes(title)))
+  // The work's own family: an entry of as many episodes there is as much the run SeaDex listed (its parent's pack listed for it).
+  const family = (target?.relatedTitles || []).filter((related) => ['PARENT', 'PREQUEL', 'SEQUEL', 'SIDE_STORY', 'SPIN_OFF'].includes(related?.relationType) &&
+    Number(related?.episodes) === episodes && String(related?.format || '').toUpperCase() !== formatOf(target))
   for (const torrent of Array.isArray(candidate.sourceFiles) ? candidate.sourceFiles : []) {
     if (torrent?.source !== 'seadex' || !Array.isArray(torrent.files)) continue
     const videos = torrent.files.filter((file) => isDeliveryVideoPath(file?.name) && !isJunkExtraTitle(leafName(String(file.name))))
@@ -4087,6 +4093,14 @@ export function seadexKeyFiles (candidate, target) {
     if (episodes > 1 && (!numbers.every((n) => n.length === 1) || new Set(numbers.map((n) => n[0])).size !== episodes)) continue
     const file = episodes === 1 ? videos[0] : videos.map((video, i) => [numbers[i][0], video]).sort((a, b) => a[0] - b[0])[key - 1][1]
     const name = leafName(String(file.name))
+    // Numbers that are not the entry's order (a story's own, `Episode 02 - Mutsukabe Hill` before `Episode 05 - Millionaire
+    // Village`) put another key there: a file spelling another key's title is not the key.
+    const folded = foldAlnum(spacedLine(name))
+    if (otherTitles.some((title) => folded.includes(title))) continue
+    // A file naming such a family entry's kind and not the target's is that entry's (`Kanokon - OVA 1`, the parent OVA's torrent
+    // listed for its Specials).
+    const kind = (format) => (format === 'MOVIE' ? /\b(?:movie|film|gekijouban)\b/i : OWN_FORMAT_WORD[format])?.test(spacedLine(name))
+    if (!kind(formatOf(target)) && family.some((related) => kind(String(related.format).toUpperCase()))) continue
     named.set(`${name}|${Number(file.length) || 0}`, { name, length: Number(file.length) || 0 })
   }
   return [...named.values()]

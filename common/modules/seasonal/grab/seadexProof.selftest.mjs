@@ -86,6 +86,27 @@ for (const hash of ['1ca712082415', '2a6214e8c9f1']) assert.equal(proven('aotFin
 assert.ok(seadexKeyFiles(row('makenKiOva', '3536e98b8697'), fixtures.makenKiOva.target)
   .every((key) => !/Two - 00/.test(key.name)))
 
+// Numbers that are a story's own, not the entry's order: Some-Stuffs numbers the four OVAs by the manga's episodes (02, 05, 09, 16),
+// and its 02 spells Mutsukabe Hill, another key's title. The entry's first is Millionaire Village, 12GaugeShotgun's S01E01.
+{
+  const { target } = fixtures.kishibeRohanOva
+  assert.equal(proven('kishibeRohanOva', row('kishibeRohanOva', 'b3bc27ffb3ac')), null)
+  assert.equal(rowProof(row('kishibeRohanOva', 'b3bc27ffb3ac'), target), null)
+  assert.deepEqual(seadexKeyFiles(row('kishibeRohanOva', 'b3bc27ffb3ac'), target).map((key) => key.name),
+    ['Thus.Spoke.Kishibe.Rohan.S01E01.Episode.5.Millionaire.Village.1080p.BluRay.REMUX.AVC.Dual-Audio.FLAC.2.0-12GaugeShotgun.mkv'])
+}
+// The parent OVA's torrent SeaDex lists for its two Specials: as many files as the Specials have, each naming the parent's kind.
+assert.deepEqual(seadexKeyFiles(row('kanokonSpecials', 'b3bd0498d71c'), fixtures.kanokonSpecials.target), [])
+// Another key's title that is a name of the work itself (`Gintama Season 4`; `Hibike! Euphonium` is the second season's first
+// episode's) names the franchise, not that key: the file stays the key. One that is no name of it refuses the file.
+{
+  const candidate = row('gintama', '24be73035c1f')
+  const files = manifest('gintama', candidate).files
+  const titled = (other) => ({ ...fixtures.gintama.target, episodeTitles: { ...fixtures.gintama.target.episodeTitles, other } })
+  assert.equal(leaf(files[seadexProvenFileIndex(candidate, titled(['gintamaseason4']), files)].path), 'Gintama.S08E01.1080p.BluRay.Remux.AVC.FLAC.2.0-Sylvar.mkv')
+  assert.equal(seadexProvenFileIndex(candidate, titled(['gintamas08e01']), files), -1)
+}
+
 // A row pinned to another AniList id (a related entry's listing) proves nothing for this one, nor one without SeaDex's flag.
 {
   const related = row('gintama', '24be73035c1f', { sourceAnilistId: 20996 })
