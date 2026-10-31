@@ -89,6 +89,21 @@ try {
   const ledgerPath = path.join(dir, 'ledger.json')
   fs.writeFileSync(ledgerPath, JSON.stringify({ diagnosticOnly: true, finalResolved: false, rows: ledgerRows }))
   const progress = path.join(dir, 'runs', 'targets-v1')
+  // A stub report_remote.py (-ReportWhere daytona): records its argv, writes the report, a box log, exits 2 (NOT READY).
+  const stubTools = path.join(dir, 'daytona-tools')
+  fs.mkdirSync(path.join(stubTools, 'shiru_bench'), { recursive: true })
+  fs.writeFileSync(path.join(stubTools, 'shiru_bench', 'report_remote.py'), [
+    'import json, sys',
+    'a = sys.argv[1:]',
+    "out = a[a.index('--out') + 1]",
+    "open(a[a.index('--progress') + 1] + '-remote-args.json', 'w').write(json.dumps(a))",
+    "open(out, 'w').write(json.dumps({'strictReady': False, 'rows': [{'id': 102, 'verdict': 'PASS', 'verdictReason': 'certified'}, "
+      + "{'id': 103, 'verdict': 'NOT_PASS', 'verdictReason': 'over_size_band', 'verdictGroup': 'blocked_by_size'}]}))",
+    "open(out + '.log', 'w').write('box report log line\\n')",
+    "print('strict certification: NOT READY')",
+    'sys.exit(2)', ''].join('\n'))
+  const pyWhere = process.platform === 'win32' ? spawnSync('where.exe', ['python'], { encoding: 'utf8' }) : { status: 1 }
+  const python = pyWhere.status === 0 ? pyWhere.stdout.trim().split(/\r?\n/).find(p => !/WindowsApps/i.test(p)) || null : null
 
   for (const shell of shells) {
     const label = path.basename(shell)
@@ -192,6 +207,39 @@ try {
         assert.equal(args[args.indexOf('--workers') + 1], '3')
         assert.match(worker.stdout, /strict report attempt 1\/3 \(3 worker process\(es\)\)/)
       })
+      // -ReportWhere daytona: the report goes through report_remote.py (a stub here: it writes the report and a box log)
+      if (python) {
+        const freshProgress = path.join(dir, 'runs', 'fresh-v1')   // -Check cases: a progress path with no report yet
+        const remoteProgress = path.join(dir, 'runs', 'remote-v1')
+        const remote = spawnSync(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+          '-WorkerWindow', '-Workspace', workspace, '-Library', libraryPath, '-Ids', idsPath, '-Progress', remoteProgress,
+          '-LibrarySha256', librarySha, '-ReportWorkers', '7', '-ReportWhere', 'daytona', '-DaytonaTools', stubTools, '-DaytonaPython', python],
+        { encoding: 'utf8', timeout: 300_000, windowsHide: true })
+        check(`${label}: -ReportWhere daytona reports through report_remote.py (box workers capped at 4) and keeps its log`, () => {
+          assert.equal(remote.status, 0, remote.stderr || remote.stdout)
+          const args = JSON.parse(fs.readFileSync(`${remoteProgress}-remote-args.json`, 'utf8'))
+          assert.equal(args[args.indexOf('--workers') + 1], '4')
+          assert.equal(args[args.indexOf('--progress') + 1], remoteProgress)
+          assert.equal(args[args.indexOf('--ids') + 1], idsPath)
+          assert.equal(args[args.indexOf('--workspace') + 1], workspace)
+          assert.equal(fs.existsSync(path.join(remoteProgress, 'stub-report-args.json')), false, 'no local report ran')
+          assert.equal(fs.readFileSync(`${remoteProgress}-report.exit`, 'utf8').trim(), '2')
+          assert.ok(fs.existsSync(`${remoteProgress}-report.json`))
+          assert.match(remote.stdout, /strict report attempt 1\/3 \(4 worker process\(es\)\) on a Daytona box/)
+          assert.match(fs.readFileSync(`${remoteProgress}-report.log`, 'utf8'), /box report log line/)
+          assert.equal(fs.existsSync(`${remoteProgress}-report-attempt-1.json.log`), false)
+        })
+        const remoteCheck = launch({ Progress: freshProgress, ReportWhere: 'daytona', DaytonaTools: stubTools, DaytonaPython: python })
+        check(`${label}: -Check shows a Daytona report`, () => {
+          assert.equal(remoteCheck.status, 0, remoteCheck.stderr || remoteCheck.stdout)
+          assert.match(remoteCheck.stdout, /report {5}.*\(\d worker process\(es\)\) on a Daytona box/)
+        })
+        refuse('-ReportWhere daytona without its python', { Progress: freshProgress, ReportWhere: 'daytona', DaytonaTools: stubTools, DaytonaPython: path.join(dir, 'no-python.exe') },
+          /-DaytonaPython missing/)
+        refuse('-ReportWhere daytona without report_remote.py', { Progress: freshProgress, ReportWhere: 'daytona', DaytonaTools: dir, DaytonaPython: python },
+          /no report_remote\.py under -DaytonaTools/)
+      }
+      refuse('-ReportWhere elsewhere', { Progress: path.join(dir, 'runs', 'fresh-v1'), ReportWhere: 'cloud' }, /ReportWhere/)
       const again = launch({})
       check(`${label}: a finished run is never re-launched over its report`, () => {
         assert.notEqual(again.status, 0)
