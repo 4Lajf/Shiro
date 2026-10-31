@@ -1527,5 +1527,224 @@
     "guid": "nzb:495698"
    }
   }
- ]
+ ],
+ "unproven": {
+  "anilistId": 10671,
+  "episode": 1,
+  "media": {
+   "id": 10671,
+   "idMal": 10671,
+   "format": "TV_SHORT",
+   "episodes": 13,
+   "duration": 3,
+   "title": {
+    "romaji": "Morita-san wa Mukuchi.",
+    "english": null,
+    "native": "森田さんは無口。",
+    "userPreferred": "Morita-san wa Mukuchi."
+   },
+   "synonyms": [
+    "Miss Morita is Taciturn (TV)"
+   ],
+   "isAdult": false,
+   "genres": [
+    "Comedy",
+    "Slice of Life"
+   ],
+   "startDate": {
+    "year": 2011,
+    "month": 7,
+    "day": 6
+   },
+   "seasonYear": 2011,
+   "nextAiringEpisode": null,
+   "status": "FINISHED",
+   "relations": {
+    "edges": [
+     {
+      "relationType": "SEQUEL",
+      "node": {
+       "id": 11615,
+       "type": "ANIME",
+       "format": "TV_SHORT",
+       "title": {
+        "romaji": "Morita-san wa Mukuchi. 2",
+        "english": null,
+        "native": "森田さんは無口。２",
+        "userPreferred": "Morita-san wa Mukuchi. 2"
+       },
+       "synonyms": [
+        "Miss Morita is Taciturn (TV) 2"
+       ],
+       "episodes": 13,
+       "startDate": {
+        "year": 2011,
+        "month": 10,
+        "day": 5
+       },
+       "seasonYear": 2011
+      }
+     },
+     {
+      "relationType": "SOURCE",
+      "node": {
+       "id": 52962,
+       "type": "MANGA",
+       "format": "MANGA",
+       "title": {
+        "romaji": "Morita-san wa Mukuchi",
+        "english": null,
+        "native": "森田さんは無口",
+        "userPreferred": "Morita-san wa Mukuchi"
+       },
+       "synonyms": [
+        "Miss Morita is Taciturn",
+        "Moritasan wa Mukuchi",
+        "Moritasan ha Mukuchi",
+        "Miss Morita Is Taciturn"
+       ],
+       "episodes": null,
+       "startDate": {
+        "year": 2007,
+        "month": 3,
+        "day": 1
+       },
+       "seasonYear": null
+      }
+     },
+     {
+      "relationType": "SIDE_STORY",
+      "node": {
+       "id": 12921,
+       "type": "ANIME",
+       "format": "SPECIAL",
+       "title": {
+        "romaji": "Morita-san wa Mukuchi. Specials",
+        "english": null,
+        "native": "森田さんは無口。",
+        "userPreferred": "Morita-san wa Mukuchi. Specials"
+       },
+       "synonyms": [
+        "Miss Morita is Taciturn (TV) Specials"
+       ],
+       "episodes": 2,
+       "startDate": {
+        "year": 2012,
+        "month": 1,
+        "day": 27
+       },
+       "seasonYear": 2012
+      }
+     },
+     {
+      "relationType": "ALTERNATIVE",
+      "node": {
+       "id": 9774,
+       "type": "ANIME",
+       "format": "OVA",
+       "title": {
+        "romaji": "Morita-san wa Mukuchi",
+        "english": null,
+        "native": "森田さんは無口",
+        "userPreferred": "Morita-san wa Mukuchi"
+       },
+       "synonyms": [
+        "Miss Morita is Taciturn"
+       ],
+       "episodes": 1,
+       "startDate": {
+        "year": 2011,
+        "month": 3,
+        "day": 26
+       },
+       "seasonYear": 2011
+      }
+     }
+    ]
+   }
+  },
+  "mappings": {
+   "mappings": {
+    "animeplanet_id": "morita-san-wa-mukuchi-tv",
+    "kitsu_id": 6285,
+    "mal_id": 10671,
+    "type": "TV",
+    "anilist_id": 10671,
+    "anisearch_id": 7083,
+    "anidb_id": 8406,
+    "notifymoe_id": null,
+    "livechart_id": 1219,
+    "thetvdb_id": 247461,
+    "imdb_id": null,
+    "themoviedb_id": "44680"
+   },
+   "titles": {
+    "x-jat": "Morita-san wa Mukuchi.",
+    "ja": "森田さんは無口.",
+    "en": "Moritasan wa Mukuchi"
+   },
+   "episodes": {
+    "1": {
+     "seasonNumber": 1,
+     "episodeNumber": 1,
+     "absoluteEpisodeNumber": 1,
+     "title": {
+      "en": "Morita-san is so Quiet",
+      "x-jat": "Morita-san wa Mukuchi"
+     },
+     "airDate": "2011-07-06",
+     "episode": "1",
+     "anidbEid": 131595,
+     "airdate": "2011-07-06"
+    },
+    "2": {
+     "seasonNumber": 1,
+     "episodeNumber": 2,
+     "absoluteEpisodeNumber": 2,
+     "title": {
+      "en": "Miki Never Shuts Up",
+      "x-jat": "Miki wa Oshaberi"
+     },
+     "airDate": "2011-07-13",
+     "episode": "2",
+     "anidbEid": 131594,
+     "airdate": "2011-07-13"
+    },
+    "3": {
+     "seasonNumber": 1,
+     "episodeNumber": 3,
+     "absoluteEpisodeNumber": 3,
+     "title": {
+      "en": "Hana-chan is Really Shy",
+      "x-jat": "Hana-chan wa Hitomishiri"
+     },
+     "airDate": "2011-07-20",
+     "episode": "3",
+     "anidbEid": 131593,
+     "airdate": "2011-07-20"
+    }
+   },
+   "episodeCount": 13,
+   "specialCount": 1
+  },
+  "item": {
+   "title": "[Morita-Subs]_Morita-san_wa_Mukuchi._-_01_[720p][2859E401].mkv",
+   "infoHash": "6d79ab9c64580b9bfed7cf193acc9afb1a07a35c",
+   "host": "nyaa",
+   "kind": "torrent",
+   "trusted": true,
+   "remake": false,
+   "seeders": 0,
+   "size": "25.2 MiB",
+   "sizeIsPerFile": false,
+   "pubDate": "Sun, 17 Jul 2011 19:31:00 -0000",
+   "isBatch": false,
+   "seadex": false,
+   "seadexBest": false,
+   "releaseGroup": "Morita-Subs",
+   "episodeAddressed": true,
+   "link": "https://nyaa.si/download/229078.torrent",
+   "guid": "https://nyaa.si/view/229078"
+  }
+ }
 }

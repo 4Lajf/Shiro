@@ -12,7 +12,9 @@
  *     "possibly" right and stays out;
  *   - the release index's name-only answers (its tier 5, about 90% precise), once the index
  *     API is hosted (`setReleaseIndexNameOnlySource`; nothing is connected until then);
- *   - the modal's own title near-misses (wrong season / episode, naming drift, fan re-dubs).
+ *   - the modal's own title near-misses (wrong season / episode, naming drift, fan re-dubs);
+ *   - the modal's rows whose identity the shared judgement leaves undecided (`MODAL_IDENTITY_UNPROVEN`, modalJudge.js): the
+ *     modal hides a release only when it is judged the wrong show or episode (owner, 2026-10-31).
  *
  * The walk-refusal rule is shared with the strict benchmark (`scripts/benchmark-verdict.mjs`),
  * which counts the same shows apart from PASS. Nothing here feeds a decision: the walk has
@@ -27,6 +29,8 @@ export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   // A large pack whose files were read and did not prove the episode: its size is no part of the reason.
   oversized_unproven: 'Pack\'s files don\'t prove this episode',
   index_name_only: 'Matched by name only',
+  // The name matches, but it is also a related work's name and nothing else on the line tells them apart (`resolve.js`).
+  shared_relation_alias: 'Name shared with a related work',
   wrong_episode: 'Wrong episode?',
   wrong_season: 'Wrong season?'
 })

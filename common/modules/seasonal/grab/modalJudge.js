@@ -38,6 +38,14 @@ const POSSIBLE_REJECT_REASONS = new Set(['no_match', 'wrong_episode', 'wrong_sea
  * shows whenever it has rows; re-dubs lead its near-misses, so the cap never drops them.
  */
 const ALWAYS_SURFACED_REJECT = 'derivative_work'
+/**
+ * Refusals that leave a release's identity undecided rather than judge it another show or episode. The modal and AutoGrab
+ * share one judgement, and the modal hides a release only when that judgement says wrong show or wrong episode (owner,
+ * 2026-10-31); these go to the "Possibly inaccurate" section, uncapped, like AutoGrab's own unproven refusals. Every other
+ * refusal is a judgement: the resolver's `no_match` / `wrong_episode` / `wrong_season` / `wrong_sibling`, and every listing
+ * conflict (`listingContradiction`, the verifier's contradicted verdict).
+ */
+export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias'])
 
 
 
@@ -194,6 +202,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     const unproven = unprovenOf(row.item)
     if (unproven) {
       unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason, uncertainties: unproven.record?.uncertainties })
+      continue
+    }
+    if (row.reject && MODAL_IDENTITY_UNPROVEN.has(row.reject)) {
+      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: row.reject })
       continue
     }
     if (row.reject) {

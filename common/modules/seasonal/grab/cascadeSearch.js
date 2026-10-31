@@ -18,7 +18,6 @@ import { fansubGroupsForShow, isFansubGroup } from './fansubTier.js'
 import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
 import { parentSearchStems } from './titleNormalize.js'
 import { torrentSizeFromSeadexFiles } from './curatedSize.js'
-import { usenetDownloadReady } from './usenetReady.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
@@ -570,12 +569,10 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const usenet = seasonalSettings.usenet || globalSettings.usenet || {}
   const preferDelivery = usenet.preferDelivery || 'auto'
   const modal = !!opts.modal
-  // Modal may list NZBs for browsing. Unattended AutoGrab only schedules Newznab when
-  // a download client or NNTP provider can actually take them — otherwise NZB rows enter
-  // the pool, lose at enqueue, and waste the pick. Default `enabled: false` keeps them
-  // out for everyone who never opted in; this also covers profiles that still have the
-  // old default `enabled: true` saved with no client configured.
-  const usenetOn = modal ? !!usenet.enabled : usenetDownloadReady(usenet)
+  // One pool for both pickers (owner, 2026-10-31): Newznab is asked whenever Usenet is enabled. The modal lists what it
+  // returns in its own section; AutoGrab's picker passes over an NZB no download client can take (`usenetDownloadReady`,
+  // pick.js). Default `enabled: false` keeps them out for everyone who never opted in.
+  const usenetOn = !!usenet.enabled
   const extendedOnly = !!opts.extendedOnly
   const answerDriven = !modal && opts.answerDriven === true
   // Only answer-driven runs pass a fourth argument; every other call is exactly as before.
@@ -646,8 +643,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     hostTimeoutMs,
     // Merge every OR query before ranking; expand to fallback queries only on a miss.
     mergeAllQueries: true,
-    // Interactive lists also request the second ordering for saturated query results.
-    listAll: modal,
+    // Both pickers request the second ordering for saturated query results: one pool, two rankers.
+    listAll: true,
     // Failed nyaa searches (`createNyaaHealth`): AutoGrab picks nothing while one stands, and
     // no mirror answers one (neither the app nor the strict benchmark asks NyaaCacheV2). In an
     // answer-driven run a failed search is one its transport could not get served; the row is
@@ -809,6 +806,12 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       } else if (fansub.skipped) {
         waves.push({ wave: 'F', host: 'nyaa', ok: true, count: 0, skipped: fansub.skipped })
       }
+    }
+    // The rest of AutoGrab's discovery, so both pickers rank one pool: Newznab copies of dead torrents, and the release
+    // index's answers for the episode.
+    if (!extendedOnly) {
+      items = tagForeignReleases(await rematchDeadHashes(items, hosts, usenet, waves, 'modal', { pacing: pacingOf(hostCtx) }))
+      items = withReleaseIndexRows(items, target, waves)
     }
 
     /**
@@ -990,16 +993,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   await settleNyaa()
   if (nyaaVetoes()) return nyaaDeferred()
 
-  // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected), once
-  // every wave has answered: only torrents no host returned, so a host's copy keeps its own row (link, existence route) untouched,
-  // each a lead the picker takes from only once the listed rows give nothing (`idLead`). The name stage and the walk's file proof
-  // decide them.
-  const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
-  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
-  if (indexRows.length) {
-    items = [...items, ...indexRows]
-    waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
-  }
+  items = withReleaseIndexRows(items, target, waves)
 
   // Single final rank/pick after all scheduled waves (+ rematch). Prefer English;
   // when that pool is empty, pickAcceptableRelease may approve RAW / any language
@@ -1044,6 +1038,23 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       ...(answerDriven ? { answerDriven: true } : {})
     }
   }
+}
+
+/**
+ * The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected), once
+ * every wave has answered: only torrents no host returned, so a host's copy keeps its own row (link, existence route) untouched,
+ * each a lead AutoGrab's picker takes from only once the listed rows give nothing (`idLead`). The name stage and the walk's file
+ * proof decide them; the modal judges them as any row.
+ * @param {import('./types.js').NyaaItem[]} items
+ * @param {import('./types.js').GrabTarget} target
+ * @param {any[]} waves
+ */
+function withReleaseIndexRows (items, target, waves) {
+  const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
+  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
+  if (!indexRows.length) return items
+  waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
+  return [...items, ...indexRows]
 }
 
 /**
@@ -1645,16 +1656,12 @@ export function fansubGroupsToQuery (titles, items, episodes, opts = {}) {
  * many re-encodes the fansub rows are exactly the ones pushed out — the tier then sits empty
  * not because no fansub exists but because nobody asked for it by name.
  *
- * Two shapes, by who is asking:
- *
- * - The search modal (`groupScope: 'modal'`), owner rule C2: one targeted query per known
- *   group whose release of the requested episode is not already among the results
- *   (`fansubGroupsToQuery`) — bounded by `MAX_FANSUB_FOLLOWUP_GROUPS`, in fansubdb's order. A
- *   person choosing between fansubs should see every group that subbed the episode.
- * - AutoGrab (everything else): once, and only when no fansub row came back at all — one
- *   combined query across the known groups. nyaa is the live bottleneck and the stop-early rule
- *   says not to keep querying once a fully preferred release is in hand; the per-group form
- *   measured 537 of 9,262 replayed shows asking nyaa something new (bacc5a12 affected-ids replay).
+ * Owner rule C2: one targeted query per known group whose release of the requested episode is not
+ * already among the results (`fansubGroupsToQuery`), bounded by `MAX_FANSUB_FOLLOWUP_GROUPS`, in
+ * fansubdb's order. A person choosing between fansubs should see every group that subbed the
+ * episode. Both pickers ask it: one pool, every discovery method of both, two rankers (owner,
+ * 2026-10-31). AutoGrab used to ask once, one combined query and only with no fansub row at all;
+ * the per-group form measured 537 of 9,262 replayed shows asking nyaa something new (bacc5a12).
  *
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
@@ -1662,30 +1669,20 @@ export function fansubGroupsToQuery (titles, items, episodes, opts = {}) {
  * @returns {Promise<{ items: import('./types.js').NyaaItem[], specs: Array<{ q: string, groups: string[] }>, skipped?: string }>}
  */
 export async function fetchFansubFollowUp (items, target, ctx) {
-  const perGroup = target?.groupScope === 'modal'
-  if (!perGroup && items.some((it) => isFansubGroup(releaseGroupOf(it)))) {
-    return { items: [], specs: [], skipped: 'tier_filled' }
-  }
   const titles = [target.displayTitle, ...(target.titles || [])]
   const known = fansubGroupsForShow(titles)
   if (!known.length) return { items: [], specs: [], skipped: 'no_known_groups' }
 
-  let missing = known
-  if (perGroup) {
-    const allowed = allowedSearchEpisodes(target)
-    const episodes = allowed.length ? allowed : [Number(target.nextEpisode)]
-    missing = fansubGroupsToQuery(titles, items, episodes)
-    if (!missing.length) return { items: [], specs: [], skipped: 'tier_filled' }
-  }
+  const allowed = allowedSearchEpisodes(target)
+  const episodes = allowed.length ? allowed : [Number(target.nextEpisode)]
+  const missing = fansubGroupsToQuery(titles, items, episodes)
+  if (!missing.length) return { items: [], specs: [], skipped: 'tier_filled' }
 
   const title = titleQueries(target)[0]
   if (!title) return { items: [], specs: [], skipped: 'no_title' }
 
-  // The modal asks one query per group, so each gets nyaa's whole 75-row page to itself;
-  // AutoGrab asks the known groups together, as before.
-  const specs = perGroup
-    ? missing.flatMap((g) => fansubFollowUpQueries(title, [g]))
-    : fansubFollowUpQueries(title, known)
+  // One query per group, so each gets nyaa's whole 75-row page to itself.
+  const specs = missing.flatMap((g) => fansubFollowUpQueries(title, [g]))
   if (!specs.length) return { items: [], specs: [], skipped: 'no_usable_query' }
 
   const gap = Math.max(0, Number(ctx?.requestGapMs) || 0)

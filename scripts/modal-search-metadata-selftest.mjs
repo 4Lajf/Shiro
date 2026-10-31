@@ -6,6 +6,7 @@ import * as episodeMapping from '../common/modules/seasonal/grab/episodeMapping.
 import { buildGrabTarget } from '../common/modules/seasonal/grab/grabTarget.js'
 import { listAliasOwnershipIndex } from '../common/modules/seasonal/grab/aliasOwnership.js'
 import { judgeModalResults } from '../common/modules/seasonal/grab/modalJudge.js'
+import { possiblyInaccurateBadge } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 // Run the actual modal-search module with only its external services stubbed. The
 // old search stalls before target construction, then completes after the new one.
@@ -217,4 +218,16 @@ console.log('modal search metadata: the modal target is AutoGrab\'s, but for the
     for (const item of wrong) assert.ok(before.has(item.title), `${media.title.romaji}: the old modal target listed ${item.title}`)
   }
   console.log(`modal search metadata: ${fixture.cases.reduce((n, c) => n + c.wrong.length, 0)} over-accepts of the old modal target refused, AutoGrab's deliveries kept`)
+
+  // The modal hides a release only when the shared judgement says wrong show or episode (owner, 2026-10-31). Morita-san wa
+  // Mukuchi's own `- 01` is refused as `shared_relation_alias` (the name is also its OVA's and its sequel's): undecided, so it is
+  // shown in "Possibly inaccurate", never ranked.
+  const { media, mappings, episode, item } = fixture.unproven
+  const { results } = await runModal(mappings, { media, episode }, { items: [{ ...item }], settings, judge: judgeModalResults })
+  const row = results.find((r) => r.title === item.title)
+  assert.ok(row, `${item.title} is shown`)
+  assert.equal(row.possibleMatch, true, 'in the possibly inaccurate section, not the ranked list')
+  assert.equal(row.rejectReason, 'shared_relation_alias')
+  assert.equal(possiblyInaccurateBadge(row.rejectReason), 'Name shared with a related work')
+  console.log('modal search metadata: an undecided identity is shown as possibly inaccurate, not hidden')
 }
