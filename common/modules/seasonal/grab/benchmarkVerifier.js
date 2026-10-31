@@ -5879,6 +5879,24 @@ function baseFiledNamed (target, verification, baseId, published, rebound, sibli
 }
 
 /**
+ * Whether lines that proved the target by its file state the target's own production year or own kind of work beside its names
+ * (`[KaiDubs] Lupin III Part V - OVA - Is Lupin Still Burning?` for the 2018 OVA Anime Tosho files under Part V; `(2023) (Season 2 |
+ * Part 01)` for the season it files under the first): the year or kind the row's other work would have to share. Words inside the
+ * target's own catalog names (`Lupin III (2018) Special`) state nothing apart from the name. Any other year or kind on a line
+ * (`Non Non Biyori (2013) - S00E04` beside `(2022) [OVA|OAD]`, `S1+S2+OVA`) leaves it unsaid.
+ * @param {any} target
+ * @param {string[]} lines the listing title, the torrent's name and the selected file's path
+ */
+function statesOwnYearOrKind (target, lines) {
+  const masked = lines.filter(Boolean).map((line) => maskLiteralTargetTitles(spacedLine(line), target))
+  const years = new Set(masked.flatMap((line) => explicitTitleYears(line)))
+  const kinds = new Set(masked.flatMap((line) => [...formatKinds(line)]))
+  const ownKind = { MOVIE: 'movie', OVA: 'ova', ONA: 'ona', SPECIAL: 'special' }[formatOf(target)]
+  if ([...years].some((year) => year !== Number(target?.year)) || [...kinds].some((kind) => kind !== ownKind)) return false
+  return (years.size > 0 && Number(target?.year) > 0) || (kinds.size > 0 && !!ownKind)
+}
+
+/**
  * Re-read one selected file of a pack that numbers a later season continuously after its
  * direct prequel (`prequelContinuousPackMapping`). The file oracle compared the stated
  * number against the season's local episodes, which is the wrong namespace here:
@@ -6534,10 +6552,34 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   )
   // A base-work row the selected file names the target past (`baseNamed`) neither corroborates nor contradicts: it is unavailable as
   // evidence, and every other gate decides on the independently proven file alone.
-  const catalogConflict = prequelAssignment && selectedVideo[0]?.baseNamed ? { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
+  let catalogConflict = prequelAssignment && selectedVideo[0]?.baseNamed ? { status: 'unavailable', reason: 'validated_prequel_catalog_assignment',
     anidbAid: reference.proof.anidbAid, baseAnilistId: prequelAssignment.baseAnilistId, baseAnidbAid: prequelAssignment.baseAnidbAid }
     : packMismatch && !prequelAssignment ? { status: 'unavailable', reason: 'multi_video_catalog_mismatch', anidbAid: reference.proof.anidbAid } : null
   if (prequelAssignment && !catalogConflict) conflicts.push('catalog_reference_wrong_work')
+  // Anime Tosho's row naming another work, the one thing against a delivery whose one selected video proves the target itself (its
+  // own reading verified with nothing doubted, or its episode title spelled under a name of the target's), yields where the lines
+  // state the target's own year or kind of work (`statesOwnYearOrKind`): its franchise pack filed under the head work, its extra under
+  // the series, its sequel under the first season. A name alone, however well it matched, never outweighs the row; neither does a
+  // stated year or kind beside a file the name leaves in doubt. A torrent that is unsafe or is not the one listed never yields.
+  if (conflicts.length && conflicts.every((conflict) => conflict === 'catalog_reference_wrong_work') && selectedVideo.length === 1 &&
+    selectedFiles.length === 1 && !wholePackFallback && !usedFileIndexHint && expectedInfoHash && expectedInfoHash === manifestInfoHash &&
+    ['accepted', 'deselected'].includes(torrentSafety.verdict)) {
+    const [video] = selectedVideo
+    const own = [video.verification?.pathVerification, video.verification?.basenameVerification].filter(Boolean)
+    const readings = [...own, video.verification?.contextualVerification, candidateVerification, manifestVerification]
+    const filed = (!uncertainties.length && video.verification?.verdict === 'verified') ||
+      (episodeTitleProof(video.path, target, manifestName || candidate?.title || '') && readings.some((reading) => reading?.matchedAlias))
+    // The year or kind separates the target from the work the row names only where that is its validated base work (the row says the
+    // bytes are the franchise's). A row naming another work, beside a name a related work answers to as well (a remake's, an
+    // alternative's), is that work's word against the year the name claims: the row stands.
+    const sharedName = readings.some((reading) => reading?.matchedAlias && relatedAny(originalTarget, (relation) =>
+      titleAny(relation, (title) => canonicalAlias(title).base === canonicalAlias(reading.matchedAlias).base)))
+    if (filed && (prequelAssignment || !sharedName) && statesOwnYearOrKind(originalTarget, [candidate?.title, manifestName, video.path])) {
+      conflicts.length = 0
+      catalogConflict = { status: 'unavailable', reason: 'stated_identity_over_catalog_filing', anidbAid: reference.proof.anidbAid,
+        ...(prequelAssignment ? { baseAnilistId: prequelAssignment.baseAnilistId, baseAnidbAid: prequelAssignment.baseAnidbAid } : {}) }
+    }
+  }
   // Two selected files stating the same episode from different folders (`Part 1/- 03` and `Part 2/- 03`, `Disc 1/- 02` and `Disc 2/-
   // 02`, `Show/- 07` and `Show (2007)/- 07`) are two episodes, whichever of them the target's is; unless the folders differ only by
   // copy words (`720p/` and `1080p/`, `Dub/` and `Sub/`, `BD/` and `TV/`, `[GroupA] Show/` and `[GroupB] Show/`, `v2`): two copies of

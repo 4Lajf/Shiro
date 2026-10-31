@@ -543,7 +543,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // reads a folder stating the target's own part as a season (`... S2/` of `... Part 2`) as the target's.
 // v47 (v45 belongs to another merge): v46 with v35's delivery selector (the oracle-proven alone file, no audio channel layout read as an episode, an
 // extra's own kind run, a folder stating the target's own part as its season).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v47'
+// v41 (on v44): Anime Tosho's row filing a release under another work yields to the delivery's one selected video
+// proving the target itself beside the target's own stated year or kind of work (`stated_identity_over_catalog_filing`).
+// v52 (v48-v51 belong to other merges): v47 with v41's catalog-filing rule.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v52'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5659,7 +5662,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v47')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v52')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
