@@ -11,6 +11,7 @@ import { releaseLanguageLabel, detectReleaseLanguage, sourceBucketLanguageLabel,
 import { classifyNsfwMode, hostsFor, hostsInWave } from './nsfwHosts.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
+import { searchTargetOf } from './catalogAliases.js'
 import { groupLadder } from './filters.js'
 import { allowedSearchEpisodes, preferredSearchEpisode } from './episodeMapping.js'
 import { collectDeadTorrentHashes } from './hashRematch.js'
@@ -567,6 +568,8 @@ const NO_EXTENDED_WAVE = Object.freeze({ policy: 'english_primary_final_picker_v
  *   `now` (tests): the clock nyaa's fresh window is read against (`pastNyaaFreshWindow`).
  */
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
+  // The searches, and the ladder's stop, never read a catalog alias: the target without them (`searchTargetOf`).
+  target = searchTargetOf(target)
   const globalSettings = appSettings.value || {}
   const usenet = seasonalSettings.usenet || globalSettings.usenet || {}
   const preferDelivery = usenet.preferDelivery || 'auto'

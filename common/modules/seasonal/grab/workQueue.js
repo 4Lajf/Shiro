@@ -6,6 +6,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './airing.js'
 import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
+import { addCatalogAliases } from './catalogAliases.js'
 import {
   extrasParentMedia,
   pickEpisodeRules,
@@ -332,6 +333,9 @@ export async function buildGrabWorkQueue (opts = {}) {
   const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
   for (const target of targets) {
     target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles.length ? target.rawSearchTitles : target.titles, aliasOwnership)
+    // Other catalogs' names that name this work and no other (`addCatalogAliases`), after the ledger as the benchmark probe adds
+    // them: matched and proven, never searched (`cascadeSearch` runs on `searchTargetOf`).
+    addCatalogAliases(target)
   }
 
   return targets.sort((a, b) => {

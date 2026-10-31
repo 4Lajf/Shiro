@@ -34,6 +34,7 @@ const context = {
   nativeTitlesFor: () => [],
   collectMediaTitles: media => ({ searchPriority: [media.title.romaji], matchTitles: [media.title.romaji] }),
   expandTitleVariants: titles => ({ titles, searchQueries: titles }),
+  addCatalogAliases: target => target,
   absoluteFromMappings: () => undefined,
   extrasParentMedia: () => null,
   pickEpisodeRules: () => ({}),
