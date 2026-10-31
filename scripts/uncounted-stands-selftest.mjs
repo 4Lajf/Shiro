@@ -1,9 +1,9 @@
 // verified-selection-v18 (`uncountedStands`, benchmark profile v40): a verified release whose swarm no tracker or peer could
 // count, and that no tracker of its own announce list measured at zero, outranks every later release of lower standing (the
 // owner's rules: unknown seeders count normally; a proven stronger release is never dropped for a weaker one). Measured on the
-// base replay integ-b40cbdd7: 56 delivered shows set such a release aside first (Soredemo Sekai wa Utsukushii BD 1080p for
-// Anime-Koi 720p, Futakoi [Jumonji-Giri] for AnimeCenter 522p HunSub); 35 of their recorded receipts carry only client-tracker
-// zeros, 21 an own-tracker (opentrackr) zero.
+// fast-loop corpus's recorded live walks (full-d4dac591): 56 delivered shows set such a release aside first (Soredemo Sekai wa
+// Utsukushii BD 1080p for Anime-Koi 720p, Futakoi [Jumonji-Giri] for AnimeCenter 522p HunSub); 35 of their v4 receipts carry
+// only client-tracker zeros, 21 an own-tracker (opentrackr) zero.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import bencode from 'bencode'
