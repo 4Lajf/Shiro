@@ -4257,6 +4257,20 @@ const ALTERNATIVE_NOISE = /^(?:batch|complete|collection|trilogy|duology|antholo
  * it, and a kind, plain or packaging word (`| Show Batch`, `Show the Movie Trilogy`) name nothing else; a bar inside brackets
  * (`[x265 HEVC | Opus]`) lists no name, and a release joining works (`Horimiya + Horimiya: The Missing Pieces`) holds each it names.
  */
+/**
+ * A file named by one of the target's own titles whole and words after it no title of the target's holds (`Rurouni Kenshin - Kyoto
+ * Douran - 01` for the 1996 `Rurouni Kenshin`, `Cardfight!! Vanguard - Divinez - 01` for the 2011 series): the name runs on into
+ * another installment's subtitle, so it is no spelling of the target's own. Tags, format and packaging words, particles and counts
+ * after the name are no subtitle.
+ */
+function ownTitleRunsOn (path, target) {
+  const tokens = subtitleWords(releaseIdentityHeadline(leafName(path))).filter((word) => !SUBTITLE_TECH_WORD.test(word))
+  const owns = allTargetTitles(target).map(subtitleWords).filter((words) => words.length)
+  const ownWords = new Set(owns.flat())
+  return owns.some((own) => own.every((word, at) => tokens[at] === word) && tokens.slice(own.length).some((word) =>
+    /^\p{L}{3,}$/u.test(word) && !ownWords.has(word) && !SUBTITLE_PLAIN_WORDS.has(word) && !ALTERNATIVE_NOISE.test(word) && !formatKinds(word).size))
+}
+
 function alternativeNamesOtherWork (title, target, published) {
   const line = String(title || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)|\{[^}]*\}/g, ' ')
   const names = line.split(/\s+\|\s+/)
@@ -4584,7 +4598,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const bound = sourceBoundTargets.has(target) || sourceIdPinned
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
+  // A catalog's filing (AnimeTosho's AniDB aid, `bindNativeIdentity`) binds the line by its name, so it cannot say which of two works
+  // answering to that name the line is (`[HorribleSubs] Ongaku Shoujo - 01`, the 2018 series, filed under the 2015 short): a series
+  // still competing for the name keeps its doubt (`owners.some(series)` below). Only SeaDex's listing, pinned to the AniList id, settles it.
+  if (evidence && !countedName && !parentCount && (!bound || !sourceIdPinned || (isExtra && !FORMAT_WORD.test(spaced)))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
@@ -6324,10 +6341,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         verification.conflicts.length === 0 && verification.uncertainties.length === 0 &&
         pathReading?.verdict === 'ambiguous' && pathReading.conflicts.length === 0 && pathReading.uncertainties.length === 0 &&
         (pathReading.evidence?.includes('literal_alias') || (videoFileCount === 1 && benchmarkSeasonHint(target) === 1 &&
-          pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1)))) {
+          pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1) &&
+          !ownTitleRunsOn(file.path, originalTarget)))) {
       // An exact-hash catalog EID for this very file names its work and episode: it supplies a missing episode number, or, for a first
-      // season's episode 1 as a torrent's sole video, a name the release spells its own way. Every title, season, path and safety veto
-      // stays.
+      // season's episode 1 as a torrent's sole video, a name the release spells its own way. A name that is an own title run on into a
+      // subtitle of none (`ownTitleRunsOn`: a remake's later season, a successor series) is no own spelling: the catalog files a release
+      // by its name, and that head is the older work's. Every title, season, path and safety veto stays.
       verification = { ...verification, verdict: 'verified',
         pathVerification: { ...pathReading, verdict: 'verified',
           evidence: [...pathReading.evidence.filter(value => value !== 'missing_explicit_episode'),
