@@ -26,7 +26,7 @@ const trueTearsRecord = {
     S2: tvdbRow('DVD1 Special', 1, { airdate: '2008-03-25' }),
     S3: tvdbRow('DVD2 Special', 2, { airdate: '2008-04-25' }),
     S13: tvdbRow('Epilogue', 8, { airdate: '2011-03-26', length: 3 }),
-    S9: tvdbRow('The Story of Raigomaru and Jibeta', 9, { length: 9, jat: 'Raigoumaru to Jibeta no Monogatari' }),
+    S9: tvdbRow('The Story of Raigomaru and Jibeta', 9, { length: 9, jat: 'Raigomaru to Jibeta no Monogatari' }),
     S10: { title: { en: 'Interview with the cast' }, length: 25 }
   }
 }
