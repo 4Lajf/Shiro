@@ -156,6 +156,14 @@ export function mergeByHash (a, b) {
       map.set(key, it)
       continue
     }
+    // A copy only an id lead found (`idLead`: the parent's AniDB id, the release index) never changes a row a host listed: that
+    // row keeps its own title, link and evidence (an Anime Tosho parent-route copy's longer title re-read the listed `[EJF] Honey
+    // and Clover - 01v2` as a pack). Two leads merge as any two rows, and stay a lead.
+    if (prev.idLead === true && it.idLead !== true) {
+      map.set(key, it)
+      continue
+    }
+    if (it.idLead === true && prev.idLead !== true) continue
     // Prefer an HTTP .torrent URL over a magnet — magnets need a metadata round-trip
     // that often times out on thin/old swarms (AnimeTosho-only HorribleSubs/ASW rows).
     let link = it.link || prev.link
@@ -227,10 +235,6 @@ export function mergeByHash (a, b) {
       ...(prev.episodeAddressed === true || it.episodeAddressed === true ? { episodeAddressed: true } : {}),
       nzbUrl: it.nzbUrl || prev.nzbUrl
     }
-    // A row found only by an id lead (`idLead`: the parent's AniDB id, the release index) stays one only while no other route
-    // returned it: a copy any host listed for the target is that host's row, taken in its own order.
-    if (prev.idLead === true && it.idLead === true) merged.idLead = true
-    else delete merged.idLead
     // A copy a live nyaa listing measured is no longer "discovered via" a mirror: keeping the
     // other copy's provenance would make a later merge distrust the measured count.
     if (prev.discoveredVia !== it.discoveredVia && (isNyaaSeederSource(prev) || isNyaaSeederSource(it))) {

@@ -96,8 +96,9 @@ for (const { audit, target, pool } of pools) {
 assert.ok(reordered >= 1, 'a real pool where the lead copy of the pick yields to a listed row')
 const lead = { title: 'Lead - 01', infoHash: 'e'.repeat(40), idLead: true, link: 'https://nyaa.si/download/9.torrent' }
 const hostCopy = { title: '[Grp] Show - 01', infoHash: 'e'.repeat(40), link: 'https://feed.example/x.torrent', trusted: true }
-assert.equal(mergeByHash([hostCopy], [lead])[0].idLead, undefined, 'a host lists it: no longer a lead')
-assert.equal(mergeByHash([lead], [hostCopy])[0].idLead, undefined)
+// A host lists it: the host's row, untouched by the lead's copy (title, link), whichever arrived first.
+assert.deepEqual(mergeByHash([hostCopy], [lead]), [hostCopy], 'a host lists it: no longer a lead')
+assert.deepEqual(mergeByHash([lead], [hostCopy]), [hostCopy])
 assert.equal(mergeByHash([lead], [{ ...lead, title: 'Lead - 01 v2' }])[0].idLead, true, 'two leads stay a lead')
 
 console.log('release-index-search selftest: ok')

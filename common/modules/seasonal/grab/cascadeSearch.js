@@ -1097,10 +1097,6 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   await settleNyaa()
   if (nyaaHealth.failures.length) return nyaaDeferred(waveEGate)
 
-  // Single final rank/pick after all scheduled waves (+ rematch). Prefer English;
-  // when that pool is empty, pickAcceptableRelease may approve RAW / any language
-  // from the 1_0 fallback rows still sitting in `items`.
-  items = tagForeignReleases(items)
   // The release index's answers for this episode, asked by id (`releaseIndexSearch.js`; nothing until the API is connected), once
   // every wave has answered: only torrents no host returned, so a host's copy keeps its own row (link, existence route) untouched,
   // each a lead the picker takes from only once the listed rows give nothing (`idLead`). The name stage and the walk's file proof
@@ -1111,6 +1107,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     items = [...items, ...indexRows]
     waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
   }
+
+  // Single final rank/pick after all scheduled waves (+ rematch). Prefer English;
+  // when that pool is empty, pickAcceptableRelease may approve RAW / any language
+  // from the 1_0 fallback rows still sitting in `items`.
+  items = tagForeignReleases(items)
   const pick = await pickAcceptableRelease(items, target, seasonalSettings, ledgerOpts)
 
   if (timedOutHosts.length) {
