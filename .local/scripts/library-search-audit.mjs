@@ -7842,6 +7842,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/airing.js',
   'common/modules/seasonal/grab/baselineOrSearch.js',
   'common/modules/seasonal/grab/resolve.js',
+  'common/modules/seasonal/grab/identity.js',
   'common/modules/seasonal/grab/filters.js',
   'common/modules/seasonal/grab/rankCandidates.js',
   'common/modules/seasonal/grab/sortEngine.js',

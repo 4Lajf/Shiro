@@ -16,6 +16,7 @@ import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
+import { identifyRelease, appIdentityDeps } from './identityService.js'
 import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome } from './verifiedSelection.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
@@ -1062,6 +1063,8 @@ export function startGrabClient () {
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
   })
+  // The identity service answers the main process (IPC, and the local HTTP endpoint when the user turns it on) with this matcher.
+  SEASONAL.onIdentityRequest?.((request) => identifyRelease(request, appIdentityDeps()))
 
   seasonalSettings.subscribe((s) => {
     syncSettingsToMain(s)
