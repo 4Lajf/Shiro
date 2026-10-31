@@ -9929,26 +9929,22 @@ await okAsync('the targeted follow-up asks for the groups that subbed this show'
     assert.equal(asked.length, 0, 'no query issued when every known group is present')
 
     /**
-     * AutoGrab (any target that is not the modal's) asks once, and only when no fansub row
-     * came back at all: nyaa is the live bottleneck, and one fansub release in hand is enough
-     * for an unattended pick. The pool above that carries Commie alone spends nothing.
+     * AutoGrab (any target that is not the modal's) asks the same per-group questions: one pool for both pickers, every
+     * discovery method of both (owner, 2026-10-31). Commie's episode 4 in hand, Steins;Sub's is still asked for.
      */
     asked.length = 0
     const autograbPartial = await fetchFansubFollowUp(
       [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
-      target, {}
+      { ...target, groupScope: 'autograb' }, {}
     )
-    assert.equal(autograbPartial.skipped, 'tier_filled')
-    assert.equal(asked.length, 0, 'AutoGrab spends no request once any fansub row is present')
-    asked.length = 0
-    assert.equal((await fetchFansubFollowUp([nyaa({ title: '[Commie] Steins;Gate - 01 [1080p]', infoHash: 'ac', seeders: 9 })],
-      { ...target, groupScope: 'autograb' }, {})).skipped, 'tier_filled', 'even with another episode of it')
-    assert.equal(asked.length, 0)
+    assert.deepEqual(autograbPartial.specs.map((s) => s.groups), [['Steins;Sub']])
+    assert.deepEqual(asked, ['"Steins;Gate" "Steins;Sub"'], 'AutoGrab asks what the modal asks')
 
     // The case it exists for: only re-encodes came back, so nobody asked for the fansub.
+    asked.length = 0
     const pool = [nyaa({ title: '[Erai-raws] Steins;Gate - 04 [1080p]', infoHash: 'bb', seeders: 90 })]
     const res = await fetchFansubFollowUp(pool, target, {})
-    assert.equal(asked.length, 2, 'one alternation, plus one phrase pass for the unquotable name')
+    assert.equal(asked.length, 2, 'one query per group: one alternation, one phrase pass for the unquotable name')
     assert.ok(res.items.length && res.specs.length)
     /**
      * Both archived groups are asked for, in the two shapes nyaa accepts. `Steins;Sub`
