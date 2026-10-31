@@ -139,13 +139,17 @@ const MARKER_IS_TARGET_IDENTITY_RE = /^(?:OVA|ONA|OAD|OAV|SPECIAL)$/i
  * @returns {{ lastPlayedGroup: string, preferredGroup: string }}
  */
 export function groupPreferencesFor (target, settings) {
-  const runLock = String(target?.preferredGroup || '').trim()
   const per = settings?.perShow?.[target?.anilistId]
-  const scoped = target?.groupScope === 'autograb' ? per?.autoGrabGroup : per?.preferredGroup
+  const scoped = String((target?.groupScope === 'autograb' ? per?.autoGrabGroup : per?.preferredGroup) || '').trim()
+  // `workQueue` hands the pinned per-show group down as `target.preferredGroup` when no run lock is set
+  // (`opts.preferredGroup || perShow.autoGrabGroup`). That value is the pin, a standing wish ranked below SeaDex, never the
+  // last-played group: only a run lock naming another group is one.
+  const onTarget = String(target?.preferredGroup || '').trim()
+  const runLock = onTarget && foldGroupFamily(onTarget) !== foldGroupFamily(scoped) ? onTarget : ''
   const learned = String(lastGroupFor(target?.anilistId)?.group || '').trim()
   return {
     lastPlayedGroup: runLock || learned,
-    preferredGroup: String(scoped || '').trim()
+    preferredGroup: scoped
   }
 }
 

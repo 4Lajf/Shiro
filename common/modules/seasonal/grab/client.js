@@ -363,6 +363,7 @@ async function processTargetBody (target, settings, opts, stats) {
       oversizeWalkProof: true,
       // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
       sizeOrdersOnly: true,
+      stopOnDeliverable: true,
       // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
       nzbFilesPending: true
     },
@@ -497,6 +498,7 @@ async function processTargetBody (target, settings, opts, stats) {
           oversizeWalkProof: true,
           // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
           sizeOrdersOnly: true,
+          stopOnDeliverable: true,
           nzbFilesPending: true
         },
         debug: false
@@ -625,6 +627,7 @@ async function processTargetBody (target, settings, opts, stats) {
     oversizeWalkProof: true,
     // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
     sizeOrdersOnly: true,
+    stopOnDeliverable: true,
     // A release the walk set aside for size whose files verified and whose swarm counted a seeder is its delivery when nothing
     // else counted delivers (verifiedSelection.js v16): big releases go last, never out.
     oversizeProvenReturn: true,

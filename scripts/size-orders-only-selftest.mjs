@@ -155,3 +155,34 @@ assert.equal(sizeBand(1500 * MB + 1, 24, 'megabytes'), 'huge')
 }
 
 console.log('PASS size orders only: standing before size, health and resolution before size, nothing refused for its size')
+
+// --- B1: a pinned per-show AutoGrab group is the preferred group (below SeaDex), never the last-played group; a run lock
+// naming another group still is the last-played one.
+{
+  const { groupPreferencesFor } = await import('../common/modules/seasonal/grab/filters.js')
+  const pinnedSettings = { perShow: { 77: { autoGrabGroup: 'SubsPlease' } } }
+  const pinnedTarget = { anilistId: 77, groupScope: 'autograb', preferredGroup: 'SubsPlease' }
+  assert.deepEqual(groupPreferencesFor(pinnedTarget, pinnedSettings), { lastPlayedGroup: '', preferredGroup: 'SubsPlease' })
+  assert.deepEqual(groupPreferencesFor({ ...pinnedTarget, preferredGroup: 'Erai-raws' }, pinnedSettings),
+    { lastPlayedGroup: 'Erai-raws', preferredGroup: 'SubsPlease' }, 'a run lock on another group')
+  assert.deepEqual(groupPreferencesFor({ anilistId: 78, groupScope: 'autograb', preferredGroup: 'ASW' }, { perShow: {} }),
+    { lastPlayedGroup: 'ASW', preferredGroup: '' }, 'a run lock with no pin')
+  console.log('PASS B1: the pinned group ranks as the preferred group, a run lock as the last-played one')
+}
+
+// --- B11: the ladder stops only on a deliverable release (`stopOnDeliverable`): trusted, at the preferred resolution, through
+// the user's own filters, even when the caller waives trust for its probe.
+{
+  const { hasAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
+  const waived = { ...settings, allowUntrustedDownloads: true }
+  const stop = { stopOnDeliverable: true, userSettings: settings }
+  const untrusted = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1400 * MB, 40, { trusted: false })
+  const lowRes = item('[SubsPlease] Cobalt Journey - 01 (720p)', 700 * MB, 40)
+  const good = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1400 * MB, 40)
+  assert.equal(await hasAcceptableRelease([untrusted], target, waived, {}), true, 'before: an untrusted copy ended the ladder')
+  assert.equal(await hasAcceptableRelease([lowRes], target, waived, {}), true, 'before: a 720p copy ended the ladder')
+  assert.equal(await hasAcceptableRelease([untrusted], target, waived, stop), false)
+  assert.equal(await hasAcceptableRelease([lowRes], target, waived, stop), false)
+  assert.equal(await hasAcceptableRelease([good], target, waived, stop), true)
+  console.log('PASS B11: the ladder stops only on a trusted release at the preferred resolution the user\'s filters accept')
+}

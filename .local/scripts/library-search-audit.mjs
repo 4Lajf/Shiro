@@ -5086,6 +5086,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             oversizeWalkProof: true,
             // v34: size only orders releases, below standing; nothing is refused for its size.
             sizeOrdersOnly: true,
+            // v34: the ladder and Wave E stop only on a trusted release at the preferred resolution the user's filters accept.
+            stopOnDeliverable: true,
             scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, { source })
           },
           debug: true

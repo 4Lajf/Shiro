@@ -25,6 +25,7 @@ import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { hashProvenRow } from './releaseIndexProof.js'
 import { listedFilesVerdict } from './candidateInspection.js'
+import { mayBeTrusted } from './listedTrust.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -498,8 +499,18 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   // episode is still one query away. Only meaningful for multi-episode targets — for a
   // movie there is no single to hold out for.
   const requireSingle = !!opts.requireSingle && Number(target.latestAired) > 1
-  const acceptSettings = rankingSettings(settings)
-  const acceptTarget = rankingTarget(target)
+  /**
+   * Stop only on a deliverable release (`ledger.stopOnDeliverable`, AutoGrab and the benchmark from profile v34): one that
+   * passes identity, is alive, is trusted (tracker-trusted, or an Anime Tosho listing nyaa can vouch for: `mayBeTrusted`),
+   * is at the preferred resolution, and passes the user's own filters (`settings`, not the ranking relaxation, and never
+   * the caller's trust waiver). A lower resolution, an untrusted copy or a filtered group is a lead that keeps the search
+   * going, not a find.
+   */
+  const deliverableOnly = ledger.stopOnDeliverable === true
+  const userSettings = deliverableOnly && ledger.userSettings ? ledger.userSettings : settings
+  const acceptSettings = deliverableOnly ? userSettings : rankingSettings(settings)
+  const acceptTarget = deliverableOnly ? target : rankingTarget(target)
+  const preferredRes = deliverableOnly ? (target.resolution || userSettings.resolution || '') : ''
 
   for (const item of items || []) {
     if (item.kind === 'nzb' && !usenetPickable) continue
@@ -533,6 +544,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     if (!verdict.ok) continue
     // An untrusted row taken only after every trusted one never ends discovery: a later query may still find a trusted copy.
     if (verdict.untrustedLast) continue
+    if (deliverableOnly && (!mayBeTrusted(item) || (preferredRes && !matchesPreferredResolution(item.title, parsed, preferredRes)))) continue
     // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
     const candidate = toRankCandidate(item, parsedForFilter, {
       target,
