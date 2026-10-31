@@ -1,4 +1,5 @@
 import { registerSeasonalIpc } from './ipc.js'
+import { registerIdentityApi } from './identityApi.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:main')
 
@@ -18,5 +19,6 @@ export function attachSeasonal (appCtx) {
     settings: null
   }
   registerSeasonalIpc(appCtx)
+  registerIdentityApi(appCtx)
   debug('Seasonal AutoGrab attached')
 }
