@@ -148,6 +148,8 @@ param(
     [ValidateSet('local', 'daytona')][string]$ReportWhere = 'local',
     [string]$DaytonaTools = 'D:\Projekty\Shiru\.local\daytona\tools',
     [string]$DaytonaPython = 'D:\Projekty\Shiru\.local\daytona\venv\Scripts\python.exe',
+    # Skip the end-of-run transient retry (a live run probes its silent-swarm misses once more by default).
+    [switch]$NoTransientRetry,
     [switch]$WorkerWindow
 )
 $ErrorActionPreference = 'Stop'
@@ -200,6 +202,8 @@ if ($ReuseFrom) {
     if (-not (Test-Path -LiteralPath (Join-Path $reuseStore 'store.json'))) { $reuseStore = Join-Path $ReuseFrom 'responses' }
     if (-not (Test-Path -LiteralPath (Join-Path $reuseStore 'store.json'))) { throw "-ReuseFrom has no response store: $ReuseFrom" }
 }
+# A live run probes its silent-swarm misses once more after the main pass; a pinned rerun's answers stay frozen.
+$transientRetry = -not $NoTransientRetry -and -not $ReuseFrom
 $helper = Join-Path $PSScriptRoot 'benchmark-certified-targets.mjs'
 $runLibrary = Join-Path $Progress 'library-all.json'
 $probeLog = "$Progress-probe.log"
@@ -328,6 +332,7 @@ try {
         if ($EgressPool) { Write-Output "  egress     $EgressPool, $EgressSize IP(s) ($(if ($EgressFirstPort) { "from dc-$EgressFirstPort" } else { 'the next free block' })), traffic cap $EgressTrafficCapMB MB, nyaa at most $EgressNyaaRate starts/s run-wide (benchmark only)" }
         if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
         else { Write-Output '  answers    live (stored in <Progress>\responses)' }
+        Write-Output "  retry      $(if ($transientRetry) { 'once after the main pass: miss rows whose magnet swarm did not answer (--transient-retry)' } else { 'none' })"
         if ($ReportWhere -eq 'daytona') { Write-Output "  report     $reportPath ($boxWorkers worker process(es)) on a Daytona box ($remoteReport)" }
         else { Write-Output "  report     $reportPath ($ReportWorkers worker process(es))" }
         Write-Output "  node       $node"
@@ -353,6 +358,7 @@ if (-not $WorkerWindow) {
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
     if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
     if ($ReportWhere -eq 'daytona') { $launchArgs += @('-ReportWhere', 'daytona', '-DaytonaTools', (& $quote $DaytonaTools), '-DaytonaPython', (& $quote $DaytonaPython)) }
+    if ($NoTransientRetry) { $launchArgs += '-NoTransientRetry' }
     if ($Resume) { $launchArgs += '-Resume' }
     Start-Process -FilePath $shellPath -ArgumentList $launchArgs -WorkingDirectory $Workspace -WindowStyle Normal | Out-Null
     Write-Output "Opened the certified $Scope run window: $idCount IDs -> $Progress"
@@ -379,12 +385,17 @@ Write-Host "Workspace $Workspace @ $head; $Scope scope, $idCount IDs; progress $
 Write-Host "Monitor from another shell (read-only): node scripts/benchmark-certified-targets.mjs status --progress `"$Progress`" --ids `"$Ids`""
 
 # ---- 1. Probe ----------------------------------------------------------------------------
+# Probe passes until the scan is traversed (0 or 2), resuming on exit 75 and on transient errors.
+# $Extra goes on every pass's command line (the transient retry's --transient-retry).
+function Invoke-ProbePasses([string]$Label, [string[]]$Extra = @()) {
 $probeCode = 1
 for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
+    # The status monitor (benchmark-certified-targets.mjs) reads this marker; the retry's passes say so on the next line.
     Write-Host "=== probe pass $attempt/$MaxProbeAttempts $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ==="
+    if ($Label -ne 'probe') { Write-Host "($Label pass: $($Extra -join ' '))" }
     $probeArgs = @("--max-old-space-size=$ProbeHeapMb", '--import', $hook, '--experimental-default-type=module',
         '.local/scripts/library-search-audit.mjs', '--library', $runLibrary, '--progress', $Progress,
-        '--require-mal-universe', '--certified-probe-ids', $Ids)
+        '--require-mal-universe', '--certified-probe-ids', $Ids) + $Extra
     if ($Lanes -gt 1) { $probeArgs += @('--lanes', $Lanes) }
     if ($Concurrency -gt 1) { $probeArgs += @('--concurrency', $Concurrency) }
     if ($Processes -gt 1) { $probeArgs += @('--processes', $Processes) }
@@ -412,10 +423,19 @@ for ($attempt = 1; $attempt -le $MaxProbeAttempts; $attempt++) {
         Start-Sleep -Seconds $wait
     }
 }
-"$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
 if ($probeCode -ne 0 -and $probeCode -ne 2) {
-    throw "Probe still exit $probeCode after $MaxProbeAttempts passes; rerun with -Resume to continue the deferred rows."
+    "$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
+    throw "Probe ($Label) still exit $probeCode after $MaxProbeAttempts passes; rerun with -Resume to continue the deferred rows."
 }
+return $probeCode
+}
+$probeCode = Invoke-ProbePasses 'probe'
+# 1b. The app asks a silent swarm again at its next poll: once the scan is traversed, every miss row whose
+# delivery walk ended a release on a magnet swarm that served no metadata is probed once more, with only
+# that silence asked again (scripts/strict-transient-retry.mjs). The plan is made once per run (a resumed
+# run re-reads it); retried rows carry their first outcome, and the report counts them.
+if ($transientRetry) { $probeCode = Invoke-ProbePasses 'transient-retry' @('--transient-retry') }
+"$probeCode" | Set-Content -LiteralPath "$Progress-probe.exit" -Encoding ascii
 
 # ---- 2. Strict report --------------------------------------------------------------------
 $reportCode = 1

@@ -113,6 +113,12 @@ export function isUnansweredOutcome (status, bytes) {
   if (Number(status) !== UNANSWERED_STATUS) return false
   try { return JSON.parse(new TextDecoder().decode(bytes))?.unanswered === REQUEST_DEFERRED_REASON } catch { return false }
 }
+/**
+ * The served-operation kinds whose recorded silence the end-of-run transient retry asks again: a
+ * magnet swarm that served no metadata may serve it later (a seeder came back), as the app finds at
+ * its next poll. Tracker silences are measurements of now, already asked again on any later row.
+ */
+export const RETRIED_SILENCE_KINDS = Object.freeze(['magnet_metadata'])
 /** v11: how often a lane waiting on another lane's claimed key looks for its stored answer. */
 const STORE_CLAIM_POLL_MS = 100
 /**
@@ -651,6 +657,12 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * in a pinned run of it: two rows that measure one tracker or one view each keep their own.
    */
   let freshnessScope = null
+  /**
+   * The end-of-run transient retry (`takeOutOfRunTrace({ retryUnanswered })`): when this row's
+   * retry began. A magnet swarm's silence stored before it is asked again (`retryLookup`); every
+   * other stored answer, a 404 included, is served as recorded.
+   */
+  let unansweredRetryFloor = null
   /** @type {Map<string, any>} */
   const runs = new Map()
   /** @type {Map<string, Map<number, any>>} */
@@ -1705,6 +1717,17 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
+  /**
+   * A retried row's lookup of a served operation whose silence is a stored outcome: the silence
+   * recorded before the retry is a miss (`askAgain`), so the swarm is joined once more. Only the
+   * kinds in `RETRIED_SILENCE_KINDS`; a tracker's silence is a measurement of now, asked again anyway.
+   * @param {string} kind @param {any} lookup the request's other lookup options
+   */
+  function retryLookup (kind, lookup) {
+    if (!unansweredRetryFloor || !RETRIED_SILENCE_KINDS.includes(String(kind))) return lookup
+    return { ...(lookup || {}), askAgain: { status: UNANSWERED_STATUS, before: unansweredRetryFloor } }
+  }
+
   /** Whether an out-of-run GET measures the present: a nyaa view (existence) or a tracker scrape. */
   function freshnessUrl (rawUrl) {
     if (runtimeInputKind(rawUrl, 'GET') === 'seeder_scrape') return true
@@ -2120,7 +2143,10 @@ export function createStrictAutoGrabTransport (opts = {}) {
       maxBytes: STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES,
       evidenceFromClone: true,
       storeRequest: responseStore
-        ? { key: responseStoreKey({ method: verb, url: rawUrl }), method: verb, rawUrl, url: redactUrl(rawUrl), ...(freshness ? { lookup: freshLookup() } : {}) }
+        ? (() => {
+            const lookup = retryLookup(kind, freshness ? freshLookup() : undefined)
+            return { key: responseStoreKey({ method: verb, url: rawUrl }), method: verb, rawUrl, url: redactUrl(rawUrl), ...(lookup ? { lookup } : {}) }
+          })()
         : null,
       pacingHost,
       callerSignal,
@@ -2153,13 +2179,14 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * v11: hand over (and reset) the out-of-run log. The probe calls it before its ani.zip
    * lookup to start a clean log and after its delivery walk to save it with the row.
    */
-  function takeOutOfRunTrace ({ rowStart = false, rowId = null } = {}) {
+  function takeOutOfRunTrace ({ rowStart = false, rowId = null, retryUnanswered = false } = {}) {
     if (!deterministic) return null
     const log = cloneTrace(outOfRun)
     resetOutOfRun()
     if (rowStart) {
       freshnessFloor = new Date(now()).toISOString()
       freshnessScope = rowId != null && String(rowId) !== '' ? String(rowId) : null
+      unansweredRetryFloor = retryUnanswered ? freshnessFloor : null
     }
     return log
   }

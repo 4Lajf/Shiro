@@ -154,6 +154,13 @@ try {
     check(`${label}: -Check accepts -ReuseFrom with a response store and shows pinned answers`, () => {
       assert.equal(pinned.status, 0, pinned.stderr || pinned.stdout)
       assert.match(pinned.stdout, /answers {4}pinned: reuse .*arm-1.responses \(younger than 7d\)/)
+      assert.match(pinned.stdout, /retry {6}none/, 'a pinned rerun makes no transient retry')
+    })
+    const noRetry = launch({ NoTransientRetry: true })
+    check(`${label}: -Check shows the transient retry of a live run, and -NoTransientRetry turns it off`, () => {
+      assert.match(ok.stdout, /retry {6}once after the main pass/)
+      assert.equal(noRetry.status, 0, noRetry.stderr || noRetry.stdout)
+      assert.match(noRetry.stdout, /retry {6}none/)
     })
     refuse('-ReuseFrom without a response store', { ReuseFrom: path.join(dir, 'runs') }, /-ReuseFrom has no response store/,
       () => fs.mkdirSync(path.join(dir, 'runs'), { recursive: true }))
@@ -182,6 +189,7 @@ try {
           const args = JSON.parse(fs.readFileSync(path.join(progress, `stub-args-${pass}.txt`), 'utf8'))
           assert.equal(args[args.indexOf('--reuse-from') + 1], path.join(dir, 'arm-1'))
           assert.equal(args[args.indexOf('--max-response-age') + 1], '12h')
+          assert.equal(args.includes('--transient-retry'), false, 'a pinned rerun never asks a swarm again')
         }
       })
       check(`${label}: the run retries a transient probe failure, reports, and prints the headline`, () => {
@@ -273,7 +281,12 @@ try {
       check(`${label}: a full run writes its ID list, restarts after heap exhaustion, and templates a full_run reconcile`, () => {
         assert.equal(fullWorker.status, 0, fullWorker.stderr || fullWorker.stdout)
         assert.deepEqual(JSON.parse(fs.readFileSync(`${fullProgress}-ids.json`, 'utf8')), [101, 102, 103])
-        assert.equal(fs.readFileSync(path.join(fullProgress, 'stub-passes.txt'), 'utf8'), '2')
+        // Two probe passes traverse the scan; a live run then makes its one transient-retry pass.
+        assert.equal(fs.readFileSync(path.join(fullProgress, 'stub-passes.txt'), 'utf8'), '3')
+        const passArgs = [1, 2, 3].map(pass => JSON.parse(fs.readFileSync(path.join(fullProgress, `stub-args-${pass}.txt`), 'utf8')))
+        assert.deepEqual(passArgs.map(args => args.includes('--transient-retry')), [false, false, true])
+        assert.match(fullWorker.stdout, /\(transient-retry pass: --transient-retry\)/)
+        assert.equal(fs.readFileSync(`${fullProgress}-probe.exit`, 'utf8').trim(), '2', 'the retry pass decides the probe exit')
         assert.match(fullWorker.stdout, /probe pass 1 ran out of heap/)
         assert.match(fullWorker.stdout, /probe exit \d+ \(retryable\)/)
         const log = fs.readFileSync(`${fullProgress}-probe.log`, 'utf8')
