@@ -4296,8 +4296,10 @@ function catalogContestedNamesakes (target, candidate) {
     const window = premiereWindow(relation)
     if (published == null || ownAired == null || !window || !(ownAired < window[0])) return false
     const end = runEnd(relation)
-    const last = end.unended ? Infinity : Number(end.ended) > 19000100 ? premiereWindow({ premiered: end.ended })[1]
-      : count > 0 ? window[1] + count * 7 * DAY_MS : null
+    let last = null
+    if (end.unended) last = Infinity
+    else if (Number(end.ended) > 19000100) last = premiereWindow({ premiered: end.ended })[1]
+    else if (count > 0) last = window[1] + count * 7 * DAY_MS
     return last != null && published >= window[0] - AIRDATE_MARGIN_MS && published <= last + 31 * DAY_MS
   }).map((relation) => Number(relation.id))
 }
@@ -6208,10 +6210,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     // The namesake series AnimeTosho's filing cannot set aside keep their names and their claim (`catalogContestedNamesakes`).
     const contested = catalogContestedNamesakes(originalTarget, candidate)
     if (contested.length) {
-      target = { ...target,
+      const restored = (relation, index) => contested.includes(Number(relation?.id)) ? (originalTarget.relatedTitles || [])[index] || relation : relation
+      target = {
+        ...target,
         aliasOwners: (originalTarget.aliasOwners || []).filter((owner) => contested.includes(Number(owner?.id))),
-        relatedTitles: (target.relatedTitles || []).map((relation, index) => contested.includes(Number(relation?.id))
-          ? (originalTarget.relatedTitles || [])[index] || relation : relation) }
+        relatedTitles: (target.relatedTitles || []).map(restored)
+      }
     }
     target = bindNativeIdentity(originalTarget, target)
     if (contested.length) catalogContestedTargets.add(target)
