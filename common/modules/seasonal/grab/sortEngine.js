@@ -37,7 +37,8 @@ import {
   detectResolution,
   detectReleaseVersion,
   buildQualityBreakdown,
-  matchesPreferredResolution
+  matchesPreferredResolution,
+  isDualAudioRelease
 } from './releaseQuality.js'
 
 /** @typedef {'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'} SortFactor */
@@ -123,6 +124,13 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
   disc: 32,
   web: 16,
   audio: 15,
+  /**
+   * A second audio track (Japanese plus a dub). Small on purpose — owner C8: "a bonus, not
+   * heavily wanted". Eight is less than one codec step and a sliver of the seed-health range,
+   * so it settles near-ties and never carries a weaker release over a better one. Applied
+   * only where the caller's settings carry `dualAudioBonus: true` (the search modal).
+   */
+  dualAudio: 8,
   seeders: 12,
   deadPenalty: -150,
   /**
@@ -1233,6 +1241,13 @@ export function formatScoreBreakdown (result, opts = {}) {
       label: `Audio ${b.audioId.toUpperCase()}${b.audioAssumed ? '*' : ''}`,
       points: Math.round((Number(b.audio) || 0) * ((Number(w.audio) || 15) / 5))
     })
+  }
+  // The search modal's rule (owner C8), so only its callers opt in (`settings.dualAudioBonus`):
+  // AutoGrab's score, and every recorded profile replayed against it, stay as they were.
+  if (opts.settings?.dualAudioBonus === true && isDualAudioRelease(result.title, result.parseObject)) {
+    // `??`, not `||`: a weight set to 0 turns the bonus off rather than restoring the default.
+    const dual = Number(w.dualAudio ?? DEFAULT_ADVANCED_WEIGHTS.dualAudio) || 0
+    if (dual) rows.push({ label: 'Dual audio', points: dual })
   }
   if (b.bitDepth) {
     rows.push({ label: '10-bit', points: Number(b.bitDepth) || 0 })

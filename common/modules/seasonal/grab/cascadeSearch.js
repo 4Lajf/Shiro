@@ -837,8 +837,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
      * so a tier the modal never filled is a slot the user never sees used. Running the
      * follow-up only on the AutoGrab path left the display exactly as it was.
      *
-     * Still costs nothing in the common case: it is skipped outright the moment any row from
-     * a known fansub group is already in the pool.
+     * In the modal: costs nothing when every known group's release of the episode is already in
+     * the pool, otherwise one query per missing group, capped (`fansubGroupsToQuery`). AutoGrab
+     * asks once, only when no fansub row came back (`fetchFansubFollowUp`).
      */
     if (hosts.includes('nyaa')) {
       const beforeF = items.length
@@ -1075,7 +1076,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     })
   }
 
-  // —— Wave F (fansub top-up) — only when the tier came back empty ——
+  // —— Wave F (fansub top-up) — modal: per missing group; AutoGrab: once, when no fansub came back ——
   if (hosts.includes('nyaa')) {
     const before = items.length
     const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
@@ -1690,6 +1691,91 @@ const releaseGroupOf = (item) => {
 }
 
 /**
+ * Most groups one search asks for by name. Each costs one nyaa request; the archive's
+ * busiest show lists ten groups, and the first ones in the list are the ones kept.
+ */
+export const MAX_FANSUB_FOLLOWUP_GROUPS = 6
+
+const foldGroupKey = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/**
+ * A batch range: `[01-12]`, `- 01~24`, `(001-100)`, `01 to 12`. An unspaced hyphen only —
+ * a spaced one is the episode separator (`Steins;Gate 0 - 04` is episode 4, not 0 to 4).
+ */
+const EPISODE_RANGE_RE = /(?:^|[\s[(_])(\d{1,4})(?:v\d+)?(?:-|\s*~\s*|\s+to\s+)(\d{1,4})(?:v\d+)?(?=$|[\s\])_.[(])/gi
+
+/**
+ * Does this row carry one of the wanted episodes?
+ *
+ * Read from the raw title, as `releaseGroupOf` is: Wave F runs before anitomy. A stated
+ * single episode covers only itself; a stated range covers what it spans; a row that states
+ * no episode at all (a batch, a movie) is taken to cover it — it is that group's release of
+ * the show, and asking again would return the same row.
+ *
+ * @param {string} title
+ * @param {number[]} wanted
+ */
+function rowCoversEpisode (title, wanted) {
+  if (!wanted.length) return true
+  const text = String(title || '')
+  const explicit = explicitEpisodeFromTitle(text)
+  if (explicit) return wanted.includes(explicit.episode)
+  let sawRange = false
+  for (const m of text.matchAll(EPISODE_RANGE_RE)) {
+    const lo = Number(m[1])
+    const hi = Number(m[2])
+    // Years (`2010-2015`) are not episode ranges.
+    if (!(hi > lo) || lo >= 1900 || hi - lo > 2000) continue
+    sawRange = true
+    if (wanted.some((ep) => ep >= lo && ep <= hi)) return true
+  }
+  return !sawRange
+}
+
+/**
+ * Which known groups the targeted follow-up asks for.
+ *
+ * Owner rule (C2): fire the targeted follow-up for each known group whose episode is
+ * missing. So: every group fansubdb lists for this show (`fansubGroupsForShow`, in its
+ * order), minus each group whose release of a wanted episode is already among the results,
+ * minus names no nyaa query can carry, deduped by folded name, capped at `cap`.
+ *
+ * A group that is in the pool only with *other* episodes is still asked for — the episode is
+ * what is missing, not the group.
+ *
+ * @param {Array<string | null | undefined>} titles
+ * @param {Array<{ title?: string }>} items
+ * @param {number | number[] | null | undefined} episodes
+ * @param {{ cap?: number }} [opts]
+ * @returns {string[]}
+ */
+export function fansubGroupsToQuery (titles, items, episodes, opts = {}) {
+  const cap = Math.max(0, Number(opts.cap ?? MAX_FANSUB_FOLLOWUP_GROUPS) || 0)
+  const wanted = (Array.isArray(episodes) ? episodes : [episodes])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0)
+  /** Folded names of groups whose wanted episode is already in the pool. */
+  const present = new Set()
+  for (const it of items || []) {
+    const key = foldGroupKey(releaseGroupOf(it))
+    if (key && !present.has(key) && rowCoversEpisode(it?.title, wanted)) present.add(key)
+  }
+  /** @type {string[]} */
+  const out = []
+  const seen = new Set()
+  for (const g of fansubGroupsForShow(titles)) {
+    if (out.length >= cap) break
+    const key = foldGroupKey(g)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    if (present.has(key)) continue
+    if (!followUpGroupSafe(g) && !worthPhraseQuery(g)) continue
+    out.push(g)
+  }
+  return out
+}
+
+/**
  * Wave F — ask nyaa directly for the groups that fansubbed this show.
  *
  * The reserved head slot can only promote a fansub release that some earlier wave happened
@@ -1697,8 +1783,16 @@ const releaseGroupOf = (item) => {
  * many re-encodes the fansub rows are exactly the ones pushed out — the tier then sits empty
  * not because no fansub exists but because nobody asked for it by name.
  *
- * Runs only when the pool holds nothing from any known fansub group, so a search that
- * already surfaced one pays nothing. One request, and a miss costs a single query.
+ * Two shapes, by who is asking:
+ *
+ * - The search modal (`groupScope: 'modal'`), owner rule C2: one targeted query per known
+ *   group whose release of the requested episode is not already among the results
+ *   (`fansubGroupsToQuery`) — bounded by `MAX_FANSUB_FOLLOWUP_GROUPS`, in fansubdb's order. A
+ *   person choosing between fansubs should see every group that subbed the episode.
+ * - AutoGrab (everything else): once, and only when no fansub row came back at all — one
+ *   combined query across the known groups. nyaa is the live bottleneck and the stop-early rule
+ *   says not to keep querying once a fully preferred release is in hand; the per-group form
+ *   measured 537 of 9,262 replayed shows asking nyaa something new (bacc5a12 affected-ids replay).
  *
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
@@ -1706,16 +1800,30 @@ const releaseGroupOf = (item) => {
  * @returns {Promise<{ items: import('./types.js').NyaaItem[], specs: Array<{ q: string, groups: string[] }>, skipped?: string }>}
  */
 export async function fetchFansubFollowUp (items, target, ctx) {
-  if (items.some((it) => isFansubGroup(releaseGroupOf(it)))) {
+  const perGroup = target?.groupScope === 'modal'
+  if (!perGroup && items.some((it) => isFansubGroup(releaseGroupOf(it)))) {
     return { items: [], specs: [], skipped: 'tier_filled' }
   }
-  const known = fansubGroupsForShow([target.displayTitle, ...(target.titles || [])])
+  const titles = [target.displayTitle, ...(target.titles || [])]
+  const known = fansubGroupsForShow(titles)
   if (!known.length) return { items: [], specs: [], skipped: 'no_known_groups' }
+
+  let missing = known
+  if (perGroup) {
+    const allowed = allowedSearchEpisodes(target)
+    const episodes = allowed.length ? allowed : [Number(target.nextEpisode)]
+    missing = fansubGroupsToQuery(titles, items, episodes)
+    if (!missing.length) return { items: [], specs: [], skipped: 'tier_filled' }
+  }
 
   const title = titleQueries(target)[0]
   if (!title) return { items: [], specs: [], skipped: 'no_title' }
 
-  const specs = fansubFollowUpQueries(title, known)
+  // The modal asks one query per group, so each gets nyaa's whole 75-row page to itself;
+  // AutoGrab asks the known groups together, as before.
+  const specs = perGroup
+    ? missing.flatMap((g) => fansubFollowUpQueries(title, [g]))
+    : fansubFollowUpQueries(title, known)
   if (!specs.length) return { items: [], specs: [], skipped: 'no_usable_query' }
 
   const gap = Math.max(0, Number(ctx?.requestGapMs) || 0)

@@ -282,6 +282,13 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
        */
       rawDisc: isRawDiscImage(item.title, row.parsed),
       batch: !!row.isBatchRow,
+      // The pack's span and whether `size` is already one file: the card's "~X/ep" and the
+      // modal comparator's size term divide by these, as AutoGrab's do.
+      episodesCovered: row.episodesCovered,
+      sizeIsPerFile: !!item.sizeIsPerFile,
+      // The listing page for "Open release page" (releasePageUrl reads these).
+      nyaaUrl: item.nyaaUrl,
+      guid: /^https?:\/\//i.test(String(item.guid || '')) ? item.guid : undefined,
       qualityScore,
       totalScore,
       preferenceRank: rank,

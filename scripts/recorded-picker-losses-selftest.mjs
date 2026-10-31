@@ -107,7 +107,8 @@ const v13 = (scrapeSeeders) => ({ isSeenHash: () => false, isClaimed: () => fals
   // Unchanged: kana with no Han, an English marker, and tags ahead of the script.
   assert.equal(detectReleaseLanguage('[Grp] ぼっち・ざ・ろっく! - 01'), null)
   assert.equal(detectReleaseLanguage('[Suki Desu] Kanojo to Kanojo no Neko 彼女と彼女の猫 Their standing points [Eng Sub]'), null)
-  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'ja')
+  // JPN names the audio track, not the subtitles (owner C4): the CHS subtitle tag decides.
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'zh')
   assert.equal(detectReleaseLanguage('Show - 01 [Raw] / 催眠☆学園'), 'raw')
   assert.equal(detectReleaseLanguage('[Grp] Show 01 Россия'), 'ru')
   // The `1_2` reading ignores bare script either way.

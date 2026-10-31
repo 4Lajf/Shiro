@@ -40,8 +40,8 @@
     "Anime-Koi",
     "Animearth",
     "AnimeFreak",
-    "Animeload",
     "animeload",
+    "Animeload",
     "AnimeONE",
     "AnimeTL",
     "AnimeTL-Broken",
@@ -50,9 +50,7 @@
     "Animorphs",
     "AniYoshi",
     "AniYoshi-Taka",
-    "anon",
     "anon/ron",
-    "Anonymous",
     "Anonyneko",
     "anorak",
     "Anxious-Domo",
@@ -64,7 +62,6 @@
     "AQUA",
     "AraAraSenshi",
     "AraAraUfufu",
-    "Arid",
     "aRK",
     "ArtClub",
     "Asakura",
@@ -126,6 +123,7 @@
     "Chihiro-Senketsu",
     "ChihiroDesuYo",
     "Chii",
+    "Chika",
     "Chiki-Subs",
     "Choco",
     "Chotto",
@@ -173,8 +171,8 @@
     "Dae",
     "DameDesuYo",
     "darkcloud",
-    "Darksoul-Subs",
     "Darksoul-subs",
+    "Darksoul-Subs",
     "DATS",
     "Dattebayo",
     "Davinci",
@@ -222,8 +220,8 @@
     "escShin-Blaze",
     "Está Bien",
     "EveSenshi",
-    "EveTaku",
     "Evetaku",
+    "EveTaku",
     "Eveyuu",
     "ExSSubs",
     "Fail-15",
@@ -255,13 +253,14 @@
     "Fubuki",
     "Furukawa",
     "FuyuPOP",
+    "GalaxyCauldron",
     "Ganbarou",
     "Ganbatte-Subs",
     "Gao",
     "GarSubs",
     "Gematria",
-    "Generation NeXt",
     "Generation neXt",
+    "Generation NeXt",
     "GetBack",
     "GetWet",
     "gg",
@@ -304,6 +303,7 @@
     "Hatsuyuki-Kaitou",
     "Hatsuyuki-Tsuki",
     "Hayaku",
+    "Heartside",
     "Hebi",
     "Heroine",
     "Herp",
@@ -319,8 +319,8 @@
     "HnY",
     "Hokuto no Gun",
     "Hoshi-no-Yume",
-    "HQ-Team",
     "HQ-team",
+    "HQ-Team",
     "HTT",
     "Huzzah",
     "Hyaku",
@@ -450,7 +450,6 @@
     "mSubs",
     "MTBB",
     "MTBB-PAS",
-    "MiniMTBB",
     "Muteki",
     "Mysteria",
     "NACSubs",
@@ -472,7 +471,6 @@
     "Nishishi-Evetaku",
     "Nishishi-subs",
     "Nitsy",
-    "noBody",
     "Node",
     "Noem-light",
     "Nofunloli",
@@ -484,7 +482,6 @@
     "NSFW",
     "NSLM",
     "NSOnii",
-    "NTBB",
     "Nubles",
     "Nuke",
     "Nutbladder",
@@ -599,6 +596,7 @@
     "Serenity",
     "Setsugen",
     "Setsugen-Gao",
+    "SevenAte",
     "SFW",
     "SFW-Mochi",
     "SFW-sage",
@@ -655,8 +653,8 @@
     "Steins;Sub",
     "STiNX",
     "Strawberry Mint Subs",
-    "SubDESU",
     "SubDesu",
+    "SubDESU",
     "SubDESU-Katana",
     "Subs",
     "sushit",
@@ -837,7 +835,7 @@
       "Mafia"
     ],
     "9ninerulerscrown": [
-      "Kaleido-subs"
+      "SevenAte"
     ],
     "absoluteduo": [
       "Chihiro",
@@ -1370,6 +1368,10 @@
     "bleachsennenkessenhen": [
       "Lazy"
     ],
+    "bleachsennenkessenhenkashintan": [
+      "GalaxyCauldron",
+      "Lazier"
+    ],
     "bleachsennenkessenhenketsubetsutan": [
       "Lazier",
       "Lazy"
@@ -1542,8 +1544,7 @@
       "Pretentious"
     ],
     "chainchroniclehekuseitasunohikari": [
-      "Koby",
-      "noBody"
+      "Koby"
     ],
     "chainsawman": [
       "GJM"
@@ -2686,7 +2687,6 @@
       "Nutbladder"
     ],
     "hidamarisketchxspecial": [
-      "Anonymous",
       "Nutbladder"
     ],
     "hidamarisketchxsppart1": [
@@ -2868,9 +2868,6 @@
     "houseoffiveleavessaraiyagoyou": [
       "Commie",
       "GotWoot"
-    ],
-    "hugttoprecure14thseries": [
-      "anon"
     ],
     "hulaingbabiesshortformanime": [
       "ChunChunMaru"
@@ -3715,9 +3712,6 @@
     "kyuukyokushinkashitafulldiverpggagenjitsuyorimokusogedattara": [
       "AtlasSubbed"
     ],
-    "ladyjewelpet6thseries": [
-      "anon"
-    ],
     "lancenmasquestbsthursdaylatenightblock": [
       "Heroine"
     ],
@@ -4215,8 +4209,8 @@
       "GJM"
     ],
     "mobilesuitgundamunicorn": [
-      "Animeload",
       "animeload",
+      "Animeload",
       "BSS",
       "Coalgirls",
       "CoalGirls",
@@ -4709,6 +4703,9 @@
     "otomegamenohametsuflagshikanaiakuyakureijounitenseishiteshimattax": [
       "Chihiro"
     ],
+    "otomegamesekaiwamobnikibishiisekaidesu2": [
+      "Chihiro"
+    ],
     "otomeyoukaizakuro": [
       "Baaka",
       "Commie-WhyNot",
@@ -5115,6 +5112,9 @@
     "rurounikenshinmeijikenkakuromantan2023": [
       "LostYears"
     ],
+    "ryoumin0ninstartnohenkyouryoushusama": [
+      "Mocha"
+    ],
     "ryuugajounanananomaizoukintvnoitaminablock": [
       "FFF"
     ],
@@ -5303,7 +5303,6 @@
       "Vivid"
     ],
     "seishunbutayarouwasantaclausnoyumewominai": [
-      "Arid",
       "Pyon"
     ],
     "seitokainoichizonlv22ndseason": [
@@ -5643,7 +5642,7 @@
       "Underwater"
     ],
     "silentwitchchinmokunomajonokakushigoto": [
-      "NTBB"
+      "MTBB"
     ],
     "sinnanatsunotaizai": [
       "RH"
@@ -5851,6 +5850,7 @@
       "coldhell"
     ],
     "supernouradeyanisuufutari": [
+      "9volt",
       "Reza"
     ],
     "superrobottaisenogtheinspector": [
@@ -6071,6 +6071,12 @@
     "terraformars": [
       "Commie"
     ],
+    "theemailand160protected": [
+      "Chibiki",
+      "Doki",
+      "MATV",
+      "Nuke"
+    ],
     "theghostintheshell": [
       "Commie",
       "Reza",
@@ -6093,7 +6099,6 @@
       "Doki"
     ],
     "theidolmstercinderellagirlsu149": [
-      "anon",
       "Azure-Subs"
     ],
     "theidolmstersidemspinoffoftheidolmsterprologuespecial9302430": [
@@ -6194,7 +6199,7 @@
       "Vivid"
     ],
     "tongariboushinoatelier": [
-      "FLE"
+      "Chika"
     ],
     "tonikakukawaii2ndseason2ndseason": [
       "GHS"
@@ -6416,7 +6421,7 @@
       "Chihiro"
     ],
     "watashiwotabetaihitodenashi": [
-      "sgt"
+      "Heartside"
     ],
     "whitealbum2": [
       "UTW"
