@@ -239,13 +239,17 @@ const { selectVerifiedRelease } = await import('../../common/modules/seasonal/gr
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
 // (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
 const { setReleaseIndexProofSource } = await import('../../common/modules/seasonal/grab/releaseIndexProof.js')
+const { setReleaseIndexCandidateSource } = await import('../../common/modules/seasonal/grab/releaseIndexSearch.js')
 if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
   const releaseIndexSnapshot = JSON.parse((await import('node:fs')).readFileSync(process.env.SHIRU_RELEASE_INDEX_SNAPSHOT, 'utf8'))
   setReleaseIndexProofSource((target) => releaseIndexSnapshot.releases?.[`${Number(target?.anilistId)}:${Number(target?.nextEpisode)}`] || [])
+  // Its search rows (releaseIndexSearch.js): the snapshot's `candidates`, the index's attributed releases (tiers 1, 2 and 5) of the
+  // same (AniList id, episode). A snapshot without them adds none.
+  setReleaseIndexCandidateSource((target) => releaseIndexSnapshot.candidates?.[`${Number(target?.anilistId)}:${Number(target?.nextEpisode)}`] || [])
 }
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } =
+const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified, usenetFallbackUnconfirmed } =
   await import('../../scripts/strict-usenet-fallback.mjs')
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
@@ -524,11 +528,17 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // tier splits the pool; the comparator ranks standing (SeaDex, the pinned group, a known group) above the size preference, which
 // bands in the owner's megabytes (standard 1500 MB or below); no attempt holds a size band, an unmeasured pack keeps its own
 // outcome, and set-aside releases are re-picked past the inspection budget.
+// v30 (v29 belongs to another branch): v28 whose NZB fallback also asks Anime Tosho's exact-hash record of the dead torrents the
+// pool holds no NZB of (`nzb-fallback-v2`, `strict-usenet-fallback-v2`): a nyaa-only torrent never brought Anime Tosho's post of
+// the same files into the pool.
+// v43 (v35-v42 belong to other branches): v34 with v30's NZB fallback.
+// v44: v43 with the id-search routes (the parent's AniDB id at Anime Tosho, the release index's answers): rows only an id
+// lead found (`idLead`) are picked from after every listed row gives nothing; pool projection strict-candidate-pool-v3.
 // v35: v28 whose delivery selector takes, when no file it chose by name proves the target, the one
 // video stating a key number the full oracle proves alone (`2nd Season/GATE - 13` for Part 2); reads no audio channel layout
 // (`Opus5.1`, `2.0x4`) as an episode; sets aside plain files beside an extra's own kind run (`OVAs/Bikini Warriors-13..18`); and
 // reads a folder stating the target's own part as a season (`... S2/` of `... Part 2`) as the target's.
-// v37 (v36 belongs to another branch): v34 + v35, and the delivery selector keeps episode 0's intent (its own file, never the
+// v37 (v36 belongs to another branch): v44 + v35's selector, and the delivery selector keeps episode 0's intent (its own file, never the
 // whole pack) and reads an extras folder numbered only by position (`S01OVA02`) by the parent's AniDB special order.
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v37'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
@@ -539,7 +549,8 @@ const STRICT_AUTOGRAB_DELIVERY_SCOPE = 'fresh_isolated_streamed_stage_v1'
 // picker replay must receive every item property that can affect merging, acceptance,
 // hydrate routing, or ranking, without silently normalising an unknown swarm count into a
 // different semantic value. Bump it whenever that replay contract changes.
-const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v2'
+// v3: rows carry `idLead` (found only by an id lead: the parent's AniDB id, the release index; pick.js takes them last).
+const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v3'
 const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
 const STRICT_FANSUB_STORAGE_KEY = 'seasonalFansubGroups'
@@ -4455,6 +4466,7 @@ function buildTarget (entry, mappings, episode, {
     extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
     anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
     anidbEid: anidbEid ?? undefined,
+    extrasParentAnidbAid: EPISODE_MAPPING.extrasParentAnidbAid(entry, mappings, parentMappings) ?? undefined,
     episodeAirDate: calendar.episodeAirDate ?? undefined,
     followingAirDate: calendar.followingAirDate ?? undefined,
     startAirDate: calendar.startAirDate ?? undefined,
@@ -4709,7 +4721,9 @@ function strictCandidateRecord (item) {
       fileIdx: item?.fileIdx != null && Number.isInteger(Number(item.fileIdx)) ? Number(item.fileIdx) : null,
       fileIdxPath: strictCandidateScalar(item?.fileIdxPath),
       fileIdxSource: strictCandidateScalar(item?.fileIdxSource),
-      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict)
+      fileIdxConflict: strictCandidateJsonList(item?.fileIdxConflict),
+      // A row only an id lead found: the picker takes from it only once the listed rows give nothing (pick.js).
+      idLead: item?.idLead === true
     }
 }
 
@@ -5442,6 +5456,7 @@ async function strictNyaaViewStatus (url) {
 async function prepareStrictDeliverySelection (cascade, transport, target, {
   dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles, existenceRequest = strictNyaaViewStatus,
   usenetFallback = usenetFallbackProfile(STRICT_AUTOGRAB_PROFILE_VERSION),
+  usenetDeadHashLookups = usenetFallbackDeadHashLookups(STRICT_AUTOGRAB_PROFILE_VERSION),
   listedFilesFetch = (url, init) => strictAutoGrabTransport.fetchPostCascadeVerification(url, init)
 } = {}) {
   const candidatePool = strictCandidatePool(cascade.items)
@@ -5467,7 +5482,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   // asks nothing and records none.
   const fallback = walk => usenetFallback && !dry
     ? runUsenetFallback({ walk, items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, ledger, confirmExists,
-      fetchImpl: listedFilesFetch, fullPoolResult: cascade })
+      fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null })
     : undefined
   // A failed optional search does not prevent inspecting an existing candidate. A corrupt
   // source receipt still does; only a fully proved live delivery may settle degraded search.
@@ -5709,7 +5724,8 @@ async function usenetFallbackHarnessSelftest ({ target, items, transport, cascad
   assert.equal(usenet.ok, false, 'the torrent walk itself delivered nothing')
   assert.equal(usenet.deliverySelection.attempts[0].reason, 'delivery_unavailable')
   const record = usenet.usenetFallback
-  assert.equal(record.version, 'strict-usenet-fallback-v1')
+  assert.equal(record.version, 'strict-usenet-fallback-v2')
+  assert.deepEqual(record.addedNzbRows, [], 'no dead torrent, so nothing was asked about and nothing added')
   assert.deepEqual(record.walk, { reason: usenet.deliverySelection.reason, sizeBandHold: null })
   assert.deepEqual(record.screen.attempts.map(attempt => [attempt.index, attempt.decision, attempt.reason]), [[1, 'accepted', 'nzb_delivery']])
   assert.equal(record.screen.attempts[0].nyaaExistence.verdict, 'exists')
@@ -7886,6 +7902,7 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/deliveryPlan.js',
   'common/modules/seasonal/grab/benchmarkVerifier.js',
   'common/modules/seasonal/grab/releaseIndexProof.js',
+  'common/modules/seasonal/grab/releaseIndexSearch.js',
   // Canonical names and the alias-ownership check decide identity verdicts.
   'common/modules/seasonal/grab/aliasOwnership.js',
   'common/modules/seasonal/grab/catalogReference.js',

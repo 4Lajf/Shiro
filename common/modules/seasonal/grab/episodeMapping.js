@@ -1576,6 +1576,26 @@ function airGapDays (media, row) {
 }
 
 /**
+ * The AniDB anime id of an extra's one AniList PARENT (`extrasParentMedia`), where ani.zip maps the extra to no AniDB work of its own:
+ * AniDB keeps such an OVA, ONA or SPECIAL as an S-episode of the parent, so AnimeTosho files its releases (and the parent's packs that
+ * hold it) under the parent's id, which neither the extra's MAL id nor its title reaches (`C³ Special` <- `C3 - Cube x Cursed x Curious
+ * (BD)`). Null for any other entry, and where the parent's ani.zip record is not the parent's.
+ *
+ * @param {any} media the AniList entry
+ * @param {any} mappings the entry's own ani.zip record, or null
+ * @param {any} parentMappings the ani.zip record of its one AniList PARENT
+ * @returns {number | null}
+ */
+export function extrasParentAnidbAid (media, mappings, parentMappings) {
+  if (!['OVA', 'ONA', 'SPECIAL'].includes(String(media?.format || '').toUpperCase())) return null
+  if (mappings?.mappings?.anidb_id != null) return null
+  const parent = extrasParentMedia(media)
+  const aid = Number(parentMappings?.mappings?.anidb_id)
+  if (!parent?.id || !(aid > 0) || Number(parentMappings?.mappings?.anilist_id) !== Number(parent.id)) return null
+  return aid
+}
+
+/**
  * The parent series' AniDB special this entry is, or null.
  *
  * `evidence`: `title` (one special's own title, past the parent's name, is the entry's title past it, or the other way round) and `date`
@@ -1589,11 +1609,9 @@ function airGapDays (media, row) {
  *   length: number | null, airDate: string | null, titles: string[], evidence: string[] } | null}
  */
 export function parentSpecialIdentity (media, mappings, parentMappings) {
-  if (!['OVA', 'ONA', 'SPECIAL'].includes(String(media?.format || '').toUpperCase())) return null
-  if (mappings?.mappings?.anidb_id != null) return null
+  const aid = extrasParentAnidbAid(media, mappings, parentMappings)
+  if (!aid) return null
   const parent = extrasParentMedia(media)
-  const aid = Number(parentMappings?.mappings?.anidb_id)
-  if (!parent?.id || !(aid > 0) || Number(parentMappings?.mappings?.anilist_id) !== Number(parent.id)) return null
   const specials = Object.entries(parentMappings?.episodes || {}).filter(([key]) => /^S\d+$/.test(key))
   if (!specials.length) return null
   const parentNames = [...new Set([parent.title?.romaji, parent.title?.english, parent.title?.native, parent.title?.userPreferred,

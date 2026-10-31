@@ -166,7 +166,8 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
-  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v37'], 'v34 and v37 replay the proven-oversize return')
+  // v43 is v34 with v30's NZB fallback; v37 is v44 with the delivery selector's episode-0 and extras-place readings.
+  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v37'], 'only v34, v43, v44 and v37 replay the proven-oversize return')
   for (const name of proven) assert.ok(profiles.find(([, n]) => n === name)[2].includes("version: 'verified-selection-v17'"))
   assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")

@@ -16,7 +16,7 @@ import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings, parentSpecialEpisodeTitles } from './episodeMapping.js'
+import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings, parentSpecialEpisodeTitles, extrasParentAnidbAid } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -225,6 +225,7 @@ export async function searchNyaaTorrentResults (options) {
     imdbId: mappings?.mappings?.imdb_id || undefined,
     anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,
     anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
+    extrasParentAnidbAid: extrasParentAnidbAid(media, mappings, extrasParentMappings) ?? undefined,
     // The same calendar facts the queue carries (`targetEpisodeFacts`).
     episodeAirDate: facts.episodeAirDate ?? undefined,
     followingAirDate: facts.followingAirDate ?? undefined,

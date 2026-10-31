@@ -143,3 +143,35 @@ export function privatelyAvailableText (list) {
   const hosts = privatelyAvailableHosts(list)
   return hosts.length ? `Only available on a private tracker (${hosts.join(', ')}).` : 'Only available on a private tracker.'
 }
+
+/**
+ * The note shown whenever a grab carries private copies, whatever else happened to it (owner
+ * F5: "keep information that they ARE in fact available"): "Also on bakabt.me (private)", or
+ * '' for an empty list. `privatelyAvailableText` stays the wording for the one case where the
+ * private copy is all there is.
+ * @param {any} list
+ */
+export function privatelyAvailableNote (list) {
+  if (!Array.isArray(list) || !list.length) return ''
+  const hosts = privatelyAvailableHosts(list)
+  return hosts.length ? `Also on ${hosts.join(', ')} (private)` : 'Also on a private tracker'
+}
+
+/**
+ * The private copies AutoGrab recorded for one episode of one show, merged across that
+ * episode's grab events, for the search modal's "also on <tracker> (private)" row. A record
+ * whose `episodes` names other episodes only is left out; one with no episodes recorded counts.
+ * @param {any[]} events grab events (`grabQueue`)
+ * @param {number} mediaId
+ * @param {number | null | undefined} episode
+ * @returns {PrivatelyAvailable[]}
+ */
+export function privatelyAvailableFor (events, mediaId, episode) {
+  const ep = episode == null ? null : Number(episode)
+  const lists = (Array.isArray(events) ? events : [])
+    .filter((ev) => ev && Number(ev.anilistId) === Number(mediaId) && Array.isArray(ev.privatelyAvailable) && ev.privatelyAvailable.length)
+    .filter((ev) => ep == null || ev.episode == null || Number(ev.episode) === ep)
+    .map((ev) => ev.privatelyAvailable)
+  const merged = lists.reduce((acc, list) => mergePrivatelyAvailable(acc, list), [])
+  return merged.filter((r) => ep == null || !r.episodes?.length || r.episodes.includes(ep))
+}

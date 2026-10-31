@@ -18,7 +18,11 @@ const LANGUAGE_TAGS = [
   // No hyphen in the boundary: half the scene is named "…-Raws" (Erai-raws ships
   // multi-sub, Lilith-Raws ships Chinese), so a group name is not a language signal.
   ['raw', /(?:^|[\s[(_./])(?:RAW|RAWS|未削除|無修正)(?:$|[\s\])_./])/i],
-  ['ja', /(?:^|[\s[(_./-])(?:JAP|JPN|JP|Japanese\s*only|NoSub|Non[\s-]?Sub)(?:$|[\s\])_./-])/i],
+  // Subtitle evidence only. `JAP` / `JPN` / `JP` name the *audio* track — every anime release
+  // has Japanese audio, and "[JPN]" / "ENG/JAP" / "Dual-Audio.Ita.Jap" say nothing about
+  // whether English subtitles are there (owner C4: fold on evidence of no English sub, not
+  // on a non-English tag). "Japanese only" and "NoSub" do say it.
+  ['ja', /(?:^|[\s[(_./-])(?:Japanese\s*only|NoSub|Non[\s-]?Sub)(?:$|[\s\])_./-])/i],
   ['it', /(?:^|[\s[(_./-])(?:ITA|Italian|Sub\s*ITA|iTALiAN)(?:$|[\s\])_./-])/i],
   ['fr', /(?:^|[\s[(_./-])(?:VOSTFR|VF|FRENCH|FRE|Fran[cç]ais)(?:$|[\s\])_./-])/i],
   ['es', /(?:^|[\s[(_./-])(?:CASTELLANO|ESP|SPA|Espa[nñ]ol|Sub\s*Esp)(?:$|[\s\])_./-])/i],
@@ -171,6 +175,14 @@ export function detectReleaseLanguage (title) {
       const script = hanScriptLanguage(t)
       if (script) return script
     }
+  }
+  // A track list names the subtitle language beside the audio one: `[jap rus]`, `[JPN+GER]`,
+  // `(Dual Audio - Jpn,Ger)`. JPN is the audio track and no longer folds a row by itself (owner
+  // C4), so the code paired with it is the evidence — in any case, since such lists are written
+  // lower case as often as not. Found in the affected-ids replay of bacc5a12: `[jap rus]` was
+  // folded only because of `jap` before, and read as English once that stopped.
+  for (const [code, forms] of BARE_CODE_CLAIMS) {
+    if (forms[2].test(t)) return code
   }
   // Last, because a tag in the title is more specific than the group's usual language: a
   // Portuguese group's English-tagged release has already returned above.
