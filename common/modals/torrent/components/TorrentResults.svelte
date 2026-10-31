@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, modalResolution, sameRelease, scrapeableHash, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -1693,8 +1693,7 @@
          pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
          autoplay would take, in its place, never as a separate first card. -->
     {#each filterResults(lookup, searchText) as result}
-      {@const cardType = displayCardType(result, best)}
-      <TorrentCard {result} type={cardType} countdown={cardType === 'best' && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
     {/each}
     {#if queries}
       {#await queries then queries}

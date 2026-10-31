@@ -184,20 +184,31 @@ export function splitUnconfirmedCopies (rows) {
  * `~`. A size that already measures one file (Torrentio) is exact. Single-episode rows are
  * their own size and need no per-episode line at all.
  *
+ * A pack that states no range ("Season 1 + OVAs") has no span the ranking may divide by — the
+ * comparator refuses to guess one, rightly, since a guess there decides a download. A label is
+ * not a decision, so here such a pack is divided by the show's episode count, still with `~`.
+ *
  * @param {any} row
- * @param {{ episode?: number | null, format?: string | null }} [ctx]
+ * @param {{ episode?: number | null, format?: string | null, mediaEpisodes?: number | null }} [ctx]
  * @returns {{ perEpisode: number, estimate: boolean, onlyEpisode: number | null } | null}
  */
 export function packEpisodeSize (row, ctx = {}) {
   if (!row?.batch) return null
   if (String(ctx.format || '').toUpperCase() === 'MOVIE') return null
-  const perEpisode = bytesPerEpisode(row)
-  if (!perEpisode) return null
-  const exact = sizeMeasuresOneFile(row)
+  const onlyEpisode = ctx.episode ?? null
+  if (sizeMeasuresOneFile(row)) {
+    const exact = bytesPerEpisode(row)
+    return exact ? { perEpisode: exact, estimate: false, onlyEpisode } : null
+  }
   const covered = Number(row?.episodesCovered)
-  // Nothing to divide by and nothing measured: a per-episode figure would just restate the total.
-  if (!exact && !(Number.isFinite(covered) && covered > 1)) return { perEpisode: 0, estimate: true, onlyEpisode: ctx.episode ?? null }
-  return { perEpisode, estimate: !exact, onlyEpisode: ctx.episode ?? null }
+  if (Number.isFinite(covered) && covered > 1) return { perEpisode: bytesPerEpisode(row), estimate: true, onlyEpisode }
+  const size = Number(row?.size)
+  const episodes = Number(ctx.mediaEpisodes)
+  if (Number.isFinite(size) && size > 0 && Number.isFinite(episodes) && episodes > 1) {
+    return { perEpisode: size / episodes, estimate: true, onlyEpisode }
+  }
+  // Nothing to divide by: a per-episode figure would just restate the total.
+  return { perEpisode: 0, estimate: true, onlyEpisode }
 }
 
 /**
@@ -255,14 +266,24 @@ export function sameRelease (a, b) {
 }
 
 /**
- * The card type a ranked row renders with: the "Best Release" badge sits on the row the
- * modal would autoplay, in its place in the ladder, never on a separate first card (C1).
+ * The card type a ranked row renders with (C1): the "Best Release" badge sits on the crowned
+ * row in its place in the ladder, never on a separate first card. Crowned means
+ * `crownBestRelease`'s pick, so a curated SeaDex row never wears it — it has its own
+ * "Curated" badge. The autoplay countdown is a separate thing (`isAutoplayRow`): it follows
+ * the audio-language pick, which can be a curated row.
  *
  * @param {any} row
- * @param {any} best the autoplay pick, or null while it resolves
  * @returns {'best' | 'default'}
  */
-export function displayCardType (row, best) {
-  if (best) return sameRelease(row, best) ? 'best' : 'default'
-  return row?.type === 'best' ? 'best' : 'default'
+export function displayCardType (row) {
+  return row?.type === 'best' && !row?.seadex ? 'best' : 'default'
+}
+
+/**
+ * The row autoplay would take, which wears the countdown wherever it sits.
+ * @param {any} row
+ * @param {any} best the autoplay pick, or null while it resolves
+ */
+export function isAutoplayRow (row, best) {
+  return !!best && sameRelease(row, best)
 }

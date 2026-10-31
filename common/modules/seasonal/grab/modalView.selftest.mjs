@@ -11,7 +11,7 @@ import { enrichResultScores, sortEngineFromSettings, formatScoreBreakdown } from
 import { isDualAudioRelease, detectSourceClass } from './releaseQuality.js'
 import {
   relaxResolution, modalResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey,
-  packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, scrapeableHash, MIN_ROWS_AT_RESOLUTION
+  packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION
 } from './modalView.js'
 import { detectReleaseLanguage } from '../../anime/releaseLanguage.js'
 
@@ -121,19 +121,21 @@ ok('section 6 is plain comparator order', () => {
   assert.deepEqual(out.map((r) => r.parseObject.release_group), pool.map((r) => r.parseObject.release_group))
   assert.ok(out.every((r) => r.ladderSection === null))
 })
-ok('the Best Release badge sits on the autoplay row in its ladder place (C1, C3)', () => {
+ok('the Best Release badge sits on the crowned row in its ladder place (C1, C3)', () => {
+  const curated = { title: 'S', hash: 's'.repeat(40), link: 'magnet:s', seadex: true, type: 'best' }
   const a = { title: 'A', hash: '', link: 'magnet:a', type: 'alt' }
-  const b = { title: 'B', hash: '', link: 'magnet:b', type: 'best' }
-  const c = { title: 'C', hash: 'c'.repeat(40), link: 'magnet:c', type: 'alt' }
-  // Autoplay chose B (it may differ from the crowned row on audio preference): B wears it.
-  assert.deepEqual([a, b, c].map((r) => displayCardType(r, b)), ['default', 'best', 'default'])
+  const b = { title: 'B', hash: '', link: 'magnet:b', type: 'alt' }
+  const rows = [curated, a, b]
+  crownBestRelease(rows)
+  // The crowned row wears it in place; a curated row never does (its own Curated badge).
+  assert.deepEqual(rows.map((r) => displayCardType(r)), ['default', 'best', 'default'])
+  // The autoplay countdown follows the autoplay pick, which may be the curated row.
+  assert.deepEqual(rows.map((r) => isAutoplayRow(r, curated)), [true, false, false])
+  assert.deepEqual(rows.map((r) => isAutoplayRow(r, null)), [false, false, false])
   // Two hashless rows are not the same release: the old `best.hash !== result.hash` test hid
   // every hashless row behind a hashless best.
   assert.equal(sameRelease(a, b), false)
   assert.equal(sameRelease(a, { ...a }), true)
-  // Before autoplay resolves, the crowned row wears it.
-  crownBestRelease([c, a])
-  assert.deepEqual([c, a].map((r) => displayCardType(r, null)), ['best', 'default'])
 })
 
 console.log('resolution (B4, C7)')
@@ -223,7 +225,9 @@ ok('a batch shows ~size per episode and the one episode it downloads', () => {
   assert.deepEqual(packEpisodeSize(pack, { episode: 4 }), { perEpisode: GIB, estimate: true, onlyEpisode: 4 })
   // Torrentio measures the one file: exact, no ~.
   assert.deepEqual(packEpisodeSize({ ...pack, size: 1.1 * GIB, host: 'torrentio' }, { episode: 4 }), { perEpisode: 1.1 * GIB, estimate: false, onlyEpisode: 4 })
-  // An unknown span says only which episode it downloads.
+  // No stated range ("Season 1 + OVAs"): divided by the show's episode count, still ~.
+  assert.deepEqual(packEpisodeSize({ ...pack, episodesCovered: 1, size: 28 * GIB }, { episode: 1, mediaEpisodes: 28 }), { perEpisode: GIB, estimate: true, onlyEpisode: 1 })
+  // Nothing to divide by at all: it says only which episode it downloads.
   assert.equal(packEpisodeSize({ ...pack, episodesCovered: 1 }, { episode: 4 }).perEpisode, 0)
   assert.equal(packEpisodeSize({ ...pack, batch: false }, { episode: 4 }), null, 'a single episode needs no line')
   assert.equal(packEpisodeSize(pack, { episode: 1, format: 'MOVIE' }), null)

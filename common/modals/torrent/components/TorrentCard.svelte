@@ -410,7 +410,7 @@
   $: groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
   $: groupKind = type === 'error' || !groupName ? '' : isFansubGroup(groupName) ? 'fansub' : isNamedRipper(groupName) ? 'ripper' : ''
   // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
-  $: packSize = type === 'error' ? null : packEpisodeSize(result, { episode, format: media?.format })
+  $: packSize = type === 'error' ? null : packEpisodeSize(result, { episode, format: media?.format, mediaEpisodes: media?.episodes })
 
   export let type = 'default'
   export let countdown = -1
