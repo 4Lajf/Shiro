@@ -25,7 +25,7 @@ const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.j
 const { runUsenetFallback, replayUsenetFallback, usenetFallbackWalk, usenetFallbackDeadHashLookups, strictUsenetFallbackLedger, USENET_FALLBACK_PROFILES } =
   await import('./strict-usenet-fallback.mjs')
 /** The merged profile: v44 with the files screen. */
-const MERGED_PROFILE = 'all_content_verified_selection_v36m'
+const MERGED_PROFILE = 'all_content_verified_selection_v50'
 
 let checks = 0
 async function ok (name, fn) {
