@@ -4104,7 +4104,44 @@ function yearAcrossOwnName (line, target) {
   const m = /^(.*?\p{L}.*?)\s*[([]((?:19|20)\d{2})[)\]]\s*[-–—:~]?\s*(\p{L}[^[(]*?)\s*(?:[-–—]\s*\d|[[(]|$)/u.exec(leafName(line).replace(/^(?:\s*\[[^\]]*\])+\s*/, ''))
   return m && allTargetTitles(target).some((own) => foldAlnum(own) === foldAlnum(m[1] + m[3])) ? Number(m[2]) : null
 }
+
+// The words a release adds to a name that name no work: its packaging, language and copy (`Show | Show Batch`, `Show | Show Dub`).
+const ALTERNATIVE_NOISE = /^(?:batch|complete|collection|uncut|uncensored|remaster(?:ed)?|dub(?:bed)?|subs?|subbed|eng(?:lish)?|multi|dual|audio|raw|repack|proper|fixed|v\d)$/
+
+/**
+ * A release listing names side by side (`[Dyna] Higurashi When They Cry S01 (BD 1080p) | Higurashi Gou`, the 2020 series) names its
+ * work in each: a name reading as none of the target's, an own title's opening words (`Higurashi`) and one word more no own title
+ * holds (`Gou`), names another installment of a franchise the target shares (a related work's title opens on that head, or another
+ * work answers to one of the target's names), whatever the other name reads as. A head alone (`| Higurashi`), a season or count after
+ * it, and a kind, plain or packaging word (`| Show Batch`) name nothing else.
+ */
+function alternativeNamesOtherWork (title, target, published) {
+  const names = String(title || '').split(/\s+\|\s+/)
+  if (names.length < 2) return false
+  const heads = allTargetTitles(target).map(subtitleWords).filter((words) => words.length)
+  const ownWords = new Set(heads.flat())
+  const related = relatedTitleList(target).map(subtitleWords)
+  const shared = (word) => related.some((words) => words[0] === word) ||
+    (Array.isArray(target?.aliasOwners) && target.aliasOwners.some((owner) => Number(owner?.id) !== Number(target?.anilistId)))
+  return names.some((name) => {
+    const tokens = subtitleWords(name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)/g, ' '))
+    const cut = tokens.findIndex((word) => SUBTITLE_TECH_WORD.test(word) || /^(?:s\d{1,2}(?:e\d+)?|season|part|cour|\d+)$/.test(word))
+    const words = cut >= 0 ? tokens.slice(0, cut) : tokens
+    const last = words.at(-1), head = words.slice(0, -1)
+    if (!head.length || !/^\p{L}{3,}$/u.test(last) || ownWords.has(last) || SUBTITLE_PLAIN_WORDS.has(last) || ALTERNATIVE_NOISE.test(last) || formatKinds(last).size) return false
+    if (SUBTITLE_PLAIN_WORDS.has(head[0]) || !heads.some((own) => head.every((word, at) => own[at] === word))) return false
+    return shared(head[0]) && !titleEvidence(name, target, published)
+  })
+}
+
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
+  // A release whose names side by side name another work besides the target is that work's (`alternativeNamesOtherWork`).
+  if (!opts.alternativesRead && /\s\|\s/.test(String(candidate?.title || ''))) {
+    const read = verifyBenchmarkCandidate(candidate, target, { ...opts, alternativesRead: true })
+    return alternativeNamesOtherWork(candidate.title, target, releasePublishedAt(candidate, opts))
+      ? { ...read, verdict: 'contradicted', conflicts: [...read.conflicts, 'alternative_names_other_work'] }
+      : read
+  }
   // A line respelled (`ownSpelling`) is read as written first: the own title stands in only for a reading that does not verify.
   if (!opts.spellingRead) {
     const typed = sourceReleaseTypography(candidate?.title, target, false)
@@ -6426,17 +6463,22 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // (`hashProvenFileIndex`), or it spells the episode's own title (`episodeTitleProof`). A hash proof is AniDB's identification of
   // those bytes and settles every identity doubt and conflict; a title settles the episode (its number's conflicts) once a name
   // matched the work, never Anime Tosho's row naming another work. A torrent that is unsafe or is not the one listed is never proven so.
+  // Neither makes a release naming itself another kind of work (`Plastic Nee-san OAD` for the ONA series) an episode of the series:
+  // the index files such a work's bytes under the series' entry; nor does a title prove a release naming another work beside the target
+  // (`| Higurashi Gou`, whose episodes repeat the 2006 series' arc titles).
+  const otherKind = conflicts.some((conflict) => /(?:^|_)work_kind_for_series$/.test(conflict))
+  const otherWork = conflicts.some((conflict) => conflict === 'catalog_reference_wrong_work' || /(?:^|_)alternative_names_other_work$/.test(conflict))
   const proofVideos = selectedFiles.filter((file) => file.video)
   const proofHash = manifestInfoHash || expectedInfoHash
   const proofReadings = proofVideos.length === 1 ? [proofVideos[0].verification?.pathVerification, proofVideos[0].verification?.basenameVerification,
     proofVideos[0].verification?.contextualVerification, candidateVerification, manifestVerification] : []
-  const proof = proofVideos.length !== 1 || !['accepted', 'deselected'].includes(torrentSafety.verdict) || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
+  const proof = proofVideos.length !== 1 || otherKind || !['accepted', 'deselected'].includes(torrentSafety.verdict) || (expectedInfoHash && manifestInfoHash && expectedInfoHash !== manifestInfoHash)
     ? null
     : hashProvenFileIndex(target, proofHash, files, isDeliveryVideoPath) === proofVideos[0].index
       ? 'hash'
       // The title settles which episode only once a name settled which work: a reading matched a name of the target's own (not a
       // file of another work led by the target's words that happens to spell the title).
-      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !conflicts.includes('catalog_reference_wrong_work') &&
+      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !otherWork &&
         proofReadings.some((reading) => reading?.matchedAlias) ? 'title' : null
   if (proof) verdict = 'verified'
 
