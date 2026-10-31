@@ -48,6 +48,8 @@ const DAY_MS = 86400000
 // serializable target flag cannot manufacture this privilege during report replay.
 const sourceBoundTargets = new WeakSet()
 const sourceBoundOriginalTargets = new WeakMap()
+// Catalog-bound targets a namesake series still contests (`catalogContestedNamesakes`): the owner reading runs for them.
+const catalogContestedTargets = new WeakSet()
 
 function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   const target = { ...resolvedTarget }
@@ -4271,6 +4273,35 @@ function ownTitleRunsOn (path, target) {
     /^\p{L}{3,}$/u.test(word) && !ownWords.has(word) && !SUBTITLE_PLAIN_WORDS.has(word) && !ALTERNATIVE_NOISE.test(word) && !formatKinds(word).size))
 }
 
+/**
+ * The related series answering to one of the target's own names (`workOwnershipKeys`) that AnimeTosho's filing cannot set aside: the
+ * catalog files a torrent under the AniDB entry its name matches, so it files a name two works share under one of them either way.
+ * Such a series stays in play when the release reads as its own:
+ * - a run past the target's own count that the series' count holds (`DD Hokuto no Ken (01-13)`: the 2013 series' 13, not the 2011
+ *   shorts' 12);
+ * - or a release out while the series ran, a series that premiered after the target's episode aired (`[HorribleSubs] Ongaku Shoujo -
+ *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short).
+ * A release dated or counted neither way is left to the filing.
+ */
+function catalogContestedNamesakes (target, candidate) {
+  const ownKeys = new Set(workOwnershipKeys(allTargetTitles(target)).keys())
+  const own = Number(target?.episodes)
+  const span = releaseEpisodeSpan(String(candidate?.title || ''), allTargetTitles(target))
+  const published = releasePublishedAt(candidate)
+  const ownAired = instantMs(target?.episodeAirDate) ?? instantMs(target?.startAirDate)
+  return relatedOf(target).filter((relation) => ['TV', 'TV_SHORT'].includes(String(relation?.format || '').toUpperCase()) &&
+    [...workOwnershipKeys(relation.titles || []).keys()].some((key) => ownKeys.has(key))).filter((relation) => {
+    const count = Number(relation.episodes)
+    if (span && own > 0 && span.hi > own && count >= span.hi) return true
+    const window = premiereWindow(relation)
+    if (published == null || ownAired == null || !window || !(ownAired < window[0])) return false
+    const end = runEnd(relation)
+    const last = end.unended ? Infinity : Number(end.ended) > 19000100 ? premiereWindow({ premiered: end.ended })[1]
+      : count > 0 ? window[1] + count * 7 * DAY_MS : null
+    return last != null && published >= window[0] - AIRDATE_MARGIN_MS && published <= last + 31 * DAY_MS
+  }).map((relation) => Number(relation.id))
+}
+
 function alternativeNamesOtherWork (title, target, published) {
   const line = String(title || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)|\{[^}]*\}/g, ' ')
   const names = line.split(/\s+\|\s+/)
@@ -4598,10 +4629,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const bound = sourceBoundTargets.has(target) || sourceIdPinned
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  // A catalog's filing (AnimeTosho's AniDB aid, `bindNativeIdentity`) binds the line by its name, so it cannot say which of two works
-  // answering to that name the line is (`[HorribleSubs] Ongaku Shoujo - 01`, the 2018 series, filed under the 2015 short): a series
-  // still competing for the name keeps its doubt (`owners.some(series)` below). Only SeaDex's listing, pinned to the AniList id, settles it.
-  if (evidence && !countedName && !parentCount && (!bound || !sourceIdPinned || (isExtra && !FORMAT_WORD.test(spaced)))) {
+  // A catalog binding a namesake series still contests (`catalogContestedTargets`) leaves that series competing (`owners.some(series)`).
+  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)) || catalogContestedTargets.has(target))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
@@ -6176,7 +6205,16 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     target = { ...target, seasonHint: 1 }
   }
   if (reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
+    // The namesake series AnimeTosho's filing cannot set aside keep their names and their claim (`catalogContestedNamesakes`).
+    const contested = catalogContestedNamesakes(originalTarget, candidate)
+    if (contested.length) {
+      target = { ...target,
+        aliasOwners: (originalTarget.aliasOwners || []).filter((owner) => contested.includes(Number(owner?.id))),
+        relatedTitles: (target.relatedTitles || []).map((relation, index) => contested.includes(Number(relation?.id))
+          ? (originalTarget.relatedTitles || [])[index] || relation : relation) }
+    }
     target = bindNativeIdentity(originalTarget, target)
+    if (contested.length) catalogContestedTargets.add(target)
   }
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)

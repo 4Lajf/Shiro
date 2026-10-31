@@ -8,7 +8,9 @@
 //   older entry with an EID, and its exact-hash proof stood in for a name that only runs on from the target's own (`ownTitleRunsOn`).
 // - 21071 Ongaku Shoujo (the 2015 short) took `[HorribleSubs] Ongaku Shoujo - 01`, the 2018 series' (101309), and 10177 DD Hokuto no
 //   Ken (the 2011 shorts) took the `[HorribleSubs] DD Hokuto no Ken (01-13)` batch of the 2013 series (17705): AnimeTosho filed each
-//   under the older entry, and its filing settled a name both works answer to (`catalogReferenceTarget`, the owner reading).
+//   under the older entry, and its filing settled a name both works answer to. The namesake series now stays in play
+//   (`catalogContestedNamesakes`): the release went out in the 2018 series' premiere week, and the batch runs past the shorts' 12.
+//   A filing no namesake contests by date or count still settles the name (runtime-extra-ownership-selftest).
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { manifestInspection, classifyDeliveryInspection } from './candidateInspection.js'
@@ -17,8 +19,13 @@ import { verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 const fixtures = JSON.parse(fs.readFileSync(new URL('./fixtures/sharedFileGuards.fixtures.json', import.meta.url), 'utf8'))
 const inspect = ({ target, candidate, manifest, catalogReference }) => {
   const inspection = manifestInspection(candidate, target, manifest, { catalogReference })
-  return { inspection, verdict: classifyDeliveryInspection({ manifest, verification: inspection.verification,
-    deliverySelectedFileIndexes: inspection.delivery.selectedFileIndexes, deliveryWholePackFallback: inspection.delivery.wholePackFallback }) }
+  const verdict = classifyDeliveryInspection({
+    manifest,
+    verification: inspection.verification,
+    deliverySelectedFileIndexes: inspection.delivery.selectedFileIndexes,
+    deliveryWholePackFallback: inspection.delivery.wholePackFallback
+  })
+  return { inspection, verdict }
 }
 const selectedReading = (inspection) => inspection.verification.selectedFiles.find((file) => file.video)?.verification
 

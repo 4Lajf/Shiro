@@ -219,10 +219,6 @@ export function readCatalogReference (reference, candidate, target, manifest) {
 export function catalogReferenceTarget (reference, candidate, target, manifest) {
   const proof = readCatalogReference(reference, candidate, target, manifest)
   if (proof?.status !== 'matched') return { target, proof }
-  // AnimeTosho files a torrent under the AniDB entry its name matches, so a name two works answer to is filed under one of them
-  // either way (`[HorribleSubs] DD Hokuto no Ken (01-13)`, the 2013 series, under the 2011 shorts): its filing leaves the shared
-  // name's other owners competing. A MAL link the uploader wrote names the entry itself.
-  if (proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) return { proof, target }
   const owned = new Set([...(target.rawSearchTitles || []), ...(target.titles || [])].map(foldAlnum))
   return { proof, target: { ...target,
     // The matched work owns every name it answers to.
