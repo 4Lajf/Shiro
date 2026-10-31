@@ -38,23 +38,39 @@ export function restageAfterChoice (target, choice) {
  * therefore moved the whole card — its title, cover and every other episode — to the OVA. A
  * correction to one file must change that file only.
  *
- * The torrent follows the entry most of its mapped files point to. On a tie the current entry
- * stays; failing that, the entry just written. A single-file torrent still follows its one file,
+ * The torrent follows the entry most of its files point to. On a tie the current entry stays;
+ * failing that, the entry just written. A single-file torrent still follows its one file,
  * since that file is the whole torrent. Files whose mapping failed do not vote.
  *
+ * Files with no mapping yet vote for the current entry when the caller knows how many files the
+ * torrent holds (`totalFiles`). A staged pack has mappings for almost none of its files — found
+ * in the app: the one file the user re-pointed was the only mapping, so it was the "majority"
+ * and the whole card moved to the OVA anyway. `current` is the torrent's own entry, or the entry
+ * it was staged for when it has no record yet.
+ *
  * @param {Array<{ mediaId?: unknown, failed?: unknown }>} files the torrent's file mappings, after the write
- * @param {unknown} current the torrent's mediaId before the write
+ * @param {unknown} current the torrent's mediaId before the write (or its staged target's)
  * @param {unknown} written the mediaId just written for one file
+ * @param {number} [totalFiles] the torrent's video files, mapped or not; 0 when unknown
  * @returns {unknown}
  */
-export function torrentMediaIdForFiles (files, current, written) {
+export function torrentMediaIdForFiles (files, current, written, totalFiles = 0) {
   /** @type {Map<string, { id: unknown, n: number }>} */
   const counts = new Map()
+  let mapped = 0
   for (const file of Array.isArray(files) ? files : []) {
     if (file?.mediaId == null || file.failed) continue
+    mapped++
     const key = String(file.mediaId)
     const slot = counts.get(key) || { id: file.mediaId, n: 0 }
     slot.n++
+    counts.set(key, slot)
+  }
+  const unmapped = Math.max(0, (Number(totalFiles) || 0) - mapped)
+  if (unmapped && current != null) {
+    const key = String(current)
+    const slot = counts.get(key) || { id: current, n: 0 }
+    slot.n += unmapped
     counts.set(key, slot)
   }
   if (!counts.size) return written ?? current

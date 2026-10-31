@@ -22,11 +22,12 @@
    *
    * Never deletes anything: a choice writes a locked mapping for this one file.
    *
-   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, restageOnChoice?: boolean }} target
+   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, restageOnChoice?: boolean, fileCount?: number }} target
    *   `mediaId` is the entry whose episodes are listed; `currentMediaId` the entry the file is
    *   mapped to now (an OVA it was re-pointed at), for marking the current choice.
    *   `restageOnChoice`: nothing is downloading from this torrent (its selection was vetoed),
    *   so the answer also stages the chosen episode (`restageAfterChoice`).
+   *   `fileCount`: how many video files the torrent holds, mapped or not.
    */
   export function openEpisodePicker (target) {
     if (!target?.infoHash || !target?.fileHash) return
@@ -78,7 +79,10 @@
       // Locked, like the file manager's own episode field: a number the user typed must not
       // be quietly overwritten the next time the parser has an opinion about this name.
       locked: true,
-      failed: false
+      failed: false,
+      // The pack's file count: its other files keep the torrent on its own entry, so this one
+      // file's re-point does not move the whole card (`torrentMediaIdForFiles`).
+      torrentFileCount: Number(target.fileCount) || 0
     })
     // The same event the file manager fires; the download card and player both re-resolve on it.
     window.dispatchEvent(new CustomEvent('fileEdit'))

@@ -278,6 +278,15 @@ assert.deepEqual(Object.keys(saves.at(-1)).sort(), [HASH, pickerAutoOpenKey('c'.
   // A pack that really is mostly the OVA collection follows its files.
   assert.equal(torrentMediaIdForFiles([{ mediaId: OVA }, { mediaId: OVA }, { mediaId: TV }], TV, OVA), OVA)
   assert.equal(torrentMediaIdForFiles([], TV, OVA), OVA)
+  // The case the app showed (2026-10-31): a staged 3-file pack has no mappings yet, so the one
+  // re-pointed file is the only one. Its 2 unmapped siblings vote for the staged entry.
+  const onlyRepointed = [{ fileHash: 'f1', mediaId: OVA, episode: 1, locked: true }]
+  assert.equal(torrentMediaIdForFiles(onlyRepointed, TV, OVA), OVA, 'without the file count the lone mapping wins (the bug)')
+  assert.equal(torrentMediaIdForFiles(onlyRepointed, TV, OVA, 3), TV)
+  // A one-file torrent still follows its file, file count or not.
+  assert.equal(torrentMediaIdForFiles(onlyRepointed, TV, OVA, 1), OVA)
+  // No known entry to keep: the written one stands.
+  assert.equal(torrentMediaIdForFiles(onlyRepointed, undefined, OVA, 3), OVA)
 }
 
 console.log('torrentEpisodes selftest: ok')

@@ -1,5 +1,5 @@
 import { cache, caches } from '@/modules/cache.js'
-import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
+import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory } from '@/modules/torrent.js'
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 
@@ -90,7 +90,7 @@ export function setHash(hash, data) {
             if (!protectedRuntimeProof && (!data.failed || data.locked)) {
                 // One file's mapping must not move the whole torrent: re-pointing a pack's file to
                 // its OVA used to switch the card to the OVA. The torrent follows most of its files.
-                existing.mediaId = torrentMediaIdForFiles(files, existing.mediaId, data.mediaId)
+                existing.mediaId = torrentMediaIdForFiles(files, existing.mediaId ?? stagedTargetMemory.recall(hash)?.mediaId, data.mediaId, data.torrentFileCount)
                 existing.updatedAt = Date.now()
             }
             if ((data.locked || !data.failed) && existing.failed) delete existing.failed
@@ -113,7 +113,11 @@ export function setHash(hash, data) {
         if (data.fileHash) pushFiles(files, data)
         hashes.value.push({
             hash,
-            mediaId: data.mediaId,
+            // A first file mapping on a staged pack (the user re-pointing one file to an OVA) must
+            // not name the whole torrent after that file: its unmapped files keep the staged entry.
+            mediaId: data.fileHash
+                ? torrentMediaIdForFiles(files, stagedTargetMemory.recall(hash)?.mediaId, data.mediaId, data.torrentFileCount)
+                : data.mediaId,
             ...(!files?.length ? {
                 ...(data.episodeRange ? { episodeRange: data.episodeRange } : {}),
                 ...(data.episode || data.episode === 0 ? { episode: Number.isFinite(Number(data.episode)) ? Number(data.episode) : data.episode } : {}),

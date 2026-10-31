@@ -337,7 +337,9 @@
       mediaId: resolvedId,
       currentMediaId: row.mediaId ?? resolvedId,
       // Nothing is downloading from this pack: the answer also stages the chosen episode.
-      restageOnChoice: !completed && !!data.selectionVetoed
+      restageOnChoice: !completed && !!data.selectionVetoed,
+      // Its other files keep the torrent on its own entry when this one is re-pointed.
+      fileCount: episodeRows.length
     })
   }
 
