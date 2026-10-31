@@ -2047,11 +2047,14 @@ function kindNumberedFileClaim (line, target) {
   const label = KIND_LABEL[formatOf(target)]
   const count = Number(target?.episodes)
   if (!label || !/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i.test(line)) return null
-  const match = new RegExp(`^(.*?)[\\s_.-]+${label}[\\s_.-]*(?:#|第)?\\s*0*(\\d{1,3})(?:v\\d)?(?:話)?(?=[\\s_.\\])[(-]|$)`, 'i')
-    .exec(leafName(line).replace(/^(?:\s*\[[^\]]*\]\s*)+/, ''))
+  const leaf = leafName(line).replace(/^(?:\s*\[[^\]]*\]\s*)+/, '')
+  const match = new RegExp(`^(.*?)[\\s_.-]+${label}[\\s_.-]*(?:#|第)?\\s*0*(\\d{1,3})(?:v\\d)?(?:話)?(?=[\\s_.\\])[(-]|$)`, 'i').exec(leaf)
   const episode = Number(match?.[2])
   const name = match?.[1].replace(/[\s_.-]+$/, '')
-  if (!match || !(episode >= 1) || (count > 0 && episode > count) || titleEvidence(name, target)?.kind !== 'literal_alias' ||
+  // Words after the number naming another video of it (`Angel's Feather - OVA 1 Digest Video`, a recap, a trailer) are no episode.
+  const rest = match ? leaf.slice(match.index + match[0].length).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[_.]/g, ' ') : ''
+  if (!match || !(episode >= 1) || (count > 0 && episode > count) || PACK_EXTRA_JUNK.test(rest) ||
+    /\b(?:digests?|recaps?|summary|making|omake|bonus|commentary)\b/i.test(rest) || titleEvidence(name, target)?.kind !== 'literal_alias' ||
     relatedTitleList(target).some((title) => foldAlnum(title) === foldAlnum(name))) return null
   const spelled = new RegExp(`${label}[\\s_.-]*0*${episode}(?!\\d)`, 'i')
   return literalTitles(target).some((title) => spelled.test(String(title))) ? null : { title: name, episode }

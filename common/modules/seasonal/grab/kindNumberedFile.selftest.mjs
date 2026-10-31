@@ -19,6 +19,9 @@ assert.equal(statedEpisode('Residence OVA 02 -A Reward for Thinking- CENSORED En
 
 // 2. Never past the count, never outside a file's own name.
 assert.notEqual(statedEpisode('Residence OVA 04 -Extra- 720p.mkv', residence), 4, 'past its count')
+// Another video of the episode (replay kind-a19eca31: the pack's `Extra/... OVA 1 Digest Video` was selected over `OVA #1 - Omen`).
+assert.notEqual(read(20568, "[izu & MiraiAnime] Angel's Feather - OVA 1 Digest Video [DVD x265 10bit AC-3].mkv").verdict, 'verified', 'a digest')
+assert.notEqual(read(98623, 'Residence OVA 01 Preview [720p].mkv').verdict, 'verified', 'a preview')
 assert.notEqual(statedEpisode('Residence OVA 01-03 CENSORED 720p WEB', residence), 1, 'a release headline, no file')
 
 // 3. A parent's head before the word, or a name the TV series shares, claims nothing: which of the parent's extras it is stays open.
