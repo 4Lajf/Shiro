@@ -1,5 +1,5 @@
 /**
- * Self-test for Usenet proven, selected and sized by its files (`usenetFileProof`, nzb-fallback-files-v1, profile v33).
+ * Self-test for Usenet proven, selected and sized by its files (`usenetFileProof`, nzb-fallback-files-v1, profile v36).
  *
  * Real case: Anime Tosho's NZB of `[YakuboEncodes] Cowboy Bebop - 01 ~ 26 + Movie` (scripts/usenet-file-proof.fixture.nzb: its head and
  * the files of episodes 01-03 as posted, two segments kept per file). The NZB is the manifest: each file's name from its subject, its
@@ -9,7 +9,7 @@
  * Size: an oversized post is ranked after every post that fits, never excluded; a pack is sized by its selected files (in band by its
  * listing average but above it by its episode's file: refused once, then offered by the oversized tier). Archive-only posts are
  * proven by the set's own name alone. Guards: no flag replays v1 (oversized NZBs excluded, whole post), a dangerous file refuses the
- * post, a post naming another episode is refused, a selection the NZB does not hold trims nothing, and the strict benchmark's v33
+ * post, a post naming another episode is refused, a selection the NZB does not hold trims nothing, and the strict benchmark's v36
  * record replays from its receipts while v28's stays v1.
  */
 import assert from 'node:assert/strict'
@@ -186,8 +186,8 @@ await ok('a walk the size preference ended with no torrent held falls back to Us
   assert.equal(await fallback({ ...exhausted, sizeBandHold: 'attempt' }, v2), null, 'an in-band torrent the next poll may still deliver')
 })
 
-await ok('strict benchmark: v33 records the files screen and replays it from receipts; v28 replays v1 unchanged', async () => {
-  assert.equal(USENET_FALLBACK_PROFILES.all_content_verified_selection_v33, NZB_FALLBACK_FILES_VERSION)
+await ok('strict benchmark: v36 records the files screen and replays it from receipts; v28 replays v1 unchanged', async () => {
+  assert.equal(USENET_FALLBACK_PROFILES.all_content_verified_selection_v36, NZB_FALLBACK_FILES_VERSION)
   assert.equal(USENET_FALLBACK_PROFILES.all_content_verified_selection_v28, NZB_FALLBACK_VERSION)
   const binding = { strictTransportVersion: 'strict-autograb-transport-v11', cascadeRunId: 'files-selftest', notBefore: '2026-10-30T00:00:00.000Z' }
   const nyaa = createNyaaExistenceChecker({ binding, now: () => Date.parse('2026-10-30T01:00:00.000Z'), request: async () => ({ status: 200 }) })
@@ -202,7 +202,7 @@ await ok('strict benchmark: v33 records the files screen and replays it from rec
   const strict = { ...settings, usenet: { ...settings.usenet, enabled: false } }
   const base = { isSeenHash: () => false, isClaimed: () => false, packSizeBySelectedFiles: true }
   const replayWalk = usenetFallbackWalk({ reason: walk.reason, attempts: [{ reason: 'dead_swarm', infoHash: torrent.infoHash }] })
-  for (const [profile, certified] of [['all_content_verified_selection_v33', true], ['all_content_verified_selection_v28', false]]) {
+  for (const [profile, certified] of [['all_content_verified_selection_v36', true], ['all_content_verified_selection_v28', false]]) {
     const ran = await runUsenetFallback({ walk, items: [torrent, nzb], target: pipeline, settings: strict, ledger: base, confirmExists: nyaa, fetchImpl,
       fullPoolResult: { ok: false }, screenVersion: USENET_FALLBACK_PROFILES[profile] })
     assert.equal(ran.screenVersion, USENET_FALLBACK_PROFILES[profile])

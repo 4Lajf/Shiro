@@ -100,7 +100,7 @@ export const VERIFIED_SELECTION_VERSION = 'verified-selection-v15'
  */
 export const NZB_FALLBACK_VERSION = 'nzb-fallback-v1'
 /**
- * The screen as of profile v33 (`usenetFileProof`): it reads each post's files as the walk reads a torrent's (`nzbDeliveryInspection`),
+ * The screen as of profile v36 (`usenetFileProof`): it reads each post's files as the walk reads a torrent's (`nzbDeliveryInspection`),
  * so an NZB downloads its selected files only, is sized by them, and one above the size preference is ordered after every post that
  * fits instead of being excluded.
  */

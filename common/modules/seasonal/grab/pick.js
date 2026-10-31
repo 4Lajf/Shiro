@@ -1009,7 +1009,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   manifest: it names every posted file and its size before anything downloads
    *   (nzbManifest.js). A caller whose NZB screen reads that manifest, proves the episode by the
    *   walk's own inspection and downloads only the selected files (verifiedSelection.js
-   *   `screenNzbDelivery`: AutoGrab, and the benchmark from profile v33) passes the flag, and an
+   *   `screenNzbDelivery`: AutoGrab, and the benchmark from profile v36) passes the flag, and an
    *   NZB then joins every tier a torrent does: a pack's selection is sized as a torrent pack's,
    *   a big post comes after every post that fits. Its measurement is filed under its own key
    *   (`sizeMeasureKey`). Without the flag (older profiles) an NZB stays in band or out, as it

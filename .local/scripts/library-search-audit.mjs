@@ -518,10 +518,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // (`confirmListingZerosPublic`, seeder-scrape-v5, `strictPublicScrape`): a counted seeder revives the row.
 // v28 (integration of 2026-10-29): v23 + v24, the walk that settles oversized rows by their files and the picker that asks
 // listing zeros again on the client's public trackers.
-// v33 (v25-v32 belong to other branches): v28 whose Usenet fallback reads each post's files as the walk reads a torrent's
+// v36 (v25-v35 belong to other branches): v28 whose Usenet fallback reads each post's files as the walk reads a torrent's
 // (nzb-fallback-files-v1, `usenetFileProof`): the files prove the episode and decide the selection the post downloads, the selection is
 // what the size preference measures, and a post above it is ordered after every post that fits, never excluded.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v33'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v36'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5607,7 +5607,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v33')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v36')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v15')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
