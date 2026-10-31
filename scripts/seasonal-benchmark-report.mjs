@@ -4364,8 +4364,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         return ['delivery_final_receipt_mismatch']
       }
       const deliveredInspection = proven ? proven.inspection : fallbackInspection
-      if (deliveredInspection && finalInspection) finalInspection.value = {
-        inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(deliveredInspection)
+      if (deliveredInspection && finalInspection) {
+        finalInspection.value = {
+          inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(deliveredInspection)
+        }
       }
       return []
     }

@@ -544,8 +544,10 @@ export async function ownTrackerMeasuredZero (item, receipts, torrentPayload = n
         ? await validateAnnounceScrapeReceipt(receipt, [hash], payload)
         : await validateOpentrackrScrapeReceipt(receipt, [hash], payload)
       if (!result.ok) return true
-      if (receipt.version === OPENTRACKR_SCRAPE_VERSION ? result.counts.get(hash) === 0
-        : [...result.trackerCounts].some(([url, value]) => value === 0 && own.has(url))) return true
+      const zero = receipt.version === OPENTRACKR_SCRAPE_VERSION
+        ? result.counts.get(hash) === 0
+        : [...result.trackerCounts].some(([url, value]) => value === 0 && own.has(url))
+      if (zero) return true
     } else if (receipt.version === PUBLIC_SCRAPE_VERSION) {
       const result = await validatePublicScrapeReceipt(receipt, receipt.hashes)
       if (!result.ok) return true

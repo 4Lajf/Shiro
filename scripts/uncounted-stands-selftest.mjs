@@ -50,7 +50,7 @@ const item = { title: '[Grp] Cobalt Journey - 01', infoHash: hash, seeders: null
 const clientOnlyZero = await v4(payload, hash, [OPENTRACKR, STEALTH], { [STEALTH]: 0 })
 const ownZero = await v4(payload, hash, [OPENTRACKR, STEALTH], { [OPENTRACKR]: 0 })
 assert.equal((await seederAvailability(item, clientOnlyZero, payload)).status, 'measurement_missing')
-assert.equal((await seederAvailability(item, ownZero, payload)).status, 'measurement_missing', "one own zero is no dead swarm")
+assert.equal((await seederAvailability(item, ownZero, payload)).status, 'measurement_missing', 'one own zero is no dead swarm')
 assert.equal(await ownTrackerMeasuredZero(item, [clientOnlyZero], payload), false, "a client tracker's zero is no measurement")
 assert.equal(await ownTrackerMeasuredZero(item, [ownZero], payload), true, 'an own tracker measured zero')
 assert.equal(await ownTrackerMeasuredZero(item, [ownZero], null), true, 'a torrent-bound receipt without its torrent fails closed')
