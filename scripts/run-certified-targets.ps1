@@ -77,6 +77,13 @@
   offline re-execution lanes. The report itself does not depend on N; it is byte-identical apart from
   its timing and scheduling fields (generatedAt, run.strictReexecution.durationMs and .lanes) and its
   progress lines. -ReportWorkers 1 is the single-process report.
+  -ReportWhere daytona runs the strict report on one Daytona box instead of this machine
+  (.local/daytona/tools/shiru_bench/report_remote.py: the workspace's HEAD with its own line endings,
+  the progress directory uploaded, the same report command and flags; workers capped at the box's 4
+  vCPU). The report re-executes stored answers only, so its verdicts do not depend on where it runs
+  (proof: final-fe110004-snap, .local/daytona/README-pool.md). Same three attempts; a box-side
+  infrastructure failure (exit 75) or no Daytona headroom (exit 3) is retried like a transient error.
+  -DaytonaTools / -DaytonaPython name the tools directory and its venv python. Default: local.
 
   Outputs sit beside the progress directory: <Progress>-probe.log, -probe.exit,
   -report.json, -report.log, -report.exit. Monitor a running window read-only with
@@ -137,6 +144,10 @@ param(
     [string]$LibrarySha256 = '6bf041733d45bb7b349ff3f81e6255e1ef436a9d77aeeae1756f394b1984f9a4',
     # Strict report processes (seasonal-benchmark-report.mjs --workers); default: logical CPUs minus 1, at most 8.
     [ValidateRange(1, 32)][int]$ReportWorkers = 1,
+    # Where the strict report runs: local (this machine) or daytona (one Daytona box, report_remote.py).
+    [ValidateSet('local', 'daytona')][string]$ReportWhere = 'local',
+    [string]$DaytonaTools = 'D:\Projekty\Shiru\.local\daytona\tools',
+    [string]$DaytonaPython = 'D:\Projekty\Shiru\.local\daytona\venv\Scripts\python.exe',
     [switch]$WorkerWindow
 )
 $ErrorActionPreference = 'Stop'
@@ -212,18 +223,20 @@ function Invoke-Node([string[]]$Arguments) {
 
 $script:LoggedPassMatched = $false
 $script:LoggedPassTail = New-Object 'System.Collections.Generic.Queue[string]'
-function Invoke-Logged([string]$Log, [string[]]$Arguments, [string]$Watch = '') {
+function Invoke-Logged([string]$Log, [string[]]$Arguments, [string]$Watch = '', [string]$Exe = '') {
     # Streams to the window and to a UTF-8 (no BOM) log; returns the Node exit code. When
     # -Watch is given, $script:LoggedPassMatched says whether any line of this pass matched it.
     # $script:LoggedPassTail keeps this pass's last 15 lines (Get-PassTail), so an earlier
     # pass's transient error in the shared log can never excuse a later pass's failure.
     $script:LoggedPassMatched = $false
     $script:LoggedPassTail = New-Object 'System.Collections.Generic.Queue[string]'
+    $runExe = $node
+    if ($Exe) { $runExe = $Exe }   # (PowerShell names are case-insensitive: never reuse $exe here)
     $writer = New-Object IO.StreamWriter($Log, $true, (New-Object Text.UTF8Encoding($false)))
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $node @Arguments 2>&1 | ForEach-Object {
+        & $runExe @Arguments 2>&1 | ForEach-Object {
             $line = "$_"
             if ($Watch -and $line -match $Watch) { $script:LoggedPassMatched = $true }
             $script:LoggedPassTail.Enqueue($line)
@@ -256,6 +269,13 @@ if (-not (Test-Path -LiteralPath $Library)) { throw "Library missing: $Library" 
 $libraryHash = Get-Sha256File $Library
 if ($libraryHash -ne $LibrarySha256) { throw "Library sha256 $libraryHash is not the frozen $LibrarySha256" }
 if (Test-Path -LiteralPath $reportPath) { throw "Report already exists: $reportPath" }
+$remoteReport = ''
+if ($ReportWhere -eq 'daytona') {
+    $remoteReport = Join-Path $DaytonaTools 'shiru_bench\report_remote.py'
+    if (-not (Test-Path -LiteralPath $DaytonaPython)) { throw "-ReportWhere daytona: -DaytonaPython missing: $DaytonaPython" }
+    if (-not (Test-Path -LiteralPath $remoteReport)) { throw "-ReportWhere daytona: no report_remote.py under -DaytonaTools: $DaytonaTools" }
+}
+$boxWorkers = [Math]::Min(4, $ReportWorkers)
 # The list every check below reads. -Check of a full scope whose list is not written yet
 # validates a throwaway copy in TEMP and deletes it; a launch writes the real one.
 $idsToCheck = $Ids
@@ -308,7 +328,8 @@ try {
         if ($EgressPool) { Write-Output "  egress     $EgressPool, $EgressSize IP(s) ($(if ($EgressFirstPort) { "from dc-$EgressFirstPort" } else { 'the next free block' })), traffic cap $EgressTrafficCapMB MB, nyaa at most $EgressNyaaRate starts/s run-wide (benchmark only)" }
         if ($ReuseFrom) { Write-Output "  answers    pinned: reuse $reuseStore$(if ($MaxResponseAge) { " (younger than $MaxResponseAge)" })" }
         else { Write-Output '  answers    live (stored in <Progress>\responses)' }
-        Write-Output "  report     $reportPath ($ReportWorkers worker process(es))"
+        if ($ReportWhere -eq 'daytona') { Write-Output "  report     $reportPath ($boxWorkers worker process(es)) on a Daytona box ($remoteReport)" }
+        else { Write-Output "  report     $reportPath ($ReportWorkers worker process(es))" }
         Write-Output "  node       $node"
         if ($ParentLedger) { Write-Output "  reconcile  $reconcilePath ($reconcileMode)$(if (-not $writeTemplate) { ' (exists)' })" }
         exit 0
@@ -331,6 +352,7 @@ if (-not $WorkerWindow) {
     if ($TorrentStore) { $launchArgs += @('-TorrentStore', (& $quote $TorrentStore)) }
     if ($ReuseFrom) { $launchArgs += @('-ReuseFrom', (& $quote $ReuseFrom)) }
     if ($MaxResponseAge) { $launchArgs += @('-MaxResponseAge', $MaxResponseAge) }
+    if ($ReportWhere -eq 'daytona') { $launchArgs += @('-ReportWhere', 'daytona', '-DaytonaTools', (& $quote $DaytonaTools), '-DaytonaPython', (& $quote $DaytonaPython)) }
     if ($Resume) { $launchArgs += '-Resume' }
     Start-Process -FilePath $shellPath -ArgumentList $launchArgs -WorkingDirectory $Workspace -WindowStyle Normal | Out-Null
     Write-Output "Opened the certified $Scope run window: $idCount IDs -> $Progress"
@@ -400,16 +422,32 @@ $reportCode = 1
 for ($attempt = 1; $attempt -le 3; $attempt++) {
     $attemptReport = "$Progress-report-attempt-$attempt.json"
     if (Test-Path -LiteralPath $attemptReport) { Remove-Item -LiteralPath $attemptReport }
-    Write-Host "=== strict report attempt $attempt/3 ($ReportWorkers worker process(es)) ==="
-    $reportCode = Invoke-Logged $reportLog @("--max-old-space-size=$([Math]::Max(1536, $ProbeHeapMb))", '--experimental-default-type=module',
-        'scripts/seasonal-benchmark-report.mjs', '--dir', $Progress, '--library', $runLibrary, '--ids-file', $Ids,
-        '--require-mal-universe', '--expect', '10000', '--require-current-source', '--out', $attemptReport,
-        '--workers', $ReportWorkers)
+    if ($ReportWhere -eq 'daytona') {
+        # The same report command on one Daytona box (report_remote.py runs it with these flags and the run's
+        # <Progress>\library-all.json); the box's report log is appended to this run's report log.
+        Write-Host "=== strict report attempt $attempt/3 ($boxWorkers worker process(es)) on a Daytona box ==="
+        $env:PYTHONPATH = $DaytonaTools
+        $env:PYTHONUNBUFFERED = '1'
+        $reportCode = Invoke-Logged $reportLog @($remoteReport, '--workspace', $Workspace, '--progress', $Progress, '--ids', $Ids,
+            '--out', $attemptReport, '--workers', $boxWorkers, '--heap-mb', [Math]::Max(1536, $ProbeHeapMb)) -Exe $DaytonaPython
+        $boxLog = "$attemptReport.log"
+        if (Test-Path -LiteralPath $boxLog) {
+            [IO.File]::AppendAllText($reportLog, [IO.File]::ReadAllText($boxLog), (New-Object Text.UTF8Encoding($false)))
+            Remove-Item -LiteralPath $boxLog
+        }
+    } else {
+        Write-Host "=== strict report attempt $attempt/3 ($ReportWorkers worker process(es)) ==="
+        $reportCode = Invoke-Logged $reportLog @("--max-old-space-size=$([Math]::Max(1536, $ProbeHeapMb))", '--experimental-default-type=module',
+            'scripts/seasonal-benchmark-report.mjs', '--dir', $Progress, '--library', $runLibrary, '--ids-file', $Ids,
+            '--require-mal-universe', '--expect', '10000', '--require-current-source', '--out', $attemptReport,
+            '--workers', $ReportWorkers)
+    }
     if (($reportCode -eq 0 -or $reportCode -eq 2) -and (Test-Path -LiteralPath $attemptReport)) {
         Move-Item -LiteralPath $attemptReport -Destination $reportPath
         break
     }
-    if ((Get-PassTail) -notmatch $transient) { break }
+    $remoteRetry = $ReportWhere -eq 'daytona' -and ($reportCode -eq 75 -or $reportCode -eq 3)
+    if (-not $remoteRetry -and (Get-PassTail) -notmatch $transient) { break }
     if ($attempt -lt 3) { Start-Sleep -Seconds (15 * $attempt) }
 }
 "$reportCode" | Set-Content -LiteralPath "$Progress-report.exit" -Encoding ascii
