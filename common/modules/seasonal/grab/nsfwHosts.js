@@ -96,15 +96,15 @@ export function hostsFor (opts) {
     skip('sukebei', sfw ? 'sfw_skip' : 'adult_nyaa_primary')
   }
 
-  // Newznab
+  // Newznab. aniNZB is retired (it no longer answers, owner 2026-10-31; usenetIndexers.js): never scheduled, whatever the
+  // saved `aninzb` toggle says.
   if (!usenetOn) {
     skip('amenzb', 'usenet_off')
     skip('aninzb', 'usenet_off')
   } else {
     if (amenzbKey) add('amenzb')
     else skip('amenzb', 'missing_api_key')
-    if (aninzbOn) add('aninzb')
-    else skip('aninzb', 'disabled')
+    skip('aninzb', aninzbOn ? 'retired' : 'disabled')
   }
 
   return { hosts, skipped }

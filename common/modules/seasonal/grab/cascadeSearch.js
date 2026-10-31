@@ -19,6 +19,7 @@ import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
 import { parentSearchStems } from './titleNormalize.js'
 import { torrentSizeFromSeadexFiles } from './curatedSize.js'
 import { usenetDownloadReady } from './usenetReady.js'
+import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT } from './usenetIndexers.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
@@ -1047,6 +1048,26 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
 }
 
 /**
+ * One indexer's NZBs of one torrent (`info_hash=`), with the user's key for that indexer only (usenetIndexers.js). Only rows the
+ * indexer states that hash for are kept, and each carries the torrent's own trust (`indexerHashRows`). Never throws.
+ * @param {string} hash
+ * @param {'amenzb'|'aninzb'} indexer
+ * @param {any} usenet `settings.seasonal.usenet`
+ * @param {any[]} [pool] the rows the torrent came in
+ * @returns {Promise<{ ok: boolean, rows: any[], error?: string }>}
+ */
+export async function searchIndexerHash (hash, indexer, usenet, pool = []) {
+  try {
+    const res = await SEASONAL.searchNewznab({ indexer, apikey: indexerApiKey(usenet, indexer) || undefined, infoHash: hash })
+    if (res?.code === 100) return { ok: false, rows: [], error: res.error || 'error 100' }
+    if (res && res.ok === false) return { ok: false, rows: [], error: res.error || 'newznab failed' }
+    return { ok: true, rows: indexerHashRows(res?.items || [], hash, indexer, pool) }
+  } catch (e) {
+    return { ok: false, rows: [], error: e?.message || String(e) }
+  }
+}
+
+/**
  * Query Newznab with info_hash= for dead torrent hashes not yet covered by an NZB candidate.
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./nsfwHosts.js').HostId[]} hosts
@@ -1056,9 +1077,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
  * @param {{ serial?: boolean, requestGapMs?: number, pacing?: PacingClock }} [opts]
  */
 async function rematchDeadHashes (items, hosts, usenet, waves, phase, opts = {}) {
-  const indexers = /** @type {('amenzb'|'aninzb')[]} */ ([])
-  if (hosts.includes('amenzb')) indexers.push('amenzb')
-  if (hosts.includes('aninzb')) indexers.push('aninzb')
+  // Only an indexer that states torrent hashes is asked by one (`statesInfoHash`; ameNZB does not): every other request would
+  // spend the day's budget for nothing.
+  const indexers = hashIndexers(usenet).filter((indexer) => hosts.includes(indexer))
   if (!indexers.length) return items
 
   const hashes = collectDeadTorrentHashes(items)
@@ -1075,27 +1096,8 @@ async function rematchDeadHashes (items, hosts, usenet, waves, phase, opts = {})
 
   /** @param {string} hash @param {'amenzb'|'aninzb'} indexer */
   async function lookupOne (hash, indexer) {
-    try {
-      const res = await SEASONAL.searchNewznab({
-        indexer,
-        apikey: usenet.amenzbApiKey,
-        infoHash: hash
-      })
-      if (res?.code === 100) {
-        return { indexer, hash, ok: false, count: 0, error: res.error || 'error 100', items: [] }
-      }
-      const rows = (res?.items || []).map((it) => ({
-        ...it,
-        kind: 'nzb',
-        host: indexer,
-        infoHash: String(it.infoHash || hash).toLowerCase(),
-        // Preserve trust when rematching a curated / known hash
-        trusted: true
-      }))
-      return { indexer, hash, ok: true, count: rows.length, items: rows }
-    } catch (e) {
-      return { indexer, hash, ok: false, count: 0, error: e?.message || String(e), items: [] }
-    }
+    const v = await searchIndexerHash(hash, indexer, usenet, items)
+    return { indexer, hash, ok: v.ok, count: v.rows.length, items: v.rows, ...(v.error ? { error: v.error } : {}) }
   }
 
   if (serial) {
@@ -1760,7 +1762,8 @@ export async function fetchFansubFollowUp (items, target, ctx) {
 async function fetchNewznab (indexer, target, ctx) {
   // ameNZB Hentai cat is for genre-Hentai only — adult TV on Nyaa must not be forced here.
   const cat = ctx.nsfwMode === 'hentai' ? 'Hentai' : undefined
-  const apikey = indexer === 'amenzb' ? ctx.usenet.amenzbApiKey : undefined
+  // Each indexer gets its own key only.
+  const apikey = indexerApiKey(ctx.usenet, indexer) || undefined
   const queries = titleQueries(target)
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
 
@@ -1779,6 +1782,8 @@ async function fetchNewznab (indexer, target, ctx) {
       err.code = 100
       throw err
     }
+    // The day's budget for this indexer is spent (usenetIndexers.js): a failed host for this search, asked again after 00:00 UTC.
+    if (res?.code === INDEXER_DAILY_LIMIT) throw Object.assign(new Error(res.error || INDEXER_DAILY_LIMIT), { code: INDEXER_DAILY_LIMIT })
     const items = res?.items || []
     if (items.length) return items
   }

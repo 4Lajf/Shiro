@@ -12,7 +12,8 @@ import { overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { tryPriorEpisodeProbe } from './priorProbe.js'
-import { cascadeSearch } from './cascadeSearch.js'
+import { cascadeSearch, searchIndexerHash } from './cascadeSearch.js'
+import { hashIndexers, nzbApiKeyFor } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
@@ -35,6 +36,32 @@ const debug = Debug('ui:seasonal:grab')
 /** Anime Tosho's exact-hash record of one torrent, mapped (`toshoByHash`), or null. */
 const lookupToshoHash = async (/** @type {string} */ hash) => (await SEASONAL.toshoByHash([hash]))?.rows
   ?.find((/** @type {any} */ row) => String(row?.infoHash || '').toLowerCase() === hash) ?? null
+
+/** Gap between two indexer requests of one dead-hash lookup (indexers are asked one at a time). */
+const INDEXER_LOOKUP_GAP_MS = 1000
+
+/**
+ * A dead torrent's Usenet post: Anime Tosho's exact-hash record when it carries an NZB, else the first NZB one of the user's
+ * indexers states for that hash (`searchIndexerHash`, the user's own key per indexer). The screen still proves every one by its
+ * files (`deadHashNzbRows`, `screenNzbDelivery`).
+ * @param {any} usenet `settings.usenet`
+ * @param {any[]} pool the rows the torrent came in (its trust)
+ */
+function deadHashLookup (usenet, pool) {
+  // Only indexers that state torrent hashes (`hashIndexers`; ameNZB does not): asking any other spends its daily budget for nothing.
+  const indexers = usenetDownloadReady(usenet) ? hashIndexers(usenet) : []
+  let asked = 0
+  return async (/** @type {string} */ hash) => {
+    const tosho = await lookupToshoHash(hash).catch(() => null)
+    if (tosho?.nzbUrl || !indexers.length) return tosho
+    for (const indexer of indexers) {
+      if (asked++) await new Promise((resolve) => setTimeout(resolve, INDEXER_LOOKUP_GAP_MS))
+      const { rows } = await searchIndexerHash(hash, indexer, usenet, pool)
+      if (rows.length) return rows[0]
+    }
+    return tosho
+  }
+}
 
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
@@ -544,7 +571,9 @@ async function processTargetBody (target, settings, opts, stats) {
   // (`deadHashNzbRows`), and the pick runs again over the pool with them; an NZB it takes goes through the NZB screen below like
   // any other (its file list, nyaa's deletion check, trust).
   if (!pass.ok && pass.reason === 'no_seeders' && usenetDownloadReady(settings.usenet)) {
-    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), lookupToshoHash)
+    // Indexer posts join only because the NZB screen below reads each one's own files (`usenetFileProof`).
+    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), deadHashLookup(settings.usenet, pass.items),
+      { ownManifest: cascadeOpts.ledger.usenetFileProof === true })
     if (rows.length) {
       const items = [...pass.items, ...rows]
       const repick = await pickAcceptableRelease(items, activeTarget, settings, cascadeOpts.ledger)
@@ -690,7 +719,9 @@ async function processTargetBody (target, settings, opts, stats) {
     ?.find((/** @type {any} */ row) => row?.listedFiles?.infoHash === String(item.infoHash || '').toLowerCase())?.listedFiles ?? null
   // The NZB itself: every posted file's name and size, read before anything downloads (nzbManifest.js).
   const fetchNzbManifest = async (/** @type {any} */ item) => {
-    const res = await SEASONAL.nzbManifest({ nzbUrl: item.nzbUrl || item.link, apikey: settings.usenet?.amenzbApiKey, name: item.title })
+    const nzbUrl = item.nzbUrl || item.link
+    // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.
+    const res = await SEASONAL.nzbManifest({ nzbUrl, apikey: nzbApiKeyFor(nzbUrl, settings.usenet) || undefined, name: item.title })
     return res?.ok ? res.manifest : null
   }
   // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check
@@ -800,7 +831,7 @@ async function processTargetBody (target, settings, opts, stats) {
     // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
     const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
       ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result, fetchNzbManifest,
-      deadHashes: deadTorrentHashes(pass.skips), lookupHash: lookupToshoHash })
+      deadHashes: deadTorrentHashes(pass.skips), lookupHash: deadHashLookup(settings.usenet, deliveryPool) })
     if (dbg && nzbFallback) {
       dbg.nzbFallbackAttempts = nzbFallback.attempts.map(attempt => ({ title: attempt.result?.item?.title, decision: attempt.decision,
         reason: attempt.reason, source: attempt.existence?.url || null }))

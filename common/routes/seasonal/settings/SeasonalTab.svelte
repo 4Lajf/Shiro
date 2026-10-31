@@ -689,7 +689,7 @@
   {/if}
 
   {#if settings.seasonal.usenet?.enabled || usenetSetupOpen}
-    <SettingCard title="Enable Usenet" description="Schedule ameNZB / aninzb in Wave A alongside SeaDex and mirrors. Requires a download client + Usenet provider.">
+    <SettingCard title="Enable Usenet" description="Schedule ameNZB in Wave A alongside SeaDex and mirrors. Requires a download client + Usenet provider.">
       <div class="custom-switch fit-content">
         <input
           type="checkbox"
@@ -778,7 +778,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="ameNZB API key" description="Required for ameNZB. Pin your API IP in ameNZB Account Settings → IP Security or searches fail with error 100.">
+    <SettingCard title="ameNZB API key" description="Required for ameNZB, and sent to ameNZB only. ameNZB allows 10,000 API requests and 100 NZB downloads a day (reset 00:00 UTC); Shiru counts its own use and stops at 9,500 and 90. Pin your API IP in ameNZB Account Settings → IP Security or searches fail with error 100.">
       <div class="d-flex flex-column gap-10 w-full">
         <input
           type="password"
@@ -801,21 +801,6 @@
             <li>Also configure SABnzbd/NZBGet with your Usenet provider.</li>
           </ol>
         {/if}
-      </div>
-    </SettingCard>
-
-    <SettingCard title="aninzb" description="Secondary Newznab indexer (basic search works without a key).">
-      <div class="custom-switch fit-content">
-        <input
-          type="checkbox"
-          id="seasonal-aninzb"
-          checked={settings.seasonal.usenet.aninzb !== false}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, aninzb: e.currentTarget.checked }
-            persist()
-          }}
-        />
-        <label for="seasonal-aninzb">{settings.seasonal.usenet.aninzb !== false ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
   {/if}

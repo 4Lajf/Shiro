@@ -1,12 +1,25 @@
+import { stripApiKey } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
+
 /**
- * Pure Newznab response parsing (ameNZB / aninzb).
+ * Pure Newznab response parsing (ameNZB).
  *
  * Split from `newznab.js` so the audit harness can run it under plain Node — that file
  * pulls in `electron` for its HTTP layer. Same reason `animetoshoParse.js` exists: the
  * app and the coverage probes must share one parser or the numbers drift.
  */
 
+/** XML character references and the five predefined entities, as a feed writes them in titles and links (`&amp;id=`, `&#39;`). */
+export function decodeXmlText (text) {
+  return String(text || '')
+    .replace(/&#x([\da-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&(quot|apos|lt|gt);/g, (_, name) => ({ quot: '"', apos: "'", lt: '<', gt: '>' })[name])
+    .replace(/&amp;/g, '&')
+}
+
 /**
+ * Rows of a Newznab answer. Titles and links are decoded (`decodeXmlText`), and every link is stored without the `apikey` the indexer
+ * writes into it (`stripApiKey`): the fetch adds the key back for that indexer's own host only.
  * @param {string} xml
  * @returns {Array<{ title: string, guid: string, link: string, size: number, pubDate: string, nzbUrl: string, infoHash?: string }>}
  */
@@ -31,10 +44,10 @@ export function parseNewznabXml (xml) {
       const re = new RegExp(`<${name}[^>]*${attrName}="([^"]*)"`, 'i')
       return re.exec(block)?.[1] || ''
     }
-    const title = tag('title')
+    const title = decodeXmlText(tag('title'))
     if (!title) continue
-    const link = tag('link') || attr('enclosure', 'url') || ''
-    const guid = tag('guid') || link || title
+    const link = stripApiKey(decodeXmlText(tag('link') || attr('enclosure', 'url') || ''))
+    const guid = stripApiKey(decodeXmlText(tag('guid'))) || link || title
     const size = Number(attr('enclosure', 'length') || tag('size') || 0) || 0
     // Newznab attrs
     let infoHash = ''
@@ -78,8 +91,8 @@ export function mapNewznabItem (row, host) {
   }
 }
 
-export const AMENZB_BASE = 'https://amenzb.moe'
-export const ANINZB_BASE = 'https://aninzb.moe'
+// One list of indexer hosts for the app, the main process and the harness (usenetIndexers.js).
+export { AMENZB_BASE, ANINZB_BASE } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
 /**
  * Build the Newznab search URL for a target. Shared so the harness cannot drift from

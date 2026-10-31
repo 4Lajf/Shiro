@@ -204,13 +204,37 @@ export function listedFilesManifest (item) {
  * A dangerous file is never left out of a Usenet delivery as the torrent worker leaves it ('deselected'): such a post is refused.
  */
 export function nzbFilesInspection (item, target, manifest, matchedEpisode = item?.matchedEpisode) {
-  const hash = String(item?.infoHash || '').toLowerCase()
+  const torrentHash = String(item?.infoHash || '').toLowerCase()
+  // A post no torrent stands behind (an indexer's own, ameNZB) is read from its NZB itself: the row and the manifest are the same post,
+  // bound by the post's own identity (`nzbPostIdentity`) as a torrent and its metadata are bound by their hash. Only a post whose
+  // manifest is its own NZB (`manifest.nzbIndex` on its files) gets one; Anime Tosho's file list of a torrent keeps that torrent's hash.
+  const ownPost = !/^[a-f\d]{40}$/.test(torrentHash) && manifest.files.some((file) => Number.isInteger(file?.nzbIndex))
+  const hash = ownPost ? nzbPostIdentity(item) : torrentHash
   const view = { ...(/^[a-f\d]{40}$/.test(hash) ? { infoHash: hash } : {}), name: manifest.name,
     files: manifest.files.map((file) => ({ path: file.path, length: file.length })) }
-  const { delivery, verification } = manifestInspection(item, target, view, { matchedEpisode })
+  const { delivery, verification } = manifestInspection(ownPost ? { ...item, infoHash: hash } : item, target, view, { matchedEpisode })
   const inspection = { manifest: view, verification, deliveryPlan: delivery.deliveryPlan, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
     deliveryWholePackFallback: delivery.wholePackFallback }
   return { verdict: verification.torrentSafety?.verdict === 'deselected' ? 'rejected' : classifyDeliveryInspection(inspection), inspection }
+}
+
+/**
+ * A stable 40-hex identity of one Usenet post (its guid, else its NZB link, else its title), standing where a torrent's info hash
+ * binds a row to its manifest. Never a torrent hash: it names no swarm and matches none.
+ * @param {any} item
+ */
+export function nzbPostIdentity (item) {
+  const text = `nzb-post:${String(item?.guid || item?.nzbUrl || item?.link || item?.title || '')}`
+  let out = ''
+  for (let round = 0; round < 5; round++) {
+    let h = 0x811c9dc5 ^ (round * 0x9e3779b1)
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i)
+      h = Math.imul(h, 0x01000193)
+    }
+    out += (h >>> 0).toString(16).padStart(8, '0')
+  }
+  return out
 }
 
 /**

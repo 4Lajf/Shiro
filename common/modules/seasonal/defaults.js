@@ -132,8 +132,6 @@ export const DEFAULT_SEASONAL = {
   usenet: {
     // Off by default. NZB rows must not compete with torrents under stock AutoGrab —
     // turning Usenet on is an explicit choice once a client or NNTP provider is set up.
-    // aniNZB needs no key and is cheap, but an NZB the user never asked for still shows
-    // up in pools and probe rankings; keep it out until they opt in.
     enabled: false,
     preferDelivery: 'auto',
     client: 'sabnzbd',
@@ -141,8 +139,10 @@ export const DEFAULT_SEASONAL = {
     clientApiKey: '',
     clientUsername: '',
     category: '',
+    // Sent to ameNZB only (grab/usenetIndexers.js), which also caps a day's use: the app counts its own and stops first.
     amenzbApiKey: '',
-    aninzb: true,
+    // aniNZB is retired (it no longer answers, 2026-10-31): never asked, whatever this says. Kept so saved settings still read.
+    aninzb: false,
     /**
      * NNTP account for the built-in downloader.
      *
