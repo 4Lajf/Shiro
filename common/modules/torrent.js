@@ -335,8 +335,10 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // A hand-queued release (the search modal, a torrent button) passes no delivery hints.
     // Derive them the way AutoGrab does, so a parent pack queued for an OVA/Special extracts
     // the extra rather than the TV episode with the same number. A caller that set any
-    // delivery field (AutoGrab) is left exactly as it was.
-    if (search?.media?.format && (opts == null || !Object.values(opts).some(value => value !== undefined))) {
+    // delivery field (AutoGrab) is left exactly as it was. `skipDeliveryHints` is the re-stage
+    // after the picker answered for a pack whose derived hint matched no file
+    // (`restageAfterChoice`): deriving the same hint again would veto it again.
+    if (search?.media?.format && !opts?.skipDeliveryHints && (opts == null || !Object.values(opts).some(value => value !== undefined))) {
       try {
         const { manualDeliveryOpts } = await import('@/modules/torrentDelivery.js')
         opts = manualDeliveryOpts(search, opts)

@@ -12,6 +12,59 @@
  */
 
 /**
+ * What to stage after the user answered the picker for a torrent nothing was downloading from.
+ *
+ * Writing the locked mapping alone fixes a label, not a selection: the worker's vetoed intent
+ * still selects no file. So the torrent is staged again for the chosen episode with the derived
+ * delivery hints skipped (`skipDeliveryHints`): the season hint that matched nothing is what
+ * vetoed it. The worker keeps a valid intent's files over a vetoed one, and when even the plain
+ * episode matches no name it falls back to the pack's videos, which the card states. Either way
+ * something downloads and the list says what — never a silent nothing.
+ *
+ * @param {{ restageOnChoice?: boolean } | null | undefined} target the picker's target
+ * @param {{ episode?: unknown }} choice
+ * @returns {{ episodes: number[], opts: { skipDeliveryHints: true } } | null}
+ */
+export function restageAfterChoice (target, choice) {
+  if (!target?.restageOnChoice || !isEpisodeNumber(choice?.episode)) return null
+  return { episodes: [Number(choice.episode)], opts: { skipDeliveryHints: true } }
+}
+
+/**
+ * The entry a torrent as a whole belongs to, from the entries its files are mapped to.
+ *
+ * `setHash` used to overwrite the torrent's own `mediaId` with whatever entry the last written
+ * file pointed at. "Wrong episode?" on one file of a TV pack, re-pointed to the season's OVA,
+ * therefore moved the whole card — its title, cover and every other episode — to the OVA. A
+ * correction to one file must change that file only.
+ *
+ * The torrent follows the entry most of its mapped files point to. On a tie the current entry
+ * stays; failing that, the entry just written. A single-file torrent still follows its one file,
+ * since that file is the whole torrent. Files whose mapping failed do not vote.
+ *
+ * @param {Array<{ mediaId?: unknown, failed?: unknown }>} files the torrent's file mappings, after the write
+ * @param {unknown} current the torrent's mediaId before the write
+ * @param {unknown} written the mediaId just written for one file
+ * @returns {unknown}
+ */
+export function torrentMediaIdForFiles (files, current, written) {
+  /** @type {Map<string, { id: unknown, n: number }>} */
+  const counts = new Map()
+  for (const file of Array.isArray(files) ? files : []) {
+    if (file?.mediaId == null || file.failed) continue
+    const key = String(file.mediaId)
+    const slot = counts.get(key) || { id: file.mediaId, n: 0 }
+    slot.n++
+    counts.set(key, slot)
+  }
+  if (!counts.size) return written ?? current
+  const top = Math.max(...[...counts.values()].map((slot) => slot.n))
+  const tied = [...counts.values()].filter((slot) => slot.n === top)
+  if (current != null && tied.some((slot) => String(slot.id) === String(current))) return current
+  return (tied.find((slot) => String(slot.id) === String(written)) || tied[0]).id
+}
+
+/**
  * An episode number the download path may carry. Episode 0 is a real episode (a prologue,
  * a `S00` special), so it is kept; `null`, `''`, `false` and non-integers are not numbers —
  * `Number(null) === 0` must never turn a missing episode into a request for episode 0.
@@ -144,17 +197,25 @@ export function episodeRowsForCard ({ liveRows, remembered, mappingFiles, finish
 /**
  * The toggle's text: what the list holds, in the torrent's own tense.
  *
+ * A card on the completed list is not necessarily finished: clicking an active card pauses it,
+ * and a paused torrent moves there at whatever progress it had. "1 episode downloaded" on a
+ * 1.9% pack read as a download that had finished — or, once the drawer hid, one that was gone.
+ * `finished` (the card's own all-pieces-done check) decides between downloaded and paused.
+ *
  * @param {any[]} rows
- * @param {{ completed?: boolean }} [opts]
+ * @param {{ completed?: boolean, finished?: boolean }} [opts]
  */
 export function episodeListSummary (rows, opts = {}) {
   const list = Array.isArray(rows) ? rows : []
   const wanted = list.filter((row) => row.wanted).length
   const skipped = list.length - wanted
   const noun = `episode${wanted === 1 ? '' : 's'}`
-  const head = opts.completed
-    ? `${wanted} ${noun} downloaded`
-    : `${wanted} ${noun} downloading`
+  const finished = opts.finished ?? opts.completed
+  const head = !opts.completed
+    ? `${wanted} ${noun} downloading`
+    : finished
+      ? `${wanted} ${noun} downloaded`
+      : `${wanted} ${noun} paused`
   return { head, skipped: skipped ? `${skipped} skipped in this pack` : '', wanted, skippedCount: skipped }
 }
 
@@ -166,13 +227,22 @@ export function episodeListSummary (rows, opts = {}) {
  * or a whole-pack fallback whose staged episode no row names. A row the user already locked
  * is never asked about again. A file of a one-episode work (a film) needs no number.
  *
+ * A vetoed selection asks too: every file contradicted the target (most often a season hint a
+ * manual queue derived from the show's title, which no file in the pack states), so nothing is
+ * downloading. The user picks which file is the episode rather than the pack sitting there
+ * silently at 0 (`restageAfterChoice` then fetches it).
+ *
  * @param {any[]} rows effective rows (`mergeEpisodeRows`)
- * @param {{ wholePackFallback?: boolean, stagedEpisode?: unknown, episodeCount?: unknown }} [opts]
- * @returns {{ row: any, reason: 'unresolved' | 'resolve_failed' | 'ambiguous' | 'whole_pack' } | null}
+ * @param {{ wholePackFallback?: boolean, stagedEpisode?: unknown, episodeCount?: unknown, selectionVetoed?: boolean }} [opts]
+ * @returns {{ row: any, reason: 'unresolved' | 'resolve_failed' | 'ambiguous' | 'whole_pack' | 'vetoed' } | null}
  */
 export function episodePickerCandidate (rows, opts = {}) {
   const list = Array.isArray(rows) ? rows : []
   const wanted = list.filter((row) => row?.wanted)
+  if (opts.selectionVetoed && !wanted.length) {
+    const row = list.find((r) => r?.fileHash && !r.locked)
+    return row ? { row, reason: 'vetoed' } : null
+  }
   const open = wanted.filter((row) => row.fileHash && !row.locked)
   if (!open.length) return null
   const count = Number(opts.episodeCount)

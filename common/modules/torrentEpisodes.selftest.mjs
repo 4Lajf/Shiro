@@ -95,6 +95,11 @@ assert.equal(episodeListSummary(live).head, '1 episode downloading')
 assert.equal(episodeListSummary(live).skipped, '1 skipped in this pack')
 assert.equal(episodeListSummary(live, { completed: true }).head, '1 episode downloaded')
 assert.equal(episodeListSummary([row(0, 1), row(1, 2)], { completed: true }).skipped, '')
+// A clicked card pauses: it moves to the completed list unfinished, and must not read as downloaded
+// (the "vanished pack" of the 2026-10-31 app check was this: paused at 1.9%, labelled "downloaded").
+assert.equal(episodeListSummary(live, { completed: true, finished: false }).head, '1 episode paused')
+assert.equal(episodeListSummary(live, { completed: true, finished: true }).head, '1 episode downloaded')
+assert.equal(episodeListSummary(live, { completed: false, finished: false }).head, '1 episode downloading')
 
 // --- D3: a correction wins over the parse; the picker offers 0 and the specials ------------------------------------
 const merged = mergeEpisodeRows([row(0, 3), row(1, null), row(2, 4), row(3, 5)], [
@@ -230,6 +235,49 @@ assert.deepEqual(Object.keys(saves.at(-1)).sort(), [HASH, pickerAutoOpenKey('c'.
   assert.deepEqual(wantedEpisodeFileIndexes(names, [2]), [2])
   assert.deepEqual(wantedEpisodeFileIndexes(names, [null]), [], 'null never becomes episode 0')
   assert.deepEqual(wantedEpisodeFileIndexes(names, ['']), [])
+}
+
+// Item 2 (coordinator 2026-10-31): a season hint that matches no file never leaves a silent nothing.
+{
+  const { episodePickerCandidate: candidate, restageAfterChoice } = await import('./torrentEpisodes.js')
+  const vetoed = [
+    { index: 0, fileHash: 'v0', name: '[G] Show S2 - 01.mkv', episode: 1, wanted: false },
+    { index: 1, fileHash: 'v1', name: '[G] Show S2 - 02.mkv', episode: 2, wanted: false }
+  ]
+  // Every file vetoed, nothing wanted: the picker opens on the first file.
+  assert.deepEqual(candidate(vetoed, { selectionVetoed: true }), { row: vetoed[0], reason: 'vetoed' })
+  // Not vetoed and nothing wanted (e.g. every episode dropped by the user): no picker.
+  assert.equal(candidate(vetoed, {}), null)
+  // Vetoed but a sibling intent still selects a file: that is downloading, no picker for the veto.
+  assert.equal(candidate([{ ...vetoed[0], wanted: true }, vetoed[1]], { selectionVetoed: true }), null)
+  // Every file already locked by the user: nothing left to ask.
+  assert.equal(candidate(vetoed.map((r) => ({ ...r, locked: true })), { selectionVetoed: true }), null)
+  // The answer re-stages the chosen episode without the derived hint that vetoed it.
+  assert.deepEqual(restageAfterChoice({ restageOnChoice: true }, { episode: 2 }), { episodes: [2], opts: { skipDeliveryHints: true } })
+  assert.deepEqual(restageAfterChoice({ restageOnChoice: true }, { episode: 0 }), { episodes: [0], opts: { skipDeliveryHints: true } })
+  // A picker answer on a torrent that is downloading only relabels the file.
+  assert.equal(restageAfterChoice({ restageOnChoice: false }, { episode: 2 }), null)
+  assert.equal(restageAfterChoice({ restageOnChoice: true }, { episode: null }), null)
+}
+
+// Item 3 (coordinator 2026-10-31): re-pointing one file to an OVA changes that file only.
+{
+  const { torrentMediaIdForFiles } = await import('./torrentEpisodes.js')
+  const TV = 154587
+  const OVA = 170068
+  const pack = Array.from({ length: 12 }, (_, i) => ({ fileHash: `f${i}`, mediaId: TV, episode: i + 1 }))
+  // The user re-points file 11 to the OVA: 11 files still say TV, so the card stays on TV.
+  const repointed = pack.map((f, i) => i === 11 ? { ...f, mediaId: OVA, episode: 1, locked: true } : f)
+  assert.equal(torrentMediaIdForFiles(repointed, TV, OVA), TV)
+  // A single-file torrent is its file: re-pointing it moves the torrent.
+  assert.equal(torrentMediaIdForFiles([{ fileHash: 'x', mediaId: OVA, locked: true }], TV, OVA), OVA)
+  // The first mapping of a fresh pack sets it; a tie keeps the current entry; failed files do not vote.
+  assert.equal(torrentMediaIdForFiles([{ fileHash: 'a', mediaId: TV }], undefined, TV), TV)
+  assert.equal(torrentMediaIdForFiles([{ fileHash: 'a', mediaId: TV }, { fileHash: 'b', mediaId: OVA }], TV, OVA), TV)
+  assert.equal(torrentMediaIdForFiles([{ fileHash: 'a', mediaId: OVA }, { fileHash: 'b', mediaId: TV, failed: true }], TV, OVA), OVA)
+  // A pack that really is mostly the OVA collection follows its files.
+  assert.equal(torrentMediaIdForFiles([{ mediaId: OVA }, { mediaId: OVA }, { mediaId: TV }], TV, OVA), OVA)
+  assert.equal(torrentMediaIdForFiles([], TV, OVA), OVA)
 }
 
 console.log('torrentEpisodes selftest: ok')

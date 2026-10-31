@@ -296,7 +296,7 @@
   $: finished = !!(completed && !data.incomplete && !data.missing_pieces && (data.progress ?? 0) >= 1)
   $: episodeRows = episodeRowsForCard({ liveRows, remembered, mappingFiles: resolved?.files, finished })
   $: wantedRows = episodeRows.filter((row) => row.wanted)
-  $: summary = episodeListSummary(episodeRows, { completed })
+  $: summary = episodeListSummary(episodeRows, { completed, finished })
   $: wholePackFallback = !!(data.wholePackFallback || (!liveRows.length && remembered?.wholePackFallback))
   /**
    * Every download lists its episodes, a single file too: the row is where "Wrong episode?"
@@ -335,8 +335,16 @@
       name: row.name,
       episode: row.episode,
       mediaId: resolvedId,
-      currentMediaId: row.mediaId ?? resolvedId
+      currentMediaId: row.mediaId ?? resolvedId,
+      // Nothing is downloading from this pack: the answer also stages the chosen episode.
+      restageOnChoice: !completed && !!data.selectionVetoed
     })
+  }
+
+  /** The veto warning's own way in, for when the picker did not open by itself. */
+  function chooseVetoedEpisode () {
+    const row = episodePickerCandidate(episodeRows, { selectionVetoed: true })?.row
+    if (row) fixEpisode(row)
   }
 
   /**
@@ -345,7 +353,7 @@
    * never over another modal, never for a finished download (`shouldAutoOpenPicker`).
    */
   $: pickerCandidate = hasEpisodeList && !completed
-    ? episodePickerCandidate(episodeRows, { wholePackFallback: !!data.wholePackFallback, stagedEpisode, episodeCount: $mediaCache[resolvedId]?.episodes })
+    ? episodePickerCandidate(episodeRows, { wholePackFallback: !!data.wholePackFallback, selectionVetoed: !!data.selectionVetoed, stagedEpisode, episodeCount: $mediaCache[resolvedId]?.episodes })
     : null
   $: autoOpenPicker(pickerCandidate, $page, $modal)
   function autoOpenPicker (candidate, currentPage, modals) {
@@ -489,7 +497,10 @@
       {#if !completed && data.selectionVetoed}
         <p class='episode-warning'>
           No file in this pack could be matched to the episode it was queued for, so nothing is
-          downloading from it.
+          downloading from it yet. Pick which file it is and that file is fetched.
+          {#if resolvedId}
+            <button type='button' class='episode-choose ml-5' use:click={chooseVetoedEpisode}>Choose episode</button>
+          {/if}
         </p>
       {/if}
       {#if episodesOpen}
@@ -792,6 +803,16 @@
     color: #e6c48f;
     font-size: 1.1rem;
     line-height: 1.35;
+  }
+  .episode-choose {
+    border: 1px solid #e6c48f;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: #e6c48f;
+    font-size: 1.05rem;
+    font-weight: 700;
+    padding: 0.05rem 0.45rem;
+    cursor: pointer;
   }
   .episode-list {
     list-style: none;

@@ -1,6 +1,7 @@
 import { cache, caches } from '@/modules/cache.js'
 import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
 import { writable } from 'simple-store-svelte'
+import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -87,7 +88,9 @@ export function setHash(hash, data) {
             } else pushFiles(files, data)
             existing.files = files
             if (!protectedRuntimeProof && (!data.failed || data.locked)) {
-                existing.mediaId = data.mediaId
+                // One file's mapping must not move the whole torrent: re-pointing a pack's file to
+                // its OVA used to switch the card to the OVA. The torrent follows most of its files.
+                existing.mediaId = torrentMediaIdForFiles(files, existing.mediaId, data.mediaId)
                 existing.updatedAt = Date.now()
             }
             if ((data.locked || !data.failed) && existing.failed) delete existing.failed
