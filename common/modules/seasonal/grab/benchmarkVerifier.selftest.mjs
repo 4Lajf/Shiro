@@ -289,6 +289,42 @@ const sourceReference = {
     ? { ...file, path: `${base}[Repack]_[Old-m.3.3.w]_Other Work_Ep01.mkv` } : file) }).verdict, 'verified')
 }
 
+// Anime Tosho filing a film's own file under its series (`stated_identity_over_catalog_filing`): the row yields only to a file
+// that proves the film by itself where the lines also state the film's own year or kind of work. The name alone, a year or kind
+// inside the film's own catalog name, another year or kind, a doubted file, or a torrent not the listed one keeps the row.
+{
+  const film = { anilistId: 7, format: 'MOVIE', year: 2015, episodes: 1, nextEpisode: 1, allowedEpisodes: [1], seasonHint: null, anidbAid: 500,
+    title: 'Arbor: Nocturne', english: 'Arbor: Nocturne', rawSearchTitles: ['Arbor: Nocturne'], titles: ['Arbor: Nocturne'],
+    relatedTitles: [{ id: 3, nodeType: 'ANIME', relationType: 'PARENT', format: 'TV', year: 2013, episodes: 12, titles: ['Arbor'] }] }
+  const filed = (name, { inputTarget = film, aid = 42, manifestHash = hash } = {}) => {
+    const candidate = { title: name, infoHash: hash }
+    return verifyBenchmarkTorrentManifest(candidate, inputTarget, { name, infoHash: manifestHash, files: [{ path: `${name}.mkv`, length: 100000000 }] },
+      { selectedFileIndexes: [0], catalogReference: { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, url: animetoshoCatalogReferenceUrl(candidate),
+        status: 'fetched', json: JSON.stringify({ info_hash: manifestHash, anidb_aid: aid }) } })
+  }
+  for (const name of ['[Grp] Arbor - Nocturne (2015) [1080p]', '[Grp] Arbor - Nocturne [Movie] [1080p]']) {
+    const result = filed(name)
+    assert.equal(result.verdict, 'verified', name)
+    assert.deepEqual(result.conflicts, [], name)
+    assert.equal(result.catalogConflict?.reason, 'stated_identity_over_catalog_filing', name)
+    assert.equal(result.catalogConflict?.anidbAid, 42, name)
+  }
+  const kindInName = { ...film, title: 'Arbor Movie: Nocturne', english: 'Arbor Movie: Nocturne', rawSearchTitles: ['Arbor Movie: Nocturne'], titles: ['Arbor Movie: Nocturne'] }
+  for (const [label, name, options] of [
+    ['the name alone', '[Grp] Arbor - Nocturne [1080p]'],
+    ['another year', '[Grp] Arbor - Nocturne (2013) [1080p]'],
+    ['another kind of work', '[Grp] Arbor - Nocturne [OVA] [1080p]'],
+    ['a kind word inside the own catalog name', '[Grp] Arbor Movie - Nocturne [1080p]', { inputTarget: kindInName }],
+    ['the series named with the film\'s year', '[Grp] Arbor (2015) [1080p]'],
+    ['a torrent other than the one listed', '[Grp] Arbor - Nocturne (2015) [1080p]', { manifestHash: 'f'.repeat(40) }]
+  ]) {
+    const result = filed(name, options)
+    assert.notEqual(result.verdict, 'verified', label)
+    assert.notEqual(result.catalogConflict?.reason, 'stated_identity_over_catalog_filing', label)
+  }
+  assert.ok(filed('[Grp] Arbor - Nocturne [1080p]').conflicts.includes('catalog_reference_wrong_work'), 'the name alone keeps the row')
+}
+
 // A catalog episode ID fills only a missing episode on the exact selected
 // single file. It cannot override a different work, file, selection or pack.
 {

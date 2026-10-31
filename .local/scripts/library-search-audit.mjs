@@ -524,7 +524,7 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // tier splits the pool; the comparator ranks standing (SeaDex, the pinned group, a known group) above the size preference, which
 // bands in the owner's megabytes (standard 1500 MB or below); no attempt holds a size band, an unmeasured pack keeps its own
 // outcome, and set-aside releases are re-picked past the inspection budget.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v34'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v41'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5616,7 +5616,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v34')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v41')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
