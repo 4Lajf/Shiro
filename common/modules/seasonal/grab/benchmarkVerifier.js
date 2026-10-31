@@ -4277,13 +4277,39 @@ function alternativeNamesOtherWork (title, target, published) {
   })
 }
 
+/**
+ * A release listing names side by side whose first names the target only by a head other works answer to (`[JOHNTiTOR] Elfen Lied
+ * S00E01 v3 (BD 1080p) | Elfen Lied OVA | Elfen Lied: Just How Did the Young Girl Arrive at Those Feelings?`, the OVA beside its
+ * parent series `Elfen Lied`): a listed name that is one of the target's own titles whole, opens on the words of the head the first
+ * name states and goes on past them, and verifies the target read alone, says which work the head means. It settles only the
+ * head's which-work doubts (`SUBTITLE_SETTLES`); a conflict or any other doubt of the first name leaves the read as it is. Null for none.
+ */
+function listedOwnTitle (title, target, read, verify) {
+  if (read.verdict !== 'ambiguous' || read.conflicts.length || !read.uncertainties.length ||
+    !read.uncertainties.every((doubt) => SUBTITLE_SETTLES.has(doubt))) return null
+  const [first, ...listed] = String(title || '').split(/\s+\|\s+/)
+  if (!listed.length || /\s\+\s/.test(String(title))) return null
+  const head = subtitleWords(releaseTitlePrefix(first))
+  if (!head.length) return null
+  const own = new Set(literalTitles(target).map(foldAlnum).filter(Boolean))
+  return listed.map((name) => name.replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()).find((name) => {
+    const words = subtitleWords(name)
+    return own.has(foldAlnum(name)) && words.length > head.length && head.every((word, at) => words[at] === word) &&
+      verify(name).verdict === 'verified'
+  }) || null
+}
+
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
-  // A release whose names side by side name another work besides the target is that work's (`alternativeNamesOtherWork`).
+  // A release whose names side by side name another work besides the target is that work's (`alternativeNamesOtherWork`); one listing
+  // an own title whole past the head its first name states is the target's (`listedOwnTitle`).
   if (!opts.alternativesRead && /\s\|\s/.test(String(candidate?.title || ''))) {
     const read = verifyBenchmarkCandidate(candidate, target, { ...opts, alternativesRead: true })
-    return alternativeNamesOtherWork(candidate.title, target, releasePublishedAt(candidate, opts))
-      ? { ...read, verdict: 'contradicted', conflicts: [...read.conflicts, 'alternative_names_other_work'] }
-      : read
+    if (alternativeNamesOtherWork(candidate.title, target, releasePublishedAt(candidate, opts))) {
+      return { ...read, verdict: 'contradicted', conflicts: [...read.conflicts, 'alternative_names_other_work'] }
+    }
+    const listed = listedOwnTitle(candidate.title, target, read, (name) =>
+      verifyBenchmarkCandidate({ ...candidate, title: name }, target, { ...opts, alternativesRead: true }))
+    return listed ? { ...read, verdict: 'verified', uncertainties: [], evidence: [...read.evidence, 'listed_own_title'], listedOwnTitle: listed } : read
   }
   // A line respelled (`ownSpelling`) is read as written first: the own title stands in only for a reading that does not verify.
   if (!opts.spellingRead) {
@@ -4756,8 +4782,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // A target of unknown year is no older than the prequels it follows.
   const prequelYear = Math.max(0, ...relations.filter((relation) => relation?.relationType === 'PREQUEL').map((relation) => Number(relation.year) || 0))
+  // An extra's line numbering season 0 (`Show (2004) S00E01`) numbers its parent's specials: the parent's premiere year dates the parent.
+  const parentSpecialsYear = (year) => seasonZero && isExtra && relations.some((relation) => relation?.relationType === 'PARENT' && Number(relation.year) === year)
   const otherYears = Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 ? releaseYears.filter((year) => year !== wantedYear &&
-    !targetTitleOwnsYear(year, target) && year !== yearAcross &&
+    !targetTitleOwnsYear(year, target) && year !== yearAcross && !parentSpecialsYear(year) &&
     !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode })) : []
   // A release title's year within two of the target's can be a re-encode's or a broadcast's straddling New Year: too strong a remake
   // signal to certify, no contradiction. One further off is another production (`Doraemon (2005) Episode 926` for the 1973 series),
@@ -5357,6 +5385,15 @@ export function ownSubtitleNamed (path, target, { anyNumber = false, context = '
       subtitleWords(last).every((word) => SUBTITLE_JOINERS.has(word) || /^\d+$/.test(word) || stated.has(word)) &&
       !related.some((words) => sub.every((word) => words.has(word)))
   })
+}
+
+/** Whether a listing and a file name each state one `SxxEyy` slot, the same one (`S00E01` and `.S00E01.`). */
+function sameSeasonEpisodeSlot (listing, path) {
+  const slots = (text) => [...String(text || '').replace(/_/g, ' ').matchAll(/(?:^|[^A-Za-z0-9])S(\d{1,2})\s*E(\d{1,3})(?!\d|-?E\d)/gi)]
+    .map((m) => `${Number(m[1])}x${Number(m[2])}`)
+  const listed = [...new Set(slots(String(listing || '').split(/\s+\|\s+/)[0]))]
+  const named = [...new Set(slots(leafName(path)))]
+  return listed.length === 1 && named.length === 1 && listed[0] === named[0]
 }
 
 /** The one video of a torrent's paths whose own name states the target's own subtitle (`ownSubtitleNamed`), else null: two videos
@@ -6348,6 +6385,14 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       // its readings doubting nothing but which work answers to the name it matched: the subtitle no related work holds says which.
       // Every torrent, folder, catalog and safety gate below stays.
       verification = { ...verification, verdict: 'verified', uncertainties: [], ownSubtitle: true }
+    } else if (video && videoFileCount === 1 && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
+      candidateVerification.verdict === 'verified' && candidateVerification.listedOwnTitle && verification?.verdict === 'ambiguous' &&
+      !verification.conflicts.length && verification.uncertainties.every((doubt) => SUBTITLE_SETTLES.has(doubt)) &&
+      sameSeasonEpisodeSlot(candidate?.title, file.path)) {
+      // A torrent's only video stating the very `SxxEyy` slot of a listing that names the target by an own title whole beside that slot
+      // (`listedOwnTitle`: `Show S00E01 | Show: Subtitle` holding `Show.2004.S00E01.Episode.Title.mkv`), its readings doubting nothing
+      // but which work answers to the head it matched: the listing says which. Every torrent, folder, catalog and safety gate below stays.
+      verification = { ...verification, verdict: 'verified', uncertainties: [], listedOwnTitle: true }
     }
     // The one selected video of a torrent filed under the target's base work, named as the target (`baseFiledNamed`): the name settles
     // the row; every pack gate below stays.
