@@ -12,7 +12,8 @@
   import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug, Search, Pause, Play, MonitorPlay } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug, Search, Pause, Play, MonitorPlay, Lock } from 'lucide-svelte'
+  import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
   import {
@@ -264,6 +265,9 @@
   $: grabReason = grabEvent ? eventReasonInfo(grabEvent) : null
   $: showGrabBadge = grabTone === 'down' || grabTone === 'fail'
   $: showFailActions = grabEvent && (grabEvent.status === 'skipped' || grabEvent.status === 'failed') && !grabPaused
+  // Private-tracker copies AutoGrab saw but never downloads (owner F5): said whenever the
+  // grab carries any, not only when the private copy was all there was.
+  $: privateNote = privatelyAvailableNote(grabEvent?.privatelyAvailable)
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
   $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents)
@@ -813,6 +817,11 @@
               {#if grabReason?.detailMessage && showFailActions}
                 <div class="grab-hover-meta text-muted" title={grabReason.detailMessage}>{grabReason.detailMessage}</div>
               {/if}
+              {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
+                <div class="grab-hover-meta text-muted d-flex align-items-center" title="Shiru never downloads from private trackers">
+                  <Lock size="1.1rem" class="mr-5 flex-shrink-0" />{privateNote}
+                </div>
+              {/if}
               {#if showFailActions}
                 <div class="grab-hover-actions">
                   <button type="button" class="grab-hover-btn primary" title="See what AutoGrab tried and how to fix it" on:click|stopPropagation={openFailDebug}>
@@ -830,6 +839,13 @@
               {/if}
             </div>
           {/if}
+        </div>
+      {/if}
+
+      <!-- A grab with no transient badge still says it has private copies, as a tooltip. -->
+      {#if privateNote && !showGrabBadge}
+        <div class="private-mark" title="{privateNote}. Shiru never downloads from private trackers.">
+          <Lock size="1.2rem" />
         </div>
       {/if}
 
@@ -949,6 +965,22 @@
   .poster-hitbox {
     width: 100%;
     line-height: 0;
+  }
+  /* Same corner family as the behind badge, on the left so the two never overlap. */
+  .private-mark {
+    position: absolute;
+    left: 0.45rem;
+    bottom: 0.85rem;
+    z-index: 3;
+    width: 2.2rem;
+    height: 2.2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.3rem;
+    color: #fcd34d;
+    background: rgba(0, 0, 0, 0.62);
+    border: 1px solid rgba(252, 211, 77, 0.45);
   }
   .behind-badge {
     position: absolute;

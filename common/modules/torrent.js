@@ -10,6 +10,7 @@ import { capitalize } from '@/modules/util.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
+import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
@@ -78,6 +79,30 @@ export const loadedTorrent = writable({})
 export const stagingTorrents = writable([])
 export const seedingTorrents = writable([])
 export const completedTorrents = writable([])
+
+/**
+ * The last per-episode rows the worker reported for each torrent. The worker sends rows only
+ * while a torrent is staged; a completed or seeding card lists these instead of nothing.
+ */
+export const episodeRowMemory = createEpisodeRowMemory({
+  load: () => cache.getEntry(caches.GENERAL, 'torrentEpisodeRows'),
+  save: (value) => cache.setEntry(caches.GENERAL, 'torrentEpisodeRows', value)
+})
+
+/**
+ * The entry/episode each torrent was staged for. Card-only: `stage()` writes no animehash
+ * mapping on purpose, so without this a queued download has no entry to correct against.
+ */
+export const stagedTargetMemory = createStagedTargetMemory({
+  load: () => cache.getEntry(caches.GENERAL, 'torrentStagedTargets'),
+  save: (value) => cache.setEntry(caches.GENERAL, 'torrentStagedTargets', value)
+})
+
+/** Torrent/episode keys the episode picker already opened for by itself (once each, ever). */
+export const episodePickerGate = createOnceGate({
+  load: () => cache.getEntry(caches.GENERAL, 'episodePickerAutoOpened'),
+  save: (value) => cache.setEntry(caches.GENERAL, 'episodePickerAutoOpened', value)
+})
 
 clipboard.addEventListener('text', ({ detail }) => {
   for (const { text } of detail) {
@@ -172,6 +197,11 @@ connectTorrentPort().then(() => {
   })
 
   TORRENT.onStats(detail => {
+    for (const torrent of [detail.current, ...(detail.staging || [])]) {
+      if (torrent?.infoHash && Array.isArray(torrent.episodes) && torrent.episodes.length) {
+        episodeRowMemory.remember(torrent.infoHash, torrent.episodes, torrent.wholePackFallback)
+      }
+    }
     loadedTorrent.update(() => ({ ...detail.current }))
     stagingTorrents.update(() => Array.from(new Map(detail.staging.map(torrent => [torrent.infoHash, torrent])).values()))
     seedingTorrents.update(() => Array.from(new Map(detail.seeding.map(torrent => [torrent.infoHash, torrent])).values()))
@@ -210,6 +240,8 @@ connectTorrentPort().then(() => {
   TORRENT.onUntrack(detail => {
     debug(`Got untrack request for torrent:`, JSON.stringify(detail))
     forgetSeasonalProofRun(detail?.hash || detail)
+    episodeRowMemory.forget(typeof detail === 'string' ? detail : detail?.hash)
+    stagedTargetMemory.forget(typeof detail === 'string' ? detail : detail?.hash)
     deduplicate(detail)
   })
 
@@ -262,7 +294,8 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     media.value = search
       ? {
           media: (search.media || media.value?.media),
-          episode: (search.episode || media.value?.episode),
+          // Episode 0 is an episode; `search.episode || previous` replaced it with the last one played.
+          episode: playbackEpisode(search.episode, media.value?.episode),
           // Per-episode play from the download list pins this file once files arrive —
           // episode matching alone is wrong on the whole-pack fallback, where labels lie.
           ...(search.fileHash ? { fileHash: search.fileHash } : {}),
@@ -296,9 +329,21 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // mapping made the next target look already-local and prevented its intent from joining.
     // Pass known infoHash when available (URL/magnet ≠ hash). Old code only passed hash when
     // torrentID === hash (session restore), so new stages never gave the worker the Nyaa hash.
-    const wanted = (episodes?.length ? episodes : [search?.episode])
-      .map(Number)
-      .filter(n => Number.isFinite(n) && n > 0)
+    // Episode 0 (a prologue, an S00 special) is a wanted episode too; a missing episode is not.
+    const wanted = stagedEpisodeList(episodes, search?.episode)
+    if (hash && search?.media?.id) stagedTargetMemory.remember(hash, { mediaId: search.media.id, episode: search.episode })
+    // A hand-queued release (the search modal, a torrent button) passes no delivery hints.
+    // Derive them the way AutoGrab does, so a parent pack queued for an OVA/Special extracts
+    // the extra rather than the TV episode with the same number. A caller that set any
+    // delivery field (AutoGrab) is left exactly as it was.
+    if (search?.media?.format && (opts == null || !Object.values(opts).some(value => value !== undefined))) {
+      try {
+        const { manualDeliveryOpts } = await import('@/modules/torrentDelivery.js')
+        opts = manualDeliveryOpts(search, opts)
+      } catch (e) {
+        debug('Manual delivery hints unavailable', e)
+      }
+    }
     const fileIndexHints = Array.isArray(opts?.fileIndexHints)
       ? [...new Map(opts.fileIndexHints.flatMap((value) => {
           if (!value || typeof value !== 'object') return []

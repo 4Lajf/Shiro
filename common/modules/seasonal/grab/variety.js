@@ -23,47 +23,27 @@ import { isFansubGroup } from './fansubTier.js'
 // No imports of its own either, so the selftest can still load this file under plain Node.
 import { foldAlnum } from './titleNormalize.js'
 import { foldGroupFamily } from './groupFold.js'
+import { GUARANTEED_RIPPERS, RIPPER_ALTERNATES } from './knownGroup.js'
 
 /**
- * How many leading slots the variety pass arranges. Beyond this, pure comparator order.
+ * The most leading slots the ladder's sections may claim. Beyond them, pure comparator order.
  *
- * Twenty, not ten. Ten was sized for a head that arranged only by *shape* — one row per
- * `source|codec|sizeBand` — where ten kinds is already more than most pools contain. The
- * section ladder adds guaranteed slots chosen by *identity* (the group this show was last
- * taken from, SeaDex, fansubs, the disc pair, the named rippers), and on a recent-but-finished
- * popular show those populations all exist at once and consume the head between them, leaving
- * the shape fill — the only thing that guarantees the mini/tiny tier appears at all — with
- * nothing. Twenty absorbs both.
+ * Twenty (owner: "head may be up to 20"). The sections are chosen by *identity* (the release
+ * last selected, SeaDex, fansubs, the disc pair, the named rippers), and on a
+ * recent-but-finished popular show those populations all exist at once.
  */
 export const VARIETY_TOP_N = 20
 
 /**
- * Slots reserved for disc sources before diversification begins.
+ * Slots pinned for disc sources: two, of different category.
  *
- * Blu-ray leads because it is a better *source* outright rather than a better encode of the
- * same source — a different master, not a judgement call. Two slots, not more: a popular
+ * Blu-ray is pinned because it is a better *source* outright rather than a better encode of
+ * the same source — a different master, not a judgement call. Two slots, not more: a popular
  * show can have forty Blu-ray encodes, and letting them take the shelf reproduces exactly
- * the uniformity this exists to break.
+ * the uniformity this exists to break. The two differ in category (remux vs encode, or
+ * codec / size band) so the pair is a choice, not the same row twice.
  */
 export const BD_LEAD_SLOTS = 2
-
-/**
- * How many entries one release group may hold in the arranged region.
- *
- * A group that posts a release in five flavours would otherwise crowd out four other groups
- * while adding almost nothing — its five entries are far more alike than five groups' would
- * be. The cap applies only to the arranged slots; the rest of the list is unrestricted.
- */
-export const MAX_PER_GROUP_IN_TOP = 1
-
-/**
- * How many disc-sourced rows the arranged head may contain in total.
- *
- * Three leaves room for the two lead slots (best remux, best Blu-ray encode) plus one more,
- * while still guaranteeing the rest of the head goes to other kinds — WEB, web-rip and the
- * mini-encodes that were being squeezed out entirely.
- */
-export const MAX_DISC_IN_TOP = 3
 
 /**
  * Slots reserved for actual fansub groups.
@@ -85,29 +65,17 @@ export const FANSUB_SLOTS = 3
  */
 export const RIPPER_SLOTS = 3
 
-/**
- * Rippers guaranteed a slot when present, folded as `groupKey` folds.
+/*
+ * The named simulcast rippers (`GUARANTEED_RIPPERS`, `RIPPER_ALTERNATES`) live in
+ * `knownGroup.js`: they are also what makes a group "known" in the standing order above the
+ * score, and one list cannot drift from itself.
  *
  * Not a quality ranking — these are the names a viewer following a currently-airing show
  * looks for by reflex, and the list should answer "is it up from the usual place yet?"
- * without being searched. Deliberately a short, named list rather than a computed class:
- * `isFansubGroup` already separates fansubs from rippers, but *which* rippers a person
- * recognises is a fact about the audience, not about the release.
- *
- * Erai alone is a hard guarantee. SubsPlease shares a slot with HorribleSubs (its
- * predecessor until Oct 2020) via `RIPPER_ALTERNATES` — same niche, never both airing.
+ * without being searched.
  */
-const GUARANTEED_RIPPERS = ['erairaws']
 
-/**
- * Ripper preference ladders — the first name present claims the slot, the rest do not.
- *
- * SubsPlease / HorribleSubs and ASW / EMBER each occupy one viewer position, so guaranteeing
- * both names of a pair would spend two slots to say one thing.
- */
-const RIPPER_ALTERNATES = [['subsplease', 'horriblesubs'], ['asw', 'ember']]
-
-/** Source classes that count against `MAX_DISC_IN_TOP`. */
+/** Source classes the disc section pins. */
 const DISC_SOURCES = new Set(['bd', 'remux'])
 
 /**
@@ -534,12 +502,12 @@ export function dedupeByIdentity (rows) {
  *
  * | # | Section  | Slots | Rule                                                         |
  * |---|----------|-------|--------------------------------------------------------------|
- * | 1 | recent   | 0–1   | the group this show was last actually taken from             |
+ * | 1 | recent   | 0–1   | the release last selected, else its group (never a pin)      |
  * | 2 | seadex   | 0–n   | curated rows, alive only                                     |
  * | 3 | fansub   | 0–3   | `isFansubGroup`; distinct profiles first, then best score    |
- * | 4 | disc     | 0–2   | best remux, then best Blu-ray encode                         |
+ * | 4 | disc     | 0–2   | two disc rows of different category (remux/encode, codec, size) |
  * | 5 | ripper   | 0–3   | the named simulcast rippers                                  |
- * | 6 | (none)   | rest  | the profile fill, then ranked order                          |
+ * | 6 | (none)   | rest  | plain comparator order                                       |
  *
  * **A claimed row is removed from the pool and cannot be claimed again.** That is what makes
  * the section badge in the card meaningful — exactly one section applies to any row — and it
@@ -548,13 +516,14 @@ export function dedupeByIdentity (rows) {
  * curates fansub encodes and Blu-ray releases, so promoting it above section 3 means the
  * fansub slots hold the *second* through *fourth* best fansubs. That is intended.
  *
- * Sections 1–5 are all **identity**-based — who released it. Nothing in them is shape-based,
- * so section 6 must keep the profile fill: it is the only thing that guarantees the mini and
- * tiny tier appears at all, since on a disc-heavy pool plain score order fills the tail with
- * more disc.
+ * Section 6 is the comparator's own order, nothing rearranged (owner, 2026-10-30: "the rest
+ * by points"). It used to be a variety fill keyed on source|codec|size band, and the size
+ * band in that key is what let a no-name 280 MiB row jump ahead of every named group for
+ * being "a new kind": size reordered the list through the back door the standing order
+ * closes at the front.
  *
  * @param {any[]} ranked already sorted best-first
- * @param {{ lastGroup?: string, curated?: (candidate: any) => boolean, topN?: number, bdLead?: number, perGroup?: number, maxDisc?: number, fansubSlots?: number, ripperSlots?: number, episodeMinutes?: number | null }} [opts]
+ * @param {{ lastGroup?: string, recent?: (candidate: any) => boolean, curated?: (candidate: any) => boolean, topN?: number, bdLead?: number, fansubSlots?: number, ripperSlots?: number, episodeMinutes?: number | null }} [opts]
  * @returns {any[]}
  */
 export function arrangeLadder (ranked, opts = {}) {
@@ -566,8 +535,6 @@ export function arrangeLadder (ranked, opts = {}) {
 
   const topN = Math.max(0, opts.topN ?? VARIETY_TOP_N)
   const bdLead = Math.max(0, opts.bdLead ?? BD_LEAD_SLOTS)
-  const perGroup = Math.max(1, opts.perGroup ?? MAX_PER_GROUP_IN_TOP)
-  const maxDisc = Math.max(0, opts.maxDisc ?? MAX_DISC_IN_TOP)
   const fansubSlots = Math.max(0, opts.fansubSlots ?? FANSUB_SLOTS)
   const ripperSlots = Math.max(0, opts.ripperSlots ?? RIPPER_SLOTS)
   const episodeMinutes = opts.episodeMinutes
@@ -581,6 +548,8 @@ export function arrangeLadder (ranked, opts = {}) {
    * already holds both facts, so it states the predicate instead.
    */
   const isCurated = typeof opts.curated === 'function' ? opts.curated : () => false
+  // The exact release last selected for this show, when the caller can recognise it.
+  const isRecent = typeof opts.recent === 'function' ? opts.recent : () => false
   // Family fold so a learned HorribleSubs preference still claims a SubsPlease row (and
   // the reverse) — same simulcast lineage, different era.
   const lastKey = foldGroupFamily(opts.lastGroup || '')
@@ -590,12 +559,8 @@ export function arrangeLadder (ranked, opts = {}) {
   const slots = topN
 
   const taken = new Set()
-  const profiles = new Set()
-  const groupCounts = new Map()
   /** @type {any[]} */
   const arranged = []
-
-  let discCount = 0
 
   /**
    * Per-row facts, computed once.
@@ -605,7 +570,7 @@ export function arrangeLadder (ranked, opts = {}) {
    * pool, per search, to produce values that cannot change while the loop runs. Keyed by the
    * row object, so identity is the cache key and nothing needs invalidating.
    *
-   * @type {Map<any, { profile: string, disc: boolean, identifiable: boolean, group: string }>}
+   * @type {Map<any, { profile: string, source: string, disc: boolean, identifiable: boolean, group: string, fansub: boolean }>}
    */
   const facts = new Map()
   const factsFor = (candidate) => {
@@ -618,6 +583,7 @@ export function arrangeLadder (ranked, opts = {}) {
         candidate?.parsed?.releaseGroup ?? candidate?.releaseGroup ?? ''
       f = {
         profile: varietyProfile(candidate, episodeMinutes),
+        source,
         disc: DISC_SOURCES.has(source),
         identifiable: !isRawDiscImage(title, parsed),
         group: groupKey(candidate),
@@ -628,8 +594,6 @@ export function arrangeLadder (ranked, opts = {}) {
     return f
   }
 
-  const isDiscRow = (candidate) => factsFor(candidate).disc
-
   /**
    * @param {any} candidate
    * @param {number} index
@@ -637,11 +601,7 @@ export function arrangeLadder (ranked, opts = {}) {
    *   which deliberately carries no badge — the absence is the signal.
    */
   const claim = (candidate, index, section = null) => {
-    const f = factsFor(candidate)
     taken.add(index)
-    profiles.add(f.profile)
-    if (f.group) groupCounts.set(f.group, (groupCounts.get(f.group) || 0) + 1)
-    if (f.disc) discCount++
     if (candidate && typeof candidate === 'object') candidate.ladderSection = section
     arranged.push(candidate)
   }
@@ -652,34 +612,23 @@ export function arrangeLadder (ranked, opts = {}) {
    */
   const firstFree = (want) => pool.findIndex((c, idx) => !taken.has(idx) && want(c, idx))
 
-  const groupIsFull = (candidate) => {
-    const { group } = factsFor(candidate)
-    return !!group && (groupCounts.get(group) || 0) >= perGroup
-  }
-
   /**
-   * Disc rows are bounded across the whole arranged head, not only the lead slots.
-   *
-   * Without this the head fills with Blu-rays. `varietyProfile` is source|codec|sizeBand, so
-   * BD-avc, BD-av1 and BD-hevc are three *different kinds* and phase 2 happily takes all of
-   * them — measured on Mushoku Tensei, 8 of the top 10 were disc across 10 distinct
-   * profiles, every one of them "new". `bdLead` only ever bounded phase 1.
-   *
-   * The cap is the targeted fix. Coarsening the profile instead would also collapse
-   * distinctions the spread depends on elsewhere.
-   */
-  const discIsFull = () => discCount >= maxDisc
-
-  /**
-   * Section 1 — the group this show was last actually taken from.
+   * Section 1 — recently selected: the exact release last taken for this show, else the
+   * group it was last taken from.
    *
    * One row, not all of that group's rows: the point is that the choice already made is
    * visible and reachable, not that one group takes the shelf. It costs the ladder almost
    * nothing, because this row is nearly always one a later section would have claimed
    * anyway; the only thing it spends is that it does not appear a second time.
+   *
+   * Only something the user *took* fills it. A group pinned in Fix the search is a standing
+   * wish and ranks through the comparator (below SeaDex); callers pass the learned group
+   * here, never the blended "effective" one, or a pin would wear the "recent" badge on a
+   * show the user has never downloaded.
    */
-  if (arranged.length < slots && lastKey) {
-    const i = firstFree((c) => foldGroupFamily(factsFor(c).group) === lastKey)
+  if (arranged.length < slots) {
+    let i = firstFree((c) => isRecent(c))
+    if (i < 0 && lastKey) i = firstFree((c) => foldGroupFamily(factsFor(c).group) === lastKey)
     if (i >= 0) claim(pool[i], i, 'recent')
   }
 
@@ -723,21 +672,29 @@ export function arrangeLadder (ranked, opts = {}) {
   }
 
   /**
-   * Section 4 — the disc pair: best remux, then best Blu-ray encode.
+   * Section 4 — two pinned disc rows of different category.
    *
-   * In that order so the two disc *kinds* are both represented rather than the top two
-   * encodes of one. Blu-ray leads its own section because it is a better *source* outright
-   * rather than a better encode of the same source — a different master, not a judgement
-   * call. Two slots, not more: a popular show can have forty Blu-ray encodes, and letting
-   * them take the shelf reproduces the uniformity this exists to break.
+   * The first is the best remux, else the best Blu-ray encode. Each further slot takes the
+   * best disc row of a category not yet pinned: the other source first (a remux beside an
+   * encode), then any disc row whose codec or size band differs. So a show with no remux
+   * still gets two — say a 1080p HEVC mini-encode beside a standard AVC one — where the old
+   * remux-then-encode pair stopped at one.
+   *
+   * Blu-ray is pinned at all because it is a better *source* outright rather than a better
+   * encode of the same source. Two slots, not more: a popular show can have forty Blu-ray
+   * encodes. A raw disc dump never claims one; it holds no playable episode.
    */
-  let discTaken = 0
-  for (const want of ['remux', 'bd']) {
-    if (discTaken >= bdLead || arranged.length >= slots) break
-    const i = firstFree((c) =>
-      detectSourceClass(c?.title || '', c?.parseObject || c?.parsed || null) === want
-    )
-    if (i >= 0) { claim(pool[i], i, 'disc'); discTaken++ }
+  const discProfiles = new Set()
+  const discSources = new Set()
+  const pinnableDisc = (c) => factsFor(c).disc && factsFor(c).identifiable
+  for (let n = 0; n < bdLead && arranged.length < slots; n++) {
+    let i = n === 0 ? firstFree((c) => pinnableDisc(c) && factsFor(c).source === 'remux') : -1
+    if (i < 0) i = firstFree((c) => pinnableDisc(c) && !discSources.has(factsFor(c).source))
+    if (i < 0) i = firstFree((c) => pinnableDisc(c) && !discProfiles.has(factsFor(c).profile))
+    if (i < 0) break
+    discProfiles.add(factsFor(pool[i]).profile)
+    discSources.add(factsFor(pool[i]).source)
+    claim(pool[i], i, 'disc')
   }
 
   /**
@@ -767,45 +724,7 @@ export function arrangeLadder (ranked, opts = {}) {
     for (const key of alternates) if (claimRipper(key)) break
   }
 
-  // 6. Fill the rest with the best candidate of each kind not yet represented. Only rows we
-  //    can actually describe compete for these slots — see `isIdentifiable`.
-  while (arranged.length < slots) {
-    let pick = pool.findIndex((c, idx) =>
-      !taken.has(idx) && factsFor(c).identifiable && !profiles.has(factsFor(c).profile) &&
-      !groupIsFull(c) && !(discIsFull() && factsFor(c).disc)
-    )
-    // Every kind already shown: relax the group cap before giving up, so a list dominated by
-    // one prolific group still fills its slots rather than ending short. The disc cap is not
-    // relaxed here — running out of *kinds* is not a reason to show a fourth Blu-ray.
-    if (pick < 0) {
-      pick = pool.findIndex((c, idx) =>
-        !taken.has(idx) && factsFor(c).identifiable && !profiles.has(factsFor(c).profile) &&
-        !(discIsFull() && factsFor(c).disc)
-      )
-    }
-    // Nothing new left to show at all — the ranked pass below finishes the head.
-    if (pick < 0) break
-    claim(pool[pick], pick)
-  }
-
-  /**
-   * Head still short: finish it in ranked order, still honouring the disc cap.
-   *
-   * Without this the cap is undone the moment it bites. The fill above stops as soon as no
-   * new *kind* remains, and everything unarranged is appended in plain ranked order — which
-   * on a disc-heavy pool is more disc, straight back into the visible head. The cap would
-   * bound the arrangement and change nothing the user sees.
-   *
-   * Non-disc rows are preferred only while the cap is exceeded; once no non-disc row is
-   * left, disc rows fill the rest rather than leaving the head short.
-   */
-  while (arranged.length < slots) {
-    let pick = pool.findIndex((c, idx) => !taken.has(idx) && !(discIsFull() && isDiscRow(c)))
-    if (pick < 0) pick = pool.findIndex((_, idx) => !taken.has(idx))
-    if (pick < 0) break
-    claim(pool[pick], pick)
-  }
-
+  // 6. Everything else, in the comparator's order. Unbadged — the absence is the signal.
   const rest = pool.filter((_, idx) => !taken.has(idx))
   return [...arranged, ...rest]
 }

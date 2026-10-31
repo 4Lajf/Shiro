@@ -1,0 +1,268 @@
+/**
+ * What the search modal shows, decided outside the component so a selftest can hold it.
+ *
+ * Every function here is a rule from the owner's modal spec (2026-08 .. 2026-10) that used to
+ * live inline in `TorrentResults.svelte` / `TorrentCard.svelte`, where nothing could test it:
+ * the resolution relaxation (C7), hiding superseded revisions (B8), the unconfirmed-seeder
+ * fold (C5), the per-episode size of a pack (C9), the release-page link (C12), the section
+ * chip (C10) and which card wears the "Best Release" badge (C1).
+ *
+ * Plain-Node loadable: only pure grab modules are imported.
+ */
+import { matchesPreferredResolution, detectResolution, detectReleaseVersion } from './releaseQuality.js'
+import { bytesPerEpisode, sizeMeasuresOneFile, releaseIdentity } from './variety.js'
+import { foldAlnum } from './titleNormalize.js'
+
+/**
+ * Below this many rows at the chosen resolution the modal shows every resolution instead.
+ *
+ * Three, the same bar the modal already uses for "the list came back thin" (the ameNZB hint).
+ * One or two rows is not a choice; a blank list at 1080p for a show that only exists at 720p
+ * is the failure the owner reported.
+ */
+export const MIN_ROWS_AT_RESOLUTION = 3
+
+/**
+ * The resolution the modal applies, from the same source AutoGrab reads.
+ *
+ * AutoGrab gates on `settings.seasonal.resolution` (or the target's own), so the modal does
+ * too; the toolbar's Quality menu is an override for this modal session only. The old source,
+ * `rssQuality`, was a second setting with its own default, so the two could disagree about
+ * what "my resolution" was without either being wrong by its own lights.
+ *
+ * @param {{ seasonal?: { resolution?: string } } | null | undefined} settings
+ * @param {string | null | undefined} [override] the modal's session override; `''` = Any
+ * @returns {string} '' for Any
+ */
+export function modalResolution (settings, override) {
+  if (override != null) return String(override)
+  return String(settings?.seasonal?.resolution ?? '')
+}
+
+/**
+ * Keep the rows at the chosen resolution — unless too few are, then keep everything.
+ *
+ * AutoGrab's rule is a ladder (`resolutionLadder` in the picker): the preferred rung first,
+ * then the others, never an empty answer while any release exists. The modal is a list, so
+ * the same rule reads as: show the preferred rung when it is a real choice, otherwise show
+ * all resolutions and say so. Ordering inside the relaxed list still puts the preferred
+ * resolution first, because the comparator's identity prelude gates on the same setting.
+ *
+ * `count` decides what "too few" counts (the caller passes the rows that would reach the main
+ * list — alive torrents — so a fold full of dead copies does not hold the filter shut).
+ *
+ * @template T
+ * @param {T[]} rows
+ * @param {string} wantRes '' for Any
+ * @param {{ min?: number, count?: (rows: T[]) => number }} [opts]
+ * @returns {{ rows: T[], relaxed: boolean, matched: number, wanted: string }}
+ */
+export function relaxResolution (rows, wantRes, opts = {}) {
+  const list = Array.isArray(rows) ? rows : []
+  const wanted = String(wantRes || '').replace(/p$/i, '')
+  if (!wanted) return { rows: list, relaxed: false, matched: list.length, wanted: '' }
+  const min = opts.min ?? MIN_ROWS_AT_RESOLUTION
+  const at = list.filter((/** @type {any} */ r) => matchesPreferredResolution(r?.title, r?.parseObject, wanted))
+  const matched = typeof opts.count === 'function' ? opts.count(at) : at.length
+  if (matched >= min) return { rows: at, relaxed: false, matched, wanted }
+  return { rows: list, relaxed: true, matched, wanted }
+}
+
+/**
+ * The episode a row states, as one number, or `null` for a pack / an unnumbered row.
+ * @param {any} row
+ */
+function statedSingleEpisode (row) {
+  const ep = row?.parseObject?.episode_number ?? row?.parsed?.episodeNumber
+  if (Array.isArray(ep)) return ep.length === 1 ? Number(ep[0]) : null
+  if (ep == null || ep === '') return null
+  const n = Number(String(ep).replace(/v\d+$/i, ''))
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * Hide a release its own group has replaced (v1 when the v2 is here), unless the newer copy
+ * is dead and this one is the only live copy (owner B8).
+ *
+ * Keyed on group + the episode the release *states* + resolution, the same narrow key the
+ * picker's `markOwnRevisions` uses (plus resolution: a 720p v1 is not replaced by a 1080p
+ * v2). Packs state no single episode and are never hidden. The pool-wide `superseded` mark is
+ * not used here: it keys on the resolved episode, so a group's v2 of one episode marks its
+ * season pack too — fine as a score term, wrong as a reason to remove a row.
+ *
+ * @template T
+ * @param {T[]} rows
+ * @param {(row: T) => boolean} isAlive
+ * @returns {{ visible: T[], hidden: T[] }}
+ */
+export function hideSupersededRevisions (rows, isAlive) {
+  const list = Array.isArray(rows) ? rows : []
+  const alive = typeof isAlive === 'function' ? isAlive : () => true
+  /** @param {any} r */
+  const keyOf = (r) => {
+    const group = String(r?.parseObject?.release_group ?? r?.parsed?.releaseGroup ?? '').trim().toLowerCase()
+    if (!group || group === 'no group') return null
+    const ep = statedSingleEpisode(r)
+    if (ep == null) return null
+    return `${r?.kind || 'torrent'}|${group}|${ep}|${detectResolution(r?.title, r?.parseObject) || '?'}`
+  }
+  const meta = list.map((r) => ({ r, key: keyOf(r), version: detectReleaseVersion(/** @type {any} */ (r)?.title, /** @type {any} */ (r)?.parseObject) }))
+  /** Newest version per key that has a live copy. @type {Map<string, number>} */
+  const newestLive = new Map()
+  for (const { r, key, version } of meta) {
+    if (!key || !alive(r)) continue
+    if (!(newestLive.get(key) >= version)) newestLive.set(key, version)
+  }
+  /** @type {T[]} */ const visible = []
+  /** @type {T[]} */ const hidden = []
+  for (const { r, key, version } of meta) {
+    // Replaced only by a newer copy someone can actually download. A dead v2 replaces
+    // nothing: hiding the live v1 behind it would leave the episode unreachable.
+    if (key && newestLive.has(key) && version < /** @type {number} */ (newestLive.get(key))) hidden.push(r)
+    else visible.push(r)
+  }
+  return { visible, hidden }
+}
+
+/**
+ * The key that makes two rows copies of one release, looser than `releaseIdentity`.
+ *
+ * The same upload reaches the pool from several indexes, re-hashed or re-titled: a CRC added
+ * or dropped, `.mkv` on the end, a revision tag. `dedupeByIdentity` (hash or exact folded
+ * title) catches the exact repeats; this catches the copies.
+ * @param {any} row
+ */
+export function releaseCopyKey (row) {
+  const title = String(row?.title || '')
+    .replace(/\[[0-9a-f]{8}\]/gi, ' ')
+    .replace(/\.(?:mkv|mp4|avi|m4v|webm)$/i, '')
+  const folded = foldAlnum(title)
+  return folded ? `${releaseIdentity(row).kind}:${folded}` : ''
+}
+
+/**
+ * Split off the copies whose seeders nobody measured (owner C5: "Unconfirmed-seeder copies
+ * in a separate folded tab").
+ *
+ * A row with `seeders == null` still counts normally (B5): it is unknown, not dead. What
+ * folds is a *duplicate copy* with no count — when another copy of the same release has a
+ * measured count, or, among copies all unmeasured, every one after the first. The first-ranked
+ * copy stays in the list, so the release itself is never hidden.
+ *
+ * @template T
+ * @param {T[]} rows ranked best-first
+ * @returns {{ rows: T[], unconfirmed: T[] }}
+ */
+export function splitUnconfirmedCopies (rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const unmeasured = (/** @type {any} */ r) => r?.seeders == null && r?.kind !== 'nzb'
+  /** Keys with at least one measured copy. */
+  const measured = new Set()
+  for (const r of list) {
+    const k = releaseCopyKey(r)
+    if (k && !unmeasured(r)) measured.add(k)
+  }
+  const kept = new Set()
+  /** @type {T[]} */ const out = []
+  /** @type {T[]} */ const unconfirmed = []
+  for (const r of list) {
+    const k = releaseCopyKey(r)
+    if (k && unmeasured(r) && (measured.has(k) || kept.has(k))) {
+      unconfirmed.push(r)
+      continue
+    }
+    if (k) kept.add(k)
+    out.push(r)
+  }
+  return { rows: out, unconfirmed }
+}
+
+/**
+ * Per-episode size of a row for the card, and whether it is an estimate (owner C9).
+ *
+ * A pack's figure is its total over the episodes it covers — an estimate, so it carries a
+ * `~`. A size that already measures one file (Torrentio) is exact. Single-episode rows are
+ * their own size and need no per-episode line at all.
+ *
+ * @param {any} row
+ * @param {{ episode?: number | null, format?: string | null }} [ctx]
+ * @returns {{ perEpisode: number, estimate: boolean, onlyEpisode: number | null } | null}
+ */
+export function packEpisodeSize (row, ctx = {}) {
+  if (!row?.batch) return null
+  if (String(ctx.format || '').toUpperCase() === 'MOVIE') return null
+  const perEpisode = bytesPerEpisode(row)
+  if (!perEpisode) return null
+  const exact = sizeMeasuresOneFile(row)
+  const covered = Number(row?.episodesCovered)
+  // Nothing to divide by and nothing measured: a per-episode figure would just restate the total.
+  if (!exact && !(Number.isFinite(covered) && covered > 1)) return { perEpisode: 0, estimate: true, onlyEpisode: ctx.episode ?? null }
+  return { perEpisode, estimate: !exact, onlyEpisode: ctx.episode ?? null }
+}
+
+/**
+ * The release's own listing page, for "Open release page" (owner C12). Any http(s) page the
+ * row carries, most informative first: AnimeTosho (it lists the mirrors), then the nyaa
+ * listing, then the feed's guid when that is a page.
+ * @param {any} row
+ * @returns {string}
+ */
+export function releasePageUrl (row) {
+  for (const url of [row?.toshoUrl, row?.pageUrl, row?.nyaaUrl, row?.sourceNyaaUrl, row?.guid]) {
+    if (/^https?:\/\//i.test(String(url || ''))) return String(url)
+  }
+  return ''
+}
+
+/**
+ * The info hash a tracker scrape can ask about, lowercased, or `''`. Only a 40-hex v1 hash is
+ * scrapeable; an NZB, a magnet-less RSS row or a base32 hash is not.
+ * @param {any} row
+ * @returns {string}
+ */
+export function scrapeableHash (row) {
+  if (row?.kind === 'nzb') return ''
+  const h = String(row?.hash || row?.infoHash || '').toLowerCase()
+  return /^[0-9a-f]{40}$/.test(h) ? h : ''
+}
+
+/** Chip text per ladder section (owner C10); section 6 carries none. */
+export const LADDER_SECTION_LABELS = Object.freeze({
+  recent: 'Recently selected',
+  seadex: 'SeaDex',
+  fansub: 'Fansub pick',
+  disc: 'Blu-ray pick',
+  ripper: 'Simulcast pick'
+})
+
+/** @param {string | null | undefined} section */
+export function ladderSectionLabel (section) {
+  return (section && /** @type {any} */ (LADDER_SECTION_LABELS)[section]) || ''
+}
+
+/**
+ * The same release, by hash when both rows have one, else by link. Two hashless rows never
+ * match on an empty hash — the bug that hid every hashless row behind a hashless "best" (C3).
+ * @param {any} a
+ * @param {any} b
+ */
+export function sameRelease (a, b) {
+  if (!a || !b) return false
+  const ha = String(a.hash || '').toLowerCase()
+  const hb = String(b.hash || '').toLowerCase()
+  if (ha && hb) return ha === hb
+  return !!a.link && a.link === b.link
+}
+
+/**
+ * The card type a ranked row renders with: the "Best Release" badge sits on the row the
+ * modal would autoplay, in its place in the ladder, never on a separate first card (C1).
+ *
+ * @param {any} row
+ * @param {any} best the autoplay pick, or null while it resolves
+ * @returns {'best' | 'default'}
+ */
+export function displayCardType (row, best) {
+  if (best) return sameRelease(row, best) ? 'best' : 'default'
+  return row?.type === 'best' ? 'best' : 'default'
+}

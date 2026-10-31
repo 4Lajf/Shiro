@@ -2119,37 +2119,37 @@ ok('the modal head shows as many kinds of release as the results contain', () =>
     c('Epsilon', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
     c('Zeta', 'Show - 01 [HDTV 720p]', 700 * 1024 * 1024)
   ]
-  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2, perGroup: 1 })
+  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2 })
   assert.equal(out.length, ranked.length, 'nothing is dropped, only reordered')
 
-  // Disc sources lead, and both disc *kinds* are represented rather than two encodes of one.
-  assert.equal(detectSourceClass(out[0].title), 'remux')
-  assert.equal(detectSourceClass(out[1].title), 'bd')
+  // The disc pair is two disc *kinds* (remux + encode) rather than two encodes of one.
+  const disc = out.filter((r) => r.ladderSection === 'disc').map((r) => detectSourceClass(r.title))
+  assert.deepEqual(disc, ['remux', 'bd'])
 
-  const headSources = out.slice(0, 5).map((r) => detectSourceClass(r.title))
-  assert.ok(new Set(headSources).size >= 4, `expected a spread, got ${headSources.join(',')}`)
-  const headGroups = out.slice(0, 5).map((r) => r.parseObject.release_group)
-  assert.equal(new Set(headGroups).size, 5, `one entry per group: ${headGroups.join(',')}`)
+  // Section 6 is the comparator's order (owner 2026-10-30, "the rest by points"): the rows
+  // no section claimed keep their ranked sequence — no variety fill reorders them.
+  const unclaimed = out.filter((r) => r.ladderSection === null)
+  assert.deepEqual(unclaimed, ranked.filter((r) => unclaimed.includes(r)))
 
-  // Everything not promoted keeps its ranked position behind the head — never filtered out.
   assert.equal(out.length, new Set(out.map((r) => r.title)).size, 'no duplicates')
 })
 
-ok('unattributed releases do not all count as one group', () => {
-  // Upstream folds every group it cannot identify to the single label "No Group", and on
-  // real pools that is the *majority* key. Capping it like a real group would let one
-  // unattributed release into the head and suppress the rest — the opposite of the point.
+ok('unattributed releases are never promoted for being a new kind', () => {
+  // Upstream folds every group it cannot identify to the single label "No Group". The old
+  // section-6 fill promoted such a row for its size band alone — how a 280 MiB no-name row
+  // reached the head. Section 6 is plain comparator order now: unattributed rows stay where
+  // they ranked, and none is lost.
   const GB = 1024 ** 3
   const c = (group, title, size) => ({ title, parseObject: { release_group: group }, size })
   const ranked = [
-    c('No Group', 'Show S01 (BD 1080p x264)', 4 * GB),
     c('No Group', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB),
+    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024),
     c('No Group', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
-    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024)
+    c('No Group', 'Show - 01 [WEB 480p]', 120 * 1024 * 1024)
   ]
-  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1, perGroup: 1 })
-  const headSources = out.slice(0, 4).map((r) => detectSourceClass(r.title))
-  assert.ok(new Set(headSources).size >= 3, `unattributed rows must still spread: ${headSources.join(',')}`)
+  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1 })
+  assert.equal(out[0].parseObject.release_group, 'Erai-raws', 'the ripper section')
+  assert.deepEqual(out.slice(1), [ranked[0], ranked[2], ranked[3]], 'the rest in ranked order')
 })
 
 ok('a raw disc dump cannot claim a variety slot', () => {
@@ -2177,11 +2177,13 @@ ok('a raw disc dump cannot claim a variety slot', () => {
     c('BDMV', 'Show', 40 * GB),
     c('Beta', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB)
   ]
-  const out = arrangeLadder(ranked, { topN: 3, bdLead: 1, perGroup: 1 })
-  // The unreadable row still appears — it is never filtered — but it does not get promoted
-  // ahead of a release we can actually describe.
+  const out = arrangeLadder(ranked, { topN: 3, bdLead: 2 })
+  // The unreadable row still appears — it is never filtered — but it never claims a disc
+  // slot: it holds no playable episode.
   assert.equal(out.length, 3)
-  assert.equal(out[out.length - 1].parseObject.release_group, 'BDMV')
+  const dump = out.find((r) => r.parseObject.release_group === 'BDMV')
+  assert.notEqual(dump.ladderSection, 'disc')
+  assert.deepEqual(out.filter((r) => r.ladderSection === 'disc').map((r) => r.parseObject.release_group), ['Alpha'])
 })
 
 ok('the ladder never reorders rows the user or a curator already decided about', () => {
@@ -2249,10 +2251,8 @@ ok('no release appears twice, by hash or by folded title', () => {
   assert.deepEqual(dedupeByIdentity(null), [])
 })
 
-ok('the arranged head is twenty rows', () => {
-  // The ladder's guaranteed slots are identity-based — who released it — and the shape fill
-  // is the only thing that guarantees the mini/tiny tier appears at all. At ten, the two
-  // compete for the same slots; the head is widened so they do not.
+ok('the arranged head is up to twenty rows', () => {
+  // Owner: "head may be up to 20". The sections are identity-based — who released it.
   assert.equal(VARIETY_TOP_N, 20)
   const GB = 1024 ** 3
   const pool = []
@@ -9139,10 +9139,9 @@ ok('slash-paired language tags are still tags', () => {
     'it'
   )
   assert.equal(detectReleaseLanguage('[Grp] Show - 01 [ESP/CAT]'), 'es')
-  // Known limitation: a mixed sub/audio pair resolves to whichever tag sits earlier in
-  // the table, so "CHS/JPN" reads as Japanese. Not reordered on purpose — the zh rule
-  // also matches any CJK glyph, so promoting it would relabel Japanese-titled raws.
-  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'ja')
+  // "CHS/JPN" is Chinese subtitles over the Japanese track: JPN names the audio and is not
+  // a language tag at all (owner C4), so the subtitle tag decides.
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'zh')
 })
 ok('an English marker still wins over a paired tag', () => {
   // A dual ENG/ITA release is usable in English — it is not a foreign-only result.
@@ -11553,11 +11552,11 @@ await okAsync('AutoGrab refuses a raw disc dump even when it scores first', asyn
   assert.ok(reasonInfo('raw_disc')?.label, 'the reason needs user-facing copy')
 })
 
-console.log('disc cap in the variety head')
-ok('a pool of Blu-rays cannot own the whole head', () => {
-  // Measured on Mushoku Tensei: 8 of the top 10 were disc, across 10 *distinct* variety
-  // profiles — BD-avc, BD-av1 and BD-hevc each read as a different kind, so phase 2 took
-  // them all. `bdLead` only ever bounded phase 1.
+console.log('disc pair in the ladder')
+ok('the ladder pins two disc rows and leaves the rest in ranked order', () => {
+  // The disc section pins two rows of different category. Past it the list is the
+  // comparator's order (owner 2026-10-30): the old disc cap and variety fill reordered the
+  // tail, and the variety fill's size band is what promoted small no-name rows.
   const disc = (i, codec) => ({
     title: `[G${i}] Show - 04 [BD 1080p ${codec}]`,
     parseObject: { release_group: `G${i}` },
@@ -11578,14 +11577,11 @@ ok('a pool of Blu-rays cannot own the whole head', () => {
     ...['x264', 'HEVC', 'AV1', 'x265', 'AVC', 'HEVC 10bit', 'AV1 10bit', 'x264 10bit'].map((c, i) => web(i, c))
   ]
   const out = arrangeLadder(pool, { topN: 10 })
-  const head = out.slice(0, 10)
-  const discInHead = head.filter((r) => /\bBD\b/.test(r.title)).length
-  assert.ok(discInHead <= 3, `disc rows in head: ${discInHead}`)
-  assert.ok(head.some((r) => /WEB/.test(r.title)), 'and other kinds get slots')
-
-  // Non-vacuous: lifting the cap reproduces the old behaviour on the same pool.
-  const uncapped = arrangeLadder(pool, { topN: 10, maxDisc: 99 }).slice(0, 10)
-  assert.ok(uncapped.filter((r) => /\bBD\b/.test(r.title)).length > 3, 'without the cap, disc dominates')
+  const pinned = out.filter((r) => r.ladderSection === 'disc')
+  assert.equal(pinned.length, 2)
+  assert.notEqual(pinned[0].title.replace(/^\[G\d+\]/, ''), pinned[1].title.replace(/^\[G\d+\]/, ''), 'of different category')
+  const unclaimed = out.filter((r) => r.ladderSection === null)
+  assert.deepEqual(unclaimed, pool.filter((r) => unclaimed.includes(r)), 'the rest keeps ranked order')
 })
 ok('the cap never leaves the head short when only disc rows exist', () => {
   // A disc-only pool must still fill: the cap bounds *arrangement*, and everything not
