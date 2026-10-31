@@ -70,7 +70,10 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v62: NZB_FALLBACK_DEAD_HASH_FILES_VERSION,
   all_content_verified_selection_v42: NZB_FALLBACK_DEAD_HASH_VERSION,
   // v54: v62 with v42's kindNumberedFileClaim; files screen as v62.
-  all_content_verified_selection_v54: NZB_FALLBACK_DEAD_HASH_FILES_VERSION })
+  all_content_verified_selection_v54: NZB_FALLBACK_DEAD_HASH_FILES_VERSION,
+  all_content_verified_selection_v48: NZB_FALLBACK_DEAD_HASH_VERSION,
+  all_content_verified_selection_v61: NZB_FALLBACK_DEAD_HASH_FILES_VERSION,
+  all_content_verified_selection_v63: NZB_FALLBACK_DEAD_HASH_FILES_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION
 const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION

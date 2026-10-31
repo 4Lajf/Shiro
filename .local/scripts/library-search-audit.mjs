@@ -564,7 +564,11 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v42 (v35-v41 belong to other branches): v44 with `kindNumberedFileClaim` (an OVA's or special's own file numbered by its kind
 // word under an own title states that episode).
 // v54: v62 with v42's change (kindNumberedFileClaim and the 247-case reviewer selftest).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v54'
+// v48: v44 with verified-selection-v19 (a transient failure holds back every weaker release, `holdEveryWeaker`) and a ladder
+// that stops early only on a release of known in-band size with counted live seeders (`stopOnLiveInBand`).
+// v61: v62 with v48's change (walk v19: v18's uncounted-stands hold plus `holdEveryWeaker`, and `stopOnLiveInBand`).
+// v63: v54 with v61's change (walk v19: A5 hold every weaker release after a timeout, B11 stop early only on a live in-band release).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v63'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5132,6 +5136,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             sizeOrdersOnly: true,
             // v34: the ladder and Wave E stop only on a trusted release at the preferred resolution the user's filters accept.
             stopOnDeliverable: true,
+            // v48: and only on a counted live swarm of known in-band size.
+            stopOnLiveInBand: true,
             scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, { source })
           },
           debug: true
@@ -5520,6 +5526,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     sizeOrdersOnly: true,
     // v40: a verified release nobody could count, no own tracker at zero, outranks weaker ones (verified-selection-v18).
     uncountedStands: true,
+    // v48/v61: a transient failure holds back every weaker release (walk v19).
+    holdEveryWeaker: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
   // v17: a walk that delivered nothing hands the pool's NZBs to the app's own fallback (scripts/strict-usenet-fallback.mjs), and so
@@ -5683,8 +5691,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v54')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v18')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v63')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {

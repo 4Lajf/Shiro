@@ -6,8 +6,9 @@ import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
-import { compareIdentityPrelude, compareStanding } from './sortEngine.js'
+import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
 import { detectResolution, resolutionLadder } from './releaseQuality.js'
+import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
@@ -126,7 +127,12 @@ import { nzbVariant } from './nzbVariant.js'
 // that verifies with a counted swarm is not delivered (`stronger_release_uncounted`), the walk stops and delivers the stronger
 // uncounted one (`verified_delivery_availability_unknown`, `continuationReason` the same reason), and no weaker set-aside release
 // stands in for it at the end of the walk either. A later release of equal or higher standing still wins on its counted swarm.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v18'
+// v19 (unproven-stronger's v18 plus the size follow-ups): under `ledger.holdEveryWeaker` (benchmark profile v61) the transient
+// hold covers every release weaker than one whose attempt ended transiently, not only one of lower standing: weaker is ranked
+// below it by the picker's own comparator (`rankedBelowPending`: identity, standing, size order, MKV, score; `standingOrder`, the
+// size preference in megabytes). Only a release the comparator cannot tell from it (a tie) still delivers; the next poll retries
+// the stronger one. v18's uncounted-swarm hold keeps its own standing comparison.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v19'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -377,6 +383,40 @@ export function standingBelowPending (pending, row, opts) {
 }
 
 /**
+ * The row the picker's comparator reads (`toRankCandidate`) for a pick result, for the hold of v19.
+ * @param {any} result a picker result (`item`, `parsed`)
+ * @param {any} target
+ */
+export function rankRow (result, target) {
+  return toRankCandidate(result?.item, result?.parsed, { target })
+}
+
+/**
+ * The comparator options the v19 hold ranks under: the picker's own for an unattended pick (`standingOrder`, the size
+ * preference in the owner's megabytes, the user's sort engine and trust order) plus the mission's group signals.
+ * @param {any} target
+ * @param {any} settings
+ */
+export function rankOptions (target, settings) {
+  const standing = standingOptions(target, settings)
+  return { ...standing, sortEngine: sortEngineFromSettings(settings), trustedFirst: settings?.trustedFirst !== false,
+    preferredSizeBand: settings?.autoGrabSize || '', sizeBandUnits: 'megabytes', standingOrder: true }
+}
+
+/**
+ * True when some release whose attempt ended transiently (`pending`, `rankRow`s) is ranked strictly above `row` by the
+ * picker's comparator: `row` is weaker, and delivering it would take a weaker release while a stronger one is unsettled
+ * (v19, `holdEveryWeaker`). A tie is no weaker. The one definition the walk and the strict report's replay both call.
+ *
+ * @param {any[]} pending
+ * @param {any} row
+ * @param {any} opts `rankOptions`
+ */
+export function rankedBelowPending (pending, row, opts) {
+  return pending.some(stronger => compareReleaseCandidates(stronger, row, opts) < 0)
+}
+
+/**
  * The bytes a set-aside release downloads for the episode, by which the walk's proven-oversize return (v16) picks the smallest:
  * the selected files' measured bytes, else (a pack-tier pick whose selection could not be measured, so the whole torrent
  * downloads) the manifest's total, else Infinity. The one definition the walk and the strict report's replay both call.
@@ -613,8 +653,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // v18: a verified release nobody could count stands against weaker ones (see VERIFIED_SELECTION_VERSION).
   const uncountedStands = ledger.uncountedStands === true
   const standingOpts = sizeOrdersOnly || uncountedStands ? standingOptions(target, settings) : null
+  // v19 (`holdEveryWeaker`): every release ranked below an unsettled one is held, not only one of lower standing.
+  const holdEveryWeaker = sizeOrdersOnly && ledger.holdEveryWeaker === true
+  const rankOpts = holdEveryWeaker ? rankOptions(target, settings) : null
+  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
-    standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+    (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)
+      : standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts))
   // v18: true when the unknown-swarm fallback stands and ranks strictly above `pickResult` on identity or standing.
   let unknownStands = false
   const weakerThanUncounted = (/** @type {any} */ pickResult) => unknownStands && !!unknownFallback && !weakerThanPending(unknownFallback.result) &&
@@ -843,7 +888,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           [inspection?.seederScrape, result.item?.seederScrape], inspection?.preparedPayload ?? null)
       }
     }
-    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(standingRow(result))
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(pendingRowOf(result))
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
     // Only an inspected manifest teaches us about naming similarity. Missing metadata and a measured dead swarm do not implicate a
     // different torrent's file identity, so those failures retain the ordinary ranking order.

@@ -976,7 +976,7 @@ await ok('delivery walk: 200 delivers, recording the receipt on the attempt', as
   const walk = await selectVerifiedRelease({ items: walkItems, picker: async pool => ({ ok: true, item: pool[0] }),
     confirmExists: existenceFrom({ 1: 200 }), inspectCandidate: async item => { inspected.push(item.guid); return inspectedVerified() } })
   assert.equal(walk.ok, true)
-  assert.equal(walk.version, 'verified-selection-v18')
+  assert.equal(walk.version, 'verified-selection-v19')
   assert.deepEqual(inspected, ['https://nyaa.si/view/1'])
   assert.equal(walk.attempts[0].existence.verdict, 'exists')
 })

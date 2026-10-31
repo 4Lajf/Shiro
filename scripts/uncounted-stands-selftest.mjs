@@ -13,7 +13,7 @@ import { fetchAnnounceScrape } from '../client/lib/announceScrape.js'
 import { selectVerifiedRelease, uncountedSwarmStands, STRONGER_RELEASE_UNCOUNTED, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 
 globalThis.fetch = async () => { throw new Error('Offline fixture') }
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v18')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v19') // v19 keeps v18's hold and adds the size follow-ups' holdEveryWeaker
 
 const OPENTRACKR = 'udp://tracker.opentrackr.org:1337/announce'
 const STEALTH = 'udp://open.stealth.si:80/announce'
