@@ -184,9 +184,38 @@ export function detectReleaseLanguage (title) {
   for (const [code, forms] of BARE_CODE_CLAIMS) {
     if (forms[2].test(t)) return code
   }
+  // A bracket holding nothing but a language code: `[PT]`, `(ES)`, `[FR]`. Owner (C4): "PT Is
+  // lang code for Portugeese" — a code standing alone is a statement about the release, where
+  // the same letters in a name (`Pt 2`, `Es`) are not.
+  const code = bracketLanguageCode(t)
+  if (code) return code
   // Last, because a tag in the title is more specific than the group's usual language: a
   // Portuguese group's English-tagged release has already returned above.
   return detectGroupLanguage(t)
+}
+
+/**
+ * Two-letter codes that stand for a subtitle language when they fill a bracket alone. Not JP
+ * (the audio track, owner C4) and not EN (English, which `namesEnglish` reads).
+ */
+const BRACKET_ONLY_CODES = new Map([
+  ['pt', 'pt'], ['es', 'es'], ['fr', 'fr'], ['de', 'de'], ['it', 'it'],
+  ['ru', 'ru'], ['pl', 'pl'], ['ar', 'ar'], ['tr', 'tr'], ['vi', 'vi'], ['kr', 'ko'], ['cn', 'zh']
+])
+
+/**
+ * The language a bracket names by its two-letter code and nothing else, or `null`. The leading
+ * bracket is the group's name and is read by `detectGroupLanguage` instead.
+ * @param {string} t
+ * @returns {string | null}
+ */
+function bracketLanguageCode (t) {
+  const body = t.replace(LEADING_GROUP_RX, ' ')
+  for (const [, inner] of body.matchAll(/[[(]\s*([A-Za-z]{2})\s*[\])]/g)) {
+    const code = BRACKET_ONLY_CODES.get(inner.toLowerCase())
+    if (code) return code
+  }
+  return null
 }
 
 /**
@@ -298,19 +327,21 @@ const BARE_CODE_CLAIMS = [
  * A language word standing alone as one element of a bracket — `[Russian]`, `(ESP)`, `[GB]`,
  * `(VF, FRENCH, …)` — is a tag; the same word inside a show's name is not.
  */
+// Two-letter codes count too (owner C4: "PT Is lang code for Portugeese"): only as a whole
+// element of a bracket, where they cannot be a word of the show's name.
 const BRACKET_LANGUAGE_WORDS = [
-  ['it', /^(?:ITA|Italian)$/i],
-  ['de', /^(?:GER|German)$/i],
+  ['it', /^(?:ITA|IT|Italian)$/i],
+  ['de', /^(?:GER|DE|German)$/i],
   ['ru', /^(?:RUS|RU|Russian)$/i],
-  ['fr', /^(?:FRENCH|FRE|FRA)$/i],
-  ['es', /^(?:ESP|SPA|Spanish)$/i],
-  ['pt', /^(?:POR|Portuguese)$/i],
+  ['fr', /^(?:FRENCH|FRE|FRA|FR)$/i],
+  ['es', /^(?:ESP|SPA|ES|Spanish)$/i],
+  ['pt', /^(?:POR|PT|Portuguese)$/i],
   ['pl', /^(?:PL|POL|Polish)$/i],
-  ['zh', /^(?:GB|Chinese)$/i],
-  ['ko', /^(?:Korean)$/i],
-  ['ar', /^(?:ARA)$/i],
-  ['tr', /^(?:TUR|Turkish)$/i],
-  ['vi', /^(?:VIE)$/i],
+  ['zh', /^(?:GB|CN|Chinese)$/i],
+  ['ko', /^(?:KR|Korean)$/i],
+  ['ar', /^(?:ARA|AR)$/i],
+  ['tr', /^(?:TUR|TR|Turkish)$/i],
+  ['vi', /^(?:VIE|VI)$/i],
   ['th', /^(?:THA|Thai)$/i]
 ]
 

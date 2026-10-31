@@ -281,4 +281,65 @@ console.log('private-tracker copies (F5)')
   console.log('  ok  private copies per episode, note text, nothing leaks')
 }
 
+console.log('re-audit follow-ups 2026-10-31 (A2, A4, B5, C4)')
+{
+  const { compareModalCandidates: cmp, weakSwarmRank } = await import('./modalCompare.js')
+  const { modalPackSpan } = await import('./modalView.js')
+  const { sizePointsBelowHealth, DEFAULT_ADVANCED_WEIGHTS } = await import('./sortEngine.js')
+  const { subtitleLanguageClaim, statedReleaseLanguage } = await import('../../anime/releaseLanguage.js')
+  const modalOpts = { ...rankOpts, settings: { resolution: '1080', dualAudioBonus: true, healthOverSize: true } }
+  const named = (group, size, seeders, extra = {}) => scored(row(group, 'Show - 04 [1080p]', size, { seeders, ...extra }))
+
+  // A2: a pack stating no range is sized per episode from the show's episode count.
+  const pack = { ...named('GrpPack', 17.5 * GIB, 50, { batch: true, episodesCovered: 1, title: '[GrpPack] Show (Season 1+OVAs) [1080p]' }) }
+  const single = named('GrpSingle', 1.4 * GIB, 50)
+  assert.equal(modalPackSpan(pack, { episodes: 28 }), 28)
+  assert.equal(modalPackSpan(pack, { episodes: 28, format: 'MOVIE' }), 1)
+  assert.equal(modalPackSpan({ ...pack, episodesCovered: 12 }, { episodes: 28 }), 12, 'a stated span wins')
+  assert.equal(modalPackSpan(single, { episodes: 28 }), 1, 'a single episode is one')
+  assert.ok(cmp(pack, single, modalOpts) > 0, 'precondition: at one episode the 17.5 GiB pack sinks on size')
+  assert.ok(cmp({ ...pack, episodesCovered: modalPackSpan(pack, { episodes: 28 }) }, single, modalOpts) < 0,
+    'sized at ~0.63 GiB/ep it ranks as the efficient release it is')
+
+  // A4: health beats size inside one standing.
+  const smallWeak = named('GrpA', 300 * MIB, 25)
+  const bigHealthy = named('GrpB', 1.4 * GIB, 150)
+  assert.ok(compareReleaseCandidates(smallWeak, bigHealthy, rankOpts) < 0, 'precondition: AutoGrab\'s score puts the smaller first')
+  assert.ok(cmp(smallWeak, bigHealthy, modalOpts) > 0, 'the modal puts the healthier first')
+  assert.ok(sizePointsBelowHealth(named('GrpC', 300 * MIB, 50), DEFAULT_ADVANCED_WEIGHTS) <= 3, 'size points stay below one 4-point health step')
+  assert.equal(sizePointsBelowHealth(named('GrpC', 300 * MIB, 50), { ...DEFAULT_ADVANCED_WEIGHTS, sizeEfficiency: 0 }), 0, 'size off stays off')
+  // Size still orders otherwise-equal releases, smaller first.
+  assert.ok(cmp(named('GrpD', 400 * MIB, 50), named('GrpE', 2.5 * GIB, 50), modalOpts) < 0)
+
+  // B5: 1-3 seeders are deprioritised when a stronger option exists.
+  const three = named('GrpF', 300 * MIB, 3)
+  const ten = named('GrpG', 1.4 * GIB, 10)
+  assert.ok(compareReleaseCandidates(three, ten, rankOpts) < 0, 'precondition: on score the 3-seeder small row led')
+  assert.ok(cmp(three, ten, modalOpts) > 0)
+  assert.equal(weakSwarmRank({ seeders: 3 }), 1)
+  assert.equal(weakSwarmRank({ seeders: 4 }), 0)
+  assert.equal(weakSwarmRank({ seeders: null }), 0, 'unknown seeders count normally')
+  assert.equal(weakSwarmRank({ seeders: 1, kind: 'nzb' }), 0)
+  // All weak: the score decides as before.
+  const two = named('GrpH', 300 * MIB, 2)
+  assert.equal(Math.sign(cmp(two, three, modalOpts)), Math.sign(compareReleaseCandidates(two, three, modalOpts)))
+  // A known group keeps its standing over a stronger no-name swarm (standing first).
+  assert.ok(cmp(named('Erai-raws', 1.4 * GIB, 2), named('No Group', 300 * MIB, 200), modalOpts) < 0)
+
+  // C4: a language code alone in a bracket is evidence (owner: "PT Is lang code for Portugeese").
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [1080p][PT]'), 'pt')
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 (ES) [720p]'), 'es')
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [FR]'), 'fr')
+  assert.equal(detectReleaseLanguage('[Diogo4D-PT-Fansub] Steins;Gate - 01 [1080p]'), 'pt', 'the group code still folds')
+  // Not a word of a name, not English, not the audio track.
+  assert.equal(detectReleaseLanguage('[Grp] Show Pt 2 - 01 [1080p]'), null)
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [EN]'), null)
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [JP]'), null)
+  assert.equal(subtitleLanguageClaim('[Grp] Show - 01 [PT]'), 'pt')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [PT]', { category: '1_2' }), 'pt', 'in 1_2 a bare code with nothing English folds')
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 [EN, PT]', { category: '1_2' }), null, 'beside English it does not')
+  passed++
+  console.log('  ok  A2 pack span, A4 health over size, B5 weak swarms, C4 bracket codes')
+}
+
 console.log(`modal view selftest: ${passed} passed`)

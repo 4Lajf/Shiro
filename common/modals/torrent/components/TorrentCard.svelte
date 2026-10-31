@@ -15,7 +15,7 @@
   import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
   import { isNamedRipper } from '@/modules/seasonal/grab/knownGroup.js'
-  import { ladderSectionLabel, packEpisodeSize, scrapeableHash } from '@/modules/seasonal/grab/modalView.js'
+  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
   init(true)
@@ -437,10 +437,10 @@
   let scorePeek = false
   let cardHovered = false
   $: scoreTable = scorePeek
-    ? formatScoreBreakdown(result, {
+    ? formatScoreBreakdown({ ...result, episodesCovered: modalPackSpan(result, media) }, {
       sortEngine: sortEngineFromSettings(settings.value?.seasonal),
-      // The same flag the list sorts with, so the peek's Sum is the list's.
-      settings: { ...(settings.value?.seasonal || {}), dualAudioBonus: true }
+      // The same flags and pack span the list sorts with, so the peek's Sum is the list's.
+      settings: { ...(settings.value?.seasonal || {}), dualAudioBonus: true, healthOverSize: true }
     })
     : { rows: [], total: 0 }
 
