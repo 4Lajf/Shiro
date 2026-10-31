@@ -72,4 +72,18 @@ const shortRun = inspect('bikiniWarriors', (manifest) => ({ ...manifest, files: 
 assert.deepEqual(shortRun.selected, [])
 assert.notEqual(shortRun.verdict, 'accepted')
 
+// 6. The proven-alone fallback never delivers another work's file. Each of these was delivered by a first, wider version of it in the
+// full replay: the oracle alone verified them.
+// `Rayearth 01-20/Magic.Knight.Rayearth.S01E01` for Rayearth II (TVDB's season 2): a stated other season stays the selector's veto.
+const rayearth = inspect('guardRayearth2')
+assert.notEqual(rayearth.verdict, 'accepted')
+assert.ok(!rayearth.selected.some((file) => /S01E01/.test(file)), JSON.stringify(rayearth.selected))
+// `[Exiled-Destiny]_Agent_Aika_Ep04` for the Special (TVDB's slot 4): an extra's numbers are its kind's to read.
+assert.notEqual(inspect('guardAikaSpecial').verdict, 'accepted')
+// `[Erai-raws] Hetalia - World Stars - 01` of the TV run for the OVA; `S02E01 - Curry Noodles...` of the TV season for the OVA.
+assert.notEqual(inspect('guardHetaliaOva').verdict, 'accepted')
+const yuru = inspect('guardYuruCampOva')
+assert.notEqual(yuru.verdict, 'accepted')
+assert.ok(!yuru.selected.some((file) => /S0[23]E01/.test(file)), JSON.stringify(yuru.selected))
+
 console.log('packFileSelection selftest: ok')

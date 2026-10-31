@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { foldAlnum, releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle, unaccountedDerivativeMarker } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, partSeason, pathNamesOwnExtraKind, releasePublishedAt, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { readCatalogReference } from './catalogReference.js'
 
@@ -955,19 +955,31 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
       if (proven.length === 1 && videoIndexes.every((index) => index === proven[0] || folder(index) !== folder(proven[0]) || namesFranchise(names[index], opts.target)) &&
           proveFiles(proven).verdict === 'verified') return chosen(proven, videoIndexes.filter(index => index !== proven[0]))
     }
-    // Nothing chosen by name proves the target: of the videos stating one of its key's numbers (its own, mapped, absolute, TV-slot,
-    // counted-on or pack number; `2nd Season/GATE - 13` for `GATE Part 2` key 1, which the selector's season veto set aside), the one the
-    // full oracle proves on its own is the target's file (`Otaku No Video - 01` beside `- Music Clip 1`). The oracle judges its season,
-    // numbering and kind as it judges a single-file release; never two proven, never a fan re-dub, credits or a supplement. A film keeps
-    // its feature's own proof above (a mixed pack's video stays unexplained).
-    if (!filenameVerified && opts.target && opts.candidate && !movie && videoIndexes.length > 1) {
-      const keys = new Set([...wantedEpisodes, ...keyNumbers, parentCounted, ...(selectionOpts.extrasTarget ? [] : [...countedOnNumbers(opts.target),
+    // Nothing chosen by name proves a series target: of the videos stating one of its key's numbers (its own, mapped, absolute,
+    // counted-on or pack number), in a season the target is (no season stated, its frozen one, or its own: an own title's season,
+    // `ownTitleSeasonNamed`, or its own part stated as one, `partSeason`: `2nd Season/GATE - 13` and `GATE S2/... S2 - 01` for `GATE
+    // Part 2` key 1, which the selector's season veto set aside), the one the full oracle proves on its own is the target's file.
+    // Never two proven, never a fan re-dub, credits or a supplement, never another stated season (`Rayearth 01-20/... S01E01` for
+    // `Rayearth II`, TVDB's season 2: the oracle does not veto every stated season). An extra's numbers are its kind's to read (a
+    // TV-slot `4` is no OVA's `- 04`), and a film keeps its feature's own proof above.
+    if (!filenameVerified && opts.target && opts.candidate && !movie && !selectionOpts.extrasTarget && wantedEpisodes.length === 1 && videoIndexes.length > 1) {
+      const keys = new Set([...wantedEpisodes, opts.target.nextEpisode, opts.target.mappedEpisode, opts.target.absoluteEpisode,
+        continuousPack?.status === 'mapped' ? continuousPack.packEpisode : null, ...countedOnNumbers(opts.target),
         ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...names.filter(isVideoFilePath).flatMap((name) =>
-          (packNumberingOffsets(opts.target, names, name) || []).map((offset) => Number(opts.target.nextEpisode) + offset))])]
+          (packNumberingOffsets(opts.target, names, name) || []).map((offset) => Number(opts.target.nextEpisode) + offset))]
         .map(Number).filter((value) => Number.isInteger(value) && value > 0))
+      const hinted = Number(selectionOpts.seasonHint)
+      const published = releasePublishedAt(opts.candidate)
+      const ownSeason = (segment, season) => season === hinted || ownTitleSeasonNamed(segment, opts.target) === season || partSeason(opts.target, season, published)
+      const statedSeasons = (path) => filePathSegments(path).flatMap((segment, i, all) => {
+        const seasons = i === all.length - 1 ? [seasonTokenFromReleaseTitle(segment.replace(/_/g, ' '))].filter(Boolean) : explicitDirectorySeasons(segment)
+        return seasons.length === 1 ? [{ segment, season: seasons[0] }] : []
+      })
+      const inTargetSeason = (path) => !(hinted > 0) || statedSeasons(path).every(({ segment, season }) => ownSeason(segment, season))
       const keyed = videoIndexes.filter((index) => !pathIsDerivativeWork(names[index], selectionOpts.targetTitles) &&
         !pathIsDedicatedCredits(names[index], selectionOpts.targetTitles) && !pathIsSupplementaryContent(names[index], selectionOpts.targetTitles) &&
-        episodesFromFileName(names[index], selectionOpts.extrasTarget ? { allowContentExtras: true } : { target: opts.target }).some((episode) => keys.has(episode)))
+        !pathIsDedicatedNonEpisodeContent(names[index], selectionOpts.targetTitles) && inTargetSeason(names[index]) &&
+        episodesFromFileName(names[index], { target: opts.target }).some((episode) => keys.has(episode)))
       const tried = keyed.length <= MOVIE_PROOF_LIMIT ? keyed : []
       const proven = tried.filter((index) => !filenameSelection.selectedFileIndexes.includes(index) || filenameSelection.selectedFileIndexes.length > 1)
         .filter((index) => proveFiles([index]).verdict === 'verified')

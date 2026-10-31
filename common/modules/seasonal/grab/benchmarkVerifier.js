@@ -3792,7 +3792,7 @@ function instantMs (value) {
  * production precedence), else a date the caller carries for a reading of the same torrent
  * (a manifest name or a file path, `opts.publishedAt`).
  */
-function releasePublishedAt (candidate, opts = {}) {
+export function releasePublishedAt (candidate, opts = {}) {
   return instantMs(candidate?.pubDate) ?? instantMs(candidate?.date) ?? instantMs(opts?.publishedAt)
 }
 

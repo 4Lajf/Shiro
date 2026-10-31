@@ -2392,5 +2392,1311 @@
 12
 ]
 }
+},
+"guardRayearth2": {
+"show": 1563,
+"attempt": 1,
+"run": "full-9a17c728",
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 1563,
+"idMal": 1563,
+"aliasOwners": [
+{
+"key": "magicknightrayearth|1|1",
+"id": 435,
+"episodes": 20,
+"year": 1994,
+"premiered": 19941017,
+"ended": 19950313,
+"format": "TV",
+"native": "5qxnr",
+"spellings": [
+"0"
+],
+"reach": 49,
+"chain": [
+1563
+]
+},
+{
+"key": "magicknightrayearth|1|1",
+"id": 1954,
+"episodes": 3,
+"year": 1997,
+"premiered": 19970725,
+"ended": 19971124,
+"format": "OVA",
+"native": "9jx13",
+"spellings": [
+"0f"
+]
+},
+{
+"key": "magicknightrayearth|1|1",
+"id": 178868,
+"episodes": null,
+"year": 2026,
+"premiered": 20261007,
+"format": "TV",
+"native": "1qbsa",
+"spellings": [
+"0"
+],
+"reach": null,
+"chain": []
+},
+{
+"key": "unaportasocchiusaaiconfinidelsole|1|1",
+"id": 435,
+"episodes": 20,
+"year": 1994,
+"premiered": 19941017,
+"ended": 19950313,
+"format": "TV",
+"native": "5qxnr",
+"spellings": [
+"0"
+],
+"reach": 49,
+"chain": [
+1563
+]
+}
+],
+"displayTitle": "Magic Knight Rayearth II",
+"title": "Magic Knight Rayearth II",
+"english": null,
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"Magic Knight Rayearth II",
+"Una porta socchiusa ai confini del sole",
+"MKRTV",
+"Magic Knight Rayearth"
+],
+"titles": [
+"Magic Knight Rayearth",
+"magic knight rayearth",
+"magic knight rayearth 2nd Season",
+"magic knight rayearth Season 2",
+"magic knight rayearth S2",
+"magic knight rayearth II",
+"Magic Knight Rayearth II",
+"magic knight rayearth ii",
+"magic knight rayearthii",
+"Una porta socchiusa ai confini del sole",
+"una porta socchiusa ai confini del sole",
+"una porta socchiusaai confini del sole",
+"una porta socchiusa ai confini del sole 2nd Season",
+"una porta socchiusa ai confini del sole Season 2",
+"una porta socchiusa ai confini del sole S2",
+"una porta socchiusa ai confini del sole II",
+"una porta socchiusaai confini del sole 2nd Season",
+"una porta socchiusaai confini del sole Season 2",
+"una porta socchiusaai confini del sole S2",
+"una porta socchiusaai confini del sole II",
+"MKRTV",
+"mkrtv"
+],
+"mappingTitles": [
+"Magic Knight Rayearth",
+"MKRTV"
+],
+"format": "TV",
+"episodes": 29,
+"nextEpisode": 1,
+"latestAired": 29,
+"progress": 0,
+"mappedEpisode": null,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": 20,
+"tvSlotEpisode": null,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+1
+],
+"seasonHint": 2,
+"extrasParentSeasonHint": null,
+"anidbAid": 127,
+"anidbEid": 2069,
+"episodeAirDate": "1994-10-16T15:00:00.000Z",
+"followingAirDate": "1994-10-23T15:00:00.000Z",
+"startAirDate": "1995-04-09T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": {
+"own": [
+"thebirthofthelegendarymagicknights",
+"densetsunomagicknightshidou"
+],
+"other": [
+"mastersmithpreseaoftheforestofsilence",
+"chinmokunomorinosoushipresea",
+"feriotheyounghandsomemysteriousswordsman",
+"nazonobishounenkenshiferio",
+"alcyonethevengefulsorceress",
+"shuunennomasoushialcyone",
+"escudothelegendaryore",
+"densetsunokoubutsuescudo",
+"livesatstakepreseasweapons",
+"inochiokaketapreseanobuki",
+"ferioindesperationaloveinthedesert",
+"suteminoferiosabakunokoi",
+"theterrifyingtrapofsummonerascot",
+"shoukanshiascotnokyoufunowana",
+"themagicknightsgreatestcrisis",
+"magicknightsaidainokiki",
+"therevivalofselecethelegendarymashin",
+"yomigaerudensetsunomashinselece",
+"themashinlegendofcephiroanotherworld",
+"isekaicephironomashindensetsu",
+"fearsomeillusionistcaldina",
+"osorubekigenwakushicaldina",
+"themostvaluablethinginthisworld",
+"konosekaideichibantaisetsunamono",
+"hikaruumiandfuusunyieldingwish",
+"hikaruumifuunoyuzurenainegai",
+"thesecondmashinwindamlordoftheskies",
+"daininomashinkuujinwindam",
+"apowerfulfoelafargatheswordmaster",
+"kyoutekikentoushilafarga",
+"thetruthaboutinouvaandreturnofmemories",
+"inouvanoshoutaitoyomigaerukioku",
+"thelastmashinrayearthlordoffire",
+"saigonomashinenjinrayearth",
+"showdownthemagicknightsversuszagato",
+"taiketsumahoukishivszagato",
+"theunbelievabletruthaboutthelegendarymagicknights",
+"densetsunomahoukishikyouinoshinjitsu",
+"adepartureandnewties",
+"shuppatsutoaratanakizuna",
+"cephiroandthethreecountries",
+"cephirotomittsunokuni",
+"autozamsinvasionandlantis",
+"autozamnoshinkoutolantis",
+"magicknightsandthebattleshipnsx",
+"mahoukishitosenkannsx",
+"hikaruandnovainherdreams",
+"hikarutoyumenonakanonova",
+"magicknightsandaskaoffahren",
+"mahoukishitofahrennoaska",
+"thesecretofthepillarofcephiro",
+"cephironohashiranohimitsu"
+],
+"extras": [
+1,
+2,
+3,
+4,
+5
+],
+"through": 49,
+"unplaced": 5
+},
+"weeklyRelease": {
+"numbers": [
+1
+],
+"until": "1994-10-22T15:00:00.000Z",
+"counted": [
+{
+"number": 21,
+"until": "1995-01-12T03:00:00.000Z"
+}
+]
+},
+"year": 1995,
+"duration": 24,
+"airing": false,
+"airingEvaluatedAt": 1793208063731,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-28",
+"rankingNow": 1793208063731,
+"evaluationYear": 2026,
+"mediaIsAdult": false,
+"mediaGenres": [
+"Adventure",
+"Drama",
+"Fantasy",
+"Mahou Shoujo",
+"Mecha",
+"Romance"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [
+"魔法騎士（マジックナイト）レイアース II",
+"마법기사 레이어스",
+"魔法骑士",
+"魔法騎士[マジックナイト]レイアース",
+"魔法騎士雷阿斯"
+],
+"relatedTitles": [
+{
+"id": 435,
+"nodeType": "ANIME",
+"relationType": "PREQUEL",
+"format": "TV",
+"episodes": 20,
+"year": 1994,
+"premiered": 19941017,
+"titles": [
+"Magic Knight Rayearth",
+"Mahou Kishi Rayearth",
+"Guerreiras Mágicas de Rayearth",
+"Las Guerreras Mágicas",
+"Una porta socchiusa ai confini del sole",
+"Wojowniczki z Krainy Marzeń"
+]
+}
+],
+"sequelChain": [],
+"mappingSha256": "3df603de46d1488fad6ad25d56c7715dff896c4b3834c11fbce52e118d67777a",
+"parentMappingSha256": null,
+"relationSnapshotSha256": "1f807557bb7217795b08f36b1305bc2bc90d3c0668fcdda1549d9617d2e5e127"
+},
+"candidate": {
+"title": "Magic Knight Rayearth 01-20 1080p NF WEB-DL AAC 2.0 H.264 MULTi-Mateus",
+"infoHash": "92a4d8252f7593f8233693d7cf795883f03f922c",
+"size": 28776280883,
+"seeders": 9,
+"host": "nyaa",
+"pubDate": "Mon, 19 Jan 2026 22:22:15 -0000",
+"date": "Mon, 19 Jan 2026 22:22:15 -0000",
+"guid": "https://nyaa.si/view/2066549",
+"isPack": false,
+"matchedEpisode": 1,
+"trusted": false
+},
+"groupListing": [],
+"manifest": {
+"infoHash": "92a4d8252f7593f8233693d7cf795883f03f922c",
+"name": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus",
+"files": [
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E01.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1484935205
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E02.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1454950363
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E03.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1460264005
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E04.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1452582988
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E05.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1480594347
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E06.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1451177129
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E07.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1450183759
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E08.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1441408978
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E09.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1482416364
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E10.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1472147510
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E11.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1469979907
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E12.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1453546985
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E13.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1455631402
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E14.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1475153893
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E15.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1462826518
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E16.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1438706316
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E17.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1449709672
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E18.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1012123020
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E19.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1465810582
+},
+{
+"path": "Magic.Knight.Rayearth.01-20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus/Magic.Knight.Rayearth.S01E20.1080p.NF.WEB-DL.AAC2.0.H.264.MULTi-Mateus.mkv",
+"length": 1436360526
+}
+]
+},
+"catalogReference": {
+"version": "animetosho-hash-anidb-v1",
+"url": "https://feed.animetosho.net/json?show=torrent&hash=92a4d8252f7593f8233693d7cf795883f03f922c",
+"status": "fetched",
+"json": "{\"is_seadex\":false,\"anidb_aid\":127,\"anidb_eid\":null,\"anidb_fid\":null,\"anidb_gid\":null,\"anidex_id\":null,\"article_title\":\"Nyaa\",\"article_url\":\"https://nyaa.si/view/2066549\",\"comment\":null,\"deleted\":false,\"files\":[],\"id\":589226,\"imdbid\":null,\"info_hash\":\"92A4D8252F7593F8233693D7CF795883F03F922C\",\"info_hash_v2\":null,\"is_batch\":true,\"is_dupe\":false,\"leechers\":2,\"magnet_uri\":\"magnet:?xt=urn:btih:SKSNQJJPOWJ7QIZWSPL466KYQPYD7ERM&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce\",\"nekobt_id\":null,\"num_files\":20,\"nyaa_id\":2066549,\"nyaa_subdom\":null,\"nzb_url\":null,\"primary_file_id\":null,\"seeders\":11,\"source\":\"nyaa\",\"source_id\":\"2066549\",\"status\":\"unknown\",\"timestamp\":1768861861,\"title\":\"Magic Knight Rayearth 01-20 1080p NF WEB-DL AAC 2.0 H.264 MULTi-Mateus\",\"tmdbid\":\"34158\",\"torrent_downloaded_count\":134,\"torrent_name\":\"Magic Knight Rayearth 01-20 1080p NF WEB-DL AAC 2.0 H.264 MULTi-Mateus\",\"torrent_url\":\"https://storage.animetosho.net/legacy_tosho/storage/torrents/92a/4d8252f7593f8233693d7cf795883f03f922c.torrent?filename=Magic+Knight+Rayearth+01-20+1080p+NF+WEB-DL+AAC+2.0+H.264+MULTi-Mateus.torrent\",\"tosho_id\":null,\"total_size\":28750509469,\"tvdb_season\":null,\"tvdbid\":71634,\"website_url\":\"https://anidb.net/anime/127\"}\n",
+"sha256": "88d597c6ecc809eb7e78653fbe82f94253148bb1f46e572ff2b2d97c644a0476"
+},
+"recorded": {
+"reason": "delivery_unproven",
+"verdict": "ambiguous",
+"selected": []
+}
+},
+"guardAikaSpecial": {
+"show": 4718,
+"attempt": 5,
+"run": "full-9a17c728",
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 4718,
+"idMal": 4718,
+"aliasOwners": [
+{
+"key": "agentaika|1|1",
+"id": 366,
+"episodes": 7,
+"year": 1997,
+"premiered": 19970425,
+"ended": 19990425,
+"format": "OVA",
+"native": "10uqb",
+"spellings": [
+"0"
+]
+},
+{
+"key": "aika|1|1",
+"id": 366,
+"episodes": 7,
+"year": 1997,
+"premiered": 19970425,
+"ended": 19990425,
+"format": "OVA",
+"native": "10uqb",
+"spellings": [
+"0"
+]
+}
+],
+"displayTitle": "AIKa: Special TRIAL",
+"title": "AIKa: Special TRIAL",
+"english": null,
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"AIKa: Special TRIAL",
+"Agent Aika Special",
+"Agent Aika Episode 4.5"
+],
+"titles": [
+"AIKa: Special TRIAL",
+"aika special trial",
+"Agent Aika Special",
+"agent aika special",
+"Agent Aika Episode 4.5",
+"agent aika episode 4 5",
+"agent aika episode 4 Vol.5",
+"agent aika episode 4 Vol. 5",
+"agent aika episode 4 Volume 5"
+],
+"mappingTitles": [],
+"format": "SPECIAL",
+"episodes": 1,
+"nextEpisode": 1,
+"latestAired": 1,
+"progress": 0,
+"mappedEpisode": null,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": null,
+"tvSlotEpisode": 4,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+4
+],
+"seasonHint": null,
+"extrasParentSeasonHint": null,
+"anidbAid": 280,
+"anidbEid": null,
+"episodeAirDate": null,
+"followingAirDate": null,
+"startAirDate": "1998-05-24T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": null,
+"weeklyRelease": null,
+"year": 1998,
+"duration": 10,
+"airing": false,
+"airingEvaluatedAt": 1793208063731,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-28",
+"rankingNow": 1793208063731,
+"evaluationYear": 2026,
+"mediaIsAdult": false,
+"mediaGenres": [
+"Ecchi"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [],
+"relatedTitles": [
+{
+"id": 366,
+"nodeType": "ANIME",
+"relationType": "SIDE_STORY",
+"format": "OVA",
+"episodes": 7,
+"year": 1997,
+"premiered": 19970425,
+"titles": [
+"AIKa",
+"Agent Aika"
+]
+}
+],
+"sequelChain": [],
+"mappingSha256": "04be6dbae68b48c24dde80d42b18ed2129d866b21381c8f49a48ffbd179b068a",
+"parentMappingSha256": null,
+"relationSnapshotSha256": "24729b02869428820b666fbdb4b7fd659e0f396c2cc9e6e4265e9c80364de527"
+},
+"candidate": {
+"title": "[Exiled-Destiny] Agent Aika",
+"infoHash": "e686924a3aa049d98e59251c06815b01dc21981e",
+"size": 3915360694,
+"seeders": null,
+"host": "animetosho",
+"pubDate": "2025-02-11T03:53:01Z",
+"date": "2025-02-11T03:53:01Z",
+"guid": "531365",
+"isPack": false,
+"matchedEpisode": 1,
+"trusted": false
+},
+"groupListing": [],
+"manifest": {
+"infoHash": "e686924a3aa049d98e59251c06815b01dc21981e",
+"name": "[Exiled-Destiny] Agent Aika",
+"files": [
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep04.5_(B031702F).mkv",
+"length": 356738657
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep02_(E137A9DA).mkv",
+"length": 355869512
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep03_(910DC098).mkv",
+"length": 355759876
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep01_(1A346B94).mkv",
+"length": 355930401
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep04_(3C894881).mkv",
+"length": 355838986
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep05_(2D99F4E0).mkv",
+"length": 355735401
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep06_(62A6D8E0).mkv",
+"length": 355808294
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_Ep07_(C872DEEC).mkv",
+"length": 355859491
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_R16_Virgin_Mission_Ep01_(D0E29AF3).mkv",
+"length": 355954901
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_R16_Virgin_Mission_Ep02_(87679379).mkv",
+"length": 355973720
+},
+{
+"path": "[Exiled-Destiny] Agent Aika/[Exiled-Destiny]_Agent_Aika_R16_Virgin_Mission_Ep03_(4C33C82A).mkv",
+"length": 355891455
+}
+]
+},
+"catalogReference": {
+"version": "animetosho-hash-anidb-v1",
+"url": "https://feed.animetosho.net/json?show=torrent&hash=e686924a3aa049d98e59251c06815b01dc21981e",
+"status": "fetched",
+"json": "{\"is_seadex\":false,\"anidb_aid\":280,\"anidb_eid\":null,\"anidb_fid\":null,\"anidb_gid\":1598,\"anidex_id\":null,\"article_title\":\"Nyaa\",\"article_url\":\"https://nyaa.si/view/1934078\",\"comment\":null,\"deleted\":false,\"files\":[],\"id\":531365,\"imdbid\":null,\"info_hash\":\"E686924A3AA049D98E59251C06815B01DC21981E\",\"info_hash_v2\":null,\"is_batch\":true,\"is_dupe\":false,\"leechers\":3,\"magnet_uri\":\"magnet:?xt=urn:btih:42DJESR2UBE5TDSZEUOANAK3AHOCDGA6&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce\",\"nekobt_id\":null,\"num_files\":11,\"nyaa_id\":1934078,\"nyaa_subdom\":null,\"nzb_url\":null,\"primary_file_id\":null,\"seeders\":5,\"source\":\"nyaa\",\"source_id\":\"1934078\",\"status\":\"unknown\",\"timestamp\":1739245981,\"title\":\"[Exiled-Destiny] Agent Aika\",\"tmdbid\":\"43249\",\"torrent_downloaded_count\":98,\"torrent_name\":\"[Exiled-Destiny] Agent Aika\",\"torrent_url\":\"https://storage.animetosho.net/legacy_tosho/storage/torrents/e68/6924a3aa049d98e59251c06815b01dc21981e.torrent?filename=%5BExiled-Destiny%5D+Agent+Aika.torrent\",\"tosho_id\":null,\"total_size\":3915360694,\"tvdb_season\":1,\"tvdbid\":80900,\"website_url\":null}\n",
+"sha256": "0f0e7c0769107f1b9b68d2084f9fa3dc0b198e9a3c30a7b63ef7744b204f89ce"
+},
+"recorded": {
+"reason": "over_size_band",
+"verdict": "ambiguous",
+"selected": []
+}
+},
+"guardHetaliaOva": {
+"show": 136137,
+"attempt": 2,
+"run": "full-9a17c728",
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 136137,
+"idMal": 48627,
+"aliasOwners": [
+{
+"key": "hetaliaworldstars|1|1",
+"id": 125351,
+"episodes": 12,
+"year": 2021,
+"premiered": 20210401,
+"ended": 20210617,
+"format": "ONA",
+"native": "87sz9",
+"spellings": [
+"0"
+],
+"reach": 12,
+"chain": []
+},
+{
+"key": "เฮตาเลียเวิลด์สตาร์ส|1|1",
+"id": 125351,
+"episodes": 12,
+"year": 2021,
+"premiered": 20210401,
+"ended": 20210617,
+"format": "ONA",
+"native": "87sz9",
+"spellings": [
+"0"
+],
+"reach": 12,
+"chain": []
+}
+],
+"displayTitle": "Hetalia World★Stars OVA",
+"title": "Hetalia World★Stars OVA",
+"english": null,
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"Hetalia World★Stars OVA",
+"เฮตาเลีย เวิลด์ สตาร์ส OVA"
+],
+"titles": [
+"Hetalia World★Stars OVA",
+"hetalia world stars ova"
+],
+"mappingTitles": [],
+"format": "OVA",
+"episodes": 3,
+"nextEpisode": 1,
+"latestAired": 3,
+"progress": 0,
+"mappedEpisode": null,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": null,
+"tvSlotEpisode": null,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+1
+],
+"seasonHint": null,
+"extrasParentSeasonHint": null,
+"anidbAid": 15804,
+"anidbEid": null,
+"episodeAirDate": null,
+"followingAirDate": null,
+"startAirDate": "2021-07-27T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": null,
+"weeklyRelease": null,
+"year": 2021,
+"duration": 5,
+"airing": false,
+"airingEvaluatedAt": 1793208063731,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-28",
+"rankingNow": 1793208063731,
+"evaluationYear": 2026,
+"mediaIsAdult": false,
+"mediaGenres": [
+"Comedy"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [
+"ヘタリア World★Stars 初収録新作エピソード OVA"
+],
+"relatedTitles": [
+{
+"id": 125351,
+"nodeType": "ANIME",
+"relationType": "PREQUEL",
+"format": "ONA",
+"episodes": 12,
+"year": 2021,
+"premiered": 20210401,
+"titles": [
+"Hetalia World★Stars",
+"Hetalia: World Stars",
+"黑塔利亚 World★Stars",
+"เฮตาเลีย เวิลด์ สตาร์ส"
+],
+"extras": [
+{
+"id": 5060,
+"year": 2009,
+"premiered": 20090124
+}
+]
+}
+],
+"sequelChain": [],
+"mappingSha256": "1293718386e1c2ffaa21c2ea26b3b0e18bf36228f73507d411316ebf33ab4edc",
+"parentMappingSha256": null,
+"relationSnapshotSha256": "a66e177c9a5fb5218ac4ceb260ada7ab4565ade0cd550a43903ac5c4397df960"
+},
+"candidate": {
+"title": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]",
+"infoHash": "20e78dbc793d4f0e3d77c1d36337f30e75ad6997",
+"size": 2692521550,
+"seeders": null,
+"host": "animetosho",
+"pubDate": "2021-08-09T20:06:01Z",
+"date": "2021-08-09T20:06:01Z",
+"guid": "329395",
+"isPack": false,
+"matchedEpisode": 1,
+"trusted": false
+},
+"groupListing": [
+"[Erai-raws] Hetalia - World Stars - 01 ~ 03 (Specials) [540p][Multiple Subtitle]",
+"[Erai-raws] Hetalia - World Stars - 01 ~ 12 [540p][Multiple Subtitle]",
+"[Erai-raws] Hetalia - World Stars - 10 [1080p][Multiple Subtitle].mkv",
+"[Erai-raws] Hetalia - World Stars - 11 [1080p][Multiple Subtitle].mkv",
+"[Erai-raws] Hetalia - World Stars - 12 END [1080p][Multiple Subtitle].mkv"
+],
+"manifest": {
+"infoHash": "20e78dbc793d4f0e3d77c1d36337f30e75ad6997",
+"name": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]",
+"files": [
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 01 [1080p][Multiple Subtitle].mkv",
+"length": 227090507
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 02 [1080p][Multiple Subtitle].mkv",
+"length": 232536708
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 03 [1080p][Multiple Subtitle].mkv",
+"length": 225915575
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 04 [1080p][Multiple Subtitle].mkv",
+"length": 226059387
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 05 [1080p][Multiple Subtitle].mkv",
+"length": 219507669
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 06 [1080p][Multiple Subtitle].mkv",
+"length": 218460411
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 07 [1080p][Multiple Subtitle].mkv",
+"length": 229179852
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 08 [1080p][Multiple Subtitle].mkv",
+"length": 222311712
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 09 [1080p][Multiple Subtitle].mkv",
+"length": 222407343
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 10 [1080p][Multiple Subtitle].mkv",
+"length": 216725125
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 11 [1080p][Multiple Subtitle].mkv",
+"length": 221979005
+},
+{
+"path": "[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]/[Erai-raws] Hetalia - World Stars - 12 [1080p][Multiple Subtitle].mkv",
+"length": 230348256
+}
+]
+},
+"catalogReference": {
+"version": "animetosho-hash-anidb-v1",
+"url": "https://feed.animetosho.net/json?show=torrent&hash=20e78dbc793d4f0e3d77c1d36337f30e75ad6997",
+"status": "fetched",
+"json": "{\"is_seadex\":false,\"anidb_aid\":15804,\"anidb_eid\":238835,\"anidb_fid\":null,\"anidb_gid\":14642,\"anidex_id\":null,\"article_title\":\"Nyaa\",\"article_url\":\"https://nyaa.si/view/1419143\",\"comment\":null,\"deleted\":false,\"files\":[],\"id\":329395,\"imdbid\":null,\"info_hash\":\"20E78DBC793D4F0E3D77C1D36337F30E75AD6997\",\"info_hash_v2\":null,\"is_batch\":true,\"is_dupe\":false,\"leechers\":4,\"magnet_uri\":\"magnet:?xt=urn:btih:EDTY3PDZHVHQ4PLXYHJWGN7TBZ2222MX&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=http%3A%2F%2Fanidex.moe%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.anirena.com%3A80%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce\",\"nekobt_id\":null,\"num_files\":12,\"nyaa_id\":1419143,\"nyaa_subdom\":null,\"nzb_url\":null,\"primary_file_id\":null,\"seeders\":6,\"source\":\"nyaa\",\"source_id\":\"1419143\",\"status\":\"unknown\",\"timestamp\":1628539561,\"title\":\"[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]\",\"tmdbid\":\"121301\",\"torrent_downloaded_count\":164,\"torrent_name\":\"[Erai-raws] Hetalia - World Stars - 01 ~ 12 [1080p][Multiple Subtitle]\",\"torrent_url\":\"https://storage.animetosho.net/legacy_tosho/storage/torrents/20e/78dbc793d4f0e3d77c1d36337f30e75ad6997.torrent?filename=%5BErai-raws%5D+Hetalia+-+World+Stars+-+01+~+12+%5B1080p%5D%5BMultiple+Subtitle%5D.torrent\",\"tosho_id\":null,\"total_size\":2692521550,\"tvdb_season\":1,\"tvdbid\":400245,\"website_url\":\"https://beta.erai-raws.info/anime-list/hetalia-world-stars/\"}\n",
+"sha256": "322207bcfce15aa70465c5fed5ae11cbb2b4a3e180174d158fe1c462bb97de97"
+},
+"recorded": {
+"reason": "delivery_unproven",
+"verdict": "ambiguous",
+"selected": []
+}
+},
+"guardYuruCampOva": {
+"show": 134413,
+"attempt": 1,
+"run": "failonly-309abe55",
+"target": {
+"builderVersion": "audit-target-v57",
+"anilistId": 134413,
+"idMal": 49026,
+"aliasOwners": [
+{
+"key": "yurucamp|1|1",
+"id": 98444,
+"episodes": 12,
+"year": 2018,
+"premiered": 20180104,
+"ended": 20180322,
+"format": "TV",
+"native": "83fah",
+"spellings": [
+"0~△",
+"0"
+],
+"reach": null,
+"chain": [
+104459,
+155908,
+184072
+]
+},
+{
+"key": "yurucamp|1|1",
+"id": 104459,
+"episodes": 13,
+"year": 2021,
+"premiered": 20210107,
+"ended": 20210401,
+"format": "TV",
+"native": "7vj75",
+"spellings": [
+"0"
+],
+"reach": null,
+"chain": [
+155908,
+184072
+],
+"later": true
+},
+{
+"key": "yurucamp|1|1",
+"id": 104460,
+"episodes": 1,
+"year": 2022,
+"premiered": 20220701,
+"ended": 20220701,
+"format": "MOVIE",
+"native": "6zrrn",
+"spellings": [
+"0f"
+],
+"later": true
+},
+{
+"key": "yurucamp|1|1",
+"id": 101206,
+"episodes": 3,
+"year": 2018,
+"premiered": 20180328,
+"ended": 20180725,
+"format": "OVA",
+"native": "83fah",
+"spellings": [
+"0f"
+]
+},
+{
+"key": "yurucamp|2|1",
+"id": 104459,
+"episodes": 13,
+"year": 2021,
+"premiered": 20210107,
+"ended": 20210401,
+"format": "TV",
+"native": "7vj75",
+"spellings": [
+"0"
+],
+"reach": null,
+"chain": [
+155908,
+184072
+]
+},
+{
+"key": "yurucamp|3|1",
+"id": 155908,
+"episodes": 12,
+"year": 2024,
+"premiered": 20240404,
+"ended": 20240620,
+"format": "TV",
+"native": "7wxrn",
+"spellings": [
+"0"
+],
+"reach": null,
+"chain": [
+184072
+]
+},
+{
+"key": "yurucamp|3|1",
+"id": 177007,
+"episodes": 3,
+"year": 2024,
+"premiered": 20240626,
+"ended": 20241023,
+"format": "OVA",
+"native": "2lo10",
+"spellings": [
+"0f"
+]
+},
+{
+"key": "yurucamp|4|1",
+"id": 184072,
+"episodes": null,
+"year": 2027,
+"format": "TV",
+"native": "83ym3",
+"spellings": [
+"0"
+],
+"reach": null,
+"chain": []
+}
+],
+"displayTitle": "Yuru Camp△ SEASON 2 OVA",
+"title": "Yuru Camp△ SEASON 2 OVA",
+"english": null,
+"enabled": true,
+"behind": 0,
+"listStatus": "PLANNING",
+"rawSearchTitles": [
+"Yuru Camp△ SEASON 2 OVA",
+"Yuru Camp△ SEASON 2 Specials"
+],
+"titles": [
+"Yuru Camp△ SEASON 2 OVA",
+"Yuru Camp△ OVA",
+"yuru camp△ season 2 ova",
+"yuru camp△ ova",
+"yuru camp△ ova 2nd Season",
+"yuru camp△ ova Season 2",
+"yuru camp△ ova S2",
+"yuru camp△ ova II",
+"Yuru Camp△ SEASON 2 Specials",
+"Yuru Camp△ Specials",
+"yuru camp△ season 2 specials",
+"yuru camp△ specials",
+"yuru camp△ specials 2nd Season",
+"yuru camp△ specials Season 2",
+"yuru camp△ specials S2",
+"yuru camp△ specials II"
+],
+"mappingTitles": [],
+"format": "OVA",
+"episodes": 2,
+"nextEpisode": 1,
+"latestAired": 2,
+"progress": 0,
+"mappedEpisode": null,
+"absoluteEpisode": null,
+"absoluteEpisodePrior": null,
+"chainEpisodes": null,
+"tvSlotEpisode": null,
+"episodeNumbering": null,
+"episodeOffset": null,
+"partHint": null,
+"allowedEpisodes": [
+1
+],
+"seasonHint": 2,
+"extrasParentSeasonHint": 2,
+"anidbAid": 12743,
+"anidbEid": null,
+"episodeAirDate": null,
+"followingAirDate": null,
+"startAirDate": "2021-05-25T15:00:00.000Z",
+"mappedSeason": null,
+"sceneNumbering": null,
+"episodeTitles": null,
+"weeklyRelease": null,
+"year": 2021,
+"duration": 5,
+"airing": false,
+"airingEvaluatedAt": 1793339618552,
+"airingTimeZone": "Europe/Berlin",
+"airingLocalDate": "2026-10-30",
+"rankingNow": 1793339618552,
+"evaluationYear": 2026,
+"mediaIsAdult": false,
+"mediaGenres": [
+"Comedy",
+"Slice of Life"
+],
+"airedAt": null,
+"groupScope": "autograb",
+"preferredGroup": null,
+"resolution": "1080",
+"nativeTitles": [
+"ゆるキャン△ SEASON 2 OVA"
+],
+"relatedTitles": [
+{
+"id": 104459,
+"nodeType": "ANIME",
+"relationType": "PARENT",
+"format": "TV",
+"episodes": 13,
+"year": 2021,
+"premiered": 20210107,
+"titles": [
+"Yuru Camp△ SEASON 2",
+"LAID-BACK CAMP SEASON2",
+"Yurucamp",
+"Yurukyan△",
+"摇曳露营△第二季",
+"摇曳露营△ 2",
+"โลลิตั้งแคมป์ ภาค 2",
+"แคมป์สบายสไตล์สาวๆ ภาค 2",
+"Laid-Back Camp Season 2"
+],
+"extras": []
+}
+],
+"sequelChain": [],
+"mappingSha256": "1d988795674f77f8f08e88e1aebf188993478dc1f7762a3042f9625af024d3c4",
+"parentMappingSha256": null,
+"relationSnapshotSha256": "5796971c3c29e4cf3425e58bfedadfd3629f0822a5171805a2b137ab514e5587"
+},
+"candidate": {
+"title": "[SavI0r] Yuru Camp△ (Laid-Back Camp) Seasons S1 + S2 + S3 + Movie + OVAs [BD][1080p][AV1][OPUS][Dual Audio]",
+"infoHash": "b0c8637e44373dad52f94b05cffa160f45b4919c",
+"size": 8160437862,
+"seeders": 40,
+"host": "nyaa",
+"pubDate": "Sat, 08 Nov 2025 16:46:17 -0000",
+"date": "Sat, 08 Nov 2025 16:46:17 -0000",
+"guid": "https://nyaa.si/view/2040388",
+"isPack": false,
+"matchedEpisode": 1,
+"trusted": false
+},
+"groupListing": [],
+"manifest": {
+"infoHash": "b0c8637e44373dad52f94b05cffa160f45b4919c",
+"name": "Yuru Camp△ (Laid-Back Camp)",
+"files": [
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Movie/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E04 - Laid-Back Camp The Movie [BD][1080p][AV1][OPUS].mkv",
+"length": 806198439
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E06 - Room Camp - Episode 2 So Many Mt. Fujis [BD][1080p][AV1][OPUS].mkv",
+"length": 19127639
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E07 - Room Camp - Episode 3 Mad Dash! Kawaguchi Lake Rally [BD][1080p][AV1][OPUS].mkv",
+"length": 35605176
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E08 - Room Camp - Episode 4 A Day in Shimarin's Life [BD][1080p][AV1][OPUS].mkv",
+"length": 21360924
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E09 - Room Camp - Episode 5 True Facts, Kachikachi Mountain [BD][1080p][AV1][OPUS].mkv",
+"length": 21293656
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E10 - Room Camp - Episode 6 Both of Us, Back in the Day [BD][1080p][AV1][OPUS].mkv",
+"length": 27213831
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E11 - Room Camp - Episode 7 Operation Houtou [BD][1080p][AV1][OPUS].mkv",
+"length": 19625481
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E12 - Room Camp - Episode 8 Lies Spread 'Round the World [BD][1080p][AV1][OPUS].mkv",
+"length": 20357142
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E13 - Room Camp - Episode 9 Shizunashi War II [BD][1080p][AV1][OPUS].mkv",
+"length": 15421405
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E14 - Room Camp - Episode 10 Scary Ice Caves [BD][1080p][AV1][OPUS].mkv",
+"length": 37183861
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E15 - Room Camp - Episode 11 End of the Journey [BD][1080p][AV1][OPUS].mkv",
+"length": 18651465
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E16 - Room Camp - Episode 12 Room Camp [BD][1080p][AV1][OPUS].mkv",
+"length": 14065142
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E17 - Room Camp Saunas and Grub and Three-Wheeler Bikes [BD][1080p][AV1][OPUS].mkv",
+"length": 83712890
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Heya Camp△ (Room Camp)/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E05 - Room Camp - Episode 1 The Mystery of Canned Tuna [BD][1080p][AV1][OPUS].mkv",
+"length": 17228601
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E01 - Room Camp - Episode 0 [BD][1080p][AV1][OPUS].mkv",
+"length": 31420636
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E02 - Tall-Tale Camp [BD][1080p][AV1][OPUS].mkv",
+"length": 28442659
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E03 - Survival Camp [BD][1080p][AV1][OPUS].mkv",
+"length": 72820684
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E18 - Traveling Shimarin [BD][1080p][AV1][OPUS].mkv",
+"length": 44573969
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E19 - Mystery Camp [BD][1080p][AV1][OPUS].mkv",
+"length": 34192726
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E20 - The Outclub's Room [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 49803154
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E21 - Rainy Camping [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 47548963
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/OVA/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S00E22 - Rin and Nadeshiko Go Spring Camping at Lake Inaga [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 81438553
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E01 - Mount Fuji and Curry Noodles [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 187667267
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E02 - Welcome to the Outdoor Activities Club! [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 171386196
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E03 - Mount Fuji and Relaxed Hot Pot Camp [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 130893070
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E04 - The Outdoor Activities Club and the Solo Camping Girl [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 127856337
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E05 - Two Camps, Two Campers' Views [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 128003234
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E06 - Meat and Fall Colors and the Mystery Lake [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 127866547
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E07 - A Night on the Lake Shore and Campers [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 102143590
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E08 - Exams, Caribou, Steamed Buns, Yum! [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 125746980
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E09 - A Night of Navigator Nadeshiko and Hot Spring Steam [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 113245766
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E10 - Clumsy Travelers and Camp Meetings [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 107849226
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E11 - Christmas Camp! [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 105958404
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 1/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S01E12 - Mount Fuji and the Laid-Back Camp Girls [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 123127078
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E01 - Curry Noodles Are the Best Travel Companion [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 184025967
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E02 - New Year's Solo Camper Girl [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 224387809
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E03 - Surprise Camping and Some Deep Thoughts [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 200290187
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E04 - What Are You Buying With Your Temp Job Money [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 170700480
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E05 - Caribou-kun and Lake Yamanaka [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 230287620
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E06 - Cape Ohmama in Winter [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 143685589
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E07 - Nadeshiko's Solo Camp Planning [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 183789713
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E08 - Camping Alone [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 178510784
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E09 - Winter's End and the Day of Departure [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 159474848
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E10 - The Izu Camp Trip Begins! [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 206748998
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E11 - Izu Camping!! On the Way [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 150099722
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E12 - Izu Camping!!! Birthdays! [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 179934411
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 2/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S02E13 - I'm Home [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 199870395
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E01 - Where Should We Go Next [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 204970322
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E02 - Mini Camping and Yard Camping [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 212880300
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E03 - We're Off! Land of Suspension Bridges [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 232648774
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E04 - Hatanagi Attack! Death Road From Hell [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 249227149
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E05 - Campfires and Beef Feasts [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 166598472
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E06 - See You Again Someday [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 233768374
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E07 - True or Embellished Retrospective Camping [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 199813305
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E08 - The Food Porn Begins!! [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 172058295
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E09 - Touring and Checking Out the Cherry Blossoms [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 264061498
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E10 - Chikuwa, Trains, Chiaki's Solo Camping [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 257920423
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E11 - Scenery From Way Back [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 226845019
+},
+{
+"path": "Yuru Camp△ (Laid-Back Camp)/Season 3/[SavI0r] Yuru Camp△ (Laid-Back Camp) - S03E12 - April 2nd Cherry Blossom Camp Trip [BD][1080p][AV1][OPUS][Dual Audio].mkv",
+"length": 219227680
+}
+]
+},
+"catalogReference": null,
+"recorded": {
+"reason": "delivery_unproven",
+"verdict": "ambiguous",
+"selected": [
+14
+]
+},
+"note": "catalog receipt dropped (1 MB); the guard holds without it"
 }
 }
