@@ -203,7 +203,7 @@ const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.j
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
 const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptions, standingBelowPending, TRANSIENT_ATTEMPT_REASONS, STRONGER_RELEASE_PENDING,
-  STRONGER_RELEASE_UNCOUNTED, uncountedSwarmStands } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+  STRONGER_RELEASE_UNCOUNTED, uncountedSwarmStands, belowUncounted } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
 // (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
@@ -4009,7 +4009,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
     standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
   const weakerThanUncounted = (/** @type {any} */ pickResult) => fallbackStands && fallback !== null && !weakerThanPending(replayedResults[fallback]) &&
-    standingBelowPending([standingRow(replayedResults[fallback])], standingRow(pickResult), standingOpts)
+    belowUncounted(standingRow(replayedResults[fallback]), standingRow(pickResult), standingOpts)
   const provenUpTo = (/** @type {number} */ count) => {
     if (!provenReturn || !sizeRefusedProven.size) return null
     const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(replayedResults[entry.index]))

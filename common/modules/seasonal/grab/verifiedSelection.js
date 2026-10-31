@@ -7,6 +7,7 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
 import { compareIdentityPrelude, compareStanding } from './sortEngine.js'
+import { detectResolution } from './releaseQuality.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate } from './candidateInspection.js'
 
@@ -278,6 +279,30 @@ export const STRONGER_RELEASE_UNCOUNTED = 'stronger_release_uncounted'
  */
 export async function uncountedSwarmStands (item, receipts, torrentPayload) {
   return !await ownTrackerMeasuredZero(item, receipts, torrentPayload)
+}
+
+/**
+ * The vertical resolution a release states: a tier the parse or the title names (detectResolution), else a frame size such as
+ * `1920x1080`. 0 when it states none.
+ * @param {any} row a standing row (`title`, `parsed`)
+ */
+function statedHeight (row) {
+  const tier = detectResolution(row?.title, row?.parsed)
+  if (tier) return Number(tier)
+  const frame = String(row?.title || '').match(/\b\d{3,4}\s*[x×]\s*(\d{3,4})\b/i)
+  return frame ? Number(frame[1]) : 0
+}
+
+/**
+ * v18: true when `row` (a release that verified with a counted swarm) is weaker than `uncounted` (the standing uncounted
+ * fallback): `standingBelowPending` ranks the uncounted one strictly above it, and the counted one states no higher resolution.
+ * The comparator's resolution term reads a tier only (`1080p`), so a frame size (`1920x1080`) reads as no resolution there; a
+ * release stating a higher resolution is never held for a lower one (B-Project S2 `(1920x1080 HEVC2 AAC) (Batch)` against
+ * `[BakedFish] ... [720p].mp4`). The one definition the walk and the strict report's replay both call.
+ * @param {any} uncounted standing row @param {any} row standing row @param {any} opts `standingOptions`
+ */
+export function belowUncounted (uncounted, row, opts) {
+  return standingBelowPending([uncounted], row, opts) && !(statedHeight(row) > statedHeight(uncounted))
 }
 
 /**
@@ -555,7 +580,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // v18: true when the unknown-swarm fallback stands and ranks strictly above `pickResult` on identity or standing.
   let unknownStands = false
   const weakerThanUncounted = (/** @type {any} */ pickResult) => unknownStands && !!unknownFallback && !weakerThanPending(unknownFallback.result) &&
-    standingBelowPending([standingRow(unknownFallback.result)], standingRow(pickResult), standingOpts)
+    belowUncounted(standingRow(unknownFallback.result), standingRow(pickResult), standingOpts)
   const provenSetAside = () => {
     if (!provenReturn || !sizeRefusedProven.size) return null
     const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(attempts[entry.index].result))

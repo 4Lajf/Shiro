@@ -104,6 +104,13 @@ const walk = (items, ledger, inspect = async r => verified(r)) => selectVerified
   // A stronger counted release after it also wins.
   const better = await walk([row('', '720', null), row('SubsPlease', '1080', 5)], STANDS)
   assert.equal(better.reason, 'verified_delivery')
+  // A frame size states a resolution too (replay of cabe6132, B-Project and Merc Storia): a named 720p release nobody counted
+  // never holds a no-name batch that states 1920x1080, which the comparator's tier term cannot read.
+  const named720 = { ...row('BakedFish', '720', null), title: '[BakedFish] Cobalt Journey - 01 [720p][AAC].mp4' }
+  const noName1080 = { ...row('', '', 4), title: 'Cobalt Journey 01-12 (1920x1080 HEVC2 AAC) (Batch)' }
+  const frame = await walk([named720, noName1080], STANDS)
+  assert.equal(frame.result.item.infoHash, noName1080.infoHash)
+  assert.equal(frame.reason, 'verified_delivery')
 }
 {
   // An own tracker measured it at zero: it does not stand, and the weaker counted release is delivered as before.
