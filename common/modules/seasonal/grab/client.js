@@ -654,6 +654,9 @@ async function processTargetBody (target, settings, opts, stats) {
     oversizeWalkProof: true,
     // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
     sizeOrdersOnly: true,
+    // A verified release whose swarm no tracker or peer could count, and that no tracker of its own measured at zero, outranks
+    // every weaker release (verifiedSelection.js v18): unknown seeders count normally.
+    uncountedStands: true,
     stopOnDeliverable: true,
     // A release the walk set aside for size whose files verified and whose swarm counted a seeder is its delivery when nothing
     // else counted delivers (verifiedSelection.js v16): big releases go last, never out.
