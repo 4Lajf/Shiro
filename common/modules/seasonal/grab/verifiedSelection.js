@@ -7,7 +7,7 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
 import { compareIdentityPrelude, compareStanding } from './sortEngine.js'
-import { detectResolution } from './releaseQuality.js'
+import { detectResolution, resolutionLadder } from './releaseQuality.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate } from './candidateInspection.js'
 
@@ -283,26 +283,45 @@ export async function uncountedSwarmStands (item, receipts, torrentPayload) {
 
 /**
  * The vertical resolution a release states: a tier the parse or the title names (detectResolution), else a frame size such as
- * `1920x1080`. 0 when it states none.
+ * `1920x1080`, else a tier glued to other words (`[BD_1080p]`, which `\b1080p\b` misses). 0 when it states none.
  * @param {any} row a standing row (`title`, `parsed`)
  */
 function statedHeight (row) {
-  const tier = detectResolution(row?.title, row?.parsed)
+  const tier = detectResolution(row?.title, row?.parseObject || row?.parsed)
   if (tier) return Number(tier)
-  const frame = String(row?.title || '').match(/\b\d{3,4}\s*[x×]\s*(\d{3,4})\b/i)
-  return frame ? Number(frame[1]) : 0
+  const title = String(row?.title || '')
+  const frame = title.match(/(?:^|[^0-9])\d{3,4}\s*[x×]\s*(\d{3,4})(?![0-9])/i)
+  if (frame) return Number(frame[1])
+  const glued = title.match(/(?:^|[^0-9a-z])(2160|1080|720|576|540|480)[pi](?![0-9a-z])/i)
+  return glued ? Number(glued[1]) : 0
 }
 
 /**
  * v18: true when `row` (a release that verified with a counted swarm) is weaker than `uncounted` (the standing uncounted
- * fallback): `standingBelowPending` ranks the uncounted one strictly above it, and the counted one states no higher resolution.
- * The comparator's resolution term reads a tier only (`1080p`), so a frame size (`1920x1080`) reads as no resolution there; a
- * release stating a higher resolution is never held for a lower one (B-Project S2 `(1920x1080 HEVC2 AAC) (Batch)` against
- * `[BakedFish] ... [720p].mp4`). The one definition the walk and the strict report's replay both call.
+ * fallback) on identity or standing (`standingBelowPending`), each row read with the resolution its name states. The
+ * comparator's resolution term reads a tier word only (`1080p`), so a frame size (`1920x1080`) or a glued tier (`[BD_1080p]`)
+ * read as no resolution and group standing decided alone: a named 720p MP4 held a no-name `(1920x1080 HEVC2 AAC) (Batch)`
+ * (replay of cabe6132), and Soredemo's `[Hi10]_..._[BD_1080p]` lost to Anime-Koi's 720p. The stated resolution is handed to the
+ * comparator as the row's parse, so the owner's order (resolution above group standing) holds with every other term as it
+ * was. And it is held only when both names state a resolution and the counted one's is no better (by the preferred
+ * resolution's ladder, else the higher): a name that states none may hide a better file (Naruto Shippuden Movie 2 `Bonds`
+ * held a `(1920x1080)` file, Yu-Gi-Oh! SEVENS `1-92 All Episodes` a `[BD 1080p]` one), and a stated better resolution is not
+ * traded for an uncounted lower one on a term above it (Kengan Ashura Part 2: the extras-entry term ranked an exact-title 720p
+ * MP4 above VARYG's 1080p WEB-DL of the same episodes, recorded walks of full-d4dac591).
  * @param {any} uncounted standing row @param {any} row standing row @param {any} opts `standingOptions`
  */
 export function belowUncounted (uncounted, row, opts) {
-  return standingBelowPending([uncounted], row, opts) && !(statedHeight(row) > statedHeight(uncounted))
+  const heightUncounted = statedHeight(uncounted)
+  const heightRow = statedHeight(row)
+  if (!heightUncounted || !heightRow) return false
+  const ladder = resolutionLadder(opts?.target?.resolution || opts?.settings?.resolution)
+  const rank = (/** @type {number} */ height) => ladder.length ? (ladder.includes(String(height)) ? ladder.indexOf(String(height)) : ladder.length) : -height
+  if (rank(heightRow) < rank(heightUncounted)) return false
+  const stated = (/** @type {any} */ r) => {
+    const height = statedHeight(r)
+    return height ? { ...r, parseObject: { ...(r?.parseObject || {}), video_resolution: `${height}p` } } : r
+  }
+  return standingBelowPending([stated(uncounted)], stated(row), opts)
 }
 
 /**

@@ -111,6 +111,20 @@ const walk = (items, ledger, inspect = async r => verified(r)) => selectVerified
   const frame = await walk([named720, noName1080], STANDS)
   assert.equal(frame.result.item.infoHash, noName1080.infoHash)
   assert.equal(frame.reason, 'verified_delivery')
+  // Soredemo's shape: a tier glued to the name (`[BD_1080p]`) is still 1080p, above a known group's 720p.
+  const glued = { ...row('Hi10', '', null), title: '[Hi10]_Cobalt_Journey_[BD_1080p]' }
+  const known720 = { ...row('Anime-Koi', '', 3), title: '[Anime-Koi] Cobalt Journey [h264-720p]' }
+  const soredemo = await walk([glued, known720], STANDS)
+  assert.equal(soredemo.result.item.infoHash, glued.infoHash)
+  assert.equal(soredemo.continuationReason, STRONGER_RELEASE_UNCOUNTED)
+  // A counted release whose name states no resolution is never held: it may hold a better file (Naruto Shippuden Movie 2 Bonds).
+  const unstated = { ...row('', '', 4), title: 'Cobalt Journey 1-12 All Episodes' }
+  const quiet = await walk([named720, unstated], STANDS)
+  assert.equal(quiet.result.item.infoHash, unstated.infoHash)
+  // Nor is one stating a better resolution, whatever ranks above resolution (Kengan Ashura Part 2's extras-entry term).
+  const better1080 = { ...row('VARYG', '', 5), title: 'COBALT JOURNEY S01 1080p NF WEB-DL DDP5.1 H 264-VARYG' }
+  const kengan = await walk([named720, better1080], STANDS)
+  assert.equal(kengan.result.item.infoHash, better1080.infoHash)
 }
 {
   // An own tracker measured it at zero: it does not stand, and the weaker counted release is delivered as before.
