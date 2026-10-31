@@ -432,7 +432,9 @@ async function enqueueNzbCandidate ({ item, target, event }) {
     category: usenet.category,
     nzbUrl,
     apikey: usenet.amenzbApiKey,
-    name: item.title || target.displayTitle
+    name: item.title || target.displayTitle,
+    // The files AutoGrab's screen proved (verifiedSelection.js `nzbSelection`): the client is handed an NZB of those alone.
+    ...(item.nzbSelection ? { selection: { files: [...(item.nzbSelection.files || [])], archive: item.nzbSelection.archive === true } } : {})
   })
 
   if (!res?.ok) {

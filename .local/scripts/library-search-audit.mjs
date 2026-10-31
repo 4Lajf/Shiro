@@ -249,7 +249,8 @@ if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
 }
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified, usenetFallbackUnconfirmed } =
+const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified,
+  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES } =
   await import('../../scripts/strict-usenet-fallback.mjs')
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
@@ -555,7 +556,12 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // release of lower standing (`uncountedStands`): unknown seeders count normally.
 // v49 (assigned by the coordinator): v52 with v40's rule (`uncountedStands`, verified-selection-v18).
 // v60: v59 with v49's change (walk v18: an uncounted verified release stands against weaker ones).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v60'
+// v36 (branch-only): v28 whose Usenet fallback reads each post's files as the walk reads a torrent's (nzb-fallback-files-v1,
+// `usenetFileProof`): the files prove the episode and decide the selection the post downloads, the selection is what the size
+// preference measures, and a post above it is ordered after every post that fits, never excluded.
+// v50: v44 with v36's files screen on top of v44's dead-hash lookups (nzb-fallback-v2-files-v1).
+// v62: v60 with v50's change (the NZB files screen).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v62'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5518,7 +5524,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   // asks nothing and records none.
   const fallback = walk => usenetFallback && !dry
     ? runUsenetFallback({ walk, items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, ledger, confirmExists,
-      fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null })
+      fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null,
+      screenVersion: USENET_FALLBACK_PROFILES[STRICT_AUTOGRAB_PROFILE_VERSION] })
     : undefined
   // A failed optional search does not prevent inspecting an existing candidate. A corrupt
   // source receipt still does; only a fully proved live delivery may settle degraded search.
@@ -5673,7 +5680,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v60')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v62')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v18')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

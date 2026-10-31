@@ -161,15 +161,15 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
   const audit = read('.local/scripts/library-search-audit.mjs')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v60'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v62'"))
   assert.equal(audit.match(/oversizeProvenReturn: true/g)?.length, 1)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
   // v43 is v34 with v30's NZB fallback; v47 is v46 with v35's delivery selector; v41 is v44 with catalog filing; v52 is v47 with it.
-  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60'], 'only v34, v43, v44, v46, v47, v41, v52, v37, v59, v40, v49 and v60 replay the proven-oversize return')
+  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62'], 'only v34, v43, v44, v46, v47, v41, v52, v37, v59, v40, v49, v60, v50 and v62 replay the proven-oversize return')
   for (const name of proven) {
-    const walk = ['all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60'].includes(name) ? 'verified-selection-v18' : 'verified-selection-v17'
+    const walk = ['all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v62'].includes(name) ? 'verified-selection-v18' : 'verified-selection-v17'
     assert.ok(profiles.find(([, n]) => n === name)[2].includes(`version: '${walk}'`))
   }
   assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),

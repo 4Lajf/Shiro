@@ -59,4 +59,27 @@ const early = await downloadNzb({ nzb: nzb('[1/1] - "x.exe" yEnc (1/1)'), destDi
 assert.equal(early.reason, 'unsafe_file')
 assert.match(early.detail, /x\.exe/)
 
+/**
+ * A selection (AutoGrab's proven episode files, NZB indexes) replaces "the largest file": the selected files are the payload, PAR2
+ * left out, and every gate runs over all of them before anything is fetched.
+ */
+const post = (subjects) => `<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">${subjects.map((subject, i) =>
+  `<file poster="x@y.z" date="1700000000" subject="${subject.replace(/"/g, '&quot;')}"><groups><group>a.b.test</group></groups>` +
+  `<segments><segment bytes="${i === 0 ? 900 : 100}" number="1">m${i}@news</segment></segments></file>`).join('')}</nzb>`
+const pack = post(['[1/5] - "Show - 02.mkv" yEnc (1/1)', '[2/5] - "Show - 01.mkv" yEnc (1/1)', '[3/5] - "Show - 01.par2" yEnc (1/1)',
+  '[4/5] - "Show - 01.rar" yEnc (1/1)', '[5/5] - "Show - 01.scr" yEnc (1/1)'])
+const selected = [
+  ['the episode file and its repair set, not the largest file', [1, 2], 'no_provider'],
+  ['an archive among the selection', [1, 3], 'needs_extraction'],
+  ['an unsafe file among the selection', [1, 4], 'unsafe_file'],
+  ['an index the NZB does not hold', [1, 9], 'bad_nzb'],
+  ['repair data alone', [2], 'bad_nzb']
+]
+for (const [name, selectedFiles, want] of selected) {
+  const result = await downloadNzb({ nzb: pack, destDir: '.', server: {}, selectedFiles })
+  assert.equal(result.reason, want, `${name}: expected ${want}, got ${result.reason}`)
+}
+const unsafeFirst = await downloadNzb({ nzb: pack, destDir: '.', server: { host: 'news.example' }, selectedFiles: [1, 4] })
+assert.equal(unsafeFirst.reason, 'unsafe_file', 'refused before any connection, the safe file included')
+
 console.log('usenetFetch: all checks passed')

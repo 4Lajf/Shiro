@@ -16,6 +16,7 @@ import Debug from 'debug'
 import { NntpConnection } from './nntp.js'
 import { decodeYenc } from './yenc.js'
 import { isDangerousTorrentFileName, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
+import { parseNzb, fileNameFromSubject, isPar2Name } from '@/modules/seasonal/grab/nzbManifest.js'
 
 const debug = Debug('ui:seasonal:usenetFetch')
 
@@ -23,60 +24,11 @@ const debug = Debug('ui:seasonal:usenetFetch')
 const DEFAULT_CONNECTIONS = 8
 
 /**
- * @typedef {Object} NzbSegment
- * @property {number} number
- * @property {number} bytes
- * @property {string} messageId
+ * @typedef {import('@/modules/seasonal/grab/nzbManifest.js').NzbFile} NzbFile
  */
 
-/**
- * @typedef {Object} NzbFile
- * @property {string} subject
- * @property {string[]} groups
- * @property {NzbSegment[]} segments
- */
-
-/**
- * Parse an NZB into files and segments.
- *
- * Hand-rolled rather than pulled from a DOM parser: this runs in the Electron main
- * process where there is no DOM, and an NZB is a flat, predictable document.
- * @param {string} xml
- * @returns {NzbFile[]}
- */
-export function parseNzb (xml) {
-  /** @type {NzbFile[]} */
-  const files = []
-  const fileRe = /<file\b([^>]*)>([\s\S]*?)<\/file>/gi
-  let m
-  while ((m = fileRe.exec(xml))) {
-    const attrs = m[1]
-    const inner = m[2]
-    const subject = decodeEntities(/subject="([^"]*)"/i.exec(attrs)?.[1] || '')
-    const groups = [...inner.matchAll(/<group>([^<]+)<\/group>/gi)].map((g) => g[1].trim())
-    /** @type {NzbSegment[]} */
-    const segments = []
-    const segRe = /<segment\b([^>]*)>([^<]*)<\/segment>/gi
-    let s
-    while ((s = segRe.exec(inner))) {
-      const number = Number(/number="(\d+)"/i.exec(s[1])?.[1] || 0)
-      const bytes = Number(/bytes="(\d+)"/i.exec(s[1])?.[1] || 0)
-      const messageId = decodeEntities(s[2].trim())
-      if (messageId) segments.push({ number, bytes, messageId })
-    }
-    segments.sort((a, b) => a.number - b.number)
-    if (segments.length) files.push({ subject, groups, segments })
-  }
-  return files
-}
-
-/** @param {string} s */
-function decodeEntities (s) {
-  return String(s)
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-}
+// The parser is shared with AutoGrab's NZB screen, which proves and selects a post by the same file names this writes.
+export { parseNzb, fileNameFromSubject }
 
 /**
  * The file an NZB is actually for.
@@ -93,47 +45,70 @@ export function pickPayloadFile (files) {
 }
 
 /**
- * Name to write on disk. The subject is a human sentence; the filename inside it is
- * conventionally quoted. Falls back to the yEnc header, which is authoritative.
- * @param {string} subject
- */
-export function fileNameFromSubject (subject) {
-  const quoted = /"([^"]+)"/.exec(subject)?.[1]
-  if (quoted) return quoted.trim()
-  const bare = /\b([\w.\-+()[\]' ]+\.(?:mkv|mp4|avi|par2|rar|7z|zip))\b/i.exec(subject)?.[1]
-  return bare ? bare.trim() : ''
-}
-
-/**
  * Download one NZB to disk.
+ *
+ * Without `selectedFiles` the payload is the post's largest non-PAR2 file. With it (NZB file indexes: the episode's files AutoGrab's
+ * screen proved, `nzbSelectionByNames`), exactly those files, PAR2 volumes left out (nothing here repairs), each written beside the
+ * others; `path` is the first.
  *
  * @param {{
  *   nzb: string,
  *   destDir: string,
  *   server: { host: string, port?: number, tls?: boolean, user?: string, pass?: string, connections?: number },
+ *   selectedFiles?: number[],
  *   onProgress?: (p: { received: number, total: number, done: number, segments: number }) => void,
  *   signal?: { aborted: boolean }
  * }} opts
- * @returns {Promise<{ ok: true, path: string, bytes: number } | { ok: false, reason: string, detail: string, missing?: number }>}
+ * @returns {Promise<{ ok: true, path: string, paths: string[], bytes: number } | { ok: false, reason: string, detail: string, missing?: number }>}
  */
 export async function downloadNzb (opts) {
   const files = parseNzb(opts.nzb)
   if (!files.length) {
     return { ok: false, reason: 'bad_nzb', detail: 'The NZB contained no files.' }
   }
-  const file = pickPayloadFile(files)
-  if (!file) {
+  const selected = Array.isArray(opts.selectedFiles) ? opts.selectedFiles.map((index) => files[index]) : null
+  if (selected?.some((f) => !f)) {
+    return { ok: false, reason: 'bad_nzb', detail: 'The NZB does not hold the selected files.' }
+  }
+  const payload = selected
+    ? selected.filter((f) => !isPar2Name(fileNameFromSubject(f.subject)))
+    : [pickPayloadFile(files)].filter(Boolean)
+  if (!payload.length) {
     return { ok: false, reason: 'bad_nzb', detail: 'The NZB contained only repair volumes.' }
   }
   // Obfuscated posts are common and only resolve after extraction, which we do not do.
-  if (/\.(?:rar|7z|zip|001)\b/i.test(file.subject)) {
+  if (payload.some((file) => /\.(?:rar|7z|zip|001)\b/i.test(file.subject))) {
     return {
       ok: false,
       reason: 'needs_extraction',
       detail: 'This release is packed in an archive, which needs a download client to extract.'
     }
   }
+  // Every name is cleared before the first byte of any of them is fetched (the per-file gate below repeats it at write time).
+  const unsafe = payload.map((file) => path.basename(fileNameFromSubject(file.subject) || '')).filter((name) => name && isDangerousTorrentFileName(name))
+  if (unsafe.length) {
+    debug(`blocked unsafe NZB payload: ${unsafe.join(', ')}`)
+    return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage(unsafe) }
+  }
+  /** @type {string[]} */
+  const paths = []
+  let bytes = 0
+  for (const file of payload) {
+    const one = await downloadNzbFile(file, payload.length > 1 ? { ...opts, onProgress: undefined } : opts)
+    if (!one.ok) return one
+    paths.push(one.path)
+    bytes += one.bytes
+  }
+  return { ok: true, path: paths[0], paths, bytes }
+}
 
+/**
+ * Fetch, check and write one posted file.
+ * @param {NzbFile} file
+ * @param {Parameters<typeof downloadNzb>[0]} opts
+ * @returns {Promise<{ ok: true, path: string, bytes: number } | { ok: false, reason: string, detail: string, missing?: number }>}
+ */
+async function downloadNzbFile (file, opts) {
   /**
    * The same content gate torrents get, applied before a single byte is fetched.
    *
