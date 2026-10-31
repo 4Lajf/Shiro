@@ -48,6 +48,7 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v24: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v28: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v34: NZB_FALLBACK_VERSION,
+  all_content_verified_selection_v40: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v30: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v43: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v44: NZB_FALLBACK_DEAD_HASH_VERSION,
@@ -57,7 +58,9 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v41: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v52: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v37: NZB_FALLBACK_DEAD_HASH_VERSION,
-  all_content_verified_selection_v59: NZB_FALLBACK_DEAD_HASH_VERSION })
+  all_content_verified_selection_v59: NZB_FALLBACK_DEAD_HASH_VERSION,
+  all_content_verified_selection_v49: NZB_FALLBACK_DEAD_HASH_VERSION,
+  all_content_verified_selection_v60: NZB_FALLBACK_DEAD_HASH_VERSION })
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 /** Profiles whose fallback asks about the pool's dead torrents (screen v2). */
 export const usenetFallbackDeadHashLookups = profileVersion => USENET_FALLBACK_PROFILES[String(profileVersion)] === NZB_FALLBACK_DEAD_HASH_VERSION

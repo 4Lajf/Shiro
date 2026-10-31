@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import { selectVerifiedRelease, setAsideDownloadBytes, provenSetAsideAttempt, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION }
   from '../common/modules/seasonal/grab/verifiedSelection.js'
 
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v18')
 const GiB = 1024 ** 3
 // An in-band pick measured by its selected files (pick.js `selectedFilesSize`): Standard is 1.5 GiB per 24 minutes.
 const BAND = Object.freeze({ ceiling: 'standard', units: 'binary', episodeMinutes: 24, pending: false })
@@ -161,14 +161,17 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
   const audit = read('.local/scripts/library-search-audit.mjs')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v59'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v60'"))
   assert.equal(audit.match(/oversizeProvenReturn: true/g)?.length, 1)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
   // v43 is v34 with v30's NZB fallback; v47 is v46 with v35's delivery selector; v41 is v44 with catalog filing; v52 is v47 with it.
-  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59'], 'only v34, v43, v44, v46, v47, v41, v52, v37 and v59 replay the proven-oversize return')
-  for (const name of proven) assert.ok(profiles.find(([, n]) => n === name)[2].includes("version: 'verified-selection-v17'"))
+  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60'], 'only v34, v43, v44, v46, v47, v41, v52, v37, v59, v40, v49 and v60 replay the proven-oversize return')
+  for (const name of proven) {
+    const walk = ['all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60'].includes(name) ? 'verified-selection-v18' : 'verified-selection-v17'
+    assert.ok(profiles.find(([, n]) => n === name)[2].includes(`version: '${walk}'`))
+  }
   assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")
 }

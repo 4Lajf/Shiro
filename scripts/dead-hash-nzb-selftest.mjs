@@ -116,6 +116,8 @@ await ok('profiles v30, v43, v44 and v47 ask; v28 and v34 records keep the v1 sh
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v52'), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v37'), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v59'), true)
+  assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v49'), true)
+  assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v60'), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v28'), false)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v34'), false)
   const record = await probe({ deadHashes: null })
