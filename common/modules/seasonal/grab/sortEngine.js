@@ -28,8 +28,8 @@ import { parseEpisodeField } from './episodeField.js'
 import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpan, stripReleaseNoise, stripSeasonWords } from './titleNormalize.js'
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
-import { foldGroup, foldGroupFamily } from './groupFold.js'
-import { FANSUB_GROUPS } from './fansubGroups.js'
+import { foldGroupFamily } from './groupFold.js'
+import { groupStandingRank } from './knownGroup.js'
 import {
   scoreSeedHealth,
   detectCodec,
@@ -571,30 +571,18 @@ export function compareIdentityPrelude (a, b, opts = {}) {
 }
 
 /**
- * The named simulcast rippers: known groups whether or not fansubdb lists them (it lists fansubs only). The search modal's
- * ripper slots (`variety.js`) name the same ones.
- */
-export const KNOWN_RIPPERS = Object.freeze(['subsplease', 'horriblesubs', 'erairaws', 'asw', 'ember'])
-const KNOWN_GROUP_KEYS = new Set([...[...FANSUB_GROUPS].map(foldGroup), ...KNOWN_RIPPERS].filter(Boolean))
-
-/** Group names that name nobody. */
-const NO_NAME_GROUP_KEYS = new Set(['nogroup', 'anonymous', 'unknown', 'none'])
-
-/**
- * Group standing, the modal's three levels (`groupStandingRank` in the search modal's knownGroup.js): 2 = a known group (a
- * fansubdb group, or a named simulcast ripper), 1 = any other named group, 0 = no-name (no group, or No Group / Anonymous /
- * Unknown / none). The middle level keeps a named encoder (VARYG, a BD remuxer nobody lists) above an anonymous upload. A row
- * may state it itself (`knownGroup: true` is 2, `false` is at most 1). Per row, so the order it feeds stays transitive.
+ * Group standing, the search modal's definition (`groupStandingRank`, knownGroup.js, the one list both read): 2 = a known group
+ * (the fansub list, or a named simulcast ripper), 1 = any other named group, 0 = no name (no group, No Group, Anonymous,
+ * Unknown, none, N/A). The middle level keeps a named encoder (VARYG, a BD remuxer nobody lists) above an anonymous upload. A
+ * row may state it itself: `knownGroup: true` is 2, `false` is 0. Per row, so the order it feeds stays transitive.
  *
  * @param {any} r
  * @returns {0 | 1 | 2}
  */
 export function knownGroupRank (r) {
-  const key = foldGroup(releaseGroupKey(r))
-  const named = key && !NO_NAME_GROUP_KEYS.has(key) ? 1 : 0
   if (r?.knownGroup === true) return 2
-  if (r?.knownGroup === false) return named
-  return named && KNOWN_GROUP_KEYS.has(key) ? 2 : named
+  if (r?.knownGroup === false) return 0
+  return groupStandingRank(r)
 }
 
 /**
