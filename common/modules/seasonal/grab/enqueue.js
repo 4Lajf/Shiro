@@ -10,6 +10,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash } from './torrentId.js'
 import { resolveVerifiedTorrentStagePayload, validateTorrentPayloadInfoHash } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
+import { nzbApiKeyFor } from './usenetIndexers.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
@@ -431,7 +432,8 @@ async function enqueueNzbCandidate ({ item, target, event }) {
     password: usenet.clientApiKey,
     category: usenet.category,
     nzbUrl,
-    apikey: usenet.amenzbApiKey,
+    // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.
+    apikey: nzbApiKeyFor(nzbUrl, usenet) || undefined,
     name: item.title || target.displayTitle,
     // The files AutoGrab's screen proved (verifiedSelection.js `nzbSelection`): the client is handed an NZB of those alone.
     ...(item.nzbSelection ? { selection: { files: [...(item.nzbSelection.files || [])], archive: item.nzbSelection.archive === true } } : {})

@@ -78,8 +78,8 @@ export function mapNewznabItem (row, host) {
   }
 }
 
-export const AMENZB_BASE = 'https://amenzb.moe'
-export const ANINZB_BASE = 'https://aninzb.moe'
+// One list of indexer hosts for the app, the main process and the harness (usenetIndexers.js).
+export { AMENZB_BASE, ANINZB_BASE } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
 /**
  * Build the Newznab search URL for a target. Shared so the harness cannot drift from

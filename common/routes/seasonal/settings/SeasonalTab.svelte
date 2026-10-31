@@ -801,6 +801,19 @@
         <label for="seasonal-aninzb">{settings.seasonal.usenet.aninzb !== false ? 'On' : 'Off'}</label>
       </div>
     </SettingCard>
+
+    <SettingCard title="aninzb API key" description="Optional. Your own aninzb key, sent to aninzb only. Leave empty to search without one.">
+      <input
+        type="password"
+        class="form-control bg-dark w-400 mw-full text-truncate"
+        placeholder="aninzb API key"
+        value={settings.seasonal.usenet.aninzbApiKey || ''}
+        on:change={(e) => {
+          settings.seasonal.usenet = { ...settings.seasonal.usenet, aninzbApiKey: e.currentTarget.value.trim() }
+          persist()
+        }}
+      />
+    </SettingCard>
   {/if}
 
   <h5 class="mt-30 mb-10 font-weight-bold">Continue Watching</h5>

@@ -14,6 +14,7 @@
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
   import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
+  import { nzbApiKeyFor } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -1202,7 +1203,7 @@
       try {
         direct = await SEASONAL.downloadNzbDirect({
           nzbUrl,
-          apikey: usenet.amenzbApiKey,
+          apikey: nzbApiKeyFor(nzbUrl, usenet) || undefined,
           provider: usenet.provider,
           destDir: $settings.torrentPath || undefined
         })
@@ -1227,7 +1228,7 @@
           password: usenet.clientApiKey,
           category: usenet.category,
           nzbUrl,
-          apikey: usenet.amenzbApiKey,
+          apikey: nzbApiKeyFor(nzbUrl, usenet) || undefined,
           name: result.title
         })
         if (res?.ok) {

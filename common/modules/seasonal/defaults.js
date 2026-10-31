@@ -126,7 +126,8 @@ export const DEFAULT_SEASONAL = {
    *   clientUsername?: string,
    *   category: string,
    *   amenzbApiKey: string,
-   *   aninzb: boolean
+   *   aninzb: boolean,
+   *   aninzbApiKey: string
    * }}
    */
   usenet: {
@@ -143,6 +144,9 @@ export const DEFAULT_SEASONAL = {
     category: '',
     amenzbApiKey: '',
     aninzb: true,
+    // The user's own aniNZB key (optional: aniNZB searches without one). Each indexer's key is sent to that indexer only
+    // (grab/usenetIndexers.js).
+    aninzbApiKey: '',
     /**
      * NNTP account for the built-in downloader.
      *

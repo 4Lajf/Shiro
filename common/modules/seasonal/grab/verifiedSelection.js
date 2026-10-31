@@ -10,6 +10,7 @@ import { compareIdentityPrelude, compareStanding } from './sortEngine.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
+import { isUsenetIndexer } from './usenetIndexers.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in band survives — the smallest live one, or one
 // within 1.25x of it for a named health reason (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each
@@ -865,7 +866,9 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     result = { ...result, item: listedCandidate(listedFiles ? { ...row, listedFiles } : row, titles) }
     const matchedEpisode = result.pick?.winner?.matchedEpisode
     const files = fileProof ? nzbDeliveryInspection(result.item, target, { matchedEpisode, manifest }) : undefined
-    let refusal = listingRefusal(result.item, target, { matchedEpisode, ...(fileProof ? { filesVerdict: files?.verdict ?? null } : {}) })
+    // An indexer's post (ameNZB, aniNZB) has no Anime Tosho file list to fall back on: its own NZB's files prove it, or nothing does.
+    const filesVerdict = files?.verdict ?? (isUsenetIndexer(row.host) ? 'unproven' : null)
+    let refusal = listingRefusal(result.item, target, { matchedEpisode, ...(fileProof ? { filesVerdict } : {}) })
     // The selection a proven post downloads, measured as the walk measures a pack's (`selectedFilesSizeVerdict`).
     const sizeVerdict = files && !refusal ? nzbSelectionSizeVerdict(result.pick?.selectedFilesSize, files) : null
     // Under `sizeOrdersOnly` a selection nobody could measure keeps the post's own outcome, as in the walk.
@@ -995,8 +998,11 @@ export async function screenNzbFallback ({ walk, items, target, settings, ledger
     .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
   // v2: the NZBs Anime Tosho posted of the dead torrents the pool holds none of (`deadHashNzbRows`), screened like the pool's own. A
   // screen that asked about any keeps its result, even an empty one: those answers are part of what it decided on.
+  // An indexer's NZB of a dead torrent carries no file list of its own: it may join only a screen that reads the NZB's files.
+  const ownManifest = ledger?.usenetFileProof === true && typeof fetchNzbManifest === 'function'
   const lookup = typeof lookupHash === 'function'
-    ? await deadHashNzbRows(items, deadTorrentHashes(deadHashes, walk.attempts).filter((hash) => !disqualified.has(hash)), lookupHash)
+    ? await deadHashNzbRows(items, deadTorrentHashes(deadHashes, walk.attempts).filter((hash) => !disqualified.has(hash)), lookupHash,
+      { ownManifest })
     : { asked: 0, rows: [] }
   const added = lookup.rows
   const ended = (/** @type {string} */ reason, /** @type {any} */ terminalResult = null) => lookup.asked
@@ -1038,19 +1044,29 @@ export function deadTorrentHashes (skips, attempts = []) {
  * record is asked (`lookupHash(hash)`: the mapped row, the request `toshoByHash` makes). One bound to that hash, carrying an NZB and the
  * torrent's file list, becomes its NZB row (`nzbVariant`). Nothing here delivers: the screen still proves, deletion-checks and trusts
  * each row as it does the pool's own NZBs.
+ *
+ * `lookupHash` may also answer an indexer's NZB of the torrent (ameNZB / aniNZB `info_hash=`, usenetIndexers.js `indexerHashRows`):
+ * already an NZB row, stating that hash, with no file list. It is kept only with `ownManifest` (the screen reads the NZB's own files,
+ * `usenetFileProof`), which then proves it or refuses it (`screenNzbDelivery`).
  * @param {any[]} items
  * @param {string[]} hashes
  * @param {(hash: string) => Promise<any>} lookupHash
+ * @param {{ ownManifest?: boolean }} [opts]
  * @returns {Promise<{ asked: number, rows: any[] }>}
  */
-export async function deadHashNzbRows (items, hashes, lookupHash) {
+export async function deadHashNzbRows (items, hashes, lookupHash, { ownManifest = false } = {}) {
   const covered = new Set((Array.isArray(items) ? items : []).filter((item) => item?.kind === 'nzb')
     .map((item) => String(item.infoHash || '').toLowerCase()))
   const asked = hashes.filter((hash) => !covered.has(hash)).slice(0, MAX_DEAD_HASH_NZB_LOOKUPS)
   const rows = []
   for (const hash of asked) {
     const row = await Promise.resolve().then(() => lookupHash(hash)).catch(() => null)
-    if (!row?.nzbUrl || String(row.infoHash || '').toLowerCase() !== hash || row.listedFiles?.infoHash !== hash) continue
+    if (!row?.nzbUrl || String(row.infoHash || '').toLowerCase() !== hash) continue
+    if (row.kind === 'nzb' && isUsenetIndexer(row.host)) {
+      if (ownManifest) rows.push(row)
+      continue
+    }
+    if (row.listedFiles?.infoHash !== hash) continue
     rows.push(nzbVariant(row))
   }
   return { asked: asked.length, rows }

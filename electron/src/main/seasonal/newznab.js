@@ -4,6 +4,7 @@
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
 import { parseNewznabXml, mapNewznabItem, newznabSearchUrl } from './newznabParse.js'
+import { nzbIndexerOf } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
 export { AMENZB_BASE, ANINZB_BASE } from './newznabParse.js'
 
@@ -44,13 +45,16 @@ export async function searchNewznab (opts) {
 
 /**
  * Fetch NZB XML body from a Newznab get link / nzb url.
+ *
+ * The key is appended only for the indexer's own host (usenetIndexers.js `nzbIndexerOf`): an NZB of any other host (Anime Tosho's)
+ * is fetched without it, so a caller handing over the wrong key cannot send it there.
  * @param {string} url
  * @param {string} [apikey]
  */
 export async function fetchNzbContent (url, apikey) {
   let u = String(url || '')
   if (!u) throw new Error('missing nzb url')
-  if (apikey && !/[?&]apikey=/.test(u)) {
+  if (apikey && nzbIndexerOf(u) && !/[?&]apikey=/.test(u)) {
     u += (u.includes('?') ? '&' : '?') + `apikey=${encodeURIComponent(apikey)}`
   }
   return fetchText(u)
