@@ -657,7 +657,7 @@
 
   <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
   <p class="text-muted mb-15 font-size-13">
-    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. Shiru finds NZBs and hands them to SABnzbd or NZBGet — it does not talk to Usenet servers itself.
+    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. With a Usenet provider account, Shiru downloads an NZB itself over its built-in downloader; releases that need repair or extraction go to SABnzbd or NZBGet if you set one up.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}

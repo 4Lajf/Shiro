@@ -13,6 +13,9 @@
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
+  import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
+  import { isNamedRipper } from '@/modules/seasonal/grab/knownGroup.js'
+  import { ladderSectionLabel, packEpisodeSize, scrapeableHash } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
   init(true)
@@ -134,6 +137,14 @@
   termMapping['[RAW]'] = termMapping[' RAW ']
   termMapping.UNCENSORED = { text: 'Uncensored', color: 'var(--octonary-color)' }
   termMapping.UNCENSOR = termMapping.UNCENSORED
+  // The web source a release states (owner C10: "colour-coded tags (HEVC, WEBRip...)"):
+  // WEB-DL is the service's own file, WEBRip a capture of its stream.
+  termMapping['WEB-DL'] = { text: 'WEB-DL', color: 'var(--septenary-color)' }
+  termMapping.WEBDL = termMapping['WEB-DL']
+  termMapping['WEB DL'] = termMapping['WEB-DL']
+  termMapping.WEBRIP = { text: 'WEBRip', color: 'var(--septenary-color)' }
+  termMapping['WEB-RIP'] = termMapping.WEBRIP
+  termMapping['WEB RIP'] = termMapping.WEBRIP
 
   /**
    * @param {Object} search
@@ -380,8 +391,26 @@
   /** @type {((r: any) => Promise<void>) | null} Ask AnimeTosho about this one release. */
   export let findLinks = null
 
+  /** @type {((r: any) => Promise<void>) | null} Scrape this one release's seeders (badge click). */
+  export let scrapeRow = null
+
   /** Per-card, so one row's lookup does not disable every other row's button. */
   let finding = false
+  let checkingSeeders = false
+  $: canScrape = typeof scrapeRow === 'function' && !!scrapeableHash(result)
+  async function onSeederBadge () {
+    if (!canScrape || checkingSeeders) return
+    checkingSeeders = true
+    try { await scrapeRow(result) } finally { checkingSeeders = false }
+  }
+
+  // The ladder section that placed this row (owner C10: "badges per section with colours").
+  $: sectionLabel = type === 'error' ? '' : ladderSectionLabel(result?.ladderSection)
+  // Fansub yes / no: a group on the fansub list, or one of the simulcast rippers.
+  $: groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
+  $: groupKind = type === 'error' || !groupName ? '' : isFansubGroup(groupName) ? 'fansub' : isNamedRipper(groupName) ? 'ripper' : ''
+  // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
+  $: packSize = type === 'error' ? null : packEpisodeSize(result, { episode, format: media?.format, mediaEpisodes: media?.episodes })
 
   export let type = 'default'
   export let countdown = -1
@@ -410,7 +439,8 @@
   $: scoreTable = scorePeek
     ? formatScoreBreakdown(result, {
       sortEngine: sortEngineFromSettings(settings.value?.seasonal),
-      settings: settings.value?.seasonal
+      // The same flag the list sorts with, so the peek's Sum is the list's.
+      settings: { ...(settings.value?.seasonal || {}), dualAudioBonus: true }
     })
     : { rows: [], total: 0 }
 
@@ -588,22 +618,41 @@
       <div class='metadata-container d-flex w-full align-items-start text-dark font-size-14' style='line-height: 1;'>
         <div class='primary-metadata py-5 d-flex flex-row align-items-center flex-wrap gap-5'>
           <div class='text-light d-flex align-items-center text-nowrap'>{fastPrettyBytes(result.size)}</div>
+          <!-- A pack's cost is what the wanted episode's files weigh, not the whole torrent
+               (owner C9). `~` marks the estimate: total over the episodes it covers. -->
+          {#if packSize}
+            {#if packSize.perEpisode}
+              <div class='text-light d-flex align-items-center text-nowrap pack-size' title='Size per episode{packSize.estimate ? " (estimated from the pack total)" : ""}'>&nbsp;({packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}/ep)</div>
+            {/if}
+            {#if packSize.onlyEpisode != null}
+              <div class='only-episode d-flex align-items-center text-nowrap ml-5' title='Only this episode is downloaded out of the pack'>downloads only ep {packSize.onlyEpisode}</div>
+            {/if}
+          {/if}
           {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-            <div
+            <!-- A button when the row can be scraped (owner B5: click the badge to ask the
+                 trackers); a plain label otherwise. -->
+            <svelte:element
+              this={canScrape ? 'button' : 'div'}
+              type={canScrape ? 'button' : undefined}
+              role={canScrape ? undefined : 'status'}
               class='seeders-pill d-flex align-items-center text-nowrap font-weight-bold'
               class:seed-dead={seedInfo.tier === 'dead'}
               class:seed-low={seedInfo.tier === 'low'}
               class:seed-ok={seedInfo.tier === 'ok'}
               class:seed-good={seedInfo.tier === 'good'}
-              title={seedInfo.label || (seeds == null ? 'Seeders unknown' : `${seeds} seeders`)}
+              class:seed-button={canScrape}
+              title={canScrape ? 'Ask the trackers how many seeders this has' : (seedInfo.label || (seeds == null ? 'Seeders unknown' : `${seeds} seeders`))}
+              on:click|stopPropagation={onSeederBadge}
             >
-              {#if seeds == null}
+              {#if checkingSeeders}
+                Checking…
+              {:else if seeds == null}
                 Seeders unknown
               {:else}
                 {seeds} {seeds === 1 ? 'Seeder' : 'Seeders'}
               {/if}
-            </div>
+            </svelte:element>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
           <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
@@ -627,6 +676,16 @@
             >
               DIRECT
             </button>
+          {/if}
+          {#if sectionLabel}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center section-chip section-{result.ladderSection}' title='Why this release is placed here'>
+              {sectionLabel}
+            </div>
+          {/if}
+          {#if groupKind === 'fansub'}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
+          {:else if groupKind === 'ripper'}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-ripper' title='{groupName} re-releases a streaming service&#39;s subtitles; not a fansub'>Not a fansub</div>
           {/if}
           {#if result.toshoUrl || result.mirrors?.length}
             <button
@@ -668,7 +727,9 @@
                the component re-sorts — so a curated row cannot arrive carrying
                `type: 'best'`. Re-adding the guard here would only hide a break in that
                invariant rather than fix it. -->
-          {#if result.type === 'best'}
+          <!-- The card's own type, which the list sets on the row autoplay would take — so the
+               badge sits in the row's ladder position rather than on a separate first card. -->
+          {#if type === 'best'}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--success-color-very-dim); border-color: var(--success-color-light) !important; color: var(--success-color-light)'>
               Best Release
             </div>
@@ -699,7 +760,9 @@
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
             {@const terms = termObjects?.map(term => term.term).filter((term, index, self) => index === self.findLastIndex(_term => _term.text === term.text))}
             {#each terms as term}
-              <div class='rounded px-15 py-5 bg-very-dark text-nowrap text-white d-flex align-items-center'>
+              <!-- Colour-coded by kind (owner C10): resolution and service green, codec and
+                   bit depth blue, audio and source orange, web source purple. -->
+              <div class='rounded px-15 py-5 bg-very-dark text-nowrap d-flex align-items-center term-chip' style='color: {term.color || "#fff"}; border-color: {term.color || "transparent"}'>
                 {term.text}
               </div>
             {/each}
@@ -832,6 +895,36 @@
     padding: 0.15rem 0.55rem;
     border-radius: 0.35rem;
   }
+  /* The pill as a control: same look, plus an affordance. */
+  .seed-button {
+    border: 1px dashed currentColor;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .seed-button:hover {
+    filter: brightness(1.25);
+  }
+  .only-episode {
+    font-size: 1.1rem;
+    font-weight: 700;
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.35rem;
+    color: #93c5fd;
+    background: rgba(96, 165, 250, 0.16);
+  }
+  .term-chip {
+    border: 1px solid transparent;
+  }
+  /* One colour per ladder section, so the head of the list reads as its sections. */
+  .section-chip { background: rgba(255, 255, 255, 0.06); }
+  .section-recent { border-color: #4ade80 !important; color: #86efac; }
+  .section-seadex { border-color: #3db4f2 !important; color: #7dd3fc; }
+  .section-fansub { border-color: #f472b6 !important; color: #f9a8d4; }
+  .section-disc { border-color: #fb923c !important; color: #fdba74; }
+  .section-ripper { border-color: #a78bfa !important; color: #c4b5fd; }
+  .kind-chip { background: rgba(255, 255, 255, 0.04); }
+  .kind-fansub { border-color: #f472b6 !important; color: #f9a8d4; }
+  .kind-ripper { border-color: rgba(255, 255, 255, 0.3) !important; color: rgba(255, 255, 255, 0.7); }
   .seeders-pill .seed-warn {
     font-size: 1.05rem;
     font-weight: 700;

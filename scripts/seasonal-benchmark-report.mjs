@@ -345,9 +345,24 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true },
-  // v41 (verified-selection-v17; v35-v40 belong to other branches): v34 where Anime Tosho's row filing a release under another
+  // v30 (v29 belongs to another branch): v28 whose NZB fallback also asks Anime Tosho's exact-hash record of the dead torrents the
+  // pool holds no NZB of (`nzb-fallback-v2`, strict-usenet-fallback.mjs); the walk is unchanged.
+  all_content_verified_selection_v30: { version: 'verified-selection-v15', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true },
+  // v43 (v35-v42 belong to other branches): v34's walk and size policy with v30's NZB fallback (`nzb-fallback-v2`).
+  all_content_verified_selection_v43: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v44: v43 with the id-search routes (`idLead` rows picked from after the listed rows; pool projection v3); the walk is v43's.
+  all_content_verified_selection_v44: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v41 (on v44; the number the coordinator assigned this branch): v44 where Anime Tosho's row filing a release under another
   // work yields to the delivery's one selected video proving the target itself beside the target's own stated year or kind of work
-  // (benchmarkVerifier.js `stated_identity_over_catalog_filing`). The walk is v34's.
+  // (benchmarkVerifier.js `stated_identity_over_catalog_filing`). The walk and transport are v44's.
   all_content_verified_selection_v41: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
@@ -401,6 +416,9 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v24: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v28: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v34: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v30: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v43: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v44: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v41: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
@@ -476,8 +494,8 @@ const STRICT_RUNTIME_INPUTS_VERSION = 'strict_runtime_inputs_v2'
 const STRICT_RUNTIME_INPUT_MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 const STRICT_CASCADE_PICKER = 'cascadeSearch+pickAcceptableRelease'
 const RETRYABLE_METADATA_FAILURE_STATUS = 'unproven_metadata_failure'
-const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v2'
-const STRICT_CANDIDATE_POOL_FIELDS = [
+const STRICT_CANDIDATE_POOL_VERSION = 'strict-candidate-pool-v3'
+const STRICT_CANDIDATE_POOL_FIELDS_V2 = [
   'title', 'name', 'link', 'guid', 'infoHash', 'infoHashV1', 'host', 'kind',
   'trusted', 'trustLevel', 'remake', 'seeders', 'leechers', 'size', 'sizeIsPerFile',
   'pubDate', 'date', 'isBatch', 'videoResolution', 'fallbackLanguage', 'languageLabel',
@@ -485,6 +503,15 @@ const STRICT_CANDIDATE_POOL_FIELDS = [
   'toshoUrl', 'nyaaUrl', 'nzbUrl', 'mirrors', 'queryRoles', 'sourceFiles', 'fileIdx',
   'fileIdxPath', 'fileIdxSource', 'fileIdxConflict'
 ]
+/**
+ * Each pool projection a probe may carry. v3 adds `idLead` (a row only an id lead found: the parent's AniDB id, the release index),
+ * which the picker takes from only after the listed rows give nothing, so a replayed pick reads it as the probe's did. A v2 pool
+ * predates id leads: none of its rows is one.
+ */
+const STRICT_CANDIDATE_POOL_FIELDS_BY_VERSION = {
+  'strict-candidate-pool-v2': STRICT_CANDIDATE_POOL_FIELDS_V2,
+  [STRICT_CANDIDATE_POOL_VERSION]: [...STRICT_CANDIDATE_POOL_FIELDS_V2, 'idLead']
+}
 const SHORT_TITLE_YEARS_RELATIVE_PATH = '.local/downloads/cyndninja-coverage/short-title-years.json'
 const STRICT_GROUP_AFFINITY_STORAGE_KEY = 'shiru:lastGroupByMedia'
 const STRICT_RELATIONS_STORAGE_KEY = 'seasonalAnimeRelations'
@@ -3188,7 +3215,7 @@ function strictExcludedProbeIssues (row, entry, expectedStatus, runtimeClock) {
     'modal', 'serial', 'skipped', 'itemCount', 'candidatePoolVersion',
     'candidatePoolCount', 'candidatePoolSha256', 'candidatePool'
   ]) || cascade?.modal !== false || cascade?.serial !== true || cascade?.skipped !== expectedStatus ||
-      cascade?.itemCount !== 0 || cascade?.candidatePoolVersion !== STRICT_CANDIDATE_POOL_VERSION ||
+      cascade?.itemCount !== 0 || !STRICT_CANDIDATE_POOL_FIELDS_BY_VERSION[cascade?.candidatePoolVersion] ||
       cascade?.candidatePoolCount !== 0 || cascade?.candidatePoolSha256 !== sha256('[]') ||
       !Array.isArray(cascade?.candidatePool) || cascade.candidatePool.length !== 0) {
     issues.push('excluded_probe_cascade_shape_invalid')
@@ -3423,13 +3450,15 @@ function normalizedV1InfoHash (value) {
 }
 
 /** Reject schema drift rather than silently dropping a field the production picker reads. */
-function strictCandidatePoolRowIssues (row) {
+function strictCandidatePoolRowIssues (row, fields = null) {
   if (!isRecord(row)) return ['candidate_pool_row_malformed']
+  // Without the pool's version (a selected row's own input), the projection its keys spell.
+  const projection = fields || STRICT_CANDIDATE_POOL_FIELDS_BY_VERSION[Object.hasOwn(row, 'idLead') ? STRICT_CANDIDATE_POOL_VERSION : 'strict-candidate-pool-v2']
   const keys = Object.keys(row)
-  if (keys.length !== STRICT_CANDIDATE_POOL_FIELDS.length ||
-      keys.some((key) => !STRICT_CANDIDATE_POOL_FIELDS.includes(key))) {
+  if (keys.length !== projection.length || keys.some((key) => !projection.includes(key))) {
     return ['candidate_pool_row_projection_shape_invalid']
   }
+  if (Object.hasOwn(row, 'idLead') && typeof row.idLead !== 'boolean') return ['candidate_pool_row_boolean_shape_invalid']
   if (typeof row.title !== 'string' || typeof row.link !== 'string' || typeof row.guid !== 'string' ||
       typeof row.kind !== 'string' || !row.kind ||
       !(row.name == null || typeof row.name === 'string') ||
@@ -4406,7 +4435,9 @@ async function replayRowUsenetFallback (row, selection, target, cacheEvidence, i
         scrapeSeeders: async () => { throw new Error('usenet_fallback_scrape_unexpected') } },
       walkExistence: (ledger?.attempts || []).map(attempt => attempt?.nyaaExistence).filter(receipt => receipt != null),
       fullPoolResult: initialPicker?.result ?? null,
-      binding: { strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt }
+      binding: { strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt },
+      // v30: the pick's skips name the dead torrents the screen asks Anime Tosho about, as the probe handed them over.
+      deadHashes: replay?.cascade?.skips || []
     })
   } catch (error) {
     failure = String(error?.message || error)
@@ -4458,7 +4489,8 @@ function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
     }
   }
   if (cascade.modal !== false || cascade.serial !== true) cascadeIssues.push('cascade_not_autograb_serial')
-  if (cascade.candidatePoolVersion !== STRICT_CANDIDATE_POOL_VERSION) {
+  const poolFields = STRICT_CANDIDATE_POOL_FIELDS_BY_VERSION[cascade.candidatePoolVersion] || null
+  if (!poolFields) {
     cascadeIssues.push('cascade_candidate_pool_version_invalid')
   }
   if (!nonNegativeInteger(cascade.itemCount) || !nonNegativeInteger(cascade.candidatePoolCount) ||
@@ -4476,7 +4508,7 @@ function strictCascadeReplayIssues (replay, selection, targetId, runtimeClock) {
   }
   if (Array.isArray(cascade.candidatePool)) {
     for (const row of cascade.candidatePool) {
-      const issues = strictCandidatePoolRowIssues(row)
+      const issues = strictCandidatePoolRowIssues(row, poolFields || STRICT_CANDIDATE_POOL_FIELDS_BY_VERSION[STRICT_CANDIDATE_POOL_VERSION])
       if (issues.length) {
         cascadeIssues.push(...issues)
         break
@@ -6579,12 +6611,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v34', 'all_content_verified_selection_v41'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v41'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v34', 'all_content_verified_selection_v41'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v41'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

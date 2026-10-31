@@ -156,7 +156,7 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   assert.equal(unconfirmedAfterUnknown.continuationReason, 'existence_unconfirmed')
 }
 
-// --- Wiring: the app and the benchmark harness pass the flag; profiles v34 and v41 record and replay it; older profiles do not.
+// --- Wiring: the app and the benchmark harness pass the flag; profile v34 records and replays it; older profiles do not.
 {
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
@@ -166,8 +166,9 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
-  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v41'], 'only v34 and v41 replay the proven-oversize return')
-  assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v34')[2].includes("version: 'verified-selection-v17'"))
+  // v43 is v34 with v30's NZB fallback.
+  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v41'], 'only v34, v43, v44 and v41 replay the proven-oversize return')
+  for (const name of proven) assert.ok(profiles.find(([, n]) => n === name)[2].includes("version: 'verified-selection-v17'"))
   assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")
 }

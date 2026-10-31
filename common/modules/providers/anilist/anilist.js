@@ -447,12 +447,15 @@ class AnilistClient {
   }
 
   async findNewNotifications() {
+    // Read after the block below, so both live at function scope (they were block-scoped, and the line after the block threw).
+    let lastNotified
+    let newNotifications = []
     if (settings.value.aniNotify !== 'none') {
       debug('Checking for new AniList notifications')
       const res = await this.getNotifications()
       const notifications = res?.data?.Page?.notifications
-      const lastNotified = cache.getEntry(caches.NOTIFICATIONS, 'lastAni')
-      const newNotifications = (lastNotified > 0) && notifications ? notifications.filter(({createdAt}) => createdAt > lastNotified) : []
+      lastNotified = cache.getEntry(caches.NOTIFICATIONS, 'lastAni')
+      newNotifications = (lastNotified > 0) && notifications ? notifications.filter(({createdAt}) => createdAt > lastNotified) : []
       debug(`Found ${newNotifications?.length} new notifications`)
       for (const { media, episode, type, createdAt } of newNotifications) {
         if ((settings.value.aniNotify !== 'limited' || type !== 'AIRING') && media.type === 'ANIME' && media.format !== 'MUSIC' && (!settings.value.preferDubs || (media?.status === 'FINISHED' && !['CURRENT', 'REPEATING']?.includes(media?.mediaListEntry?.status)) || !(await malDubs.isDubMedia(media)) || await isSubbedProgress(await cache.requestMedia(media?.id)))) {
