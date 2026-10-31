@@ -55,4 +55,10 @@ for (const name of ['ongakuShoujoFilm', 'ddHokutoShorts']) {
   assert.ok(verifyBenchmarkCandidate(candidate, target).uncertainties.includes('unproven_alias_ownership'), `${name}: the name alone`)
 }
 
+// 3. Found by the affected-ids replay: 111137 WAVE!! Surfing Yappe!! (the 2020 film trilogy) took `[DKB] Wave!! Surfing Yappe!! -
+// S01E01 [weekly]`, out on 2021-01-11, the 2021 TV series' (130402) premiere week, through the same AnimeTosho filing.
+const wave = inspect(fixtures.waveFilm)
+assert.notEqual(wave.verdict, 'accepted', 'the film entry does not take the TV series premiere')
+assert.ok(selectedReading(wave.inspection).uncertainties.includes('unproven_alias_ownership'))
+
 console.log('sharedFileGuards selftest: ok')
