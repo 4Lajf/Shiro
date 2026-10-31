@@ -646,6 +646,45 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
 }
 
 
+/**
+ * The one selected video of a pack of a several-episode extra's serial parent (`extraParentPack`), in the pack's tier its names or
+ * season zero mark as an extra's (`Show - Special 01..09`, `Show - SP1..SP7`, `Show - S00E01..S00E02`), when that tier holds exactly the
+ * extra's count of files, all bearing one name, the parent having no other extra out by the torrent (`extras`, known): the tier is the
+ * extra's run, and the file stating the wanted number in it is the wanted episode (`Pandora Hearts - Special 01` of `Pandora Hearts
+ * Specials`, 9 episodes, in the parent's 25 + 9 pack). The run beside it bears the parent's name (`parentPackLoneExtra`). Its doubts of
+ * whose name it bears and which extra it is (`PARENT_PACK_SETTLES`, an extra's marker), an episode its reading leaves unstated by the
+ * marker's number, and the parent's numbering read against it (`wrong_episode`) are settled; any other conflict or doubt stays.
+ * Returns the settled verification, else null.
+ */
+function parentPackKindTier (target, verification, index, paths, published) {
+  const count = Number(target?.episodes)
+  const wanted = Number(target?.nextEpisode)
+  if (!verification || !targetIsExtra(target) || !(count > 1) || !(wanted >= 1 && wanted <= count)) return null
+  const parents = relatedOf(target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
+  if (parents.length !== 1 || !Array.isArray(parents[0].extras)) return null
+  if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published))) return null
+  const root = torrentRootFolder(paths)
+  const below = (at) => root && paths[at].startsWith(`${root}/`) ? paths[at].slice(root.length + 1) : paths[at]
+  const pack = extraParentPack(paths, below, [wanted], target)
+  if (!pack || pack.tierKind > 1 || pack.tier.length !== count || pack.chosen.length !== 1 || pack.chosen[0] !== index) return null
+  if (new Set(pack.tier.map((at) => packFileBase(paths[at]))).size !== 1) return null
+  const run = pack.plain.filter((at) => !pack.tier.includes(at) && extraNotedPath(below(at), target) !== 'name')
+  const runNames = new Set(run.map((at) => packFileBase(paths[at])))
+  const runName = [...runNames][0]
+  const parentNames = (parents[0].titles || []).map(foldAlnum).filter((name) => name.length >= 3)
+  if (runNames.size !== 1 || !runName || !parentNames.some((name) => runName.startsWith(name) &&
+    /^(?:v\d|tv|bd|dvd|hd|remaster(?:ed)?)*$/.test(runName.slice(name.length)))) return null
+  const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
+  const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || doubt === 'unproven_extra_marker'
+  if (![verification, ...readings].every((item) => (item.conflicts || []).every((conflict) => conflict === 'wrong_episode') &&
+    (item.uncertainties || []).every(settles)) || !(readings.some((reading) => reading.matchedAlias) || packFileBase(paths[index]) === runName ||
+    [verification, ...readings].some((item) => item?.matchedAlias))) return null
+  const settle = (reading) => reading && { ...reading, verdict: 'verified', conflicts: [], uncertainties: [],
+    evidence: [...(reading.evidence || []).filter((value) => value !== 'missing_explicit_episode'), 'parent_pack_kind_tier'] }
+  return { ...verification, verdict: 'verified', conflicts: [], uncertainties: [], pathVerification: settle(verification.pathVerification),
+    basenameVerification: settle(verification.basenameVerification), contextualVerification: settle(verification.contextualVerification) }
+}
+
 const GENERIC_TITLE_WORDS = new Set([
   'a', 'an', 'the', 'anime', 'animation', 'episode', 'episodes', 'film', 'movie',
   'ova', 'oad', 'ona', 'part', 'season', 'series', 'special', 'specials', 'tv'
@@ -5184,11 +5223,14 @@ const SUBTITLE_SETTLES = new Set(['unproven_unqualified_head', 'unproven_alias_o
  *   `New Testament Recap` with its `Recap`), eight letters or more past its plain words (five where the line states the number that
  *   title's head counts), and a distinctive word of a head;
  * - no related work's title holds that subtitle's words.
+ * `context` (the file's folders and the torrent's name) may state the head the file leaves to them (`Mushoku Tensei S01P02+SP .../S01E24
+ * [OVA]-Eris the Goblin Slayer` of `Mushoku Tensei: Jobless Reincarnation Cour 2 - Eris the Goblin Slayer`); the subtitle stays the
+ * file's own. Under `anyNumber` a season-episode slot (`S01E24`) is one more number the file states.
  * A head and a kind word alone (`Show - Movie`), a subtitle of plain words (`Picture Drama`, `Mini Anime`), a word of no own title
  * (`Macross Delta - Passionate Walkure Picture Drama` for another picture drama), or a part before the last one (`ef - A Tale of
  * Melodies 01` of `ef ~ A Tale of Melodies - Recollections`: the series the special recalls) prove nothing.
  */
-export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
+export function ownSubtitleNamed (path, target, { anyNumber = false, context = '' } = {}) {
   if (!target || !(formatOf(target) === 'MOVIE' || Number(target?.episodes) === 1) || Number(target?.nextEpisode) !== 1) return false
   const leaf = ownSpelling(spacedLine(leafName(path)).replace(/\.[a-z0-9]{2,4}$/i, ''), target)
   // A bracket's year stays (`(2005)`, `[1999]`): it states a version.
@@ -5212,7 +5254,7 @@ export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
   const year = Number(target?.year)
   const numbers = []
   for (const word of words) {
-    const number = /^(\d{1,4})(?:v\d)?$/.exec(word)
+    const number = /^(\d{1,4})(?:v\d)?$/.exec(word) || (anyNumber ? /^s\d{1,2}e(\d{1,4})(?:v\d)?$/.exec(word) : null)
     if (number) {
       const n = Number(number[1])
       if (number[1].length === 4 && n >= 1900 && n <= 2099) { if (n !== year) return false; continue }
@@ -5225,13 +5267,14 @@ export function ownSubtitleNamed (path, target, { anyNumber = false } = {}) {
     if (!ownWords.has(word) && (!SUBTITLE_PLAIN_WORDS.has(word) || SUBTITLE_KIND_WORDS.has(word))) return false
   }
   const stated = new Set(words)
+  const headStated = new Set([...words, ...subtitleWords(ownSpelling(spacedLine(String(context || '')), target).replace(/\./g, ' '))])
   const distinctive = (text) => subtitleWords(text).filter((word) => !SUBTITLE_PLAIN_WORDS.has(word) && !/^\d+$/.test(word) && !formatKinds(word).size)
   const related = relatedTitleList(target).map((title) => new Set(subtitleWords(title)))
   // The catalog's titles as it spells them (`literalTitles`): a derived spelling cut short (`ef ~ A Tale of Melodies` of `... - Recollections`)
   // has no last part of its own.
   const cuts = literalTitles(target).flatMap((title) => String(title).split(TITLE_ALTERNATIVES)).map((title) => title.split(SUBTITLE_CUT).filter((part) => part.trim()))
   // A head the line states: of any own title (`Chuunibyou demo Koi ga Shitai! Ren` beside the English title's `The Rikka Wars`).
-  if (!cuts.some((parts) => parts.length > 1 && distinctive(parts[0]).some((word) => stated.has(word)))) return false
+  if (!cuts.some((parts) => parts.length > 1 && distinctive(parts[0]).some((word) => headStated.has(word)))) return false
   return cuts.some((parts) => {
     if (parts.length < 2) return false
     const head = distinctive(parts[0])
@@ -6241,7 +6284,8 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     if (baseNamed) verification = baseNamed
     // The one selected video of an extra's parent's pack, the pack's lone file marked as an extra's (`parentPackLoneExtra`).
     const parentPackExtra = !baseNamed && video && multiVideo && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
-      verification?.verdict !== 'verified' && parentPackLoneExtra(originalTarget, verification, index, paths, publishedAt)
+      verification?.verdict !== 'verified' && (parentPackLoneExtra(originalTarget, verification, index, paths, publishedAt) ||
+        parentPackKindTier(originalTarget, verification, index, paths, publishedAt))
     if (parentPackExtra) verification = parentPackExtra
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),
       ...(parentPackExtra ? { parentPackExtra: true } : {}) })
