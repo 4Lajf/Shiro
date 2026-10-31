@@ -1,20 +1,22 @@
 /**
  * Known fansub groups, generated — do not edit by hand.
  *
- * Source: https://fansubdb.com/wiki/Archive, seasons 2010–2026.
- * Regenerate with: node .local/scripts/scrape-fansubdb.mjs
+ * Source: https://fansubdb.com/wiki/Archive, seasons 2010–2026
+ * (0 pages live, 65 from the Wayback Machine's raw copy; no usable page: Autumn 2012, Winter 2026, Autumn 2026).
+ * 42 show keys no archived page covers come from the previous scrape (same rules).
+ * Regenerate with:
+ *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/scrape-fansubdb.mjs
  *
- * Only groups the site marks green ("released at least 1 episode") are listed. Simulcasts
- * are excluded — they are a streaming service's subtitles, not a fansub, and they are never
- * what the reserved slot is for. A group struck through ("dropped after releasing
- * something") is kept only where nothing else subbed that show, because for those titles it
- * is the only fansub release that exists.
+ * Owner rule (C2): green only ("released at least 1 episode"), no simulcasts, nothing crossed
+ * out. A group struck through ("dropped after releasing something") is dropped for that show
+ * unless every group for the show is struck, and placeholder names (Anonymous, Unknown, N/A)
+ * are not groups.
  *
  * FANSUB_SHOWS maps a folded show title (`foldAlnum`) to the groups that subbed it, for the
  * targeted follow-up query. Written by the same run from the same rows as FANSUB_GROUPS, so
  * the two cannot disagree.
  *
- * 790 groups and 1571 shows across 66 season pages.
+ * 789 groups and 1573 shows across 65 season pages.
  */
 
 import data from './fansubGroups.json' with { type: 'json' }

@@ -14,7 +14,7 @@ import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadde
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence } from './runMissing.js'
 import { arrangeLadder, varietyProfile, sizeBand, sizeBandCeilingBytes, DEFAULT_SIZE_BAND_UNITS, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
-import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
+import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest, setFansubSourceUrl } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio, detectStreamingService } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { titleQueries as literalTitleQueries } from './cascadeSearch.js'
@@ -9887,6 +9887,9 @@ ok('the show mapping survives fansubdb\'s free-text title annotations', () => {
 
 await okAsync('a failed refresh keeps the committed fansub list', async () => {
   const realFetch = globalThis.fetch
+  // There is no remote by default (the GitHub repo was taken down); the optional source path
+  // is what this exercises, so configure one for the duration.
+  setFansubSourceUrl('https://fansub-source.test/fansubGroups.json')
   try {
     // Non-vacuous half: a *good* refresh really does change the set, so the fallback
     // assertions below are testing the fallback and not an inert code path.
@@ -9959,6 +9962,7 @@ await okAsync('a failed refresh keeps the committed fansub list', async () => {
     assert.equal(failedRefreshes, 1, 'a failed refresh is attempted only once per in-memory TTL')
   } finally {
     globalThis.fetch = realFetch
+    setFansubSourceUrl('')
     resetFansubGroupsForTest()
   }
 })
@@ -9976,13 +9980,25 @@ await okAsync('the targeted follow-up asks for the groups that subbed this show'
     }
     const target = tgt({ nextEpisode: 4, titles: ['Steins;Gate'], displayTitle: 'Steins;Gate' })
 
-    // A pool that already carries a fansub release must not spend a request.
-    const filled = await fetchFansubFollowUp(
+    /**
+     * Owner rule C2: one targeted query per known group whose release of the episode is
+     * missing. A pool that already carries Commie's episode 4 spends no request on Commie,
+     * but Steins;Sub's episode 4 is still missing, so Steins;Sub alone is asked for.
+     */
+    const partial = await fetchFansubFollowUp(
       [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
       target, {}
     )
+    assert.deepEqual(partial.specs.map((s) => s.groups), [['Steins;Sub']])
+    assert.deepEqual(asked, ['"Steins;Gate" "Steins;Sub"'], 'only the group whose episode is missing is asked for')
+    // Every known group's episode already in the pool: no request at all.
+    asked.length = 0
+    const filled = await fetchFansubFollowUp([
+      nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 }),
+      nyaa({ title: '[Steins;Sub] Steins;Gate - 04 [720p]', infoHash: 'ab', seeders: 2 })
+    ], target, {})
     assert.equal(filled.skipped, 'tier_filled')
-    assert.equal(asked.length, 0, 'no query issued when the tier is already filled')
+    assert.equal(asked.length, 0, 'no query issued when every known group is present')
 
     // The case it exists for: only re-encodes came back, so nobody asked for the fansub.
     const pool = [nyaa({ title: '[Erai-raws] Steins;Gate - 04 [1080p]', infoHash: 'bb', seeders: 90 })]
