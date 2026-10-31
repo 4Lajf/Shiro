@@ -1126,18 +1126,24 @@ function prequelNamedLine (releaseTitle, target, identityKey, statedSeason, publ
  * The season an own catalog title states beside its name (`Tokyo Ghoul:re 2`: 2) where TVDB files the target under another season
  * (3), when `text` (a release's name, one folder of its files) names the target by that name and season (`Tokyo Ghoul re 2nd
  * Season`, `Tokyo Ghoul Re Season 2`): the sub-series' own numbering. Else null; null too where a related work's title states that
- * name and season, or for an extra.
+ * name and season, for an extra or an entry with no serial prequel, for TVDB's own syntax (`S02E05`), and for a bare season token
+ * after the name (`Show S2`), which spells no own title.
  * @param {string} text
  * @param {any} target
  * @returns {number | null}
  */
 export function ownTitleSeasonNamed (text, target) {
   const tvdb = benchmarkSeasonHint(target)
-  if (targetIsExtra(target) || !(tvdb > 0)) return null
-  const stated = canonicalTitle(releaseTitlePrefix(String(text || '')))
-  if (!stated.base || !(stated.season > 1) || stated.season === tvdb || stated.part != null) return null
-  const same = (title) => { const c = canonicalTitle(title); return c.base === stated.base && c.season === stated.season }
-  return literalTitles(target).some(same) && !relatedOf(target).some((relation) => titleAny(relation, same)) ? stated.season : null
+  // TVDB's own syntax (`S02E05`) states TVDB's season, whatever name precedes it.
+  // A later season is a sequel: an entry with no serial prequel names no season of its own so (as `catalogOwnSeason`).
+  if (targetIsExtra(target) || !(tvdb > 0) || !relatedAny(target, serialPrequel) ||
+    /(?:^|[^A-Za-z0-9])S\d{1,2}[ ._-]?E\d/i.test(String(text || '').replace(/_/g, ' '))) return null
+  // A bare season token (`Fairy Tail S2 - 01`) is cut from the prefix: it spells no own title, and may count TVDB's seasons.
+  const prefix = canonicalTitle(releaseTitlePrefix(String(text || '')))
+  const season = prefix.season
+  if (!prefix.base || !(season > 1) || season === tvdb || prefix.part != null) return null
+  const same = (title) => { const c = canonicalTitle(title); return c.base === prefix.base && c.season === season }
+  return literalTitles(target).some(same) && !relatedOf(target).some((relation) => titleAny(relation, same)) ? season : null
 }
 
 const prequelCountedInTvdbSeason = (target, count) => serialFormat(target) && !targetIsExtra(target) && !target?.sceneNumbering &&
@@ -3986,20 +3992,19 @@ export function specialsRunOutrunsTarget (target, paths) {
  * the episode's proving titles (`provingEpisodeTitles`) and no other key's title; it states no number but the key's own (its key, its
  * absolute or TVDB number) and no season zero, and no kind word of another work (`unownedWorkKind`: a special reusing the episode's
  * title, `S02E00 Kataomoi`, `S00E24`); the franchise is named by the file, a folder above it or the torrent (`namesFranchise`).
- * An extra's file in a torrent whose season 0 numbers the franchise's specials (`specialsRun`: `specialsRunOutrunsTarget`) states
- * no number of the extra's by its `S00Exx`: that number is read past (`S00E10 - Always Together`, the 2011 OVA's first).
+ * An extra's `S00Exx` is TVDB's place for it among the series' specials, no number of the extra's own: it is read past
+ * (`S00E10 - Always Together`, the 2011 OVA's first in a pack of the franchise's twelve specials).
  * @param {string} line a file path or a one-file release's title
  * @param {any} target
  * @param {string} [packName] the torrent's name
- * @param {{ specialsRun?: boolean }} [opts]
  */
-export function episodeTitleProof (line, target, packName = '', opts = {}) {
+export function episodeTitleProof (line, target, packName = '') {
   const proving = provingEpisodeTitles(target)
   if (!proving.length) return false
   const named = leafName(line)
   const key = foldAlnum(spacedLine(named))
   if (!proving.some((title) => key.includes(title)) || (target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return false
-  const leaf = opts.specialsRun && targetIsExtra(target) ? named.replace(/_/g, ' ').replace(SEASON_ZERO_EPISODE, ' ') : named
+  const leaf = targetIsExtra(target) ? named.replace(/_/g, ' ').replace(SEASON_ZERO_EPISODE, ' ') : named
   const own = [target?.nextEpisode, target?.absoluteEpisode, target?.mappedEpisode, ...(target?.weeklyRelease?.numbers || [])].map(Number).filter((n) => n > 0)
   const untagged = leaf.replace(/[[(][^\])]*[\])]/g, ' ')
   // The number in the title's slot counts too when the reader skips it: a long run's four digits (`Pokémon XYZ - 0913 - ...`).
@@ -4013,8 +4018,7 @@ export function episodeTitleProof (line, target, packName = '', opts = {}) {
 /** The video files of a torrent that prove the target's episode by its own title (`episodeTitleProof`). */
 export function episodeTitleProofIndexes (paths, target, packName = '') {
   if (!provingEpisodeTitles(target).length) return []
-  const specialsRun = specialsRunOutrunsTarget(target, paths)
-  return paths.flatMap((path, index) => isDeliveryVideoPath(path) && episodeTitleProof(path, target, packName, { specialsRun }) ? [index] : [])
+  return paths.flatMap((path, index) => isDeliveryVideoPath(path) && episodeTitleProof(path, target, packName) ? [index] : [])
 }
 
 /**
@@ -4319,6 +4323,9 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
     Number.isFinite(statedSeason) && statedSeason > 0 && statedSeason !== installment &&
     !(releaseSeasonSpan(ownMasked) && installment >= releaseSeasonSpan(ownMasked).lo && installment <= releaseSeasonSpan(ownMasked).hi) &&
     !catalogOwnSeason(target, statedSeason, episode) &&
+    // The line names the target by an own title stating that season (`Monogatari Series Second Season`, `Fairy Tail S2` of `Fairy
+    // Tail Season 2`), which TVDB files under another (`ownTitleSeasonNamed`): the sub-series' own numbering, no other season.
+    ownTitleSeasonNamed(title, target) !== statedSeason &&
     !(statedSeason === 1 && (ownTitleSeasonOne(target, title) || nameSeasonOneCountsOn(target, title, episode))) &&
     // `Show S01E13` for the second season's key 1 where TVDB numbers it S01E13: season 1 numbered on, TVDB's own reading
     // of the key (`Bungou Stray Dogs Season 1 - 13` is no key of a second season TVDB numbers from S02E01).
@@ -6470,7 +6477,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       ? 'hash'
       // The title settles which episode only once a name settled which work: a reading matched a name of the target's own (not a
       // file of another work led by the target's words that happens to spell the title).
-      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '', { specialsRun }) && !conflicts.includes('catalog_reference_wrong_work') &&
+      : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !conflicts.includes('catalog_reference_wrong_work') &&
         proofReadings.some((reading) => reading?.matchedAlias) ? 'title' : null
   if (proof) verdict = 'verified'
 
