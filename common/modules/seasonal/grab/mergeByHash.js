@@ -218,6 +218,9 @@ export function mergeByHash (a, b) {
       trusted: !!(prev.trusted || it.trusted),
       seadex: !!(prev.seadex || it.seadex),
       seadexBest: !!(prev.seadexBest || it.seadexBest),
+      // SeaDex's id-pinned lookup is the only route that states these; a copy from another host never erases them.
+      ...(prev.sourceAnilistId != null || it.sourceAnilistId != null ? { sourceAnilistId: it.sourceAnilistId ?? prev.sourceAnilistId } : {}),
+      ...(it.sourceFiles?.length || prev.sourceFiles?.length ? { sourceFiles: it.sourceFiles?.length ? it.sourceFiles : prev.sourceFiles } : {}),
       /**
        * One route tying the torrent to the wanted episode is enough. An Anime Tosho
        * `/json/v1/episodes/<eid>` row (or an aid row filed under the wanted eid) shares its
