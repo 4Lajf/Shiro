@@ -165,9 +165,14 @@ export function detectReleaseLanguage (title) {
   const t = String(title || '')
   if (!t) return null
   // An explicit English marker wins outright — "Multi-Sub" releases carry every tag.
-  if (/(?:^|[\s[(_./-])(?:ENG|English|Multi[\s-]?Sub|MultiSub|Dual[\s-]?Audio)(?:$|[\s\])_./-])/i.test(t)) {
+  if (/(?:^|[\s[(_./-])(?:ENG|English|Multi[\s-]?Sub|MultiSub|Multiple[\s_.-]Subtitles?|Dual[\s-]?Audio)(?:$|[\s\])_./-])/i.test(t)) {
     return null
   }
+  // English named as a country or locale code in a track list: Erai-raws' `[Multiple Subtitle]
+  // [US][BR][MX][ES]…[RU]`, `[EN-US][ES-LA][PT-BR]`, `[EN]`. Without this the list's other codes
+  // (`[RU]`, `[PL]`, `PT-BR`) folded releases that carry English subtitles (owner C4: fold only on
+  // evidence of no English sub). Found reading the bracket-code titles of the 91afc4db replay.
+  if (namesEnglishCode(t)) return null
   for (const [code, re] of LANGUAGE_TAGS) {
     if (re.test(t)) return code
     // Script sits where the bare-ideograph rule did: after every Chinese tag, before Korean.
@@ -184,9 +189,51 @@ export function detectReleaseLanguage (title) {
   for (const [code, forms] of BARE_CODE_CLAIMS) {
     if (forms[2].test(t)) return code
   }
+  // A bracket holding nothing but a language code: `[PT]`, `(ES)`, `[FR]`. Owner (C4): "PT Is
+  // lang code for Portugeese" — a code standing alone is a statement about the release, where
+  // the same letters in a name (`Pt 2`, `Es`) are not.
+  const code = bracketLanguageCode(t)
+  if (code) return code
   // Last, because a tag in the title is more specific than the group's usual language: a
   // Portuguese group's English-tagged release has already returned above.
   return detectGroupLanguage(t)
+}
+
+/** English as a code: `[US]`, `[UK]`, `[EN]` alone in a bracket, or `EN-US` / `EN-GB` as a list item. */
+const ENGLISH_CODE_RX = /[[(]\s*(?:US|UK|EN)\s*[\])]|(?:^|[\s[(,|/+&_.-])EN-(?:US|GB)(?=$|[\s\]),|/+&_.-])/i
+/**
+ * `EN` among other codes in a bracket holding nothing but codes: geckyzz's `DUAL-AUD (JA EN)`
+ * and `DUAL (EN FR/VOSTFR)`. Upper case only, and every other item must be a code too, so
+ * `[EN ROUTE]` or the French "en" of a title never reads as English. Found in the replay of
+ * 418f4216: the 18-seeder `DUAL (EN FR/VOSTFR)` episode still read French, so a 1-seeder
+ * `DUBBED (EN)` copy went first.
+ */
+const EN_CODE_LIST_RX = /[[(]\s*(?:(?:[A-Z]{2,3}(?:-[A-Z]{2})?|VOSTFR|VOSTA)[\s,/+&|;]+)*EN(?:-(?:US|GB))?(?:[\s,/+&|;]+(?:[A-Z]{2,3}(?:-[A-Z]{2})?|VOSTFR|VOSTA))*\s*[\])]/
+/** @param {string} t */
+const namesEnglishCode = (t) => ENGLISH_CODE_RX.test(t) || EN_CODE_LIST_RX.test(t)
+
+/**
+ * Two-letter codes that stand for a subtitle language when they fill a bracket alone. Not JP
+ * (the audio track, owner C4) and not EN (English, which `namesEnglish` reads).
+ */
+const BRACKET_ONLY_CODES = new Map([
+  ['pt', 'pt'], ['es', 'es'], ['fr', 'fr'], ['de', 'de'], ['it', 'it'],
+  ['ru', 'ru'], ['pl', 'pl'], ['ar', 'ar'], ['tr', 'tr'], ['vi', 'vi'], ['kr', 'ko'], ['cn', 'zh']
+])
+
+/**
+ * The language a bracket names by its two-letter code and nothing else, or `null`. The leading
+ * bracket is the group's name and is read by `detectGroupLanguage` instead.
+ * @param {string} t
+ * @returns {string | null}
+ */
+function bracketLanguageCode (t) {
+  const body = t.replace(LEADING_GROUP_RX, ' ')
+  for (const [, inner] of body.matchAll(/[[(]\s*([A-Za-z]{2})\s*[\])]/g)) {
+    const code = BRACKET_ONLY_CODES.get(inner.toLowerCase())
+    if (code) return code
+  }
+  return null
 }
 
 /**
@@ -227,7 +274,7 @@ const EXPLICIT_ENGLISH_RX = /(?:^|[\s[(_./+,:;|&-])(?:ENG|English|Eng(?:lish)?[\
  */
 const EN_LISTED_RX = /(?<=[[(,|&+/:;]\s*)EN(?:-US)?(?=\s*[\]),|&+/;])/
 /** @param {string} t */
-const namesEnglish = (t) => EXPLICIT_ENGLISH_RX.test(t) || EN_LISTED_RX.test(t)
+const namesEnglish = (t) => EXPLICIT_ENGLISH_RX.test(t) || EN_LISTED_RX.test(t) || namesEnglishCode(t)
 /** "Multi-Sub" releases carry every common track, English first among them. */
 const MULTI_SUB_RX = /(?:^|[\s[(_./+,-])(?:Multi[\s_.-]?Subs?|MultiSubs?|Multiple[\s_.-]Subtitles?)(?:$|[\s\])_./+,-])/i
 /** Japanese plus an English dub, in the English scene's own vocabulary. */
@@ -298,19 +345,21 @@ const BARE_CODE_CLAIMS = [
  * A language word standing alone as one element of a bracket — `[Russian]`, `(ESP)`, `[GB]`,
  * `(VF, FRENCH, …)` — is a tag; the same word inside a show's name is not.
  */
+// Two-letter codes count too (owner C4: "PT Is lang code for Portugeese"): only as a whole
+// element of a bracket, where they cannot be a word of the show's name.
 const BRACKET_LANGUAGE_WORDS = [
-  ['it', /^(?:ITA|Italian)$/i],
-  ['de', /^(?:GER|German)$/i],
+  ['it', /^(?:ITA|IT|Italian)$/i],
+  ['de', /^(?:GER|DE|German)$/i],
   ['ru', /^(?:RUS|RU|Russian)$/i],
-  ['fr', /^(?:FRENCH|FRE|FRA)$/i],
-  ['es', /^(?:ESP|SPA|Spanish)$/i],
-  ['pt', /^(?:POR|Portuguese)$/i],
+  ['fr', /^(?:FRENCH|FRE|FRA|FR)$/i],
+  ['es', /^(?:ESP|SPA|ES|Spanish)$/i],
+  ['pt', /^(?:POR|PT|Portuguese)$/i],
   ['pl', /^(?:PL|POL|Polish)$/i],
-  ['zh', /^(?:GB|Chinese)$/i],
-  ['ko', /^(?:Korean)$/i],
-  ['ar', /^(?:ARA)$/i],
-  ['tr', /^(?:TUR|Turkish)$/i],
-  ['vi', /^(?:VIE)$/i],
+  ['zh', /^(?:GB|CN|Chinese)$/i],
+  ['ko', /^(?:KR|Korean)$/i],
+  ['ar', /^(?:ARA|AR)$/i],
+  ['tr', /^(?:TUR|TR|Turkish)$/i],
+  ['vi', /^(?:VIE|VI)$/i],
   ['th', /^(?:THA|Thai)$/i]
 ]
 

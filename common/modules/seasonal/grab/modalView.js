@@ -200,15 +200,34 @@ export function packEpisodeSize (row, ctx = {}) {
     const exact = bytesPerEpisode(row)
     return exact ? { perEpisode: exact, estimate: false, onlyEpisode } : null
   }
-  const covered = Number(row?.episodesCovered)
-  if (Number.isFinite(covered) && covered > 1) return { perEpisode: bytesPerEpisode(row), estimate: true, onlyEpisode }
+  const span = modalPackSpan(row, { format: ctx.format, episodes: ctx.mediaEpisodes })
   const size = Number(row?.size)
-  const episodes = Number(ctx.mediaEpisodes)
-  if (Number.isFinite(size) && size > 0 && Number.isFinite(episodes) && episodes > 1) {
-    return { perEpisode: size / episodes, estimate: true, onlyEpisode }
-  }
+  if (span > 1 && Number.isFinite(size) && size > 0) return { perEpisode: size / span, estimate: true, onlyEpisode }
   // Nothing to divide by: a per-episode figure would just restate the total.
   return { perEpisode: 0, estimate: true, onlyEpisode }
+}
+
+/**
+ * How many episodes the modal divides a pack's size by: the span it states, else the show's
+ * episode count. Read by the card's `~size/ep` and by the modal's score (A2), so the two cannot
+ * disagree.
+ *
+ * A pack that states no range ("Season 1 + OVAs") carries `episodesCovered: 1`: AutoGrab's
+ * candidate factory refuses to guess a span, rightly, since there a guess decides a download.
+ * The modal only orders and labels, and the modal passes no target, so the score divided the
+ * pack's full size by one — a 17.5 GiB season pack scored as a 17.5 GiB episode, last on size.
+ *
+ * @param {any} row
+ * @param {{ format?: string | null, episodes?: unknown }} [media]
+ * @returns {number} the span (1 when there is nothing to divide by)
+ */
+export function modalPackSpan (row, media = {}) {
+  const covered = Number(row?.episodesCovered)
+  if (Number.isFinite(covered) && covered > 1) return covered
+  if (!row?.batch || sizeMeasuresOneFile(row)) return Number.isFinite(covered) && covered > 0 ? covered : 1
+  if (String(media?.format || '').toUpperCase() === 'MOVIE') return 1
+  const episodes = Number(media?.episodes)
+  return Number.isFinite(episodes) && episodes > 1 ? episodes : 1
 }
 
 /**

@@ -9332,8 +9332,10 @@ ok('in Nyaa 1_2 English anywhere in a list, or a multi-sub pack, keeps the row E
   assert.equal(hasEnglishReleaseMarker('[224] Tokyo Ravens [BDRip 1080p x265 FLAC][sub:eng,fre]'), true)
   assert.equal(hasEnglishReleaseMarker('[sono1998] Trigun (DVD R2J 704x480 x264 aac +eng&rus softsub) rev1'), true)
   assert.equal(statedReleaseLanguage('[Saiko-Animes] Death Note - 01 (BD 1920x1080) [JP, PT-BR, EN, SP, FR]'), null)
-  // …but without a category a foreign tag the general badge reader sees still comes first.
-  assert.equal(statedReleaseLanguage('[Grp] Show - 01 VOSTFR (EN|FR)'), 'fr')
+  // A bracket of codes naming EN is English without a category too (owner C4: fold only on evidence of no
+  // English sub; 29c62c34). A foreign tag beside an English word that is no code list still comes first.
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 VOSTFR (EN|FR)'), null)
+  assert.equal(statedReleaseLanguage('[Grp] Show - 01 VOSTFR [EN ROUTE]'), 'fr')
   assert.equal(statedReleaseLanguage('[Grp] Show - 01 VOSTFR (EN|FR)', { category: '1_2' }), null)
 })
 ok('a source bucket labels a row only when the row itself does not say English', () => {

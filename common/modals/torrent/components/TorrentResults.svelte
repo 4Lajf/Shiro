@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan } from '@/modules/seasonal/grab/modalView.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -106,7 +106,7 @@
       if (filteredByProvider.length) pool = filteredByProvider
     }
 
-    const rank = rankContext(search?.media?.id, settings.value?.seasonal?.trustedFirst !== false, wantRes)
+    const rank = rankContext(search?.media, settings.value?.seasonal?.trustedFirst !== false, wantRes)
     return [...pool].sort((x, y) => compareModal(x, y, rank))[0] || results[0]
   }
 
@@ -132,16 +132,19 @@
    * `settings` carries the modal's effective resolution in place of AutoGrab's, so the
    * identity prelude's resolution gate (the rule AutoGrab ranks by) gates on what this list
    * shows. Without an override the two are the same setting (owner B4).
-   * @param {number} [mediaId] @param {boolean} trustedFirst @param {string} wantRes
+   * @param {any} media the searched media (its episode count sizes packs, A2)
+   * @param {boolean} trustedFirst @param {string} wantRes
    */
-  function rankContext (mediaId, trustedFirst, wantRes) {
+  function rankContext (media, trustedFirst, wantRes) {
     const seasonal = settings.value?.seasonal || {}
     return {
       trustedFirst,
       sortEngine: sortEngineFromSettings(seasonal),
-      // `dualAudioBonus`: the modal's dual-audio rule (C8); AutoGrab's score never sets it.
-      settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true },
-      ...rankGroupsFor(mediaId)
+      // The modal's own score rules; AutoGrab's score sets neither: `dualAudioBonus` (C8), and
+      // `healthOverSize` (A4: size points stay below one seed-health step).
+      settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true, healthOverSize: true },
+      media,
+      ...rankGroupsFor(media?.id)
     }
   }
 
@@ -155,7 +158,7 @@
    * @param {Result} a @param {Result} b @param {ReturnType<typeof rankContext>} rank
    */
   function compareModal (a, b, rank) {
-    return compareModalCandidates(asCandidate(a), asCandidate(b), rank)
+    return compareModalCandidates(asCandidate(a, rank.media), asCandidate(b, rank.media), rank)
   }
 
   /**
@@ -170,7 +173,7 @@
    * comparator sees the same numbers on both sides. It is a shim for one shape, not a
    * second implementation of the ranking.
    */
-  function asCandidate (result) {
+  function asCandidate (result, media = null) {
     const engine = sortEngineFromSettings(settings.value?.seasonal)
     if (!result._breakdown) {
       enrichResultScores(result, {
@@ -204,7 +207,10 @@
       preferenceRank: result.preferenceRank ?? 50,
       qualityScore,
       totalScore,
-      source: result.source
+      source: result.source,
+      // A pack that states no range is sized per episode from the show's episode count (A2),
+      // the same figure its card shows; otherwise its span as judged.
+      episodesCovered: modalPackSpan(result, media)
     }
   }
 
@@ -220,7 +226,7 @@
     const empty = { results: [], usenetResults: [], deadResults: [], foreignResults: [], possibleResults: [], unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: 0, wanted: '' } }
     if (!results) return empty
     const engine = sortEngineFromSettings(settings.value?.seasonal)
-    const rank = rankContext(media?.id, trustedFirst, wantRes)
+    const rank = rankContext(media, trustedFirst, wantRes)
     const parsedRows = Array.from(dedupe(results)).map(result => {
       if (!result.parseObject) result.parseObject = {}
       // Re-infer from the torrent title — Anitomy often misses unbracketed groups like VARYG.

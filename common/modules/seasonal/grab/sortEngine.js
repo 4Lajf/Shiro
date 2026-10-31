@@ -1098,24 +1098,54 @@ function bytesPerEpisodeForScore (result, target = null) {
 export function sizeEfficiencyPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS, target = null) {
   const weight = Number(weights.sizeEfficiency) || 0
   if (!weight) return 0
+  const base = sizeEfficiencyBand(result, target)
+  return base == null ? 0 : Math.round(base * weight)
+}
+
+/**
+ * The size band the efficiency term scores, -4 (remux-sized) .. 3 (an efficient encode), or
+ * `null` when the size is unknown or implausibly small.
+ * @param {any} result
+ * @param {any} [target]
+ * @returns {number | null}
+ */
+function sizeEfficiencyBand (result, target = null) {
   const bytes = Number(result?.size) || 0
-  if (bytes <= 0) return 0
+  if (bytes <= 0) return null
   const perEpisode = bytesPerEpisodeForScore(result, target)
   // Scale the 24-minute TV ceilings by runtime. A 4 GiB movie encode is efficient, not a remux.
   const scale = sizeBandScale(episodeMinutesForSize(target))
   // Implausibly small means the metadata is wrong, not that the encode is brilliant.
   // Below this floor the release is scored as if size were unknown.
-  if (perEpisode < 80 * 1024 * 1024 * scale) return 0
+  if (perEpisode < 80 * 1024 * 1024 * scale) return null
   // Bands for a 1080p episode at the media's runtime. An efficient modern encode lands near
   // 0.5 GiB×scale, a WEB rip near 1.4×scale, and anything past 3×scale GiB is a remux.
-  let base
-  if (perEpisode <= 0.5 * GIB * scale) base = 3
-  else if (perEpisode <= 1.0 * GIB * scale) base = 2
-  else if (perEpisode <= 1.8 * GIB * scale) base = 1
-  else if (perEpisode <= 3 * GIB * scale) base = 0
-  else if (perEpisode <= 6 * GIB * scale) base = -2
-  else base = -4
-  return Math.round(base * weight)
+  if (perEpisode <= 0.5 * GIB * scale) return 3
+  if (perEpisode <= 1.0 * GIB * scale) return 2
+  if (perEpisode <= 1.8 * GIB * scale) return 1
+  if (perEpisode <= 3 * GIB * scale) return 0
+  if (perEpisode <= 6 * GIB * scale) return -2
+  return -4
+}
+
+/**
+ * Size points that can never outweigh one step of seed health (owner: "size should not be a
+ * refusal", and a healthier copy beats a smaller weaker one). The search modal's score
+ * (`settings.healthOverSize`). With the shipped weights the default size term spans 98 points
+ * (-56..+42) against health steps of 4 (+0 / +4 / +8), so a 5-seeder 280 MiB row outranked a
+ * 150-seeder 1.4 GiB one on size alone. Here the band maps onto 0 .. one health step minus one:
+ * size still orders otherwise-equal releases, smaller first, and never crosses a health step.
+ * @param {any} result
+ * @param {Record<string, number>} weights
+ * @param {any} [target]
+ */
+export function sizePointsBelowHealth (result, weights = DEFAULT_ADVANCED_WEIGHTS, target = null) {
+  if (!(Number(weights.sizeEfficiency) || 0)) return 0
+  const base = sizeEfficiencyBand(result, target)
+  if (base == null) return 0
+  const step = Math.round(4 * ((Number(weights.seeders) || DEFAULT_ADVANCED_WEIGHTS.seeders) / DEFAULT_ADVANCED_WEIGHTS.seeders))
+  const ceiling = Math.max(0, step - 1)
+  return Math.round(((base + 4) / 7) * ceiling)
 }
 
 export function seedHealthPoints (result, weights = DEFAULT_ADVANCED_WEIGHTS) {
@@ -1280,7 +1310,10 @@ export function formatScoreBreakdown (result, opts = {}) {
     rows.push({ label: 'Newer upload', points: fresh })
   }
 
-  const sizePts = sizeEfficiencyPoints(result, w, opts.target)
+  // The modal's score keeps size below one health step (`healthOverSize`, A4); AutoGrab's is unchanged.
+  const sizePts = opts.settings?.healthOverSize === true
+    ? sizePointsBelowHealth(result, w, opts.target)
+    : sizeEfficiencyPoints(result, w, opts.target)
   if (sizePts) {
     // Same division the points were computed from, so the label cannot state a figure the
     // score did not use.
