@@ -110,24 +110,42 @@ const anizipOf = (id) => {
     }
   } catch { return { titles: [], episodes: [] } }
 }
+/** Words naming a kind of work or of extra, which the matcher reads beside a franchise head (`Blood Lad - EX`, `Megalo Box Shorts`). */
+const KIND = 'movies?|films?|gekijou?ban|ova|oavs?|oads?|ona|specials?|sp|tv|series|shorts?|ex|extras?|omake|bonus|recaps?|' +
+  '(?:picture |audio )?dramas?|mini(?: anime)?|chibi|petit|prologue|epilogue|theat(?:er|re)|pilot|pv|previews?|cm|nc(?:op|ed)|creditless'
+const CLOSING_KIND = new RegExp(String.raw`[\s:~-]+(?:the\s+)?(?:${KIND})(?:\s*\d+)?\s*$`, 'i')
+/** A name with its closing kind words and year taken off (`Megalobox Shorts` is `Megalobox`, `Slayers Special` is `Slayers`). */
+const kindCore = (title) => {
+  let core = String(title)
+  for (let previous = ''; previous !== core;) {
+    previous = core
+    core = core.replace(/\s*[([]?\b(?:19|20)\d{2}\b[)\]]?\s*$/, '').replace(CLOSING_KIND, '').replace(/[\s:~\-–—.,!]+$/, '').trim()
+  }
+  return core
+}
 /**
  * The name a title is read as with its installment words taken off, as the resolver reads a release against it: its season or
  * part (`Komyushou Desu. Part 2` is `Komyushou Desu`, inside the first season's `Komi-san wa, Komyushou Desu.`), a closing year
- * (`Aggressive Retsuko (2019)`), a closing kind word and its number (`Legend of the Galactic Heroes Movie 3`, `... OVA (1992)`).
+ * (`Aggressive Retsuko (2019)`), a closing kind word and its number (`Legend of the Galactic Heroes Movie 3`, `... OVA (1992)`,
+ * `Blood Lad Ex`, an extra named by its franchise's head and a kind word, which the verifier holds as no identity on its own).
  */
 const coreName = (title) => {
   let core = stripSeasonWords(String(title)).body || String(title)
   for (let previous = ''; previous !== core;) {
     previous = core
-    core = core.replace(/\s*[([]?\b(?:19|20)\d{2}\b[)\]]?\s*$/, '')
-      .replace(/[\s:~-]+(?:the\s+)?(?:movies?|films?|gekijou?ban|ova|oav|oad|ona|specials?|sp|tv|series)(?:\s*\d+)?\s*$/i, '')
-      .replace(/\s+\d+\s*$/, '').replace(/[\s:~\-–—.,!]+$/, '').trim()
+    core = kindCore(core).replace(/\s+\d+\s*$/, '').replace(/[\s:~\-–—.,!]+$/, '').trim()
   }
   return core
 }
-/** The names the verifier derives from a title of the target's: main name, spelled-out subtitle, openings, its core name. */
-const derivedNames = (title) => [mainTitle(title), spelledOutTitle(title), ...titleOpeningCuts(title), coreName(title)]
-  .filter((name) => name && foldAlnum(name) !== foldAlnum(title) && foldAlnum(name).length >= 3)
+/**
+ * The names the verifier derives from a title of the target's: main name, spelled-out subtitle, openings, its core name, and its
+ * main name's kind core (`Slayers` of `Slayers Special - The Book of Spells`).
+ */
+const derivedNames = (title) => {
+  const main = mainTitle(title)
+  return [main, spelledOutTitle(title), ...titleOpeningCuts(title), coreName(title), main && kindCore(main)]
+    .filter((name) => name && foldAlnum(name) !== foldAlnum(title) && foldAlnum(name).length >= 3)
+}
 
 // —— whole titles of every owner, by run of words ——
 /** @type {Map<string, Set<string>>} */

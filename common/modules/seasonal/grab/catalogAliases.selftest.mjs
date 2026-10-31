@@ -47,6 +47,12 @@ lacks(142984, 'komyushoudesu')
 lacks(142984, 'komisanwakomyushoudesupart')
 lacks(3015, 'legendofthegalacticheroesmovie')
 lacks(3015, 'legendofthegalacticheroesova')
+// Nor an extra's name made of its franchise's head and a kind word, which the verifier holds as no identity on its own (gate
+// h66ed9d4v2: `Blood Lad Ex` proved the `[JacobSwaggedUp] Blood Lad - EX` file of the TV pack for the OVA 18441, in neg:pk_rel
+// cases 219647 and 83236; `Megalobox Shorts` proved `Shorts/[Grp] Megalo Box Shorts - 01` for Megalo Box Tokubetsu-hen 102309,
+// whose file in r16:r15f3:d3:9017:102309:1 is `Specials/... SP01`).
+lacks(18441, 'bloodladex')
+for (const key of ['megaloboxshorts', 'megaloboxpicturedrama', 'megaloboxaudiodrama']) lacks(102309, key)
 assert.deepEqual(withCatalogAliasTitles(['Show'], 'no-such-work'), ['Show'])
 
 // 4. A built target gains them in its match and literal titles, and its search view (`searchTargetOf`) is the target as it was:
