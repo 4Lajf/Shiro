@@ -202,6 +202,13 @@ ok('JP / JPN / JAP name the audio, not the subtitles', () => {
   assert.equal(detectReleaseLanguage('[Grp] Show - 04 [RAW]'), 'raw')
   assert.equal(detectReleaseLanguage('[Diogo4D-PT-Fansub] Show - 04'), 'pt', 'group language codes still fold')
   assert.equal(detectReleaseLanguage('[Grp] Show - 04 [ITA/JAP]'), 'it', 'the subtitle tag beside it still folds')
+  // From the affected-ids replay of bacc5a12 (Nama LO Re, AniList 21758): a lower-case track list
+  // names Russian beside the Japanese audio, and must still fold.
+  assert.equal(detectReleaseLanguage('なま LO Re: なまけもの THE ANIMATION / Nama Lo Re: Nama Kemono The Animation (1of1) [cen] [2016, DVDRip] [jap rus]'), 'ru')
+  assert.equal(detectReleaseLanguage('[Grp] Show - 04 [JPN+GER]'), 'de')
+  // …while JPN beside a multi-language or English list does not (the same replay's gains).
+  assert.equal(detectReleaseLanguage('Oni Chichi(complete) [cen][2009-2017,DVDRip][jap/multi]'), null)
+  assert.equal(detectReleaseLanguage('[df68] One Piece Movie 5 - The Cursed Holy Sword [BD][1080p][x264][JPN][SUB]'), null)
 })
 
 console.log('dual audio (C8)')

@@ -176,6 +176,14 @@ export function detectReleaseLanguage (title) {
       if (script) return script
     }
   }
+  // A track list names the subtitle language beside the audio one: `[jap rus]`, `[JPN+GER]`,
+  // `(Dual Audio - Jpn,Ger)`. JPN is the audio track and no longer folds a row by itself (owner
+  // C4), so the code paired with it is the evidence — in any case, since such lists are written
+  // lower case as often as not. Found in the affected-ids replay of bacc5a12: `[jap rus]` was
+  // folded only because of `jap` before, and read as English once that stopped.
+  for (const [code, forms] of BARE_CODE_CLAIMS) {
+    if (forms[2].test(t)) return code
+  }
   // Last, because a tag in the title is more specific than the group's usual language: a
   // Portuguese group's English-tagged release has already returned above.
   return detectGroupLanguage(t)
