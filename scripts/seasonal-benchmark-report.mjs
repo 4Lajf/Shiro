@@ -202,6 +202,8 @@ const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
 const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptions, standingBelowPending, TRANSIENT_ATTEMPT_REASONS, STRONGER_RELEASE_PENDING } =
+  await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
 // (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
@@ -332,7 +334,17 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   // v28 (integration of 2026-10-29): v23 + v24.
   all_content_verified_selection_v28: { version: 'verified-selection-v15', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
-    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true }
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true },
+  // v34 (verified-selection-v17; v25-v33 and v35 belong to other branches): v28 where size only orders releases. A walk that
+  // would end without a counted delivery delivers the smallest release it set aside for size whose files verified and whose swarm
+  // was measured live (`provenOversizeReturn`); and (`sizeOrdersOnly`) no size tier splits the picker's pool, the comparator ranks
+  // standing (SeaDex, the pinned group, a known group) above the size preference, bands are the owner's megabytes (standard
+  // 1500 MB or below), no attempt holds a size band, an unmeasured pack keeps its own outcome, and set-aside releases whose files
+  // verified are re-picked past the inspection budget.
+  all_content_verified_selection_v34: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -345,8 +357,11 @@ const profileConfirmsListingZerosPublic = profileVersion => VERIFIED_DELIVERY_PR
  */
 const profilePickerSize = profileVersion => {
   const profile = VERIFIED_DELIVERY_PROFILES[profileVersion]
-  return { sizeBandUnits: profile?.binarySizeBands === true ? 'binary' : 'decimal', packSizeBySelectedFiles: profile?.selectedFilesSize === true,
+  return { sizeBandUnits: profile?.megabyteSizeBands === true ? 'megabytes' : profile?.binarySizeBands === true ? 'binary' : 'decimal',
+    packSizeBySelectedFiles: profile?.selectedFilesSize === true,
     ...(profile?.oversizeWalk === true ? { oversizeWalkProof: true } : {}),
+    // v34: size only orders the pool (pick.js `sizeOrdersOnly`).
+    ...(profile?.sizeOrdersOnly === true ? { sizeOrdersOnly: true } : {}),
     // v24: the picker's zeros are asked again on the public trackers; it rides with the size policy to every picker replay.
     ...(profile?.confirmListingZerosPublic === true ? { confirmListingZerosPublic: true } : {}) }
 }
@@ -377,7 +392,8 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v18: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v23: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v24: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v28: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v28: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v34: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -3626,7 +3642,9 @@ function stablePickerEvidence (value) {
 async function replayStrictPicker (candidatePool, target, selection, cacheEvidence, seederReceipts = null, deliveryAttemptedFamilies = null, validatedReplay = null, oversizeFallback = false, fallbackLanguageOversize = true, confirmListingZeros = false, sizePolicy = null) {
   // The profile's size policy (`profilePickerSize`), plus the hashes the replayed walk measured above the
   // ceiling by their selected files. A replay without one bands in decimal units, as every profile before v13.
-  const sizeBandUnits = sizePolicy?.sizeBandUnits === 'binary' ? 'binary' : 'decimal'
+  const sizeBandUnits = ['binary', 'megabytes'].includes(sizePolicy?.sizeBandUnits) ? sizePolicy.sizeBandUnits : 'decimal'
+  // v34: size only orders the pool (pick.js `sizeOrdersOnly`).
+  const sizeOrdersOnly = sizePolicy?.sizeOrdersOnly === true
   const packSizeBySelectedFiles = sizePolicy?.packSizeBySelectedFiles === true
   // v23: the oversized rows the walk settles by their files (pick.js `oversizeWalkProof`).
   const oversizeWalkProof = sizePolicy?.oversizeWalkProof === true
@@ -3651,6 +3669,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(sizeBandUnits !== 'decimal' ? [`sizeBandUnits:${sizeBandUnits}`] : []),
     ...(packSizeBySelectedFiles ? ['packSizeBySelectedFiles'] : []),
     ...(oversizeWalkProof ? ['oversizeWalkProof'] : []),
+    ...(sizeOrdersOnly ? ['sizeOrdersOnly'] : []),
     ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
@@ -3748,6 +3767,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       // From v13 packs are judged by their selected files (the pack tier and `pick.selectedFilesSize`).
       ...(packSizeBySelectedFiles ? { packSizeBySelectedFiles: true } : {}),
       ...(oversizeWalkProof ? { oversizeWalkProof: true } : {}),
+      ...(sizeOrdersOnly ? { sizeOrdersOnly: true } : {}),
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
       ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),
@@ -3921,7 +3941,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   privateOut = null) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11', 'verified-selection-v12', 'verified-selection-v13', 'verified-selection-v14', 'verified-selection-v15'].includes(profile?.version) ? Object.create(null) : null
+  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11', 'verified-selection-v12', 'verified-selection-v13', 'verified-selection-v14', 'verified-selection-v15', 'verified-selection-v16'].includes(profile?.version) ? Object.create(null) : null
   const pickerSize = profilePickerSize(selection.policy)
   // verified-selection-v11: releases the replayed walk refused for their selected files' size. They stay in
   // the pool, and every later re-pick names them, so only the oversized fallback can take them, on the
@@ -3938,6 +3958,15 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const sizeRefusedInspections = new Map()
   const existenceGate = profile?.nyaaExistence === true
   const oversizeFallback = profile?.oversizeFallback === true
+  // verified-selection-v16 (`provenOversizeReturn`): the size-refused releases that passed every other check (files verified, swarm
+  // measured live), by hash, with the attempt and replayed inspection that refused each. A walk that would end without a counted
+  // delivery delivers the smallest still standing (verifiedSelection.js `provenSetAsideAttempt`, the one definition both call).
+  // verified-selection-v17 (`sizeOrdersOnly`): no size hold, no refusal of an unmeasured pack, and past the inspection budget a
+  // re-pick restricted to the set-aside releases whose files verified (they cost no inspection).
+  const sizeOrdersOnly = profile?.sizeOrdersOnly === true
+  const provenReturn = profile?.provenOversizeReturn === true && oversizeFallback
+  /** @type {Map<string, { index: number, bytes: number, inspection: any }>} */
+  const sizeRefusedProven = new Map()
   if (!exactObjectKeys(ledger, ['version', 'initialSelectedCandidateIndex', 'attempts', 'finalAttemptIndex', 'reason',
     ...(profile?.seederScrapes ? ['terminalPick'] : []), ...(profile?.availabilityContinuation ? ['continuationReason'] : [])]) ||
       !profile || ledger.version !== profile.version || !Array.isArray(ledger.attempts) ||
@@ -3956,6 +3985,23 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     return /^[a-f0-9]{40}$/.test(hash) ? hash : null
   }
   const excluded = new Set()
+  const attemptHashes = Array.isArray(ledger.attempts) ? ledger.attempts.map(attempt => deliveryHash(attempt?.selected) || '') : []
+  // v17: the releases whose replayed attempt ended transiently, the replayed pick of every attempt, and whether a weaker delivery
+  // was held back for them (verifiedSelection.js `standingBelowPending`, the one definition both call).
+  /** @type {any[]} */
+  const pendingStronger = []
+  /** @type {any[]} */
+  const replayedResults = []
+  let heldBack = false
+  const standingOpts = sizeOrdersOnly ? standingOptions(target, canonicalStrictAutograbPolicy().settings) : null
+  const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
+    standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+  const provenUpTo = (/** @type {number} */ count) => {
+    if (!provenReturn || !sizeRefusedProven.size) return null
+    const standing = new Map([...sizeRefusedProven].filter(([, entry]) => !weakerThanPending(replayedResults[entry.index])))
+    if (standing.size !== sizeRefusedProven.size) heldBack = true
+    return standing.size ? provenSetAsideAttempt(standing, attemptHashes.slice(0, count)) : null
+  }
   let accepted = null
   let acceptedInspection = null
   let fallback = null
@@ -4002,7 +4048,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const undeliverable = Array.isArray(pool) ? pool.filter(item => !deliveryHash(item)) : []
   let undeliverableProbed = false
   const probeUndeliverable = async () => {
-    if (!repickOversize() || undeliverableProbed || !undeliverable.length ||
+    if (sizeOrdersOnly || !repickOversize() || undeliverableProbed || !undeliverable.length ||
         !canonicalStrictAutograbPolicy().settings.autoGrabSize) return []
     undeliverableProbed = true
     const probed = repick(false, false)
@@ -4030,16 +4076,17 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   for (let index = 0; index < ledger.attempts.length; index++) {
     const attempt = ledger.attempts[index]
     if (!isRecord(attempt) || !Number.isInteger(attempt.selectedCandidateIndex)) return ['delivery_attempt_invalid']
-    if (attemptLimitReached()) return ['delivery_continued_after_attempt_limit']
     const original = pool[attempt.selectedCandidateIndex]
     const hash = deliveryHash(attempt.selected)
+    const overBudget = attemptLimitReached()
+    if (overBudget && !(sizeOrdersOnly && sizeRefusedVerified.has(hash) && !excluded.has(hash))) return ['delivery_continued_after_attempt_limit']
     if (!hash || excluded.has(hash) || !sameJson(attempt.selected?.strictCandidateInput, original) ||
         !selectedOutputMatchesStrictInput(attempt.selected, original)) return ['delivery_attempt_candidate_mismatch']
     if (index === 0 && (ledger.initialSelectedCandidateIndex !== attempt.selectedCandidateIndex ||
         !sameJson(attempt.pick, replay.cascade.pick))) return ['delivery_initial_pick_mismatch']
     const remaining = index === 0 ? pool : pool.filter(item => {
       const candidateHash = deliveryHash(item)
-      return candidateHash && !excluded.has(candidateHash)
+      return candidateHash && !excluded.has(candidateHash) && (!overBudget || sizeRefusedVerified.has(candidateHash))
     })
     if (index > 0) {
       const probeIssues = await probeUndeliverable()
@@ -4052,6 +4099,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       ledgerNow.language, !!profile.confirmListingZeros, ledgerNow.size)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
+    replayedResults[index] = result
     if (index === 0) fullPoolFallbackLanguage = !!(result.ok && result.item?.fallbackLanguage)
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
         !sameJson(result.pick?.winner, attempt.pick?.winner) ||
@@ -4080,6 +4128,23 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         }
         inspectedAttempts++
         if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_unconfirmed_existence']
+        if (fallback !== null && weakerThanPending(replayedResults[fallback])) { heldBack = true; fallback = null; fallbackInspection = null }
+        // v16: a proven set-aside release beats the unknown-swarm one, and stands in for an unconfirmed pick above the ceiling.
+        const proven = fallback !== null || !!result.pick?.sizeFallback || result.pick?.selectedFilesSize?.pending === true
+          ? provenUpTo(index + 1) : null
+        if (proven) {
+          if (selection.ok !== true || ledger.finalAttemptIndex !== proven.index || ledger.reason !== 'verified_delivery' ||
+              ledger.continuationReason !== NYAA_EXISTENCE_UNCONFIRMED_REASON || ledger.terminalPick !== null) return ['delivery_reason_mismatch']
+          const delivered = ledger.attempts[proven.index]
+          if (!sameJson(selection.selected, delivered.selected) || selection.selectedCandidateIndex !== delivered.selectedCandidateIndex ||
+              !sameJson(selection.pick, delivered.pick) || !sameJson(selection.selectedFileVerification, delivered.selectedFileVerification)) {
+            return ['delivery_final_receipt_mismatch']
+          }
+          if (finalInspection) finalInspection.value = {
+            inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(proven.inspection)
+          }
+          return []
+        }
         if (fallback !== null) {
           // An earlier attempt verified its files with availability unknown: the walk stops
           // here and delivers that one, exactly as running out of candidates would.
@@ -4117,6 +4182,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     const manifestAccepted = inspection.decision === 'accepted'
     const priorFallback = fallback
     const priorFallbackInspection = fallbackInspection
+    /** @type {string | null} */
+    let availabilityStatus = null
     if (inspection.privateOnly) {
       // verified-selection-v10: refused on the raw torrent before its files or swarm count.
       inspection.decision = 'rejected'
@@ -4126,6 +4193,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       const availability = await seederAvailability(result.item, receipt,
         udpTorrentPayload(progressDir, attempt.selectedFileVerification),
         { asOfMs: torrentBoundReceipt(receipt) ? Date.parse(receipt.finishedAt) : Date.now() })
+      availabilityStatus = availability.status
       if (inspection.decision === 'accepted' && ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)) {
         if (fallback === null) { fallback = index; fallbackInspection = inspection }
         inspection.decision = 'unproven'
@@ -4142,6 +4210,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     // `selectedFilesSize` only under the v13 picker policy, so older profiles never reach it).
     let sizeRefusedNow = false
     let sizeVerdict = null
+    // The walk's decision before the size verdict (its `baseDecision`).
+    const decisionBeforeSize = inspection.decision
     if (profile.selectedFilesSize === true) {
       sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, {
         files: attempt.selectedFileVerification?.manifest?.files,
@@ -4149,7 +4219,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         wholePackFallback: inspection.delivery?.wholePackFallback,
         wantedEpisodes: inspection.delivery?.deliveryPlan?.wantedEpisodes
       })
-      const sized = applySelectedFilesSize(inspection.decision, inspection.reason, sizeVerdict)
+      const sized = applySelectedFilesSize(inspection.decision, inspection.reason, sizeVerdict, !sizeOrdersOnly)
       if (sized.sizeRefused) {
         inspection.decision = sized.decision
         inspection.reason = sized.reason
@@ -4159,7 +4229,19 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         fallbackInspection = priorFallbackInspection
       }
     }
+    // v17: a verified release weaker than one still unsettled is held back, and never becomes the unknown-swarm fallback.
+    if (inspection.decision === 'accepted' && weakerThanPending(result)) {
+      heldBack = true
+      inspection.decision = 'unproven'
+      inspection.reason = STRONGER_RELEASE_PENDING
+    }
+    if (fallback === index && fallback !== priorFallback && weakerThanPending(result)) {
+      heldBack = true
+      fallback = priorFallback
+      fallbackInspection = priorFallbackInspection
+    }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(inspection.reason) && !remeasured) pendingStronger.push(standingRow(result))
     if (privateOut && inspection.reason === 'private_tracker_only') {
       // The walk's own record, rebuilt from the saved torrent and the replayed file selection.
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, target, seenAt: privateOut.seenAt,
@@ -4168,7 +4250,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
           verification: inspection.proof } })
       if (record && !privateOut.records.some(prior => prior.infoHash === record.infoHash)) privateOut.records.push(record)
     }
-    if (attemptHoldsSizeBand(result.pick?.sizeFallback, inspection.reason, result.pick?.selectedFilesSize?.pending === true,
+    if (!sizeOrdersOnly && attemptHoldsSizeBand(result.pick?.sizeFallback, inspection.reason, result.pick?.selectedFilesSize?.pending === true,
       profile?.unprovenUnusable === true, profile?.holdExpiresAfterOne === true)) {
       holdSizeBand = true
       holdReason = 'attempt'
@@ -4178,11 +4260,15 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (family) attemptedFamilies[family] = (attemptedFamilies[family] || 0) + 1
     }
-    if (sizeRefusedNow && !remeasured) {
+    // v17: an unverified release is not set aside under `sizeOrdersOnly` (verifiedSelection.js); it stays excluded.
+    if (sizeRefusedNow && !remeasured && (!sizeOrdersOnly || manifestAccepted)) {
       sizeRefused.add(hash)
       sizeRefusedInspections.set(hash, { record: attempt.selectedFileVerification, pickerItem: result.item })
       if (manifestAccepted) sizeRefusedVerified.add(hash)
       if (sizeVerdict?.status === 'over_band' && Number.isFinite(sizeVerdict.bytesPerEpisode)) sizeRefusedBytes.set(hash, sizeVerdict.bytesPerEpisode)
+      if (provenReturn && decisionBeforeSize === 'accepted' && availabilityStatus === 'measured_live') {
+        sizeRefusedProven.set(hash, { index, bytes: setAsideDownloadBytes(sizeVerdict, attempt.selectedFileVerification?.manifest?.files), inspection })
+      }
     } else excluded.add(hash)
     if (inspection.decision === 'accepted') {
       accepted = index
@@ -4190,13 +4276,19 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_accepted']
     }
   }
-  const finalIndex = accepted ?? fallback
+  if (accepted === null && fallback !== null && weakerThanPending(replayedResults[fallback])) { heldBack = true; fallback = null; fallbackInspection = null }
+  // v16: a walk that delivered nothing counted delivers its proven set-aside release, in place of the unknown-swarm one.
+  const proven = accepted === null ? provenUpTo(ledger.attempts.length) : null
+  const finalIndex = accepted ?? proven?.index ?? fallback
   if (ledger.finalAttemptIndex !== finalIndex || selection.ok !== (finalIndex !== null)) return ['delivery_final_attempt_mismatch']
   const last = ledger.attempts.at(-1)
   const finalAttempt = finalIndex !== null ? ledger.attempts[finalIndex] : last
   if (finalAttempt && (!sameJson(selection.selected, finalAttempt.selected) || selection.selectedCandidateIndex !== finalAttempt.selectedCandidateIndex ||
       !sameJson(selection.pick, finalAttempt.pick) || !sameJson(selection.selectedFileVerification, finalAttempt.selectedFileVerification))) return ['delivery_final_receipt_mismatch']
-  if ((accepted !== null || attemptLimitReached()) && profile.seederScrapes && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
+  // v17: a spent budget still re-picks the open set-aside releases, and that re-pick is the terminal one.
+  const setAsideOpen = () => sizeOrdersOnly && [...sizeRefusedVerified].some(hash => !excluded.has(hash))
+  const stoppedAtLimit = () => attemptLimitReached() && !setAsideOpen()
+  if ((accepted !== null || stoppedAtLimit()) && profile.seederScrapes && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
   if (accepted !== null) {
     if (ledger.reason !== 'verified_delivery' || (profile.availabilityContinuation && ledger.continuationReason !== null)) return ['delivery_reason_mismatch']
     if (finalInspection) {
@@ -4205,20 +4297,26 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     return []
   }
-  if (profile.availabilityContinuation && ((fallback !== null && ledger.reason !== 'verified_delivery_availability_unknown') ||
-      (fallback === null && ledger.continuationReason !== null))) return ['delivery_reason_mismatch']
-  const stopReason = fallback !== null ? ledger.continuationReason : ledger.reason
+  // v17: nothing delivered, and a weaker delivery held back for a stronger unsettled release: the walk ends on that.
+  const pendingEnd = !proven && fallback === null && heldBack
+  if (proven ? ledger.reason !== 'verified_delivery'
+    : pendingEnd ? ledger.reason !== STRONGER_RELEASE_PENDING
+      : profile.availabilityContinuation && ((fallback !== null && ledger.reason !== 'verified_delivery_availability_unknown') ||
+        (fallback === null && ledger.continuationReason !== null))) return ['delivery_reason_mismatch']
+  const stopReason = proven || fallback !== null || pendingEnd ? ledger.continuationReason : ledger.reason
+  const deliveredInspection = proven ? proven.inspection : fallbackInspection
   const finish = expected => {
     if (stopReason !== expected) return ['delivery_reason_mismatch']
-    if (fallbackInspection && finalInspection) finalInspection.value = {
-      inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(fallbackInspection)
+    if (deliveredInspection && finalInspection) finalInspection.value = {
+      inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(deliveredInspection)
     }
     return []
   }
-  if (attemptLimitReached()) return finish('delivery_attempt_limit')
+  if (stoppedAtLimit()) return finish('delivery_attempt_limit')
+  const terminalOverBudget = attemptLimitReached()
   const remaining = pool.filter(item => {
     const hash = deliveryHash(item)
-    return hash && !excluded.has(hash)
+    return hash && !excluded.has(hash) && (!terminalOverBudget || sizeRefusedVerified.has(hash))
   })
   if (!remaining.length) {
     if (profile.availabilityContinuation && ledger.terminalPick !== null) return ['delivery_unexpected_terminal_pick']
@@ -4233,7 +4331,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   if (next.kind !== 'ok') return next.issues
   if (profile.seederScrapes && !sameJson(next.result.pick ?? null, ledger.terminalPick)) return ['delivery_terminal_pick_mismatch']
   if (next.result.ok) return ['delivery_attempt_omitted']
-  return finish(next.result.reason || 'no_acceptable_release')
+  return finish(terminalOverBudget ? 'delivery_attempt_limit' : (next.result.reason || 'no_acceptable_release'))
 }
 
 /**
@@ -6473,12 +6571,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v34'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v34'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

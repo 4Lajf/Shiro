@@ -12,6 +12,7 @@ import { releaseLanguageLabel, detectReleaseLanguage, sourceBucketLanguageLabel,
 import { classifyNsfwMode, hostsFor, hostsInWave } from './nsfwHosts.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
+import { mayBeTrusted } from './listedTrust.js'
 import { groupLadder } from './filters.js'
 import { allowedSearchEpisodes, preferredSearchEpisode } from './episodeMapping.js'
 import { collectDeadTorrentHashes } from './hashRematch.js'
@@ -1047,6 +1048,12 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       ...waveEGateEvidence(preflight, primaryEnglish.length),
       ...(preflight.pick?.seederScrapes ? { seederScrapes: preflight.pick.seederScrapes } : {})
     }
+    // Stop only on a deliverable release (`stopOnDeliverable`): a primary pick that is untrusted or below the preferred
+    // resolution does not skip the extended hosts, which may carry a trusted or full-resolution copy.
+    if (ledgerOpts.stopOnDeliverable === true && waveEGate.pickable &&
+        (!mayBeTrusted(preflight.item) || preflight.event?.resolutionFallback === true)) {
+      waveEGate = { ...waveEGate, pickable: false, reason: 'not_deliverable_yet' }
+    }
   }
 
   // —— Wave E (extended / TsukiHime) — unless the primary final pick is deliverable ——
@@ -1988,6 +1995,8 @@ async function fetchTracker (target, ctx, trackerOpts) {
     ...(ctx.seasonalSettings || {}),
     allowUntrustedDownloads: true
   }
+  // `stopOnDeliverable` (pick.js `hasAcceptableRelease`): the ladder stops only on a release the user's own settings accept.
+  if (ledgerOpts.stopOnDeliverable === true) ledgerOpts.userSettings = ctx.seasonalSettings || {}
 
   // Episode, title-only pack, and alternate-head queries contribute different releases.
   // Complete the OR set for AutoGrab as well: the first response is not necessarily the

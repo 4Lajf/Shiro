@@ -29,6 +29,7 @@ import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpa
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
+import { groupStandingRank } from './knownGroup.js'
 import {
   scoreSeedHealth,
   detectCodec,
@@ -569,9 +570,89 @@ export function compareIdentityPrelude (a, b, opts = {}) {
   return 0
 }
 
+/**
+ * Group standing, the search modal's definition (`groupStandingRank`, knownGroup.js, the one list both read): 2 = a known group
+ * (the fansub list, or a named simulcast ripper), 1 = any other named group, 0 = no name (no group, No Group, Anonymous,
+ * Unknown, none, N/A). The middle level keeps a named encoder (VARYG, a BD remuxer nobody lists) above an anonymous upload. A
+ * row may state it itself: `knownGroup: true` is 2, `false` is 0. Per row, so the order it feeds stays transitive.
+ *
+ * @param {any} r
+ * @returns {0 | 1 | 2}
+ */
+export function knownGroupRank (r) {
+  if (r?.knownGroup === true) return 2
+  if (r?.knownGroup === false) return 0
+  return groupStandingRank(r)
+}
+
+/**
+ * Standing: what the comparator knows about who made a release, below identity (alive, season, resolution, last-played
+ * group, prequel) and above any size or score. SeaDex (alive) > the group pinned for the show > a known group > the rest.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{ preferredGroup?: string }} [opts]
+ */
+export function compareStanding (a, b, opts = {}) {
+  const seadexDelta = (aliveRank(b) > 0 ? seadexRank(b) : 0) - (aliveRank(a) > 0 ? seadexRank(a) : 0)
+  if (seadexDelta) return seadexDelta
+  const preferKey = foldGroupFamily(opts.preferredGroup || '')
+  if (preferKey) {
+    const pa = foldGroupFamily(releaseGroupKey(a)) === preferKey ? 1 : 0
+    const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
+    if (pa !== pb) return pb - pa
+  }
+  return knownGroupRank(b) - knownGroupRank(a)
+}
+
+/**
+ * The size preference as an order only, below standing (`standingOrder`): releases within the ceiling first, then those of
+ * unknown size, then those above it, the least overshoot first (a row its own group revised away behind the rest). Within
+ * the ceiling size decides nothing: the score, with its own size points, does. Inert without `preferredSizeBand`.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{ preferredSizeBand?: string, sizeBandUnits?: string, target?: any }} [opts]
+ */
+export function compareSizeOrder (a, b, opts = {}) {
+  const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (opts.preferredSizeBand))
+  if (want < 0) return 0
+  const minutes = episodeMinutesForSize(opts.target)
+  const sizeClass = (/** @type {any} */ r) => {
+    const i = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeBand(bytesPerEpisode(r), minutes, opts.sizeBandUnits)))
+    return i < 0 ? 1 : i <= want ? 0 : 2
+  }
+  const ca = sizeClass(a)
+  const cb = sizeClass(b)
+  if (ca !== cb) return ca - cb
+  if (ca !== 2) return 0
+  const ra = a?.revisedAway === true ? 1 : 0
+  const rb = b?.revisedAway === true ? 1 : 0
+  if (ra !== rb) return ra - rb
+  return bytesPerEpisode(a) - bytesPerEpisode(b)
+}
+
+/**
+ * 1 for an MP4 release (its title or parsed extension says so), else 0: an unlisted container counts as MKV. MKV carries
+ * styled subtitles, fonts and several audio tracks; MP4 carries none of them (B7).
+ * @param {any} r
+ * @returns {0 | 1}
+ */
+export function mp4Rank (r) {
+  const ext = String(r?.parseObject?.file_extension || r?.parsed?.fileExtension || r?.parsed?.file_extension || '').toLowerCase()
+  if (ext === 'mp4') return 1
+  return /\.mp4\b|[[(\s_.-]mp4[\])\s_.-]|\bmp4\s*batch\b/i.test(String(r?.title || r?.item?.title || '')) ? 1 : 0
+}
+
 export function compareSortPrelude (a, b, opts = {}) {
   const identity = compareIdentityPrelude(a, b, opts)
   if (identity) return identity
+
+  // Standing before size (`standingOrder`, AutoGrab from benchmark profile v34 and the modal): the size preference orders only
+  // releases of equal standing, so a no-name upload never heads a known group's, a pinned group's or SeaDex's release for being
+  // smaller.
+  // Then MKV over MP4 (B7), still above the score.
+  if (opts.standingOrder) return compareStanding(a, b, opts) || compareSizeOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
 
   /**
    * Download-size preference — above SeaDex, only when the caller set one.
@@ -712,7 +793,8 @@ export function compareSortPrelude (a, b, opts = {}) {
  *   preferredGroup?: string,
  *   preferredSizeBand?: string,
  *   sizeBandUnits?: string,
- *   oversizeSmallestFirst?: boolean
+ *   oversizeSmallestFirst?: boolean,
+ *   standingOrder?: boolean
  * }} [opts]
  */
 export function compareWithSortEngine (a, b, opts = {}) {
@@ -781,6 +863,14 @@ export function compareWithSortEngine (a, b, opts = {}) {
     }
   }
   if (sb !== sa) return sb - sa
+
+  // Standing order with a size preference (`standingOrder`): of two releases equal on everything above, the smaller one
+  // first. Only between two measured sizes, so an unmeasured row keeps its place.
+  if (opts.standingOrder && opts.preferredSizeBand) {
+    const ba = bytesPerEpisode(a)
+    const bb = bytesPerEpisode(b)
+    if (Number.isFinite(ba) && ba > 0 && Number.isFinite(bb) && bb > 0 && ba !== bb) return ba - bb
+  }
 
   // Same group only. Across groups a revision number is one group's private history and
   // must not decide the order; within a group it is the remaining signal once scores tie,
