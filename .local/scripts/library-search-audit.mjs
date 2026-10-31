@@ -534,7 +534,13 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v43 (v35-v42 belong to other branches): v34 with v30's NZB fallback.
 // v44: v43 with the id-search routes (the parent's AniDB id at Anime Tosho, the release index's answers): rows only an id
 // lead found (`idLead`) are picked from after every listed row gives nothing; pool projection strict-candidate-pool-v3.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v44'
+// v35 (v29-v34 belong to other branches): v28 whose delivery selector takes, when no file it chose by name proves the target, the one
+// video stating a key number the full oracle proves alone (`2nd Season/GATE - 13` for Part 2); reads no audio channel layout
+// (`Opus5.1`, `2.0x4`) as an episode; sets aside plain files beside an extra's own kind run (`OVAs/Bikini Warriors-13..18`); and
+// reads a folder stating the target's own part as a season (`... S2/` of `... Part 2`) as the target's.
+// v47 (v45, v46 belong to other merges): v44 with v35's delivery selector (the oracle-proven alone file, no audio channel layout read as an episode, an
+// extra's own kind run, a folder stating the target's own part as its season).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v47'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5631,7 +5637,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v44')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v47')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

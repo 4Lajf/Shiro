@@ -22,7 +22,8 @@ export function explicitEpisodeFromTitle (sourceTitle) {
   // must never become an episode number.
   const paddedSxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E0(\d{3})(?!\d)/i)
   if (paddedSxe && Number(paddedSxe[2]) > 0) return { season: Number(paddedSxe[1]), episode: Number(paddedSxe[2]) }
-  const paddedNxn = file.match(/(?:^|[^A-Za-z0-9])(\d{1,2})x0(\d{3})(?![0-9a-z])/i)
+  // (Never a decimal's tail: `AC3x3 2.0x4` counts four stereo tracks.)
+  const paddedNxn = file.match(/(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x0(\d{3})(?![0-9a-z])/i)
   if (paddedNxn && Number(paddedNxn[2]) > 0) return { season: Number(paddedNxn[1]), episode: Number(paddedNxn[2]) }
   const paddedE = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*0(\d{3})(?:v\d+)?(?!\.\d)(?=$|[\s[()._-])/i)
   if (paddedE && Number(paddedE[1]) > 0) return { episode: Number(paddedE[1]) }
@@ -31,7 +32,7 @@ export function explicitEpisodeFromTitle (sourceTitle) {
   const sxe = file.match(/(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})(?![0-9])/i)
   if (sxe) return { season: Number(sxe[1]), episode: Number(sxe[2]) }
   // Death Note-style `01x12` / `1x05` (not codecs like `H.264` / `x264` — those lack the season digits before x).
-  const nxn = file.match(/(?:^|[^A-Za-z0-9])(\d{1,2})x(\d{1,3})(?![0-9a-z])/i)
+  const nxn = file.match(/(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x(\d{1,3})(?![0-9a-z])/i)
   if (nxn) return { season: Number(nxn[1]), episode: Number(nxn[2]) }
   const eOnly = file.match(/(?:^|[\s._-])E(?:P(?:isode)?)?[\s._-]*(\d{1,3})(?!\.\d)(?=$|[\s[()._-])/i)
   if (eOnly) return { episode: Number(eOnly[1]) }
@@ -49,7 +50,7 @@ export function explicitEpisodeFromTitle (sourceTitle) {
 const SXE_RUN_RE = /(?:^|[^A-Za-z0-9])S(\d{1,2})E(\d{1,3})((?:[-._\s]*E\d{1,3}|-\d{1,3})*)(?![0-9])/i
 
 /** `01x12` / `01x12-13` style (same season×episode family as Death Note rips). */
-const NXN_RUN_RE = /(?:^|[^A-Za-z0-9])(\d{1,2})x(\d{1,3})((?:[-._\s]*\d{1,3})*)(?![0-9a-z])/i
+const NXN_RUN_RE = /(?:^|[^A-Za-z0-9])(?<!\d[.,])(\d{1,2})x(\d{1,3})((?:[-._\s]*\d{1,3})*)(?![0-9a-z])/i
 
 /** Dashed range with no season marker: `Show - 02-03 [1080p]`. */
 const DASHED_RUN_RE = /\s[-–]\s+(\d{1,3})\s*[-–]\s*(\d{1,3})(?!\.\d)(?:\s*[([.]|\s*$)/
@@ -382,6 +383,8 @@ export function episodesFromFileName (name, opts = {}) {
     .replace(/\([^)]*\)/g, ' ')
     // A frame rate (`143.8561fps`) counts no episode.
     .replace(/\b\d{2,3}(?:\.\d+)?fps\b/gi, ' ')
+    // Nor does an audio track's channel layout (`x265.Opus5.1`, `FLAC2.0`, `DDP 5.1`): its tail would read as episode 1 in every file.
+    .replace(/(?:aac|flac|opus|e?-?ac-?3|ddp?|dd\+|dts(?:-?hd)?(?:[\s._-]?ma)?|truehd|l?pcm)[\s._-]?[1-9][.,][01](?![0-9])/gi, ' ')
 
   // `EP03` / `Ep3` glued to the number: the bare scan below needs a delimiter on both
   // sides, so `FLCL.EP3(...)` and `Brotherhood - Ep01 [...]` parse as nothing at all.
@@ -587,7 +590,7 @@ function fileCanBelongToSeason (source, wantedSeason) {
     if (Number.isFinite(season) && season > 0) seasons.add(season)
   }
   // `02x01` is less common but just as explicit as `S02E01`.
-  for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])0*([1-9]\d?)x0*\d{1,3}(?!\d)/gi)) {
+  for (const match of text.matchAll(/(?:^|[^A-Za-z0-9])(?<!\d[.,])0*([1-9]\d?)x0*\d{1,3}(?!\d)/gi)) {
     const season = Number(match[1])
     if (Number.isFinite(season) && season > 0) seasons.add(season)
   }
