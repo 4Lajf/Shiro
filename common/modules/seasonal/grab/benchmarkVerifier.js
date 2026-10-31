@@ -694,8 +694,8 @@ function parentPackKindTier (target, verification, index, paths, published) {
  * conflict or doubt stays. Where another doubt stays, the slot's number still names no other episode: the file is unproven, not
  * contradicted. Returns the settled (or unproven) verification, else null.
  */
-function parentPackSlot (target, verification, index, paths, packName = '') {
-  if (!verification || parentSlotFileIndex(target, paths, packName) !== index) return null
+function parentPackSlot (target, verification, index, paths, packNames = []) {
+  if (!verification || parentSlotFileIndex(target, paths, packNames) !== index) return null
   const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
   if (![verification, ...readings].every((item) => (item.conflicts || []).every((conflict) => conflict === 'wrong_episode'))) return null
   const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || doubt === 'unproven_extra_marker'
@@ -4154,8 +4154,9 @@ function seasonZeroNumbers (path) {
  * episode's title (`episodeTitles.other`) is that episode's.
  * @param {any} target
  * @param {string[]} paths every path in the torrent
+ * @param {string | string[]} [packNames] the torrent's name and its listing's title
  */
-export function parentSlotFileIndex (target, paths, packName = '') {
+export function parentSlotFileIndex (target, paths, packNames = []) {
   const slot = Number(target?.parentSpecialSlot?.slot)
   const known = new Set((target?.parentSpecialSlot?.known || []).map(Number))
   if (!(slot > 0) || !known.has(slot) || !targetIsExtra(target)) return -1
@@ -4176,7 +4177,7 @@ export function parentSlotFileIndex (target, paths, packName = '') {
   // another list.
   const parents = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT')
   const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].map(foldAlnum).filter((name) => name.length >= 5)
-  if (![...String(paths[index]).split('/'), packName].some((part) => part && names.some((name) => foldAlnum(ownSpelling(part, target)).includes(name)))) return -1
+  if (![...String(paths[index]).split('/'), ...[].concat(packNames)].some((part) => part && names.some((name) => foldAlnum(ownSpelling(part, target)).includes(name)))) return -1
   return index
 }
 
@@ -6666,7 +6667,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     if (parentPackExtra) verification = parentPackExtra
     // The one selected video filed in the extra's place among its parent's TVDB specials (`parentPackSlot`).
     const parentSlot = !baseNamed && !parentPackExtra && video && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
-      verification?.verdict !== 'verified' && parentPackSlot(originalTarget, verification, index, paths, manifestName || candidate?.title || '')
+      verification?.verdict !== 'verified' && parentPackSlot(originalTarget, verification, index, paths, [manifestName, candidate?.title])
     if (parentSlot) verification = parentSlot
     const slotProven = !!parentSlot?.parentSlot
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),

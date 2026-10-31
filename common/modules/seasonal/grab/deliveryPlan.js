@@ -1162,7 +1162,7 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
   const seadexIndex = opts.listingRow ? seadexProvenFileIndex(opts.listingRow, target, manifest.files || []) : -1
   if (seadexIndex >= 0) return { deliveryPlan, selectedFileIndexes: [seadexIndex], wholePackFallback: false, proofSelected: 'seadex' }
   // An extra's file filed in its place among the parent's TVDB specials, the pack numbering them as TVDB does (`parentSlotFileIndex`).
-  const slotIndex = parentSlotFileIndex(target, names, String(releaseTitle || manifest.name || ''))
+  const slotIndex = parentSlotFileIndex(target, names, [manifest.name, releaseTitle])
   if (slotIndex >= 0) return { deliveryPlan, selectedFileIndexes: [slotIndex], wholePackFallback: false, proofSelected: 'parent_slot' }
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,

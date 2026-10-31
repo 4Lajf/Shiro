@@ -79,6 +79,8 @@ assert.equal(parentSlotFileIndex(target(7, [1, 7]), show(['Example Show - S00E01
 // otherwise never accepted. True Tears' Raigomaru special (S00E09), Symphogear GX's shorts (S00E03), Shinmai Maou's Maria commentary
 // (S00E03); Railgun S's Motto Marutto Railgun in Sav1or's franchise pack (S00E07: TVDB's MMR III, the pack naming its S00E01/E02 MMR
 // and MMR II as TVDB does; the pack review had missed the OVA folder); Kirika's Symphogear AXZ season 0, counted on its own list, refused.
+// From the probes: DxD BorN's Maximum Titillation in IK's season 3 pack (S00E11; the torrent is named `Season 3 - BorN`, the listing
+// `High School DxD BorN`), Shinmai Maou BURST's specials in Tenrai-Sensei's franchise pack (S00E09).
 const [, ...cases] = zlib.gunzipSync(fs.readFileSync(new URL('./fixtures/parentSpecialSlot.fixtures.jsonl.gz', import.meta.url)))
   .toString('utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
 assert.ok(cases.length >= 4, 'the recorded cases')
