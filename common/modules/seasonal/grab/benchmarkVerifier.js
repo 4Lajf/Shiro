@@ -48,6 +48,8 @@ const DAY_MS = 86400000
 // serializable target flag cannot manufacture this privilege during report replay.
 const sourceBoundTargets = new WeakSet()
 const sourceBoundOriginalTargets = new WeakMap()
+// Catalog-bound targets a namesake series still contests (`catalogContestedNamesakes`): the owner reading runs for them.
+const catalogContestedTargets = new WeakSet()
 
 function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   const target = { ...resolvedTarget }
@@ -4338,6 +4340,51 @@ const ALTERNATIVE_NOISE = /^(?:batch|complete|collection|trilogy|duology|antholo
  * it, and a kind, plain or packaging word (`| Show Batch`, `Show the Movie Trilogy`) name nothing else; a bar inside brackets
  * (`[x265 HEVC | Opus]`) lists no name, and a release joining works (`Horimiya + Horimiya: The Missing Pieces`) holds each it names.
  */
+/**
+ * A file named by one of the target's own titles whole and words after it no title of the target's holds (`Rurouni Kenshin - Kyoto
+ * Douran - 01` for the 1996 `Rurouni Kenshin`, `Cardfight!! Vanguard - Divinez - 01` for the 2011 series): the name runs on into
+ * another installment's subtitle, so it is no spelling of the target's own. Tags, format and packaging words, particles and counts
+ * after the name are no subtitle.
+ */
+function ownTitleRunsOn (path, target) {
+  const tokens = subtitleWords(releaseIdentityHeadline(leafName(path))).filter((word) => !SUBTITLE_TECH_WORD.test(word))
+  const owns = allTargetTitles(target).map(subtitleWords).filter((words) => words.length)
+  const ownWords = new Set(owns.flat())
+  return owns.some((own) => own.every((word, at) => tokens[at] === word) && tokens.slice(own.length).some((word) =>
+    /^\p{L}{3,}$/u.test(word) && !ownWords.has(word) && !SUBTITLE_PLAIN_WORDS.has(word) && !ALTERNATIVE_NOISE.test(word) && !formatKinds(word).size))
+}
+
+/**
+ * The related series answering to one of the target's own names (`workOwnershipKeys`) that AnimeTosho's filing cannot set aside: the
+ * catalog files a torrent under the AniDB entry its name matches, so it files a name two works share under one of them either way.
+ * Such a series stays in play when the release reads as its own:
+ * - a run past the target's own count that the series' count holds (`DD Hokuto no Ken (01-13)`: the 2013 series' 13, not the 2011
+ *   shorts' 12);
+ * - or a release out while the series ran, a series that premiered after the target's episode aired (`[HorribleSubs] Ongaku Shoujo -
+ *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short).
+ * A release dated or counted neither way is left to the filing.
+ */
+function catalogContestedNamesakes (target, candidate) {
+  const ownKeys = new Set(workOwnershipKeys(allTargetTitles(target)).keys())
+  const own = Number(target?.episodes)
+  const span = releaseEpisodeSpan(String(candidate?.title || ''), allTargetTitles(target))
+  const published = releasePublishedAt(candidate)
+  const ownAired = instantMs(target?.episodeAirDate) ?? instantMs(target?.startAirDate)
+  return relatedOf(target).filter((relation) => ['TV', 'TV_SHORT'].includes(String(relation?.format || '').toUpperCase()) &&
+    [...workOwnershipKeys(relation.titles || []).keys()].some((key) => ownKeys.has(key))).filter((relation) => {
+    const count = Number(relation.episodes)
+    if (span && own > 0 && span.hi > own && count >= span.hi) return true
+    const window = premiereWindow(relation)
+    if (published == null || ownAired == null || !window || !(ownAired < window[0])) return false
+    const end = runEnd(relation)
+    let last = null
+    if (end.unended) last = Infinity
+    else if (Number(end.ended) > 19000100) last = premiereWindow({ premiered: end.ended })[1]
+    else if (count > 0) last = window[1] + count * 7 * DAY_MS
+    return last != null && published >= window[0] - AIRDATE_MARGIN_MS && published <= last + 31 * DAY_MS
+  }).map((relation) => Number(relation.id))
+}
+
 function alternativeNamesOtherWork (title, target, published) {
   const line = String(title || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)|\{[^}]*\}/g, ' ')
   const names = line.split(/\s+\|\s+/)
@@ -4709,7 +4756,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const bound = sourceBoundTargets.has(target) || sourceIdPinned
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
+  // A catalog binding a namesake series still contests (`catalogContestedTargets`) leaves that series competing (`owners.some(series)`).
+  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)) || catalogContestedTargets.has(target))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
@@ -6322,7 +6370,18 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     target = { ...target, seasonHint: 1 }
   }
   if (reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
+    // The namesake series AnimeTosho's filing cannot set aside keep their names and their claim (`catalogContestedNamesakes`).
+    const contested = catalogContestedNamesakes(originalTarget, candidate)
+    if (contested.length) {
+      const restored = (relation, index) => contested.includes(Number(relation?.id)) ? (originalTarget.relatedTitles || [])[index] || relation : relation
+      target = {
+        ...target,
+        aliasOwners: (originalTarget.aliasOwners || []).filter((owner) => contested.includes(Number(owner?.id))),
+        relatedTitles: (target.relatedTitles || []).map(restored)
+      }
+    }
     target = bindNativeIdentity(originalTarget, target)
+    if (contested.length) catalogContestedTargets.add(target)
   }
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)
@@ -6487,10 +6546,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         verification.conflicts.length === 0 && verification.uncertainties.length === 0 &&
         pathReading?.verdict === 'ambiguous' && pathReading.conflicts.length === 0 && pathReading.uncertainties.length === 0 &&
         (pathReading.evidence?.includes('literal_alias') || (videoFileCount === 1 && benchmarkSeasonHint(target) === 1 &&
-          pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1)))) {
+          pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1) &&
+          !ownTitleRunsOn(file.path, originalTarget)))) {
       // An exact-hash catalog EID for this very file names its work and episode: it supplies a missing episode number, or, for a first
-      // season's episode 1 as a torrent's sole video, a name the release spells its own way. Every title, season, path and safety veto
-      // stays.
+      // season's episode 1 as a torrent's sole video, a name the release spells its own way. A name that is an own title run on into a
+      // subtitle of none (`ownTitleRunsOn`: a remake's later season, a successor series) is no own spelling: the catalog files a release
+      // by its name, and that head is the older work's. Every title, season, path and safety veto stays.
       verification = { ...verification, verdict: 'verified',
         pathVerification: { ...pathReading, verdict: 'verified',
           evidence: [...pathReading.evidence.filter(value => value !== 'missing_explicit_episode'),
