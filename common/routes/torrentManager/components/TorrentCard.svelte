@@ -3,7 +3,8 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
-  import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority, dropEpisode } from '@/modules/torrent.js'
+  import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority, dropEpisode, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
+  import { episodeRowsForCard, episodeListSummary, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -12,7 +13,7 @@
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { getId } from '@/modules/anime/animehash.js'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, page } from '@/modules/navigation.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
 
   export let data
@@ -36,12 +37,22 @@
   let resolved
   $: resolvedInfo = data.infoHash
   $: resolved = getResolvedId(resolvedInfo)
-  window.addEventListener('fileEdit', () => getResolvedId(data.infoHash))
+  // A picker or file-editor correction re-reads the mapping, so the rows show the new number.
+  const onFileEdit = () => { resolved = getResolvedId(data.infoHash) }
+  window.addEventListener('fileEdit', onFileEdit)
+  onDestroy(() => window.removeEventListener('fileEdit', onFileEdit))
   function getResolvedId (hash) {
     return getId(hash, { client: true }, true)
   }
 
-  $: resolvedId = resolved?.mediaId
+  /**
+   * A staged torrent has no animehash mapping until something plays it (`stage()` writes none
+   * on purpose), so the entry it was queued for stands in: without an entry there is nothing
+   * for "Wrong episode?" or the automatic picker to list.
+   */
+  $: stagedTarget = stagedTargetMemory.recall(data.infoHash)
+  $: resolvedId = resolved?.mediaId ?? stagedTarget?.mediaId
+  $: stagedEpisode = isEpisodeNumber(resolved?.episode) ? Number(resolved.episode) : stagedTarget?.episode ?? null
   $: episode = resolved?.files?.length <= 1 ? !resolved?.files?.length ? resolved?.episode : (Number.isFinite(Number(resolved?.files?.[0]?.episode)) ? Number(resolved?.files?.[0]?.episode) : resolved?.episode) : null
   $: episodeRange = resolved?.files?.length <= 1 ? !resolved?.files?.length ? (resolved?.episodeRange && `${resolved.episodeRange.first} ~ ${resolved.episodeRange.last}`) : (resolved?.files?.[0]?.episodeRange && `${resolved?.files?.[0].episodeRange.first} ~ ${resolved?.files?.[0].episodeRange.last}`) || (resolved?.episodeRange && `${resolved.episodeRange.first} ~ ${resolved.episodeRange.last}`) : null
   $: search = $mediaCache[resolvedId] ? { media: $mediaCache[resolvedId], episode, episodeRange } : null
@@ -275,16 +286,23 @@
    * episodes" when eleven of them were never selected. The worker reports one row per video
    * file; the ones it is not fetching stay listed, greyed, so the pack's size still adds up.
    */
-  $: episodeRows = Array.isArray(data.episodes) ? data.episodes : []
-  $: wantedRows = episodeRows.filter((row) => row.wanted)
-  $: skippedCount = episodeRows.length - wantedRows.length
+  $: liveRows = Array.isArray(data.episodes) ? data.episodes : []
   /**
-   * Only worth a list when there is something to disambiguate.
-   *
-   * One file is the ordinary case and the card already is that episode — a child row
-   * repeating the card's own progress bar underneath it is noise.
+   * The worker reports rows only while a torrent is staged. A completed or seeding card lists
+   * the rows it last reported (or the stored file mappings), so the tracker and its buttons
+   * do not vanish the moment the download finishes (`episodeRowsForCard`).
    */
-  $: hasEpisodeList = episodeRows.length > 1 && !completed
+  $: remembered = liveRows.length ? null : episodeRowMemory.recall(data.infoHash)
+  $: finished = !!(completed && !data.incomplete && !data.missing_pieces && (data.progress ?? 0) >= 1)
+  $: episodeRows = episodeRowsForCard({ liveRows, remembered, mappingFiles: resolved?.files, finished })
+  $: wantedRows = episodeRows.filter((row) => row.wanted)
+  $: summary = episodeListSummary(episodeRows, { completed, finished })
+  $: wholePackFallback = !!(data.wholePackFallback || (!liveRows.length && remembered?.wholePackFallback))
+  /**
+   * Every download lists its episodes, a single file too: the row is where "Wrong episode?"
+   * lives, and a one-file torrent can be mislabelled as easily as a pack. Folded by default.
+   */
+  $: hasEpisodeList = episodeRows.length > 0
   let episodesOpen = false
   /**
    * The fallback opens the list by itself.
@@ -316,8 +334,47 @@
       fileHash: row.fileHash,
       name: row.name,
       episode: row.episode,
-      mediaId: resolvedId
+      mediaId: resolvedId,
+      currentMediaId: row.mediaId ?? resolvedId,
+      // Nothing is downloading from this pack: the answer also stages the chosen episode.
+      restageOnChoice: !completed && !!data.selectionVetoed,
+      // Its other files keep the torrent on its own entry when this one is re-pointed.
+      fileCount: episodeRows.length
     })
+  }
+
+  /** The veto warning's own way in, for when the picker did not open by itself. */
+  function chooseVetoedEpisode () {
+    const row = episodePickerCandidate(episodeRows, { selectionVetoed: true })?.row
+    if (row) fixEpisode(row)
+  }
+
+  /**
+   * The picker opens by itself when the downloads side cannot tell which file is which
+   * (`episodePickerCandidate`): once per torrent and staged episode, never in the player,
+   * never over another modal, never for a finished download (`shouldAutoOpenPicker`).
+   */
+  $: pickerCandidate = hasEpisodeList && !completed
+    ? episodePickerCandidate(episodeRows, { wholePackFallback: !!data.wholePackFallback, selectionVetoed: !!data.selectionVetoed, stagedEpisode, episodeCount: $mediaCache[resolvedId]?.episodes })
+    : null
+  $: autoOpenPicker(pickerCandidate, $page, $modal)
+  function autoOpenPicker (candidate, currentPage, modals) {
+    if (!candidate) return
+    const key = pickerAutoOpenKey(infoHash, stagedEpisode)
+    if (!shouldAutoOpenPicker({
+      candidate,
+      key,
+      alreadyShown: episodePickerGate.has(key),
+      lastAutoOpenAt: episodePickerGate.lastAt,
+      completed,
+      page: currentPage,
+      modalCount: Object.keys(modals || {}).length,
+      // The picker lists the entry's episodes, so it needs the entry itself, not only its id.
+      mediaId: $mediaCache[resolvedId] ? resolvedId : null
+    })) return
+    episodePickerGate.mark(key)
+    episodesOpen = true
+    fixEpisode(candidate.row)
   }
 
   /**
@@ -423,25 +480,37 @@
         use:click={() => { episodesOpen = !episodesOpen }}
       >
         <svelte:component this={episodesOpen ? ChevronDown : ChevronRight} size='1.4rem' class='flex-shrink-0' />
-        <span class='episode-count'>
-          {wantedRows.length} episode{wantedRows.length === 1 ? '' : 's'} downloading
-        </span>
-        {#if skippedCount}
-          <span class='episode-skipped text-muted'>{skippedCount} skipped in this pack</span>
+        <span class='episode-count'>{summary.head}</span>
+        {#if summary.skipped}
+          <span class='episode-skipped text-muted'>{summary.skipped}</span>
         {/if}
       </button>
-      {#if data.wholePackFallback}
+      {#if wholePackFallback}
         <p class='episode-warning'>
-          The episode this was staged for could not be matched to a file, so the whole pack is
-          downloading.
+          {#if completed}
+            The episode this was staged for could not be matched to a file, so the whole pack was
+            downloaded.
+          {:else}
+            The episode this was staged for could not be matched to a file, so the whole pack is
+            downloading.
+          {/if}
+        </p>
+      {/if}
+      {#if !completed && data.selectionVetoed}
+        <p class='episode-warning'>
+          No file in this pack could be matched to the episode it was queued for, so nothing is
+          downloading from it yet. Pick which file it is and that file is fetched.
+          {#if resolvedId}
+            <button type='button' class='episode-choose ml-5' use:click={chooseVetoedEpisode}>Choose episode</button>
+          {/if}
         </p>
       {/if}
       {#if episodesOpen}
         <ul class='episode-list'>
-          {#each episodeRows as row (row.index)}
+          {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
             <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
               <span class='episode-name'>{epLabel(row)}</span>
-              <span class='episode-size text-muted'>{fastPrettyBytes(row.size)}</span>
+              <span class='episode-size text-muted'>{row.size ? fastPrettyBytes(row.size) : '—'}</span>
               <span class='episode-track'>
                 <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
               </span>
@@ -477,7 +546,7 @@
               {:else}
                 <span class='episode-drop-spacer'></span>
               {/if}
-              {#if row.wanted && !completed}
+              {#if row.wanted && !completed && row.index != null}
                 <button
                   type='button'
                   class='episode-drop'
@@ -736,6 +805,16 @@
     color: #e6c48f;
     font-size: 1.1rem;
     line-height: 1.35;
+  }
+  .episode-choose {
+    border: 1px solid #e6c48f;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: #e6c48f;
+    font-size: 1.05rem;
+    font-weight: 700;
+    padding: 0.05rem 0.45rem;
+    cursor: pointer;
   }
   .episode-list {
     list-style: none;

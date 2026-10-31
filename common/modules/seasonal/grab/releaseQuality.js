@@ -382,6 +382,25 @@ export function detectResolution (hay, parsed) {
 }
 
 /**
+ * The release carries a second audio track (Japanese plus a dub): "Dual Audio", "Multi
+ * Audio", "Multi-Dub", "Dual" standing alone in a bracket. A small bonus in the score (owner
+ * C8: "a bonus, not heavily wanted"), never a gate.
+ *
+ * Read off the title and the parse's audio terms. The bare word "Dual" counts only as a
+ * whole bracketed element, so a title word like "Synduality" or "Dual Masters" never does.
+ *
+ * @param {string} [title]
+ * @param {any} [parsed]
+ * @returns {boolean}
+ */
+export function isDualAudioRelease (title, parsed = null) {
+  const terms = [parsed?.audio_term, parsed?.audioTerm].flat().filter(Boolean).map(String)
+  const hay = [String(title || ''), ...terms].join(' ')
+  if (/(?:^|[\s[(_.+,-])(?:Dual|Multi)[\s_.-]?(?:Audio|Dub)(?:$|[\s\])_.+,-])/i.test(hay)) return true
+  return /[[(]\s*Dual\s*[\])]/i.test(hay) || terms.some((t) => /^dual$/i.test(t.trim()))
+}
+
+/**
  * Exact resolution gate for modal display / AutoGrab hard filter.
  * Empty wantRes ("Any") matches everything. Unknown resolution does not match a specific tier.
  * @param {string} [title]

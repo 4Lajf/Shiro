@@ -8,6 +8,8 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { getMediaMaxEp } from '@/modules/anime/anime.js'
   import { setHash, getId } from '@/modules/anime/animehash.js'
+  import { episodePickerChoices, isEpisodeNumber, restageAfterChoice } from '@/modules/torrentEpisodes.js'
+  import { stage } from '@/modules/torrent.js'
 
   /**
    * "This file is not the episode we think it is."
@@ -18,7 +20,14 @@
    * rows labelled with the wrong number — or with no number — and the bytes are already on
    * disk, so the fix is a pointer, not a re-download.
    *
-   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number }} target
+   * Never deletes anything: a choice writes a locked mapping for this one file.
+   *
+   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, restageOnChoice?: boolean, fileCount?: number }} target
+   *   `mediaId` is the entry whose episodes are listed; `currentMediaId` the entry the file is
+   *   mapped to now (an OVA it was re-pointed at), for marking the current choice.
+   *   `restageOnChoice`: nothing is downloading from this torrent (its selection was vetoed),
+   *   so the answer also stages the chosen episode (`restageAfterChoice`).
+   *   `fileCount`: how many video files the torrent holds, mapped or not.
    */
   export function openEpisodePicker (target) {
     if (!target?.infoHash || !target?.fileHash) return
@@ -41,29 +50,50 @@
    * marked as aired yet — that mismatch is one of the reasons the parse went wrong.
    */
   $: maxEpisode = Math.max(Number(getMediaMaxEp(media, false)) || 0, Number(target?.episode) || 0)
-  $: episodes = Array.from({ length: maxEpisode }, (_, i) => i + 1)
+  /**
+   * Episode 0 first (a prologue or `S00` file is a real answer), then the entry's episodes,
+   * then its related OVA / Special / ONA entries — a file in a parent's pack is often one of
+   * those rather than any TV number (`episodePickerChoices`).
+   */
+  $: choices = target
+    ? episodePickerChoices(media || { id: target.mediaId }, { maxEpisode, currentEpisode: target.episode, currentMediaId: target.currentMediaId ?? target.mediaId })
+    : { episodes: [], extras: [] }
 
-  function choose (episode) {
-    if (!target) return
+  /** @param {{ mediaId: number, episode: number }} choice @param {string} [title] */
+  function choose (choice, title = '') {
+    if (!target || !isEpisodeNumber(choice?.episode)) return
+    const episode = Number(choice.episode)
+    const mediaId = Number(choice.mediaId) || target.mediaId
     // The existing mapping is read back rather than rebuilt: `setHash` writes `parseObject`
     // unconditionally, so passing nothing here would erase what the resolver worked out about
     // the file in order to correct one number on it.
     const existing = getId(target.infoHash, { fileHash: target.fileHash }, true)
+    // A file re-pointed at another entry (the series' OVA) does not keep the series' season.
+    const sameEntry = !existing?.mediaId || Number(existing.mediaId) === mediaId
     setHash(target.infoHash, {
       fileHash: target.fileHash,
-      mediaId: target.mediaId,
+      mediaId,
       episode,
-      season: existing?.season || existing?.parseObject?.anime_season,
+      season: sameEntry ? (existing?.season || existing?.parseObject?.anime_season) : undefined,
       parseObject: existing?.parseObject,
       // Locked, like the file manager's own episode field: a number the user typed must not
       // be quietly overwritten the next time the parser has an opinion about this name.
       locked: true,
-      failed: false
+      failed: false,
+      // The pack's file count: its other files keep the torrent on its own entry, so this one
+      // file's re-point does not move the whole card (`torrentMediaIdForFiles`).
+      torrentFileCount: Number(target.fileCount) || 0
     })
     // The same event the file manager fires; the download card and player both re-resolve on it.
     window.dispatchEvent(new CustomEvent('fileEdit'))
-    toast.success('Episode updated', {
-      description: `${target.name} is episode ${episode}.`
+    // A pack nothing was downloading from: the answer is also what to fetch.
+    const restage = restageAfterChoice(target, { episode })
+    const chosenMedia = $mediaCache[mediaId] || media
+    if (restage && chosenMedia) {
+      stage(target.infoHash, { media: chosenMedia, episode }, target.infoHash, undefined, restage.episodes, restage.opts)
+    }
+    toast.success(restage && chosenMedia ? 'Downloading the chosen episode' : 'Episode updated', {
+      description: title ? `${target.name} is ${title} episode ${episode}.` : `${target.name} is episode ${episode}.`
     })
     close()
   }
@@ -83,36 +113,55 @@
         <X size='1.7rem' strokeWidth='3' />
       </button>
     </div>
-    {#if episodes.length}
-      <div class='episode-grid px-20 pb-20'>
-        {#each episodes as ep (ep)}
+    <div class='picker-body px-20 pb-20'>
+      <div class='episode-grid'>
+        {#each choices.episodes as choice (choice.key)}
           <button
             type='button'
             class='episode-choice'
-            class:current={Number(target.episode) === ep}
-            use:click={() => choose(ep)}
+            class:current={choice.current}
+            use:click={() => choose(choice)}
           >
-            {ep}
-            {#if Number(target.episode) === ep}<Check size='1.2rem' class='ml-5' />{/if}
+            {choice.label}
+            {#if choice.current}<Check size='1.2rem' class='ml-5' />{/if}
           </button>
         {/each}
       </div>
-    {:else}
-      <p class='px-20 pb-20 text-muted'>
-        No episode count is known for this series yet, so there is nothing to choose from. Open
-        the file manager to set the number by hand.
-      </p>
-    {/if}
+      {#if !maxEpisode}
+        <p class='mt-10 mb-0 text-muted font-size-12'>
+          No episode count is known for this series yet. Open the file manager to set a higher
+          number by hand.
+        </p>
+      {/if}
+      {#each choices.extras as extra (extra.mediaId)}
+        <p class='extra-heading mt-15 mb-5 text-muted font-size-12 text-truncate' title={extra.title}>{extra.format}: {extra.title}</p>
+        <div class='episode-grid'>
+          {#each extra.choices as choice (choice.key)}
+            <button
+              type='button'
+              class='episode-choice'
+              class:current={choice.current}
+              use:click={() => choose(choice, extra.title)}
+            >
+              {choice.label}
+              {#if choice.current}<Check size='1.2rem' class='ml-5' />{/if}
+            </button>
+          {/each}
+        </div>
+      {/each}
+    </div>
   {/if}
 </SoftModal>
 
 <style>
+  .picker-body {
+    max-height: 60vh;
+    overflow-y: auto;
+  }
   .episode-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
     gap: 0.5rem;
-    max-height: 55vh;
-    overflow-y: auto;
   }
   .episode-choice {
     display: inline-flex;

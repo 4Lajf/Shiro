@@ -156,6 +156,14 @@ export function mergeByHash (a, b) {
       map.set(key, it)
       continue
     }
+    // A copy only an id lead found (`idLead`: the parent's AniDB id, the release index) never changes a row a host listed: that
+    // row keeps its own title, link and evidence (an Anime Tosho parent-route copy's longer title re-read the listed `[EJF] Honey
+    // and Clover - 01v2` as a pack). Two leads merge as any two rows, and stay a lead.
+    if (prev.idLead === true && it.idLead !== true) {
+      map.set(key, it)
+      continue
+    }
+    if (it.idLead === true && prev.idLead !== true) continue
     // Prefer an HTTP .torrent URL over a magnet — magnets need a metadata round-trip
     // that often times out on thin/old swarms (AnimeTosho-only HorribleSubs/ASW rows).
     let link = it.link || prev.link

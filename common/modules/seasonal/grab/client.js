@@ -16,8 +16,9 @@ import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
-import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
-import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome } from './verifiedSelection.js'
+import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
+import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome, deadHashNzbRows, deadTorrentHashes } from './verifiedSelection.js'
+import { usenetDownloadReady } from './usenetReady.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
@@ -30,6 +31,10 @@ import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
+
+/** Anime Tosho's exact-hash record of one torrent, mapped (`toshoByHash`), or null. */
+const lookupToshoHash = async (/** @type {string} */ hash) => (await SEASONAL.toshoByHash([hash]))?.rows
+  ?.find((/** @type {any} */ row) => String(row?.infoHash || '').toLowerCase() === hash) ?? null
 
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
@@ -548,6 +553,20 @@ async function processTargetBody (target, settings, opts, stats) {
     }
   }
 
+  // Every release the pick accepted is a dead torrent and the pool holds no NZB of it: a torrent found only on nyaa never brought the
+  // NZB Anime Tosho posted of its files. With a Usenet downloader ready, their exact-hash records name those posts
+  // (`deadHashNzbRows`), and the pick runs again over the pool with them; an NZB it takes goes through the NZB screen below like
+  // any other (its file list, nyaa's deletion check, trust).
+  if (!pass.ok && pass.reason === 'no_seeders' && usenetDownloadReady(settings.usenet)) {
+    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), lookupToshoHash)
+    if (rows.length) {
+      const items = [...pass.items, ...rows]
+      const repick = await pickAcceptableRelease(items, activeTarget, settings, cascadeOpts.ledger)
+      if (dbg) dbg.deadHashNzbRows = rows.map((row) => ({ title: row.title, hash: row.infoHash, picked: repick.item === row }))
+      if (repick.ok && repick.item?.kind === 'nzb') pass = { ok: true, reason: null, items, result: { ...repick, items }, skips: repick.skips || [] }
+    }
+  }
+
   if (!pass.ok || !pass.result?.item) {
     stats.skipped++
     const lastSkip = pass.skips?.[pass.skips.length - 1]
@@ -777,7 +796,8 @@ async function processTargetBody (target, settings, opts, stats) {
     // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
     // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
     const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
-      ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result })
+      ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result,
+      deadHashes: deadTorrentHashes(pass.skips), lookupHash: lookupToshoHash })
     if (dbg && nzbFallback) {
       dbg.nzbFallbackAttempts = nzbFallback.attempts.map(attempt => ({ title: attempt.result?.item?.title, decision: attempt.decision,
         reason: attempt.reason, source: attempt.existence?.url || null }))
