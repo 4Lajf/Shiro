@@ -138,6 +138,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
 
     const resolved = await resolveReleaseToTarget(parsed, target, {
       seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
+      sourceAnilistId: item.sourceAnilistId,
       host: item.host,
       episodeAddressed: item.episodeAddressed,
       releaseTitle: item.title,

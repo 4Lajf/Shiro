@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { foldAlnum, releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle, unaccountedDerivativeMarker } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, pathNamesOwnExtraKind, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, pathNamesOwnExtraKind, seadexProvenFileIndex, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { readCatalogReference } from './catalogReference.js'
 
@@ -978,7 +978,8 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
  * @param {import('./types.js').GrabTarget} target
  * @param {string} releaseTitle
  * @param {{ files?: Array<{path?: string, name?: string}> } | null | undefined} manifest
- * @param {{ format?: string | null, resolvedEpisode?: number | null, fileIndexHints?: Array<{ index: number, path?: string, source?: string }>, pubDate?: string | number | null }} [opts]
+ * @param {{ format?: string | null, resolvedEpisode?: number | null, fileIndexHints?: Array<{ index: number, path?: string, source?: string }>, pubDate?: string | number | null, listingRow?: any }} [opts]
+ * `listingRow`: the search row, for SeaDex's listing of the target's id it carries (`seadexProvenFileIndex`).
  * @returns {{ deliveryPlan: ReturnType<typeof seasonalDeliveryPlan>, selectedFileIndexes: number[], wholePackFallback: boolean, selectionVetoed?: boolean, usedFileIndexHint?: boolean, fileIndexHintStatus?: string, providerHintRejected?: boolean }}
  */
 export function seasonalManifestDeliverySelection (target, releaseTitle, manifest, opts = {}) {
@@ -995,6 +996,9 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
     return { deliveryPlan, selectedFileIndexes: [provenIndex >= 0 ? provenIndex : titled[0]], wholePackFallback: false,
       proofSelected: provenIndex >= 0 ? 'hash' : 'title' }
   }
+  // The file SeaDex's listing for the target's id names as the key (`seadexProvenFileIndex`, the row's own `sourceFiles`).
+  const seadexIndex = opts.listingRow ? seadexProvenFileIndex(opts.listingRow, target, manifest.files || []) : -1
+  if (seadexIndex >= 0) return { deliveryPlan, selectedFileIndexes: [seadexIndex], wholePackFallback: false, proofSelected: 'seadex' }
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
     // The listing row's publication date: the verifier reads calendar facts against it.
