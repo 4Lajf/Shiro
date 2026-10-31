@@ -4260,7 +4260,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       const family = deliveryAttemptFamily({ ...result.item, parsed: result.parsed })
       if (family) attemptedFamilies[family] = (attemptedFamilies[family] || 0) + 1
     }
-    if (sizeRefusedNow && !remeasured) {
+    // v17: an unverified release is not set aside under `sizeOrdersOnly` (verifiedSelection.js); it stays excluded.
+    if (sizeRefusedNow && !remeasured && (!sizeOrdersOnly || manifestAccepted)) {
       sizeRefused.add(hash)
       sizeRefusedInspections.set(hash, { record: attempt.selectedFileVerification, pickerItem: result.item })
       if (manifestAccepted) sizeRefusedVerified.add(hash)

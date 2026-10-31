@@ -715,7 +715,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       holdSizeBand = true
       sizeBandHold = 'attempt'
     }
-    if (refusedForSize && !remeasured) {
+    // v17: a release whose files did not verify can never be delivered, so under `sizeOrdersOnly` it is not set aside: it stays
+    // attempted on its file-proof outcome, and never keeps the pool's English pass alive (Kyoukai no Kanata #0: two unproven
+    // packs measured over the ceiling kept the RAW / non-English pass, and its only verified release, out of reach).
+    if (refusedForSize && !remeasured && (!sizeOrdersOnly || fileVerdict === 'accepted')) {
       // Not excluded: only the oversized fallback may still take it (see v11 above).
       attempted.delete(hash)
       sizeRefused.set(hash, rawInspection)

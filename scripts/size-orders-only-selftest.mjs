@@ -252,3 +252,27 @@ console.log('PASS size orders only: standing before size, health and resolution 
   assert.equal(trustRanked.pick.ranked.find(row => row.hash === listed.infoHash)?.trusted, true, 'the listed row counts as trusted')
   console.log('PASS B7/B8/B10: MKV over MP4, earlier revisions hidden while a live later one exists, AT listings trusted in the order')
 }
+
+// --- A pack measured above the ceiling whose files did not verify is not set aside (it can never be delivered), so it never keeps
+// a pass alive that a later release must wait behind (Kyoukai no Kanata #0: two unproven packs over the ceiling kept the RAW pass,
+// and its one verified release, out of reach).
+{
+  const hashOf = (n) => n.toString(16).padStart(40, '0')
+  const pack = { title: '[MTBB] Show (BD 1080p)', infoHash: hashOf(1), seeders: 30, kind: 'torrent', host: 'other' }
+  const raw = { title: '[BKT] Show #0 [720p ITA]', infoHash: hashOf(2), seeders: 1, kind: 'torrent', host: 'other' }
+  const pools = []
+  const picker = async (pool, _t, _s, ledger) => {
+    pools.push({ hashes: pool.map(row => row.infoHash), over: ledger?.selectedFilesOverBand || [] })
+    const next = pool[0]
+    return next ? { ok: true, item: next, parsed: { releaseGroup: '' },
+      pick: next === pack ? { selectedFilesSize: { ceiling: 'standard', units: 'megabytes', episodeMinutes: 24, pending: false } } : {} }
+      : { ok: false, reason: 'no_acceptable_release' }
+  }
+  const inspect = async (row) => ({ manifest: { infoHash: row.infoHash, files: [{ path: 'Show - 01.mkv', length: row === pack ? 9e9 : 4e8 }] },
+    deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict: row === pack ? 'ambiguous' : 'verified' } })
+  const walked = await selectVerifiedRelease({ items: [pack, raw], target: {}, settings: { autoGrabSize: 'standard' }, ledger: ORDER, picker, inspectCandidate: inspect })
+  assert.deepEqual(walked.attempts.map(attempt => attempt.reason), ['over_size_band', 'verified_delivery'])
+  assert.deepEqual(pools[1], { hashes: [raw.infoHash], over: [] }, 'the unproven pack leaves the pool and no ledger names it')
+  assert.equal(walked.result.item.infoHash, raw.infoHash)
+  console.log('PASS: an unverified pack over the ceiling is not set aside, so it never holds a later release back')
+}
