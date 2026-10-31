@@ -9979,15 +9979,16 @@ await okAsync('the targeted follow-up asks for the groups that subbed this show'
       return { ok: true, items: [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'ff', seeders: 3 })] }
     }
     const target = tgt({ nextEpisode: 4, titles: ['Steins;Gate'], displayTitle: 'Steins;Gate' })
+    const modalTarget = { ...target, groupScope: 'modal' }
 
     /**
-     * Owner rule C2: one targeted query per known group whose release of the episode is
-     * missing. A pool that already carries Commie's episode 4 spends no request on Commie,
-     * but Steins;Sub's episode 4 is still missing, so Steins;Sub alone is asked for.
+     * The search modal, owner rule C2: one targeted query per known group whose release of the
+     * episode is missing. A pool that already carries Commie's episode 4 spends no request on
+     * Commie, but Steins;Sub's episode 4 is still missing, so Steins;Sub alone is asked for.
      */
     const partial = await fetchFansubFollowUp(
       [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
-      target, {}
+      modalTarget, {}
     )
     assert.deepEqual(partial.specs.map((s) => s.groups), [['Steins;Sub']])
     assert.deepEqual(asked, ['"Steins;Gate" "Steins;Sub"'], 'only the group whose episode is missing is asked for')
@@ -9996,9 +9997,26 @@ await okAsync('the targeted follow-up asks for the groups that subbed this show'
     const filled = await fetchFansubFollowUp([
       nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 }),
       nyaa({ title: '[Steins;Sub] Steins;Gate - 04 [720p]', infoHash: 'ab', seeders: 2 })
-    ], target, {})
+    ], modalTarget, {})
     assert.equal(filled.skipped, 'tier_filled')
     assert.equal(asked.length, 0, 'no query issued when every known group is present')
+
+    /**
+     * AutoGrab (any target that is not the modal's) asks once, and only when no fansub row
+     * came back at all: nyaa is the live bottleneck, and one fansub release in hand is enough
+     * for an unattended pick. The pool above that carries Commie alone spends nothing.
+     */
+    asked.length = 0
+    const autograbPartial = await fetchFansubFollowUp(
+      [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
+      target, {}
+    )
+    assert.equal(autograbPartial.skipped, 'tier_filled')
+    assert.equal(asked.length, 0, 'AutoGrab spends no request once any fansub row is present')
+    asked.length = 0
+    assert.equal((await fetchFansubFollowUp([nyaa({ title: '[Commie] Steins;Gate - 01 [1080p]', infoHash: 'ac', seeders: 9 })],
+      { ...target, groupScope: 'autograb' }, {})).skipped, 'tier_filled', 'even with another episode of it')
+    assert.equal(asked.length, 0)
 
     // The case it exists for: only re-encodes came back, so nobody asked for the fansub.
     const pool = [nyaa({ title: '[Erai-raws] Steins;Gate - 04 [1080p]', infoHash: 'bb', seeders: 90 })]

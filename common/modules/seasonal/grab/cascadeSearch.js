@@ -836,8 +836,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
      * so a tier the modal never filled is a slot the user never sees used. Running the
      * follow-up only on the AutoGrab path left the display exactly as it was.
      *
-     * Costs nothing when every known group's release of the episode is already in the pool;
-     * otherwise one query per missing group, capped (`fansubGroupsToQuery`).
+     * In the modal: costs nothing when every known group's release of the episode is already in
+     * the pool, otherwise one query per missing group, capped (`fansubGroupsToQuery`). AutoGrab
+     * asks once, only when no fansub row came back (`fetchFansubFollowUp`).
      */
     if (hosts.includes('nyaa')) {
       const beforeF = items.length
@@ -1068,7 +1069,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     })
   }
 
-  // —— Wave F (fansub top-up) — one query per known group whose episode is missing ——
+  // —— Wave F (fansub top-up) — modal: per missing group; AutoGrab: once, when no fansub came back ——
   if (hosts.includes('nyaa')) {
     const before = items.length
     const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
@@ -1775,10 +1776,16 @@ export function fansubGroupsToQuery (titles, items, episodes, opts = {}) {
  * many re-encodes the fansub rows are exactly the ones pushed out — the tier then sits empty
  * not because no fansub exists but because nobody asked for it by name.
  *
- * Owner rule (C2): one targeted query per known group whose release of the requested
- * episode is not already among the results (`fansubGroupsToQuery`) — bounded by
- * `MAX_FANSUB_FOLLOWUP_GROUPS`, in fansubdb's order. A group already present with that
- * episode costs nothing; a search where every known group is present pays nothing.
+ * Two shapes, by who is asking:
+ *
+ * - The search modal (`groupScope: 'modal'`), owner rule C2: one targeted query per known
+ *   group whose release of the requested episode is not already among the results
+ *   (`fansubGroupsToQuery`) — bounded by `MAX_FANSUB_FOLLOWUP_GROUPS`, in fansubdb's order. A
+ *   person choosing between fansubs should see every group that subbed the episode.
+ * - AutoGrab (everything else): once, and only when no fansub row came back at all — one
+ *   combined query across the known groups. nyaa is the live bottleneck and the stop-early rule
+ *   says not to keep querying once a fully preferred release is in hand; the per-group form
+ *   measured 537 of 9,262 replayed shows asking nyaa something new (bacc5a12 affected-ids replay).
  *
  * @param {import('./types.js').NyaaItem[]} items
  * @param {import('./types.js').GrabTarget} target
@@ -1786,20 +1793,30 @@ export function fansubGroupsToQuery (titles, items, episodes, opts = {}) {
  * @returns {Promise<{ items: import('./types.js').NyaaItem[], specs: Array<{ q: string, groups: string[] }>, skipped?: string }>}
  */
 export async function fetchFansubFollowUp (items, target, ctx) {
+  const perGroup = target?.groupScope === 'modal'
+  if (!perGroup && items.some((it) => isFansubGroup(releaseGroupOf(it)))) {
+    return { items: [], specs: [], skipped: 'tier_filled' }
+  }
   const titles = [target.displayTitle, ...(target.titles || [])]
   const known = fansubGroupsForShow(titles)
   if (!known.length) return { items: [], specs: [], skipped: 'no_known_groups' }
 
-  const allowed = allowedSearchEpisodes(target)
-  const episodes = allowed.length ? allowed : [Number(target.nextEpisode)]
-  const missing = fansubGroupsToQuery(titles, items, episodes)
-  if (!missing.length) return { items: [], specs: [], skipped: 'tier_filled' }
+  let missing = known
+  if (perGroup) {
+    const allowed = allowedSearchEpisodes(target)
+    const episodes = allowed.length ? allowed : [Number(target.nextEpisode)]
+    missing = fansubGroupsToQuery(titles, items, episodes)
+    if (!missing.length) return { items: [], specs: [], skipped: 'tier_filled' }
+  }
 
   const title = titleQueries(target)[0]
   if (!title) return { items: [], specs: [], skipped: 'no_title' }
 
-  // One query per group: each gets nyaa's whole 75-row page to itself.
-  const specs = missing.flatMap((g) => fansubFollowUpQueries(title, [g]))
+  // The modal asks one query per group, so each gets nyaa's whole 75-row page to itself;
+  // AutoGrab asks the known groups together, as before.
+  const specs = perGroup
+    ? missing.flatMap((g) => fansubFollowUpQueries(title, [g]))
+    : fansubFollowUpQueries(title, known)
   if (!specs.length) return { items: [], specs: [], skipped: 'no_usable_query' }
 
   const gap = Math.max(0, Number(ctx?.requestGapMs) || 0)

@@ -56,7 +56,8 @@ try {
     asked.push(q)
     return { ok: true, items: [row(`[Bravo] ${SHOW} - 04 [1080p]`, `answer-${asked.length}`)] }
   }
-  const res = await fetchFansubFollowUp(pool, target(), {})
+  // Per group is the search modal's form (groupScope 'modal'); AutoGrab is checked below.
+  const res = await fetchFansubFollowUp(pool, target({ groupScope: 'modal' }), {})
   assert.deepEqual(asked, [
     `("${SHOW}") (Bravo)`,
     `("${SHOW}") (Echo)`,
@@ -68,9 +69,22 @@ try {
   assert.equal(res.items.length, 5)
 
   asked.length = 0
-  const filled = await fetchFansubFollowUp(everyone, target(), {})
+  const filled = await fetchFansubFollowUp(everyone, target({ groupScope: 'modal' }), {})
   assert.equal(filled.skipped, 'tier_filled')
   assert.equal(asked.length, 0)
+
+  // AutoGrab (any other target): once, only when no fansub row came back. The pool above holds
+  // some known groups already, so AutoGrab spends nothing on it (bacc5a12 replay: 537 shows had
+  // asked nyaa a new per-group question; nyaa is the live bottleneck).
+  asked.length = 0
+  const autograb = await fetchFansubFollowUp(pool, target(), {})
+  assert.equal(autograb.skipped, 'tier_filled')
+  assert.equal(asked.length, 0)
+  asked.length = 0
+  const autograbBare = await fetchFansubFollowUp([], target({ groupScope: 'autograb' }), {})
+  assert.ok(autograbBare.specs.length >= 1 && autograbBare.specs.length < MAX_FANSUB_FOLLOWUP_GROUPS,
+    `AutoGrab asks the known groups together, not one each: ${autograbBare.specs.length} specs`)
+  assert.equal(asked.length, autograbBare.specs.length)
 
   asked.length = 0
   const unknown = await fetchFansubFollowUp([], target({ titles: ['Totally Not A Real Show 9999'], displayTitle: 'Totally Not A Real Show 9999' }), {})
@@ -79,7 +93,7 @@ try {
 
   // Never more than the cap, however many groups are missing.
   asked.length = 0
-  await fetchFansubFollowUp([], target(), {})
+  await fetchFansubFollowUp([], target({ groupScope: 'modal' }), {})
   assert.equal(asked.length, MAX_FANSUB_FOLLOWUP_GROUPS)
 } finally {
   globalThis.fetch = realFetch
