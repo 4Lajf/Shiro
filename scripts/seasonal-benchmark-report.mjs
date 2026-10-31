@@ -75,6 +75,7 @@ import {
   ownEpisodeRenumbering,
   ownMappedEpisode,
   parentSpecialEpisodeTitles,
+  parentSpecialSlot,
   targetCalendarFacts,
   preferredSearchEpisode,
   priorPartOffset,
@@ -5191,6 +5192,8 @@ function replayTargetEvidence (target, libraryEntry = null, {
       // An extra ani.zip files under no AniDB work of its own reads its episode titles off its parent's AniDB special (as the builders do).
       ...(({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease }) => ({ episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering,
         episodeTitles: episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, parentMappings, episode), weeklyRelease }))(targetCalendarFacts(media, mappings, episode, chainEpisodesOf({ priorPartEpisodes, priorChainComplete }))),
+      // The extra's place among the parent's TVDB specials (as the builders read it).
+      parentSpecialSlot: parentSpecialSlot(media, mappings, parentMappings, episode),
       duration: nullablePositiveNumber(media.duration),
       airing: expectedAiring,
       airingEvaluatedAt: runtimeAiringAt,
@@ -5265,6 +5268,10 @@ function replayTargetEvidence (target, libraryEntry = null, {
     // episode titles around the key; v28: the TVDB season of the mapped key; v35: the weekly release's numbers and window).
     for (const field of ['episodeAirDate', 'followingAirDate', 'startAirDate', 'mappedSeason', 'sceneNumbering', 'episodeTitles', 'weeklyRelease']) {
       if (!sameJson(target?.[field] ?? null, expected[field] ?? null)) add('episode', `target_${field}_mismatch`)
+    }
+    // A snapshot from before the slot was carried (no key) was decided without it.
+    if (target && 'parentSpecialSlot' in target && !sameJson(target.parentSpecialSlot ?? null, expected.parentSpecialSlot ?? null)) {
+      add('episode', 'target_parentSpecialSlot_mismatch')
     }
     for (const field of ['episodeNumbering', 'episodeOffset', 'partHint']) {
       if (target?.[field] != null) add('episode', `target_${field}_unexpected`)

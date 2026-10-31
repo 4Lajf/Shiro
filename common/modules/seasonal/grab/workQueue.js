@@ -16,6 +16,7 @@ import {
   targetEpisodeFacts,
   aniListKeyedMappings,
   parentSpecialEpisodeTitles,
+  parentSpecialSlot,
   extrasParentAnidbAid
 } from './episodeMapping.js'
 import { oversizeIdentityFromMedia } from './pick.js'
@@ -303,6 +304,8 @@ export async function buildGrabWorkQueue (opts = {}) {
         // Its ani.zip title and those around it: a line spelling another names that episode. An extra ani.zip files under no AniDB work
         // of its own reads them off the parent's AniDB special it is (`parentSpecialEpisodeTitles`).
         episodeTitles: episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, extrasParentMappings, nextEpisode) ?? undefined,
+        // Where TVDB files the extra among its parent's specials, and the parent's season 0 there (`parentSpecialSlot`).
+        parentSpecialSlot: parentSpecialSlot(media, mappings, extrasParentMappings, nextEpisode) ?? undefined,
         // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
         weeklyRelease: weeklyRelease ?? undefined,
         nativeTitles: nativeTitlesFor(media, mappings),

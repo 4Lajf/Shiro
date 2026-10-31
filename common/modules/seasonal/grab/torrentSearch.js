@@ -15,7 +15,7 @@ import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings, parentSpecialEpisodeTitles, extrasParentAnidbAid } from './episodeMapping.js'
+import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings, parentSpecialEpisodeTitles, parentSpecialSlot, extrasParentAnidbAid } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -225,6 +225,7 @@ export async function buildModalTarget (media, episode, options = {}) {
     mappedSeason: facts.mappedSeason ?? undefined,
     sceneNumbering: facts.sceneNumbering ?? undefined,
     episodeTitles: facts.episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, extrasParentMappings, episode) ?? undefined,
+    parentSpecialSlot: parentSpecialSlot(media, mappings, extrasParentMappings, episode) ?? undefined,
     weeklyRelease: facts.weeklyRelease ?? undefined,
     nativeTitles: nativeTitlesFor(media, mappings),
     mediaIsAdult: !!media.isAdult,

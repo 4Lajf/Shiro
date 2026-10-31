@@ -48,6 +48,7 @@ const context = {
   aniListKeyedMappings: (media, mappings) => mappings,
   anidbEidFromMappings: () => undefined,
   parentSpecialEpisodeTitles: () => undefined,
+  parentSpecialSlot: () => undefined,
   extrasParentAnidbAid: () => null,
   lastGroupFor: () => null,
   effectivePreferredGroup: () => '',

@@ -4506,6 +4506,8 @@ function buildTarget (entry, mappings, episode, {
     // An extra ani.zip files under no AniDB work of its own reads them off its parent's AniDB special, as the app's queue does (through the
     // namespace: the audit harness lifts this function beside its own `EPISODE_MAPPING` import).
     episodeTitles: calendar.episodeTitles ?? EPISODE_MAPPING.parentSpecialEpisodeTitles(entry, mappings, parentMappings, episode) ?? undefined,
+    // Its place among the parent's TVDB specials, as the queue reads it (`parentSpecialSlot`).
+    parentSpecialSlot: EPISODE_MAPPING.parentSpecialSlot(entry, mappings, parentMappings, episode) ?? undefined,
     weeklyRelease: calendar.weeklyRelease ?? undefined,
     displayTitle: entry.title?.romaji || entry.title?.english || String(entry.id),
     title: entry.title?.romaji || undefined,
@@ -4600,6 +4602,7 @@ function benchmarkTargetSnapshot (target, mappings, parentMappings = null, {
     mappedSeason: target.mappedSeason ?? null,
     sceneNumbering: target.sceneNumbering ? frozenJson(target.sceneNumbering) : null,
     episodeTitles: target.episodeTitles ? frozenJson(target.episodeTitles) : null,
+    parentSpecialSlot: target.parentSpecialSlot ? frozenJson(target.parentSpecialSlot) : null,
     weeklyRelease: target.weeklyRelease ? frozenJson(target.weeklyRelease) : null,
     year: target.year ?? null,
     duration: target.duration ?? null,
