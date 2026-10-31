@@ -1,5 +1,5 @@
 import { pickAcceptableRelease, listingRefusal } from './pick.js'
-import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts } from './seederScrape.js'
+import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts, ownTrackerMeasuredZero } from './seederScrape.js'
 import { peerSeedAvailability } from './peerSeed.js'
 import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
@@ -114,7 +114,17 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // the proven set-aside return. Such an attempt reads `stronger_release_pending`, and a walk that delivers nothing for it ends
 // `stronger_release_pending` (its natural ending in `continuationReason`), so the next poll retries the stronger release.
 // Releases of the same standing still deliver.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v17'
+// v18: a verified release whose swarm nobody could count stands (`ledger.uncountedStands`, benchmark profile v40; the owner's
+// rules: unknown seeders count normally, and a proven stronger release is never dropped for a weaker one). The inspection has
+// already asked every allowlisted tracker the torrent or the client announces to (seeder-scrape-v4) and the swarm's peers through
+// the trackers and the DHT (peer-seed-v1). When neither counted a seeder, and no tracker of the torrent's own announce list
+// measured it at zero (`ownTrackerMeasuredZero`; a client-default tracker's zero is no measurement), the release is the walk's
+// unknown-swarm fallback as before, and from v18 it outranks every later release of lower standing (`standingBelowPending`:
+// identity, resolution, last-played group, SeaDex, pinned group, group standing; never size, score or seeders): a weaker release
+// that verifies with a counted swarm is not delivered (`stronger_release_uncounted`), the walk stops and delivers the stronger
+// uncounted one (`verified_delivery_availability_unknown`, `continuationReason` the same reason), and no weaker set-aside release
+// stands in for it at the end of the walk either. A later release of equal or higher standing still wins on its counted swarm.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v18'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -255,6 +265,20 @@ export function applySelectedFilesSize (decision, reason, verdict, unmeasuredRef
 export const TRANSIENT_ATTEMPT_REASONS = Object.freeze(['delivery_unavailable'])
 /** The walk's outcome for a release held back while a stronger one is unsettled (v17, `sizeOrdersOnly`). */
 export const STRONGER_RELEASE_PENDING = 'stronger_release_pending'
+/** The walk's outcome for a verified release weaker than a stronger one whose swarm nobody could count (v18, `uncountedStands`). */
+export const STRONGER_RELEASE_UNCOUNTED = 'stronger_release_uncounted'
+
+/**
+ * v18: whether a verified release whose swarm no tracker or peer counted stands against weaker releases: no tracker of its own
+ * announce list measured it at zero (seederScrape.js `ownTrackerMeasuredZero`, over the inspection's receipt and the picker's).
+ * The one definition the walk and the strict report's replay both call.
+ * @param {any} item the pick's row
+ * @param {any[]} receipts the attempt's tracker receipts
+ * @param {Uint8Array | null} torrentPayload the inspected raw torrent
+ */
+export async function uncountedSwarmStands (item, receipts, torrentPayload) {
+  return !await ownTrackerMeasuredZero(item, receipts, torrentPayload)
+}
 
 /**
  * The standing a delivery is compared on (v17): a pick result's row with its parse, as the comparator reads it.
@@ -523,13 +547,20 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   /** @type {any[]} */
   const pendingStronger = []
   let heldBack = false
-  const standingOpts = sizeOrdersOnly ? standingOptions(target, settings) : null
+  // v18: a verified release nobody could count stands against weaker ones (see VERIFIED_SELECTION_VERSION).
+  const uncountedStands = ledger.uncountedStands === true
+  const standingOpts = sizeOrdersOnly || uncountedStands ? standingOptions(target, settings) : null
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
     standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+  // v18: true when the unknown-swarm fallback stands and ranks strictly above `pickResult` on identity or standing.
+  let unknownStands = false
+  const weakerThanUncounted = (/** @type {any} */ pickResult) => unknownStands && !!unknownFallback && !weakerThanPending(unknownFallback.result) &&
+    standingBelowPending([standingRow(unknownFallback.result)], standingRow(pickResult), standingOpts)
   const provenSetAside = () => {
     if (!provenReturn || !sizeRefusedProven.size) return null
-    const standing = new Map([...sizeRefusedProven].filter(([, entry]) => !weakerThanPending(attempts[entry.index].result)))
-    if (standing.size !== sizeRefusedProven.size) heldBack = true
+    const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(attempts[entry.index].result))
+    const standing = new Map(candidates.filter(([, entry]) => !weakerThanPending(attempts[entry.index].result)))
+    if (standing.size !== candidates.length) heldBack = true
     return standing.size ? provenSetAsideAttempt(standing, attempts.map(attempt => candidateHash(attempt.result?.item) || '')) : null
   }
   /** The set-aside proven release as the walk's delivery, in place of the ending `continuationReason`; null when there is none. */
@@ -703,13 +734,23 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     // v17: a verified release weaker than one still unsettled is not delivered this poll.
     const holdForStronger = sized.decision === 'accepted' && weakerThanPending(result)
     if (holdForStronger) heldBack = true
-    const decision = holdForStronger ? 'unproven' : sized.decision
-    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : sized.reason
+    // v18: nor is one weaker than a verified release nobody could count that stands.
+    const holdForUncounted = sized.decision === 'accepted' && !holdForStronger && weakerThanUncounted(result)
+    const decision = holdForStronger || holdForUncounted ? 'unproven' : sized.decision
+    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : holdForUncounted ? STRONGER_RELEASE_UNCOUNTED : sized.reason
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
       ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
     if (attemptReason === 'private_tracker_only') {
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
       if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
+    }
+    if (holdForUncounted) {
+      // Every later pick ranks below this one, so the walk stops and delivers the stronger uncounted release, as the end of the
+      // walk would (a stronger proven set-aside release still comes first).
+      const proven = provenDelivery(STRONGER_RELEASE_UNCOUNTED, null)
+      if (proven) return proven
+      return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
+        initialResult: firstResult ?? null, terminalResult: null, continuationReason: STRONGER_RELEASE_UNCOUNTED, sizeBandHold, privatelyAvailable }
     }
     if (!sizeOrdersOnly && attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
       holdSizeBand = true
@@ -732,7 +773,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     }
     if (pendingAvailability && !refusedForSize && !unknownFallback) {
       if (weakerThanPending(result)) heldBack = true
-      else unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
+      else {
+        unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
+        unknownStands = uncountedStands && await uncountedSwarmStands(result.item,
+          [inspection?.seederScrape, result.item?.seederScrape], inspection?.preparedPayload ?? null)
+      }
     }
     if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(standingRow(result))
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }

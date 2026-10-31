@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import { selectVerifiedRelease, setAsideDownloadBytes, provenSetAsideAttempt, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION }
   from '../common/modules/seasonal/grab/verifiedSelection.js'
 
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v18')
 const GiB = 1024 ** 3
 // An in-band pick measured by its selected files (pick.js `selectedFilesSize`): Standard is 1.5 GiB per 24 minutes.
 const BAND = Object.freeze({ ceiling: 'standard', units: 'binary', episodeMinutes: 24, pending: false })
@@ -161,13 +161,14 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
   const audit = read('.local/scripts/library-search-audit.mjs')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v34'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v40'"))
   assert.equal(audit.match(/oversizeProvenReturn: true/g)?.length, 1)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
-  assert.deepEqual(proven, ['all_content_verified_selection_v34'], 'only v34 replays the proven-oversize return')
+  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v40'], 'only v34 and v40 replay the proven-oversize return')
   assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v34')[2].includes("version: 'verified-selection-v17'"))
+  assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v40')[2].includes("version: 'verified-selection-v18'"))
   assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")
 }

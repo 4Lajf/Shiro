@@ -5,7 +5,7 @@ import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
 
 const items = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => ({ title: `Example ${i}`, seeders: 10, infoHash: (i + 1).toString(16).padStart(40, '0') }))
 assert.equal(MAX_DELIVERY_ATTEMPTS, 15)
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v18')
 // The oversized-tier pools below were sized against the decimal 1500 MB ceiling; one unit of them is 1/1500e6 of the
 // binary standard ceiling (1.5 GiB), so every row keeps its place against the band and every ratio holds.
 const OVER_UNIT = 1.5 * 1024 ** 3 / 1500e6
@@ -241,7 +241,7 @@ try {
   assert.deepEqual(order, [inBand.infoHash, smallOver.infoHash], 'In band first; after it fails, the smallest oversized release, never the wrong work')
   assert.equal(result.ok, true)
   assert.equal(result.reason, 'verified_delivery')
-  assert.equal(result.version, 'verified-selection-v17')
+  assert.equal(result.version, 'verified-selection-v18')
   assert.equal(result.finalAttemptIndex, 1)
   assert.equal(result.attempts[0].result.pick.sizeFallback, undefined)
   assert.equal(result.attempts[1].result.pick.sizeFallback.bytesPerEpisode, 2500e6)
