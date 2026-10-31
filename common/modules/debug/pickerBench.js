@@ -60,7 +60,7 @@ export const BENCH_CASES = [
     id: 130447,
     category: 'Alias tail',
     label: 'Fei Ren Zai: Xianzhi Pian',
-    expect: 'Must refuse the Gecko S01E01-S02E48 Nonhuman batch. Only a 3rd-Season-Part-2 row counts.'
+    expect: 'Must refuse the Gecko S01E01-S02E48 Nonhuman batch, and the Gecko 3rd Season (Part 2) rows: those are 2025-26 Bilibili episodes, this entry is the 2021 ONA.'
   },
   {
     id: 19513,
