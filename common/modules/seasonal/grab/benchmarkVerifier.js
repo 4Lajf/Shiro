@@ -2033,6 +2033,30 @@ const seasonEpisodeNamedFileClaim = fileNameClaim(/^(.*?\bS\d{1,2}E\d{1,3})\s*[-
 const prefixNumberedFileClaim = fileNameClaim(/^0*(\d{1,3})\.\s+(.+\.(?:mkv|mp4|webm))$/i,
   (match) => ({ title: match[2], episode: Number(match[1]) }))
 
+// The words an OVA's and a special's own files label their numbers with.
+const KIND_LABEL = { OVA: '(?:OVA|OAD|OAV)', SPECIAL: '(?:Specials?|SP)' }
+
+/**
+ * An OVA's or a special's file numbered by its own kind (`Residence OVA 01 -Inside a Twisted Mind-`, `Angel's Feather - OVA #1 - Omen`,
+ * `Rakugo Shinjuu OAD 第01話`, `Samurai After - Special 01`): the number its format's word labels is its episode, at most its count,
+ * when the name before the word is an own literal title (`titleEvidence`), no related work's title, and no own title spells that label
+ * (`Sono OVA 2`). A parent's head before it (`High School DxD BorN - SP01`, `ACCA 13-ku Kansatsu-ka - SP01`) is no own title: which of
+ * the parent's extras it is stays open. The name is the claim's title, the alias the reading's evidence may match.
+ */
+function kindNumberedFileClaim (line, target) {
+  const label = KIND_LABEL[formatOf(target)]
+  const count = Number(target?.episodes)
+  if (!label || !/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i.test(line)) return null
+  const match = new RegExp(`^(.*?)[\\s_.-]+${label}[\\s_.-]*(?:#|第)?\\s*0*(\\d{1,3})(?:v\\d)?(?:話)?(?=[\\s_.\\])[(-]|$)`, 'i')
+    .exec(leafName(line).replace(/^(?:\s*\[[^\]]*\]\s*)+/, ''))
+  const episode = Number(match?.[2])
+  const name = match?.[1].replace(/[\s_.-]+$/, '')
+  if (!match || !(episode >= 1) || (count > 0 && episode > count) || titleEvidence(name, target)?.kind !== 'literal_alias' ||
+    relatedTitleList(target).some((title) => foldAlnum(title) === foldAlnum(name))) return null
+  const spelled = new RegExp(`${label}[\\s_.-]*0*${episode}(?!\\d)`, 'i')
+  return literalTitles(target).some((title) => spelled.test(String(title))) ? null : { title: name, episode }
+}
+
 /** Literal episode membership for one multi-episode video, independent of the selector: a joined `SxxEaaEbb` names one file whatever
  * follows it; a dashed run only on a video file name (on a listing it is the release's span). */
 function statedFileEpisodes (title) {
@@ -2073,6 +2097,8 @@ export function statedEpisode (title, target, bare = true) {
   if (seasonFile && titleEvidence(seasonFile.title, target)) return seasonFile.episode
   const prefixFile = prefixNumberedFileClaim(line)
   if (prefixFile && titleEvidence(prefixFile.title, target)) return prefixFile.episode
+  const kindFile = kindNumberedFileClaim(line, target)
+  if (kindFile) return kindFile.episode
   // An ordinal is no label's number (`Kyoushitsu e 2nd Season`: the particle, then a season).
   const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*[-–—]?\s*0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b))|(?:st|nd|rd|th)\b)/i.exec(line)
   // A label an own title spells is the title's (`Koroshiya 1 The Animation Episode 0`, `X OVA: Episode 0`): it states no episode.
@@ -4258,7 +4284,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const tvdbSeason = Number(target?.mappedSeason), relations = relatedOf(target)
   const conflicts = []
   const uncertainties = []
-  const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || bareNumberClaim(title, target)
+  const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || kindNumberedFileClaim(title, target) || bareNumberClaim(title, target)
   const contextYears = Array.isArray(opts.contextTitleYears) ? opts.contextTitleYears : []
   const yearAcross = yearAcrossOwnName(title, target)
   let evidence = titleEvidence(title, target, published) || (fileClaim ? titleEvidence(fileClaim.title, target, published) : null) ||
