@@ -113,3 +113,43 @@ refused('19603:0', '[Tenrai-Sensei] UBW S00E01 - Prologue')
 refused('19603:10', '[Animedb.io] UBW EP01')
 refused('112033:1', 'Zenonzard The Animation - 00 beside its own Episode 0 entry')
 console.log('PASS own numbering: a prologue key in its slot numbered 00')
+
+// Aa! Megami-sama! (2011), an OVA of 3: `[Tenrai-Sensei] Ah! My Goddess! S1+S2+Movie+OVAs` holds the franchise's twelve specials as
+// `Specials/Ah! My Goddess - S00E01..E12`, the 2011 OVA as S00E10-E12 (`specialsRunOutrunsTarget`). Its S00E01 is the 1993 OVA's
+// `Moonlight And Cherry Blossoms`: the number counts the franchise's specials, no key of the target. Its key 1 is `S00E10 - Always
+// Together`, its own title (`episodeTitleProof`).
+const goddess = '9611@failonly-309abe55:1'
+verifies(goddess, 'Ah! My Goddess - S00E10 - Always Together.mkv', '[Tenrai-Sensei] Ah! My Goddess! S1+S2+Movie+OVAs for the 2011 OVA')
+// Guards: without the own-titled file the pack proves nothing (S00E01 stays unproven); a season 0 holding no more numbers than the
+// target has episodes, named as the target, is its own run and still reads by number.
+refused(goddess, 'the franchise pack without S00E10', (c) => ({ ...c, manifest: { ...c.manifest, files: c.manifest.files.filter((file) => !/S00E10/.test(file.path)) } }))
+{
+  const ownRun = (c) => {
+    const files = c.manifest.files.filter((file) => /S00E1[0-2]/.test(file.path))
+      .map((file) => ({ ...file, path: file.path.replace(/Ah! My Goddess - S00E1(\d) - [^/]*\.mkv$/, (m, d) => `Ah! My Goddess (2011) - S00E0${Number(d) + 1}.mkv`) }))
+    return { ...c, manifest: { ...c.manifest, files } }
+  }
+  verifies(goddess, 'Ah! My Goddess (2011) - S00E01.mkv', 'the 2011 OVA alone as S00E01-E03', ownRun)
+}
+// Ladies versus Butlers! Specials (6): its pack's season 0 is the six `Special N` and a `Tokuten Disc Music Clip` bonus, no franchise
+// run: `S00E01 - Special 1` still reads by number. Girls und Panzer der Film: Alice War!: the franchise pack's `S00E01 - Introductions!`
+// is no key of it.
+verifies('8302@full-5cc4f3c1:0', 'Ladies Versus Butlers! (2010) - S00E01 - Special 1 [Bluray-1080p][Opus 2.0][AV1]-BlackRabbit.mkv', '[BlackRabbit] Ladies Versus Butlers! (2010) - S00')
+refused('21649@full-5cc4f3c1:3', '[Sav1or] Girls und Panzer + OVAs + Movies for Alice War!')
+console.log('PASS own numbering: a franchise pack\'s season 0 counts its specials, not one extra\'s keys')
+
+// A line naming the target by an own title stating its season (`ownTitleSeasonNamed`), where TVDB files it under another: the
+// sub-series' own numbering, no other season. Monogatari Series: Second Season (TVDB S3), Owarimonogatari (Ge) (`Owarimonogatari
+// Second Season`, TVDB S5).
+verifies('17074:10', '[OZR] Monogatari Series Second Season - 01 (BD 1080p HEVC FLAC) [DCDF62FD].mkv', '[OZR] Monogatari Series Second Season')
+verifies('21745:0', '[OZR] Owarimonogatari Second Season - 01 (BD 1080p HEVC FLAC) [5C552615].mkv', '[OZR] Owarimonogatari Second Season')
+// Guards: a bare season token spells no own title and may count TVDB's seasons (`Fairy Tail S2 - 01`, TVDB's S2E01 of the 2009
+// series as well as HorribleSubs' name for FAIRY TAIL (2014), `Fairy Tail Season 2`): it stays refused. The same releases for the
+// works around them (the 2009 Fairy Tail, the 2018 one; Nisemonogatari and Owarimonogatari, Monogatari's prequel and sequel; the
+// first Owarimonogatari) stay refused: no title of theirs states that season.
+refused('20626:0', '[HorribleSubs] Fairy Tail S2 (01-102) for FAIRY TAIL (2014)')
+const asTarget = (other) => (c) => ({ ...c, target: structuredClone(corpus[other].target) })
+for (const [key, other, label] of [['20626:0', '6702:target', 'Fairy Tail S2 for FAIRY TAIL (2009)'], ['20626:0', '99749:target', 'Fairy Tail S2 for FAIRY TAIL (2018)'],
+  ['17074:10', '11597:target', 'Monogatari Series Second Season for Nisemonogatari'], ['17074:10', '21262:target', 'Monogatari Series Second Season for Owarimonogatari'],
+  ['21745:0', '21262:target', 'Owarimonogatari Second Season for the first Owarimonogatari']]) refused(key, label, asTarget(other))
+console.log('PASS own numbering: a line naming the target by its own title\'s season, TVDB filing it under another')

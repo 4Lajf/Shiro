@@ -18,10 +18,14 @@ import { readFileSync } from 'node:fs'
 const { parseNzb, nzbManifest, nzbManifestFromXml, nzbSelectedFiles, nzbSelectionByNames, trimNzb, nzbFileBytes, fileNameFromSubject } =
   await import('../common/modules/seasonal/grab/nzbManifest.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
-const { screenNzbDelivery, screenNzbFallback, nzbDeliveryInspection, NZB_FALLBACK_VERSION, NZB_FALLBACK_FILES_VERSION } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { screenNzbDelivery, screenNzbFallback, nzbDeliveryInspection, NZB_FALLBACK_VERSION, NZB_FALLBACK_FILES_VERSION, NZB_FALLBACK_DEAD_HASH_FILES_VERSION } =
+  await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { createNyaaExistenceChecker } = await import('../common/modules/seasonal/grab/nyaaExistence.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
-const { runUsenetFallback, replayUsenetFallback, usenetFallbackWalk, USENET_FALLBACK_PROFILES } = await import('./strict-usenet-fallback.mjs')
+const { runUsenetFallback, replayUsenetFallback, usenetFallbackWalk, usenetFallbackDeadHashLookups, strictUsenetFallbackLedger, USENET_FALLBACK_PROFILES } =
+  await import('./strict-usenet-fallback.mjs')
+/** The merged profile: v44 with the files screen. */
+const MERGED_PROFILE = 'all_content_verified_selection_v36m'
 
 let checks = 0
 async function ok (name, fn) {
@@ -186,6 +190,40 @@ await ok('a walk the size preference ended with no torrent held falls back to Us
   assert.equal(await fallback({ ...exhausted, sizeBandHold: 'attempt' }, v2), null, 'an in-band torrent the next poll may still deliver')
 })
 
+await ok('size orders only: an unmeasured selection keeps the post\'s outcome, and a measured big pack is still taken after the re-pick', async () => {
+  // An archive set whose parts state no bytes is proven by its name but cannot be measured.
+  const row = nzbRow(61, '[Group] Pipeline Show - 01 [1080p]', 500 * MiB)
+  const unsized = post(row.title, [[`${row.title}.part1.rar`, 0], [`${row.title}.part2.rar`, 0]])
+  const policy = { version: 'selected-files-size-v1', ceiling: 'standard', units: 'binary', episodeMinutes: 24, ceilingBytesPerEpisode: 1, pending: true }
+  const run = async (ledger) => {
+    const picked = await pickAcceptableRelease([row], pipeline, settings, ledger)
+    const initialResult = { ...picked, pick: { ...picked.pick, selectedFilesSize: policy } }
+    return screenNzbDelivery({ items: [row], target: pipeline, settings, initialResult, ledger, confirmExists: exists, fetchNzbManifest: async () => unsized })
+  }
+  const ordered = await run({ ...v2, sizeOrdersOnly: true })
+  assert.deepEqual(ordered.attempts.map((a) => [a.reason, a.selectedFilesSize?.status]), [['nzb_delivery', 'unmeasured']])
+  const refusing = await run(v2)
+  assert.deepEqual(refusing.attempts[0] && [refusing.attempts[0].reason, refusing.attempts[0].selectedFilesSize?.status], ['over_size_band', 'unmeasured'])
+  // The measured heavy pack of the check above: refused once for its measured episode, then re-picked from the one pool and taken.
+  const names = Array.from({ length: 12 }, (_, i) => `[Group] Pipeline Show - ${String(i + 1).padStart(2, '0')} [1080p].mkv`)
+  const heavy = nzbRow(62, '[Group] Pipeline Show (01-12) [1080p] [Batch]', 4.8 * GiB, { isBatch: true })
+  const heavyRun = await screen([heavy], pipeline, { ...v2, sizeOrdersOnly: true },
+    { [heavy.guid]: post(heavy.title, names.map((name, i) => [name, i === 0 ? 3 * GiB : Math.round(1.8 * GiB / 11)])) })
+  assert.equal(heavyRun.screened.ok, true)
+  assert.deepEqual(heavyRun.screened.attempts.map((a) => a.reason), ['over_size_band', 'nzb_delivery'])
+  assert.deepEqual(heavyRun.screened.result.item.nzbSelection.files, [names[0]])
+})
+
+await ok('merged profile: v44\'s dead-hash lookups and the files screen together; v44 alone keeps the v2 screen', async () => {
+  const merged = USENET_FALLBACK_PROFILES[MERGED_PROFILE]
+  assert.equal(merged, NZB_FALLBACK_DEAD_HASH_FILES_VERSION)
+  assert.equal(usenetFallbackDeadHashLookups(MERGED_PROFILE), true)
+  assert.equal(strictUsenetFallbackLedger({}, merged).usenetFileProof, true)
+  assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v44'), true)
+  assert.equal(strictUsenetFallbackLedger({}, USENET_FALLBACK_PROFILES.all_content_verified_selection_v44).usenetFileProof, undefined)
+  assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v36'), false)
+})
+
 await ok('strict benchmark: v36 records the files screen and replays it from receipts; v28 replays v1 unchanged', async () => {
   assert.equal(USENET_FALLBACK_PROFILES.all_content_verified_selection_v36, NZB_FALLBACK_FILES_VERSION)
   assert.equal(USENET_FALLBACK_PROFILES.all_content_verified_selection_v28, NZB_FALLBACK_VERSION)
@@ -202,10 +240,13 @@ await ok('strict benchmark: v36 records the files screen and replays it from rec
   const strict = { ...settings, usenet: { ...settings.usenet, enabled: false } }
   const base = { isSeenHash: () => false, isClaimed: () => false, packSizeBySelectedFiles: true }
   const replayWalk = usenetFallbackWalk({ reason: walk.reason, attempts: [{ reason: 'dead_swarm', infoHash: torrent.infoHash }] })
-  for (const [profile, certified] of [['all_content_verified_selection_v36', true], ['all_content_verified_selection_v28', false]]) {
+  for (const [profile, certified] of [['all_content_verified_selection_v36', true], [MERGED_PROFILE, true], ['all_content_verified_selection_v28', false]]) {
+    // The merged profile's record is v2's shape (the dead hashes it asked about; none here, the pool holds the NZB).
+    const deadHashes = usenetFallbackDeadHashLookups(profile) ? [] : null
     const ran = await runUsenetFallback({ walk, items: [torrent, nzb], target: pipeline, settings: strict, ledger: base, confirmExists: nyaa, fetchImpl,
-      fullPoolResult: { ok: false }, screenVersion: USENET_FALLBACK_PROFILES[profile] })
+      fullPoolResult: { ok: false }, deadHashes, screenVersion: USENET_FALLBACK_PROFILES[profile] })
     assert.equal(ran.screenVersion, USENET_FALLBACK_PROFILES[profile])
+    assert.equal(Array.isArray(ran.addedNzbRows), deadHashes !== null, profile)
     assert.equal(ran.certification.verdict === 'certified', certified, profile)
     if (certified) {
       assert.deepEqual(ran.screen.attempts.map((a) => [a.reason, a.files?.source, a.files?.selected]),

@@ -111,7 +111,11 @@ export function upsertGrab (event) {
   loadLedger()
   if (event.anilistId == null || event.episode == null) return
   const key = `${event.anilistId}:${event.episode}`
-  const next = { ...cache.grabs[key], ...event, updatedAt: Date.now() }
+  const now = Date.now()
+  // `updatedAt` moves on every sweep; the pending-decisions banner needs when this episode was
+  // first tried (`decisionClock`), so that is kept from the row's first write onwards.
+  const firstAttemptAt = Number(cache.grabs[key]?.firstAttemptAt) || Number(event.firstAttemptAt) || now
+  const next = { ...cache.grabs[key], ...event, firstAttemptAt, updatedAt: now }
   // Private-tracker-only releases accumulate per episode (one per hash, newest first) and are
   // re-sanitized here, so a malformed renderer event can never store more than a tracker host.
   if (event.privatelyAvailable !== undefined || next.privatelyAvailable !== undefined) {

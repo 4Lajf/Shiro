@@ -65,4 +65,37 @@ const reborn = inspect('guardRebornSpecial')
 assert.notEqual(reborn.verdict, 'accepted')
 assert.notEqual(reborn.inspection.verification.loneNamedFile, true)
 
+// 7. A one-work target's file named by its own subtitle, the head left to the folder (`Mushoku Tensei S01P02+SP .../S01E24
+// [OVA]-Eris the Goblin Slayer` for `Mushoku Tensei: Jobless Reincarnation Cour 2 - Eris the Goblin Slayer`): its `S01E24` is the
+// special's slot past the pack's `S01E12`..`S01E23`, the pack's `(2021-2022)` states the special's year.
+{
+  const { inspection, manifest: mushoku, verdict } = inspect('mushokuEris')
+  assert.equal(verdict, 'accepted', JSON.stringify(inspection.verification.uncertainties))
+  assert.equal(inspection.verification.ownSubtitle, true)
+  assert.deepEqual(inspection.delivery.selectedFileIndexes.map((index) => leaf(mushoku.files[index].path)), [leaf(fixtures.mushokuEris.reviewer.file)])
+  const { target: eris, candidate: ember } = fixtures.mushokuEris
+  const withFiles = (rename) => ({ ...mushoku, files: mushoku.files.map((file) => ({ ...file, path: rename(file.path) })) })
+  // Numbered inside the run, the file is no extra's slot: refused.
+  const inside = withFiles((path) => path.replace('S01E24 [OVA]-Eris', 'S01E13 [OVA]-Eris').replace('S01E13-Missed', 'S01E24-Missed'))
+  assert.notEqual(manifestInspection(ember, eris, inside, {}).verification.verdict, 'verified')
+  // Its subtitle on two videos: neither is the one.
+  const twice = { ...mushoku, files: [...mushoku.files, { ...mushoku.files.find((file) => /Goblin Slayer/.test(file.path)), path: 'Mushoku Tensei S01P02+SP/Remux/Mushoku Tensei - Eris the Goblin Slayer [v2].mkv' }] }
+  assert.notEqual(manifestInspection(ember, eris, twice, {}).verification.verdict, 'verified')
+}
+
+// 8. A several-episode extra's run in its parent's pack (`parentPackKindTier`): `[sam] Pandora Hearts - Special 01..09` beside the
+// parent's 25 episodes, for `Pandora Hearts Specials` (9 episodes): the tier holds the extra's count, the parent no other extra.
+{
+  const { inspection, manifest: pandora, verdict } = inspect('pandoraSpecials')
+  assert.equal(verdict, 'accepted', JSON.stringify(inspection.verification.uncertainties))
+  assert.deepEqual(inspection.delivery.selectedFileIndexes.map((index) => leaf(pandora.files[index].path)), [leaf(fixtures.pandoraSpecials.reviewer.file)])
+  const { target: specials, candidate: sam } = fixtures.pandoraSpecials
+  // Another extra of the parent out by then: which extra the marked run is stays open.
+  const rival = { ...specials, relatedTitles: specials.relatedTitles.map((related) => ['PARENT', 'PREQUEL'].includes(related.relationType)
+    ? { ...related, extras: [...(related.extras || []), { id: 1, year: 2000, premiered: 20000101 }] } : related) }
+  assert.notEqual(manifestInspection(sam, rival, pandora, {}).verification.verdict, 'verified')
+  // A marked run of another count than the extra's: not its run.
+  assert.notEqual(manifestInspection(sam, { ...specials, episodes: 8 }, pandora, {}).verification.verdict, 'verified')
+}
+
 console.log('loneNamedFile selftest: ok')

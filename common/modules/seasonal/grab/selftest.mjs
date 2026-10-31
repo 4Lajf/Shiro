@@ -12,9 +12,9 @@
 import assert from 'node:assert/strict'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
-import { missingEpisodeList, runMissingSequence } from './runMissing.js'
+import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { arrangeLadder, varietyProfile, sizeBand, sizeBandCeilingBytes, DEFAULT_SIZE_BAND_UNITS, isIdentifiable, crownBestRelease, dedupeByIdentity, episodeMinutesForSize, bytesPerEpisode, sizeMeasuresOneFile, filmsCoveredFromTitle, VARIETY_TOP_N } from './variety.js'
-import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest } from './fansubTier.js'
+import { isFansubGroup, fansubGroupsForShow, ensureFansubGroups, isValidFansubPayload, resetFansubGroupsForTest, setFansubSourceUrl } from './fansubTier.js'
 import { detectSourceClass, detectCodec, detectAudio, detectStreamingService } from './releaseQuality.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { titleQueries as literalTitleQueries } from './cascadeSearch.js'
@@ -104,7 +104,7 @@ import { DEFAULT_SEASONAL } from '../defaults.js'
 import { anitomyscript, explicitEpisodeFromTitle, isReleaseExtraTitle, parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 import { episodeFromFileName, episodesFromFileName, explicitEpisodesFromTitle, wantedEpisodeFileIndexes, isDedicatedJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { describeEpisodeFiles } from '../../anime/episodeFiles.js'
-import { pendingDecisions, pruneDismissed, decisionKey } from './pendingDecisions.js'
+import { pendingDecisions, pruneDismissed, decisionKey, decisionClock, DECISION_DELAY_MS } from './pendingDecisions.js'
 import {
   animetoshoRows,
   mapAnimetoshoRow,
@@ -135,7 +135,7 @@ import {
   seadexRowSize,
   tagSourceBucket
 } from './cascadeSearch.js'
-import { collectDeadTorrentHashes, deadSwarmVerdict, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
+import { collectDeadTorrentHashes, deadSwarmVerdict, deadRetriesExhausted, DEAD_SWARM_MS, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { pickAcceptableRelease, hasAcceptableRelease, listForeignMatches, poolNeedsSeederScrape, numberingContradictedRows, oversizeIdentityFromMedia, listingContradiction, listingRefusal, listingVerified, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { usenetDownloadReady } from './usenetReady.js'
@@ -2119,37 +2119,37 @@ ok('the modal head shows as many kinds of release as the results contain', () =>
     c('Epsilon', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
     c('Zeta', 'Show - 01 [HDTV 720p]', 700 * 1024 * 1024)
   ]
-  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2, perGroup: 1 })
+  const out = arrangeLadder(ranked, { topN: 5, bdLead: 2 })
   assert.equal(out.length, ranked.length, 'nothing is dropped, only reordered')
 
-  // Disc sources lead, and both disc *kinds* are represented rather than two encodes of one.
-  assert.equal(detectSourceClass(out[0].title), 'remux')
-  assert.equal(detectSourceClass(out[1].title), 'bd')
+  // The disc pair is two disc *kinds* (remux + encode) rather than two encodes of one.
+  const disc = out.filter((r) => r.ladderSection === 'disc').map((r) => detectSourceClass(r.title))
+  assert.deepEqual(disc, ['remux', 'bd'])
 
-  const headSources = out.slice(0, 5).map((r) => detectSourceClass(r.title))
-  assert.ok(new Set(headSources).size >= 4, `expected a spread, got ${headSources.join(',')}`)
-  const headGroups = out.slice(0, 5).map((r) => r.parseObject.release_group)
-  assert.equal(new Set(headGroups).size, 5, `one entry per group: ${headGroups.join(',')}`)
+  // Section 6 is the comparator's order (owner 2026-10-30, "the rest by points"): the rows
+  // no section claimed keep their ranked sequence — no variety fill reorders them.
+  const unclaimed = out.filter((r) => r.ladderSection === null)
+  assert.deepEqual(unclaimed, ranked.filter((r) => unclaimed.includes(r)))
 
-  // Everything not promoted keeps its ranked position behind the head — never filtered out.
   assert.equal(out.length, new Set(out.map((r) => r.title)).size, 'no duplicates')
 })
 
-ok('unattributed releases do not all count as one group', () => {
-  // Upstream folds every group it cannot identify to the single label "No Group", and on
-  // real pools that is the *majority* key. Capping it like a real group would let one
-  // unattributed release into the head and suppress the rest — the opposite of the point.
+ok('unattributed releases are never promoted for being a new kind', () => {
+  // Upstream folds every group it cannot identify to the single label "No Group". The old
+  // section-6 fill promoted such a row for its size band alone — how a 280 MiB no-name row
+  // reached the head. Section 6 is plain comparator order now: unattributed rows stay where
+  // they ranked, and none is lost.
   const GB = 1024 ** 3
   const c = (group, title, size) => ({ title, parseObject: { release_group: group }, size })
   const ranked = [
-    c('No Group', 'Show S01 (BD 1080p x264)', 4 * GB),
     c('No Group', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB),
+    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024),
     c('No Group', 'Show - 01 [WEBRip 1080p AV1]', 300 * 1024 * 1024),
-    c('Erai-raws', 'Show - 01 [HDTV 720p HEVC]', 700 * 1024 * 1024)
+    c('No Group', 'Show - 01 [WEB 480p]', 120 * 1024 * 1024)
   ]
-  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1, perGroup: 1 })
-  const headSources = out.slice(0, 4).map((r) => detectSourceClass(r.title))
-  assert.ok(new Set(headSources).size >= 3, `unattributed rows must still spread: ${headSources.join(',')}`)
+  const out = arrangeLadder(ranked, { topN: 4, bdLead: 1 })
+  assert.equal(out[0].parseObject.release_group, 'Erai-raws', 'the ripper section')
+  assert.deepEqual(out.slice(1), [ranked[0], ranked[2], ranked[3]], 'the rest in ranked order')
 })
 
 ok('a raw disc dump cannot claim a variety slot', () => {
@@ -2177,11 +2177,13 @@ ok('a raw disc dump cannot claim a variety slot', () => {
     c('BDMV', 'Show', 40 * GB),
     c('Beta', 'Show - 01 1080p WEB-DL H.264', 1.4 * GB)
   ]
-  const out = arrangeLadder(ranked, { topN: 3, bdLead: 1, perGroup: 1 })
-  // The unreadable row still appears — it is never filtered — but it does not get promoted
-  // ahead of a release we can actually describe.
+  const out = arrangeLadder(ranked, { topN: 3, bdLead: 2 })
+  // The unreadable row still appears — it is never filtered — but it never claims a disc
+  // slot: it holds no playable episode.
   assert.equal(out.length, 3)
-  assert.equal(out[out.length - 1].parseObject.release_group, 'BDMV')
+  const dump = out.find((r) => r.parseObject.release_group === 'BDMV')
+  assert.notEqual(dump.ladderSection, 'disc')
+  assert.deepEqual(out.filter((r) => r.ladderSection === 'disc').map((r) => r.parseObject.release_group), ['Alpha'])
 })
 
 ok('the ladder never reorders rows the user or a curator already decided about', () => {
@@ -2249,10 +2251,8 @@ ok('no release appears twice, by hash or by folded title', () => {
   assert.deepEqual(dedupeByIdentity(null), [])
 })
 
-ok('the arranged head is twenty rows', () => {
-  // The ladder's guaranteed slots are identity-based — who released it — and the shape fill
-  // is the only thing that guarantees the mini/tiny tier appears at all. At ten, the two
-  // compete for the same slots; the head is widened so they do not.
+ok('the arranged head is up to twenty rows', () => {
+  // Owner: "head may be up to 20". The sections are identity-based — who released it.
   assert.equal(VARIETY_TOP_N, 20)
   const GB = 1024 ** 3
   const pool = []
@@ -5231,9 +5231,11 @@ ok('a miss becomes a decision a day after the episode aired, and a held one neve
   // Once the hold's own deadline passes, the group not showing up is evidence.
   const expired = ev(0, { reason: 'wrong_group', detail: { heldUntil: now - HOUR } })
   assert.equal(pendingDecisions([expired], { now, airedAt: aired(72 * HOUR) }).length, 1)
-  // A hold that never says when it ends is still a hold.
+  // A hold that never says when it ends is not held forever: the decision clock decides. Reading
+  // it as held kept an episode whose group never came off the banner for good.
   const openEnded = ev(0, { reason: 'wrong_group' })
-  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(72 * HOUR) }).length, 0)
+  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(72 * HOUR) }).length, 1)
+  assert.equal(pendingDecisions([openEnded], { now, airedAt: aired(23 * HOUR) }).length, 0)
 
   // In-flight and finished rows are not decisions, and neither is a download the user paused.
   for (const status of ['queued', 'downloading', 'ready', 'matched', 'candidate']) {
@@ -9139,10 +9141,9 @@ ok('slash-paired language tags are still tags', () => {
     'it'
   )
   assert.equal(detectReleaseLanguage('[Grp] Show - 01 [ESP/CAT]'), 'es')
-  // Known limitation: a mixed sub/audio pair resolves to whichever tag sits earlier in
-  // the table, so "CHS/JPN" reads as Japanese. Not reordered on purpose — the zh rule
-  // also matches any CJK glyph, so promoting it would relabel Japanese-titled raws.
-  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'ja')
+  // "CHS/JPN" is Chinese subtitles over the Japanese track: JPN names the audio and is not
+  // a language tag at all (owner C4), so the subtitle tag decides.
+  assert.equal(detectReleaseLanguage('[Grp] Show - 01 [CHS/JPN]'), 'zh')
 })
 ok('an English marker still wins over a paired tag', () => {
   // A dual ENG/ITA release is usable in English — it is not a foreign-only result.
@@ -9888,6 +9889,9 @@ ok('the show mapping survives fansubdb\'s free-text title annotations', () => {
 
 await okAsync('a failed refresh keeps the committed fansub list', async () => {
   const realFetch = globalThis.fetch
+  // There is no remote by default (the GitHub repo was taken down); the optional source path
+  // is what this exercises, so configure one for the duration.
+  setFansubSourceUrl('https://fansub-source.test/fansubGroups.json')
   try {
     // Non-vacuous half: a *good* refresh really does change the set, so the fallback
     // assertions below are testing the fallback and not an inert code path.
@@ -9960,6 +9964,7 @@ await okAsync('a failed refresh keeps the committed fansub list', async () => {
     assert.equal(failedRefreshes, 1, 'a failed refresh is attempted only once per in-memory TTL')
   } finally {
     globalThis.fetch = realFetch
+    setFansubSourceUrl('')
     resetFansubGroupsForTest()
   }
 })
@@ -9976,14 +9981,44 @@ await okAsync('the targeted follow-up asks for the groups that subbed this show'
       return { ok: true, items: [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'ff', seeders: 3 })] }
     }
     const target = tgt({ nextEpisode: 4, titles: ['Steins;Gate'], displayTitle: 'Steins;Gate' })
+    const modalTarget = { ...target, groupScope: 'modal' }
 
-    // A pool that already carries a fansub release must not spend a request.
-    const filled = await fetchFansubFollowUp(
+    /**
+     * The search modal, owner rule C2: one targeted query per known group whose release of the
+     * episode is missing. A pool that already carries Commie's episode 4 spends no request on
+     * Commie, but Steins;Sub's episode 4 is still missing, so Steins;Sub alone is asked for.
+     */
+    const partial = await fetchFansubFollowUp(
+      [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
+      modalTarget, {}
+    )
+    assert.deepEqual(partial.specs.map((s) => s.groups), [['Steins;Sub']])
+    assert.deepEqual(asked, ['"Steins;Gate" "Steins;Sub"'], 'only the group whose episode is missing is asked for')
+    // Every known group's episode already in the pool: no request at all.
+    asked.length = 0
+    const filled = await fetchFansubFollowUp([
+      nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 }),
+      nyaa({ title: '[Steins;Sub] Steins;Gate - 04 [720p]', infoHash: 'ab', seeders: 2 })
+    ], modalTarget, {})
+    assert.equal(filled.skipped, 'tier_filled')
+    assert.equal(asked.length, 0, 'no query issued when every known group is present')
+
+    /**
+     * AutoGrab (any target that is not the modal's) asks once, and only when no fansub row
+     * came back at all: nyaa is the live bottleneck, and one fansub release in hand is enough
+     * for an unattended pick. The pool above that carries Commie alone spends nothing.
+     */
+    asked.length = 0
+    const autograbPartial = await fetchFansubFollowUp(
       [nyaa({ title: '[Commie] Steins;Gate - 04 [1080p]', infoHash: 'aa', seeders: 9 })],
       target, {}
     )
-    assert.equal(filled.skipped, 'tier_filled')
-    assert.equal(asked.length, 0, 'no query issued when the tier is already filled')
+    assert.equal(autograbPartial.skipped, 'tier_filled')
+    assert.equal(asked.length, 0, 'AutoGrab spends no request once any fansub row is present')
+    asked.length = 0
+    assert.equal((await fetchFansubFollowUp([nyaa({ title: '[Commie] Steins;Gate - 01 [1080p]', infoHash: 'ac', seeders: 9 })],
+      { ...target, groupScope: 'autograb' }, {})).skipped, 'tier_filled', 'even with another episode of it')
+    assert.equal(asked.length, 0)
 
     // The case it exists for: only re-encodes came back, so nobody asked for the fansub.
     const pool = [nyaa({ title: '[Erai-raws] Steins;Gate - 04 [1080p]', infoHash: 'bb', seeders: 90 })]
@@ -11553,11 +11588,11 @@ await okAsync('AutoGrab refuses a raw disc dump even when it scores first', asyn
   assert.ok(reasonInfo('raw_disc')?.label, 'the reason needs user-facing copy')
 })
 
-console.log('disc cap in the variety head')
-ok('a pool of Blu-rays cannot own the whole head', () => {
-  // Measured on Mushoku Tensei: 8 of the top 10 were disc, across 10 *distinct* variety
-  // profiles — BD-avc, BD-av1 and BD-hevc each read as a different kind, so phase 2 took
-  // them all. `bdLead` only ever bounded phase 1.
+console.log('disc pair in the ladder')
+ok('the ladder pins two disc rows and leaves the rest in ranked order', () => {
+  // The disc section pins two rows of different category. Past it the list is the
+  // comparator's order (owner 2026-10-30): the old disc cap and variety fill reordered the
+  // tail, and the variety fill's size band is what promoted small no-name rows.
   const disc = (i, codec) => ({
     title: `[G${i}] Show - 04 [BD 1080p ${codec}]`,
     parseObject: { release_group: `G${i}` },
@@ -11578,14 +11613,11 @@ ok('a pool of Blu-rays cannot own the whole head', () => {
     ...['x264', 'HEVC', 'AV1', 'x265', 'AVC', 'HEVC 10bit', 'AV1 10bit', 'x264 10bit'].map((c, i) => web(i, c))
   ]
   const out = arrangeLadder(pool, { topN: 10 })
-  const head = out.slice(0, 10)
-  const discInHead = head.filter((r) => /\bBD\b/.test(r.title)).length
-  assert.ok(discInHead <= 3, `disc rows in head: ${discInHead}`)
-  assert.ok(head.some((r) => /WEB/.test(r.title)), 'and other kinds get slots')
-
-  // Non-vacuous: lifting the cap reproduces the old behaviour on the same pool.
-  const uncapped = arrangeLadder(pool, { topN: 10, maxDisc: 99 }).slice(0, 10)
-  assert.ok(uncapped.filter((r) => /\bBD\b/.test(r.title)).length > 3, 'without the cap, disc dominates')
+  const pinned = out.filter((r) => r.ladderSection === 'disc')
+  assert.equal(pinned.length, 2)
+  assert.notEqual(pinned[0].title.replace(/^\[G\d+\]/, ''), pinned[1].title.replace(/^\[G\d+\]/, ''), 'of different category')
+  const unclaimed = out.filter((r) => r.ladderSection === null)
+  assert.deepEqual(unclaimed, pool.filter((r) => unclaimed.includes(r)), 'the rest keeps ranked order')
 })
 ok('the cap never leaves the head short when only disc rows exist', () => {
   // A disc-only pool must still fill: the cap bounds *arrangement*, and everything not
@@ -11778,7 +11810,7 @@ console.log('possibly inaccurate')
     const pack = rows.find((r) => r.hash === hex('d'))
     assert.equal(pack?.possibleMatch, true)
     assert.equal(pack?.rejectReason, 'oversized_unproven')
-    assert.equal(possiblyInaccurateBadge(pack.rejectReason), 'Pack too big and unproven')
+    assert.equal(possiblyInaccurateBadge(pack.rejectReason), "Pack's files don't prove this episode")
     assert.match(pack.link, /^magnet:\?xt=urn:btih:d{40}/, 'downloadable by hand from its hash')
     // Parsed like a search row: the component's resolution filter and the card read the parse.
     assert.equal(pack.parseObject?.raw?.file_name, 'Some Show S1 BD Box')
@@ -12007,12 +12039,156 @@ ok('a held episode says what it is waiting for and when that widens', () => {
   // stated cause is indistinguishable from a broken search, so the hold has to be legible.
   const held = heldForGroupDetail(target, cfg, airedAt)
   assert.equal(held.waitingFor, 'Erai-raws')
-  assert.equal(held.heldUntil, airedAt + 3 * HOUR)
+  // `heldUntil` is when the hold may reach the banner: a day after airing, later than the 3h step.
+  assert.equal(held.heldUntil, airedAt + DECISION_DELAY_MS)
   assert.match(held.message, /SubsPlease/, 'and names the group that joins next')
 
+  // A fully open ladder has no further step, but its hold still ends: 24 hours after airing it
+  // becomes a pending decision. With no end stated, the banner never fired for a group that
+  // never came.
   const open = heldForGroupDetail(target, cfg, airedAt + 3 * HOUR)
   assert.equal(open.waitingFor, 'Erai-raws, SubsPlease')
-  assert.equal(open.heldUntil, undefined, 'a fully open ladder promises no further step')
+  assert.equal(open.heldUntil, airedAt + DECISION_DELAY_MS, 'a fully open ladder holds until a day after airing')
+  // A step later than the day keeps the hold to the step: the app is still widening the search.
+  const slow = settings({ groups: ['Erai-raws', 'SubsPlease'], groupPriority: 'ladder', groupLadderStepMins: 1440 + 60 })
+  assert.equal(heldForGroupDetail(target, slow, airedAt).heldUntil, airedAt + 25 * HOUR)
+  // No airing clock: no end is stated, and the decision clock (first attempt) decides.
+  assert.equal(heldForGroupDetail(tgt({ groupScope: 'autograb', anilistId: 88 }), cfg).heldUntil, undefined)
+
+  // The ladder's own hold, end to end on the banner rule: held a day, then a decision.
+  const row = (detail) => ({ anilistId: 84, episode: 4, status: 'skipped', reason: 'wrong_group', detail, updatedAt: airedAt + 23 * HOUR })
+  const at = (now) => pendingDecisions([row(heldForGroupDetail(target, cfg, airedAt + 3 * HOUR))], { now, airedAt: () => airedAt }).length
+  assert.equal(at(airedAt + 23 * HOUR), 0)
+  assert.equal(at(airedAt + 25 * HOUR), 1)
+})
+
+ok('the group a show was last played in gates unattended grabs in the default mode', () => {
+  const HOUR = 60 * 60 * 1000
+  const airedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
+  const cfg = settings({ groups: ['SubsPlease', 'Erai-raws'], groupLadderStepMins: 180 })
+  assert.equal(cfg.groupPriority, undefined, 'the default mode')
+  const id = 89
+  rememberGroup(id, 'Erai-raws', 3)
+  try {
+    const auto = tgt({ groupScope: 'autograb', airedAt, anilistId: id })
+    const state = groupLadderAt(auto, cfg, airedAt + 99 * HOUR)
+    assert.equal(state.gated, true, 'a last-played group is a gate, not a ranking preference')
+    assert.deepEqual(state.groups, ['Erai-raws'])
+    // Never a silent fall back: SubsPlease is listed and present, and still not taken, however late.
+    assert.equal(groupAdmissibleNow('SubsPlease', auto, cfg, airedAt + 99 * HOUR), false)
+    assert.equal(groupAdmissibleNow('erai raws', auto, cfg, airedAt), true)
+    assert.equal(groupAdmissibleNow('', auto, cfg, airedAt), false, 'an unnamed group is not the one waited for')
+    // The modal is someone choosing by hand.
+    assert.equal(groupAdmissibleNow('SubsPlease', tgt({ groupScope: 'modal', airedAt, anilistId: id }), cfg, airedAt), true)
+
+    const held = heldForGroupDetail(auto, cfg, airedAt)
+    assert.equal(held.waitingFor, 'Erai-raws')
+    assert.match(held.message, /last played/)
+    assert.equal(held.heldUntil, airedAt + DECISION_DELAY_MS, 'the banner fires a day after airing')
+
+    // A group pinned for the show is admitted beside it, or the pin could never move the show.
+    const pinned = settings({ groups: [], perShow: { [id]: { autoGrabGroup: 'ASW' } } })
+    assert.deepEqual(groupLadderAt(auto, pinned, airedAt).groups, ['Erai-raws', 'ASW'])
+    assert.equal(groupAdmissibleNow('ASW', auto, pinned, airedAt), true)
+    assert.equal(groupAdmissibleNow('SubsPlease', auto, pinned, airedAt), false)
+  } finally {
+    clearGroup(id)
+  }
+  // No last-played group: the full logic, ungated — and a pin alone is a preference, not a gate.
+  const fresh = tgt({ groupScope: 'autograb', airedAt, anilistId: id })
+  assert.equal(groupLadderAt(fresh, cfg, airedAt).gated, false)
+  assert.equal(groupLadderAt(fresh, settings({ perShow: { [id]: { autoGrabGroup: 'ASW' } } }), airedAt).gated, false)
+  // A run-level lock (a multi-episode download's first group) is the run's last-played group.
+  const locked = tgt({ groupScope: 'autograb', airedAt, anilistId: id, preferredGroup: 'Erai-raws' })
+  assert.equal(groupAdmissibleNow('SubsPlease', locked, cfg, airedAt), false)
+})
+
+await okAsync('AutoGrab holds an episode whose last-played group is absent, instead of taking another', async () => {
+  const id = 90
+  const cfg = settings({ groups: ['SubsPlease', 'Erai-raws'], resolution: '' })
+  const items = [nyaa({ title: '[SubsPlease] Some Show - 04 (1080p)', infoHash: 'cc', seeders: 120, size: '1.4 GiB' })]
+  const target = tgt({ groupScope: 'autograb', airedAt: Date.now() - 48 * 60 * 60 * 1000, anilistId: id, nextEpisode: 4, latestAired: 12, titles: ['Some Show'] })
+  // Control: nothing learned, the full logic takes SubsPlease.
+  assert.equal((await pickAcceptableRelease(items, target, cfg)).ok, true)
+  assert.equal(await hasAcceptableRelease(items, target, cfg), true)
+  rememberGroup(id, 'Erai-raws', 3)
+  try {
+    const pick = await pickAcceptableRelease(items, target, cfg)
+    assert.equal(pick.ok, false, 'the other group is not taken')
+    const skip = pick.skips?.find((s) => s.reason === 'wrong_group')
+    assert.ok(skip, 'the hold is reported as wrong_group')
+    assert.equal(skip.detail?.waitingFor, 'Erai-raws')
+    assert.equal(skip.detail?.heldUntil, target.airedAt + DECISION_DELAY_MS)
+    assert.equal(await hasAcceptableRelease(items, target, cfg), false, 'and the cascade does not stop early on it')
+    // The group it waits for arrives: taken.
+    const arrived = [...items, nyaa({ title: '[Erai-raws] Some Show - 04 [1080p]', infoHash: 'dd', seeders: 30, size: '1.3 GiB' })]
+    const taken = await pickAcceptableRelease(arrived, target, cfg)
+    assert.equal(taken.ok, true)
+    assert.equal(taken.item?.infoHash, 'dd')
+  } finally {
+    clearGroup(id)
+  }
+})
+
+ok('the decision clock is the airing time, else the first attempt', () => {
+  const HOUR = 60 * 60 * 1000
+  const airedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
+  const first = airedAt + 2 * HOUR
+  const ev = { anilistId: 1, episode: 4, status: 'skipped', reason: 'wrong_group', firstAttemptAt: first, updatedAt: airedAt + 70 * HOUR }
+  const releasing = (nodes = []) => ({ status: 'RELEASING', airingSchedule: { nodes } })
+  // The schedule node for that episode.
+  assert.equal(decisionClock(ev, releasing([{ episode: 3, airingAt: 1 }, { episode: 4, airingAt: airedAt / 1000 }])), airedAt)
+  // No node cached (the lean list query carries none): the airing time the sweep recorded.
+  assert.equal(decisionClock({ ...ev, airedAt }, releasing()), airedAt)
+  assert.equal(decisionClock({ ...ev, airedAt }, null), airedAt)
+  // Neither: the first attempt — never the row's updatedAt, which every sweep rewrites, and
+  // which pushed the decision a day further out on every poll.
+  assert.equal(decisionClock(ev, releasing()), first)
+  // Back-catalogue: the first attempt, giving the sweeps a day before the user is asked.
+  assert.equal(decisionClock({ ...ev, airedAt: Date.UTC(2011, 0, 1) }, { status: 'FINISHED' }), first)
+  // A row written before firstAttemptAt existed falls back to its timestamp.
+  assert.equal(decisionClock({ anilistId: 1, episode: 4, updatedAt: 5 }, null), 5)
+
+  // On the banner rule: a day after the first attempt, however many sweeps rewrote the row since.
+  const queue = [{ ...ev, reason: 'no_match' }]
+  const clock = (e) => decisionClock(e, releasing())
+  assert.equal(pendingDecisions(queue, { now: first + 23 * HOUR, airedAt: clock }).length, 0)
+  assert.equal(pendingDecisions(queue, { now: first + 25 * HOUR, airedAt: clock }).length, 1)
+})
+
+ok('a used-up dead-swarm cap holds the episode and feeds the banner', () => {
+  const HOUR = 60 * 60 * 1000
+  const now = Date.UTC(2026, 0, 10, 12, 0, 0)
+  // The status bridge's cycle: each dead pick adds one; the last allowed one is `skipped`.
+  let row = { anilistId: 1, episode: 4, status: 'queued', updatedAt: now - DEAD_SWARM_MS - 1 }
+  const stalled = { progress: 0, numSeeders: 0 }
+  for (let pick = 1; pick <= MAX_DEAD_RETRIES; pick++) {
+    const { dead, exhausted } = deadSwarmVerdict(stalled, row, { now })
+    assert.equal(dead, true)
+    row = { ...row, status: exhausted ? 'skipped' : 'failed', reason: 'dead_swarm', deadRetries: (Number(row.deadRetries) || 0) + 1 }
+    assert.equal(deadRetriesExhausted(row), pick === MAX_DEAD_RETRIES, `pick ${pick}`)
+    // The sweep picks the next release; the row's count carries over (the ledger merges rows).
+    if (pick < MAX_DEAD_RETRIES) row = { ...row, status: 'queued', reason: undefined, updatedAt: now - DEAD_SWARM_MS - 1 }
+  }
+  // Only a used-up cap holds: an earlier dead pick stays retriable, and so does any other skip.
+  assert.equal(deadRetriesExhausted({ status: 'failed', reason: 'dead_swarm', deadRetries: 1 }), false)
+  assert.equal(deadRetriesExhausted({ status: 'skipped', reason: 'no_match', deadRetries: 9 }), false)
+  assert.equal(deadRetriesExhausted(null), false)
+  // The held row is a decision once its clock has run a day.
+  assert.equal(pendingDecisions([row], { now: now + 25 * HOUR, airedAt: () => now }).length, 1)
+  assert.equal(pendingDecisions([row], { now: now + 25 * HOUR, airedAt: () => now })[0].reason, 'dead_swarm')
+})
+
+ok('a hand grab that took nothing hands its episode to the picker', () => {
+  const res = { ok: true, matched: 0, enqueued: 0, misses: [{ anilistId: 7, episode: 3, reason: 'wrong_group' }, { anilistId: 8, episode: 1, reason: 'no_match' }] }
+  const picked = withManualPicker(res, 7, 3)
+  assert.deepEqual(picked.picker, { anilistId: 7, episode: 3, reason: 'wrong_group' })
+  assert.equal(picked.reason, 'wrong_group', 'the toast says why')
+  // Another show's miss in a sweep already running is not this click's.
+  assert.equal(withManualPicker(res, 9, 1).picker, undefined)
+  assert.equal(withManualPicker(res, 7, 4).picker, undefined)
+  assert.equal(withManualPicker(res, 8).picker?.episode, 1, 'no episode asked: any episode of that show')
+  assert.equal(withManualPicker({ ok: true }, 7, 3).picker, undefined)
 })
 
 await okAsync('AutoGrab holds a later rung until the step elapses, then takes it', async () => {

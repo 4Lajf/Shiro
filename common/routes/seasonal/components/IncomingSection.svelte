@@ -47,7 +47,9 @@
   }
 
   async function onRetry (ev) {
-    await retryGrab({ anilistId: ev.anilistId, episode: ev.episode })
+    const res = await retryGrab({ anilistId: ev.anilistId, episode: ev.episode })
+    // Took nothing again: the user picks, in the search modal for that episode.
+    if (res?.picker) await onPlayReady({ anilistId: ev.anilistId, episode: res.picker.episode })
   }
 
   async function onDismiss (ev) {

@@ -357,7 +357,7 @@ export function seederTier (seeders) {
  * Full list / AutoGrab / "Best Release" comparison (seed health included in totalScore).
  * @param {CandidateLike} a
  * @param {CandidateLike} b
- * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any, lastPlayedGroup?: string, preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, oversizeSmallestFirst?: boolean }} [opts]
+ * @param {{ trustedFirst?: boolean, sortEngine?: import('../types.js').SortEngineSettings | null, settings?: import('../types.js').SeasonalSettings | null, target?: any, lastPlayedGroup?: string, preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, oversizeSmallestFirst?: boolean, standingOrder?: boolean }} [opts]
  */
 export function compareReleaseCandidates (a, b, opts = {}) {
   const engine = opts.sortEngine || sortEngineFromSettings(opts.settings)
@@ -374,7 +374,9 @@ export function compareReleaseCandidates (a, b, opts = {}) {
     preferredGroup: opts.preferredGroup,
     preferredSizeBand: opts.preferredSizeBand,
     sizeBandUnits: opts.sizeBandUnits,
-    oversizeSmallestFirst: opts.oversizeSmallestFirst
+    oversizeSmallestFirst: opts.oversizeSmallestFirst,
+    // Standing (SeaDex, pinned group, known group) before the size preference; see `compareStanding`.
+    standingOrder: opts.standingOrder
   })
 }
 

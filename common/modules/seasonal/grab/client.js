@@ -3,7 +3,7 @@ import { SEASONAL, TORRENT } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours } from './filters.js'
-import { missingEpisodeList, runMissingSequence } from './runMissing.js'
+import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
@@ -16,19 +16,25 @@ import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch } from './cascadeSearch.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
-import { listForeignMatches, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
-import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome } from './verifiedSelection.js'
+import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
+import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome, deadHashNzbRows, deadTorrentHashes } from './verifiedSelection.js'
+import { usenetDownloadReady } from './usenetReady.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
 import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
+import { deadRetriesExhausted } from './hashRematch.js'
 import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
+
+/** Anime Tosho's exact-hash record of one torrent, mapped (`toshoByHash`), or null. */
+const lookupToshoHash = async (/** @type {string} */ hash) => (await SEASONAL.toshoByHash([hash]))?.rows
+  ?.find((/** @type {any} */ row) => String(row?.infoHash || '').toLowerCase() === hash) ?? null
 
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
@@ -108,6 +114,17 @@ function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/**
+ * The episode's AniList airing time, for a ledger row this sweep writes. The pending-decisions
+ * banner fires 24 hours after it (`decisionClock`), and the cached media the banner reads often
+ * has no schedule node, while the target was built with one.
+ * @param {import('./types.js').GrabTarget} target
+ */
+function airedAtField (target) {
+  const at = Number(target?.airedAt)
+  return Number.isFinite(at) && at > 0 ? { airedAt: at } : {}
+}
+
 export function syncSettingsToMain (settings = getSeasonalSettings()) {
   try {
     SEASONAL.settingsUpdated(settings)
@@ -157,15 +174,23 @@ function tallySkips (skips = []) {
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
- * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
+ * @param {{ matched: number, skipped: number, searched: number, enqueued: number, misses?: Array<{ anilistId: number, episode: number, reason: string }> }} stats
  */
 async function processTarget (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) return
 
   grabSearching.value = { anilistId: target.anilistId, episode: target.nextEpisode }
+  const before = { matched: stats.matched, enqueued: stats.enqueued }
   try {
     await processTargetBody(target, settings, opts, stats)
+    // A hand-asked episode that took nothing is the user's to pick (`grabShow` hands it to the
+    // search modal): matched counts a release taken or already on disk, so neither moving means
+    // the sweep ended at a skip or a failed delivery — whose reason the ledger row now holds.
+    if (opts.manual && stats.matched === before.matched && stats.enqueued === before.enqueued) {
+      const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
+      ;(stats.misses ||= []).push({ anilistId: target.anilistId, episode: target.nextEpisode, reason: flags?.grabReason || 'no_match' })
+    }
   } finally {
     const cur = grabSearching.value
     if (cur?.anilistId === target.anilistId && cur?.episode === target.nextEpisode) {
@@ -271,6 +296,17 @@ async function processTargetBody (target, settings, opts, stats) {
     }
     return
   }
+  // The dead-swarm cap: its last dead pick left the row `skipped`, which no sweep may search
+  // again. It waits on the pending-decisions banner; a hand grab or retry still runs.
+  if (deadRetriesExhausted({ status: flags?.grabStatus, reason: flags?.grabReason, deadRetries: flags?.deadRetries }) && !opts.manual) {
+    debug(`skip dead-swarm cap ${target.anilistId}:${target.nextEpisode}`)
+    if (dbg) {
+      dbg.outcome = 'skipped_dead_swarm_cap'
+      dbg.reason = 'dead_swarm'
+      activeDebugTargets?.push(dbg)
+    }
+    return
+  }
 
   if (await isAlreadyLocal(target.anilistId, target.nextEpisode)) {
     await SEASONAL.upsertGrab({
@@ -361,6 +397,9 @@ async function processTargetBody (target, settings, opts, stats) {
       // Every torrent pick is delivered through the verified walk below, which reads its files first, so an
       // oversized release the listing only doubts is ranked last instead of excluded (pick.js size tiers).
       oversizeWalkProof: true,
+      // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
+      sizeOrdersOnly: true,
+      stopOnDeliverable: true,
       // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
       nzbFilesPending: true,
       // The screen reads the NZB itself, proves and selects a post by its files and downloads that selection, so an NZB is sized
@@ -497,6 +536,9 @@ async function processTargetBody (target, settings, opts, stats) {
           confirmListingZerosPublic: true,
           packSizeBySelectedFiles: streamedDownloadOn(),
           oversizeWalkProof: true,
+          // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
+          sizeOrdersOnly: true,
+          stopOnDeliverable: true,
           nzbFilesPending: true,
           usenetFileProof: true,
           nzbManifestPending: true
@@ -514,6 +556,20 @@ async function processTargetBody (target, settings, opts, stats) {
           dbg.cascade = retry.debug
         }
       }
+    }
+  }
+
+  // Every release the pick accepted is a dead torrent and the pool holds no NZB of it: a torrent found only on nyaa never brought the
+  // NZB Anime Tosho posted of its files. With a Usenet downloader ready, their exact-hash records name those posts
+  // (`deadHashNzbRows`), and the pick runs again over the pool with them; an NZB it takes goes through the NZB screen below like
+  // any other (its file list, nyaa's deletion check, trust).
+  if (!pass.ok && pass.reason === 'no_seeders' && usenetDownloadReady(settings.usenet)) {
+    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), lookupToshoHash)
+    if (rows.length) {
+      const items = [...pass.items, ...rows]
+      const repick = await pickAcceptableRelease(items, activeTarget, settings, cascadeOpts.ledger)
+      if (dbg) dbg.deadHashNzbRows = rows.map((row) => ({ title: row.title, hash: row.infoHash, picked: repick.item === row }))
+      if (repick.ok && repick.item?.kind === 'nzb') pass = { ok: true, reason: null, items, result: { ...repick, items }, skips: repick.skips || [] }
     }
   }
 
@@ -572,6 +628,7 @@ async function processTargetBody (target, settings, opts, stats) {
       group: lastSkip?.group,
       displayTitle: target.displayTitle,
       cover: target.cover,
+      ...airedAtField(target),
       ...(heldDetail ? { detail: heldDetail } : {}),
       updatedAt: Date.now()
     })
@@ -625,6 +682,12 @@ async function processTargetBody (target, settings, opts, stats) {
     confirmListingZerosPublic: true,
     packSizeBySelectedFiles: streamedDownloadOn(),
     oversizeWalkProof: true,
+    // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
+    sizeOrdersOnly: true,
+    stopOnDeliverable: true,
+    // A release the walk set aside for size whose files verified and whose swarm counted a seeder is its delivery when nothing
+    // else counted delivers (verifiedSelection.js v16): big releases go last, never out.
+    oversizeProvenReturn: true,
     nzbFilesPending: true,
     usenetFileProof: true,
     nzbManifestPending: true
@@ -680,6 +743,7 @@ async function processTargetBody (target, settings, opts, stats) {
         hash: activeItem.infoHash,
         displayTitle: activeTarget.displayTitle,
         cover: activeTarget.cover,
+        ...airedAtField(activeTarget),
         updatedAt: Date.now()
       })
       if (dbg) {
@@ -748,7 +812,8 @@ async function processTargetBody (target, settings, opts, stats) {
     // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
     // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
     const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
-      ledger: deliveryLedger, confirmExists, fetchListedFiles, fetchNzbManifest, fullPoolResult: result })
+      ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result, fetchNzbManifest,
+      deadHashes: deadTorrentHashes(pass.skips), lookupHash: lookupToshoHash })
     if (dbg && nzbFallback) {
       dbg.nzbFallbackAttempts = nzbFallback.attempts.map(attempt => ({ title: attempt.result?.item?.title, decision: attempt.decision,
         reason: attempt.reason, source: attempt.existence?.url || null }))
@@ -774,6 +839,7 @@ async function processTargetBody (target, settings, opts, stats) {
         hash: activeItem.infoHash,
         displayTitle: activeTarget.displayTitle,
         cover: activeTarget.cover,
+        ...airedAtField(activeTarget),
         ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
         possiblyInaccurate,
         updatedAt: Date.now()
@@ -801,6 +867,8 @@ async function processTargetBody (target, settings, opts, stats) {
     title: activeItem.title,
     hash: activeItem.infoHash,
     group: (activeResult.event || result.event)?.group,
+    // Kept on the row so a dead swarm that later uses up its retries reaches the banner on the airing clock.
+    ...airedAtField(target),
     // A public release was taken, but the private-tracker copies the walk refused stay on record.
     ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
     // The latest walk's word replaces the last one's (an empty list clears it); no walk, no change.
@@ -1044,11 +1112,16 @@ export function startGrabClient () {
 
 /**
  * Manual grab for one show (bypasses quiet hours).
+ *
+ * When it takes nothing for the asked episode, the result carries `picker`: the episode and why,
+ * for the caller to open the search modal on (`openGrabPicker`). A hand grab never falls back to
+ * another group on the user's behalf — when the group it waits for is absent, the user picks.
+ *
  * @param {{ anilistId: number, episode?: number }} opts
  */
 export async function grabShow ({ anilistId, episode, debug = false, thorough = false, preferredGroup = '' } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
-  return checkNow({
+  const res = await checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
@@ -1056,6 +1129,7 @@ export async function grabShow ({ anilistId, episode, debug = false, thorough = 
     thorough,
     preferredGroup
   })
+  return withManualPicker(res, anilistId, episode)
 }
 
 /**
@@ -1080,7 +1154,9 @@ export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, m
     grabShow({ anilistId, episode, debug: debug && index === 0, thorough: true, preferredGroup })
   )
   const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
-  return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug }
+  // The run's first miss opens the picker; the rest stay on the ledger for the banner.
+  const picker = results.find((r) => r?.picker)?.picker
+  return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug, ...(picker ? { picker } : {}) }
 }
 
 /**

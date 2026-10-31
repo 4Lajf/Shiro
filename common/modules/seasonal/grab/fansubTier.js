@@ -5,11 +5,16 @@
  * and refreshing lives here — logic put in the generated file would be destroyed by the next
  * scrape.
  *
- * The committed list is the seed and the floor. At startup `ensureFansubGroups()` pulls a
- * newer copy from GitHub and swaps it in; on any failure — offline, 404, rate limit, a
- * captive-portal login page served with HTTP 200 — the committed list stays in force. The
- * tier therefore degrades to "slightly stale" and never to "empty", which matters because an
- * empty set silently turns the reserved slot off rather than reporting anything.
+ * The bundled list (`fansubGroups.json`, built by `scripts/scrape-fansubdb.mjs` from the
+ * fansubdb season archive) is what the app runs on. It is loaded at app start
+ * (`loadFansubGroupsAtStart()`, called once from `App.svelte`).
+ *
+ * There is no remote copy by default: the GitHub repository that used to serve it was taken
+ * down (DMCA), so a default URL would only 404 on every launch. A remote source can still be
+ * configured (`setFansubSourceUrl`); then `ensureFansubGroups()` fetches it and, on any
+ * failure — offline, 404, rate limit, a captive-portal login page served with HTTP 200 —
+ * keeps the bundled list in force. The tier degrades to "slightly stale", never to "empty",
+ * which matters because an empty set silently turns the reserved slot off.
  *
  * JSON, not the .js module: a refresh must never evaluate code fetched over the network.
  */
@@ -20,13 +25,24 @@ import { foldAlnum, foldedTitleKeys } from './titleNormalize.js'
 const debug = Debug('ui:seasonal:fansub')
 
 /**
- * Raw copy of the generated payload.
- *
- * Points at the file this repo commits. A fork that has not pushed `fansubGroups.json` yet
- * gets a 404 here and runs on the committed seed — correct, and the reason the fallback is
- * not merely defensive.
+ * Optional remote copy of the payload. Empty by default: the bundled file is the source.
+ * @type {string}
  */
-const FANSUB_URL = 'https://raw.githubusercontent.com/RockinChaos/Shiru/master/common/modules/seasonal/grab/fansubGroups.json'
+let sourceUrl = ''
+
+/**
+ * Configure (or with `''` remove) a remote copy of the payload. Optional; fails quietly.
+ * @param {string | null | undefined} url
+ */
+export function setFansubSourceUrl (url) {
+  sourceUrl = String(url || '').trim()
+  fetchedAt = 0
+}
+
+/** The configured remote source, `''` when the bundled list is the only one. */
+export function fansubSourceUrl () {
+  return sourceUrl
+}
 const CACHE_KEY = 'seasonalFansubGroups'
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const FETCH_TIMEOUT_MS = 10_000
@@ -175,15 +191,28 @@ function apply (payload) {
 }
 
 /**
- * Refresh the list from GitHub, falling back to the committed copy on any failure.
+ * Make sure the list is loaded: the bundled file, or — only when a remote source is
+ * configured (`setFansubSourceUrl`) — a fresher copy from it, falling back to the bundled
+ * list on any failure.
  *
  * Safe to call repeatedly — cached in memory for the TTL and shared across concurrent
  * callers, so a startup that races several searches issues one request.
  *
- * @param {{ force?: boolean }} [opts]
+ * @param {{ force?: boolean, url?: string }} [opts]
  * @returns {Promise<{ groups: number, source: 'memory' | 'cache' | 'network' | 'seed' }>}
  */
 export async function ensureFansubGroups (opts = {}) {
+  const url = String(opts.url ?? sourceUrl).trim()
+  if (!url) {
+    // No remote source: the bundled list is the list. A stored copy from an older remote is
+    // not consulted — it could only be older than the file shipped with this build.
+    if (!fetchedAt) {
+      folded = foldedSet([...FANSUB_GROUPS])
+      shows = FANSUB_SHOWS
+      fetchedAt = Date.now()
+    }
+    return { groups: folded.size, source: 'seed' }
+  }
   if (!opts.force && fetchedAt && Date.now() - fetchedAt < CACHE_TTL_MS) {
     return { groups: folded.size, source: 'memory' }
   }
@@ -198,7 +227,7 @@ export async function ensureFansubGroups (opts = {}) {
   const startedAtRevision = cacheRevision
   fetchPromise = (async () => {
     try {
-      const res = await fetch(FANSUB_URL, {
+      const res = await fetch(url, {
         cache: 'no-cache',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
       })
@@ -240,6 +269,30 @@ export async function ensureFansubGroups (opts = {}) {
   return fetchPromise
 }
 
+/** @type {Promise<void> | null} */
+let startupRefresh = null
+
+/**
+ * App start: one fire-and-forget `ensureFansubGroups()` per process, which loads the
+ * bundled list (and, only if one is configured, refreshes from the remote source).
+ *
+ * Called from `App.svelte`'s `onMount`, so the modal search (which never calls
+ * `ensureFansubGroups` itself) runs on a loaded list too, not only the AutoGrab sweep. Repeat
+ * calls return the same promise; the sweep's own call is harmless, it hits the memoized copy.
+ * Never rejects — any failure leaves the bundled list in force.
+ *
+ * @returns {Promise<void>}
+ */
+export function loadFansubGroupsAtStart () {
+  if (!startupRefresh) {
+    startupRefresh = ensureFansubGroups().then(
+      (res) => { debug(`startup fansub list: ${res.source} (${res.groups})`) },
+      (e) => { debug('startup fansub load failed', e) }
+    )
+  }
+  return startupRefresh
+}
+
 /**
  * Restore the committed seed and drop the stored copy. Tests only — production never needs
  * to go backwards. Clears localStorage too, or a test that just refreshed successfully would
@@ -251,6 +304,8 @@ export function resetFansubGroupsForTest () {
   shows = FANSUB_SHOWS
   fetchedAt = 0
   fetchPromise = null
+  startupRefresh = null
+  // The configured source (if any) survives: a test sets it once and clears it itself.
   if (!globalThis.localStorage || typeof globalThis.localStorage.removeItem !== 'function') {
     throw new Error('fansub_cache_storage_unavailable')
   }

@@ -17,7 +17,8 @@
  *   (default) keeps the historical meaning: a membership set, order irrelevant, preference
  *   expressed by ranking alone. `ladder` reads the same array top-down as a priority order
  *   and makes it a *gate* for unattended grabs, opening one rung at a time as an episode
- *   ages past `groupLadderStepMins`.
+ *   ages past `groupLadderStepMins`. In both modes a show's last-played group gates
+ *   unattended grabs: no other group is taken while it is absent.
  * @property {number} [groupLadderStepMins] Minutes after an episode airs before the next
  *   ladder rung joins the admissible set. Only read when `groupPriority` is `ladder`.
  * @property {string[]} [blacklistGroups]

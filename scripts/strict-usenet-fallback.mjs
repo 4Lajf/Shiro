@@ -25,7 +25,8 @@
  * An NZB of a torrent the walk proved wrong, unsafe, untrusted or deleted never reaches the screen (`NZB_FALLBACK_DISQUALIFYING`).
  */
 import { createHash } from 'node:crypto'
-import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION, NZB_FALLBACK_FILES_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION, NZB_FALLBACK_DEAD_HASH_VERSION, NZB_FALLBACK_FILES_VERSION,
+  NZB_FALLBACK_DEAD_HASH_FILES_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { listedFilesVerdict } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { animetoshoCatalogReferenceUrl, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES } from '../common/modules/seasonal/grab/catalogReference.js'
 import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues } from '../common/modules/seasonal/grab/nyaaExistence.js'
@@ -33,6 +34,12 @@ import { nyaaIdentity } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 
 export const STRICT_USENET_FALLBACK_VERSION = 'strict-usenet-fallback-v1'
+/**
+ * v2 (profiles v30, v43 and v44, screen `nzb-fallback-v2`): the screen also asks Anime Tosho's exact-hash record of the dead torrents the pool holds no
+ * NZB of. Those answers are receipts in the same ordered `listedFilesFetches` stream, and the NZB rows they added ride on the record
+ * (`addedNzbRows`), so a reviewer sees which post was delivered and the replay rebuilds and compares them.
+ */
+export const STRICT_USENET_FALLBACK_DEAD_HASH_VERSION = 'strict-usenet-fallback-v2'
 /** The receipt of one Anime Tosho exact-hash lookup the screen made for an NZB's file list. */
 export const USENET_LISTED_FILES_RECEIPT_VERSION = 'usenet-listed-files-v1'
 /** Profiles whose rows carry the fallback (and the screen version each was recorded under). */
@@ -41,9 +48,20 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v23: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v24: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v28: NZB_FALLBACK_VERSION,
-  // v36: the screen reads each post's files as the walk reads a torrent's, sizes the selection and ranks a big post last.
-  all_content_verified_selection_v36: NZB_FALLBACK_FILES_VERSION })
+  all_content_verified_selection_v34: NZB_FALLBACK_VERSION,
+  all_content_verified_selection_v30: NZB_FALLBACK_DEAD_HASH_VERSION,
+  // v36 (branch-only): the screen reads each post's files as the walk reads a torrent's, sizes the selection and ranks a big post last.
+  all_content_verified_selection_v36: NZB_FALLBACK_FILES_VERSION,
+  all_content_verified_selection_v43: NZB_FALLBACK_DEAD_HASH_VERSION,
+  all_content_verified_selection_v44: NZB_FALLBACK_DEAD_HASH_VERSION,
+  // v36m: v44's dead-hash lookups with v36's files screen.
+  all_content_verified_selection_v36m: NZB_FALLBACK_DEAD_HASH_FILES_VERSION })
+/** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
+const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION
+const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
+/** Profiles whose fallback asks about the pool's dead torrents (screen v2). */
+export const usenetFallbackDeadHashLookups = profileVersion => deadHashScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 
 /** Certification verdicts of a recorded fallback. Only `certified` is a PASS (`PASS via Usenet`). */
 export const USENET_CERTIFIED = 'certified'
@@ -68,7 +86,7 @@ export function strictUsenetFallbackSettings (settings) {
  * @param {string} [screenVersion] the screen the row is recorded (or replayed) under
  */
 export function strictUsenetFallbackLedger (ledger, screenVersion = NZB_FALLBACK_VERSION) {
-  return { ...ledger, nzbFilesPending: true, ...(screenVersion === NZB_FALLBACK_FILES_VERSION ? { usenetFileProof: true } : {}) }
+  return { ...ledger, nzbFilesPending: true, ...(filesScreen(screenVersion) ? { usenetFileProof: true } : {}) }
 }
 
 /**
@@ -123,11 +141,13 @@ const jsonCopy = value => value == null ? null : JSON.parse(JSON.stringify(value
  */
 export function usenetScreenRecord (screen, items, listedFilesFetches) {
   if (!screen) return null
+  // v2: a row the screen added from a dead torrent's Anime Tosho record is indexed after the pool's own rows.
+  const screened = [...(items || []), ...(screen.added || [])]
   return {
     ok: screen.ok === true,
     reason: screen.reason ?? null,
     attempts: (screen.attempts || []).map(attempt => ({
-      index: nzbPoolIndex(items, attempt.result?.item),
+      index: nzbPoolIndex(screened, attempt.result?.item),
       winner: jsonCopy(attempt.result?.pick?.winner ?? null),
       decision: attempt.decision ?? null,
       reason: attempt.reason ?? null,
@@ -232,7 +252,7 @@ export function usenetListedFilesFromReceipt (receipt, item) {
  *   when no walk ran; `screenVersion`: the profile's (`USENET_FALLBACK_PROFILES`)
  */
 export async function runUsenetFallback ({ walk: ran, items, target, settings, ledger, confirmExists, fetchImpl, fullPoolResult,
-  screenVersion = NZB_FALLBACK_VERSION }) {
+  deadHashes = null, screenVersion = Array.isArray(deadHashes) ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION }) {
   // A delivered torrent is never followed, let alone replaced, by an NZB.
   if (ran?.ok !== false) throw new Error('usenet_fallback_after_delivery')
   // The screen reads the walk only through this view, which the report rebuilds from the row's ledger.
@@ -244,18 +264,39 @@ export async function runUsenetFallback ({ walk: ran, items, target, settings, l
     listedFilesFetches.push(receipt)
     return usenetListedFilesFromReceipt(receipt, item)
   }
+  // v2 (`deadHashes`: the pick's skips): each dead torrent's Anime Tosho record is a receipt in the same stream.
+  const lookupHash = Array.isArray(deadHashes) ? async (/** @type {string} */ hash) => {
+    const receipt = await fetchUsenetListedFilesReceipt({ infoHash: hash }, fetchImpl)
+    listedFilesFetches.push(receipt)
+    return usenetHashRecordFromReceipt(receipt, hash)
+  } : null
   const screen = await screenNzbFallback({ walk, items, target, settings: strictUsenetFallbackSettings(settings),
-    ledger: strictUsenetFallbackLedger(ledger, screenVersion), confirmExists, fetchListedFiles, fullPoolResult })
-  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, screenVersion })
+    ledger: strictUsenetFallbackLedger(ledger, screenVersion), confirmExists, fetchListedFiles, fullPoolResult, deadHashes: deadHashes || [],
+    lookupHash })
+  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, deadHashLookups: !!lookupHash, screenVersion })
 }
 
+/** The mapped Anime Tosho row a receipt proves for one dead torrent's hash (its NZB, file list and listing), or null. */
+export function usenetHashRecordFromReceipt (receipt, hash) {
+  if (receipt?.status !== 'fetched') return null
+  let row
+  try { row = JSON.parse(receipt.json) } catch { return null }
+  const mapped = row && row.id ? mapAnimetoshoRow(row) : null
+  return mapped && mapped.infoHash === String(hash || '').toLowerCase() ? mapped : null
+}
+
+/** What the record keeps of a row the v2 screen added: enough to name the delivered post and to compare a replay. */
+const addedNzbRowRecord = row => ({ infoHash: row.infoHash, title: row.title, link: row.link, sourceNyaaUrl: row.sourceNyaaUrl ?? null })
+
 /** The row's record of one fallback run. */
-export function usenetFallbackRecord ({ walk, items, target, screen, listedFilesFetches, screenVersion = NZB_FALLBACK_VERSION }) {
+export function usenetFallbackRecord ({ walk, items, target, screen, listedFilesFetches, deadHashLookups = false,
+  screenVersion = deadHashLookups ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION }) {
   return {
-    version: STRICT_USENET_FALLBACK_VERSION,
+    version: deadHashLookups ? STRICT_USENET_FALLBACK_DEAD_HASH_VERSION : STRICT_USENET_FALLBACK_VERSION,
     screenVersion,
     walk: walkView(walk),
     nzbRows: usenetNzbRows(items),
+    ...(deadHashLookups ? { addedNzbRows: (screen?.added || []).map(addedNzbRowRecord) } : {}),
     screen: usenetScreenRecord(screen, items, listedFilesFetches),
     certification: usenetDeliveryCertification(screen, target, nzbSourceListings(items))
   }
@@ -266,6 +307,7 @@ export const usenetFallbackCertified = record => record?.certification?.verdict 
 export const usenetFallbackUnconfirmed = record => record?.screen?.reason === 'existence_unconfirmed'
 
 const RECORD_KEYS = 'certification,nzbRows,screen,screenVersion,version,walk'
+const DEAD_HASH_RECORD_KEYS = 'addedNzbRows,certification,nzbRows,screen,screenVersion,version,walk'
 const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -278,10 +320,13 @@ const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
  * @returns {Promise<{ issues: string[], certification: any }>}
  */
 export async function replayUsenetFallback ({ record, profileVersion, items, walk, target, settings, ledger, walkExistence = [],
-  fullPoolResult = null, binding }) {
+  fullPoolResult = null, binding, deadHashes = [] }) {
   const fail = (/** @type {string} */ issue) => ({ issues: [issue], certification: null })
-  if (!isRecord(record) || Object.keys(record).sort().join(',') !== RECORD_KEYS ||
-      record.version !== STRICT_USENET_FALLBACK_VERSION || record.screenVersion !== USENET_FALLBACK_PROFILES[profileVersion]) {
+  // The profile names the screen; a v2 screen's record is the v2 shape and nothing else.
+  const deadHashLookups = deadHashScreen(USENET_FALLBACK_PROFILES[profileVersion])
+  if (!isRecord(record) || Object.keys(record).sort().join(',') !== (deadHashLookups ? DEAD_HASH_RECORD_KEYS : RECORD_KEYS) ||
+      record.version !== (deadHashLookups ? STRICT_USENET_FALLBACK_DEAD_HASH_VERSION : STRICT_USENET_FALLBACK_VERSION) ||
+      record.screenVersion !== USENET_FALLBACK_PROFILES[profileVersion] || (deadHashLookups && !Array.isArray(record.addedNzbRows))) {
     return fail('usenet_fallback_record_invalid')
   }
   if (!sameJson(record.walk, walkView(walk))) return fail('usenet_fallback_walk_mismatch')
@@ -327,6 +372,14 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
     if (receiptIssues.length) { issues.push(...receiptIssues); return null }
     return usenetListedFilesFromReceipt(receipt, item)
   }
+  // v2: a dead torrent's Anime Tosho record, from the same stream in the same order.
+  const lookupHash = deadHashLookups ? async (/** @type {string} */ hash) => {
+    const receipt = fetches[served++]
+    if (!receipt) { issues.push('usenet_listed_files_receipt_missing'); throw new Error('usenet_listed_files_receipt_missing') }
+    const receiptIssues = usenetListedFilesReceiptIssues(receipt, { infoHash: hash })
+    if (receiptIssues.length) { issues.push(...receiptIssues); return null }
+    return usenetHashRecordFromReceipt(receipt, hash)
+  } : null
   // nyaa's answers: the walk's receipts (one checker served both, so a listing the walk asked about is not asked again) and the
   // screen's own, each bound to this run and to the listing it names.
   /** @type {Map<string, any>} */
@@ -349,13 +402,15 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   let screen
   try {
     screen = await screenNzbFallback({ walk, items: pool, target, settings: strictUsenetFallbackSettings(settings),
-      ledger: strictUsenetFallbackLedger(ledger, record.screenVersion), confirmExists, fetchListedFiles, fullPoolResult })
+      ledger: strictUsenetFallbackLedger(ledger, record.screenVersion), confirmExists, fetchListedFiles, fullPoolResult,
+      deadHashes: deadHashLookups ? deadHashes : [], lookupHash })
   } catch {
     return fail('usenet_fallback_replay_failed')
   }
   if (served < fetches.length) issues.push('usenet_listed_files_receipt_unused')
-  const replayed = usenetFallbackRecord({ walk, items: pool, target, screen, listedFilesFetches: fetches.slice(0, served),
+  const replayed = usenetFallbackRecord({ walk, items: pool, target, screen, listedFilesFetches: fetches.slice(0, served), deadHashLookups,
     screenVersion: record.screenVersion })
+  if (deadHashLookups && !sameJson(replayed.addedNzbRows, record.addedNzbRows)) issues.push('usenet_added_nzb_rows_mismatch')
   if (!sameJson(replayed.screen, screenRecord)) issues.push('usenet_screen_mismatch')
   if (!sameJson(replayed.certification, record.certification)) issues.push('usenet_certification_mismatch')
   return { issues: [...new Set(issues)], certification: issues.length ? null : replayed.certification }

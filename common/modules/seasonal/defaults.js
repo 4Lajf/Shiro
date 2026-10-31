@@ -12,11 +12,15 @@ export const DEFAULT_SEASONAL = {
   /**
    * How `groups` is read.
    *
-   * `equivalent` is the historical behaviour and stays the default: the list is a membership
-   * set, order means nothing, and a non-listed group is demoted by ranking rather than
-   * refused. Switching to `ladder` is a real change of contract — the list becomes a
-   * priority order *and* a hard gate for unattended grabs — so it is opt-in. Upgrading
-   * users keep exactly what they had.
+   * `equivalent` stays the default: the list is a membership set, order means nothing, and a
+   * non-listed group is demoted by ranking rather than refused. Switching to `ladder` is a real
+   * change of contract — the list becomes a priority order *and* a hard gate for unattended
+   * grabs — so it is opt-in.
+   *
+   * In both modes the group a show was last played in is a gate for unattended grabs, not a
+   * preference (`groupLadderAt`): while it is absent the episode waits, a hand grab opens the
+   * search modal, and an automatic one reaches the pending-decisions banner 24 hours after the
+   * episode aired. AutoGrab never silently takes another group; only the ladder may widen.
    *
    * @type {'equivalent' | 'ladder'}
    */
@@ -67,12 +71,11 @@ export const DEFAULT_SEASONAL = {
    * default). Empty `''` means no preference. In the modal a person can see the sizes
    * and choose.
    *
-   * A ceiling, then a fallback: when no torrent at or under it can be downloaded (none
-   * exists, or every one is dead), the smallest healthy release above it per episode is
-   * taken rather than nothing — or one at most 1.25x that size with a far healthier swarm,
-   * or from a SeaDex-best / trusted uploader that outranks the smallest's own curation
-   * (`oversizeHealthOverride` in the picker).
-   * NZB downloads are never taken above it. There is deliberately no
+   * An order, never a refusal (pick.js `sizeOrdersOnly`, 2026-10-31): among releases of the same
+   * standing (SeaDex, the pinned group, a known group) and health, those at or under it are tried
+   * first, then unknown sizes, then bigger ones, least overshoot first. A bigger release of higher
+   * standing still comes before a smaller no-name one. Bands are in megabytes, standard inclusive
+   * (`variety.js`). NZB downloads above it are still never taken (the Usenet side is not yet changed). There is deliberately no
    * separate on/off setting for that fallback: a new key here would change the canonical
    * benchmark settings and their digest. The picker's `oversizeFallback` call option covers
    * the places (discovery probes, historical replays) that need the strict refusal.

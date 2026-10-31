@@ -41,15 +41,45 @@ export function decisionKey (anilistId, episode) {
  * for "this group is not coming", not "this group is late" — firing during the wait would ask
  * the user to decide something the app is still working on, every poll, for every show.
  *
+ * A hold with no stated end is not held forever: that read is what kept an episode whose group
+ * never arrived off the banner for good. `heldForGroupDetail` states an end whenever the episode
+ * has an airing clock; without one, the decision clock (`decisionClock`) decides.
+ *
  * @param {import('./types.js').GrabEvent} ev
  * @param {number} now
  */
 function stillHeld (ev, now) {
   if (ev?.reason !== 'wrong_group') return false
   const until = Number(ev?.detail?.heldUntil)
-  // A ladder hold with no stated end is still a hold — the sweep re-runs and widens it. Only
-  // a hold whose own deadline has passed is evidence that the group is not coming.
-  return !Number.isFinite(until) || until > now
+  return Number.isFinite(until) && until > now
+}
+
+/**
+ * When the clock for this row's decision started, in ms.
+ *
+ * The episode's AniList airing time when there is one: the schedule node for that episode,
+ * else the airing time the sweep recorded on the row (`airedAt`, from the target it searched
+ * with — the lean bulk list query carries no `airingSchedule`, so the cached media often has no
+ * node). A show that is no longer airing is back-catalogue: its episodes aired long ago, so the
+ * clock is the first attempt, giving the sweeps a day before the user is asked. The same holds
+ * when no airing time is known at all.
+ *
+ * @param {import('./types.js').GrabEvent & { airedAt?: number, firstAttemptAt?: number }} ev
+ * @param {{ status?: string, airingSchedule?: { nodes?: Array<{ episode?: number, airingAt?: number }> } } | null | undefined} show
+ * @returns {number}
+ */
+export function decisionClock (ev, show) {
+  const firstAttempt = Number(ev?.firstAttemptAt) || Number(ev?.updatedAt) || 0
+  const status = String(show?.status || '')
+  if (status && status !== 'RELEASING' && status !== 'NOT_YET_RELEASED') return firstAttempt
+  for (const node of show?.airingSchedule?.nodes || []) {
+    if (Number(node?.episode) !== Number(ev?.episode)) continue
+    const at = Number(node?.airingAt) * 1000
+    if (Number.isFinite(at) && at > 0) return at
+  }
+  const recorded = Number(ev?.airedAt)
+  if (Number.isFinite(recorded) && recorded > 0) return recorded
+  return firstAttempt
 }
 
 /**
@@ -70,11 +100,8 @@ function stillHeld (ev, now) {
  * @param {import('./types.js').GrabEvent[]} queue
  * @param {object} opts
  * @param {number} opts.now
- * @param {(ev: import('./types.js').GrabEvent) => number} opts.airedAt when the episode aired,
- *   in ms. The caller resolves this because the fallbacks are about *media*, not about the
- *   ledger: a schedule node when AniList has one, the epoch for a show that finished airing
- *   (back-catalogue misses are decisions immediately, which is the point of one clock rather
- *   than two), and the ledger row's own timestamp when neither is known.
+ * @param {(ev: import('./types.js').GrabEvent) => number} opts.airedAt when the decision clock
+ *   started, in ms — `decisionClock` with the row's cached media.
  * @param {Set<string> | string[]} [opts.dismissed] keys the user has already waved away
  * @returns {PendingDecision[]}
  */

@@ -18,6 +18,7 @@ import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { foldAlnum } from './titleNormalize.js'
 import { mayBeTrusted } from './listedTrust.js'
+import { DECISION_DELAY_MS } from './pendingDecisions.js'
 
 /**
  * A movie with its own subtitle must not spend a metadata/delivery attempt on an episode
@@ -139,13 +140,17 @@ const MARKER_IS_TARGET_IDENTITY_RE = /^(?:OVA|ONA|OAD|OAV|SPECIAL)$/i
  * @returns {{ lastPlayedGroup: string, preferredGroup: string }}
  */
 export function groupPreferencesFor (target, settings) {
-  const runLock = String(target?.preferredGroup || '').trim()
   const per = settings?.perShow?.[target?.anilistId]
-  const scoped = target?.groupScope === 'autograb' ? per?.autoGrabGroup : per?.preferredGroup
+  const scoped = String((target?.groupScope === 'autograb' ? per?.autoGrabGroup : per?.preferredGroup) || '').trim()
+  // `workQueue` hands the pinned per-show group down as `target.preferredGroup` when no run lock is set
+  // (`opts.preferredGroup || perShow.autoGrabGroup`). That value is the pin, a standing wish ranked below SeaDex, never the
+  // last-played group: only a run lock naming another group is one.
+  const onTarget = String(target?.preferredGroup || '').trim()
+  const runLock = onTarget && foldGroupFamily(onTarget) !== foldGroupFamily(scoped) ? onTarget : ''
   const learned = String(lastGroupFor(target?.anilistId)?.group || '').trim()
   return {
     lastPlayedGroup: runLock || learned,
-    preferredGroup: String(scoped || '').trim()
+    preferredGroup: scoped
   }
 }
 
@@ -430,12 +435,16 @@ export function groupLadderRungs (target, settings) {
  * what "wait for it indefinitely" has to mean, since a ladder that eventually admitted
  * everyone would just be a delay before falling back.
  *
- * Two ways the gate does not apply at all:
+ * Outside `ladder` mode the configured list keeps its historical meaning as an unordered
+ * membership set and preference stays a ranking matter — but the group this show was last
+ * played in (`groupPreferencesFor`: a run-level lock, else the learned group) is still a gate,
+ * a one-rung ladder of its own. The owner's rule is "last played group first; if it is absent,
+ * wait and ask", never a silent fall back to whichever group happens to be there. A pinned
+ * per-show group is admitted beside it, but without a play behind it stays a ranking preference.
  *
- * - `groupPriority` is not `ladder`. The list keeps its historical meaning as an unordered
- *   membership set and preference stays a ranking matter.
- * - The ladder is empty — no configured groups and nothing learned. There is no preference
- *   to enforce, and refusing everything would be a lock the user never asked for.
+ * The gate does not apply at all when there is nothing to wait for: no last-played group in
+ * `equivalent` mode, or an empty ladder in `ladder` mode (no configured groups and nothing
+ * learned). Refusing everything there would be a lock the user never asked for.
  *
  * A third case opens every rung at once but keeps the restriction: `airedAt` unknown.
  * AniList carries schedule nodes only for releasing shows and prunes old ones, so a missing
@@ -453,7 +462,15 @@ export function groupLadderAt (target, settings, now = Date.now()) {
   const unrestricted = { gated: false, groups: rungs, rungs, openRungs: rungs.length, nextStepAt: null }
   // The modal is someone choosing by hand; the lock is about what runs without them.
   if (target?.groupScope !== 'autograb') return unrestricted
-  if (settings?.groupPriority !== 'ladder') return unrestricted
+  if (settings?.groupPriority !== 'ladder') {
+    const { lastPlayedGroup, preferredGroup } = groupPreferencesFor(target, settings)
+    if (!lastPlayedGroup) return unrestricted
+    // A group pinned for this show is admitted beside it: the pin is how a user moves a show to
+    // another group, and a gate on the learned group alone would make that pin unreachable.
+    const groups = [lastPlayedGroup]
+    if (preferredGroup && foldGroupFamily(preferredGroup) !== foldGroupFamily(lastPlayedGroup)) groups.push(preferredGroup)
+    return { gated: true, groups, rungs: groups, openRungs: groups.length, nextStepAt: null }
+  }
   if (!rungs.length) return unrestricted
 
   const airedAt = Number(target?.airedAt)
@@ -497,6 +514,13 @@ export function groupAdmissibleNow (group, target, settings, now = Date.now()) {
  * with no stated cause is the failure mode the user was warned about when they chose to
  * wait rather than fall back.
  *
+ * `heldUntil` is when the hold stops being "the group is late" and becomes a decision for the
+ * pending-decisions banner: 24 hours after the episode aired (`DECISION_DELAY_MS`), or the
+ * next ladder step if that is later — the app is still widening the search until then. A fully
+ * open ladder used to state no end at all, and the banner read that as held forever, so an
+ * episode whose group never came was never put to the user. With no airing clock there is no
+ * stated end, and the banner's own clock (the first attempt) decides.
+ *
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @param {number} [now]
@@ -508,10 +532,13 @@ export function heldForGroupDetail (target, settings, now = Date.now()) {
   const next = state.rungs[state.openRungs]
   const message = next
     ? `Waiting for ${waitingFor} — ${next} joins the search if nothing has arrived by then.`
-    : `Waiting for ${waitingFor}.`
-  return state.nextStepAt
-    ? { message, waitingFor, heldUntil: state.nextStepAt }
-    : { message, waitingFor }
+    : settings?.groupPriority === 'ladder'
+      ? `Waiting for ${waitingFor}.`
+      : `Waiting for ${waitingFor}, the group this show was last played in.`
+  const airedAt = Number(target?.airedAt)
+  const decisionAt = Number.isFinite(airedAt) && airedAt > 0 ? airedAt + DECISION_DELAY_MS : 0
+  const heldUntil = Math.max(Number(state.nextStepAt) || 0, decisionAt)
+  return heldUntil ? { message, waitingFor, heldUntil } : { message, waitingFor }
 }
 
 /**

@@ -29,6 +29,8 @@
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]
  * @property {number} [anidbEid]
+ * @property {number} [extrasParentAnidbAid] the AniDB id of an OVA/ONA/SPECIAL's one AniList parent, where ani.zip maps the
+ *   extra to no AniDB work of its own (`extrasParentAnidbAid`): AnimeTosho files its releases under the parent
  * @property {number} [year] Release year (AniList `seasonYear`/`startDate.year`), the
  *   premiere year the target's identity is read against.
  * @property {number} [duration] AniList episode runtime in minutes. Scales download-size
@@ -112,11 +114,13 @@
  * @property {string} [cover]
  * @property {number} updatedAt
  * @property {number} [deadRetries] picks abandoned for this episode after the swarm moved no bytes
+ * @property {number} [airedAt] the episode's AniList airing time, as the sweep that wrote the row knew it
+ * @property {number} [firstAttemptAt] when this episode's row was first written (the ledger keeps it)
  * @property {Array<import('./privateAvailability.js').PrivatelyAvailable>} [privatelyAvailable] releases refused as
  *   private-tracker-only (never downloaded): name, hash, size, episodes, tracker HOSTS only (never an announce URL).
  * @property {{ message?: string, cause?: string, hash?: string, magnetPreview?: string, waitedMs?: number, error?: string, waitingFor?: string, heldUntil?: number }} [detail]
- *   `waitingFor` / `heldUntil` accompany a `wrong_group` hold: which ladder rungs are open
- *   now, and when the next one joins them.
+ *   `waitingFor` / `heldUntil` accompany a `wrong_group` hold: which groups may be taken now,
+ *   and when the hold becomes a pending decision (24h after airing, or the next ladder step if later).
  */
 
 /**

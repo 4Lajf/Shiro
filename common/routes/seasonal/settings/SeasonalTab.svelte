@@ -323,7 +323,7 @@
 
   <SettingCard
     title="Group Priority"
-    description="How Preferred Groups is read. All groups equivalent (default) treats the list as a set — a non-listed group is ranked lower, never refused. Ladder reads it top-down and holds an episode for the highest-priority group, letting the next one join only after the step below has passed. The group you last played or pinned for a show always leads its ladder. Applies to everything unattended — automatic sweeps, context-menu downloads and backfill. The search modal is unaffected: you are there to choose."
+    description="How Preferred Groups is read. Either way, the group you last played a show in comes first, and AutoGrab never silently takes another group instead: while it is absent the episode waits. A download you started opens the search modal for that episode so you can pick; an automatic one joins the “episodes need your decision” banner 24 hours after the episode aired. All groups equivalent (default) treats the list as a set for shows with no last-played group — a non-listed group is ranked lower, never refused. Ladder reads it top-down and holds an episode for the highest-priority group, letting the next one join only after the step below has passed; the group you last played or pinned for a show leads its ladder. Applies to everything unattended — automatic sweeps, context-menu downloads and backfill. The search modal is unaffected: you are there to choose."
   >
     <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
       <div class="d-flex align-items-center" style="gap: 1rem;">
@@ -472,7 +472,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. Default is Standard so those picks skip huge remuxes; context-menu downloads may still take untrusted releases. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode in binary units (1 GiB = 1024 MiB). A season pack is judged by the files actually downloaded: with streamed download on (the default), once its file list is known, by the selected files for the episode plus any non-video files (fonts, subtitles, extra audio, music), which always download; otherwise by the whole pack per episode. The MiB/GiB labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge. Each option is a ceiling rather than a target: a smaller release is accepted, and when nothing at or under it can be downloaded, the smallest healthy release above your size (per episode) is taken — or one at most 1.25x its size when that one has a far healthier swarm or is a SeaDex-best or trusted release that outranks the smallest one's own curation — instead of the best-scoring one. Usenet downloads are never taken above your size."
+    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. It decides only the order releases are tried in, never whether one is: among releases of the same standing (SeaDex, your pinned group, a known group, a counted swarm), those at or under your size are tried first, then those of unknown size, then bigger ones, the least oversized first. A bigger release from a stronger source still comes before a smaller no-name one, and nothing is skipped for being big. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode in megabytes (1 MB = 1,000,000 bytes). A season pack is judged by the files actually downloaded: with streamed download on (the default), once its file list is known, by the selected files for the episode plus any non-video files (fonts, subtitles, extra audio, music), which always download; otherwise by the whole pack per episode. The labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -482,10 +482,10 @@
         persist()
       }}
     >
-      <option value="standard">Standard — under 1.5 GiB / 24-min episode</option>
-      <option value="mini">Mini encode — under 500 MiB / 24-min episode</option>
-      <option value="tiny">Tiny encode — under 300 MiB / 24-min episode</option>
-      <option value="huge">Highest quality — over 1.5 GiB / 24-min episode</option>
+      <option value="standard">Standard — 1500 MB or below / 24-min episode</option>
+      <option value="mini">Mini encode — under 500 MB / 24-min episode</option>
+      <option value="tiny">Tiny encode — under 300 MB / 24-min episode</option>
+      <option value="huge">Highest quality — over 1500 MB / 24-min episode</option>
       <option value="">No preference</option>
     </select>
   </SettingCard>
@@ -657,7 +657,7 @@
 
   <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
   <p class="text-muted mb-15 font-size-13">
-    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. Shiru finds NZBs and hands them to SABnzbd or NZBGet — it does not talk to Usenet servers itself.
+    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. With a Usenet provider account, Shiru downloads an NZB itself over its built-in downloader; releases that need repair or extraction go to SABnzbd or NZBGet if you set one up.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}
