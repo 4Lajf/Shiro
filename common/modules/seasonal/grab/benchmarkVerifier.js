@@ -3837,7 +3837,7 @@ function instantMs (value) {
  * production precedence), else a date the caller carries for a reading of the same torrent
  * (a manifest name or a file path, `opts.publishedAt`).
  */
-function releasePublishedAt (candidate, opts = {}) {
+export function releasePublishedAt (candidate, opts = {}) {
   return instantMs(candidate?.pubDate) ?? instantMs(candidate?.date) ?? instantMs(opts?.publishedAt)
 }
 
@@ -5384,7 +5384,7 @@ function localPathSeasonContext (path) {
   }
 }
 
-function pathLocalSeasonVerification (path, target) {
+function pathLocalSeasonVerification (path, target, published = null) {
   const context = localPathSeasonContext(path)
   if (!context) return { context: null, conflicts: [], uncertainties: [] }
   const wantedSeason = benchmarkSeasonHint(target)
@@ -5393,9 +5393,11 @@ function pathLocalSeasonVerification (path, target) {
   // Multi-season directories describe a broad container, not an owner. Each single-season
   // directory is different: it asserts where the file belongs, regardless of nesting depth.
   // A folder naming the target by an own title's season (`Tokyo Ghoul re 2nd Season/` of `Tokyo Ghoul:re 2`) claims the target, whatever
-  // season TVDB files it under.
+  // season TVDB files it under; so does one stating the target's own part as a season (`Gate ... S2/` of `GATE ... Part 2`, TVDB's
+  // season 1 numbered on) out before any serial sequel premiered (`partSeason`), as the release's own name does.
   const singleSeasonClaims = context.directories
-    .filter((directory) => directory.seasons.length === 1 && ownTitleSeasonNamed(directory.segment, target) !== directory.seasons[0])
+    .filter((directory) => directory.seasons.length === 1 && ownTitleSeasonNamed(directory.segment, target) !== directory.seasons[0] &&
+      !partSeason(target, directory.seasons[0], published))
     .map((directory) => directory.seasons[0])
   const claimedSeasons = [...new Set(singleSeasonClaims)]
   if (Number.isFinite(wantedSeason) && wantedSeason > 0 && claimedSeasons.some((season) => season !== wantedSeason)) {
@@ -5435,7 +5437,7 @@ function verifyManifestFilePath (path, target, infoHash, opts = {}) {
   const basenameVerification = basename !== fullPath
     ? verifyBenchmarkCandidate({ title: basename, isPack: false, infoHash: infoHash || undefined }, target, contextOpts)
     : null
-  const localSeason = pathLocalSeasonVerification(fullPath, target)
+  const localSeason = pathLocalSeasonVerification(fullPath, target, opts.publishedAt ?? null)
   if (localSeason.context?.directories.some(directory => directory.seasons.length > 1) &&
       !localSeason.context.directories.some(directory => directory.seasons.length === 1) &&
       localSeason.context.basenameSeasons.length !== 1 && basenameVerification?.verdict !== 'verified') {

@@ -518,13 +518,19 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // (`confirmListingZerosPublic`, seeder-scrape-v5, `strictPublicScrape`): a counted seeder revives the row.
 // v28 (integration of 2026-10-29): v23 + v24, the walk that settles oversized rows by their files and the picker that asks
 // listing zeros again on the client's public trackers.
-// v34 (v25-v33 and v35 belong to other branches): v28 with verified-selection-v17. A walk that would end without a counted
+// v34: v28 with verified-selection-v17. A walk that would end without a counted
 // delivery delivers the smallest release it set aside for size whose files verified and whose swarm was measured live
 // (`oversizeProvenReturn`), and size only orders releases (`sizeOrdersOnly`). No size
 // tier splits the pool; the comparator ranks standing (SeaDex, the pinned group, a known group) above the size preference, which
 // bands in the owner's megabytes (standard 1500 MB or below); no attempt holds a size band, an unmeasured pack keeps its own
 // outcome, and set-aside releases are re-picked past the inspection budget.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v34'
+// v35: v28 whose delivery selector takes, when no file it chose by name proves the target, the one
+// video stating a key number the full oracle proves alone (`2nd Season/GATE - 13` for Part 2); reads no audio channel layout
+// (`Opus5.1`, `2.0x4`) as an episode; sets aside plain files beside an extra's own kind run (`OVAs/Bikini Warriors-13..18`); and
+// reads a folder stating the target's own part as a season (`... S2/` of `... Part 2`) as the target's.
+// v37 (v36 belongs to another branch): v34 + v35, and the delivery selector keeps episode 0's intent (its own file, never the
+// whole pack) and reads an extras folder numbered only by position (`S01OVA02`) by the parent's AniDB special order.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v37'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5616,7 +5622,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v34')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v37')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

@@ -161,13 +161,13 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
   const audit = read('.local/scripts/library-search-audit.mjs')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v34'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v37'"))
   assert.equal(audit.match(/oversizeProvenReturn: true/g)?.length, 1)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
-  assert.deepEqual(proven, ['all_content_verified_selection_v34'], 'only v34 replays the proven-oversize return')
-  assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v34')[2].includes("version: 'verified-selection-v17'"))
+  assert.deepEqual(proven, ['all_content_verified_selection_v34', 'all_content_verified_selection_v37'], 'v34 and v37 replay the proven-oversize return')
+  for (const name of proven) assert.ok(profiles.find(([, n]) => n === name)[2].includes("version: 'verified-selection-v17'"))
   assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")
 }
