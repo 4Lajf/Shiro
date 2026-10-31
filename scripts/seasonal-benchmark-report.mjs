@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url'
 import { STRICT_REEXECUTION_VERSION, strictReexecutionIssues, strictRowReexecutable } from './strict-replay.mjs'
 import { RESPONSE_STORE_DIRECTORY, readStoredBody } from './strict-response-store.mjs'
 import { sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
+import { tsukihimeRoute, tsukihimeSemantic404, validTsukihimeRouteProof } from './legacy-extended-hosts.mjs'
 import {
   RUN_DEFERRED_SKIP_REASON,
   STRICT_AUTOGRAB_TRANSPORT_V11,
@@ -358,7 +359,14 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v44: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true }
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v46: v44 with the sources rules: no TsukiHime / Torrentio requests; a torrent naming no nyaa listing carries an
+  // nyaa-existence-hash-v1 receipt (Anime Tosho's record of its hash, and the listing it names), replayed by
+  // nyaaExistenceReceiptIssues; past nyaa's 48h fresh window a failed nyaa search does not defer an AT / SeaDex answer.
+  all_content_verified_selection_v46: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -410,7 +418,8 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v34: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v30: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v43: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v44: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v44: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v46: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -2622,6 +2631,10 @@ const SEARCH_TRANSPORT_METHODS = new Set([
   'searchNyaa',
   'searchNyaaTop',
   'searchAnimetosho',
+  // The dropped extended sources (legacy-extended-hosts.mjs): no trace from profile v46 on asks them; earlier traces did,
+  // and their failures stay source failures there.
+  'searchTorrentio',
+  'searchTsukihime',
   // Removed in transport v10 (REMOVED_SEARCH_HOSTS). Older traces still asked it, and its
   // failures stay source failures there rather than vanishing from the health replay.
   'searchTokyoTosho'
@@ -2641,6 +2654,12 @@ function searchSourceFailureReason (request, requests = [], version = LEGACY_STR
   if (current && request?.skipped === HOST_BREAKER_SKIP_REASON) return HOST_BREAKER_SKIP_REASON
   if (request?.skipped) return null
   if (current && nyaaSearchRecovered(request, requests)) return null
+  // A recorded TsukiHime "not indexed" 404 its typed route control proved (traces before profile v46).
+  const absence = request?.semanticNotFound
+  if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
+      validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
+      sha256(Buffer.from(absence.body)) === request.sha256 &&
+      tsukihimeSemantic404(request.url, request.status, absence.body, { route: tsukihimeRoute(request.url), valid: true })) return null
   if (request?.timeout === true) return 'timeout'
   if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
   if (String(request?.error || '')) return String(request.error)
@@ -3514,6 +3533,11 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
         )
       case 'animetosho':
         return successful((request) => request.host === host && request.transportMethod === 'searchAnimetosho')
+      // The dropped extended sources: rows of traces recorded before profile v46.
+      case 'torrentio':
+        return successful((request) => request.host === host && request.transportMethod === 'searchTorrentio')
+      case 'tsukihime':
+        return successful((request) => request.host === host && request.transportMethod === 'searchTsukihime')
       case 'tokyotosho':
         // Removed in v10: a later trace's Tokyo Toshokan row is refused before it gets here.
         return successful((request) => request.host === host && request.transportMethod === 'searchTokyoTosho')
@@ -4130,8 +4154,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (existenceGate) {
       // Bound to this run: the receipt names the strict transport version and run id it was
       // recorded under, and was checked after the run's search ended.
+      // v46: a torrent naming no nyaa listing must carry its hash receipt; earlier profiles recorded none for it.
       const receiptIssues = nyaaExistenceReceiptIssues(attempt.nyaaExistence, attempt.selected?.strictCandidateInput, {
-        strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt
+        strictTransportVersion: replay?.transport?.version, cascadeRunId: replay?.transport?.runId, notBefore: replay?.transport?.endedAt,
+        requireHashReceipt: profile?.hashExistence === true
       })
       if (receiptIssues.length) return receiptIssues.map(issue => `delivery_${issue}`)
       const gate = nyaaExistenceAttemptOutcome(attempt.nyaaExistence)
@@ -6591,12 +6617,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

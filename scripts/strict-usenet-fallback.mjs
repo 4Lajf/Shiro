@@ -34,7 +34,7 @@ import { mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.
 
 export const STRICT_USENET_FALLBACK_VERSION = 'strict-usenet-fallback-v1'
 /**
- * v2 (profiles v30, v43 and v44, screen `nzb-fallback-v2`): the screen also asks Anime Tosho's exact-hash record of the dead torrents the pool holds no
+ * v2 (profiles v30, v43, v44 and v46, screen `nzb-fallback-v2`): the screen also asks Anime Tosho's exact-hash record of the dead torrents the pool holds no
  * NZB of. Those answers are receipts in the same ordered `listedFilesFetches` stream, and the NZB rows they added ride on the record
  * (`addedNzbRows`), so a reviewer sees which post was delivered and the replay rebuilds and compares them.
  */
@@ -50,7 +50,8 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v34: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v30: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v43: NZB_FALLBACK_DEAD_HASH_VERSION,
-  all_content_verified_selection_v44: NZB_FALLBACK_DEAD_HASH_VERSION })
+  all_content_verified_selection_v44: NZB_FALLBACK_DEAD_HASH_VERSION,
+  all_content_verified_selection_v46: NZB_FALLBACK_DEAD_HASH_VERSION })
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 /** Profiles whose fallback asks about the pool's dead torrents (screen v2). */
 export const usenetFallbackDeadHashLookups = profileVersion => USENET_FALLBACK_PROFILES[String(profileVersion)] === NZB_FALLBACK_DEAD_HASH_VERSION

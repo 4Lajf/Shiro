@@ -534,7 +534,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v43 (v35-v42 belong to other branches): v34 with v30's NZB fallback.
 // v44: v43 with the id-search routes (the parent's AniDB id at Anime Tosho, the release index's answers): rows only an id
 // lead found (`idLead`) are picked from after every listed row gives nothing; pool projection strict-candidate-pool-v3.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v44'
+// v46: v44 with the sources rules (owner spec F1/F2/G1): TsukiHime and Torrentio are not asked; a torrent naming no nyaa
+// listing is checked through Anime Tosho's record of its hash (nyaa-existence-hash-v1 receipts); past nyaa's 48h fresh window a
+// failed nyaa search no longer holds back an Anime Tosho / SeaDex answer.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v46'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5650,7 +5653,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v44')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v46')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

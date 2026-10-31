@@ -231,16 +231,18 @@ const kokuhaku = show('101086')
   assert.equal(adultTrackerRow({ host: 'nyaa', guid: 'https://nyaa.si/view/1' }), false)
 }
 
-// --- Production and the benchmark pass the flag on every ledger that feeds the walk; the Wave E preflight never opens the tier.
+// --- Production and the benchmark pass the flag on every ledger that feeds the walk; no preflight pick opens the tier (the Wave E
+// preflight went with the extended sources).
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
   assert.equal(client.match(/oversizeWalkProof: true/g)?.length, 3, 'cascade, probe retry and delivery ledgers')
   const audit = readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   assert.equal(audit.match(/oversizeWalkProof: true/g)?.length, 2, 'the probe cascade and the walk ledger')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v44'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v46'"))
   const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  // the seeder lever's public second opinion rides in the same preflight opt-out (integration of 2026-10-29)
-  assert.ok(/oversizeFallback: false, confirmListingZeros: false, (confirmListingZerosPublic: false, )?packSizeBySelectedFiles: false/.test(cascade))
+  // The cascade runs one pick, the final one; the Wave E preflight (its oversize opt-out) is gone with TsukiHime and Torrentio.
+  assert.ok(!/oversizeFallback: false/.test(cascade) && !/waveEGateEvidence|cloneItemsForPickPreflight/.test(cascade))
+  assert.equal(cascade.match(/await pickAcceptableRelease\(/g)?.length, 1, 'one pick in the cascade')
 }
 
 console.log('PASS oversized walk: releases above the size setting ranked last, proven by the walk\'s manifest check')

@@ -119,6 +119,8 @@ Object.assign(seasonal, {
   searchAnimetosho: async opts => { atCalls++; return { ok: true, items: opts?.eid ? [{ ...AT_ROW }] : [] } },
   searchNewznab: async () => ({ ok: false, items: [], error: 'off' }),
   nyaaExists: async () => ({ ok: true, status: 200, error: null }),
+  // The Anime Tosho row names no nyaa listing of its own: its hash record names the nyaa torrent it was mirrored from (G1).
+  toshoHashRecord: async () => ({ status: 200, json: JSON.stringify({ id: 1, info_hash: HASH_B, source: 'nyaa', nyaa_id: 2104725, nyaa_subdom: null }) }),
   ledgerFlags: async ({ anilistId, episode }) => {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
     return { seenHash: false, claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false, grabStatus: ev?.status || null,

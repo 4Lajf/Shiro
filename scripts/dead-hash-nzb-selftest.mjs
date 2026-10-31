@@ -110,6 +110,7 @@ await ok('profiles v30, v43 and v44 ask; v28 and v34 records keep the v1 shape a
   assert.equal(usenetFallbackDeadHashLookups(PROFILE), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v43'), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v44'), true)
+  assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v46'), true)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v28'), false)
   assert.equal(usenetFallbackDeadHashLookups('all_content_verified_selection_v34'), false)
   const record = await probe({ deadHashes: null })

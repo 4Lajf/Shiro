@@ -123,6 +123,10 @@ for (const [label, opts, row] of [
   assert.equal(await check({ kind: 'nzb', host: 'animetosho', infoHash: HASH }), null)
   // Recorded runs before the hash route carried no receipt for these rows; that stays readable.
   assert.deepEqual(nyaaExistenceReceiptIssues(null, atRow), [])
+  // A run whose profile has the hash route (v46) must carry the receipt.
+  const strict = { strictTransportVersion: 'v11', cascadeRunId: 'r', notBefore: '2026-10-31T00:00:00Z', requireHashReceipt: true }
+  assert.deepEqual(nyaaExistenceReceiptIssues(null, atRow, strict), ['nyaa_existence_receipt_missing'])
+  assert.deepEqual(nyaaExistenceReceiptIssues(null, { kind: 'nzb', host: 'animetosho', infoHash: HASH }, strict), [])
   // A v1 receipt cannot stand in for the hash route.
   assert.deepEqual(nyaaExistenceReceiptIssues(receipt, atRow), ['nyaa_existence_receipt_invalid'])
 }

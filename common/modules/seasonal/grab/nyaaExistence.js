@@ -312,13 +312,14 @@ export function createNyaaExistenceChecker ({ request, lookupByHash = null, now 
  *
  * @param {any} receipt
  * @param {any} candidate
- * @param {{ strictTransportVersion?: unknown, cascadeRunId?: unknown, notBefore?: unknown, nowMs?: number } | null} [expected]
+ * @param {{ strictTransportVersion?: unknown, cascadeRunId?: unknown, notBefore?: unknown, nowMs?: number, requireHashReceipt?: boolean } | null} [expected]
  * @returns {string[]}
  */
 export function nyaaExistenceReceiptIssues (receipt, candidate, expected = null) {
   const identity = nyaaIdentity(candidate)
   if (!identity) {
-    if (receipt == null) return []
+    // Runs before the hash route recorded no receipt for such a torrent; a run that has the route must carry one.
+    if (receipt == null) return expected?.requireHashReceipt === true && nyaaHashLookupApplies(candidate) ? ['nyaa_existence_receipt_missing'] : []
     return nyaaHashLookupApplies(candidate) ? nyaaHashReceiptIssues(receipt, candidate, expected) : ['nyaa_existence_receipt_unexpected']
   }
   if (receipt == null) return ['nyaa_existence_receipt_missing']

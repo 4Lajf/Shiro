@@ -371,13 +371,13 @@ assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
   assert.equal(probeLedger.oversizeFallback, false)
 }
 
-// --- Production passes the flag only with streamed download on; the Wave E preflight never does.
+// --- Production passes the flag only with streamed download on (the Wave E preflight that opted out went with the extended sources).
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
   assert.equal(client.match(/packSizeBySelectedFiles: streamedDownloadOn\(\)/g)?.length, 3, 'cascade, probe retry and delivery ledgers')
   assert.ok(/torrentStreamedDownload === true/.test(client), 'read as the torrent client reads it: anything but on downloads the whole torrent')
   const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  assert.ok(/oversizeFallback: false, confirmListingZeros: false, confirmListingZerosPublic: false, packSizeBySelectedFiles: false/.test(cascade))
+  assert.ok(!/packSizeBySelectedFiles: false/.test(cascade), 'no preflight pick left in the cascade to opt out')
 }
 
 // --- v15, the real case (Issho ni H Shiyo, full-9a17c728): the walk measured `[Abysswalker] ... [1080p][WEB-DL]` above the
