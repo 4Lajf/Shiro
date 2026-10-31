@@ -94,11 +94,14 @@ function acceptedSeasonalProofOptions (opts, binding = null) {
  * unsafe cross-product (a path hint for OVA 1 must never decide OVA 2).
  */
 function seasonalDeliveryIntent (episodes, opts = {}) {
-  const wantedEpisodes = stageEpisodes(episodes)
   const fileIndexHints = normalizeFileIndexHints(opts?.fileIndexHints)
   const extrasTarget = !!opts?.extrasTarget
   const extrasKind = normalizedExtrasKind(opts?.extrasKind)
   const target = normalizeSeasonalTargetReference(opts)
+  // A stage naming its target but no episode (episode 0 dropped on the way) asks for the target's own episode: with no intent
+  // the worker would take the whole torrent.
+  const staged = stageEpisodes(episodes)
+  const wantedEpisodes = staged.length || !target ? staged : [target.targetEpisode]
   const seasonHint = Number(opts?.seasonHint)
   const runtimeProof = normalizeSeasonalRuntimeProof(opts?.runtimeProof, target)
   // This is deliberately runtime-only. `serializableDeliveryIntents` strips it before a

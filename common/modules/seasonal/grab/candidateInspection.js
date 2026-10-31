@@ -1,4 +1,4 @@
-import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection } from './deliveryPlan.js'
+import { deliveryFileIndexHintsForCandidate, parentSpecialPlaceSettles, seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { groupListing, ownSubtitleNamed, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -57,6 +57,16 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
     ? ordinaryProof
     : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
   const lone = loneNamedFile(item, target, manifest, delivery, verification, catalogReference)
+  // A one-episode extra's file read by its place among the parent's specials (`parentSpecialPlaceFile`): the place settles which work
+  // the parent's name before its kind and number means. Where a file named as the target itself reads otherwise, neither decides.
+  if (delivery.parentSpecialPlace && verification.verdict !== 'verified') {
+    const same = !lone || (lone.delivery.selectedFileIndexes.length === 1 && lone.delivery.selectedFileIndexes[0] === delivery.selectedFileIndexes[0])
+    if (!same) return { ordinary, ordinaryProof, delivery, verification }
+    if (parentSpecialPlaceSettles(verification)) {
+      return { ordinary, ordinaryProof, delivery, verification: { ...verification, verdict: 'verified', uncertainties: [], parentSpecialPlace: true,
+        settledUncertainties: verification.uncertainties } }
+    }
+  }
   return lone ? { ordinary, ordinaryProof, delivery: lone.delivery, verification: lone.verification } : { ordinary, ordinaryProof, delivery, verification }
 }
 
