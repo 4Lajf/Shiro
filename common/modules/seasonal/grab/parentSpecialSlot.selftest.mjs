@@ -68,7 +68,18 @@ assert.equal(parentSlotFileIndex(target(8, [7, 8, 9, 10, 11], { episodes: 4 }), 
 assert.equal(parentSlotFileIndex(target(8, [7, 8, 9, 10], { episodes: 4 }), kirika), 1, 'the same pack against a list it matches')
 // Two copies of the slot (`1080p`, `720p`), a span (`S00E01-E02`) and a bonus noted in season 0 name no one file.
 const show = (names) => names.map((name) => `Example Show [BD]/${name}`)
-assert.equal(parentSlotFileIndex(target(1, [1]), show(['Example Show - S00E01.mkv'])), 0, 'one file in the slot')
+assert.equal(parentSlotFileIndex(target(1, [1, 2]), show(['Example Show - S00E01.mkv', 'Example Show - S00E02.mkv'])), 0, 'a second number TVDB shares')
+// A lone `S00E03` states no list. Gecko's KONOSUBA S00E03 is Bonus Stage's first episode (TVDB S0E6); the OAD is TVDB's S0E3 (gate
+// hf0528bev2, neg:hunt9_far, AnimeTosho 689024: its one file and its listing).
+const oad = target(3, [3], { format: 'OVA', relatedTitles: [{ id: 21202, relationType: 'PARENT', titles: ['Kono Subarashii Sekai ni Shukufuku wo!', "KONOSUBA -God's blessing on this wonderful world!", 'Konosuba'] }],
+  rawSearchTitles: ['Kono Subarashii Sekai ni Shukufuku wo!: Kono Subarashii Choker ni Shukufuku wo!', 'Konosuba OVA', 'konosuba OAD'],
+  titles: ['Konosuba God`s Blessing on This'] })
+const gecko = ["[Gecko] KONOSUBA - God's blessing on this wonderful world! - S00E03 - Red Stream Explosion! [BILI.WEB-DL 1920x1080 AVC 8bit, AAC 2.0, MULTi (EN TH ID ZH-S)][7F7515C1].mkv"]
+const geckoListing = "[Gecko] KONOSUBA - God's blessing on this wonderful world! S00E03 | この素晴らしい世界に祝福を！ | Kono Subarashii Sekai ni Shukufuku wo! 3: Bonus Stage (2016) [BILI.WEB-DL 1920x1080 AVC 8bit, AAC 2.0, MULTi (EN TH ID ZH-S/CHS)][7F7515C1]"
+assert.equal(parentSlotFileIndex(oad, gecko, [gecko[0], geckoListing]), -1, 'a lone season-0 number under the parent\'s name only')
+assert.equal(parentSlotFileIndex(oad, ['[Grp] Konosuba OVA - S00E03.mkv'], ['[Grp] Konosuba OVA - S00E03']), 0, 'a lone video named by an own title')
+assert.equal(parentSlotFileIndex(oad, ['[Grp] Konosuba OVA/Konosuba OVA - S00E03.mkv', '[Grp] Konosuba OVA/Konosuba - 01.mkv'], ['[Grp] Konosuba OVA']), -1,
+  'an own title over a pack: its season 0 still unanchored')
 assert.equal(parentSlotFileIndex(target(1, [1]), show(['Example Show - S00E01 - 1080p.mkv', 'Example Show - S00E01 - 720p.mkv'])), -1, 'two copies')
 assert.equal(parentSlotFileIndex(target(1, [1, 2]), show(['Extras/Example.Show.S00E01-E02.1080p.mkv'])), -1, 'a span')
 assert.equal(parentSlotFileIndex(target(7, [1, 7]), show(['Example Show - S00E01.mkv', 'Example Show - S00E07 - Tokuten Disc Music Clip.mkv'])), -1,

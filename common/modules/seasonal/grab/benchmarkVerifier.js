@@ -4150,8 +4150,11 @@ function seasonZeroNumbers (path) {
  * season zero and the slot's number alone (`True Tears - S00E09`), no other video states that number, and the season 0 of its folder
  * numbers the parent's specials as TVDB does: it holds every number TVDB gives them (a franchise's whole season 0 may hold more), or part
  * of them closing where TVDB's close. A group numbering otherwise counts its own list: `Symphogear (2017) - S00E07..E10` are the four
- * AXZ shorts TVDB files at 8..11 after a live digest at 7, so its `S00E08` is the second short, not the first. A name spelling another
- * episode's title (`episodeTitles.other`) is that episode's.
+ * AXZ shorts TVDB files at 8..11 after a live digest at 7, so its `S00E08` is the second short, not the first. The agreement needs a
+ * second number the folder and TVDB share: a lone `S00E03` says nothing of whose list counts it (`[Gecko] KONOSUBA - S00E03 - Red Stream
+ * Explosion!` is Bonus Stage's first episode, TVDB's S0E6, not the OAD at TVDB's 3). A torrent whose only video it is, named by a whole
+ * own title of the extra no related work shares (`Yuru Yuri - S00E01` listed as `... Doushite☆Tomaranai☆...☆Eternal`), says which
+ * itself. A name spelling another episode's title (`episodeTitles.other`) is that episode's.
  * @param {any} target
  * @param {string[]} paths every path in the torrent
  * @param {string | string[]} [packNames] the torrent's name and its listing's title
@@ -4177,8 +4180,12 @@ export function parentSlotFileIndex (target, paths, packNames = []) {
   // another list.
   const parents = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT')
   const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].map(foldAlnum).filter((name) => name.length >= 5)
-  if (![...String(paths[index]).split('/'), ...[].concat(packNames)].some((part) => part && names.some((name) => foldAlnum(ownSpelling(part, target)).includes(name)))) return -1
-  return index
+  const parts = [...String(paths[index]).split('/'), ...[].concat(packNames)].filter(Boolean).map((part) => foldAlnum(ownSpelling(part, target)))
+  if (!parts.some((part) => names.some((name) => part.includes(name)))) return -1
+  if ([...listed].filter((n) => known.has(n)).length >= 2) return index
+  const related = relatedTitleList(target).map(foldAlnum)
+  const ownNames = literalTitles(target).map(foldAlnum).filter((name) => name.length >= 10 && !related.some((title) => title.includes(name)))
+  return videos.length === 1 && parts.some((part) => ownNames.some((name) => part.includes(name))) ? index : -1
 }
 
 /**
