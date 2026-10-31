@@ -73,7 +73,6 @@ const {
   localeTitleKeys,
   nativeTitlesFor
 } = await import('../../common/modules/seasonal/grab/titleNormalize.js')
-const { addCatalogAliases } = await import('../../common/modules/seasonal/grab/catalogAliases.js')
 // Refuse to run in an environment that returns empty instead of failing — see
 // harness-selfcheck.mjs. A probe that starts is one whose environment is sound.
 const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
@@ -4475,8 +4474,9 @@ function buildTarget (entry, mappings, episode, {
   const frozenRankingNow = Number.isFinite(Number(rankingNow)) ? Number(rankingNow) : strictRuntimeClock.rankingNow
   const frozenEvaluationYear = Number(dateInTimeZone(frozenRankingNow, airingTimeZone).slice(0, 4))
   // Other catalogs' names that name this work and no other, added as the app's targets add them (`addCatalogAliases`): matched and
-  // proven, never searched (`cascadeSearch` runs on `searchTargetOf`).
-  return addCatalogAliases({
+  // proven, never searched (`cascadeSearch` runs on `searchTargetOf`). Read through the `EPISODE_MAPPING` namespace, which the
+  // gate's lifted copy of this function imports too; a code root without it builds the target as before.
+  return (EPISODE_MAPPING.addCatalogAliases || ((target) => target))({
     anilistId: entry.id,
     idMal: Number.isSafeInteger(entry.idMal) && entry.idMal > 0 ? entry.idMal : null,
     // Other library works answering to this entry's names (the alias-ownership ledger).

@@ -16,6 +16,9 @@ import {
 } from './titleNormalize.js'
 import { episodesFromFileName } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
+// The benchmark's target builder adds a target's catalog aliases through this namespace: the gate lifts `buildTarget` into a module
+// whose only imports are a fixed list, and this module is one of them (`EPISODE_MAPPING.addCatalogAliases`).
+export { addCatalogAliases } from './catalogAliases.js'
 
 /**
  * @typedef {'seasonal' | 'absolute' | 'offset'} EpisodeNumbering
