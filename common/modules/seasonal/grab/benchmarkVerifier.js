@@ -1117,9 +1117,19 @@ export function prequelSeasonNames (target, line, season = Number(target?.season
   // (`Komi-san wa, Comyushou desu.` beside `Komi-san wa, Komyushou desu.`); not a franchise word inside another name
   // (`Monogatari` beside `Nisemonogatari`).
   const runsOn = (title) => (target.rawSearchTitles || []).some((own) => canonicalTitle(own).base.startsWith(canonicalTitle(title).base))
+  // The head a prequel's name and an own name share, each closing in one installment word of its own (`My Teen Romantic Comedy
+  // SNAFU` of `... SNAFU TOO!` and `... SNAFU Climax!`, `Yahari ... Machigatteiru.` of `... Zoku` and `... Kan`): the franchise's
+  // name, two words or more.
+  const tokens = (title) => String(title || '').trim().split(/\s+/)
+  const owns = [...(target.rawSearchTitles || []), ...literalTitles(target)].map(tokens)
+  const sharedHeads = (title) => {
+    const words = tokens(title), head = words.slice(0, -1), key = foldAlnum(head.join(' '))
+    return head.length >= 2 && key.length >= 8 && owns.some((own) => own.length === words.length &&
+      foldAlnum(own.slice(0, -1).join(' ')) === key && foldAlnum(own.at(-1)) && foldAlnum(own.at(-1)) !== foldAlnum(words.at(-1))) ? [head.join(' ')] : []
+  }
   return relatedOf(target).filter(serialPrequel)
     .flatMap((relation) => {
-      const names = titlesOf(relation).filter((title) => latinProjection(title) == null).map(lead)
+      const names = titlesOf(relation).filter((title) => latinProjection(title) == null).flatMap((title) => [title, ...sharedHeads(title)]).map(lead)
         .filter((title) => { const c = canonicalTitle(title); return c.season == null && c.part == null && !claimed.has(c.base) })
         // A name its year sets apart (`Show (2020)`) names that version only beside the year.
         .filter((title) => explicitTitleYears(title).every((year) => explicitTitleYears(line).includes(year)))
@@ -1412,7 +1422,26 @@ function releaseIdentityKeyForTarget (releaseTitle, target) {
       return prefix
     }
   }
+  // A scene file's name closes in its copy tags and group (`Saga.of.Tanya.the.Evil.S00E17.Operation.Desert.Pasta.1080p.CR.WEB-DL.DUAL
+  // .AAC2.0.H.264.MSubs-ToonsHub.mkv`), which the noise stripper leaves words of (`MSubs`, `ToonsHub`): the words before its source or
+  // resolution are the name, where they spell an own title whole. A tail stating a kind, season or part (`.1080p.WEB-DL.OVA-GRP`) says
+  // what the file is, never cut.
+  const scene = SCENE_COPY_TAIL.exec(String(releaseTitle || '').trim())
+  if (scene && !ownIdentityKeys(target).has(key) && !SCENE_TAIL_NAMES.test(String(releaseTitle).slice(scene[1].length).replace(/[._-]/g, ' '))) {
+    const cut = identityKeyForTarget(releaseIdentityHeadline(scene[1].replace(/\./g, ' ')), target)
+    if (ownIdentityKeys(target).has(cut)) return cut
+  }
   return key
+}
+// A dotted scene name up to its copy tags: its source or resolution, any tags, and the closing `-GROUP`.
+const SCENE_COPY_TAIL = /^([^\s/\\]+?)\.(?:(?:REPACK|PROPER)\d*\.)?(?:\d{3,4}p|2160p|4K|WEB(?:-?DL|Rip)?|Blu-?Ray|BDRip|DVDRip|HDTV)\.[^\s/\\]*-[A-Za-z0-9]+(?:\.(?:mkv|mp4|avi|webm))?$/i
+const SCENE_TAIL_NAMES = /\b(?:movies?|films?|ova|oad|ona|specials?|sp|tv|seasons?|s\d{1,2}|part|cour|extras?|bonus|recap)\b/i
+const ownIdentityKeyCache = new WeakMap()
+/** The identity keys of the target's strong own titles. */
+function ownIdentityKeys (target) {
+  let keys = ownIdentityKeyCache.get(target)
+  if (!keys) ownIdentityKeyCache.set(target, keys = new Set(targetAliases(target).filter(alias => alias.strong).map(alias => identityKeyForTarget(alias.title, target))))
+  return keys
 }
 
 const TECHNICAL_BRACKET_TOKEN = /^(?:\d{3,4}p|\d{1,2}bit|\d+(?:\.\d+)?|bd|bdrip|bluray|web|webrip|webdl|dl|dvd|dvdrip|remux|complete|batch|collection|v\d+|x26[45]|h\.?(?:26[45])|hevc\d?|av1|avc\d?|aac|ac3|eac3|dts|flac|opus|mp3|dual|multi|multiple|audio|eng|english|jpn|japanese|ita|italian|spa|spanish|ger|german|fre|french|por|ara|rus|sub(?:title)?s?|subbed|dub(?:bed)?|lossless|hi10|hdr|dv|10bit|8bit|cc|uncensored|censored|proper|repack|fix|crc)$/i
@@ -1862,6 +1891,22 @@ function relatedPunctuationInstallment (headline, target) {
 }
 const markedKey = (value) => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}!?♪]+/gu, '')
 
+/**
+ * A line's name closing in an own title's marks short of a question mark (`Why the Hell are You Here, Teacher!` for `... Teacher!?`,
+ * `Mama Puri!` for `Mama Puri!?`): the title spelled short, no other installment. The marks that number seasons repeat one mark
+ * (`Hataraku Maou-sama!!`); none is dropped here. Not where a related work is titled with the line's marks.
+ */
+function questionMarkDropped (headline, target) {
+  const closing = (text) => /([!?]+)\s*$/.exec(String(text || '').trim())?.[1] || ''
+  const marks = closing(headline), key = foldAlnum(headline)
+  if (!marks || !key) return false
+  if (relatedAny(target, (relation) => titleAny(relation, (title) => foldAlnum(title) === key && closing(title) === marks))) return false
+  return allTargetTitles(target).some((title) => {
+    const own = closing(title)
+    return foldAlnum(title) === key && own.length > marks.length && own.startsWith(marks) && own.slice(marks.length).includes('?')
+  })
+}
+
 /** A separately named sibling in a release is affirmative evidence against this target. */
 /**
  * A related work's title that is one of the target's own names and the target's own kind word (`Show Special` beside the special
@@ -2299,6 +2344,13 @@ export function targetInstallment (target) {
 }
 
 /**
+ * An OVA run's direct prequel that is an OVA run itself (`Top wo Nerae! GunBuster`, six episodes, before the six of `Top wo Nerae 2!
+ * DIEBUSTER`): the series the run is the next season of, as a TV prequel is a TV sequel's.
+ */
+const ovaRunPrequel = (target, relation) => relation?.relationType === 'PREQUEL' && formatOf(target) === 'OVA' && formatOf(relation) === 'OVA' &&
+  Number(target?.episodes) > 1 && Number(relation?.episodes) > 1
+
+/**
  * Whether a season a line states is one the target's own catalog names declare (`Fairy Tail Season 2` of `FAIRY TAIL (2014)`,
  * TVDB's season 5) and, where the target's season is known, the target's own (`ownNameSeason`). A name closing a serial
  * prequel's whole title with the number declares it too (`Haikyuu!! TO THE TOP 2` after `Haikyuu!! TO THE TOP`), and is the
@@ -2308,7 +2360,7 @@ export function targetInstallment (target) {
  * @param {number | null} episode
  */
 export function catalogOwnSeason (target, season, episode) {
-  const prequelNames = new Set(relatedOf(target).filter(serialPrequel)
+  const prequelNames = new Set(relatedOf(target).filter((relation) => serialPrequel(relation) || ovaRunPrequel(target, relation))
     .flatMap((relation) => relation.titles || []).map(foldAlnum).filter(Boolean))
   const closesPrequel = (title) => { const m = /^(.*\S)\s+0*([2-9]|[1-9]\d)$/.exec(String(title).trim()); return !!m && Number(m[2]) === Number(season) && prequelNames.has(foldAlnum(m[1])) }
   const aliases = catalogAliases(target)
@@ -2340,7 +2392,7 @@ export function catalogOwnSeason (target, season, episode) {
 function ownNameSeason (target, season, episode) {
   const related = target?.relatedTitles || []
   return Number(episode) >= 1 && Number(episode) <= Number(target?.episodes) &&
-    related.some(serialPrequel) &&
+    related.some((relation) => serialPrequel(relation) || ovaRunPrequel(target, relation)) &&
     !related.some((relation) => serialFormat(relation) && titleAny(relation, (title) => aliasDeclaresSeason(title, season)))
 }
 
@@ -4214,6 +4266,24 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       ? { ...read, verdict: 'contradicted', conflicts: [...read.conflicts, 'alternative_names_other_work'] }
       : read
   }
+  // A one-episode extra named by an own title the line spells across TVDB's season-0 place of it (`Toradora! S00E05 - OVA - Bentou
+  // Battle` for `Toradora!: Bento Battle`): the number is its place among its series' specials, no key, and the title says which work
+  // it is. The line is read without it, where that reading names the target by a literal own title with no conflict or doubt (a pack's
+  // name leaves its episodes to the files) and the words before the number (`Toradora!`, the parent's name) do not so name it alone. Not
+  // where ani.zip's TVDB number of the extra is another.
+  if (!opts.seasonZeroRead && targetIsExtra(target) && Number(target?.episodes) === 1) {
+    const line = String(candidate?.title || '')
+    const zero = /^(.*?[\p{L}\p{N}!?][^\p{L}\p{N}]*?)\bS0*0[\s._]*E(\d{1,3})(?!\d)(.*\p{L}.*)$/iu.exec(line)
+    const mapped = Number(target?.mappedEpisode)
+    const once = { ...opts, seasonZeroRead: true }
+    const names = (read) => read.evidence?.includes('literal_alias') && !read.conflicts.length && !read.uncertainties.length &&
+      (read.verdict === 'verified' || (!!candidate?.isPack && read.verdict === 'ambiguous'))
+    if (zero && Number(zero[2]) !== 1 && !(mapped > 0 && mapped !== Number(zero[2])) && !/[\\/]/.test(zero[1]) &&
+        !names(verifyBenchmarkCandidate({ ...candidate, title: zero[1] }, target, once))) {
+      const read = verifyBenchmarkCandidate({ ...candidate, title: `${zero[1].trimEnd()} ${zero[3].trimStart()}` }, target, once)
+      if (names(read)) return { ...read, seasonZeroPlace: Number(zero[2]) }
+    }
+  }
   // A line respelled (`ownSpelling`) is read as written first: the own title stands in only for a reading that does not verify.
   if (!opts.spellingRead) {
     const typed = sourceReleaseTypography(candidate?.title, target, false)
@@ -4389,7 +4459,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   if (calendarConflict) conflicts.push(calendarConflict)
   if (!pack && !opts.multiVideo && sequelWeekOwner(target, episode, published, title, Number.isFinite(statedSeason) ? statedSeason : null,
     listing, groupLine)) uncertainties.push('unproven_sequel_week')
-  if (!seasonSpan && (punctuationSeasonMismatch(releaseIdentityHeadline(title), ownTitles) ||
+  if (!seasonSpan && ((punctuationSeasonMismatch(releaseIdentityHeadline(title), ownTitles) && !questionMarkDropped(releaseIdentityHeadline(title), target)) ||
       relatedPunctuationInstallment(identityHeadline, target))) {
     conflicts.push('wrong_punctuation_season')
   }
@@ -4647,7 +4717,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       uncertainties.push('unproven_numeral_name')
     } else if (!bound && remakeSeasonOpen(target, claim, stating.season, years)) {
       uncertainties.push('unproven_remake_season')
-    } else if (!bound && extraIdentityUnproven(target, named, { line: title, episode: fileEpisodes || span ? null : episode, alias: evidence.alias, headline: identityHeadline, manifestName: opts.manifestName, published, numberless: ownerLine.numberless, installment: stating.season > 1 || stating.part > 1, lone: !pack && !opts.multiVideo })) {
+    // (An OVA run's own season under its OVA-run prequel's name, `Gunbuster - S02E01` of `Gunbuster 2`, is no later installment of it.)
+    } else if (!bound && extraIdentityUnproven(target, named, { line: title, episode: fileEpisodes || span ? null : episode, alias: evidence.alias, headline: identityHeadline, manifestName: opts.manifestName, published, numberless: ownerLine.numberless,
+      installment: (stating.season > 1 && !(relations.some((relation) => ovaRunPrequel(target, relation)) && catalogOwnSeason(target, stating.season, episode))) || stating.part > 1,
+      lone: !pack && !opts.multiVideo })) {
       uncertainties.push('unproven_extra_identity')
     }
     // A season digit closing the name can read as a range start (`Show 2 - 13` as 2-13); the stated episode is the number the line ends
@@ -4685,8 +4758,14 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   }
   // A target of unknown year is no older than the prequels it follows.
   const prequelYear = Math.max(0, ...relations.filter((relation) => relation?.relationType === 'PREQUEL').map((relation) => Number(relation.year) || 0))
+  // The year the target's own episode aired (`.hack//Quantum (2010)`: its first OVA out in November 2010, the catalogue's start being
+  // January 2011), when no work answering to its names or related to it premiered that year, is its own.
+  const airedYear = new Date(Date.parse(String(target?.episodeAirDate || ''))).getUTCFullYear()
+  const ownAiredYear = (year) => year === airedYear && Math.abs(year - wantedYear) === 1 &&
+    !relations.some((relation) => Number(relation?.year) === year) &&
+    !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId))
   const otherYears = Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 ? releaseYears.filter((year) => year !== wantedYear &&
-    !targetTitleOwnsYear(year, target) && year !== yearAcross &&
+    !targetTitleOwnsYear(year, target) && year !== yearAcross && !ownAiredYear(year) &&
     !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode })) : []
   // A release title's year within two of the target's can be a re-encode's or a broadcast's straddling New Year: too strong a remake
   // signal to certify, no contradiction. One further off is another production (`Doraemon (2005) Episode 926` for the 1973 series),

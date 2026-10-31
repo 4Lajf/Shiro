@@ -153,3 +153,84 @@ for (const [key, other, label] of [['20626:0', '6702:target', 'Fairy Tail S2 for
   ['17074:10', '11597:target', 'Monogatari Series Second Season for Nisemonogatari'], ['17074:10', '21262:target', 'Monogatari Series Second Season for Owarimonogatari'],
   ['21745:0', '21262:target', 'Owarimonogatari Second Season for the first Owarimonogatari']]) refused(key, label, asTarget(other))
 console.log('PASS own numbering: a line naming the target by its own title\'s season, TVDB filing it under another')
+
+// Name and numbering shapes the PASS-row refusal audit judged human-acceptable (pass-refusal-audit/examples.md). Each case names the
+// target in full; each guard keeps one fact away and must stay refused.
+const renamed = (from, to) => (c) => {
+  const rename = (s) => s.split(from).join(to)
+  return { ...c, item: { ...c.item, title: rename(c.item.title) }, manifest: { ...c.manifest, name: rename(c.manifest.name || ''),
+    files: c.manifest.files.map((file) => ({ ...file, path: rename(file.path) })) } }
+}
+const retarget = (fields) => (c) => ({ ...c, target: { ...c.target, ...fields } })
+const lineRead = (key, title) => verifyBenchmarkCandidate({ title, isPack: false }, structuredClone(corpus[key].target)).verdict
+
+// A scene file's closing tags and group (`...1080p.CR.WEB-DL.DUAL.AAC2.0.H.264.MSubs-ToonsHub.mkv`) are no words of its name: Youjo
+// Senki: Sabaku no Pasta Daisakusen, TVDB's S00E17 (`Saga of Tanya the Evil S00E17 Operation Desert Pasta`).
+const tanya = '135866:0'
+verifies(tanya, 'Saga.of.Tanya.the.Evil.S00E17.Operation.Desert.Pasta.1080p.CR.WEB-DL.DUAL.AAC2.0.H.264.MSubs-ToonsHub.mkv', '[ToonsHub] Saga of Tanya the Evil S00E17 Operation Desert Pasta')
+// Guards: another season-0 number than TVDB's of it; words before the tags spelling part of the title, none of it, or more of it;
+// the parent's TV episode under the head.
+refused(tanya, 'Tanya S00E05 Operation Desert Pasta (TVDB says 17)', renamed('S00E17', 'S00E05'))
+for (const line of ['Saga.of.Tanya.the.Evil.S00E17.Operation.Desert.1080p.CR.WEB-DL.H.264-ToonsHub.mkv', 'Saga.of.Tanya.the.Evil.S00E17.1080p.CR.WEB-DL.H.264-ToonsHub.mkv',
+  'Saga.of.Tanya.the.Evil.S00E17.Operation.Desert.Pasta.Extended.1080p.CR.WEB-DL.H.264-ToonsHub.mkv', 'Saga.of.Tanya.the.Evil.S01E01.1080p.CR.WEB-DL.H.264-ToonsHub.mkv']) {
+  assert.notEqual(lineRead(tanya, line), 'verified', line)
+}
+console.log('PASS own numbering: a scene name\'s copy tags and group are no words of its name')
+
+// A one-episode extra named whole across its season-0 place (`Toradora! S00E05 - OVA - Bentou Battle` for `Toradora!: Bento Battle`,
+// no TVDB number of it): the number is its place among the series' specials, the title says which work it is.
+const toradora = '11553:0'
+verifies(toradora, '[WOR] Toradora! S00E05 - OVA - Bentou Battle [BD HEVC 1080p FLAC].mkv', '[WOR] Toradora! OAV for Bentou no Gokui')
+// Guards: another special's title at that place; the place alone (no title past it); ani.zip's TVDB number of the OVA another; an
+// extra of two episodes, whose number says which one.
+refused(toradora, 'Toradora! S00E03 - SOS! for Bentou no Gokui', renamed('S00E05 - OVA - Bentou Battle', 'S00E03 - SOS! Kuishinbo Banbanzai'))
+refused(toradora, 'Toradora! S00E05 - OVA, no title', renamed('S00E05 - OVA - Bentou Battle', 'S00E05 - OVA'))
+refused(toradora, 'Toradora! S00E05 with TVDB\'s S00E03', retarget({ mappedEpisode: 3 }))
+refused(toradora, 'Toradora! S00E05 for a two-episode extra', retarget({ episodes: 2 }))
+console.log('PASS own numbering: a one-episode extra named whole across its season-0 place')
+
+// The year the target's own episode aired (`.hack//Quantum [1080p;H265] (2010)/`: episode 1 out 2010-11-26, AniList's start January
+// 2011) is its own year.
+const quantum = '9332:0'
+verifies(quantum, 'hack⁄ ⁄Quantum - S00E01.mkv', '[GERMini] .hack//Quantum OVA (2010)')
+// Guards (the file's own reading; a package closed by its count settles a year doubt by itself): a work answering to its names
+// premiered that year; its episode aired in the catalogue's year after all.
+{
+  const line = 'hack⁄ ⁄Quantum [1080p;H265] (2010)/hack⁄ ⁄Quantum - S00E01.mkv'
+  const yearDoubt = (target) => verifyBenchmarkCandidate({ title: line, isPack: false }, target).uncertainties.includes('unproven_title_year')
+  const own = structuredClone(corpus[quantum].target)
+  assert.equal(yearDoubt(own), false, '.hack//Quantum (2010): the year its episode aired')
+  assert.ok(yearDoubt({ ...own, aliasOwners: [...(own.aliasOwners || []), { key: 'hackquantum|1|1', id: 1, episodes: 3, year: 2010, format: 'OVA' }] }), 'beside a 2010 homonym')
+  assert.ok(yearDoubt({ ...own, episodeAirDate: '2011-01-27T15:00:00.000Z' }), 'its episode aired in 2011')
+}
+console.log('PASS own numbering: the year the target\'s own episode aired')
+
+// The franchise head an own title and the prequel's open on, each closing in its own installment word (`My Teen Romantic Comedy SNAFU`
+// of `... SNAFU Climax!` and `... SNAFU TOO!`), with TVDB's season of the target (`S03E01`, Oregairu Kan).
+const kan = '108489:0'
+verifies(kan, '[shiggy] My Teen Romantic Comedy SNAFU - S03E01 (BDRip 1920x1080 HEVC FLAC) [9F627DF0].mkv', '[shiggy] My Teen Romantic Comedy SNAFU Season 3')
+// Guards: the prequel's season under the head; the same line for a target TVDB files under season 2.
+refused(kan, 'SNAFU S02E01 for Kan', renamed('S03E01', 'S02E01'))
+refused(kan, 'SNAFU S03E01 for a season-2 target', retarget({ seasonHint: 2, mappedSeason: 2 }))
+console.log('PASS own numbering: a franchise head shared by an own title and the prequel\'s, with TVDB\'s season')
+
+// An OVA run after an OVA run (`Top wo Nerae 2! DIEBUSTER`, `Gunbuster 2`, after the six of `Top wo Nerae! GunBuster`): its season 2
+// under the prequel's name (`Gunbuster - S02E01`) is its own.
+const diebuster = '1002:0'
+verifies(diebuster, '[MiniMTBB] Gunbuster - S02E01 (BD 1080p) [31815DE3].mkv', '[MiniMTBB] Gunbuster S2 for Diebuster')
+// Guards: the prequel's own season; the prequel a one-shot; the target a TV series (no OVA run).
+refused(diebuster, 'Gunbuster S01E01 for Diebuster', renamed('S02E01', 'S01E01'))
+refused(diebuster, 'Gunbuster S02E01 after a one-shot', (c) => ({ ...c, target: { ...c.target,
+  relatedTitles: c.target.relatedTitles.map((relation) => relation.relationType === 'PREQUEL' ? { ...relation, episodes: 1 } : relation) } }))
+refused(diebuster, 'Gunbuster S02E01 for a TV target', retarget({ format: 'TV' }))
+console.log('PASS own numbering: an OVA run\'s season under its OVA-run prequel\'s name')
+
+// A name short of its own title's question mark (`Why the Hell are You Here, Teacher!` for `... Teacher!?`) spells that title, no
+// other installment: the season marks repeat one mark (`Maou-sama!!`).
+verifies('104325:0', '[NH] Why the Hell are You Here, Teacher! - 01 (BD 1080p x265 10-bit FLAC) [465CAF27].mkv', '[NH] Teacher! - 01 for Nande Koko ni Sensei ga!?')
+verifies('113924:0', '[NH] Why the Hell are You Here, Teacher! - 13 (BD 1080p x265 10-bit FLAC) [3DB42227].mkv', '[NH] Teacher! - 13 for the Special')
+// Guards: a related work titled with the line's marks; a doubled mark (`Teacher!!`).
+refused('104325:0', 'Teacher! beside a related `Teacher!`', (c) => ({ ...c, target: { ...c.target,
+  relatedTitles: [...c.target.relatedTitles, { relationType: 'SEQUEL', format: 'TV', year: 2021, episodes: 12, titles: ['Why the Hell are You Here, Teacher!'] }] } }))
+refused('104325:0', 'Teacher!! for Teacher!?', renamed('Teacher! - ', 'Teacher!! - '))
+console.log('PASS own numbering: a name short of its own title\'s question mark')
