@@ -47,25 +47,32 @@ assert.equal(parentSpecialSlot(soraOva, ownRecord(99999), soraParent, 1), null, 
 
 // --- parentSlotFileIndex: the pack's file in the slot, the pack's season 0 numbered as TVDB numbers the parent's specials.
 const target = (slotNumber, known, extra = {}) => ({ format: 'SPECIAL', episodes: 1, nextEpisode: 1,
+  relatedTitles: [{ id: 2129, relationType: 'PARENT', format: 'TV', titles: ['True Tears', 'Symphogear AXZ', 'Example Show'] }],
   parentSpecialSlot: { version: 'parent-special-slot-v1', slot: slotNumber, known }, ...extra })
 const tenrai = ['True Tears [BD]/True Tears - S01E01.mkv', 'True Tears [BD]/True Tears - S01E02.mkv',
   ...[1, 2, 3, 4, 5, 6, 7].map((n) => `True Tears [BD]/Specials/True Tears - S00E0${n} - Special ${n}.mkv`),
   'True Tears [BD]/Specials/True Tears - S00E09 - The Story Of Raigomaru And Jibeta.mkv']
 assert.equal(parentSlotFileIndex(target(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]), tenrai), tenrai.length - 1,
-  'part of the parent\'s list closing where TVDB\'s closes (the epilogue, 8, missing)')
-assert.equal(parentSlotFileIndex(target(9, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), tenrai), -1, 'the pack\'s list closes before TVDB\'s')
+  "part of the parent's list closing where TVDB's closes (the epilogue, 8, missing)")
+assert.equal(parentSlotFileIndex(target(9, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), tenrai), -1, "the pack's list closes before TVDB's")
 assert.equal(parentSlotFileIndex(target(2, [2, 3, 4, 5]), tenrai), tenrai.indexOf('True Tears [BD]/Specials/True Tears - S00E02 - Special 2.mkv'),
-  'a franchise\'s season 0 holding every special TVDB gives the parent')
+  "a franchise's season 0 holding every special TVDB gives the parent")
 assert.equal(parentSlotFileIndex(target(9, [1, 2, 3, 4, 5, 6, 7, 8, 9], { format: 'TV' }), tenrai), -1, 'no extra')
 assert.equal(parentSlotFileIndex(target(9, [1, 2, 3, 4, 5, 6, 7, 8, 9], { episodeTitles: { own: [], other: ['thestoryofraigomaruandjibeta'] } }), tenrai), -1,
   "a name spelling another episode's title")
+assert.equal(parentSlotFileIndex(target(9, [1, 2, 3, 4, 5, 6, 7, 8, 9], { relatedTitles: [{ id: 1, relationType: 'PARENT', titles: ['Another Series'] }] }),
+  tenrai), -1, "a pack naming neither the parent nor the extra: another series' season 0")
 // Kirika numbers the four AXZ shorts S00E07..E10; TVDB has a live digest at 7 and the shorts at 8..11. Its S00E08 is the second short.
 const kirika = [7, 8, 9, 10].map((n) => `[Kirika] Symphogear AXZ (2017) [BD]/Specials/[Kirika] Senki Zesshoushinai Symphogear (2017) - S00E${String(n).padStart(2, '0')} [BD 1080p AV1].mkv`)
 assert.equal(parentSlotFileIndex(target(8, [7, 8, 9, 10, 11], { episodes: 4 }), kirika), -1, 'a season 0 counted on its own list')
+assert.equal(parentSlotFileIndex(target(8, [7, 8, 9, 10], { episodes: 4 }), kirika), 1, 'the same pack against a list it matches')
 // Two copies of the slot (`1080p`, `720p`), a span (`S00E01-E02`) and a bonus noted in season 0 name no one file.
-assert.equal(parentSlotFileIndex(target(1, [1]), ['Show - S00E01 - 1080p.mkv', 'Show - S00E01 - 720p.mkv']), -1, 'two copies')
-assert.equal(parentSlotFileIndex(target(1, [1, 2]), ['Extras/Show.S00E01-E02.1080p.mkv']), -1, 'a span')
-assert.equal(parentSlotFileIndex(target(7, [1, 7]), ['Show/Show - S00E01.mkv', 'Show/Show - S00E07 - Tokuten Disc Music Clip.mkv']), -1, 'a noted bonus')
+const show = (names) => names.map((name) => `Example Show [BD]/${name}`)
+assert.equal(parentSlotFileIndex(target(1, [1]), show(['Example Show - S00E01.mkv'])), 0, 'one file in the slot')
+assert.equal(parentSlotFileIndex(target(1, [1]), show(['Example Show - S00E01 - 1080p.mkv', 'Example Show - S00E01 - 720p.mkv'])), -1, 'two copies')
+assert.equal(parentSlotFileIndex(target(1, [1, 2]), show(['Extras/Example.Show.S00E01-E02.1080p.mkv'])), -1, 'a span')
+assert.equal(parentSlotFileIndex(target(7, [1, 7]), show(['Example Show - S00E01.mkv', 'Example Show - S00E07 - Tokuten Disc Music Clip.mkv'])), -1,
+  'a noted bonus')
 
 // --- End to end on recorded packs (fixtures/parentSpecialSlot.fixtures.jsonl.gz: the probe's target, its parent's slot and titles as the
 // commit builds them, each attempt's candidate, manifest and catalog reference). `accept`: the pack is accepted with that file alone;

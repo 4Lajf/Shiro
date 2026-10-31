@@ -689,20 +689,21 @@ function parentPackKindTier (target, verification, index, paths, published) {
 
 /**
  * The one selected video of a torrent filed in the extra's place among its parent's TVDB specials (`parentSlotFileIndex`: `True Tears -
- * S00E09` for the Raigomaru special, the pack's season 0 numbering the parent's specials as TVDB does), its path or the torrent naming the
- * parent or the extra by a whole title: the slot says which extra it is. Its doubts of whose name it bears and which extra it is
+ * S00E09` for the Raigomaru special): the slot says which extra it is. Its doubts of whose name it bears and which extra it is
  * (`PARENT_PACK_SETTLES`, an extra's marker), and the slot's number read as the extra's episode (`wrong_episode`), are settled; any other
- * conflict or doubt stays. Returns the settled verification, else null.
+ * conflict or doubt stays. Where another doubt stays, the slot's number still names no other episode: the file is unproven, not
+ * contradicted. Returns the settled (or unproven) verification, else null.
  */
 function parentPackSlot (target, verification, index, paths, packName = '') {
-  if (!verification || parentSlotFileIndex(target, paths) !== index) return null
-  const parents = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT')
-  const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].map(foldAlnum).filter((name) => name.length >= 5)
-  if (![...String(paths[index]).split('/'), packName].some((part) => part && names.some((name) => foldAlnum(ownSpelling(part, target)).includes(name)))) return null
+  if (!verification || parentSlotFileIndex(target, paths, packName) !== index) return null
   const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
+  if (![verification, ...readings].every((item) => (item.conflicts || []).every((conflict) => conflict === 'wrong_episode'))) return null
   const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || doubt === 'unproven_extra_marker'
-  if (![verification, ...readings].every((item) => (item.conflicts || []).every((conflict) => conflict === 'wrong_episode') &&
-    (item.uncertainties || []).every(settles))) return null
+  if (![verification, ...readings].every((item) => (item.uncertainties || []).every(settles))) {
+    const open = (reading) => reading && { ...reading, conflicts: [], verdict: reading.verdict === 'contradicted' ? 'ambiguous' : reading.verdict }
+    return { ...open(verification), pathVerification: open(verification.pathVerification), basenameVerification: open(verification.basenameVerification),
+      contextualVerification: open(verification.contextualVerification) }
+  }
   const settle = (reading) => reading && { ...reading, verdict: 'verified', conflicts: [], uncertainties: [],
     evidence: [...(reading.evidence || []).filter((value) => value !== 'missing_explicit_episode'), 'parent_tvdb_slot'] }
   return { ...verification, verdict: 'verified', conflicts: [], uncertainties: [], parentSlot: true,
@@ -4154,7 +4155,7 @@ function seasonZeroNumbers (path) {
  * @param {any} target
  * @param {string[]} paths every path in the torrent
  */
-export function parentSlotFileIndex (target, paths) {
+export function parentSlotFileIndex (target, paths, packName = '') {
   const slot = Number(target?.parentSpecialSlot?.slot)
   const known = new Set((target?.parentSpecialSlot?.known || []).map(Number))
   if (!(slot > 0) || !known.has(slot) || !targetIsExtra(target)) return -1
@@ -4171,6 +4172,11 @@ export function parentSlotFileIndex (target, paths) {
   if (!holdsAll && !closesWithTvdb) return -1
   const key = foldAlnum(spacedLine(leafName(paths[index])))
   if ((target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return -1
+  // The path or the torrent names the parent or the extra by a whole title (`True Tears [BD]/Specials/...`): another series' season 0 is
+  // another list.
+  const parents = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT')
+  const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].map(foldAlnum).filter((name) => name.length >= 5)
+  if (![...String(paths[index]).split('/'), packName].some((part) => part && names.some((name) => foldAlnum(ownSpelling(part, target)).includes(name)))) return -1
   return index
 }
 
@@ -6662,8 +6668,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     const parentSlot = !baseNamed && !parentPackExtra && video && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
       verification?.verdict !== 'verified' && parentPackSlot(originalTarget, verification, index, paths, manifestName || candidate?.title || '')
     if (parentSlot) verification = parentSlot
+    const slotProven = !!parentSlot?.parentSlot
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),
-      ...(parentPackExtra || parentSlot ? { parentPackExtra: true } : {}), ...(parentSlot ? { parentSlot: true } : {}) })
+      ...(parentPackExtra || slotProven ? { parentPackExtra: true } : {}), ...(slotProven ? { parentSlot: true } : {}) })
     if (!video) {
       conflicts.push('delivery_selected_non_video_file')
       continue
