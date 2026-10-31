@@ -4264,7 +4264,7 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   let evidence = titleEvidence(title, target, published) || (fileClaim ? titleEvidence(fileClaim.title, target, published) : null) ||
     (yearAcross ? titleEvidence(title.replace(/\s*[([](?:19|20)\d{2}[)\]]/, ''), target, published) : null)
   const sibling = siblingEvidence(title, target, published)
-  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
+  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n >= 0))
   const fileEpisodes = statedFileEpisodes(title)
   const statedSpan = fileEpisodes ? null : releaseEpisodeSpan(title, ownTitles)
   // A torrent's only video holds a run of three or more episodes closed by a title (`Show - 05 - 12 | Sub`, `Ep 05 - 12 (Days Later)`)
@@ -5631,7 +5631,7 @@ export function multiSeasonPackCoversTarget (verification, target) {
  */
 function selectedFileIndependentlyProvesTarget (file, target) {
   const wantedSeason = benchmarkSeasonHint(target)
-  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
+  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n >= 0))
   if (!Number.isFinite(wantedSeason) || wantedSeason < 1 || !allowed.size) return false
   const readings = [file?.verification?.pathVerification, file?.verification?.basenameVerification].filter(Boolean)
   return readings.some((reading) =>

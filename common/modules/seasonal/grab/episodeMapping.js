@@ -1334,6 +1334,16 @@ export function prologueFirstKey (target) {
 }
 
 /**
+ * A target asking for its episode 0 by number (the user picked it, a prologue). A missing episode is not one: `Number(null)`,
+ * `Number('')` and `Number(false)` are all 0.
+ * @param {any} target
+ */
+export function zeroEpisodeTarget (target) {
+  const episode = target?.nextEpisode
+  return (typeof episode === 'number' || (typeof episode === 'string' && episode.trim() !== '')) && Number(episode) === 0
+}
+
+/**
  * Episodes that may appear in Nyaa titles / search for this grab.
  * @param {{
  *   nextEpisode: number,
@@ -1345,6 +1355,8 @@ export function prologueFirstKey (target) {
  * @returns {number[]}
  */
 export function allowedSearchEpisodes (target) {
+  // Episode 0 asked for by number (a prologue, a `- 00` the user picked) is its own number and no other count's.
+  if (zeroEpisodeTarget(target)) return [0]
   const season = Number(target.nextEpisode)
   if (!Number.isFinite(season) || season < 1) return []
 
@@ -1677,5 +1689,34 @@ export function parentSpecialEpisodeTitles (media, mappings, parentMappings, epi
   }
   const titles = episodeTitleKeys({ episodes: rows }, 1)
   if (!titles?.own?.length) return null
-  return { own: titles.own, ...(titles.parts ? { parts: titles.parts } : {}), other: titles.other }
+  const place = parentSpecialPlace(media, mappings, parentMappings)
+  return { own: titles.own, ...(titles.parts ? { parts: titles.parts } : {}), other: titles.other, ...(place ? { parentSpecialPlace: place } : {}) }
+}
+
+/**
+ * Where a one-episode extra stands among its parent's AniDB specials (`parentSpecialIdentity`), ordered by air date: groups number a
+ * parent's extras folder by it (`[Judas] Clannad S1/Extras/[Judas] Clannad - S01OVA02` is CLANNAD's second special, Tomoyo-hen, after the
+ * Summer Vacation episode). AniList's own order of the parent's extras is not used: it lists only the extras AniList catalogues apart
+ * (CLANNAD's are Tomoyo-hen and After Story's Kyou-hen, never the Summer Vacation episode), so its first is AniDB's second.
+ *
+ * Only where every special is dated and no two share a day, and the entry's identity rests on its own title or air date. `season`: the
+ * parent's own season (`resolveExtrasParentSeasonHint`), null where unknown.
+ *
+ * @param {any} media
+ * @param {any} mappings the entry's own ani.zip record, or null
+ * @param {any} parentMappings the ani.zip record of its one AniList PARENT (`extrasParentMedia`)
+ * @returns {{ parentAnilistId: number, place: number, count: number, season: number | null } | null}
+ */
+export function parentSpecialPlace (media, mappings, parentMappings) {
+  if (Number(media?.episodes) !== 1) return null
+  const identity = parentSpecialIdentity(media, mappings, parentMappings)
+  if (!identity || !identity.evidence.some((kind) => kind === 'title' || kind === 'date')) return null
+  const specials = Object.entries(parentMappings?.episodes || {}).filter(([key]) => /^S\d+$/.test(key))
+    .map(([key, row]) => ({ key, aired: Date.parse(episodeRowAirDate(row) || '') }))
+  if (!specials.length || specials.some(({ aired }) => !Number.isFinite(aired))) return null
+  if (new Set(specials.map(({ aired }) => Math.floor(aired / DAY_MS))).size !== specials.length) return null
+  specials.sort((a, b) => a.aired - b.aired)
+  const place = specials.findIndex(({ key }) => key === identity.key) + 1
+  if (place < 1) return null
+  return { parentAnilistId: identity.parentAnilistId, place, count: specials.length, season: resolveExtrasParentSeasonHint(media, parentMappings) }
 }

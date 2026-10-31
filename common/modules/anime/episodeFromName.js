@@ -615,7 +615,9 @@ function fileCanBelongToSeason (source, wantedSeason) {
 export function wantedEpisodeFileIndexes (names, episodes, opts = {}) {
   const list = Array.isArray(names) ? names : []
   const wanted = new Set(
-    (episodes || []).map((e) => Number(e)).filter((n) => Number.isFinite(n) && n > 0)
+    // Episode 0 is an episode (a prologue, a `- 00`); a missing one is not, so null and ''
+    // are dropped before `Number` can turn them into 0.
+    (episodes || []).filter((e) => e != null && e !== '').map((e) => Number(e)).filter((n) => Number.isFinite(n) && n >= 0)
   )
   if (!wanted.size || !list.length) return []
 
