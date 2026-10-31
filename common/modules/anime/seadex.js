@@ -5,6 +5,7 @@
 import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
 import { parseEpisodeField, allowSingleFileEpisodeFallback } from '@/modules/seasonal/grab/episodeField.js'
 import { status } from '@/modules/networking.js'
+import { isVideoFilePath } from './videoFiles.js'
 import { scopedState } from '@/modules/scopedState.js'
 import Debug from 'debug'
 
@@ -50,7 +51,15 @@ export function resetSeadexCacheForTest () {
  * @property {string} created
  * @property {{ name: string, length: number }[]} files
  * @property {number} sourceAnilistId
+ * @property {SeaDexListedTorrent[]} listing every torrent SeaDex lists under that id, this one included
  */
+
+/**
+ * One torrent of SeaDex's listing for an AniList id, by its video files alone: a private tracker's torrent (its hash
+ * redacted, never a candidate itself) still says which files the curated release of that entry holds.
+ * @typedef {{ source: 'seadex', infoHash: string | null, files: { name: string, length: number }[] }} SeaDexListedTorrent
+ */
+
 
 /**
  * Validate an ID-filtered SeaDex response and flatten its torrent rows.
@@ -71,6 +80,16 @@ export function seadexTorrentsFromResponse (data, anilistId) {
   // upstream/cache response could be relabelled with the requested show by the caller.
   if (!entries || entries.some((entry) => Number(entry?.alID) !== id)) return null
 
+  /** @type {SeaDexListedTorrent[]} */
+  const listing = []
+  for (const entry of entries) {
+    for (const tr of entry?.expand?.trs || []) {
+      const infoHash = String(tr.infoHash || '').toLowerCase().trim()
+      const files = (Array.isArray(tr.files) ? tr.files : []).map((f) => ({ name: String(f?.name || ''), length: Number(f?.length) || 0 }))
+        .filter((f) => isVideoFilePath(f.name))
+      if (files.length) listing.push({ source: 'seadex', infoHash: /^[a-f\d]{40}$/.test(infoHash) ? infoHash : null, files })
+    }
+  }
   /** @type {SeaDexTorrentMeta[]} */
   const torrents = []
   for (const entry of entries) {
@@ -88,7 +107,8 @@ export function seadexTorrentsFromResponse (data, anilistId) {
         sourceAnilistId: id,
         files: Array.isArray(tr.files)
           ? tr.files.map((f) => ({ name: String(f?.name || ''), length: Number(f?.length) || 0 }))
-          : []
+          : [],
+        listing
       })
     }
   }
