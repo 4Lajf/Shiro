@@ -11778,7 +11778,7 @@ console.log('possibly inaccurate')
     const pack = rows.find((r) => r.hash === hex('d'))
     assert.equal(pack?.possibleMatch, true)
     assert.equal(pack?.rejectReason, 'oversized_unproven')
-    assert.equal(possiblyInaccurateBadge(pack.rejectReason), 'Pack too big and unproven')
+    assert.equal(possiblyInaccurateBadge(pack.rejectReason), "Pack's files don't prove this episode")
     assert.match(pack.link, /^magnet:\?xt=urn:btih:d{40}/, 'downloadable by hand from its hash')
     // Parsed like a search row: the component's resolution filter and the card read the parse.
     assert.equal(pack.parseObject?.raw?.file_name, 'Some Show S1 BD Box')

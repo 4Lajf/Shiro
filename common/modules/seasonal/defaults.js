@@ -67,12 +67,11 @@ export const DEFAULT_SEASONAL = {
    * default). Empty `''` means no preference. In the modal a person can see the sizes
    * and choose.
    *
-   * A ceiling, then a fallback: when no torrent at or under it can be downloaded (none
-   * exists, or every one is dead), the smallest healthy release above it per episode is
-   * taken rather than nothing — or one at most 1.25x that size with a far healthier swarm,
-   * or from a SeaDex-best / trusted uploader that outranks the smallest's own curation
-   * (`oversizeHealthOverride` in the picker).
-   * NZB downloads are never taken above it. There is deliberately no
+   * An order, never a refusal (pick.js `sizeOrdersOnly`, 2026-10-31): among releases of the same
+   * standing (SeaDex, the pinned group, a known group) and health, those at or under it are tried
+   * first, then unknown sizes, then bigger ones, least overshoot first. A bigger release of higher
+   * standing still comes before a smaller no-name one. Bands are in megabytes, standard inclusive
+   * (`variety.js`). NZB downloads above it are still never taken (the Usenet side is not yet changed). There is deliberately no
    * separate on/off setting for that fallback: a new key here would change the canonical
    * benchmark settings and their digest. The picker's `oversizeFallback` call option covers
    * the places (discovery probes, historical replays) that need the strict refusal.

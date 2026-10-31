@@ -29,7 +29,14 @@ const settings = (patch = {}) => ({ ...DEFAULT_SEASONAL, enabled: true, autoGrab
 // --- Defaults: binary units, the same band names, and the settings screen saying so.
 {
   assert.equal(DEFAULT_SIZE_BAND_UNITS, 'binary')
-  assert.deepEqual([...SIZE_BAND_UNITS], ['binary', 'decimal'])
+  assert.deepEqual([...SIZE_BAND_UNITS], ['binary', 'decimal', 'megabytes'])
+  // AutoGrab bands in the owner's megabytes from 2026-10-31: standard 1500 MB or below (inclusive), mini and tiny strict.
+  assert.equal(sizeBandCeilingBytes('standard', 24, 'megabytes'), 1500 * MB)
+  assert.equal(sizeBand(1500 * MB, 24, 'megabytes'), 'standard')
+  assert.equal(sizeBand(1500 * MB + 1, 24, 'megabytes'), 'huge')
+  assert.equal(sizeBand(500 * MB, 24, 'megabytes'), 'standard')
+  assert.equal(sizeBand(500 * MB - 1, 24, 'megabytes'), 'mini')
+  assert.equal(sizeBand(300 * MB, 24, 'megabytes'), 'mini')
   assert.equal(DEFAULT_SEASONAL.autoGrabSize, 'standard', 'the default band is still Standard')
   assert.equal(sizeBandCeilingBytes('standard', 24), 1.5 * GiB)
   assert.equal(sizeBandCeilingBytes('mini', 24), 500 * MiB)
@@ -39,11 +46,11 @@ const settings = (patch = {}) => ({ ...DEFAULT_SEASONAL, enabled: true, autoGrab
   assert.equal(sizeBandCeilingBytes('tiny', 24) / sizeBandCeilingBytes('tiny', 24, 'decimal'), 1.024 ** 2)
   assert.equal(sizeBandCeilingBytes('standard', 24, 'decimal'), 1500 * MB)
   const ui = readFileSync(new URL('../common/routes/seasonal/settings/SeasonalTab.svelte', import.meta.url), 'utf8')
-  for (const label of ['Standard — under 1.5 GiB / 24-min episode', 'Mini encode — under 500 MiB / 24-min episode',
-    'Tiny encode — under 300 MiB / 24-min episode', 'Highest quality — over 1.5 GiB / 24-min episode']) {
+  for (const label of ['Standard — 1500 MB or below / 24-min episode', 'Mini encode — under 500 MB / 24-min episode',
+    'Tiny encode — under 300 MB / 24-min episode', 'Highest quality — over 1500 MB / 24-min episode']) {
     assert.ok(ui.includes(label), `settings screen: ${label}`)
   }
-  assert.ok(!/~1\.5 GB|~500 MB|~300 MB/.test(ui), 'no decimal size label is left on the settings screen')
+  assert.ok(!/GiB|MiB/.test(ui.slice(ui.indexOf('Preferred Download Size'), ui.indexOf('Torrent Sort Engine'))), 'the size setting states megabytes only')
   assert.ok(ui.includes('selected files'), 'the description says a pack is judged by its selected files')
 }
 
@@ -247,7 +254,7 @@ const inspectionFor = (item, target, files, verdict = null) => {
   return { manifest, deliveryPlan: inspected.delivery.deliveryPlan, deliverySelectedFileIndexes: inspected.delivery.selectedFileIndexes,
     deliveryWholePackFallback: inspected.delivery.wholePackFallback, verification: verdict ? { ...inspected.verification, verdict } : inspected.verification }
 }
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v16')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
 {
   const ledger = { packSizeBySelectedFiles: true }
   let calls = 0

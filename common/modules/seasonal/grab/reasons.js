@@ -141,54 +141,43 @@ const REASONS = {
       'Older shows often only seed after a request on the tracker, or via Usenet — enable Seasonal → Usenet archives if you have an indexer.'
     ]
   },
+  // Size never refuses a release (pick.js / verifiedSelection.js `sizeOrdersOnly`, 2026-10-31): it only orders them, so no walk
+  // or pick ends for size any more. These four codes stay for events recorded before, and their copy says what actually
+  // stopped the grab, which was never the size itself: the releases left could not be proven, or one was still being checked.
   over_size_band: {
-    label: 'All releases too large',
-    summary: 'Matching releases were found, but every one is bigger per episode than the download size you asked for, and none of them could be taken in its place.',
+    label: 'No release could be proven',
+    summary: 'Matching releases were found, but none of the ones AutoGrab could still take was proven to hold this episode before downloading, so nothing was downloaded.',
     steps: [
-      'When nothing fits, AutoGrab normally takes the smallest healthy release above your size instead, or one at most 1.25x its size from a far healthier swarm or a trusted / SeaDex-best uploader. It could not here: the larger releases were Usenet downloads, which cannot skip unwanted files.',
-      'Open the search modal — the releases are all there, with their sizes, and you can start one yourself.',
-      'Raise Settings → Seasonal → Download size if this show simply has no smaller encode (films and Blu-ray-only shows often do not).'
+      'AutoGrab only downloads a release once its listing or its files prove it is this exact episode. The releases left were ones it cannot check that way (Usenet downloads, which cannot skip unwanted files, or torrents without a usable hash).',
+      'Open the search modal — the releases are all there, and you can start one yourself.'
     ]
   },
-  // Verified delivery ended at over_size_band (see deliveryWalkFailureReason). Nothing was
-  // downloaded in any of these; the next poll retries. Which one applies depends on whether
-  // the walk held the size band, and why.
-  // Held by an attempt: a release that fits was tried and not proven unusable (its metadata
-  // timed out, or its files were not yet proven to be this episode), so the re-picks kept the
-  // strict ceiling. Walks through verified-selection-v12 only: from v13 that hold expires after
-  // one failed attempt, so this copy stays for events recorded before it.
+  // Through verified-selection-v12, a release that was tried and not proven unusable (its metadata timed out, or its files
+  // were not yet proven) made the walk wait for the next poll.
   size_band_held: {
-    label: 'Waiting on a release that fits',
-    summary: 'A release within your download size was tried but could not be confirmed yet, and every match not yet tried is larger than your download size, so nothing was downloaded.',
+    label: 'Waiting on a release to confirm',
+    summary: 'A release was tried but could not be confirmed yet (its torrent details timed out, or its files were not yet proven to hold this episode), so nothing was downloaded this time.',
     steps: [
-      'AutoGrab does not swap in a much larger download while a release that fits may still work: its torrent details may have timed out, or it was not yet proven to hold this exact episode. It tries again on the next check.',
-      'Open the search modal — every release is listed with its size, and you can start one yourself.',
-      'Raise Settings → Seasonal → Download size if you are happy to take the larger release.'
+      'AutoGrab tries again on the next check.',
+      'Open the search modal — every release is listed, and you can start one yourself.'
     ]
   },
-  // Held by a row the walk can never attempt: an in-band NZB (or a torrent without a usable
-  // hash) that the picker accepts. It was never tried; it only keeps the larger rows out.
+  // A release the walk can never attempt (an NZB, or a torrent without a usable hash) kept the walk waiting.
   size_band_held_unchecked: {
-    label: 'Release that fits cannot be checked',
-    summary: 'A release within your download size is listed, but AutoGrab cannot check it before downloading, and every torrent it could check either failed or is larger than your download size, so nothing was downloaded.',
+    label: 'Release cannot be checked',
+    summary: 'A matching release is listed, but AutoGrab cannot check it before downloading, and every torrent it could check failed, so nothing was downloaded.',
     steps: [
-      'The release that fits is a Usenet download or a torrent without a usable hash, so AutoGrab cannot confirm its files hold this exact episode before starting it. While it is listed, AutoGrab does not swap in a much larger download instead. It tries again on the next check.',
-      'Open the search modal — the release that fits is listed with its size, and you can start it yourself.',
-      'Raise Settings → Seasonal → Download size if you are happy to take the larger release.'
+      'The release is a Usenet download or a torrent without a usable hash, so AutoGrab cannot confirm its files hold this exact episode before starting it. It tries again on the next check.',
+      'Open the search modal — the release is listed, and you can start it yourself.'
     ]
   },
-  // Not held: the walk's in-band releases were proven unusable (dead swarm, wrong files,
-  // unsafe torrent; from verified-selection-v13 any failed attempt, a metadata timeout
-  // included), or every attempt came from the oversized tier, and the picker would not
-  // let the larger rows left stand in (a RAW / non-English row while the pool has English
-  // ones, or a Usenet download).
+  // The walk's releases all failed their delivery check, and the ones left could not stand in.
   size_band_exhausted: {
     label: 'No usable release left',
-    summary: 'The releases AutoGrab tried failed their delivery check, and every match left is larger than your download size and cannot stand in for them, so nothing was downloaded.',
+    summary: 'The releases AutoGrab tried failed their delivery check, and the matches left could not be proven or checked, so nothing was downloaded.',
     steps: [
-      'A release fails when its torrent details could not be fetched, its swarm is measured dead, its files are not proven to be this exact episode, or it is unsafe; after one release that fits has failed, a larger release may stand in. A larger release stands in only when it is the same kind of match: an oversized raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
-      'Open the search modal — every release is listed with its size and seeders, and you can start one yourself.',
-      'Raise Settings → Seasonal → Download size if this show simply has no smaller encode that works.'
+      'A release fails when its torrent details could not be fetched, its swarm is measured dead, its files are not proven to be this exact episode, or it is unsafe. A raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
+      'Open the search modal — every release is listed with its seeders, and you can start one yourself.'
     ]
   },
   // The walk's only acceptable releases are private-tracker torrents (privateTrackerOnlyOutcome

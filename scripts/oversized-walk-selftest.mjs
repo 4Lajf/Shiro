@@ -44,7 +44,7 @@ const walkOf = (target, rows, ledger, patch = {}, log = []) => selectVerifiedRel
   settings: settings(patch), ledger, inspectCandidate: inspector(target, rows, log) })
 const reasons = walk => walk.attempts.map(attempt => [attempt.result.item.title.slice(0, 24), attempt.reason])
 
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v16')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
 
 // --- The real files decide as they did live: only the [Abysswalker] pack verifies, and the listing verifier proves none
 // of the RAW rows (its own pack included).
@@ -237,7 +237,7 @@ const kokuhaku = show('101086')
   assert.equal(client.match(/oversizeWalkProof: true/g)?.length, 3, 'cascade, probe retry and delivery ledgers')
   const audit = readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   assert.equal(audit.match(/oversizeWalkProof: true/g)?.length, 2, 'the probe cascade and the walk ledger')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v33'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v34'"))
   const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
   // the seeder lever's public second opinion rides in the same preflight opt-out (integration of 2026-10-29)
   assert.ok(/oversizeFallback: false, confirmListingZeros: false, (confirmListingZerosPublic: false, )?packSizeBySelectedFiles: false/.test(cascade))

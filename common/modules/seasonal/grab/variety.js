@@ -117,8 +117,12 @@ const DISC_SOURCES = new Set(['bd', 'remux'])
  * match how releases actually cluster: sub-300 MiB micro-encodes, ~500 MiB mini-encodes,
  * the ~1.4 GiB standard WEB release, and everything Blu-ray-sized above that.
  *
- * Binary units are the default (`DEFAULT_SIZE_BAND_UNITS`): tiny 300 MiB, mini 500 MiB,
- * standard 1.5 GiB. The decimal set (300 / 500 / 1500 MB) was the default until
+ * Megabytes (`megabytes`) are what AutoGrab bands in from 2026-10-31 (pick.js `sizeOrdersOnly`, benchmark profile v34), in
+ * the owner's words: "standard 1500 MB or below", mini under 500 MB, tiny under 300 MB, so the standard ceiling includes
+ * 1500 MB itself; the settings screen states the same. Since the size preference only orders releases there, a release just
+ * over it is tried later, never refused. Binary units (tiny 300 MiB, mini 500 MiB, standard 1.5 GiB, strict) stay the code
+ * default for every other caller and for benchmark profiles v13-v33.
+ * The decimal set (300 / 500 / 1500 MB, strict) was the default until
  * 2026-10-19 and stays only so benchmark profiles recorded under it replay exactly. It sat
  * just under the release it is named after: a SubsPlease / Erai-raws 1080p episode is
  * 1.4 GiB = 1503 MB, 0.2% over a 1500 MB ceiling, and 17% of the size refusals measured on
@@ -143,12 +147,18 @@ const SIZE_BANDS_AT_24MIN = Object.freeze({
     ['tiny', 300 * MB],
     ['mini', 500 * MB],
     ['standard', 1500 * MB]
+  ]),
+  // The third field: the ceiling itself is in the band ("1500 MB or below").
+  megabytes: Object.freeze([
+    ['tiny', 300 * MB],
+    ['mini', 500 * MB],
+    ['standard', 1500 * MB, true]
   ])
 })
 
-/** The unit systems a caller may band in. Production uses the default; `decimal` is for historical replays. */
-export const SIZE_BAND_UNITS = /** @type {const} */ (['binary', 'decimal'])
-/** Binary units (MiB / GiB) since 2026-10-19. */
+/** The unit systems a caller may band in. `megabytes` is AutoGrab's from 2026-10-31; `decimal` is for historical replays. */
+export const SIZE_BAND_UNITS = /** @type {const} */ (['binary', 'decimal', 'megabytes'])
+/** Binary units (MiB / GiB) since 2026-10-19; AutoGrab passes `megabytes` (pick.js `pickSizeBandUnits`). */
 export const DEFAULT_SIZE_BAND_UNITS = 'binary'
 
 /**
@@ -156,7 +166,7 @@ export const DEFAULT_SIZE_BAND_UNITS = 'binary'
  * @returns {ReadonlyArray<[string, number]>}
  */
 function sizeBandRows (units) {
-  return /** @type {any} */ (SIZE_BANDS_AT_24MIN[/** @type {'binary' | 'decimal'} */ (SIZE_BAND_UNITS.includes(/** @type {any} */ (units)) ? units : DEFAULT_SIZE_BAND_UNITS)])
+  return /** @type {any} */ (SIZE_BANDS_AT_24MIN[/** @type {'binary' | 'decimal' | 'megabytes'} */ (SIZE_BAND_UNITS.includes(/** @type {any} */ (units)) ? units : DEFAULT_SIZE_BAND_UNITS)])
 }
 
 /** Runtime the hardcoded band ceilings were measured against. */
@@ -322,8 +332,8 @@ export function sizeBand (bytesPerEpisode, episodeMinutes, units = DEFAULT_SIZE_
   const n = Number(bytesPerEpisode)
   if (!Number.isFinite(n) || n <= 0) return 'unknown'
   const scale = sizeBandScale(episodeMinutes)
-  for (const [name, ceiling] of sizeBandRows(units)) {
-    if (n < ceiling * scale) return /** @type {any} */ (name)
+  for (const [name, ceiling, inclusive] of sizeBandRows(units)) {
+    if (n < ceiling * scale || (inclusive && n <= ceiling * scale)) return /** @type {any} */ (name)
   }
   return 'huge'
 }

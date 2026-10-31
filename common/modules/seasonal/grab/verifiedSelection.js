@@ -93,14 +93,20 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // tiers: once the English rows have failed, the RAW pass's oversized rows come after its in-band ones (Issho ni H Shiyo: a pack
 // whose verified files were refused for size was never returned to).
 // v16: a release set aside for size whose files proved the target is never lost. Under `ledger.oversizeProvenReturn` (callers that
-// deliver through this walk, benchmark profile v33), a walk that would end without a counted delivery (the attempt limit, the pool
+// deliver through this walk, benchmark profile v34), a walk that would end without a counted delivery (the attempt limit, the pool
 // or the picker running out, a refused or repeated pick, or only a verified release whose swarm nobody counted) delivers instead the
 // smallest release it refused `over_size_band` whose files verified and whose swarm was measured live: the attempt that refused it
 // passed every other check (nyaa's deletion check, trust, the private-tracker and dead-swarm checks), so no inspection is spent and
 // nothing is asked again. A verified release delivers in band exactly as before, and an existence check nyaa could not answer for
 // an in-band pick still waits for the next poll unless a verified unknown-swarm release would have been delivered in its place.
 // The result is `verified_delivery` with `continuationReason` the ending it replaced and `finalAttemptIndex` the set-aside attempt.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v16'
+// v17: size orders, never refuses (`ledger.sizeOrdersOnly`, benchmark profile v34; the picker's side is in pick.js). No attempt
+// holds a size band, so no re-pick is ever made strict for size and no row the walk cannot attempt holds one either; a pack whose
+// selected files cannot be measured keeps its own outcome (its file-proof reason) instead of `over_size_band`; a pack measured
+// above the ceiling is set aside and ranked again by its measured download, never excluded; and once the inspection budget is
+// spent the walk still re-picks the releases it set aside whose files verified, which costs no inspection. The proven set-aside
+// return of v16 stands behind all of it.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v17'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -227,10 +233,12 @@ export function inspectionFileSelection (inspection) {
  * @param {string} decision
  * @param {string} reason
  * @param {ReturnType<typeof selectedFilesSizeVerdict>} verdict
+ * @param {boolean} [unmeasuredRefuses] false from verified-selection-v17 (`sizeOrdersOnly`)
  * @returns {{ decision: string, reason: string, sizeRefused: boolean }}
  */
-export function applySelectedFilesSize (decision, reason, verdict) {
-  const refuses = !!verdict && (verdict.status === 'over_band' || (verdict.status === 'unmeasured' && verdict.pending))
+export function applySelectedFilesSize (decision, reason, verdict, unmeasuredRefuses = true) {
+  // From v17 (`sizeOrdersOnly`) a selection nobody could measure is no size refusal: the attempt keeps its own outcome.
+  const refuses = !!verdict && (verdict.status === 'over_band' || (unmeasuredRefuses && verdict.status === 'unmeasured' && verdict.pending))
   if (!refuses || SIZE_REFUSAL_PRECEDENCE.includes(reason)) return { decision, reason, sizeRefused: false }
   return { decision: 'rejected', reason: 'over_size_band', sizeRefused: true }
 }
@@ -460,7 +468,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const sizeRefusedBytes = new Map()
   // v16: the size-refused releases that passed every other check (files verified, swarm measured live), by hash: the walk's
   // delivery when it would otherwise end without one. Never when the caller shut the oversized tier.
-  const provenReturn = ledger.oversizeProvenReturn === true && ledger.oversizeFallback !== false
+  // v17: size orders the walk and never ends it (see VERIFIED_SELECTION_VERSION).
+  const sizeOrdersOnly = ledger.sizeOrdersOnly === true
+  const provenReturn = (ledger.oversizeProvenReturn === true || sizeOrdersOnly) && ledger.oversizeFallback !== false
   /** @type {Map<string, { index: number, bytes: number }>} */
   const sizeRefusedProven = new Map()
   const provenSetAside = () => provenReturn && sizeRefusedProven.size
@@ -478,11 +488,15 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   /** Releases refused as private_tracker_only: never delivered, but kept (hosts only, never the announce URL). */
   /** @type {any[]} */
   const privatelyAvailable = []
-  while (inspected < MAX_DELIVERY_ATTEMPTS && refusedBeforeFetch < MAX_PREFLIGHT_REFUSALS) {
+  const budgetSpent = () => inspected >= MAX_DELIVERY_ATTEMPTS || refusedBeforeFetch >= MAX_PREFLIGHT_REFUSALS
+  // v17: past the budget, only a set-aside release whose files verified may still be re-picked (it costs no inspection).
+  const setAsideOpen = () => sizeOrdersOnly && !result && [...sizeRefusedVerified].some(hash => !attempted.has(hash))
+  while (!budgetSpent() || setAsideOpen()) {
     if (!result) {
+      const overBudget = budgetSpent()
       const remaining = pool.filter(item => {
         const hash = deliverableHash(item)
-        return hash && !attempted.has(hash)
+        return hash && !attempted.has(hash) && (!overBudget || sizeRefusedVerified.has(hash))
       })
       if (!remaining.length) { reason = attempts.length ? 'candidate_pool_exhausted' : 'no_valid_candidates'; break }
       const learnt = { attemptedFamilies, overBand: [...sizeRefused.keys()],overBandVerified: sizeRefusedVerified, overBandBytes: sizeRefusedBytes }
@@ -491,7 +505,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       // excludes rows the walk cannot deliver. If one of them
       // is an in-band release the picker accepts, the band has a survivor all the same. Probed once, at the first re-pick that could
       // otherwise open the oversized tier; a probe that throws holds.
-      if (!holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
+      if (!sizeOrdersOnly && !holdSizeBand && !undeliverableProbed && undeliverable.length && settings?.autoGrabSize && ledger.oversizeFallback !== false) {
         undeliverableProbed = true
         try {
           holdSizeBand = await bandSurvivesOutsideWalk(undeliverable, target, settings, repickLedger(ledger, learnt), picker)
@@ -516,6 +530,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const hash = candidateHash(result.item)
     if (!hash) { reason = 'invalid_candidate_hash'; break }
     if (attempted.has(hash)) { reason = 'repeated_candidate_hash'; break }
+    if (budgetSpent() && !sizeRefused.has(hash)) { reason = 'delivery_attempt_limit'; break }
     attempted.add(hash)
     // Deletion safety runs before anything touches the torrent: a release nyaa deleted is
     // never inspected, and one nyaa cannot vouch for right now is not delivered this poll.
@@ -530,7 +545,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           // Transient, not a verdict on the release: stop here. No re-pick runs, so the oversized tier cannot open in its place; the
           // band counts as held. Only the UNCONFIRMED torrent is refused: an earlier candidate that nyaa confirmed and whose files
           // verified (swarm unmeasured) is delivered exactly as the end of the walk would.
-          sizeBandHold = sizeBandHold || 'attempt'
+          if (!sizeOrdersOnly) sizeBandHold = sizeBandHold || 'attempt'
           // v16: a proven set-aside release beats the unknown-swarm one, and stands in once the unconfirmed pick is itself above
           // the ceiling. An unconfirmed in-band pick with nothing else to deliver still waits for the next poll.
           const aboveCeiling = !!result.pick?.sizeFallback || result.pick?.selectedFilesSize?.pending === true
@@ -626,14 +641,14 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
               : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     // v11: a pack is judged by the files this delivery selects, once they are known.
     const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, inspectionFileSelection(inspection))
-    const { decision, reason: attemptReason, sizeRefused: refusedForSize } = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict)
+    const { decision, reason: attemptReason, sizeRefused: refusedForSize } = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict, !sizeOrdersOnly)
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
       ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
     if (attemptReason === 'private_tracker_only') {
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
       if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
     }
-    if (attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
+    if (!sizeOrdersOnly && attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
       holdSizeBand = true
       sizeBandHold = 'attempt'
     }
@@ -662,7 +677,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     result = null
     inspection = null
   }
-  if (inspected === MAX_DELIVERY_ATTEMPTS || refusedBeforeFetch === MAX_PREFLIGHT_REFUSALS) reason = 'delivery_attempt_limit'
+  if (budgetSpent()) reason = 'delivery_attempt_limit'
   const proven = provenDelivery(reason, terminalResult)
   if (proven) return proven
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,

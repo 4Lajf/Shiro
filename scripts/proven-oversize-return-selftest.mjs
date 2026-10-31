@@ -1,5 +1,5 @@
 // verified-selection-v16: a release the walk set aside for size, whose files proved the target and whose swarm was measured live,
-// is the walk's delivery when it would otherwise end without a counted one (benchmark profile v33, `oversizeProvenReturn`).
+// is the walk's delivery when it would otherwise end without a counted one (benchmark profile v34, `oversizeProvenReturn`).
 // The shapes come from the live run failonly-309abe55: 10805 / 20578 / 102508 spent the walk's 15 inspections before any re-pick
 // returned to the proven big release; 21728 / 128369 / 98004 ended on a small release nobody counted seeders for.
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import { selectVerifiedRelease, setAsideDownloadBytes, provenSetAsideAttempt, MAX_DELIVERY_ATTEMPTS, VERIFIED_SELECTION_VERSION }
   from '../common/modules/seasonal/grab/verifiedSelection.js'
 
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v16')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v17')
 const GiB = 1024 ** 3
 // An in-band pick measured by its selected files (pick.js `selectedFilesSize`): Standard is 1.5 GiB per 24 minutes.
 const BAND = Object.freeze({ ceiling: 'standard', units: 'binary', episodeMinutes: 24, pending: false })
@@ -156,18 +156,18 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   assert.equal(unconfirmedAfterUnknown.continuationReason, 'existence_unconfirmed')
 }
 
-// --- Wiring: the app and the benchmark harness pass the flag; profile v33 records and replays it; older profiles do not.
+// --- Wiring: the app and the benchmark harness pass the flag; profile v34 records and replays it; older profiles do not.
 {
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
   const audit = read('.local/scripts/library-search-audit.mjs')
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v33'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v34'"))
   assert.equal(audit.match(/oversizeProvenReturn: true/g)?.length, 1)
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
-  assert.deepEqual(proven, ['all_content_verified_selection_v33'], 'only v33 replays the proven-oversize return')
-  assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v33')[2].includes("version: 'verified-selection-v16'"))
+  assert.deepEqual(proven, ['all_content_verified_selection_v34'], 'only v34 replays the proven-oversize return')
+  assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v34')[2].includes("version: 'verified-selection-v17'"))
   assert.ok(report.includes('provenSetAsideAttempt(sizeRefusedProven') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")
 }

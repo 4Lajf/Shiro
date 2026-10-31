@@ -94,11 +94,13 @@ export const AUTOGRAB_MIN_SEEDERS = 6
  * (`decimal` replays benchmark profiles recorded before binary units), else the default.
  *
  * @param {{ sizeBandUnits?: string } | null | undefined} ledger
- * @returns {'binary' | 'decimal'}
+ * @returns {'binary' | 'decimal' | 'megabytes'}
  */
 export function pickSizeBandUnits (ledger) {
   const units = ledger?.sizeBandUnits
-  return /** @type {any} */ (SIZE_BAND_UNITS.includes(/** @type {any} */ (units)) ? units : DEFAULT_SIZE_BAND_UNITS)
+  if (SIZE_BAND_UNITS.includes(/** @type {any} */ (units))) return /** @type {any} */ (units)
+  // Size orders only (`sizeOrdersOnly`): the owner's megabytes, standard 1500 MB inclusive (variety.js).
+  return /** @type {any} */ (ledger?.sizeOrdersOnly === true ? 'megabytes' : DEFAULT_SIZE_BAND_UNITS)
 }
 
 /** Version of the `pick.selectedFilesSize` policy the verified walk measures a pack against. */
@@ -1044,6 +1046,21 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    */
   const sizeCeiling = settings.autoGrabSize || ''
   const sizeUnits = pickSizeBandUnits(ledger)
+  /**
+   * **Size orders, never refuses** (`ledger.sizeOrdersOnly`, the owner's rule of 2026-10-31; AutoGrab and the benchmark from
+   * profile v34). The size preference decides only the order releases are tried in, below standing: no size tier splits the
+   * pool, so resolution rungs, the seeder scrape and the 6-seeder floor run over every row, and the shared comparator orders
+   * them with `standingOrder` (SeaDex, the pinned group, a known group, then the size preference: within the ceiling, unknown,
+   * above it least overshoot first, then the score). Nothing is refused for its size: a release above the ceiling is admitted
+   * on the same proof the oversized tiers ask (the listing verifier, the walk's verified manifest, or, for a walk that reads
+   * every pick's files, the walk itself), which is identity, not size. A pool whose rows are all above the ceiling and none can
+   * be proven ends `delivery_unproven`, never `over_size_band`. No `over_size_band` skip is recorded for an admitted row, and
+   * the oversized tier's health override does not run (standing and health already rank above size).
+   */
+  const sizeOrdersOnly = ledger.sizeOrdersOnly === true
+  /** @type {Set<any>} the admitted rows above the ceiling, and those of them the walk measures by their files */
+  const oversizedAdmitted = new Set()
+  const pendingPacks = new Set()
   // A walk that settles oversized rows by their files de-prioritises them on the RAW pass too, never excludes them.
   const languageShut = fallbackLanguagePass && ledger.fallbackLanguageOversize === false && ledger.oversizeWalkProof !== true
   const oversizeFallback = ledger.oversizeFallback !== false && !languageShut
@@ -1073,6 +1090,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     const inBand = []
     const oversized = []
     const packRows = []
+    /** @type {any[]} */
+    const oversizedSkips = []
     for (const listed of accepted) {
       const hash = String(listed.item?.infoHash || '').trim().toLowerCase()
       const measuredOver = measuredOverBand.has(hash)
@@ -1089,7 +1108,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       oversized.push(c)
       const pendingPack = packTierEnabled && !measuredOver && selectedFilesPackCandidate(c, target)
       if (pendingPack) packRows.push(c)
-      skips.push({
+      oversizedSkips.push({
         anilistId: target.anilistId, episode: target.nextEpisode, status: 'skipped',
         reason: 'over_size_band', title: c.item.title, group: c.parsed?.releaseGroup,
         hash: c.item.infoHash, updatedAt: Date.now(),
@@ -1103,6 +1122,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       })
     }
     overCeiling = oversized.length
+    if (!sizeOrdersOnly) skips.push(...oversizedSkips)
     const fallbackRows = oversizeFallback
       ? oversized.filter((c) => {
         if (c.kind === 'nzb') return false
@@ -1117,7 +1137,21 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         return /^[a-f\d]{40}$/.test(hash) && !measuredOverBand.has(hash)
       })
       : []
-    if (!inBand.length && !fallbackRows.length && !packRows.length && !walkProofRows.length) {
+    if (sizeOrdersOnly) {
+      const admitted = new Set([...packRows, ...fallbackRows, ...walkProofRows])
+      for (const row of admitted) oversizedAdmitted.add(row)
+      for (const row of packRows) pendingPacks.add(row)
+      // A row above the ceiling no proof can admit is skipped for that, never for its size.
+      oversized.forEach((row, index) => {
+        if (!admitted.has(row)) skips.push({ ...oversizedSkips[index], reason: 'delivery_unproven' })
+      })
+      if (!inBand.length && !admitted.size) {
+        return { ok: false, reason: /** @type {const} */ ('delivery_unproven'), skips,
+          pick: /** @type {PickExplain} */ ({ preferredGroups: groups, attempts, overCeiling }) }
+      }
+      tiers.length = 0
+      tiers.push([...inBand, ...admitted])
+    } else if (!inBand.length && !fallbackRows.length && !packRows.length && !walkProofRows.length) {
       return {
         ok: false,
         reason: /** @type {const} */ ('over_size_band'),
@@ -1129,6 +1163,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         })
       }
     }
+    if (sizeOrdersOnly) {
+      // One pool: the comparator orders it.
+    } else {
     tiers.length = 0
     if (inBand.length) tiers.push(inBand)
     if (packRows.length) {
@@ -1142,6 +1179,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     if (walkProofRows.length) {
       walkProofTier = walkProofRows
       tiers.push(walkProofRows)
+    }
     }
   }
 
@@ -1221,6 +1259,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       const sizeTier = sizeTierOf.get(tier) || tier
       sizeFallbackUsed = sizeTier === oversizeTier || sizeTier === walkProofTier
       packTierUsed = sizeTier === packTier
+      // One pool: whether the pick is above the ceiling is read off the pick itself, below.
       untrustedLastUsed = accepted.some((c) => c.untrustedLast)
       break
     }
@@ -1327,7 +1366,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        * group (the season's run lock) still decide first, and a superseded revision never
        * leads its replacement for being a few MB smaller.
        */
-      oversizeSmallestFirst: sizeFallbackUsed
+      oversizeSmallestFirst: sizeFallbackUsed,
+      ...(sizeOrdersOnly ? { standingOrder: true } : {})
     })
     if (cmp) return cmp
     return compareDelivery(a.kind, b.kind, preferDelivery, a, b)
@@ -1336,8 +1376,12 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // Oversized tier only: the head overshoots least; one explicit, measured reason may hand
   // the pick to a release at most 1.25x its size. The replacement moves to the front so the
   // explain list's first row is still the pick.
+  if (sizeOrdersOnly) {
+    sizeFallbackUsed = oversizedAdmitted.has(accepted[0]) && !pendingPacks.has(accepted[0])
+    packTierUsed = pendingPacks.has(accepted[0])
+  }
   const smallestRow = sizeFallbackUsed ? accepted[0] : null
-  const override = sizeFallbackUsed
+  const override = sizeFallbackUsed && !sizeOrdersOnly
     ? oversizeHealthOverride(accepted, {
       settings,
       target,

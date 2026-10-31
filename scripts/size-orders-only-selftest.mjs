@@ -1,0 +1,157 @@
+// Size orders, never refuses (pick.js / verifiedSelection.js `sizeOrdersOnly`, benchmark profile v34; the owner's rules of
+// 2026-10-31): the size setting only decides the order releases are tried in, below standing, and never lifts a no-name or
+// uncounted release above a stronger one. Each case runs the real picker with the flag and, where the old order differs,
+// without it, so the old behaviour each rule replaces is on record.
+import assert from 'node:assert/strict'
+import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
+import { compareStanding, compareSizeOrder, knownGroupRank } from '../common/modules/seasonal/grab/sortEngine.js'
+import { selectVerifiedRelease, applySelectedFilesSize, MAX_DELIVERY_ATTEMPTS } from '../common/modules/seasonal/grab/verifiedSelection.js'
+import { sizeBand } from '../common/modules/seasonal/grab/variety.js'
+
+globalThis.fetch = async () => { throw new Error('Offline fixture') }
+const target = { anilistId: 20001, titles: ['Cobalt Journey'], rawSearchTitles: ['Cobalt Journey'], format: 'TV',
+  nextEpisode: 1, latestAired: 12, episodes: 12, seasonHint: 1, duration: 24, enabled: true }
+const settings = { enabled: true, resolution: '1080', autoGrabSize: 'standard',
+  allowUntrustedDownloads: true, allowRemake: false, trustedFirst: true, groups: [], perShow: {} }
+let id = 1
+const item = (title, size, seeders = 20, extra = {}) => ({ title, size, seeders, trusted: true, kind: 'torrent',
+  host: 'nyaa', infoHash: (id++).toString(16).padStart(40, '0'), ...extra })
+// Every caller that delivers through the verified walk passes `oversizeWalkProof` (client.js, the benchmark harness); the old
+// order is the same ledger without `sizeOrdersOnly`.
+const WALK = { oversizeWalkProof: true }
+const ORDER = { ...WALK, sizeOrdersOnly: true }
+const pick = (items, ledger = ORDER) => pickAcceptableRelease(items, target, settings, ledger)
+const MB = 1e6
+
+// --- Known groups: fansubdb's list and the named simulcast rippers; a row may state it.
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'SubsPlease' } }), 1)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Erai-raws' } }), 1)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Zxqvw' } }), 0)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: '' } }), 0)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Zxqvw' }, knownGroup: true }), 1, 'the row says so')
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'SubsPlease' }, knownGroup: false }), 0)
+// Standing: SeaDex (alive) > pinned group > known group; size never crosses a step of it.
+assert.ok(compareStanding({ seadexBest: true, seeders: 5 }, { parsed: { releaseGroup: 'SubsPlease' }, seeders: 5 }) < 0)
+assert.ok(compareStanding({ parsed: { releaseGroup: 'Zxqvw' } }, { parsed: { releaseGroup: 'SubsPlease' } }, { preferredGroup: 'Zxqvw' }) < 0)
+assert.ok(compareStanding({ parsed: { releaseGroup: 'Zxqvw' } }, { parsed: { releaseGroup: 'SubsPlease' } }) > 0)
+// The size order: within the ceiling, unknown, above it least overshoot first; within the ceiling size decides nothing.
+const sized = (bytes) => ({ size: bytes, episodesCovered: 1 })
+const sizeOpts = { preferredSizeBand: 'standard', sizeBandUnits: 'megabytes', target }
+assert.ok(compareSizeOrder(sized(1400 * MB), sized(1600 * MB), sizeOpts) < 0)
+assert.ok(compareSizeOrder(sized(null), sized(1600 * MB), sizeOpts) < 0, 'unknown before a measured overshoot')
+assert.ok(compareSizeOrder(sized(1400 * MB), sized(null), sizeOpts) < 0)
+assert.ok(compareSizeOrder(sized(2000 * MB), sized(3000 * MB), sizeOpts) < 0)
+assert.equal(compareSizeOrder(sized(300 * MB), sized(1400 * MB), sizeOpts), 0)
+assert.equal(compareSizeOrder(sized(2000 * MB), sized(3000 * MB), { target }), 0, 'inert without a size preference')
+// The owner's megabytes: standard is 1500 MB or below.
+assert.equal(sizeBand(1500 * MB, 24, 'megabytes'), 'standard')
+assert.equal(sizeBand(1500 * MB + 1, 24, 'megabytes'), 'huge')
+
+// --- A no-name small release vs a SeaDex big one: SeaDex wins.
+{
+  const noName = item('[Zxqvw] Cobalt Journey - 01 [1080p]', 800 * MB, 30)
+  const seadex = item('[Nanakoe] Cobalt Journey - 01 [1080p]', 2500 * MB, 30, { seadex: true, seadexBest: true })
+  assert.equal((await pick([noName, seadex])).item.infoHash, seadex.infoHash)
+  assert.equal((await pick([noName, seadex], WALK)).item.infoHash, noName.infoHash, 'before: the size tier put the no-name first')
+}
+
+// --- A no-name small release with uncounted seeders vs a known group's big one with counted seeders: the known group wins.
+{
+  const noName = item('[Zxqvw] Cobalt Journey - 01 [1080p]', 800 * MB, null)
+  const known = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 2500 * MB, 40)
+  assert.equal((await pick([noName, known])).item.infoHash, known.infoHash)
+  assert.equal((await pick([noName, known], WALK)).item.infoHash, noName.infoHash, 'before: the in-band tier was all there was')
+}
+
+// --- Two known groups that differ only in size: the smaller one wins, whichever comes first in the pool.
+{
+  const smaller = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1400 * MB, 40)
+  const bigger = item('[Erai-raws] Cobalt Journey - 01 [1080p]', 2600 * MB, 40)
+  assert.equal((await pick([bigger, smaller])).item.infoHash, smaller.infoHash)
+  assert.equal((await pick([smaller, bigger])).item.infoHash, smaller.infoHash)
+  // Both within the ceiling: equal on standing, health and score, so the smaller one, whatever the pool's order.
+  const fitsSmall = item('[Erai-raws] Cobalt Journey - 01 [1080p]', 1200 * MB, 40)
+  const fitsBig = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1450 * MB, 40)
+  assert.equal((await pick([fitsBig, fitsSmall])).item.infoHash, fitsSmall.infoHash)
+  assert.equal((await pick([fitsSmall, fitsBig])).item.infoHash, fitsSmall.infoHash)
+  // Both above the ceiling: the least overshoot first.
+  const over = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 2000 * MB, 40)
+  const overMore = item('[Erai-raws] Cobalt Journey - 01 [1080p]', 3500 * MB, 40)
+  const both = await pick([overMore, over])
+  assert.equal(both.item.infoHash, over.infoHash)
+  assert.equal(both.pick.sizeFallback?.ceiling, 'standard', 'a pick above the ceiling still says so')
+}
+
+// --- Resolution before size (GTO: a 1080p release set aside for a 480p one): the preferred resolution, then size.
+{
+  const lowFits = item('[SubsPlease] Cobalt Journey - 01 (720p)', 700 * MB, 40)
+  const highBig = item('[Erai-raws] Cobalt Journey - 01 [1080p]', 2600 * MB, 90)
+  assert.equal((await pick([lowFits, highBig])).item.infoHash, highBig.infoHash)
+  assert.equal((await pick([lowFits, highBig], WALK)).item.infoHash, lowFits.infoHash, 'before: the in-band tier was ranked alone')
+}
+
+// --- Health before size: the 6-seeder floor runs over the whole pool, not per size tier.
+{
+  const thin = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1400 * MB, 2)
+  const healthy = item('[Erai-raws] Cobalt Journey - 01 [1080p]', 2600 * MB, 70)
+  assert.equal((await pick([thin, healthy])).item.infoHash, healthy.infoHash)
+  assert.equal((await pick([thin, healthy], WALK)).item.infoHash, thin.infoHash, 'before: the thin in-band row won its tier')
+}
+
+// --- Nothing is refused for its size: an all-oversized pool picks, records no size skip, and never ends over_size_band.
+{
+  const only = [item('[SubsPlease] Cobalt Journey - 01 (1080p)', 4000 * MB, 40), item('[Zxqvw] Cobalt Journey - 01 [1080p]', 2600 * MB, 40)]
+  const picked = await pick(only)
+  assert.equal(picked.ok, true)
+  assert.equal(picked.item.infoHash, only[0].infoHash, 'the known group, though bigger')
+  assert.ok(!picked.skips.some(skip => skip.reason === 'over_size_band'), 'no row is skipped for its size')
+  // A row above the ceiling that no proof can admit is skipped for that, not for its size.
+  const unproven = await pick([item('Cobalt Journey (2019) BD pack 01-12', 40000 * MB, 40)], ORDER)
+  assert.notEqual(unproven.reason, 'over_size_band')
+  // The cascade preflight's explicit opt-out (`oversizeFallback: false`) still only asks "is an in-band copy here".
+  assert.equal((await pick(only, { ...ORDER, oversizeFallback: false })).ok, false)
+}
+
+// --- The walk: no size hold, an unmeasured pack keeps its own outcome, set-aside releases are re-picked past the budget.
+{
+  assert.deepEqual(applySelectedFilesSize('unproven', 'delivery_unavailable', { status: 'unmeasured', pending: true }, false),
+    { decision: 'unproven', reason: 'delivery_unavailable', sizeRefused: false }, 'the file-proof reason, not a size refusal')
+  assert.equal(applySelectedFilesSize('unproven', 'delivery_unavailable', { status: 'unmeasured', pending: true }).reason, 'over_size_band',
+    'older profiles keep the refusal they were recorded under')
+  const GiB = 1024 ** 3
+  const hashOf = (n) => n.toString(16).padStart(40, '0')
+  const rel = (n, seeders = 5, bytes = GiB) => ({ title: `[Grp] Show - 01 (${n})`, infoHash: hashOf(n), seeders, bytes, kind: 'torrent', host: 'other' })
+  const inspection = (row, verdict) => ({ manifest: { infoHash: row.infoHash, files: [{ path: 'Show - 01.mkv', length: row.bytes }] },
+    deliverySelectedFileIndexes: [0], deliveryWholePackFallback: false, verification: { verdict } })
+  const band = { ceiling: 'standard', units: 'megabytes', episodeMinutes: 24, pending: false }
+  // The scripted picker returns the rows in order (in band), then the set-aside verified ones (as the one pool would).
+  const picker = async (pool, _t, _s, ledger) => {
+    const over = new Set(ledger?.selectedFilesOverBand || [])
+    const next = pool.find(row => !over.has(row.infoHash))
+    if (next) return { ok: true, item: next, pick: { selectedFilesSize: { ...band } } }
+    if (ledger?.oversizeFallback === false) return { ok: false, reason: 'over_size_band' }
+    const back = pool.find(row => (ledger?.selectedFilesVerified || []).includes(row.infoHash))
+    return back ? { ok: true, item: back, pick: { sizeFallback: { ceiling: 'standard' } } } : { ok: false, reason: 'no_acceptable_release' }
+  }
+  // An unknown-swarm verified release no longer holds the band: the big proven one is re-picked and delivered in the walk.
+  const big = rel(1, 7, 4 * GiB)
+  const small = rel(2, null)
+  const walked = await selectVerifiedRelease({ items: [small, big], target: {}, settings: { autoGrabSize: 'standard' }, ledger: ORDER, picker,
+    inspectCandidate: async row => inspection(row, 'verified') })
+  assert.deepEqual(walked.attempts.map(attempt => attempt.reason), ['availability_unproven', 'over_size_band', 'verified_delivery'])
+  assert.equal(walked.result.item.infoHash, big.infoHash)
+  assert.equal(walked.sizeBandHold, null)
+  // Past the budget: a set-aside release whose files verified (swarm uncounted) is still re-picked, at no inspection.
+  const aside = rel(3, null, 4 * GiB)
+  const rest = Array.from({ length: MAX_DELIVERY_ATTEMPTS + 2 }, (_, i) => rel(10 + i))
+  let inspected = 0
+  const late = await selectVerifiedRelease({ items: [aside, ...rest], target: {}, settings: { autoGrabSize: 'standard' }, ledger: ORDER, picker,
+    inspectCandidate: async row => { inspected++; return inspection(row, row === aside ? 'verified' : 'ambiguous') } })
+  assert.equal(inspected, MAX_DELIVERY_ATTEMPTS)
+  assert.equal(late.attempts.at(-1).result.item.infoHash, aside.infoHash, 'the set-aside release is re-picked after the budget')
+  assert.equal(late.attempts.length, MAX_DELIVERY_ATTEMPTS + 1)
+  assert.equal(late.reason, 'verified_delivery_availability_unknown')
+  assert.equal(late.continuationReason, 'delivery_attempt_limit')
+}
+
+console.log('PASS size orders only: standing before size, health and resolution before size, nothing refused for its size')

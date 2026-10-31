@@ -24,7 +24,8 @@ export const POSSIBLY_INACCURATE_TITLE = 'Possibly inaccurate'
 /** Section badges, by the reason a row is in the section. */
 export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   files_unproven: 'Files don\'t prove this episode',
-  oversized_unproven: 'Pack too big and unproven',
+  // A large pack whose files were read and did not prove the episode: its size is no part of the reason.
+  oversized_unproven: 'Pack\'s files don\'t prove this episode',
   index_name_only: 'Matched by name only',
   wrong_episode: 'Wrong episode?',
   wrong_season: 'Wrong season?'
