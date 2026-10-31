@@ -29,7 +29,10 @@ const read = (title) => verifyBenchmarkCandidate({ ...higurashi.candidate, title
 assert.ok(read('[Dyna] Higurashi Gou S01 | Higurashi When They Cry').conflicts.includes('alternative_names_other_work'), 'either order')
 // The head alone, a season after it, or a packaging word names nothing else (Dyna's own label for the 2006 series).
 for (const title of ['[Dyna] Higurashi When They Cry S01 (BD 576p) | Higurashi', '[Dyna] Higurashi When They Cry | Higurashi S01',
-  '[Grp] Higurashi When They Cry | Higurashi Batch', '[Grp] Higurashi no Naku Koro ni | When They Cry', '[Grp] Higurashi no Naku Koro ni - 01 [1080p]']) {
+  '[Grp] Higurashi When They Cry | Higurashi Batch', '[Grp] Higurashi no Naku Koro ni | When They Cry', '[Grp] Higurashi no Naku Koro ni - 01 [1080p]',
+  // A bar inside brackets lists no name; a release joining works holds each it names; a collection word names no work.
+  '[Grp] Higurashi When They Cry [x265 HEVC | Higurashi Gou] [Dual Audio]', '[Grp] Higurashi When They Cry S01+S02 | Higurashi + Higurashi Gou',
+  '[Grp] Higurashi When They Cry | Higurashi Trilogy']) {
   assert.ok(!read(title).conflicts.includes('alternative_names_other_work'), title)
 }
 // A related work named so is another work too (`| Higurashi Kai`, the 2007 sequel).

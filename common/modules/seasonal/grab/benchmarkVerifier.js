@@ -4106,25 +4106,27 @@ function yearAcrossOwnName (line, target) {
 }
 
 // The words a release adds to a name that name no work: its packaging, language and copy (`Show | Show Batch`, `Show | Show Dub`).
-const ALTERNATIVE_NOISE = /^(?:batch|complete|collection|uncut|uncensored|remaster(?:ed)?|dub(?:bed)?|subs?|subbed|eng(?:lish)?|multi|dual|audio|raw|repack|proper|fixed|v\d)$/
+const ALTERNATIVE_NOISE = /^(?:batch|complete|collection|trilogy|duology|anthology|box|boxset|set|pack|uncut|uncensored|remaster(?:ed)?|dub(?:bed)?|subs?|subbed|eng(?:lish)?|multi|dual|audio|raw|repack|proper|fixed|v\d)$/
 
 /**
  * A release listing names side by side (`[Dyna] Higurashi When They Cry S01 (BD 1080p) | Higurashi Gou`, the 2020 series) names its
  * work in each: a name reading as none of the target's, an own title's opening words (`Higurashi`) and one word more no own title
  * holds (`Gou`), names another installment of a franchise the target shares (a related work's title opens on that head, or another
  * work answers to one of the target's names), whatever the other name reads as. A head alone (`| Higurashi`), a season or count after
- * it, and a kind, plain or packaging word (`| Show Batch`) name nothing else.
+ * it, and a kind, plain or packaging word (`| Show Batch`, `Show the Movie Trilogy`) name nothing else; a bar inside brackets
+ * (`[x265 HEVC | Opus]`) lists no name, and a release joining works (`Horimiya + Horimiya: The Missing Pieces`) holds each it names.
  */
 function alternativeNamesOtherWork (title, target, published) {
-  const names = String(title || '').split(/\s+\|\s+/)
-  if (names.length < 2) return false
+  const line = String(title || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)|\{[^}]*\}/g, ' ')
+  const names = line.split(/\s+\|\s+/)
+  if (names.length < 2 || /\s\+\s/.test(line)) return false
   const heads = allTargetTitles(target).map(subtitleWords).filter((words) => words.length)
   const ownWords = new Set(heads.flat())
   const related = relatedTitleList(target).map(subtitleWords)
   const shared = (word) => related.some((words) => words[0] === word) ||
     (Array.isArray(target?.aliasOwners) && target.aliasOwners.some((owner) => Number(owner?.id) !== Number(target?.anilistId)))
   return names.some((name) => {
-    const tokens = subtitleWords(name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)/g, ' '))
+    const tokens = subtitleWords(name)
     const cut = tokens.findIndex((word) => SUBTITLE_TECH_WORD.test(word) || /^(?:s\d{1,2}(?:e\d+)?|season|part|cour|\d+)$/.test(word))
     const words = cut >= 0 ? tokens.slice(0, cut) : tokens
     const last = words.at(-1), head = words.slice(0, -1)
