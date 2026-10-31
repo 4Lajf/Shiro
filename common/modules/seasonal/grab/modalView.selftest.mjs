@@ -338,6 +338,21 @@ console.log('re-audit follow-ups 2026-10-31 (A2, A4, B5, C4)')
   assert.equal(subtitleLanguageClaim('[Grp] Show - 01 [PT]'), 'pt')
   assert.equal(statedReleaseLanguage('[Grp] Show - 01 [PT]', { category: '1_2' }), 'pt', 'in 1_2 a bare code with nothing English folds')
   assert.equal(statedReleaseLanguage('[Grp] Show - 01 [EN, PT]', { category: '1_2' }), null, 'beside English it does not')
+  // Track lists that name English as a code are English, whatever else they list (real titles from the
+  // 91afc4db replay's pools; before, `[RU]` / `[PL]` / `PT-BR` folded them).
+  for (const t of [
+    '[Erai-raws] Kanojo Okarishimasu 2nd Season - 05 [1080p][Multiple Subtitle] [US][BR][MX][ES][SA][FR][DE][IT][RU]',
+    '[Erai-raws] Boku no Hero Academia (ONA) - 01 [1080p][Multiple Subtitle] [US][BR][MX][ES][IT]',
+    '[Erai-raws] Detective Conan - Zero no Tea Time - 01 ~ 06 [720p][Multiple Subtitle] [US][BR][MX][ES][SA][FR][DE][IT][RU][JP][PT][PL]',
+    '[Crocante] Girls und Panzer Saishuushou - 03 (1080p) [x264][EN-US][ES-LA][PT-BR][FR].mkv'
+  ]) {
+    assert.equal(detectReleaseLanguage(t), null, t)
+    assert.equal(statedReleaseLanguage(t), null, t)
+  }
+  // …while a list without English still folds.
+  assert.equal(detectReleaseLanguage('[GendaI] Ikkitousen Xtreme Xecutor [ES] - 01'), 'es')
+  assert.equal(detectReleaseLanguage('[Pokémon Fansub] Pocket Monsters Advanced Generation 057 VOSTFR (FR)'), 'fr')
+  assert.equal(detectReleaseLanguage('[Nisemono-Subs] Hiiro no Kakera - 01 [720p][PL]'), 'pl')
   passed++
   console.log('  ok  A2 pack span, A4 health over size, B5 weak swarms, C4 bracket codes')
 }

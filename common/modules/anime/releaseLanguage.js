@@ -165,9 +165,14 @@ export function detectReleaseLanguage (title) {
   const t = String(title || '')
   if (!t) return null
   // An explicit English marker wins outright — "Multi-Sub" releases carry every tag.
-  if (/(?:^|[\s[(_./-])(?:ENG|English|Multi[\s-]?Sub|MultiSub|Dual[\s-]?Audio)(?:$|[\s\])_./-])/i.test(t)) {
+  if (/(?:^|[\s[(_./-])(?:ENG|English|Multi[\s-]?Sub|MultiSub|Multiple[\s_.-]Subtitles?|Dual[\s-]?Audio)(?:$|[\s\])_./-])/i.test(t)) {
     return null
   }
+  // English named as a country or locale code in a track list: Erai-raws' `[Multiple Subtitle]
+  // [US][BR][MX][ES]…[RU]`, `[EN-US][ES-LA][PT-BR]`, `[EN]`. Without this the list's other codes
+  // (`[RU]`, `[PL]`, `PT-BR`) folded releases that carry English subtitles (owner C4: fold only on
+  // evidence of no English sub). Found reading the bracket-code titles of the 91afc4db replay.
+  if (ENGLISH_CODE_RX.test(t)) return null
   for (const [code, re] of LANGUAGE_TAGS) {
     if (re.test(t)) return code
     // Script sits where the bare-ideograph rule did: after every Chinese tag, before Korean.
@@ -193,6 +198,9 @@ export function detectReleaseLanguage (title) {
   // Portuguese group's English-tagged release has already returned above.
   return detectGroupLanguage(t)
 }
+
+/** English as a code: `[US]`, `[UK]`, `[EN]` alone in a bracket, or `EN-US` / `EN-GB` as a list item. */
+const ENGLISH_CODE_RX = /[[(]\s*(?:US|UK|EN)\s*[\])]|(?:^|[\s[(,|/+&_.-])EN-(?:US|GB)(?=$|[\s\]),|/+&_.-])/i
 
 /**
  * Two-letter codes that stand for a subtitle language when they fill a bracket alone. Not JP
@@ -256,7 +264,7 @@ const EXPLICIT_ENGLISH_RX = /(?:^|[\s[(_./+,:;|&-])(?:ENG|English|Eng(?:lish)?[\
  */
 const EN_LISTED_RX = /(?<=[[(,|&+/:;]\s*)EN(?:-US)?(?=\s*[\]),|&+/;])/
 /** @param {string} t */
-const namesEnglish = (t) => EXPLICIT_ENGLISH_RX.test(t) || EN_LISTED_RX.test(t)
+const namesEnglish = (t) => EXPLICIT_ENGLISH_RX.test(t) || EN_LISTED_RX.test(t) || ENGLISH_CODE_RX.test(t)
 /** "Multi-Sub" releases carry every common track, English first among them. */
 const MULTI_SUB_RX = /(?:^|[\s[(_./+,-])(?:Multi[\s_.-]?Subs?|MultiSubs?|Multiple[\s_.-]Subtitles?)(?:$|[\s\])_./+,-])/i
 /** Japanese plus an English dub, in the English scene's own vocabulary. */
