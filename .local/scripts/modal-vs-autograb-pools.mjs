@@ -332,6 +332,7 @@ try {
           const rows = await MJ.judgeModalResults(structuredClone(pool), target, settings, { usenetOn: false })
           const matches = rows.filter((r) => !r.possibleMatch)
           listed[arm] = new Set(matches.map((r) => String(r.hash || '').toLowerCase()))
+          ;(rec.foldHashes ||= {})[arm] = rows.filter((r) => r.possibleMatch).map((r) => String(r.hash || '').toLowerCase().slice(0, 12)).sort()
           top[arm] = matches[0] ? String(matches[0].hash || '').toLowerCase() : null
         }
         rec.listed = Object.fromEntries(Object.entries(listed).map(([k, s]) => [k, s.size]))

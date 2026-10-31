@@ -101,7 +101,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
    * @param {import('./types.js').NyaaItem} item
    * @param {any} [parsed]
    */
-  const noteReject = (reason, item, parsed) => {
+  const noteReject = (rawReason, item, parsed) => {
+    // A listing contradiction names the work it points at (`wrong_sibling:5`, `listingContradiction`); the fold and the counts read
+    // its kind, so a series' film refused by the relations still folds as the near-miss a resolver `wrong_sibling` is.
+    const reason = String(rawReason).split(':')[0]
     const key = reason in skipCounts ? reason : 'other'
     skipCounts[key] = (skipCounts[key] || 0) + 1
     if (rejectSamples.length < LOG_REJECT_SAMPLES) {

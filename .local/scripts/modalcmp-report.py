@@ -1,6 +1,6 @@
 """Summarise a modal-vs-autograb-pools run (rows.jsonl[.gz] from modalcmp-shards.py or a local run).
 
-    python modalcmp-report.py <run dir or rows file> [--json <flips.json>] [--samples N]
+    python modalcmp-report.py <run dir or rows file> [--json <flips.json>] [--samples N] [--base <run at the old commit>]
 
 Counts, per pair of targets, the shows and the releases one lists and the other does not (a release = one info hash of the
 show's recorded pool), grouped by the reason the refusing target gave; whether each target still lists the release AutoGrab
@@ -39,6 +39,7 @@ def main() -> int:
     ap.add_argument("src")
     ap.add_argument("--json")
     ap.add_argument("--samples", type=int, default=0)
+    ap.add_argument("--base", help="a run at the old commit (old and probe arms): the old modal as it ran, against this run's new")
     a = ap.parse_args()
     rows = list(rows_of(Path(a.src)))
     errors = [r for r in rows if r.get("error")]
@@ -92,7 +93,49 @@ def main() -> int:
         rnd = random.Random(31)
         for f in rnd.sample(flips, min(a.samples, len(flips))):
             print(f"  [{f['id']} {f['show'][:40]}] {'OLD' if f['old'] else 'NEW'} {f['title'][:110]}  why={f['why']}")
+    if a.base:
+        cross_run(a, ok)
     return 0
+
+
+def cross_run(a, ok):
+    """The old modal as it ran (the base run's `old` arm: its target and its judge, at its commit) against this run's `new`."""
+    base = {r["id"]: r for r in rows_of(Path(a.base)) if not r.get("error")}
+    titles = {}
+    for r in ok:
+        for d in r.get("diff", []):
+            titles[(r["id"], d["hash"][:12])] = (d["title"], d.get("why"))
+    for r in base.values():
+        for d in r.get("diff", []):
+            titles.setdefault((r["id"], d["hash"][:12]), (d["title"], d.get("why")))
+    dropped, added, shows = [], [], set()
+    for r in ok:
+        b = base.get(r["id"])
+        if not b or "listedHashes" not in b or "listedHashes" not in r:
+            continue
+        before, after = set(b["listedHashes"]["old"]), set(r["listedHashes"]["new"])
+        for h in sorted(before - after):
+            dropped.append({"id": r["id"], "show": r.get("title"), "format": r.get("format"), "hash": h, "title": titles.get((r["id"], h), ("?", None))[0],
+                            "why": titles.get((r["id"], h), (None, None))[1], "delivered": (r.get("delivered") or "")[:12] == h,
+                            "auto": h in r["listedHashes"].get("auto", []), "folded": h in (r.get("foldHashes") or {}).get("new", [])})
+        for h in sorted(after - before):
+            added.append({"id": r["id"], "show": r.get("title"), "format": r.get("format"), "hash": h, "title": titles.get((r["id"], h), ("?", None))[0],
+                          "why": titles.get((r["id"], h), (None, None))[1], "delivered": (r.get("delivered") or "")[:12] == h,
+                          "inThisRunOld": h in r["listedHashes"].get("old", [])})
+        if before != after:
+            shows.add(r["id"])
+    print(f"\nold modal at its commit ({Path(a.base).name}) vs new modal here: {len(shows)} of {len(ok)} shows differ;"
+          f" {len(dropped)} releases dropped, {len(added)} added")
+    print(f"  dropped that AutoGrab's target lists: {sum(x['auto'] for x in dropped)}; dropped live deliveries: {sum(x['delivered'] for x in dropped)};"
+          f" dropped but shown as possible matches: {sum(x['folded'] for x in dropped)}")
+    print(f"  added live deliveries: {sum(x['delivered'] for x in added)}; added by the judge's proof alone (this run's old arm lists them too): "
+          f"{sum(x['inThisRunOld'] for x in added)}")
+    withd = [r for r in ok if r.get("delivered")]
+    bd = sum(1 for r in withd if base.get(r["id"]) and r["delivered"][:12] in base[r["id"]].get("listedHashes", {}).get("old", []))
+    nd = sum(1 for r in withd if r["delivered"][:12] in r.get("listedHashes", {}).get("new", []))
+    print(f"  live deliveries listed: old modal {bd}/{len(withd)}, new modal {nd}/{len(withd)}")
+    if a.json:
+        Path(a.json).with_name(Path(a.json).stem + "-cross.json").write_text(json.dumps({"dropped": dropped, "added": added}, ensure_ascii=False, indent=0), encoding="utf-8")
 
 
 if __name__ == "__main__":

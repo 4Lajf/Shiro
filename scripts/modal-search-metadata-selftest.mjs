@@ -206,6 +206,11 @@ console.log('modal search metadata: the modal target is AutoGrab\'s, but for the
     const { target, results } = await runModal(mappings, { media, episode }, { items, settings, judge: judgeModalResults })
     const shown = listed(results)
     for (const item of wrong) assert.ok(!shown.has(item.title), `${media.title.romaji}: the modal does not list ${item.title}`)
+    // A series' own films and specials, refused by the relations (`wrong_sibling:<id>`), fold as near-misses the user can still pick.
+    if (media.id === 1 || media.id === 30) {
+      const folded = new Map(results.filter((row) => row.possibleMatch).map((row) => [row.title, row.rejectReason]))
+      for (const item of wrong) assert.equal(folded.get(item.title), 'wrong_sibling', `${media.title.romaji}: ${item.title} folds as a possible match`)
+    }
     assert.ok(shown.has(delivered.title), `${media.title.romaji}: the modal still lists AutoGrab's delivery ${delivered.title}`)
     // Not vacuous: the old target shape lists every one of them on the same pool.
     const before = listed(await judgeModalResults(items.map((item) => ({ ...item })), oldShape(target), settings, { usenetOn: false }))
