@@ -145,6 +145,14 @@ assert.deepEqual(seadexKeyFiles(row('gintama', '24be73035c1f'), { ...fixtures.gi
   const named = { ...target, relatedTitles: [...(target.relatedTitles || []), { id: 1, relationType: 'SEQUEL', format: 'TV', episodes: 12, year: 2018, titles: ['Gintama Season 8'] }] }
   assert.equal((await resolve(titled, {}, named)).reason, 'wrong_season')
   assert.equal((await resolve(titled, {}, { ...target, mappedSeason: 7 })).reason, 'wrong_season')
+  // SeaDex's lookup for the target's own id settles the work whatever season the line states (a group's own count, not TVDB's): the
+  // same lines pass pinned, and stay refused unpinned or pinned to a related entry.
+  const pinned = { seadex: true, sourceAnilistId: target.anilistId }
+  for (const line of ['[Sylvar] Gintama S05 E01-E12 (BD Remux 1080p x264 8-bit FLAC)', bare]) {
+    assert.equal((await resolve(line, pinned, { ...target, mappedSeason: 7 })).ok, true, line)
+    assert.equal((await resolve(line, {}, { ...target, mappedSeason: 7 })).ok, false, line)
+    assert.equal((await resolve(line, { seadex: true, sourceAnilistId: 20996 }, { ...target, mappedSeason: 7 })).reason, 'wrong_season', line)
+  }
 }
 
 console.log('seadexProof selftest: ok')
