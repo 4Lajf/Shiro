@@ -1322,6 +1322,22 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     accepted.push(...preferredLive)
   }
 
+  if (sizeOrdersOnly) {
+    // B10: an Anime Tosho listing nyaa can vouch for counts as trusted in the order (`mayBeTrusted`), as it does at the walk.
+    for (const c of accepted) if (!c.trusted && mayBeTrusted(c.item)) c.trusted = true
+    // B8: an earlier revision is hidden while its group's later one is still in the pool alive; the only live copy stays.
+    const revisionKey = (/** @type {any} */ c) => {
+      const group = String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()
+      return group && Number.isFinite(c?.releaseEpisode) ? `${group}|${c.releaseEpisode}` : null
+    }
+    const revised = new Set(accepted.filter((c) => !c.revisedAway).map(revisionKey).filter(Boolean))
+    const current = accepted.filter((c) => !(c.revisedAway && revised.has(revisionKey(c))))
+    if (current.length && current.length !== accepted.length) {
+      accepted.length = 0
+      accepted.push(...current)
+    }
+  }
+
   // The shared comparator decides, then delivery breaks a genuine tie.
   //
   // There used to be a resolution pre-sort here, ahead of the comparator. It was both

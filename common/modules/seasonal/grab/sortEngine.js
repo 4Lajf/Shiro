@@ -577,19 +577,24 @@ export function compareIdentityPrelude (a, b, opts = {}) {
 export const KNOWN_RIPPERS = Object.freeze(['subsplease', 'horriblesubs', 'erairaws', 'asw', 'ember'])
 const KNOWN_GROUP_KEYS = new Set([...[...FANSUB_GROUPS].map(foldGroup), ...KNOWN_RIPPERS].filter(Boolean))
 
+/** Group names that name nobody. */
+const NO_NAME_GROUP_KEYS = new Set(['nogroup', 'anonymous', 'unknown', 'none'])
+
 /**
- * 1 when the release comes from a known group (a fansubdb group, or a named simulcast ripper), else 0: a no-name upload,
- * a bracketless title, or a group nobody lists. A row may state it itself (`knownGroup: true / false`, the modal's rows
- * carry it), which wins. Per row, so the order it feeds stays transitive.
+ * Group standing, the modal's three levels (`groupStandingRank` in the search modal's knownGroup.js): 2 = a known group (a
+ * fansubdb group, or a named simulcast ripper), 1 = any other named group, 0 = no-name (no group, or No Group / Anonymous /
+ * Unknown / none). The middle level keeps a named encoder (VARYG, a BD remuxer nobody lists) above an anonymous upload. A row
+ * may state it itself (`knownGroup: true` is 2, `false` is at most 1). Per row, so the order it feeds stays transitive.
  *
  * @param {any} r
- * @returns {0 | 1}
+ * @returns {0 | 1 | 2}
  */
 export function knownGroupRank (r) {
-  if (r?.knownGroup === true) return 1
-  if (r?.knownGroup === false) return 0
   const key = foldGroup(releaseGroupKey(r))
-  return key && key !== 'nogroup' && KNOWN_GROUP_KEYS.has(key) ? 1 : 0
+  const named = key && !NO_NAME_GROUP_KEYS.has(key) ? 1 : 0
+  if (r?.knownGroup === true) return 2
+  if (r?.knownGroup === false) return named
+  return named && KNOWN_GROUP_KEYS.has(key) ? 2 : named
 }
 
 /**
@@ -639,6 +644,18 @@ export function compareSizeOrder (a, b, opts = {}) {
   return bytesPerEpisode(a) - bytesPerEpisode(b)
 }
 
+/**
+ * 1 for an MP4 release (its title or parsed extension says so), else 0: an unlisted container counts as MKV. MKV carries
+ * styled subtitles, fonts and several audio tracks; MP4 carries none of them (B7).
+ * @param {any} r
+ * @returns {0 | 1}
+ */
+export function mp4Rank (r) {
+  const ext = String(r?.parseObject?.file_extension || r?.parsed?.fileExtension || r?.parsed?.file_extension || '').toLowerCase()
+  if (ext === 'mp4') return 1
+  return /\.mp4\b|[[(\s_.-]mp4[\])\s_.-]|\bmp4\s*batch\b/i.test(String(r?.title || r?.item?.title || '')) ? 1 : 0
+}
+
 export function compareSortPrelude (a, b, opts = {}) {
   const identity = compareIdentityPrelude(a, b, opts)
   if (identity) return identity
@@ -646,7 +663,8 @@ export function compareSortPrelude (a, b, opts = {}) {
   // Standing before size (`standingOrder`, AutoGrab from benchmark profile v34 and the modal): the size preference orders only
   // releases of equal standing, so a no-name upload never heads a known group's, a pinned group's or SeaDex's release for being
   // smaller.
-  if (opts.standingOrder) return compareStanding(a, b, opts) || compareSizeOrder(a, b, opts)
+  // Then MKV over MP4 (B7), still above the score.
+  if (opts.standingOrder) return compareStanding(a, b, opts) || compareSizeOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
 
   /**
    * Download-size preference — above SeaDex, only when the caller set one.

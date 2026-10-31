@@ -5,7 +5,8 @@ import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
-import { allowsUntrustedDownloads } from './filters.js'
+import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
+import { compareIdentityPrelude, compareStanding } from './sortEngine.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate } from './candidateInspection.js'
 
@@ -106,6 +107,13 @@ import { classifyDeliveryInspection, listedCandidate } from './candidateInspecti
 // above the ceiling is set aside and ranked again by its measured download, never excluded; and once the inspection budget is
 // spent the walk still re-picks the releases it set aside whose files verified, which costs no inspection. The proven set-aside
 // return of v16 stands behind all of it.
+// Also under the flag, a stronger release is never passed over for a transient failure (the owner's rule: "never download a weaker
+// release while a better one has not been settled"): once an attempt ends `delivery_unavailable` (its metadata timed out, or the
+// inspection failed), no release of lower standing than it (`standingBelowPending`: identity, resolution, last-played group,
+// SeaDex, pinned group, group standing) is delivered by this walk, neither verified, nor as the unknown-swarm fallback, nor as
+// the proven set-aside return. Such an attempt reads `stronger_release_pending`, and a walk that delivers nothing for it ends
+// `stronger_release_pending` (its natural ending in `continuationReason`), so the next poll retries the stronger release.
+// Releases of the same standing still deliver.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v17'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
@@ -241,6 +249,44 @@ export function applySelectedFilesSize (decision, reason, verdict, unmeasuredRef
   const refuses = !!verdict && (verdict.status === 'over_band' || (unmeasuredRefuses && verdict.status === 'unmeasured' && verdict.pending))
   if (!refuses || SIZE_REFUSAL_PRECEDENCE.includes(reason)) return { decision, reason, sizeRefused: false }
   return { decision: 'rejected', reason: 'over_size_band', sizeRefused: true }
+}
+
+/** An attempt outcome that settles nothing about the release: the next poll may read it (its metadata, its inspection). */
+export const TRANSIENT_ATTEMPT_REASONS = Object.freeze(['delivery_unavailable'])
+/** The walk's outcome for a release held back while a stronger one is unsettled (v17, `sizeOrdersOnly`). */
+export const STRONGER_RELEASE_PENDING = 'stronger_release_pending'
+
+/**
+ * The standing a delivery is compared on (v17): a pick result's row with its parse, as the comparator reads it.
+ * @param {any} result a picker result (`item`, `parsed`)
+ */
+export function standingRow (result) {
+  return { ...result?.item, parsed: result?.parsed, kind: result?.item?.kind === 'nzb' ? 'nzb' : 'torrent' }
+}
+
+/**
+ * The options standing is compared under: the target, the settings and the mission's two group signals. A group store that
+ * cannot be read is no group.
+ * @param {any} target
+ * @param {any} settings
+ */
+export function standingOptions (target, settings) {
+  let groups = { lastPlayedGroup: '', preferredGroup: '' }
+  try { if (target && settings) groups = groupPreferencesFor(target, settings) } catch {}
+  return { target, settings, lastPlayedGroup: groups.lastPlayedGroup, preferredGroup: groups.preferredGroup }
+}
+
+/**
+ * True when some release whose attempt ended transiently (`pending`, standing rows) ranks strictly above `row` on identity or
+ * standing, never on size or score: delivering `row` would take a weaker release while a stronger one is unsettled. The one
+ * definition the walk and the strict report's replay both call.
+ *
+ * @param {any[]} pending
+ * @param {any} row
+ * @param {any} opts `standingOptions`
+ */
+export function standingBelowPending (pending, row, opts) {
+  return pending.some(stronger => (compareIdentityPrelude(stronger, row, opts) || compareStanding(stronger, row, opts)) < 0)
 }
 
 /**
@@ -473,9 +519,19 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   const provenReturn = (ledger.oversizeProvenReturn === true || sizeOrdersOnly) && ledger.oversizeFallback !== false
   /** @type {Map<string, { index: number, bytes: number }>} */
   const sizeRefusedProven = new Map()
-  const provenSetAside = () => provenReturn && sizeRefusedProven.size
-    ? provenSetAsideAttempt(sizeRefusedProven, attempts.map(attempt => candidateHash(attempt.result?.item) || ''))
-    : null
+  // v17: the releases whose attempt ended transiently (standing rows), and whether a weaker delivery was held back for them.
+  /** @type {any[]} */
+  const pendingStronger = []
+  let heldBack = false
+  const standingOpts = sizeOrdersOnly ? standingOptions(target, settings) : null
+  const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
+    standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+  const provenSetAside = () => {
+    if (!provenReturn || !sizeRefusedProven.size) return null
+    const standing = new Map([...sizeRefusedProven].filter(([, entry]) => !weakerThanPending(attempts[entry.index].result)))
+    if (standing.size !== sizeRefusedProven.size) heldBack = true
+    return standing.size ? provenSetAsideAttempt(standing, attempts.map(attempt => candidateHash(attempt.result?.item) || '')) : null
+  }
   /** The set-aside proven release as the walk's delivery, in place of the ending `continuationReason`; null when there is none. */
   const provenDelivery = (/** @type {string} */ continuationReason, /** @type {any} */ terminal) => {
     const proven = provenSetAside()
@@ -549,6 +605,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           // v16: a proven set-aside release beats the unknown-swarm one, and stands in once the unconfirmed pick is itself above
           // the ceiling. An unconfirmed in-band pick with nothing else to deliver still waits for the next poll.
           const aboveCeiling = !!result.pick?.sizeFallback || result.pick?.selectedFilesSize?.pending === true
+          if (unknownFallback && weakerThanPending(unknownFallback.result)) { heldBack = true; unknownFallback = null }
           const proven = unknownFallback || aboveCeiling ? provenDelivery(NYAA_EXISTENCE_UNCONFIRMED_REASON, null) : null
           if (proven) return proven
           if (unknownFallback) {
@@ -641,7 +698,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
               : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     // v11: a pack is judged by the files this delivery selects, once they are known.
     const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, inspectionFileSelection(inspection))
-    const { decision, reason: attemptReason, sizeRefused: refusedForSize } = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict, !sizeOrdersOnly)
+    const sized = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict, !sizeOrdersOnly)
+    const refusedForSize = sized.sizeRefused
+    // v17: a verified release weaker than one still unsettled is not delivered this poll.
+    const holdForStronger = sized.decision === 'accepted' && weakerThanPending(result)
+    if (holdForStronger) heldBack = true
+    const decision = holdForStronger ? 'unproven' : sized.decision
+    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : sized.reason
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
       ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
     if (attemptReason === 'private_tracker_only') {
@@ -665,8 +728,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       }
     }
     if (pendingAvailability && !refusedForSize && !unknownFallback) {
-      unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
+      if (weakerThanPending(result)) heldBack = true
+      else unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
     }
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(standingRow(result))
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
     // Only an inspected manifest teaches us about naming similarity. Missing metadata and a measured dead swarm do not implicate a
     // different torrent's file identity, so those failures retain the ordinary ranking order.
@@ -678,12 +743,15 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     inspection = null
   }
   if (budgetSpent()) reason = 'delivery_attempt_limit'
+  // v17: an unknown-swarm fallback recorded before a stronger release failed transiently is held back too.
+  if (unknownFallback && weakerThanPending(unknownFallback.result)) { heldBack = true; unknownFallback = null }
   const proven = provenDelivery(reason, terminalResult)
   if (proven) return proven
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
     initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold, privatelyAvailable }
-  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason, result: null, inspection: null, attempts, initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: null, sizeBandHold, privatelyAvailable }
+  return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: heldBack ? STRONGER_RELEASE_PENDING : reason, result: null, inspection: null, attempts,
+    initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: heldBack ? reason : null, sizeBandHold, privatelyAvailable }
 }
 
 /**

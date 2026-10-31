@@ -23,17 +23,21 @@ const ORDER = { ...WALK, sizeOrdersOnly: true }
 const pick = (items, ledger = ORDER) => pickAcceptableRelease(items, target, settings, ledger)
 const MB = 1e6
 
-// --- Known groups: fansubdb's list and the named simulcast rippers; a row may state it.
-assert.equal(knownGroupRank({ parsed: { releaseGroup: 'SubsPlease' } }), 1)
-assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Erai-raws' } }), 1)
-assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Zxqvw' } }), 0)
+// --- Group standing, the modal's three levels: 2 = fansubdb's list or a named simulcast ripper, 1 = any other named group,
+// 0 = no-name. A row may state it.
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'SubsPlease' } }), 2)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Erai-raws' } }), 2)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Zxqvw' } }), 1, 'a named group nobody lists')
 assert.equal(knownGroupRank({ parsed: { releaseGroup: '' } }), 0)
-assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Zxqvw' }, knownGroup: true }), 1, 'the row says so')
-assert.equal(knownGroupRank({ parsed: { releaseGroup: 'SubsPlease' }, knownGroup: false }), 0)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'No Group' } }), 0)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Anonymous' } }), 0)
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'Zxqvw' }, knownGroup: true }), 2, 'the row says so')
+assert.equal(knownGroupRank({ parsed: { releaseGroup: 'SubsPlease' }, knownGroup: false }), 1)
 // Standing: SeaDex (alive) > pinned group > known group; size never crosses a step of it.
 assert.ok(compareStanding({ seadexBest: true, seeders: 5 }, { parsed: { releaseGroup: 'SubsPlease' }, seeders: 5 }) < 0)
 assert.ok(compareStanding({ parsed: { releaseGroup: 'Zxqvw' } }, { parsed: { releaseGroup: 'SubsPlease' } }, { preferredGroup: 'Zxqvw' }) < 0)
 assert.ok(compareStanding({ parsed: { releaseGroup: 'Zxqvw' } }, { parsed: { releaseGroup: 'SubsPlease' } }) > 0)
+assert.ok(compareStanding({ parsed: { releaseGroup: '' } }, { parsed: { releaseGroup: 'Zxqvw' } }) > 0, 'a named group over no name')
 // The size order: within the ceiling, unknown, above it least overshoot first; within the ceiling size decides nothing.
 const sized = (bytes) => ({ size: bytes, episodesCovered: 1 })
 const sizeOpts = { preferredSizeBand: 'standard', sizeBandUnits: 'megabytes', target }
@@ -46,6 +50,13 @@ assert.equal(compareSizeOrder(sized(2000 * MB), sized(3000 * MB), { target }), 0
 // The owner's megabytes: standard is 1500 MB or below.
 assert.equal(sizeBand(1500 * MB, 24, 'megabytes'), 'standard')
 assert.equal(sizeBand(1500 * MB + 1, 24, 'megabytes'), 'huge')
+
+// --- A no-name small release vs a named big one: the named group wins.
+{
+  const noName = item('Cobalt Journey - 01 [1080p]', 800 * MB, 30)
+  const named = item('[VARYG] Cobalt Journey - 01 [1080p]', 2500 * MB, 30)
+  assert.equal((await pick([noName, named])).item.infoHash, named.infoHash)
+}
 
 // --- A no-name small release vs a SeaDex big one: SeaDex wins.
 {
@@ -185,4 +196,58 @@ console.log('PASS size orders only: standing before size, health and resolution 
   assert.equal(await hasAcceptableRelease([lowRes], target, waived, stop), false)
   assert.equal(await hasAcceptableRelease([good], target, waived, stop), true)
   console.log('PASS B11: the ladder stops only on a trusted release at the preferred resolution the user\'s filters accept')
+}
+
+// --- A stronger release is never passed over for a transient failure (owner: "never download a weaker release while a better
+// one has not been settled"): after a metadata timeout no weaker release delivers this poll; one of the same standing does.
+{
+  const { STRONGER_RELEASE_PENDING } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+  const hashOf = (n) => n.toString(16).padStart(40, '0')
+  const row = (n, group) => ({ title: `${group ? `[${group}] ` : ''}Cobalt Journey - 01 [1080p]`, infoHash: hashOf(n), seeders: 30, kind: 'torrent',
+    host: 'other', group })
+  const picker = async (pool) => pool[0] ? { ok: true, item: pool[0], parsed: { releaseGroup: pool[0].group || '' }, pick: {} } : { ok: false, reason: 'no_acceptable_release' }
+  const inspect = (timedOut) => async (r) => timedOut.includes(r.infoHash)
+    ? { verification: { verdict: 'unavailable' }, fetchReason: 'metadata_timeout' }
+    : { manifest: { infoHash: r.infoHash, files: [{ path: 'Cobalt Journey - 01.mkv', length: 1e9 }] }, deliverySelectedFileIndexes: [0],
+        deliveryWholePackFallback: false, verification: { verdict: 'verified' } }
+  const walk = (items, timedOut, ledger = ORDER) => selectVerifiedRelease({ items, target, settings, ledger, picker, inspectCandidate: inspect(timedOut) })
+  const known = row(1, 'SubsPlease')
+  const weaker = row(2, '')
+  const held = await walk([known, weaker], [known.infoHash])
+  assert.equal(held.ok, false)
+  assert.equal(held.reason, STRONGER_RELEASE_PENDING)
+  assert.equal(held.continuationReason, 'candidate_pool_exhausted')
+  assert.deepEqual(held.attempts.map(attempt => attempt.reason), ['delivery_unavailable', STRONGER_RELEASE_PENDING])
+  const before = await walk([known, weaker], [known.infoHash], WALK)
+  assert.equal(before.result?.item?.infoHash, weaker.infoHash, 'before: the weaker release was delivered')
+  const peer = row(3, 'Erai-raws')
+  const same = await walk([known, peer], [known.infoHash])
+  assert.equal(same.result?.item?.infoHash, peer.infoHash, 'a release of the same standing still delivers')
+  console.log('PASS (b): no weaker release is delivered while a stronger one is unsettled; the same standing still delivers')
+}
+
+// --- B7 MKV over MP4; B8 an earlier revision hidden while its group's later one is alive; B10 an Anime Tosho listing nyaa can
+// vouch for counts as trusted in the order.
+{
+  const { mp4Rank } = await import('../common/modules/seasonal/grab/sortEngine.js')
+  assert.equal(mp4Rank({ title: '[Grp] Show - 01 [720p][AAC].mp4' }), 1)
+  assert.equal(mp4Rank({ title: '[Grp] Show (BD 1280x720) [MP4 Batch]' }), 1)
+  assert.equal(mp4Rank({ title: '[Grp] Show - 01 [1080p].mkv' }), 0)
+  assert.equal(mp4Rank({ title: '[Grp] Show - 01 [1080p]' }), 0, 'an unlisted container counts as MKV')
+  const mp4 = item('[SubsPlease] Cobalt Journey - 01 (1080p).mp4', 1200 * MB, 40)
+  const mkv = item('[Erai-raws] Cobalt Journey - 01 [1080p].mkv', 1300 * MB, 40)
+  assert.equal((await pick([mp4, mkv])).item.infoHash, mkv.infoHash, 'MKV before a smaller MP4 of the same standing')
+  const v1 = item('[SubsPlease] Cobalt Journey - 01 (1080p)', 1300 * MB, 80)
+  const v2 = item('[SubsPlease] Cobalt Journey - 01v2 (1080p)', 1400 * MB, 10)
+  const bothVersions = await pick([v1, v2])
+  assert.equal(bothVersions.item.infoHash, v2.infoHash, 'the later revision, though the earlier has more seeders')
+  assert.ok(!bothVersions.pick.ranked.some(row => row.hash === v1.infoHash), 'the earlier revision is hidden')
+  const v2dead = item('[SubsPlease] Cobalt Journey - 01v2 (1080p)', 1400 * MB, 0)
+  assert.equal((await pick([v1, v2dead])).item.infoHash, v1.infoHash, 'the only live copy stays')
+  const listed = item('[Zxqvw] Cobalt Journey - 01 [1080p]', 1200 * MB, 40, { trusted: false, host: 'nyaa',
+    animetoshoListed: true, guid: 'https://nyaa.si/view/123', link: 'https://nyaa.si/download/123.torrent' })
+  const plain = item('[Qwzxv] Cobalt Journey - 01 [1080p]', 1200 * MB, 40, { trusted: false })
+  const trustRanked = await pick([plain, listed])
+  assert.equal(trustRanked.pick.ranked.find(row => row.hash === listed.infoHash)?.trusted, true, 'the listed row counts as trusted')
+  console.log('PASS B7/B8/B10: MKV over MP4, earlier revisions hidden while a live later one exists, AT listings trusted in the order')
 }

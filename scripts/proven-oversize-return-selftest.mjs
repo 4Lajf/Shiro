@@ -168,7 +168,7 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
   const proven = profiles.filter(([, , body]) => body.includes('provenOversizeReturn: true')).map(([, name]) => name)
   assert.deepEqual(proven, ['all_content_verified_selection_v34'], 'only v34 replays the proven-oversize return')
   assert.ok(profiles.find(([, name]) => name === 'all_content_verified_selection_v34')[2].includes("version: 'verified-selection-v17'"))
-  assert.ok(report.includes('provenSetAsideAttempt(sizeRefusedProven') && report.includes('setAsideDownloadBytes(sizeVerdict'),
+  assert.ok(report.includes('provenSetAsideAttempt(standing, attemptHashes') && report.includes('standingBelowPending(pendingStronger') && report.includes('setAsideDownloadBytes(sizeVerdict'),
     "the report's replay calls the walk's own definitions")
 }
 

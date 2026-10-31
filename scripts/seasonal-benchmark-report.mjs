@@ -202,7 +202,8 @@ const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
 const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
-const { setAsideDownloadBytes, provenSetAsideAttempt } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
+const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptions, standingBelowPending, TRANSIENT_ATTEMPT_REASONS, STRONGER_RELEASE_PENDING } =
+  await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
 // (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
@@ -3985,8 +3986,22 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   }
   const excluded = new Set()
   const attemptHashes = Array.isArray(ledger.attempts) ? ledger.attempts.map(attempt => deliveryHash(attempt?.selected) || '') : []
-  const provenUpTo = (/** @type {number} */ count) => provenReturn && sizeRefusedProven.size
-    ? provenSetAsideAttempt(sizeRefusedProven, attemptHashes.slice(0, count)) : null
+  // v17: the releases whose replayed attempt ended transiently, the replayed pick of every attempt, and whether a weaker delivery
+  // was held back for them (verifiedSelection.js `standingBelowPending`, the one definition both call).
+  /** @type {any[]} */
+  const pendingStronger = []
+  /** @type {any[]} */
+  const replayedResults = []
+  let heldBack = false
+  const standingOpts = sizeOrdersOnly ? standingOptions(target, canonicalStrictAutograbPolicy().settings) : null
+  const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
+    standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+  const provenUpTo = (/** @type {number} */ count) => {
+    if (!provenReturn || !sizeRefusedProven.size) return null
+    const standing = new Map([...sizeRefusedProven].filter(([, entry]) => !weakerThanPending(replayedResults[entry.index])))
+    if (standing.size !== sizeRefusedProven.size) heldBack = true
+    return standing.size ? provenSetAsideAttempt(standing, attemptHashes.slice(0, count)) : null
+  }
   let accepted = null
   let acceptedInspection = null
   let fallback = null
@@ -4084,6 +4099,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       ledgerNow.language, !!profile.confirmListingZeros, ledgerNow.size)
     if (picker.kind !== 'ok') return picker.issues
     const result = picker.result
+    replayedResults[index] = result
     if (index === 0) fullPoolFallbackLanguage = !!(result.ok && result.item?.fallbackLanguage)
     if (!result.ok || !selectedPoolCandidateMatches(result.item, original) ||
         !sameJson(result.pick?.winner, attempt.pick?.winner) ||
@@ -4112,6 +4128,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         }
         inspectedAttempts++
         if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_unconfirmed_existence']
+        if (fallback !== null && weakerThanPending(replayedResults[fallback])) { heldBack = true; fallback = null; fallbackInspection = null }
         // v16: a proven set-aside release beats the unknown-swarm one, and stands in for an unconfirmed pick above the ceiling.
         const proven = fallback !== null || !!result.pick?.sizeFallback || result.pick?.selectedFilesSize?.pending === true
           ? provenUpTo(index + 1) : null
@@ -4212,7 +4229,19 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
         fallbackInspection = priorFallbackInspection
       }
     }
+    // v17: a verified release weaker than one still unsettled is held back, and never becomes the unknown-swarm fallback.
+    if (inspection.decision === 'accepted' && weakerThanPending(result)) {
+      heldBack = true
+      inspection.decision = 'unproven'
+      inspection.reason = STRONGER_RELEASE_PENDING
+    }
+    if (fallback === index && fallback !== priorFallback && weakerThanPending(result)) {
+      heldBack = true
+      fallback = priorFallback
+      fallbackInspection = priorFallbackInspection
+    }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(inspection.reason) && !remeasured) pendingStronger.push(standingRow(result))
     if (privateOut && inspection.reason === 'private_tracker_only') {
       // The walk's own record, rebuilt from the saved torrent and the replayed file selection.
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, target, seenAt: privateOut.seenAt,
@@ -4246,6 +4275,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_accepted']
     }
   }
+  if (accepted === null && fallback !== null && weakerThanPending(replayedResults[fallback])) { heldBack = true; fallback = null; fallbackInspection = null }
   // v16: a walk that delivered nothing counted delivers its proven set-aside release, in place of the unknown-swarm one.
   const proven = accepted === null ? provenUpTo(ledger.attempts.length) : null
   const finalIndex = accepted ?? proven?.index ?? fallback
@@ -4266,10 +4296,13 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     return []
   }
+  // v17: nothing delivered, and a weaker delivery held back for a stronger unsettled release: the walk ends on that.
+  const pendingEnd = !proven && fallback === null && heldBack
   if (proven ? ledger.reason !== 'verified_delivery'
-    : profile.availabilityContinuation && ((fallback !== null && ledger.reason !== 'verified_delivery_availability_unknown') ||
-      (fallback === null && ledger.continuationReason !== null))) return ['delivery_reason_mismatch']
-  const stopReason = proven || fallback !== null ? ledger.continuationReason : ledger.reason
+    : pendingEnd ? ledger.reason !== STRONGER_RELEASE_PENDING
+      : profile.availabilityContinuation && ((fallback !== null && ledger.reason !== 'verified_delivery_availability_unknown') ||
+        (fallback === null && ledger.continuationReason !== null))) return ['delivery_reason_mismatch']
+  const stopReason = proven || fallback !== null || pendingEnd ? ledger.continuationReason : ledger.reason
   const deliveredInspection = proven ? proven.inspection : fallbackInspection
   const finish = expected => {
     if (stopReason !== expected) return ['delivery_reason_mismatch']

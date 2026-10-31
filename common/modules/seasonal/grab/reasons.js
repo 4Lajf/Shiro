@@ -141,6 +141,16 @@ const REASONS = {
       'Older shows often only seed after a request on the tracker, or via Usenet — enable Seasonal → Usenet archives if you have an indexer.'
     ]
   },
+  // The walk held back a weaker release while a stronger one could not be checked yet (verifiedSelection.js v17,
+  // `stronger_release_pending`): nothing was downloaded, and the next poll tries the stronger release again.
+  stronger_release_pending: {
+    label: 'Waiting on a better release',
+    summary: 'A stronger release (a better resolution, SeaDex, your group or a known group) could not be checked yet, so AutoGrab did not settle for a weaker one this time.',
+    steps: [
+      'Its torrent details timed out or its inspection failed. AutoGrab tries it again on the next check, and takes a weaker release only once the stronger one is settled.',
+      'Open the search modal — every release is listed, and you can start one yourself.'
+    ]
+  },
   // Size never refuses a release (pick.js / verifiedSelection.js `sizeOrdersOnly`, 2026-10-31): it only orders them, so no walk
   // or pick ends for size any more. These four codes stay for events recorded before, and their copy says what actually
   // stopped the grab, which was never the size itself: the releases left could not be proven, or one was still being checked.
@@ -468,10 +478,12 @@ export function enqueueCauseInfo (cause) {
  * to a torrent that really completed (statusBridge.js).
  * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
  * @param {'attempt' | 'undeliverable' | null | undefined} [sizeBandHold] `selectVerifiedRelease(...).sizeBandHold`
- * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'nyaa_existence_unconfirmed' | 'delivery_unproven'}
+ * A walk that held a weaker release back for a stronger unsettled one is `stronger_release_pending` (v17).
+ * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'nyaa_existence_unconfirmed' | 'stronger_release_pending' | 'delivery_unproven'}
  */
 export function deliveryWalkFailureReason (walkReason, sizeBandHold = null) {
   if (walkReason === 'existence_unconfirmed') return 'nyaa_existence_unconfirmed'
+  if (walkReason === 'stronger_release_pending') return 'stronger_release_pending'
   if (walkReason !== 'over_size_band') return 'delivery_unproven'
   if (sizeBandHold === 'attempt') return 'size_band_held'
   if (sizeBandHold === 'undeliverable') return 'size_band_held_unchecked'
