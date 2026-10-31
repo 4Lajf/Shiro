@@ -6493,10 +6493,15 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     ['accepted', 'deselected'].includes(torrentSafety.verdict)) {
     const [video] = selectedVideo
     const own = [video.verification?.pathVerification, video.verification?.basenameVerification].filter(Boolean)
+    const readings = [...own, video.verification?.contextualVerification, candidateVerification, manifestVerification]
     const filed = (!uncertainties.length && video.verification?.verdict === 'verified') ||
-      (episodeTitleProof(video.path, target, manifestName || candidate?.title || '') &&
-        [...own, video.verification?.contextualVerification, candidateVerification, manifestVerification].some((reading) => reading?.matchedAlias))
-    if (filed && statesOwnYearOrKind(originalTarget, [candidate?.title, manifestName, video.path])) {
+      (episodeTitleProof(video.path, target, manifestName || candidate?.title || '') && readings.some((reading) => reading?.matchedAlias))
+    // The year or kind separates the target from the work the row names only where that is its validated base work (the row says the
+    // bytes are the franchise's). A row naming another work, beside a name a related work answers to as well (a remake's, an
+    // alternative's), is that work's word against the year the name claims: the row stands.
+    const sharedName = readings.some((reading) => reading?.matchedAlias && relatedAny(originalTarget, (relation) =>
+      titleAny(relation, (title) => canonicalAlias(title).base === canonicalAlias(reading.matchedAlias).base)))
+    if (filed && (prequelAssignment || !sharedName) && statesOwnYearOrKind(originalTarget, [candidate?.title, manifestName, video.path])) {
       conflicts.length = 0
       catalogConflict = { status: 'unavailable', reason: 'stated_identity_over_catalog_filing', anidbAid: reference.proof.anidbAid,
         ...(prequelAssignment ? { baseAnilistId: prequelAssignment.baseAnilistId, baseAnidbAid: prequelAssignment.baseAnidbAid } : {}) }

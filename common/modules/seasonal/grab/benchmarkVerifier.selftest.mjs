@@ -309,6 +309,9 @@ const sourceReference = {
     assert.equal(result.catalogConflict?.reason, 'stated_identity_over_catalog_filing', name)
     assert.equal(result.catalogConflict?.anidbAid, 42, name)
   }
+  // A remake answering to the same name: the year is all that tells them apart, and the row naming another work outweighs it.
+  const remade = { ...film, relatedTitles: [...film.relatedTitles,
+    { id: 9, nodeType: 'ANIME', relationType: 'ALTERNATIVE', format: 'MOVIE', year: 2020, episodes: 1, titles: ['Arbor: Nocturne (2020)'] }] }
   const kindInName = { ...film, title: 'Arbor Movie: Nocturne', english: 'Arbor Movie: Nocturne', rawSearchTitles: ['Arbor Movie: Nocturne'], titles: ['Arbor Movie: Nocturne'] }
   for (const [label, name, options] of [
     ['the name alone', '[Grp] Arbor - Nocturne [1080p]'],
@@ -316,6 +319,7 @@ const sourceReference = {
     ['another kind of work', '[Grp] Arbor - Nocturne [OVA] [1080p]'],
     ['a kind word inside the own catalog name', '[Grp] Arbor Movie - Nocturne [1080p]', { inputTarget: kindInName }],
     ['the series named with the film\'s year', '[Grp] Arbor (2015) [1080p]'],
+    ['a name a remake shares, told apart by the year alone', '[Grp] Arbor - Nocturne (2015) [1080p]', { inputTarget: remade }],
     ['a torrent other than the one listed', '[Grp] Arbor - Nocturne (2015) [1080p]', { manifestHash: 'f'.repeat(40) }]
   ]) {
     const result = filed(name, options)
