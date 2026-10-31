@@ -13,8 +13,7 @@ import { preferenceRank, compareReleaseCandidates, toRankCandidate, markSupersed
 import { sortEngineFromSettings, computeRankScore } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { normalizeTorrentId } from './torrentId.js'
-import { resolveReleaseToTarget } from './resolve.js'
-import { listingContradiction, rowProof } from './pick.js'
+import { judgeRelease } from './identity.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
@@ -147,23 +146,12 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       return { item, reject: 'parse' }
     }
 
-    let resolved = await resolveReleaseToTarget(parsed, target, {
-      seadex: !!(item.seadex || item.seadexBest || item.host === 'seadex'),
-      sourceAnilistId: item.sourceAnilistId,
-      host: item.host,
-      episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title,
-      pubDate: item.pubDate
-    })
-    // The same listing contradiction the picker consults (`listingContradiction`).
-    const contradiction = resolved.ok ? listingContradiction(item, target) : null
-    // And the same proof outside the name (`rowProof`: the release index, SeaDex's listing of the target's own id, or a file
-    // spelling the episode's title), which admits a row its name refuses as the target's episode, as the picker does.
-    const proof = !resolved.ok || contradiction ? rowProof(item, target) : null
-    if (proof) {
-      resolved = { ...resolved, ok: true, episode: Number(target.nextEpisode) || 1, proof }
-    } else if (!resolved.ok || contradiction) {
-      return { item, parsed, reject: contradiction || resolved.reason || 'no_match' }
+    // The one identity judgement the picker asks (`judgeRelease`), with the listing's contradiction alone (the user chooses
+    // here), and the picker's proof outside the name (`rowProof`: the release index, SeaDex's listing of the target's own id, a
+    // file spelling the episode's title), which admits a row its name refuses as the target's episode.
+    const resolved = await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'modal', proof: true })
+    if (!resolved.ok) {
+      return { item, parsed, reject: resolved.reason || 'no_match' }
     }
 
     const parsedForFilter = { ...parsed, episodeNumber: resolved.episode }

@@ -522,6 +522,44 @@ export async function validateAnnounceScrapeReceipt (receipt, expectedHashes, to
   return { ok: true, counts, trackerCounts, reason: null }
 }
 
+/**
+ * Whether a tracker of the torrent's OWN announce list measured it at zero seeders: a listing count of 0 (nyaa's or sukebei's
+ * own tracker), a v1/v2 scrape count of 0, a v3 opentrackr zero (v3 requires the torrent to announce opentrackr), or a 0 from an
+ * own tracker in a v4 or v5 receipt (own = the raw torrent's allowlisted announces). A client-default tracker's zero is not
+ * counted: it answers 0 for any hash it has never seen (validateAnnounceScrapeReceipt). A receipt that cannot be read, or a
+ * torrent-bound one without its torrent, counts as a zero (fail closed). The walk reads it before letting a verified release
+ * whose swarm nobody counted stand against weaker ones (verified-selection-v18).
+ * @param {any} item @param {any[]} receipts @param {Uint8Array | null} [torrentPayload]
+ */
+export async function ownTrackerMeasuredZero (item, receipts, torrentPayload = null) {
+  const hash = String(item?.infoHash || '').trim().toLowerCase()
+  if (!/^[a-f0-9]{40}$/.test(hash) || item?.seeders === 0) return true
+  const payload = torrentPayload instanceof Uint8Array && torrentPayload.byteLength ? torrentPayload : null
+  const own = new Set(payload ? torrentAnnounceFacts(payload)?.publicAnnounces || [] : [])
+  for (const receipt of new Set((Array.isArray(receipts) ? receipts : []).filter(Boolean))) {
+    if (!Array.isArray(receipt.hashes) || !receipt.hashes.includes(hash)) continue
+    if (receipt.version === ANNOUNCE_SCRAPE_VERSION || receipt.version === OPENTRACKR_SCRAPE_VERSION) {
+      if (!payload) return true
+      const result = receipt.version === ANNOUNCE_SCRAPE_VERSION
+        ? await validateAnnounceScrapeReceipt(receipt, [hash], payload)
+        : await validateOpentrackrScrapeReceipt(receipt, [hash], payload)
+      if (!result.ok) return true
+      const zero = receipt.version === OPENTRACKR_SCRAPE_VERSION
+        ? result.counts.get(hash) === 0
+        : [...result.trackerCounts].some(([url, value]) => value === 0 && own.has(url))
+      if (zero) return true
+    } else if (receipt.version === PUBLIC_SCRAPE_VERSION) {
+      const result = await validatePublicScrapeReceipt(receipt, receipt.hashes)
+      if (!result.ok) return true
+      if ([...(result.trackerCounts.get(hash) || new Map())].some(([url, value]) => value === 0 && own.has(url))) return true
+    } else {
+      const result = await validateSeederScrapeReceipt(receipt, receipt.hashes)
+      if (!result.ok || result.counts.get(hash) === 0) return true
+    }
+  }
+  return false
+}
+
 export async function replaySeederScrapeReceipt (receipt, hashes) {
   const result = await validateSeederScrapeReceipt(receipt, hashes)
   if (!result.ok) throw new Error(result.reason)

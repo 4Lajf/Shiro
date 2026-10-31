@@ -8,7 +8,7 @@
  * concrete in-torrent file. That is delivery guidance, not episode proof: the benchmark
  * records it separately and never lets it certify a textually different file.
  */
-import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, titlesOf } from './episodeMapping.js'
+import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, titlesOf, zeroEpisodeTarget } from './episodeMapping.js'
 import { foldAlnum, releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle, unaccountedDerivativeMarker } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
@@ -107,6 +107,16 @@ export function normalizeSeasonalTargetReference (value) {
   const episode = Number(value?.targetEpisode ?? value?.episode ?? value?.nextEpisode)
   if (!Number.isInteger(mediaId) || mediaId <= 0 || !Number.isInteger(episode) || episode < 0) return null
   return { targetMediaId: mediaId, targetEpisode: episode }
+}
+
+/**
+ * The episode numbers a stage asks for: 0 is one (a prologue, a `- 00`), a missing value is not.
+ * @param {unknown} episodes
+ * @returns {number[]}
+ */
+function stagedEpisodeNumbers (episodes) {
+  return [...new Set((Array.isArray(episodes) ? episodes : []).filter((e) => e != null && e !== '').map(Number)
+    .filter((episode) => Number.isInteger(episode) && episode >= 0))]
 }
 
 function runtimeProofString (value, limit = 500) {
@@ -229,6 +239,15 @@ function runtimeProofCalendar (target) {
       ...(['segments', 'parts'].includes(target.episodeTitles.split) ? { split: target.episodeTitles.split } : {}), ...(extras.length ? { extras } : {}),
       ...(Number.isInteger(target.episodeTitles.through) && target.episodeTitles.through > 0 && target.episodeTitles.through <= 100000 ? { through: target.episodeTitles.through } : {}),
       ...(Number.isInteger(target.episodeTitles.unplaced) && target.episodeTitles.unplaced > 0 && target.episodeTitles.unplaced <= 1000 ? { unplaced: target.episodeTitles.unplaced } : {}) }
+    // Where the extra stands among its parent's AniDB specials (`parentSpecialPlace`): the worker reads the same place file.
+    const place = target.episodeTitles.parentSpecialPlace
+    const at = runtimeProofNumber(place?.place, 1)
+    const count = runtimeProofNumber(place?.count, 1)
+    const parentAnilistId = runtimeProofNumber(place?.parentAnilistId, 1)
+    const season = runtimeProofNumber(place?.season, 1)
+    if (Number.isInteger(at) && Number.isInteger(count) && at <= count && count <= 200 && Number.isSafeInteger(parentAnilistId)) {
+      out.episodeTitles.parentSpecialPlace = { parentAnilistId, place: at, count, season: Number.isInteger(season) && season <= 100 ? season : null }
+    }
   }
   const until = runtimeProofInstant(target?.weeklyRelease?.until)
   const weeklyNumbers = (list) => (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000).slice(0, 3)
@@ -389,7 +408,11 @@ export function seasonalDeliveryPlan (target, releaseTitle, opts = {}) {
   const inRun = packRange && Number.isFinite(nextEpisode)
     ? packRange.lo + Math.max(0, nextEpisode - 1)
     : null
-  const wantedEpisodes = inRun != null && inRun <= packRange?.hi
+  // Episode 0 asked for (a prologue, a `- 00` picked by hand) is the file numbered 0, never no episode: an empty list stages
+  // no intent and the worker takes the whole torrent. Only a stated 0 counts (`Number(null)` is 0 too).
+  const wantedEpisodes = zeroEpisodeTarget(target)
+    ? [0]
+    : inRun != null && inRun <= packRange?.hi
     ? [inRun]
     // The picker already resolved this release against one concrete allowed number. Carry it
     // into delivery rather than selecting every alternative (seasonal 01 + mapped 13) from a
@@ -587,7 +610,7 @@ function seasonallySafeFileIndexes (names, indexes, episodes, opts = {}) {
     const derivative = indexes.filter((index) => pathIsDerivativeWork(String(names?.[index] || ''), opts.targetTitles))
     return { selectedFileIndexes: indexes.filter((index) => !derivative.includes(index)), rejectedFileIndexes: derivative }
   }
-  const wanted = new Set((episodes || []).map(Number).filter((episode) => Number.isFinite(episode) && episode > 0))
+  const wanted = new Set(stagedEpisodeNumbers(episodes))
   const selectedFileIndexes = []
   const rejectedFileIndexes = []
   for (const index of indexes) {
@@ -705,6 +728,93 @@ export function seasonalWantedFileSelection (names, episodes, opts = {}) {
  */
 export function seasonalWholePackFallbackIsSafe (selections) {
   return !(selections || []).some((selection) => !!selection?.selectionVetoed)
+}
+
+/** An extra file numbered by its kind alone after the parent's name: `Clannad - S01OVA02`, `Haiyore! Nyaruko-san OVA 1`. */
+const PLACE_NUMBERED = /^(.*?)[\s._-]*(?:S(\d{1,2})[\s._-]*)?(?:OVA|OAD|OAV|SP|Specials?)[\s._-]*0*(\d{1,2})(?:v\d)?$/i
+const PLACE_KIND_WORD = /(?:^|[^a-z])(?:S\d{1,2})?(?:OVA|OAD|OAV|SP|Specials?)(?:[^a-z]|$)/i
+/** A tag group closing a file name (`(BD 1920x1080p AVC FLAC)`, `[A3E1F426]`), or a group's opening it (`[Judas]`). */
+const TAG_GROUPS = /^(?:\s*\[[^\]]*\])+|(?:\s*[[(][^\])]*[\])])+\s*$/g
+
+/**
+ * The one file a one-episode extra's place among its parent's AniDB specials names (`parentSpecialPlace`), in a folder numbering the
+ * parent's extras by place alone (`[Judas] Clannad S1/Extras/[Judas] Clannad - S01OVA01..02`: CLANNAD's second special, Tomoyo-hen, is
+ * `S01OVA02`). Every condition holds, or none is read:
+ * - each file of the run states the parent's own name, an extra kind and a number, and nothing more (no file names another work);
+ * - the folder's other videos are the parent's plain episodes (no kind word); a kind-numbered file under another name sets the folder aside;
+ * - the run numbers 1 to N, once each, N the parent's count of specials;
+ * - every season the path or the file states is the parent's own (`Clannad S2/Extras/S02OVA02` is After Story's, Kyou-hen);
+ * - exactly one folder qualifies.
+ * Returns the file index, else null.
+ *
+ * @param {string[]} names
+ * @param {any} target
+ * @returns {number | null}
+ */
+export function parentSpecialPlaceFile (names, target) {
+  const place = target?.episodeTitles?.parentSpecialPlace
+  if (!place || !(Number(place.place) >= 1) || !(Number(place.count) >= Number(place.place)) || Number(target?.episodes) !== 1 ||
+    Number(target?.nextEpisode) !== 1) return null
+  const parent = relatedOf(target).find((relation) => Number(relation?.id) === Number(place.parentAnilistId))
+  const parentNames = new Set(titlesOf(parent).map(foldAlnum).filter((name) => name.length >= 3))
+  if (!parentNames.size) return null
+  const season = Number(place.season) > 0 ? Number(place.season) : null
+  /** @type {Map<string, number[]>} */
+  const folders = new Map()
+  names.forEach((name, index) => {
+    if (!isVideoFilePath(name)) return
+    const folder = name.slice(0, name.lastIndexOf('/') + 1)
+    folders.set(folder, [...(folders.get(folder) || []), index])
+  })
+  const hits = []
+  for (const [folder, indexes] of folders) {
+    const run = []
+    let foreign = false
+    for (const index of indexes) {
+      const leaf = (filePathSegments(names[index]).at(-1) || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' ')
+      const reading = PLACE_NUMBERED.exec(leaf.replace(TAG_GROUPS, '').trim())
+      // A file naming an extra any other way (`Show OVA 2 - Title`, `Show W OVA 2`) numbers the parent's extras its own way.
+      if (!reading && PLACE_KIND_WORD.test(leaf)) { foreign = true; break }
+      if (!reading) continue
+      if (!parentNames.has(foldAlnum(reading[1]))) { foreign = true; break }
+      run.push({ index, number: Number(reading[3]), season: reading[2] != null ? Number(reading[2]) : null })
+    }
+    if (foreign || !run.length) continue
+    const numbers = run.map(({ number }) => number).sort((a, b) => a - b)
+    if (numbers.length !== Number(place.count) || numbers.some((number, i) => number !== i + 1)) continue
+    const folderSeasons = filePathSegments(folder).flatMap((segment) => {
+      const seasons = explicitDirectorySeasons(segment)
+      return seasons.length === 1 ? seasons : []
+    })
+    const stated = [...folderSeasons, ...run.map(({ season }) => season).filter((value) => value != null)]
+    if (stated.some((value) => value !== season)) continue
+    hits.push(run.find(({ number }) => number === Number(place.place)).index)
+  }
+  return hits.length === 1 ? hits[0] : null
+}
+
+/**
+ * The doubts a place-numbered extra's file (`parentSpecialPlaceFile`) settles: which work the parent's name before the kind and number
+ * means, and so which extra the file is; and which season a package naming several (`Seasons 1-2 + OVAs`) means for an unsuffixed extra,
+ * the place file's folder stating none but the parent's own; and whether a file under the package's notes folder (`Extras/`) is the
+ * extra's, as the parent-pack proofs settle it (`benchmarkVerifier.js` `unproven_extra_marker`). Never a conflict, a numbering, year,
+ * safety or selection doubt.
+ */
+export const PARENT_SPECIAL_PLACE_SETTLES = new Set([
+  ...['unqualified_head', 'extra_identity', 'alias_ownership', 'work_context_identity', 'path_context_identity', 'season_for_unsuffixed_target']
+    .flatMap((doubt) => ['candidate_', 'manifest_', 'selected_file_'].map((scope) => `${scope}unproven_${doubt}`)),
+  'selected_file_unproven_extra_marker',
+  'selected_file_identity_or_episode_unproven'
+])
+
+/**
+ * A proof of a place-numbered extra's file (`parentSpecialPlaceFile`) that keeps no conflict, no unsafe torrent and no doubt the
+ * place does not settle (`PARENT_SPECIAL_PLACE_SETTLES`).
+ * @param {any} proof
+ */
+export function parentSpecialPlaceSettles (proof) {
+  return proof?.verdict === 'verified' || (proof?.verdict === 'ambiguous' && !proof.conflicts?.length &&
+    proof.torrentSafety?.verdict !== 'rejected' && (proof.uncertainties || []).every((doubt) => PARENT_SPECIAL_PLACE_SETTLES.has(doubt)))
 }
 
 /**
@@ -892,6 +1002,13 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         return chosen(own.selectedFileIndexes, [...new Set([...filenameSelection.rejectedFileIndexes, ...own.rejectedFileIndexes])], own)
       }
     }
+    // A one-episode extra no name proves, in its parent's extras folder numbered by place alone (`[Judas] Clannad S1/Extras/... S01OVA02`):
+    // the file at its place among the parent's AniDB specials by air date (`parentSpecialPlaceFile`), when the full oracle keeps no doubt
+    // but which work the parent's name there means (`parentSpecialPlaceSettles`).
+    const placed = !filenameVerified && selectionOpts.extrasTarget && opts.target && opts.candidate ? parentSpecialPlaceFile(names, opts.target) : null
+    if (placed != null && parentSpecialPlaceSettles(proveFiles([placed]))) {
+      return chosen([placed], names.flatMap((name, index) => isVideoFilePath(name) && index !== placed ? [index] : []), { parentSpecialPlace: true })
+    }
     // A multi-episode extra numbered as a run of its own (`Carnival Phantasm/[DB]Carnival Phantasm_-_01`, its specials beside it or in
     // `Extras/`): when the extra's reading proved nothing, the plain numbered selection, of which exactly one file the full oracle
     // proves alone. A one-episode extra keeps its kind's reading: a plain `- 01` beside it is its parent's episode 1; so does any extra in
@@ -967,7 +1084,7 @@ export function seasonalManifestIntentFileSelection (manifest, intent, opts = {}
         continuousPack?.status === 'mapped' ? continuousPack.packEpisode : null, ...countedOnNumbers(opts.target),
         ...(opts.target.weeklyRelease?.counted || []).map((count) => count.number), ...names.filter(isVideoFilePath).flatMap((name) =>
           (packNumberingOffsets(opts.target, names, name) || []).map((offset) => Number(opts.target.nextEpisode) + offset))]
-        .map(Number).filter((value) => Number.isInteger(value) && value > 0))
+        .map(Number).filter((value) => Number.isInteger(value) && (value > 0 || (value === 0 && zeroEpisodeTarget(opts.target)))))
       const hinted = Number(selectionOpts.seasonHint)
       const published = releasePublishedAt(opts.candidate)
       const ownSeason = (segment, season) => season === hinted || ownTitleSeasonNamed(segment, opts.target) === season || partSeason(opts.target, season, published)
@@ -1060,6 +1177,7 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
     selectedFileIndexes: matches.length ? matches : (selectionVetoed ? [] : videoIndexes),
     wholePackFallback: !selectionVetoed && matches.length === 0 && deliveryPlan.wantedEpisodes.length > 0 && videoIndexes.length > 1,
     ...(selectionVetoed ? { selectionVetoed: true } : {}),
+    ...(intentSelection.parentSpecialPlace ? { parentSpecialPlace: true } : {}),
     ...(intentSelection.fileIndexHintStatus !== 'absent' ? { fileIndexHintStatus: intentSelection.fileIndexHintStatus } : {}),
     ...(intentSelection.usedFileIndexHint ? { usedFileIndexHint: true } : {}),
     ...(intentSelection.providerHintRejected ? { providerHintRejected: true } : {})
@@ -1133,7 +1251,7 @@ export function seasonalManifestTargetFileMappings (manifest, intents, opts = {}
         ...(owned.length > 1 ? { fileIndexes: owned } : {}) })
       continue
     }
-    const wanted = [...new Set((intent?.wantedEpisodes || []).map(Number).filter((episode) => Number.isInteger(episode) && episode > 0))]
+    const wanted = stagedEpisodeNumbers(intent?.wantedEpisodes)
     if (!wanted.length) {
       suppressed.push({ ...target, reason: 'missing_wanted_episode' })
       continue

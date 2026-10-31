@@ -7,7 +7,7 @@
 import { acceptCandidate, groupLadder, configuredGroup, groupPreferencesFor, rankingSettings, rankingTarget, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
 import { getSeasonalSettings } from '../settings.js'
-import { resolveReleaseToTarget } from './resolve.js'
+import { judgeRelease } from './identity.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
 import { matchesPreferredResolution, resolutionLadder } from './releaseQuality.js'
@@ -120,16 +120,18 @@ export const SELECTED_FILES_SIZE_VERSION = 'selected-files-size-v1'
  * count, which for a one-episode OVA or special is 1, so an OVA inside a season pack was
  * judged at the whole pack's size. A film target counts as a pack only when the title
  * states more than one film. A torrent whose listing size is already one file's
- * (`sizeMeasuresOneFile`) and an NZB (no file selection: it downloads every file it names)
- * never are. A single episode misread as a pack costs one inspection, never a delivery: its
- * one selected file is its whole size.
+ * (`sizeMeasuresOneFile`) never is, nor an NZB unless its delivery selects files too (`nzb`: the
+ * caller's `usenetFileProof`, under which the NZB screen reads the post's manifest and downloads
+ * only the selection). A single episode misread as a pack costs one inspection, never a delivery:
+ * its one selected file is its whole size.
  *
  * @param {any} c a ranked candidate
  * @param {any} target
+ * @param {{ nzb?: boolean }} [opts]
  * @returns {boolean}
  */
-export function selectedFilesPackCandidate (c, target) {
-  if (!c || c.kind === 'nzb' || sizeMeasuresOneFile(c)) return false
+export function selectedFilesPackCandidate (c, target, { nzb = false } = {}) {
+  if (!c || (c.kind === 'nzb' && !nzb) || sizeMeasuresOneFile(c)) return false
   if (Number(c.episodesCovered) > 1) return true
   if (isFilmTarget(target)) return false
   if (c.releaseEpisode == null) return true
@@ -209,6 +211,19 @@ function releaseStatesPack (c, target) {
  * @param {any} ledger
  * @returns {Set<string>}
  */
+/**
+ * The key a release's selected-files measurement is filed under in the walk's ledgers (`selectedFilesOverBand`,
+ * `selectedFilesVerified`, `selectedFilesBytesPerEpisode`): a torrent's v1 hash, and for an NZB `nzb:` and the hash of the torrent it
+ * posts, else its guid or link. An NZB's measurement never stands for the torrent of the same files, nor the other way round.
+ * @param {any} item
+ */
+export function sizeMeasureKey (item) {
+  const hash = String(item?.infoHash || '').trim().toLowerCase()
+  if (item?.kind !== 'nzb') return hash
+  const id = /^[a-f\d]{40}$/.test(hash) ? hash : String(item?.guid || item?.nzbUrl || item?.link || '').trim().toLowerCase()
+  return id ? `nzb:${id}` : ''
+}
+
 function selectedFilesOverBandHashes (ledger, key = 'selectedFilesOverBand') {
   const list = Array.isArray(ledger?.[key]) ? ledger[key] : []
   return new Set(list.map((hash) => String(hash || '').trim().toLowerCase()).filter(Boolean))
@@ -358,7 +373,7 @@ function oversizeProofTarget (target) {
 
 /**
  * The listing verifier's contradiction of a row the resolver admitted, or null: the one cheap check the modal and (through
- * `listingRefusal`) the search ladder (`hasAcceptableRelease`) and the picker ask after `resolveReleaseToTarget`, before a row
+ * `listingRefusal`) the search ladder (`hasAcceptableRelease`) and the picker ask after `resolveReleaseToTarget` (`judgeRelease`), before a row
  * may stop discovery or be ranked. The delivery check (`verifyBenchmarkTorrentManifest`) carries every contradiction of the listing into its own
  * verdict, so such a row can never deliver; only sibling names on a pack spanning the target's season may be set aside there,
  * by its own files (`resolvedPackageSiblingConflicts`), and that pack is left to that check. Every resolver pre-filter this
@@ -405,7 +420,9 @@ function nonAdultTarget (target) {
  * file list Anime Tosho catalogues for the torrent it posts (`item.listedFiles`, read by the walk's own check:
  * `listedFilesVerdict`), which decides whenever the row carries it; without one, only a single episode's listing `verified` for the
  * target (`listingVerified`) delivers it. `filesPending` (the picker, when the NZB screen will fetch that list before delivery):
- * a row with a hash and no list yet is ranked, and the screen settles it.
+ * a row with a hash and no list yet is ranked, and the screen settles it. Under `usenetFileProof` the screen reads the NZB's own
+ * manifest (nzbManifest.js) first and hands its verdict in as `filesVerdict`; `manifestPending` (AutoGrab, which can fetch the NZB)
+ * ranks a row with no hash as well.
  *
  * An adult-tracker row (`adultTrackerRow`) for a work AniList marks neither adult nor Hentai is refused
  * (`ADULT_TRACKER_UNPROVEN`) unless its listing is `verified` for the target or the release index proves its hash. The sukebei
@@ -415,7 +432,7 @@ function nonAdultTarget (target) {
  *
  * @param {import('./types.js').NyaaItem} item
  * @param {import('./types.js').GrabTarget} target
- * @param {{ filesPending?: boolean, matchedEpisode?: number }} [opts]
+ * @param {{ filesPending?: boolean, manifestPending?: boolean, matchedEpisode?: number, filesVerdict?: string | null }} [opts]
  * @returns {string | null}
  */
 /**
@@ -438,16 +455,20 @@ export function rowProof (item, target) {
   return item?.isBatch !== true && episodeTitleProof(String(item?.title || ''), target) ? 'title' : null
 }
 
-export function listingRefusal (item, target, { filesPending = false, matchedEpisode } = {}) {
+export function listingRefusal (item, target, { filesPending = false, manifestPending = false, matchedEpisode, filesVerdict } = {}) {
   const contradiction = listingContradiction(item, target)
   if (contradiction) return contradiction
   if (adultTrackerRow(item) && nonAdultTarget(target) && !listingVerified(item, target) && !hashProvenRow(target, item?.infoHash)) {
     return ADULT_TRACKER_UNPROVEN
   }
   if (item?.kind !== 'nzb') return null
-  const files = listedFilesVerdict(item, target, matchedEpisode)
+  // `filesVerdict`: the NZB screen's own reading of the post's files (`nzbDeliveryInspection`), which then decides in place of the
+  // listed file list (null: no manifest could be read).
+  const files = filesVerdict !== undefined ? filesVerdict : listedFilesVerdict(item, target, matchedEpisode)
   if (files) return files === 'accepted' ? null : UNREAD_DELIVERY_UNVERIFIED
-  return listingVerified(item, target, true) || (filesPending && /^[a-f\d]{40}$/i.test(String(item.infoHash || ''))) ? null : UNREAD_DELIVERY_UNVERIFIED
+  // `manifestPending`: the screen reads the NZB itself before delivery (AutoGrab), so a row with no hash is ranked too.
+  const readable = /^[a-f\d]{40}$/i.test(String(item.infoHash || '')) || (manifestPending && !!(item.nzbUrl || item.link))
+  return listingVerified(item, target, true) || (filesPending && readable) ? null : UNREAD_DELIVERY_UNVERIFIED
 }
 
 /**
@@ -471,16 +492,8 @@ export async function listForeignMatches (items, target) {
     } catch {
       continue
     }
-    const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, {
-      seadex,
-      sourceAnilistId: item.sourceAnilistId,
-      host: item.host,
-      episodeAddressed: item.episodeAddressed,
-      releaseTitle: item.title,
-      pubDate: item.pubDate
-    })
-    if (!resolved.ok || listingContradiction(item, target)) continue
+    // A scan that only names the miss (`foreign_only`), delivering nothing: the contradiction alone refuses.
+    if (!(await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'foreign' })).ok) continue
     out.push({
       item,
       languageLabel: String(item.languageLabel || 'Non-English')
@@ -517,6 +530,12 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   const acceptSettings = deliverableOnly ? userSettings : rankingSettings(settings)
   const acceptTarget = deliverableOnly ? target : rankingTarget(target)
   const preferredRes = deliverableOnly ? (target.resolution || userSettings.resolution || '') : ''
+  /**
+   * And only on one whose availability and size are known (`ledger.stopOnLiveInBand`, profile v48): its seeders counted and
+   * live (an uncounted swarm is no find; `aliveRank` lets it through), and its size known and at or under the setting (an
+   * unknown size may be anything). Such a row is a lead: the next tier is asked.
+   */
+  const liveInBandOnly = deliverableOnly && ledger.stopOnLiveInBand === true
 
   for (const item of items || []) {
     if (item.kind === 'nzb' && !usenetPickable) continue
@@ -530,9 +549,8 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     } catch {
       continue
     }
-    const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-    const resolved = await resolveReleaseToTarget(parsed, target, { seadex, sourceAnilistId: item.sourceAnilistId, host: item.host, episodeAddressed: item.episodeAddressed, releaseTitle: item.title, pubDate: item.pubDate })
-    if (!resolved.ok || listingRefusal(item, target, { matchedEpisode: Number(resolved.episode) })) continue
+    const resolved = await judgeRelease(item, target, parsed, { gate: 'ladder' })
+    if (!resolved.ok) continue
     if (requireSingle && parseEpisodeField(parsed.episodeNumber).single == null) continue
     const kind = item.kind === 'nzb' ? 'nzb' : 'torrent'
     // Wave C should still run when only dead torrents passed soft filters
@@ -552,6 +570,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     // does a row only an id lead found (`idLead`), which the picker takes after every listed one.
     if (verdict.untrustedLast || item.idLead === true) continue
     if (deliverableOnly && (!mayBeTrusted(item) || (preferredRes && !matchesPreferredResolution(item.title, parsed, preferredRes)))) continue
+    if (liveInBandOnly && !(kind === 'torrent' && Number.isFinite(Number(item.seeders)) && item.seeders != null && Number(item.seeders) > 0)) continue
     // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
     const candidate = toRankCandidate(item, parsedForFilter, {
       target,
@@ -569,7 +588,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     // skip the later waves that might still carry an in-band copy.
     if (settings.autoGrabSize && SIZE_BAND_NAMES.includes(settings.autoGrabSize)) {
       const band = sizeBand(bytesPerEpisode(candidate), episodeMinutesForSize(target), pickSizeBandUnits(ledger))
-      if (band !== 'unknown' && SIZE_BAND_NAMES.indexOf(band) > SIZE_BAND_NAMES.indexOf(settings.autoGrabSize)) continue
+      if ((band !== 'unknown' || liveInBandOnly) && !(SIZE_BAND_NAMES.indexOf(band) >= 0 && SIZE_BAND_NAMES.indexOf(band) <= SIZE_BAND_NAMES.indexOf(settings.autoGrabSize))) continue
     }
     // A row the picker is going to hold must not stop the search. This gate exists to end
     // the cascade early once the episode is in hand, and a closed ladder rung means it is
@@ -697,22 +716,14 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         continue
       }
 
-      const seadex = !!(item.seadex || item.seadexBest || item.host === 'seadex')
-      let resolved = await resolveReleaseToTarget(parsed, target, {
-        seadex,
-        sourceAnilistId: item.sourceAnilistId,
-        host: item.host,
-        episodeAddressed: item.episodeAddressed,
-        releaseTitle: item.title,
-        pubDate: item.pubDate
-      })
-      const refusal = resolved.ok ? listingRefusal(item, target, { filesPending: ledger.nzbFilesPending === true, matchedEpisode: Number(resolved.episode) }) : resolved.reason
       // Proof outside the name (`rowProof`: the release index proves a file of this torrent, or its file names spell the episode's own
       // title) admits a row its name refuses, as the target's episode; every filter below still runs, and such rows rank last.
-      const proof = rowProof(item, target)
-      if (proof && (!resolved.ok || refusal)) {
-        resolved = { ...resolved, ok: true, episode: Number(target.nextEpisode) || 1, proof }
-      } else if (!resolved.ok || refusal) {
+      const judged = await judgeRelease(item, target, parsed, { filesPending: ledger.nzbFilesPending === true,
+        manifestPending: ledger.nzbManifestPending === true, proof: true, gate: 'picker' })
+      const resolved = judged.resolved
+      const refusal = judged.reason
+      const proof = judged.proof || null
+      if (!judged.ok) {
         rejected++
         reasons[refusal] = (reasons[refusal] || 0) + 1
         skips.push({
@@ -1030,9 +1041,15 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    *   (`rawSearchTitles`, or production's `oversizeIdentity`), never the expanded stems.
    *   A caller whose walk reads every pick's manifest may open one more tier after it
    *   (`oversizeWalkProof`, below), where the files are the proof.
-   * - **Usenet is not eligible for the second tier.** An NZB downloads every file it names,
-   *   with no file selection and no manifest verification, so an oversized one would land
-   *   its whole size. Torrents deselect the files they do not need.
+   * - **Usenet enters the size tiers by its files** (`ledger.usenetFileProof`). An NZB is a
+   *   manifest: it names every posted file and its size before anything downloads
+   *   (nzbManifest.js). A caller whose NZB screen reads that manifest, proves the episode by the
+   *   walk's own inspection and downloads only the selected files (verifiedSelection.js
+   *   `screenNzbDelivery`: AutoGrab, and the benchmark from profile v36) passes the flag, and an
+   *   NZB then joins every tier a torrent does: a pack's selection is sized as a torrent pack's,
+   *   a big post comes after every post that fits. Its measurement is filed under its own key
+   *   (`sizeMeasureKey`). Without the flag (older profiles) an NZB stays in band or out, as it
+   *   was recorded: that screen downloaded the whole post.
    * - **Opt-out per call.** `ledger.oversizeFallback === false` restores the strict refusal.
    *   Discovery probes (the cascade's Wave E preflight) pass it so finding only oversized
    *   rows still keeps searching for an in-band one, and historical benchmark profiles
@@ -1083,9 +1100,11 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
    * after the band, the pack tier and the listing-verified oversized rows, ordered like those
    * (smallest first, the one health override). Such a pick is delivered only when the walk's file
    * proof verifies it, exactly as an equally doubtful in-band pack is; the listing gate above
-   * stays the whole proof for every caller that does not walk. NZBs never enter (nothing reads
-   * their files, and an NZB downloads everything), nor do hashless torrents (the walk cannot
-   * attempt them), nor a release whose files the walk already read and did not verify. Nor is
+   * stays the whole proof for every caller that does not walk. An NZB enters only under
+   * `usenetFileProof`, when its files can be read (Anime Tosho's file list by its hash, or the NZB
+   * itself where the caller fetches it, `nzbManifestPending`), and is delivered only on that file
+   * proof; hashless torrents never do (the walk cannot attempt them), nor does a release whose
+   * files were already read and did not verify. Nor is
    * an oversized row excluded on the RAW / non-English pass of a narrowed re-pick
    * (`fallbackLanguageOversize`): there too it comes after the pass's in-band rows.
    */
@@ -1118,6 +1137,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // tier's listing-identity gate (see `selectedFilesVerified` in verifiedSelection.js).
   const manifestVerifiedOver = selectedFilesMeasured ? selectedFilesOverBandHashes(ledger, 'selectedFilesVerified') : new Set()
   const measuredBytes = selectedFilesMeasured ? selectedFilesMeasuredBytes(ledger) : new Map()
+  // Usenet sized and proven by its files (`usenetFileProof`, set only by callers whose NZB screen reads the post's manifest and
+  // downloads the selection): an NZB joins every size tier a torrent does, filed under its own measurement key (`sizeMeasureKey`).
+  const usenetFileProof = ledger.usenetFileProof === true
+  const measureKey = (/** @type {any} */ item) => usenetFileProof ? sizeMeasureKey(item) : String(item?.infoHash || '').trim().toLowerCase()
   let overCeiling = 0
   let sizeMinutes = null
   /** @type {any[][]} */
@@ -1138,7 +1161,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     /** @type {any[]} */
     const oversizedSkips = []
     for (const listed of accepted) {
-      const hash = String(listed.item?.infoHash || '').trim().toLowerCase()
+      const hash = measureKey(listed.item)
       const measuredOver = measuredOverBand.has(hash)
       // A measured row is sized by its measured episode download from here on (one episode, so
       // `episodesCovered: 1`); its listing row (`item`) is untouched.
@@ -1151,7 +1174,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         continue
       }
       oversized.push(c)
-      const pendingPack = packTierEnabled && !measuredOver && selectedFilesPackCandidate(c, target)
+      const pendingPack = packTierEnabled && !measuredOver && selectedFilesPackCandidate(c, target, { nzb: usenetFileProof })
       if (pendingPack) packRows.push(c)
       oversizedSkips.push({
         anilistId: target.anilistId, episode: target.nextEpisode, status: 'skipped',
@@ -1170,16 +1193,19 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     if (!sizeOrdersOnly) skips.push(...oversizedSkips)
     const fallbackRows = oversizeFallback
       ? oversized.filter((c) => {
-        if (c.kind === 'nzb') return false
-        const hash = String(c.item?.infoHash || '').trim().toLowerCase()
+        if (c.kind === 'nzb' && !usenetFileProof) return false
+        const hash = measureKey(c.item)
         return (measuredOverBand.has(hash) && manifestVerifiedOver.has(hash)) || listingVerified(c.item, target)
       })
       : []
-    const walkProofRows = oversizeFallback && ledger.oversizeWalkProof === true
+    // An NZB enters as a torrent does when the screen will read its files: a hash names Anime Tosho's file list of the torrent it
+    // posts, and a caller that fetches the NZB itself (`nzbManifestPending`) reads any NZB's own.
+    const fileReadable = (/** @type {any} */ c) => /^[a-f\d]{40}$/.test(String(c.item?.infoHash || '').trim().toLowerCase()) ||
+      (c.kind === 'nzb' && ledger.nzbManifestPending === true && !!(c.item?.nzbUrl || c.item?.link))
+    const walkProofRows = oversizeFallback && (ledger.oversizeWalkProof === true || usenetFileProof)
       ? oversized.filter((c) => {
-        if (c.kind === 'nzb' || fallbackRows.includes(c)) return false
-        const hash = String(c.item?.infoHash || '').trim().toLowerCase()
-        return /^[a-f\d]{40}$/.test(hash) && !measuredOverBand.has(hash)
+        if ((c.kind === 'nzb' ? !usenetFileProof : ledger.oversizeWalkProof !== true) || fallbackRows.includes(c)) return false
+        return fileReadable(c) && !measuredOverBand.has(measureKey(c.item))
       })
       : []
     if (sizeOrdersOnly) {
@@ -1499,7 +1525,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // under `packSizeBySelectedFiles`. Never on an oversized-fallback pick, which is already
   // taken above the ceiling, nor on a single-episode release, whose listing size is its file.
   const selectedFilesSize = selectedFilesMeasured && !sizeFallbackUsed && sizeMinutes != null &&
-    (packTierUsed || selectedFilesPackCandidate(best, target))
+    (packTierUsed || selectedFilesPackCandidate(best, target, { nzb: ledger.usenetFileProof === true }))
     ? {
         version: SELECTED_FILES_SIZE_VERSION,
         ceiling: sizeCeiling,

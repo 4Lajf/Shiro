@@ -1,14 +1,16 @@
-import { pickAcceptableRelease, listingRefusal } from './pick.js'
-import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts } from './seederScrape.js'
+import { pickAcceptableRelease, listingRefusal, listingVerified, sizeMeasureKey } from './pick.js'
+import { seederAvailability, privateTrackerOnly, privateTrackerHosts, torrentAnnounceFacts, ownTrackerMeasuredZero } from './seederScrape.js'
 import { peerSeedAvailability } from './peerSeed.js'
 import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
-import { compareIdentityPrelude, compareStanding } from './sortEngine.js'
+import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
+import { detectResolution, resolutionLadder } from './releaseQuality.js'
+import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
-import { classifyDeliveryInspection, listedCandidate } from './candidateInspection.js'
+import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in band survives — the smallest live one, or one
@@ -115,7 +117,22 @@ import { nzbVariant } from './nzbVariant.js'
 // the proven set-aside return. Such an attempt reads `stronger_release_pending`, and a walk that delivers nothing for it ends
 // `stronger_release_pending` (its natural ending in `continuationReason`), so the next poll retries the stronger release.
 // Releases of the same standing still deliver.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v17'
+// v18: a verified release whose swarm nobody could count stands (`ledger.uncountedStands`, benchmark profile v40; the owner's
+// rules: unknown seeders count normally, and a proven stronger release is never dropped for a weaker one). The inspection has
+// already asked every allowlisted tracker the torrent or the client announces to (seeder-scrape-v4) and the swarm's peers through
+// the trackers and the DHT (peer-seed-v1). When neither counted a seeder, and no tracker of the torrent's own announce list
+// measured it at zero (`ownTrackerMeasuredZero`; a client-default tracker's zero is no measurement), the release is the walk's
+// unknown-swarm fallback as before, and from v18 it outranks every later release of lower standing (`standingBelowPending`:
+// identity, resolution, last-played group, SeaDex, pinned group, group standing; never size, score or seeders): a weaker release
+// that verifies with a counted swarm is not delivered (`stronger_release_uncounted`), the walk stops and delivers the stronger
+// uncounted one (`verified_delivery_availability_unknown`, `continuationReason` the same reason), and no weaker set-aside release
+// stands in for it at the end of the walk either. A later release of equal or higher standing still wins on its counted swarm.
+// v19 (unproven-stronger's v18 plus the size follow-ups): under `ledger.holdEveryWeaker` (benchmark profile v61) the transient
+// hold covers every release weaker than one whose attempt ended transiently, not only one of lower standing: weaker is ranked
+// below it by the picker's own comparator (`rankedBelowPending`: identity, standing, size order, MKV, score; `standingOrder`, the
+// size preference in megabytes). Only a release the comparator cannot tell from it (a tie) still delivers; the next poll retries
+// the stronger one. v18's uncounted-swarm hold keeps its own standing comparison.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v19'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -127,6 +144,14 @@ export const NZB_FALLBACK_VERSION = 'nzb-fallback-v1'
  * pool holds no NZB of (`deadHashNzbRows`): a nyaa-only row never brought Anime Tosho's NZB of the same files into the pool.
  */
 export const NZB_FALLBACK_DEAD_HASH_VERSION = 'nzb-fallback-v2'
+/**
+ * v1 with the files screen (profile v36, branch-only; `usenetFileProof`): it reads each post's files as the walk reads a torrent's
+ * (`nzbDeliveryInspection`), so an NZB downloads its selected files only, is sized by them, and one above the size preference is
+ * ordered after every post that fits instead of being excluded.
+ */
+export const NZB_FALLBACK_FILES_VERSION = 'nzb-fallback-files-v1'
+/** v2's dead-hash lookups with the files screen of `NZB_FALLBACK_FILES_VERSION` (the merged profile). */
+export const NZB_FALLBACK_DEAD_HASH_FILES_VERSION = 'nzb-fallback-v2-files-v1'
 /**
  * Dead torrents whose Anime Tosho record one fallback asks for. Measured on the 696 dead-swarm shows of integ-1b270bf1: the proven NZB
  * was the first uncovered dead hash for 5 of the 7 shows it reaches, the 2nd and 6th for the others.
@@ -266,6 +291,63 @@ export function applySelectedFilesSize (decision, reason, verdict, unmeasuredRef
 export const TRANSIENT_ATTEMPT_REASONS = Object.freeze(['delivery_unavailable'])
 /** The walk's outcome for a release held back while a stronger one is unsettled (v17, `sizeOrdersOnly`). */
 export const STRONGER_RELEASE_PENDING = 'stronger_release_pending'
+/** The walk's outcome for a verified release weaker than a stronger one whose swarm nobody could count (v18, `uncountedStands`). */
+export const STRONGER_RELEASE_UNCOUNTED = 'stronger_release_uncounted'
+
+/**
+ * v18: whether a verified release whose swarm no tracker or peer counted stands against weaker releases: no tracker of its own
+ * announce list measured it at zero (seederScrape.js `ownTrackerMeasuredZero`, over the inspection's receipt and the picker's).
+ * The one definition the walk and the strict report's replay both call.
+ * @param {any} item the pick's row
+ * @param {any[]} receipts the attempt's tracker receipts
+ * @param {Uint8Array | null} torrentPayload the inspected raw torrent
+ */
+export async function uncountedSwarmStands (item, receipts, torrentPayload) {
+  return !await ownTrackerMeasuredZero(item, receipts, torrentPayload)
+}
+
+/**
+ * The vertical resolution a release states: a tier the parse or the title names (detectResolution), else a frame size such as
+ * `1920x1080`, else a tier glued to other words (`[BD_1080p]`, which `\b1080p\b` misses). 0 when it states none.
+ * @param {any} row a standing row (`title`, `parsed`)
+ */
+function statedHeight (row) {
+  const tier = detectResolution(row?.title, row?.parseObject || row?.parsed)
+  if (tier) return Number(tier)
+  const title = String(row?.title || '')
+  const frame = title.match(/(?:^|[^0-9])\d{3,4}\s*[x×]\s*(\d{3,4})(?![0-9])/i)
+  if (frame) return Number(frame[1])
+  const glued = title.match(/(?:^|[^0-9a-z])(2160|1080|720|576|540|480)[pi](?![0-9a-z])/i)
+  return glued ? Number(glued[1]) : 0
+}
+
+/**
+ * v18: true when `row` (a release that verified with a counted swarm) is weaker than `uncounted` (the standing uncounted
+ * fallback) on identity or standing (`standingBelowPending`), each row read with the resolution its name states. The
+ * comparator's resolution term reads a tier word only (`1080p`), so a frame size (`1920x1080`) or a glued tier (`[BD_1080p]`)
+ * read as no resolution and group standing decided alone: a named 720p MP4 held a no-name `(1920x1080 HEVC2 AAC) (Batch)`
+ * (replay of cabe6132), and Soredemo's `[Hi10]_..._[BD_1080p]` lost to Anime-Koi's 720p. The stated resolution is handed to the
+ * comparator as the row's parse, so the owner's order (resolution above group standing) holds with every other term as it
+ * was. And it is held only when both names state a resolution and the counted one's is no better (by the preferred
+ * resolution's ladder, else the higher): a name that states none may hide a better file (Naruto Shippuden Movie 2 `Bonds`
+ * held a `(1920x1080)` file, Yu-Gi-Oh! SEVENS `1-92 All Episodes` a `[BD 1080p]` one), and a stated better resolution is not
+ * traded for an uncounted lower one on a term above it (Kengan Ashura Part 2: the extras-entry term ranked an exact-title 720p
+ * MP4 above VARYG's 1080p WEB-DL of the same episodes, recorded walks of full-d4dac591).
+ * @param {any} uncounted standing row @param {any} row standing row @param {any} opts `standingOptions`
+ */
+export function belowUncounted (uncounted, row, opts) {
+  const heightUncounted = statedHeight(uncounted)
+  const heightRow = statedHeight(row)
+  if (!heightUncounted || !heightRow) return false
+  const ladder = resolutionLadder(opts?.target?.resolution || opts?.settings?.resolution)
+  const rank = (/** @type {number} */ height) => ladder.length ? (ladder.includes(String(height)) ? ladder.indexOf(String(height)) : ladder.length) : -height
+  if (rank(heightRow) < rank(heightUncounted)) return false
+  const stated = (/** @type {any} */ r) => {
+    const height = statedHeight(r)
+    return height ? { ...r, parseObject: { ...(r?.parseObject || {}), video_resolution: `${height}p` } } : r
+  }
+  return standingBelowPending([stated(uncounted)], stated(row), opts)
+}
 
 /**
  * The standing a delivery is compared on (v17): a pick result's row with its parse, as the comparator reads it.
@@ -298,6 +380,40 @@ export function standingOptions (target, settings) {
  */
 export function standingBelowPending (pending, row, opts) {
   return pending.some(stronger => (compareIdentityPrelude(stronger, row, opts) || compareStanding(stronger, row, opts)) < 0)
+}
+
+/**
+ * The row the picker's comparator reads (`toRankCandidate`) for a pick result, for the hold of v19.
+ * @param {any} result a picker result (`item`, `parsed`)
+ * @param {any} target
+ */
+export function rankRow (result, target) {
+  return toRankCandidate(result?.item, result?.parsed, { target })
+}
+
+/**
+ * The comparator options the v19 hold ranks under: the picker's own for an unattended pick (`standingOrder`, the size
+ * preference in the owner's megabytes, the user's sort engine and trust order) plus the mission's group signals.
+ * @param {any} target
+ * @param {any} settings
+ */
+export function rankOptions (target, settings) {
+  const standing = standingOptions(target, settings)
+  return { ...standing, sortEngine: sortEngineFromSettings(settings), trustedFirst: settings?.trustedFirst !== false,
+    preferredSizeBand: settings?.autoGrabSize || '', sizeBandUnits: 'megabytes', standingOrder: true }
+}
+
+/**
+ * True when some release whose attempt ended transiently (`pending`, `rankRow`s) is ranked strictly above `row` by the
+ * picker's comparator: `row` is weaker, and delivering it would take a weaker release while a stronger one is unsettled
+ * (v19, `holdEveryWeaker`). A tie is no weaker. The one definition the walk and the strict report's replay both call.
+ *
+ * @param {any[]} pending
+ * @param {any} row
+ * @param {any} opts `rankOptions`
+ */
+export function rankedBelowPending (pending, row, opts) {
+  return pending.some(stronger => compareReleaseCandidates(stronger, row, opts) < 0)
 }
 
 /**
@@ -534,13 +650,25 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   /** @type {any[]} */
   const pendingStronger = []
   let heldBack = false
-  const standingOpts = sizeOrdersOnly ? standingOptions(target, settings) : null
+  // v18: a verified release nobody could count stands against weaker ones (see VERIFIED_SELECTION_VERSION).
+  const uncountedStands = ledger.uncountedStands === true
+  const standingOpts = sizeOrdersOnly || uncountedStands ? standingOptions(target, settings) : null
+  // v19 (`holdEveryWeaker`): every release ranked below an unsettled one is held, not only one of lower standing.
+  const holdEveryWeaker = sizeOrdersOnly && ledger.holdEveryWeaker === true
+  const rankOpts = holdEveryWeaker ? rankOptions(target, settings) : null
+  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
-    standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+    (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)
+      : standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts))
+  // v18: true when the unknown-swarm fallback stands and ranks strictly above `pickResult` on identity or standing.
+  let unknownStands = false
+  const weakerThanUncounted = (/** @type {any} */ pickResult) => unknownStands && !!unknownFallback && !weakerThanPending(unknownFallback.result) &&
+    belowUncounted(standingRow(unknownFallback.result), standingRow(pickResult), standingOpts)
   const provenSetAside = () => {
     if (!provenReturn || !sizeRefusedProven.size) return null
-    const standing = new Map([...sizeRefusedProven].filter(([, entry]) => !weakerThanPending(attempts[entry.index].result)))
-    if (standing.size !== sizeRefusedProven.size) heldBack = true
+    const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(attempts[entry.index].result))
+    const standing = new Map(candidates.filter(([, entry]) => !weakerThanPending(attempts[entry.index].result)))
+    if (standing.size !== candidates.length) heldBack = true
     return standing.size ? provenSetAsideAttempt(standing, attempts.map(attempt => candidateHash(attempt.result?.item) || '')) : null
   }
   /** The set-aside proven release as the walk's delivery, in place of the ending `continuationReason`; null when there is none. */
@@ -715,13 +843,23 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     // v17: a verified release weaker than one still unsettled is not delivered this poll.
     const holdForStronger = sized.decision === 'accepted' && weakerThanPending(result)
     if (holdForStronger) heldBack = true
-    const decision = holdForStronger ? 'unproven' : sized.decision
-    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : sized.reason
+    // v18: nor is one weaker than a verified release nobody could count that stands.
+    const holdForUncounted = sized.decision === 'accepted' && !holdForStronger && weakerThanUncounted(result)
+    const decision = holdForStronger || holdForUncounted ? 'unproven' : sized.decision
+    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : holdForUncounted ? STRONGER_RELEASE_UNCOUNTED : sized.reason
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
       ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
     if (attemptReason === 'private_tracker_only') {
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
       if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
+    }
+    if (holdForUncounted) {
+      // Every later pick ranks below this one, so the walk stops and delivers the stronger uncounted release, as the end of the
+      // walk would (a stronger proven set-aside release still comes first).
+      const proven = provenDelivery(STRONGER_RELEASE_UNCOUNTED, null)
+      if (proven) return proven
+      return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
+        initialResult: firstResult ?? null, terminalResult: null, continuationReason: STRONGER_RELEASE_UNCOUNTED, sizeBandHold, privatelyAvailable }
     }
     if (!sizeOrdersOnly && attemptHoldsSizeBand(result.pick?.sizeFallback, attemptReason, result.pick?.selectedFilesSize?.pending === true)) {
       holdSizeBand = true
@@ -744,9 +882,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     }
     if (pendingAvailability && !refusedForSize && !unknownFallback) {
       if (weakerThanPending(result)) heldBack = true
-      else unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
+      else {
+        unknownFallback = { result, inspection, finalAttemptIndex: attempts.length - 1 }
+        unknownStands = uncountedStands && await uncountedSwarmStands(result.item,
+          [inspection?.seederScrape, result.item?.seederScrape], inspection?.preparedPayload ?? null)
+      }
     }
-    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(standingRow(result))
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(pendingRowOf(result))
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
     // Only an inspected manifest teaches us about naming similarity. Missing metadata and a measured dead swarm do not implicate a
     // different torrent's file identity, so those failures retain the ordinary ranking order.
@@ -799,13 +941,21 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  * The listing an NZB's deletion check asks about is its own `sourceNyaaUrl`, else that of the pool's torrent with its hash
  * (`nzbSourceListed`; `sourceListings`, by default `nzbSourceListings(items)`).
  *
+ * v2 (`ledger.usenetFileProof`, nzb-fallback-v2): an NZB is a manifest, and the screen reads it as the walk reads a torrent's. The
+ * post's own file list (`fetchNzbManifest(item)`: nzbManifest.js `nzbManifest`, or null; AutoGrab fetches the NZB), else Anime
+ * Tosho's file list of the torrent it posts, goes through the walk's inspection (`nzbDeliveryInspection`), which decides the proof
+ * and the file selection; the delivery downloads that selection (`item.nzbSelection`), never the whole post. The selection is sized
+ * as a torrent pack's (`nzbSelectionSizeVerdict`): above the ceiling the post is refused `over_size_band` but stays in the pool,
+ * filed as measured above it, so it is offered again only by the picker's oversized tiers, after every post that fits. A post whose
+ * content is only archive parts is proven by the archive set's own name alone, as a single episode's file name would prove it.
+ *
  * @param {{ items: any[], target: any, settings: any, initialResult: any, ledger?: any,
  *   confirmExists: (item: any) => Promise<any>, fetchListedFiles?: ((item: any) => Promise<any>) | null, picker?: Function,
- *   sourceListings?: Map<string, string> | null }} opts
+ *   sourceListings?: Map<string, string> | null, fetchNzbManifest?: ((item: any) => Promise<any>) | null }} opts
  * @returns {Promise<{ ok: boolean, reason: string | null, result: any, items: any[], attempts: any[], terminalResult: any }>}
  */
 export async function screenNzbDelivery ({ items, target, settings, initialResult, ledger = {}, confirmExists, fetchListedFiles = null, picker = pickAcceptableRelease,
-  sourceListings = null }) {
+  sourceListings = null, fetchNzbManifest = null }) {
   if (typeof confirmExists !== 'function') throw new TypeError('confirmExists is required')
   let pool = Array.isArray(items) ? items : []
   const titles = pool.map((item) => item?.title)
@@ -819,20 +969,58 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
   const fullPoolFallbackLanguage = !!(initialResult?.ok && initialResult.item?.fallbackLanguage)
   // The one re-pick ledger the walk and the report's replay build (`repickLedger`), for a narrowed pool.
   const narrowedLedger = repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
+  // v2 (`usenetFileProof`): the post's files decide, as a torrent's do in the walk (see `nzbDeliveryInspection`). A post refused for
+  // the size of its selection stays in the pool, filed as measured above the ceiling, so only the oversized tiers can still take it.
+  const fileProof = ledger?.usenetFileProof === true
+  /** @type {Map<string, any>} the manifest read for each post (`sizeMeasureKey`), so a re-pick never fetches it again */
+  const manifests = new Map()
+  /** @type {Map<string, number | null>} posts refused for their selection's size: measured bytes per episode */
+  const sizeRefused = new Map()
+  /** @type {Set<string>} of those, the ones whose files verified */
+  const sizeRefusedVerified = new Set()
+  const repick = () => picker(pool, target, settings, !sizeRefused.size ? narrowedLedger
+    : repickLedger(ledger, { narrowed: true, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize, overBand: sizeRefused.keys(),
+      overBandVerified: sizeRefusedVerified,
+      overBandBytes: new Map([...sizeRefused].filter(([, bytes]) => Number.isFinite(bytes))) }))
   while (result?.ok && result.item?.kind === 'nzb') {
     if (attempts.length >= MAX_DELIVERY_ATTEMPTS) {
       return refused('delivery_attempt_limit')
     }
     // Nothing downloads an NZB's files before delivery: Anime Tosho's file list of the torrent it posts must prove the target, or
     // without one its listing (`listingRefusal`), each read with its group's rows of the listing the pick ranked, as the torrent walk
-    // reads them (`listedCandidate`); a refused one alone leaves the pool and the pick moves on.
+    // reads them (`listedCandidate`); a refused one alone leaves the pool and the pick moves on. Under v2 the NZB's own manifest
+    // (`fetchNzbManifest`) is read first.
     const row = result.item
-    const listedFiles = !row.listedFiles && await Promise.resolve().then(() => fetchListedFiles?.(row)).catch(() => null)
+    const key = sizeMeasureKey(row)
+    if (fileProof && fetchNzbManifest && !manifests.has(key)) {
+      manifests.set(key, await Promise.resolve().then(() => fetchNzbManifest(row)).catch(() => null) || null)
+    }
+    const manifest = fileProof ? manifests.get(key) || null : null
+    const listedFiles = !manifest && !row.listedFiles && await Promise.resolve().then(() => fetchListedFiles?.(row)).catch(() => null)
     result = { ...result, item: listedCandidate(listedFiles ? { ...row, listedFiles } : row, titles) }
-    const refusal = listingRefusal(result.item, target, { matchedEpisode: result.pick?.winner?.matchedEpisode })
+    const matchedEpisode = result.pick?.winner?.matchedEpisode
+    const files = fileProof ? nzbDeliveryInspection(result.item, target, { matchedEpisode, manifest }) : undefined
+    let refusal = listingRefusal(result.item, target, { matchedEpisode, ...(fileProof ? { filesVerdict: files?.verdict ?? null } : {}) })
+    // The selection a proven post downloads, measured as the walk measures a pack's (`selectedFilesSizeVerdict`).
+    const sizeVerdict = files && !refusal ? nzbSelectionSizeVerdict(result.pick?.selectedFilesSize, files) : null
+    // Under `sizeOrdersOnly` a selection nobody could measure keeps the post's own outcome, as in the walk.
+    const sized = sizeVerdict ? applySelectedFilesSize('accepted', 'nzb_delivery', sizeVerdict, ledger?.sizeOrdersOnly !== true) : null
+    if (sized?.sizeRefused) {
+      // Never excluded for size: a post measured above the ceiling once is offered again only by the oversized tiers.
+      if (sizeRefused.has(key)) refusal = 'repeated_candidate'
+      else {
+        attempts.push({ result, decision: 'rejected', reason: 'over_size_band', existence: null, files: nzbFilesRecord(files), selectedFilesSize: sizeVerdict })
+        sizeRefused.set(key, sizeVerdict.status === 'over_band' ? sizeVerdict.bytesPerEpisode ?? null : null)
+        if (files.verdict === 'accepted') sizeRefusedVerified.add(key)
+        result = await repick()
+        continue
+      }
+    }
     const existence = refusal ? null : await existenceOf(confirmExists, sourced(result.item))
     const gate = refusal ? { decision: 'rejected', reason: refusal } : nyaaExistenceAttemptOutcome(existence)
-    attempts.push({ result, decision: gate?.decision || 'accepted', reason: gate?.reason || 'nzb_delivery', existence })
+    if (!refusal && files?.verdict === 'accepted') result = { ...result, item: { ...result.item, nzbSelection: nzbSelectionOf(files) } }
+    attempts.push({ result, decision: gate?.decision || 'accepted', reason: gate?.reason || 'nzb_delivery', existence,
+      ...(files ? { files: nzbFilesRecord(files) } : {}), ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
     if (!gate) return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
     if (gate.reason === NYAA_EXISTENCE_UNCONFIRMED_REASON) {
       return refused(NYAA_EXISTENCE_UNCONFIRMED_REASON)
@@ -843,7 +1031,7 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     // A screen ending on a listing refusal ends for that reason, not a deletion.
     if (pool.length === before) return refused(refusal || 'repeated_candidate')
     if (!pool.length) return refused(refusal || 'candidate_pool_exhausted')
-    result = await picker(pool, target, settings, narrowedLedger)
+    result = await repick()
   }
   if (!result?.ok || !result.item) {
     const last = attempts.at(-1)
@@ -851,6 +1039,69 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
       result: null, items: pool, attempts, terminalResult: result ?? null }
   }
   return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
+}
+
+/**
+ * The delivery check of a Usenet post by its files (the NZB screen's v2), or null when no file list can be read:
+ *   - the NZB's own manifest (`manifest`, nzbManifest.js) when the caller read it, else Anime Tosho's file list of the torrent the
+ *     post mirrors (`listedFilesManifest`): the walk's inspection of those files (`nzbFilesInspection`) decides the verdict and the
+ *     selection, exactly as for an inspected torrent;
+ *   - a post whose content is only archive parts (`manifest.archive`) hides its file names: only the set's own name can prove it,
+ *     read as a single episode's file name (`listingVerified` with `single`), and it downloads whole. An obfuscated or batch-named
+ *     set stays unproven.
+ * @param {any} item
+ * @param {any} target
+ * @param {{ matchedEpisode?: any, manifest?: any }} [opts]
+ * @returns {null | { source: 'nzb' | 'listed' | 'archive', verdict: string, inspection: any, manifest: any }}
+ */
+export function nzbDeliveryInspection (item, target, { matchedEpisode = item?.matchedEpisode, manifest = null } = {}) {
+  if (manifest?.archive) {
+    const proven = !!manifest.archive.name && listingVerified({ ...item, title: manifest.archive.name, isBatch: false }, target, true)
+    return { source: 'archive', verdict: proven ? 'accepted' : 'unproven', inspection: null, manifest }
+  }
+  const own = manifest?.files?.length ? manifest : null
+  const files = own || listedFilesManifest(item)
+  if (!files) return null
+  const { verdict, inspection } = nzbFilesInspection(item, target, files, matchedEpisode)
+  return { source: own ? 'nzb' : 'listed', verdict, inspection, manifest: own }
+}
+
+/**
+ * The selected-files size verdict of a proven post (`nzbDeliveryInspection`) against the pick's `selectedFilesSize` policy, as the walk
+ * measures a torrent pack's (`selectedFilesSizeVerdict`); an archive set is its whole size. null without a policy.
+ * @param {any} policy
+ * @param {any} files
+ */
+export function nzbSelectionSizeVerdict (policy, files) {
+  if (!policy || typeof policy !== 'object' || !files) return null
+  if (files.source !== 'archive') return selectedFilesSizeVerdict(policy, inspectionFileSelection(files.inspection))
+  const bytes = Number(files.manifest?.archive?.bytes)
+  const want = SIZE_BAND_NAMES.indexOf(policy.ceiling)
+  if (want < 0 || !(bytes > 0)) return { status: 'unmeasured', pending: policy.pending === true }
+  const band = sizeBand(bytes, policy.episodeMinutes, policy.units)
+  const index = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (band))
+  return { status: index >= 0 && index <= want ? 'in_band' : 'over_band', pending: policy.pending === true, bytes, alwaysDownloadedBytes: 0,
+    episodesDelivered: 1, bytesPerEpisode: bytes, band }
+}
+
+/**
+ * What a delivery of a proven post downloads (`item.nzbSelection`): the leaf names of the selected files, which the downloader maps
+ * onto the NZB it fetches (nzbManifest.js `nzbSelectionByNames`), or the whole archive set.
+ * @param {any} files `nzbDeliveryInspection`
+ */
+function nzbSelectionOf (files) {
+  if (files.source === 'archive') return { source: 'archive', files: [], archive: true }
+  const paths = files.inspection.manifest.files
+  return { source: files.source, archive: false,
+    files: files.inspection.deliverySelectedFileIndexes.map((/** @type {number} */ index) => String(paths[index]?.path || '').split('/').at(-1)) }
+}
+
+/** The screen's record of a post's file check: where the files came from, the verdict and the selected paths. */
+function nzbFilesRecord (files) {
+  const paths = files.inspection?.manifest?.files || []
+  return { source: files.source, verdict: files.verdict,
+    selected: files.source === 'archive' ? [String(files.manifest?.archive?.name || '')]
+      : (files.inspection?.deliverySelectedFileIndexes || []).map((/** @type {number} */ index) => String(paths[index]?.path || '')) }
 }
 
 /** Torrent-walk endings an NZB of the pool may still answer: the walk ran out of torrents it could deliver. */
@@ -866,13 +1117,15 @@ const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsa
  * posting a torrent the walk proved wrong, unsafe or deleted stays out. Returns the screen's result, or null when nothing applies.
  *
  * @param {{ walk: any, items: any[], target: any, settings: any, ledger?: any, confirmExists: Function, fetchListedFiles?: Function | null,
- *   fullPoolResult?: any, picker?: Function }} opts
+ *   fullPoolResult?: any, picker?: Function, fetchNzbManifest?: Function | null }} opts
  */
 export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
-  picker = pickAcceptableRelease, deadHashes = [], lookupHash = null }) {
+  picker = pickAcceptableRelease, deadHashes = [], lookupHash = null, fetchNzbManifest = null }) {
   if (!walk || walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))) return null
-  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it.
-  if (walk.reason === 'over_size_band' && walk.sizeBandHold !== 'undeliverable') return null
+  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it. Through v1 a walk the
+  // size preference ended without any hold stayed out too; under `usenetFileProof` no torrent worked there, and a post is sized and
+  // ranked by its own files, so only the attempt's hold keeps Usenet out.
+  if (walk.reason === 'over_size_band' && (ledger?.usenetFileProof === true ? walk.sizeBandHold === 'attempt' : walk.sizeBandHold !== 'undeliverable')) return null
   const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
     .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
   // v2: the NZBs Anime Tosho posted of the dead torrents the pool holds none of (`deadHashNzbRows`), screened like the pool's own. A
@@ -894,7 +1147,7 @@ export async function screenNzbFallback ({ walk, items, target, settings, ledger
   if (!initialResult?.ok || initialResult.item?.kind !== 'nzb') return ended(initialResult?.reason || 'no_acceptable_release', initialResult ?? null)
   // The screened pool holds NZBs only; their torrents' nyaa listings come from the whole pool.
   const screen = await screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker,
-    sourceListings: nzbSourceListings(pool) })
+    sourceListings: nzbSourceListings(pool), fetchNzbManifest })
   return lookup.asked ? { ...screen, added } : screen
 }
 

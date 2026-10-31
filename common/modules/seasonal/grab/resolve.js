@@ -1015,23 +1015,27 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const catalogSeason = otherSeason && (Number(target.seasonHint) > 0
     ? catalogOwnSeason(target, releaseSeason, single) : releaseSeason > 1 && releaseSeason === targetInstallment(target))
   // `Gintama Season 8 | Gintama.` for `Gintama.` (AniList's fourth season, TVDB's eighth): the season the target's own TVDB mapping gives
-  // it stands for its own only where the row is tied to this very entry apart from its season word: SeaDex lists it under the target's
-  // id (`seadexPinned`), or it names the target by an own title of its, punctuation and all, that no related work bears, and names no
-  // related work (`namesExactOwnTitle`). TVDB counts specials and side series as seasons and splits cours its own way, so its number
-  // alone proves nothing. A number the line states must fit the target's run under that season; no related work may answer to a name of
-  // that season nor own a name keyed to it. A season mapping of 1 (TVDB numbering on) is the continuous-numbering waivers' above. The
-  // files still prove the episode.
+  // it stands for its own only where the line names the target by an own title of its, punctuation and all, that no related work bears,
+  // and names no related work (`namesExactOwnTitle`). TVDB counts specials and side series as seasons and splits cours its own way, so its
+  // number alone proves nothing. A number the line states must fit the target's run under that season; no related work may answer to a
+  // name of that season nor own a name keyed to it. A season mapping of 1 (TVDB numbering on) is the continuous-numbering waivers' above.
+  // The files still prove the episode.
+  //
+  // A row SeaDex lists under the target's own id (`seadexPinned`) is this entry whatever season its name states: groups number seasons
+  // their own way (`[Sylvar] Gintama S10 E01-E12` for AniList's `Gintama.: Shirogane no Tamashii-hen`, `Monogatari (Season 10)` for `Zoku
+  // Owarimonogatari`). The pin settles the work, not the file: the walk proves the episode from the torrent's files, and the verifier's
+  // own season and sibling doubts stand unless SeaDex's listing names that very file (`seadexProvenFileIndex`).
   const mappedSeason = Number(target.mappedSeason)
   const mappedFrom = Number(target.mappedEpisode) || 1
   const statesInMappedRun = (n) => n == null || (n >= 1 && n <= Number(target.episodes)) || (n >= mappedFrom && n < mappedFrom + Number(target.episodes))
   const mappedSeasonOwn = otherSeason && mappedSeason > 1 && releaseSeason === mappedSeason && releaseStatesSeason && !span &&
-    (seadexPinned || namesExactOwnTitle(release, target)) && Number(target.episodes) > 0 &&
+    namesExactOwnTitle(release, target) && Number(target.episodes) > 0 &&
     statesInMappedRun(field.single) && statesInMappedRun(field.lo) && statesInMappedRun(field.hi) &&
     !relatedOf(target).some((relation) => titlesOf(relation).some((title) => [explicitSeasonFromTitle(title), seasonTokenFromReleaseTitle(title)].includes(mappedSeason))) &&
     !(target.aliasOwners || []).some((owner) => Number(owner?.id) !== Number(target.anilistId) && Number(String(owner?.key || '').split('|')[1]) === mappedSeason)
   if (otherSeason && !noOwnNumberingForSeason && (!partAligned || releaseStatesSeason) && !spanCoversTarget && (!episodeIdMatched || seasonIsExplicit) &&
       !romanIsName && !arabicIsName && !brandDigitIsName && !seasonDigitIsName && !seasonNamesInstallment && !seasonStandsInForPart &&
-      !seasonOneNumbersContinuously && !aliasOwnsSeason && !ownTitleSeasonOneWaived && !seasonWordsAreName && !catalogSeason && !mappedSeasonOwn) {
+      !seasonOneNumbersContinuously && !aliasOwnsSeason && !ownTitleSeasonOneWaived && !seasonWordsAreName && !catalogSeason && !mappedSeasonOwn && !seadexPinned) {
     // The season gate finally says so. Until now `SkipReason` had no season word at all, so a season mismatch was reported as
     // `wrong_episode` and the defect was invisible from inside the resolver — the reason every measurement of it had to come from a
     // checker re-deriving season independently.

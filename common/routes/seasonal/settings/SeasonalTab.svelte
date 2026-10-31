@@ -135,6 +135,23 @@
   </div>
 </SettingCard>
 
+{#if !SUPPORTS.isAndroid}
+  <SettingCard title="Identity API" description="Let other programs on this computer ask AutoGrab's matcher whether a release is a given episode of an anime (by AniList, MAL or AniDB id): POST or GET http://127.0.0.1:41595/identity. Local only; off by default.">
+    <div class="custom-switch fit-content">
+      <input
+        type="checkbox"
+        id="seasonal-identity-api"
+        checked={!!settings.seasonal.identityApi?.enabled}
+        on:change={(e) => {
+          settings.seasonal.identityApi = { ...(settings.seasonal.identityApi || {}), enabled: e.currentTarget.checked }
+          persist()
+        }}
+      />
+      <label for="seasonal-identity-api">{settings.seasonal.identityApi?.enabled ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
+
 {#if settings.seasonal.enabled}
   <SettingCard title="Home Mode" description="Seasonal shows the missed-episodes poster wall. Stock keeps the normal home sections.">
     <select

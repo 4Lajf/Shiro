@@ -48,6 +48,8 @@ const DAY_MS = 86400000
 // serializable target flag cannot manufacture this privilege during report replay.
 const sourceBoundTargets = new WeakSet()
 const sourceBoundOriginalTargets = new WeakMap()
+// Catalog-bound targets a namesake series still contests (`catalogContestedNamesakes`): the owner reading runs for them.
+const catalogContestedTargets = new WeakSet()
 
 function bindNativeIdentity (originalTarget, resolvedTarget = originalTarget) {
   const target = { ...resolvedTarget }
@@ -2078,6 +2080,33 @@ const seasonEpisodeNamedFileClaim = fileNameClaim(/^(.*?\bS\d{1,2}E\d{1,3})\s*[-
 const prefixNumberedFileClaim = fileNameClaim(/^0*(\d{1,3})\.\s+(.+\.(?:mkv|mp4|webm))$/i,
   (match) => ({ title: match[2], episode: Number(match[1]) }))
 
+// The words an OVA's and a special's own files label their numbers with.
+const KIND_LABEL = { OVA: '(?:OVA|OAD|OAV)', SPECIAL: '(?:Specials?|SP)' }
+
+/**
+ * An OVA's or a special's file numbered by its own kind (`Residence OVA 01 -Inside a Twisted Mind-`, `Angel's Feather - OVA #1 - Omen`,
+ * `Rakugo Shinjuu OAD 第01話`, `Samurai After - Special 01`): the number its format's word labels is its episode, at most its count,
+ * when the name before the word is an own literal title (`titleEvidence`), no related work's title, and no own title spells that label
+ * (`Sono OVA 2`). A parent's head before it (`High School DxD BorN - SP01`, `ACCA 13-ku Kansatsu-ka - SP01`) is no own title: which of
+ * the parent's extras it is stays open. The name is the claim's title, the alias the reading's evidence may match.
+ */
+function kindNumberedFileClaim (line, target) {
+  const label = KIND_LABEL[formatOf(target)]
+  const count = Number(target?.episodes)
+  if (!label || !/\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)$/i.test(line)) return null
+  const leaf = leafName(line).replace(/^(?:\s*\[[^\]]*\]\s*)+/, '')
+  const match = new RegExp(`^(.*?)[\\s_.-]+${label}[\\s_.-]*(?:#|第)?\\s*0*(\\d{1,3})(?:v\\d)?(?:話)?(?=[\\s_.\\])[(-]|$)`, 'i').exec(leaf)
+  const episode = Number(match?.[2])
+  const name = match?.[1].replace(/[\s_.-]+$/, '')
+  // Words after the number naming another video of it (`Angel's Feather - OVA 1 Digest Video`, a recap, a trailer) are no episode.
+  const rest = match ? leaf.slice(match.index + match[0].length).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[_.]/g, ' ') : ''
+  if (!match || !(episode >= 1) || (count > 0 && episode > count) || PACK_EXTRA_JUNK.test(rest) ||
+    /\b(?:digests?|recaps?|summary|making|omake|bonus|commentary)\b/i.test(rest) || titleEvidence(name, target)?.kind !== 'literal_alias' ||
+    relatedTitleList(target).some((title) => foldAlnum(title) === foldAlnum(name))) return null
+  const spelled = new RegExp(`${label}[\\s_.-]*0*${episode}(?!\\d)`, 'i')
+  return literalTitles(target).some((title) => spelled.test(String(title))) ? null : { title: name, episode }
+}
+
 /** Literal episode membership for one multi-episode video, independent of the selector: a joined `SxxEaaEbb` names one file whatever
  * follows it; a dashed run only on a video file name (on a listing it is the release's span). */
 function statedFileEpisodes (title) {
@@ -2118,6 +2147,8 @@ export function statedEpisode (title, target, bare = true) {
   if (seasonFile && titleEvidence(seasonFile.title, target)) return seasonFile.episode
   const prefixFile = prefixNumberedFileClaim(line)
   if (prefixFile && titleEvidence(prefixFile.title, target)) return prefixFile.episode
+  const kindFile = kindNumberedFileClaim(line, target)
+  if (kindFile) return kindFile.episode
   // An ordinal is no label's number (`Kyoushitsu e 2nd Season`: the particle, then a season).
   const labelled = /(?:^|[^A-Za-z0-9])(?:EP?|Episode)\.?\s*[-–—]?\s*0*(\d{1,3})(?![0-9]|[.,]5(?![0-9]|\.(?!(?:mkv|mp4|m4v|avi|webm)\b))|(?:st|nd|rd|th)\b)/i.exec(line)
   // A label an own title spells is the title's (`Koroshiya 1 The Animation Episode 0`, `X OVA: Episode 0`): it states no episode.
@@ -4309,6 +4340,51 @@ const ALTERNATIVE_NOISE = /^(?:batch|complete|collection|trilogy|duology|antholo
  * it, and a kind, plain or packaging word (`| Show Batch`, `Show the Movie Trilogy`) name nothing else; a bar inside brackets
  * (`[x265 HEVC | Opus]`) lists no name, and a release joining works (`Horimiya + Horimiya: The Missing Pieces`) holds each it names.
  */
+/**
+ * A file named by one of the target's own titles whole and words after it no title of the target's holds (`Rurouni Kenshin - Kyoto
+ * Douran - 01` for the 1996 `Rurouni Kenshin`, `Cardfight!! Vanguard - Divinez - 01` for the 2011 series): the name runs on into
+ * another installment's subtitle, so it is no spelling of the target's own. Tags, format and packaging words, particles and counts
+ * after the name are no subtitle.
+ */
+function ownTitleRunsOn (path, target) {
+  const tokens = subtitleWords(releaseIdentityHeadline(leafName(path))).filter((word) => !SUBTITLE_TECH_WORD.test(word))
+  const owns = allTargetTitles(target).map(subtitleWords).filter((words) => words.length)
+  const ownWords = new Set(owns.flat())
+  return owns.some((own) => own.every((word, at) => tokens[at] === word) && tokens.slice(own.length).some((word) =>
+    /^\p{L}{3,}$/u.test(word) && !ownWords.has(word) && !SUBTITLE_PLAIN_WORDS.has(word) && !ALTERNATIVE_NOISE.test(word) && !formatKinds(word).size))
+}
+
+/**
+ * The related series answering to one of the target's own names (`workOwnershipKeys`) that AnimeTosho's filing cannot set aside: the
+ * catalog files a torrent under the AniDB entry its name matches, so it files a name two works share under one of them either way.
+ * Such a series stays in play when the release reads as its own:
+ * - a run past the target's own count that the series' count holds (`DD Hokuto no Ken (01-13)`: the 2013 series' 13, not the 2011
+ *   shorts' 12);
+ * - or a release out while the series ran, a series that premiered after the target's episode aired (`[HorribleSubs] Ongaku Shoujo -
+ *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short).
+ * A release dated or counted neither way is left to the filing.
+ */
+function catalogContestedNamesakes (target, candidate) {
+  const ownKeys = new Set(workOwnershipKeys(allTargetTitles(target)).keys())
+  const own = Number(target?.episodes)
+  const span = releaseEpisodeSpan(String(candidate?.title || ''), allTargetTitles(target))
+  const published = releasePublishedAt(candidate)
+  const ownAired = instantMs(target?.episodeAirDate) ?? instantMs(target?.startAirDate)
+  return relatedOf(target).filter((relation) => ['TV', 'TV_SHORT'].includes(String(relation?.format || '').toUpperCase()) &&
+    [...workOwnershipKeys(relation.titles || []).keys()].some((key) => ownKeys.has(key))).filter((relation) => {
+    const count = Number(relation.episodes)
+    if (span && own > 0 && span.hi > own && count >= span.hi) return true
+    const window = premiereWindow(relation)
+    if (published == null || ownAired == null || !window || !(ownAired < window[0])) return false
+    const end = runEnd(relation)
+    let last = null
+    if (end.unended) last = Infinity
+    else if (Number(end.ended) > 19000100) last = premiereWindow({ premiered: end.ended })[1]
+    else if (count > 0) last = window[1] + count * 7 * DAY_MS
+    return last != null && published >= window[0] - AIRDATE_MARGIN_MS && published <= last + 31 * DAY_MS
+  }).map((relation) => Number(relation.id))
+}
+
 function alternativeNamesOtherWork (title, target, published) {
   const line = String(title || '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)|\{[^}]*\}/g, ' ')
   const names = line.split(/\s+\|\s+/)
@@ -4329,13 +4405,39 @@ function alternativeNamesOtherWork (title, target, published) {
   })
 }
 
+/**
+ * A release listing names side by side whose first names the target only by a head other works answer to (`[JOHNTiTOR] Elfen Lied
+ * S00E01 v3 (BD 1080p) | Elfen Lied OVA | Elfen Lied: Just How Did the Young Girl Arrive at Those Feelings?`, the OVA beside its
+ * parent series `Elfen Lied`): a listed name that is one of the target's own titles whole, opens on the words of the head the first
+ * name states and goes on past them, and verifies the target read alone, says which work the head means. It settles only the
+ * head's which-work doubts (`SUBTITLE_SETTLES`); a conflict or any other doubt of the first name leaves the read as it is. Null for none.
+ */
+function listedOwnTitle (title, target, read, verify) {
+  if (read.verdict !== 'ambiguous' || read.conflicts.length || !read.uncertainties.length ||
+    !read.uncertainties.every((doubt) => SUBTITLE_SETTLES.has(doubt))) return null
+  const [first, ...listed] = String(title || '').split(/\s+\|\s+/)
+  if (!listed.length || /\s\+\s/.test(String(title))) return null
+  const head = subtitleWords(releaseTitlePrefix(first))
+  if (!head.length) return null
+  const own = new Set(literalTitles(target).map(foldAlnum).filter(Boolean))
+  return listed.map((name) => name.replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()).find((name) => {
+    const words = subtitleWords(name)
+    return own.has(foldAlnum(name)) && words.length > head.length && head.every((word, at) => words[at] === word) &&
+      verify(name).verdict === 'verified'
+  }) || null
+}
+
 export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
-  // A release whose names side by side name another work besides the target is that work's (`alternativeNamesOtherWork`).
+  // A release whose names side by side name another work besides the target is that work's (`alternativeNamesOtherWork`); one listing
+  // an own title whole past the head its first name states is the target's (`listedOwnTitle`).
   if (!opts.alternativesRead && /\s\|\s/.test(String(candidate?.title || ''))) {
     const read = verifyBenchmarkCandidate(candidate, target, { ...opts, alternativesRead: true })
-    return alternativeNamesOtherWork(candidate.title, target, releasePublishedAt(candidate, opts))
-      ? { ...read, verdict: 'contradicted', conflicts: [...read.conflicts, 'alternative_names_other_work'] }
-      : read
+    if (alternativeNamesOtherWork(candidate.title, target, releasePublishedAt(candidate, opts))) {
+      return { ...read, verdict: 'contradicted', conflicts: [...read.conflicts, 'alternative_names_other_work'] }
+    }
+    const listed = listedOwnTitle(candidate.title, target, read, (name) =>
+      verifyBenchmarkCandidate({ ...candidate, title: name }, target, { ...opts, alternativesRead: true }))
+    return listed ? { ...read, verdict: 'verified', uncertainties: [], evidence: [...read.evidence, 'listed_own_title'], listedOwnTitle: listed } : read
   }
   // A one-episode extra named by an own title the line spells across TVDB's season-0 place of it (`Toradora! S00E05 - OVA - Bentou
   // Battle` for `Toradora!: Bento Battle`): the number is its place among its series' specials, no key, and the title says which work
@@ -4399,13 +4501,13 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const tvdbSeason = Number(target?.mappedSeason), relations = relatedOf(target)
   const conflicts = []
   const uncertainties = []
-  const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || bareNumberClaim(title, target)
+  const fileClaim = numberedFileClaim(title, target) || seasonNumberedFileClaim(title) || seasonEpisodeNamedFileClaim(title) || prefixNumberedFileClaim(title) || kindNumberedFileClaim(title, target) || bareNumberClaim(title, target)
   const contextYears = Array.isArray(opts.contextTitleYears) ? opts.contextTitleYears : []
   const yearAcross = yearAcrossOwnName(title, target)
   let evidence = titleEvidence(title, target, published) || (fileClaim ? titleEvidence(fileClaim.title, target, published) : null) ||
     (yearAcross ? titleEvidence(title.replace(/\s*[([](?:19|20)\d{2}[)\]]/, ''), target, published) : null)
   const sibling = siblingEvidence(title, target, published)
-  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
+  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n >= 0))
   const fileEpisodes = statedFileEpisodes(title)
   const statedSpan = fileEpisodes ? null : releaseEpisodeSpan(title, ownTitles)
   // A torrent's only video holds a run of three or more episodes closed by a title (`Show - 05 - 12 | Sub`, `Ep 05 - 12 (Days Later)`)
@@ -4654,7 +4756,8 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const bound = sourceBoundTargets.has(target) || sourceIdPinned
   let headDoubt = false
   // A name counted on through its installments to the key (`countedName`) is settled by that count: no owner reading applies.
-  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)))) {
+  // A catalog binding a namesake series still contests (`catalogContestedTargets`) leaves that series competing (`owners.some(series)`).
+  if (evidence && !countedName && !parentCount && (!bound || (isExtra && !FORMAT_WORD.test(spaced)) || catalogContestedTargets.has(target))) {
     const named = canonicalTitle(evidence.alias)
     const stating = { season: Number.isFinite(statedSeason) && statedSeason > 0 ? statedSeason : null, part: Number.isFinite(releasePart) && releasePart > 0 ? releasePart : null }
     const claim = { ...named, ...(stating.season ? { season: stating.season } : {}), ...(stating.part ? { part: stating.part } : {}) }
@@ -4835,8 +4938,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   const ownAiredYear = (year) => year === airedYear && Math.abs(year - wantedYear) === 1 &&
     !relations.some((relation) => Number(relation?.year) === year) &&
     !(target?.aliasOwners || []).some((owner) => Number(owner?.year) === year && Number(owner?.id) !== Number(target?.anilistId))
+  // An extra's line numbering season 0 (`Show (2004) S00E01`) numbers its parent's specials: the parent's premiere year dates the parent.
+  const parentSpecialsYear = (year) => seasonZero && isExtra && relations.some((relation) => relation?.relationType === 'PARENT' && Number(relation.year) === year)
   const otherYears = Number.isFinite(wantedYear) && wantedYear >= 1900 && wantedYear <= 2100 ? releaseYears.filter((year) => year !== wantedYear &&
-    !targetTitleOwnsYear(year, target) && year !== yearAcross && !ownAiredYear(year) &&
+    !targetTitleOwnsYear(year, target) && year !== yearAcross && !ownAiredYear(year) && !parentSpecialsYear(year) &&
     !yearNamesOwnLine(target, year, { season: statedSeason, episode: fileEpisodes ? fileEpisodes[0] : span ? span.lo : episode })) : []
   // A release title's year within two of the target's can be a re-encode's or a broadcast's straddling New Year: too strong a remake
   // signal to certify, no contradiction. One further off is another production (`Doraemon (2005) Episode 926` for the 1973 series),
@@ -5438,6 +5543,15 @@ export function ownSubtitleNamed (path, target, { anyNumber = false, context = '
   })
 }
 
+/** Whether a listing and a file name each state one `SxxEyy` slot, the same one (`S00E01` and `.S00E01.`). */
+function sameSeasonEpisodeSlot (listing, path) {
+  const slots = (text) => [...String(text || '').replace(/_/g, ' ').matchAll(/(?:^|[^A-Za-z0-9])S(\d{1,2})\s*E(\d{1,3})(?!\d|-?E\d)/gi)]
+    .map((m) => `${Number(m[1])}x${Number(m[2])}`)
+  const listed = [...new Set(slots(String(listing || '').split(/\s+\|\s+/)[0]))]
+  const named = [...new Set(slots(leafName(path)))]
+  return listed.length === 1 && named.length === 1 && listed[0] === named[0]
+}
+
 /** The one video of a torrent's paths whose own name states the target's own subtitle (`ownSubtitleNamed`), else null: two videos
  * stating it, under any numbers (`anyNumber`), are the parts or copies of one work (`Unato Kessen - 01..03`, a film aired in three),
  * no single file of it. */
@@ -5781,7 +5895,7 @@ export function multiSeasonPackCoversTarget (verification, target) {
  */
 function selectedFileIndependentlyProvesTarget (file, target) {
   const wantedSeason = benchmarkSeasonHint(target)
-  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n > 0))
+  const allowed = new Set(allowedSearchEpisodes(target).filter((n) => Number.isFinite(n) && n >= 0))
   if (!Number.isFinite(wantedSeason) || wantedSeason < 1 || !allowed.size) return false
   const readings = [file?.verification?.pathVerification, file?.verification?.basenameVerification].filter(Boolean)
   return readings.some((reading) =>
@@ -6256,7 +6370,18 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     target = { ...target, seasonHint: 1 }
   }
   if (reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION) {
+    // The namesake series AnimeTosho's filing cannot set aside keep their names and their claim (`catalogContestedNamesakes`).
+    const contested = catalogContestedNamesakes(originalTarget, candidate)
+    if (contested.length) {
+      const restored = (relation, index) => contested.includes(Number(relation?.id)) ? (originalTarget.relatedTitles || [])[index] || relation : relation
+      target = {
+        ...target,
+        aliasOwners: (originalTarget.aliasOwners || []).filter((owner) => contested.includes(Number(owner?.id))),
+        relatedTitles: (target.relatedTitles || []).map(restored)
+      }
+    }
     target = bindNativeIdentity(originalTarget, target)
+    if (contested.length) catalogContestedTargets.add(target)
   }
   const expectedInfoHash = normalizedInfoHash(candidate?.infoHash)
   const manifestInfoHash = normalizedInfoHash(manifest?.infoHash)
@@ -6421,10 +6546,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
         verification.conflicts.length === 0 && verification.uncertainties.length === 0 &&
         pathReading?.verdict === 'ambiguous' && pathReading.conflicts.length === 0 && pathReading.uncertainties.length === 0 &&
         (pathReading.evidence?.includes('literal_alias') || (videoFileCount === 1 && benchmarkSeasonHint(target) === 1 &&
-          pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1)))) {
+          pathReading.statedEpisode === 1 && allowedSearchEpisodes(target).includes(1) && (target.mappedEpisode == null || target.mappedEpisode === 1) &&
+          !ownTitleRunsOn(file.path, originalTarget)))) {
       // An exact-hash catalog EID for this very file names its work and episode: it supplies a missing episode number, or, for a first
-      // season's episode 1 as a torrent's sole video, a name the release spells its own way. Every title, season, path and safety veto
-      // stays.
+      // season's episode 1 as a torrent's sole video, a name the release spells its own way. A name that is an own title run on into a
+      // subtitle of none (`ownTitleRunsOn`: a remake's later season, a successor series) is no own spelling: the catalog files a release
+      // by its name, and that head is the older work's. Every title, season, path and safety veto stays.
       verification = { ...verification, verdict: 'verified',
         pathVerification: { ...pathReading, verdict: 'verified',
           evidence: [...pathReading.evidence.filter(value => value !== 'missing_explicit_episode'),
@@ -6445,6 +6572,14 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       // its readings doubting nothing but which work answers to the name it matched: the subtitle no related work holds says which.
       // Every torrent, folder, catalog and safety gate below stays.
       verification = { ...verification, verdict: 'verified', uncertainties: [], ownSubtitle: true }
+    } else if (video && videoFileCount === 1 && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
+      candidateVerification.verdict === 'verified' && candidateVerification.listedOwnTitle && verification?.verdict === 'ambiguous' &&
+      !verification.conflicts.length && verification.uncertainties.every((doubt) => SUBTITLE_SETTLES.has(doubt)) &&
+      sameSeasonEpisodeSlot(candidate?.title, file.path)) {
+      // A torrent's only video stating the very `SxxEyy` slot of a listing that names the target by an own title whole beside that slot
+      // (`listedOwnTitle`: `Show S00E01 | Show: Subtitle` holding `Show.2004.S00E01.Episode.Title.mkv`), its readings doubting nothing
+      // but which work answers to the head it matched: the listing says which. Every torrent, folder, catalog and safety gate below stays.
+      verification = { ...verification, verdict: 'verified', uncertainties: [], listedOwnTitle: true }
     }
     // The one selected video of a torrent filed under the target's base work, named as the target (`baseFiledNamed`): the name settles
     // the row; every pack gate below stays.
@@ -6762,10 +6897,10 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !otherWork &&
         proofReadings.some((reading) => reading?.matchedAlias) ? 'title'
         // SeaDex's listing for the target's own id names this file as the key (`seadexProvenFileIndex`): it settles which work and which
-        // episode the names leave open or read as another's (`Gintama Season 8` for `Gintama.`); never Anime Tosho's row naming another
-        // work, nor a torrent published before the target aired.
+        // episode the names leave open or read as another's (`Gintama Season 8` for `Gintama.`); never Anime Tosho's row or a listed name naming
+        // another work, nor a torrent published before the target aired.
         : manifestInfoHash && seadexProvenFileIndex(candidate, target, files) === proofVideos[0].index &&
-          !conflicts.some((conflict) => conflict === 'catalog_reference_wrong_work' || /released_before_(?:target|episode)_aired$/.test(conflict)) ? 'seadex' : null
+          !otherWork && !conflicts.some((conflict) => /released_before_(?:target|episode)_aired$/.test(conflict)) ? 'seadex' : null
   if (proof) verdict = 'verified'
 
   return {

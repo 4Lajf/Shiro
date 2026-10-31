@@ -65,7 +65,6 @@ import {
   nativeTitlesFor,
   titlesFromAniMappings
 } from '../common/modules/seasonal/grab/titleNormalize.js'
-import { shouldSearchUntagged } from '../common/modules/seasonal/grab/showAliases.js'
 import {
   absoluteFromMappings,
   allowedSearchEpisodes,
@@ -202,7 +201,8 @@ const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/variety.js')
 const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
-const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptions, standingBelowPending, TRANSIENT_ATTEMPT_REASONS, STRONGER_RELEASE_PENDING } =
+const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptions, standingBelowPending, TRANSIENT_ATTEMPT_REASONS, STRONGER_RELEASE_PENDING,
+  STRONGER_RELEASE_UNCOUNTED, uncountedSwarmStands, belowUncounted, rankRow, rankOptions, rankedBelowPending } =
   await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
@@ -335,6 +335,12 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v28: { version: 'verified-selection-v15', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true },
+  // v36 (v25-v35 belong to other branches): v28 whose Usenet fallback screen is nzb-fallback-files-v1 (`usenetFileProof`): a post is proven,
+  // selected and sized by its files as the walk's torrent is, and one above the size preference is ordered last, never excluded. The
+  // walk and the picker of the torrents are v28's; the record's own screen version decides the replay (strict-usenet-fallback.mjs).
+  all_content_verified_selection_v36: { version: 'verified-selection-v15', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true },
   // v34 (verified-selection-v17; v25-v33 and v35 belong to other branches): v28 where size only orders releases. A walk that
   // would end without a counted delivery delivers the smallest release it set aside for size whose files verified and whose swarm
   // was measured live (`provenOversizeReturn`); and (`sizeOrdersOnly`) no size tier splits the picker's pool, the comparator ranks
@@ -387,7 +393,94 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v52: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true }
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true },
+  // v37 (v36 belongs to another branch): v44 + v35's selector, plus episode 0's own file and an extras folder's position number
+  // read by the parent's AniDB special order (see library-search-audit.mjs).
+  all_content_verified_selection_v37: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v59: v52 with v37's change (episode 0's own file and an extras folder's position by the parent's AniDB special order); flags as v52.
+  all_content_verified_selection_v59: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true },
+  // v40 (verified-selection-v18; assigned by the coordinator): v34 where a verified release whose swarm no tracker or peer could
+  // count, and that no tracker of its own announce list measured at zero, outranks every later release of lower standing
+  // (`uncountedStands`): it is never dropped for a weaker counted release, nor for a weaker set-aside one.
+  all_content_verified_selection_v40: { version: 'verified-selection-v18', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, uncountedStands: true },
+  // v49 (verified-selection-v18; assigned by the coordinator): v52 where a verified release whose swarm no tracker or peer
+  // could count, and that no tracker of its own announce list measured at zero, outranks every later release of lower
+  // standing (`uncountedStands`, v40's rule on v52's flags).
+  all_content_verified_selection_v49: { version: 'verified-selection-v18', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true },
+  // v60: v59 with v49's change (walk v18: an uncounted verified release stands against weaker ones); flags as v59.
+  all_content_verified_selection_v60: { version: 'verified-selection-v18', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true },
+  // v50: v44 whose NZB fallback reads each post's files as the walk reads a torrent's (`nzb-fallback-v2-files-v1`,
+  // strict-usenet-fallback.mjs): a post is proven, selected and sized by its files, and v44's dead-hash lookups stay; the walk is v44's.
+  all_content_verified_selection_v50: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v62: v60 with v50's change (the NZB files screen); flags as v60.
+  all_content_verified_selection_v62: { version: 'verified-selection-v18', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true },
+  // v42 (v35-v41 belong to other branches): v44 with the episode an OVA's or special's own file numbers by its kind word under an own
+  // title (`kindNumberedFileClaim`: `Residence OVA 01`, `Angel's Feather - OVA #1`); the walk is v44's.
+  all_content_verified_selection_v42: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v54: v62 with v42's change (kindNumberedFileClaim and the 247-case reviewer selftest); flags as v62.
+  all_content_verified_selection_v54: { version: 'verified-selection-v18', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true },
+  // v48 (verified-selection-v19; v45-v47 belong to other merges): v44 where a transient failure holds back every release ranked below the unsettled one by the
+  // picker's comparator, not only one of lower standing (`holdEveryWeaker`), and the ladder stops early only on a release of
+  // known in-band size with counted live seeders (`stopOnLiveInBand`, cascade only: no report replay reads it).
+  all_content_verified_selection_v48: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, holdEveryWeaker: true },
+  // v61: v62 with v48's change (walk v19: v18's uncounted-stands hold plus `holdEveryWeaker`; `stopOnLiveInBand` is
+  // cascade only); flags as v62 plus `holdEveryWeaker` (v62's NZB files screen is keyed by profile in strict-usenet-fallback.mjs).
+  all_content_verified_selection_v61: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true },
+  // v63: v54 with v61's change (walk v19: A5 hold every weaker release after a timeout, B11 stop early only on a live in-band release); flags as v54.
+  all_content_verified_selection_v63: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true },
+  // v38 (assigned to identity-one-matcher; v35-v37 and v39-v42 belong to other branches): v44 where identity carries no
+  // per-show list (no shipped title aliases, a title numeral is the work's name by the catalog) and every gate asks the one
+  // identity judgement (`identity.js`); walk, size policy and NZB fallback are v44's.
+  all_content_verified_selection_v38: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true },
+  // v53: v52 with v38's identity changes (no shipped per-show list; the one identity judgement); flags as v52.
+  all_content_verified_selection_v53: { version: 'verified-selection-v17', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true },
+  // v64: v63 with v53's change (one identity judgement for every gate); flags as v63.
+  all_content_verified_selection_v64: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -436,6 +529,7 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v23: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v24: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v28: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v36: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v34: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v30: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v43: STRICT_AUTOGRAB_TRANSPORT_V11,
@@ -444,7 +538,22 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v35: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v47: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v41: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v52: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v52: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v37: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v59: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v40: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v49: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v60: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v50: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v62: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v42: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v54: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v48: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v61: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v63: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v38: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v53: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v64: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -4059,13 +4168,26 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   /** @type {any[]} */
   const replayedResults = []
   let heldBack = false
-  const standingOpts = sizeOrdersOnly ? standingOptions(target, canonicalStrictAutograbPolicy().settings) : null
+  // verified-selection-v18 (`uncountedStands`): the unknown-swarm fallback, when no tracker of its own measured it at zero, outranks
+  // every later release of lower standing (verifiedSelection.js `uncountedSwarmStands`, the one definition both call).
+  const uncountedStands = profile?.uncountedStands === true
+  let fallbackStands = false
+  const canonicalSettings = canonicalStrictAutograbPolicy().settings
+  const standingOpts = sizeOrdersOnly || uncountedStands ? standingOptions(target, canonicalSettings) : null
+  // verified-selection-v19 (`holdEveryWeaker`, v48/v61): every release ranked below an unsettled one is held, by the picker's comparator.
+  const holdEveryWeaker = sizeOrdersOnly && profile?.holdEveryWeaker === true
+  const rankOpts = holdEveryWeaker ? rankOptions(target, canonicalSettings) : null
+  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
-    standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts)
+    (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)
+      : standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts))
+  const weakerThanUncounted = (/** @type {any} */ pickResult) => fallbackStands && fallback !== null && !weakerThanPending(replayedResults[fallback]) &&
+    belowUncounted(standingRow(replayedResults[fallback]), standingRow(pickResult), standingOpts)
   const provenUpTo = (/** @type {number} */ count) => {
     if (!provenReturn || !sizeRefusedProven.size) return null
-    const standing = new Map([...sizeRefusedProven].filter(([, entry]) => !weakerThanPending(replayedResults[entry.index])))
-    if (standing.size !== sizeRefusedProven.size) heldBack = true
+    const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(replayedResults[entry.index]))
+    const standing = new Map(candidates.filter(([, entry]) => !weakerThanPending(replayedResults[entry.index])))
+    if (standing.size !== candidates.length) heldBack = true
     return standing.size ? provenSetAsideAttempt(standing, attemptHashes.slice(0, count)) : null
   }
   let accepted = null
@@ -4258,12 +4380,25 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       inspection.reason = 'private_tracker_only'
     } else if (profile.availabilityContinuation) {
       const receipt = attempt.selectedFileVerification?.seederScrape || result.item?.seederScrape
-      const availability = await seederAvailability(result.item, receipt,
+      let availability = await seederAvailability(result.item, receipt,
         udpTorrentPayload(progressDir, attempt.selectedFileVerification),
         { asOfMs: torrentBoundReceipt(receipt) ? Date.parse(receipt.finishedAt) : Date.now() })
+      // The walk's peer-seed-v1 reading: a swarm no tracker counted, with a peer holding every selected piece, is live.
+      const peerRecord = attempt.selectedFileVerification
+      if (['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status) && peerRecord?.peerSeed) {
+        const peerPayload = udpTorrentPayload(progressDir, peerRecord, { peerSeed: true })
+        const peers = peerPayload ? await peerSeedAvailability(peerRecord.peerSeed, result.item?.infoHash, peerPayload, peerRecord.deliverySelectedFileIndexes) : null
+        if (peers?.status === 'measured_live') availability = peers
+      }
       availabilityStatus = availability.status
       if (inspection.decision === 'accepted' && ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)) {
-        if (fallback === null) { fallback = index; fallbackInspection = inspection }
+        if (fallback === null) {
+          fallback = index
+          fallbackInspection = inspection
+          // v18: whether it stands against weaker releases (no tracker of its own measured it at zero).
+          fallbackStands = uncountedStands && await uncountedSwarmStands(result.item, [peerRecord?.seederScrape, result.item?.seederScrape],
+            udpTorrentPayload(progressDir, peerRecord, { any: true }))
+        }
         inspection.decision = 'unproven'
         inspection.reason = 'availability_unproven'
       } else if (availability.status === 'invalid_evidence') {
@@ -4308,8 +4443,34 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       fallback = priorFallback
       fallbackInspection = priorFallbackInspection
     }
+    // v18: nor is one weaker than the uncounted fallback that stands; the walk then stops and delivers that fallback.
+    const heldForUncounted = inspection.decision === 'accepted' && weakerThanUncounted(result)
+    if (heldForUncounted) {
+      inspection.decision = 'unproven'
+      inspection.reason = STRONGER_RELEASE_UNCOUNTED
+    }
     if (attempt.decision !== inspection.decision || attempt.reason !== inspection.reason) return ['delivery_decision_mismatch']
-    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(inspection.reason) && !remeasured) pendingStronger.push(standingRow(result))
+    if (heldForUncounted) {
+      if (index !== ledger.attempts.length - 1) return ['delivery_continued_after_uncounted_hold']
+      const proven = provenUpTo(index + 1)
+      const finalIndex = proven ? proven.index : fallback
+      if (selection.ok !== true || ledger.finalAttemptIndex !== finalIndex || ledger.terminalPick !== null ||
+          ledger.reason !== (proven ? 'verified_delivery' : 'verified_delivery_availability_unknown') ||
+          ledger.continuationReason !== STRONGER_RELEASE_UNCOUNTED) return ['delivery_reason_mismatch']
+      const delivered = ledger.attempts[finalIndex]
+      if (!sameJson(selection.selected, delivered.selected) || selection.selectedCandidateIndex !== delivered.selectedCandidateIndex ||
+          !sameJson(selection.pick, delivered.pick) || !sameJson(selection.selectedFileVerification, delivered.selectedFileVerification)) {
+        return ['delivery_final_receipt_mismatch']
+      }
+      const deliveredInspection = proven ? proven.inspection : fallbackInspection
+      if (deliveredInspection && finalInspection) {
+        finalInspection.value = {
+          inputKey: jsonSha256([selection.selected, target, selection.selectedFileVerification]), ...structuredClone(deliveredInspection)
+        }
+      }
+      return []
+    }
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(inspection.reason) && !remeasured) pendingStronger.push(pendingRowOf(result))
     if (privateOut && inspection.reason === 'private_tracker_only') {
       // The walk's own record, rebuilt from the saved torrent and the replayed file selection.
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, target, seenAt: privateOut.seenAt,
@@ -4965,7 +5126,7 @@ function replayTargetEvidence (target, libraryEntry = null, {
     })
     const expanded = expandTitleVariants(matchTitles, {
       forSearch: searchPriority,
-      seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
+      seasonHint: seasonHint || undefined
     })
     const mediaTitles = [
       media.title?.romaji,
@@ -5284,8 +5445,9 @@ function normalizeTorrentManifest (parsed) {
 }
 
 /** Read an exact saved torrent only for the alternate UDP receipt's announce binding. */
-function udpTorrentPayload (progressDir, record, { peerSeed = false } = {}) {
-  if (!(peerSeed ? record?.peerSeed : torrentBoundReceipt(record?.seederScrape))) return null
+function udpTorrentPayload (progressDir, record, { peerSeed = false, any = false } = {}) {
+  // `any`: the saved torrent of any inspection that kept one (v18 reads its own trackers off it).
+  if (!any && !(peerSeed ? record?.peerSeed : torrentBoundReceipt(record?.seederScrape))) return null
   const stored = String(record.torrentEvidencePath || '').replace(/\\/g, '/')
   if (!stored || path.isAbsolute(stored) || stored.split('/').some(part => !part || part === '.' || part === '..')) return null
   const base = path.resolve(progressDir)
@@ -6642,12 +6804,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

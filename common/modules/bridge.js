@@ -122,6 +122,8 @@ const seasonalDefaults = {
   searchNewznab: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
+  // No manifest: the NZB screen falls back to Anime Tosho's file list of the torrent the post mirrors.
+  nzbManifest: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   toshoMirrors: async () => ({ ok: false, mirrors: [] }),
   toshoByHash: async () => ({ ok: false, rows: [] }),
   // No answer from Anime Tosho: a torrent naming no nyaa listing is not delivered (fail closed).
@@ -138,6 +140,8 @@ const seasonalDefaults = {
   undeclineGrab: noopAsyncVoid,
   pruneByProgress: noopAsyncVoid,
   settingsUpdated: noopVoid,
+  identify: async () => ({ verdict: 'error', error: 'seasonal IPC unavailable' }),
+  onIdentityRequest: () => noopVoid,
   onQueueUpdated: () => noopVoid
 }
 const syncplayDefaults = {

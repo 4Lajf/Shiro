@@ -1,4 +1,4 @@
-import { deliveryFileIndexHintsForCandidate, seasonalManifestDeliverySelection } from './deliveryPlan.js'
+import { deliveryFileIndexHintsForCandidate, parentSpecialPlaceSettles, seasonalManifestDeliverySelection } from './deliveryPlan.js'
 import { groupListing, ownSubtitleNamed, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
@@ -57,6 +57,16 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
     ? ordinaryProof
     : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
   const lone = loneNamedFile(item, target, manifest, delivery, verification, catalogReference)
+  // A one-episode extra's file read by its place among the parent's specials (`parentSpecialPlaceFile`): the place settles which work
+  // the parent's name before its kind and number means. Where a file named as the target itself reads otherwise, neither decides.
+  if (delivery.parentSpecialPlace && verification.verdict !== 'verified') {
+    const same = !lone || (lone.delivery.selectedFileIndexes.length === 1 && lone.delivery.selectedFileIndexes[0] === delivery.selectedFileIndexes[0])
+    if (!same) return { ordinary, ordinaryProof, delivery, verification }
+    if (parentSpecialPlaceSettles(verification)) {
+      return { ordinary, ordinaryProof, delivery, verification: { ...verification, verdict: 'verified', uncertainties: [], parentSpecialPlace: true,
+        settledUncertainties: verification.uncertainties } }
+    }
+  }
   return lone ? { ordinary, ordinaryProof, delivery: lone.delivery, verification: lone.verification } : { ordinary, ordinaryProof, delivery, verification }
 }
 
@@ -170,17 +180,37 @@ export function classifyDeliveryInspection (inspection) {
  * matched to the hash by itself, `rematchDeadHashes`, posts other bytes: the list proves nothing of it).
  */
 export function listedFilesVerdict (item, target, matchedEpisode = item?.matchedEpisode) {
+  const manifest = listedFilesManifest(item)
+  return manifest ? nzbFilesInspection(item, target, manifest, matchedEpisode).verdict : null
+}
+
+/**
+ * The manifest Anime Tosho's file list states for the torrent a row posts (`item.listedFiles`, bound to the row's hash and size; see
+ * `listedFilesVerdict`), in the walk's shape, or null.
+ */
+export function listedFilesManifest (item) {
   const listed = item?.listedFiles
   const hash = String(item?.infoHash || '').toLowerCase()
   if (!/^[a-f\d]{40}$/.test(hash) || String(listed?.infoHash || '').toLowerCase() !== hash || !listed.files?.length) return null
   const bytes = sizeToBytes(item.size) / listed.files.reduce((sum, file) => sum + Number(file.length || 0), 0)
   if (!(bytes >= 0.9 && bytes <= 1.25)) return null
-  const manifest = { infoHash: hash, ...animetoshoManifestFiles(String(listed.name || item.title || ''), listed.files) }
-  const { delivery, verification } = manifestInspection(item, target, manifest, { matchedEpisode })
-  // An NZB downloads every file it posts: a dangerous one cannot be left out, as the torrent worker leaves it ('deselected').
-  if (verification.torrentSafety?.verdict === 'deselected') return 'rejected'
-  return classifyDeliveryInspection({ manifest, verification, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
-    deliveryWholePackFallback: delivery.wholePackFallback })
+  return { infoHash: hash, ...animetoshoManifestFiles(String(listed.name || item.title || ''), listed.files) }
+}
+
+/**
+ * The torrent walk's inspection of a Usenet post's files (`manifest`: Anime Tosho's file list of the torrent it posts,
+ * `listedFilesManifest`, or the NZB's own, nzbManifest.js), classified as the walk classifies an inspected torrent. Returns the
+ * verdict with the inspection the delivery selects and sizes by (`deliverySelectedFileIndexes` into `inspection.manifest.files`).
+ * A dangerous file is never left out of a Usenet delivery as the torrent worker leaves it ('deselected'): such a post is refused.
+ */
+export function nzbFilesInspection (item, target, manifest, matchedEpisode = item?.matchedEpisode) {
+  const hash = String(item?.infoHash || '').toLowerCase()
+  const view = { ...(/^[a-f\d]{40}$/.test(hash) ? { infoHash: hash } : {}), name: manifest.name,
+    files: manifest.files.map((file) => ({ path: file.path, length: file.length })) }
+  const { delivery, verification } = manifestInspection(item, target, view, { matchedEpisode })
+  const inspection = { manifest: view, verification, deliveryPlan: delivery.deliveryPlan, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
+    deliveryWholePackFallback: delivery.wholePackFallback }
+  return { verdict: verification.torrentSafety?.verdict === 'deselected' ? 'rejected' : classifyDeliveryInspection(inspection), inspection }
 }
 
 /**

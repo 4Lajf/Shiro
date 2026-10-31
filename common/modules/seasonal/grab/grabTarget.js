@@ -6,7 +6,6 @@
 import { anidbEidFromMappings } from '@/modules/anime/anidbEid.js'
 import { isAiringOrJustFinished, episodeAiredAt } from './airing.js'
 import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
-import { shouldSearchUntagged } from './showAliases.js'
 import {
   pickEpisodeRules,
   priorPartOffset,
@@ -79,7 +78,7 @@ export function buildGrabTarget (media, ctx) {
   })
   const { titles, searchQueries } = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
-    seasonHint: shouldSearchUntagged(media.id) ? undefined : (seasonHint || undefined)
+    seasonHint: seasonHint || undefined
   })
   const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
   const displayTitle = ctx.displayTitle

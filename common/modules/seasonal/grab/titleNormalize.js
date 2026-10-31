@@ -3,7 +3,6 @@
  * Search queries: romaji → english → latin synonyms/overrides. Never CJK/native.
  * @see docs/autograb-design-sheet.md §5.1
  */
-import { shippedTitleOverridesFor } from './showAliases.js'
 
 const SEASON_RE = /\b(?:(\d+)(?:st|nd|rd|th)\s*season|season\s*s?\s*(\d+)|s\s*(\d{1,2}))\b/gi
 /**
@@ -2347,9 +2346,8 @@ export function releaseEpisodeSpan (title, ownTitles = []) {
  * }}
  */
 export function collectTitleSources (media, perShow = {}, opts = {}) {
-  const shippedList = shippedTitleOverridesFor(media?.id)
   const overrides = [...new Set(
-    [...shippedList, ...(perShow.titleOverrides || [])]
+    [...(perShow.titleOverrides || [])]
       .map(String)
       .map((s) => s.trim())
       .filter(Boolean)
@@ -4393,36 +4391,29 @@ export function romanSeasonIsTitleIdentity (releaseTitle, targetTitles) {
 }
 
 /**
- * Shows whose title ends in a numeral that belongs to the *name*, where `stripSeasonWords`
- * would otherwise lift it as a season the show does not have.
+ * Whether a title's closing numeral (`numeral`: `V`, `X`, `II`) belongs to the work's *name* rather than numbering a season:
+ * every catalog form of the title carries it (romaji, English, native: `Chou Denji Robo Combattler V`, `Combattler V`,
+ * `超電磁ロボ コン・バトラーV`), and the catalog records the work's relations with no prequel or parent among them, so there is no
+ * earlier season for the numeral to count on from (`Sonic X`, `Voltes V`, `BEYBLADE X`).
  *
- * Hardcoded on the AniList id, deliberately. Nothing in the string separates
- * `Chou Denji Robo Combattler V` — one 54-episode season, the V is the mecha — from
- * `Overlord II`, a real second season: both are a title followed by a Roman numeral, and
- * both answer the same way to every structural test. The general form of this rule was
- * tried and reverted: asking `romanSeasonIsTitleIdentity(title, [title])` asks whether a
- * title contains its own numeral, which is true for all of them, and it stripped the
- * season hint from `Overlord II`, `Ajin: Demi-Human II` and `Log Horizon II` alike.
+ * The string alone cannot say it: `Overlord II` and `Log Horizon II` carry their numeral in every form too. What separates
+ * them is the prequel AniList records. Relations not given (an empty or missing list) answer nothing, so the numeral stays a
+ * season there.
  *
- * So this stays a list. One wrong entry costs one show, and a missing one costs a line.
- * Keep the reason next to each id.
- *
- * @type {Set<number>}
- */
-const TITLE_NUMERAL_IS_SHOW_NAME = new Set([
-  // Chou Denji Robo Combattler V. ani.zip says season 1; the title reads as "season 5", and
-  // a season-5 target refuses the show's own releases — `… Combattler V S01` is season 1 —
-  // leaving only dead rows, which surfaces as the misleading `no_seeders`.
-  1068
-])
-
-/**
- * True when this show's title numeral is part of its name rather than a season number.
- * @param {number | string | null | undefined} anilistId
+ * @param {any} media an AniList media (title, relations)
+ * @param {string} numeral the Roman numeral the title closes with
  * @returns {boolean}
  */
-export function titleNumeralIsShowName (anilistId) {
-  return TITLE_NUMERAL_IS_SHOW_NAME.has(Number(anilistId))
+export function titleNumeralIsShowName (media, numeral) {
+  const token = String(numeral || '').trim()
+  if (!/^[IVX]+$/.test(token)) return false
+  const edges = media?.relations?.edges
+  if (!Array.isArray(edges) || !edges.length) return false
+  if (edges.some((edge) => edge?.relationType === 'PREQUEL' || edge?.relationType === 'PARENT')) return false
+  const forms = [media?.title?.romaji, media?.title?.english, media?.title?.native]
+    .map((title) => String(title || '').normalize('NFKC').trim()).filter(Boolean)
+  const re = new RegExp(`(?<![A-Za-z0-9])${token}(?![A-Za-z0-9])`)
+  return forms.length > 0 && forms.every((title) => re.test(title))
 }
 
 /**
@@ -5614,8 +5605,9 @@ function colonAlternateSubtitleRest (la, lb, shortKey) {
     // Tiny alternate tags (`Dr. STONE: RYUSUI`) are remake/arc identity, not soft aliases.
     if (foldAlnum(sub).length < 10) continue
     if (/\b(?:the\s+animation|ovas?|oads?|movies?|films?|specials?)\b/i.test(sub)) continue
-    if (/^(?:the\s+)?(?:story|tale|ballad|legend|chronicles?|saga)\b/i.test(sub)) continue
-    if (/\bmonogatari\b/i.test(sub)) continue
+    // Nor a story-arc subtitle: a tale word, leading in English (`The Story of ...`) or closing in romaji (`... Monogatari`, the
+    // Japanese word for "tale"), is a word of the language, not of any one franchise.
+    if (/^(?:the\s+)?(?:story|tale|ballad|legend|chronicles?|saga)\b|\bmonogatari\b/i.test(sub)) continue
     return true
   }
   return false

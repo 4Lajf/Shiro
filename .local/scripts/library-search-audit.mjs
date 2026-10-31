@@ -73,7 +73,6 @@ const {
   localeTitleKeys,
   nativeTitlesFor
 } = await import('../../common/modules/seasonal/grab/titleNormalize.js')
-const { shouldSearchUntagged } = await import('../../common/modules/seasonal/grab/showAliases.js')
 // Refuse to run in an environment that returns empty instead of failing — see
 // harness-selfcheck.mjs. A probe that starts is one whose environment is sound.
 const { assertHarnessReady } = await import('./harness-selfcheck.mjs')
@@ -249,7 +248,8 @@ if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
 }
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
-const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified, usenetFallbackUnconfirmed } =
+const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified,
+  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES } =
   await import('../../scripts/strict-usenet-fallback.mjs')
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
@@ -546,7 +546,32 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v41 (on v44): Anime Tosho's row filing a release under another work yields to the delivery's one selected video
 // proving the target itself beside the target's own stated year or kind of work (`stated_identity_over_catalog_filing`).
 // v52 (v48-v51 belong to other merges): v47 with v41's catalog-filing rule.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v52'
+// v35: v28 whose delivery selector takes, when no file it chose by name proves the target, the one
+// v37 (v36 belongs to another branch): v44 + v35's selector, and the delivery selector keeps episode 0's intent (its own file, never the
+// whole pack) and reads an extras folder numbered only by position (`S01OVA02`) by the parent's AniDB special order.
+// v59: v52 with v37's change (episode 0's own file and an extras folder's position by the parent's AniDB special order).
+// v40 (assigned by the coordinator; v35-v39 belong to other branches): v34 with verified-selection-v18. A verified release whose
+// swarm no tracker or peer could count, and that no tracker of its own announce list measured at zero, outranks every later
+// release of lower standing (`uncountedStands`): unknown seeders count normally.
+// v49 (assigned by the coordinator): v52 with v40's rule (`uncountedStands`, verified-selection-v18).
+// v60: v59 with v49's change (walk v18: an uncounted verified release stands against weaker ones).
+// v36 (branch-only): v28 whose Usenet fallback reads each post's files as the walk reads a torrent's (nzb-fallback-files-v1,
+// `usenetFileProof`): the files prove the episode and decide the selection the post downloads, the selection is what the size
+// preference measures, and a post above it is ordered after every post that fits, never excluded.
+// v50: v44 with v36's files screen on top of v44's dead-hash lookups (nzb-fallback-v2-files-v1).
+// v62: v60 with v50's change (the NZB files screen).
+// v42 (v35-v41 belong to other branches): v44 with `kindNumberedFileClaim` (an OVA's or special's own file numbered by its kind
+// word under an own title states that episode).
+// v54: v62 with v42's change (kindNumberedFileClaim and the 247-case reviewer selftest).
+// v48: v44 with verified-selection-v19 (a transient failure holds back every weaker release, `holdEveryWeaker`) and a ladder
+// that stops early only on a release of known in-band size with counted live seeders (`stopOnLiveInBand`).
+// v61: v62 with v48's change (walk v19: v18's uncounted-stands hold plus `holdEveryWeaker`, and `stopOnLiveInBand`).
+// v63: v54 with v61's change (walk v19: A5 hold every weaker release after a timeout, B11 stop early only on a live in-band release).
+// v38 (identity-one-matcher, on v44): identity carries no per-show list (no shipped title aliases; a title numeral is the
+// work's name by the catalog) and every gate asks the one identity judgement (`identity.js`).
+// v53: v52 with v38's identity changes; walk, size policy, NZB fallback, pack-file selection and catalog filing are v52's.
+// v64: v63 with v53's change (one identity judgement for every gate).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v64'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -4335,7 +4360,7 @@ function buildTarget (entry, mappings, episode, {
   })
   const seasonHint = resolveSeasonHint(entry, mappings, episode)
   const extrasParentSeasonHint = resolveExtrasParentSeasonHint(entry, parentMappings)
-  const searchSeasonHint = shouldSearchUntagged(entry.id) ? undefined : (seasonHint || undefined)
+  const searchSeasonHint = seasonHint || undefined
   const expanded = expandTitleVariants(matchTitles, {
     forSearch: searchPriority,
     seasonHint: searchSeasonHint
@@ -4364,7 +4389,7 @@ function buildTarget (entry, mappings, episode, {
       if (!isLatinSearchable(t)) continue
       const body = stripSeasonWords(t).body || t
       const s = Number(seasonHint)
-      if (s > 1 && !shouldSearchUntagged(entry.id)) {
+      if (s > 1) {
         const ord = seasonOrdinalLabel(s)
         for (const form of [
           ord ? `${body} ${ord} Season` : null,
@@ -5114,6 +5139,8 @@ async function strictAutograbCascade (target, { dry = false, progressDir = null,
             sizeOrdersOnly: true,
             // v34: the ladder and Wave E stop only on a trusted release at the preferred resolution the user's filters accept.
             stopOnDeliverable: true,
+            // v48: and only on a counted live swarm of known in-band size.
+            stopOnLiveInBand: true,
             scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, { source })
           },
           debug: true
@@ -5500,6 +5527,10 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     oversizeWalkProof: true,
     oversizeProvenReturn: true,
     sizeOrdersOnly: true,
+    // v40: a verified release nobody could count, no own tracker at zero, outranks weaker ones (verified-selection-v18).
+    uncountedStands: true,
+    // v48/v61: a transient failure holds back every weaker release (walk v19).
+    holdEveryWeaker: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
   // v17: a walk that delivered nothing hands the pool's NZBs to the app's own fallback (scripts/strict-usenet-fallback.mjs), and so
@@ -5507,7 +5538,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   // asks nothing and records none.
   const fallback = walk => usenetFallback && !dry
     ? runUsenetFallback({ walk, items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, ledger, confirmExists,
-      fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null })
+      fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null,
+      screenVersion: USENET_FALLBACK_PROFILES[STRICT_AUTOGRAB_PROFILE_VERSION] })
     : undefined
   // A failed optional search does not prevent inspecting an existing candidate. A corrupt
   // source receipt still does; only a fully proved live delivery may settle degraded search.
@@ -5662,8 +5694,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v52')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v64')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
@@ -7885,11 +7917,11 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/settings.js',
   'common/modules/networking.js',
   'common/modules/seasonal/grab/titleNormalize.js',
-  'common/modules/seasonal/grab/showAliases.js',
   'common/modules/seasonal/grab/episodeMapping.js',
   'common/modules/seasonal/grab/airing.js',
   'common/modules/seasonal/grab/baselineOrSearch.js',
   'common/modules/seasonal/grab/resolve.js',
+  'common/modules/seasonal/grab/identity.js',
   'common/modules/seasonal/grab/filters.js',
   'common/modules/seasonal/grab/rankCandidates.js',
   'common/modules/seasonal/grab/sortEngine.js',
