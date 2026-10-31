@@ -537,7 +537,13 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v46: v44 with the sources rules (owner spec F1/F2/G1): TsukiHime and Torrentio are not asked; a torrent naming no nyaa
 // listing is checked through Anime Tosho's record of its hash (nyaa-existence-hash-v1 receipts); past nyaa's 48h fresh window a
 // failed nyaa search no longer holds back an Anime Tosho / SeaDex answer.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v46'
+// v35 (v29-v34 belong to other branches): v28 whose delivery selector takes, when no file it chose by name proves the target, the one
+// video stating a key number the full oracle proves alone (`2nd Season/GATE - 13` for Part 2); reads no audio channel layout
+// (`Opus5.1`, `2.0x4`) as an episode; sets aside plain files beside an extra's own kind run (`OVAs/Bikini Warriors-13..18`); and
+// reads a folder stating the target's own part as a season (`... S2/` of `... Part 2`) as the target's.
+// v47 (v45 belongs to another merge): v46 with v35's delivery selector (the oracle-proven alone file, no audio channel layout read as an episode, an
+// extra's own kind run, a folder stating the target's own part as its season).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v47'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5653,7 +5659,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v46')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v47')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v17')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
