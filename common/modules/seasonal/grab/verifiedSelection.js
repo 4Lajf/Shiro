@@ -916,7 +916,8 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
  *     selection, exactly as for an inspected torrent;
  *   - a post whose content is only archive parts (`manifest.archive`) hides its file names: only the set's own name can prove it,
  *     read as a single episode's file name (`listingVerified` with `single`), and it downloads whole. An obfuscated or batch-named
- *     set stays unproven.
+ *     set stays unproven, and so does one part of a set (`archive.complete === false`, nzbManifest.js `archiveSetComplete`): an
+ *     indexer listing each posted file as its own release answers a fragment no downloader can extract.
  * @param {any} item
  * @param {any} target
  * @param {{ matchedEpisode?: any, manifest?: any }} [opts]
@@ -924,7 +925,8 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
  */
 export function nzbDeliveryInspection (item, target, { matchedEpisode = item?.matchedEpisode, manifest = null } = {}) {
   if (manifest?.archive) {
-    const proven = !!manifest.archive.name && listingVerified({ ...item, title: manifest.archive.name, isBatch: false }, target, true)
+    const proven = manifest.archive.complete !== false && !!manifest.archive.name &&
+      listingVerified({ ...item, title: manifest.archive.name, isBatch: false }, target, true)
     return { source: 'archive', verdict: proven ? 'accepted' : 'unproven', inspection: null, manifest }
   }
   const own = manifest?.files?.length ? manifest : null

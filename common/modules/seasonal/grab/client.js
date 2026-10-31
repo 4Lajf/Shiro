@@ -14,7 +14,7 @@ import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch, searchIndexerHash } from './cascadeSearch.js'
-import { configuredIndexers, nzbApiKeyFor } from './usenetIndexers.js'
+import { hashIndexers, nzbApiKeyFor } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
@@ -37,7 +37,7 @@ const debug = Debug('ui:seasonal:grab')
 const lookupToshoHash = async (/** @type {string} */ hash) => (await SEASONAL.toshoByHash([hash]))?.rows
   ?.find((/** @type {any} */ row) => String(row?.infoHash || '').toLowerCase() === hash) ?? null
 
-/** Gap between two indexer requests of one dead-hash lookup (ameNZB / aniNZB are asked one at a time). */
+/** Gap between two indexer requests of one dead-hash lookup (indexers are asked one at a time). */
 const INDEXER_LOOKUP_GAP_MS = 1000
 
 /**
@@ -48,7 +48,8 @@ const INDEXER_LOOKUP_GAP_MS = 1000
  * @param {any[]} pool the rows the torrent came in (its trust)
  */
 function deadHashLookup (usenet, pool) {
-  const indexers = usenetDownloadReady(usenet) ? configuredIndexers(usenet) : []
+  // Only indexers that state torrent hashes (`hashIndexers`; ameNZB does not): asking any other spends its daily budget for nothing.
+  const indexers = usenetDownloadReady(usenet) ? hashIndexers(usenet) : []
   let asked = 0
   return async (/** @type {string} */ hash) => {
     const tosho = await lookupToshoHash(hash).catch(() => null)

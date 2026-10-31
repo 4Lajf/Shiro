@@ -47,8 +47,7 @@
  *   clientUsername?: string,
  *   category?: string,
  *   amenzbApiKey?: string,
- *   aninzb?: boolean,
- *   aninzbApiKey?: string
+ *   aninzb?: boolean
  * }} [usenet]
  * @property {Record<number, {
  *   preferredGroup?: string,

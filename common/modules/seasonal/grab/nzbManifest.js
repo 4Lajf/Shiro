@@ -120,9 +120,52 @@ export function nzbManifest (files, { title = '' } = {}) {
     par2: par2.map((file) => ({ name: file.name, length: file.length, nzbIndex: file.nzbIndex })),
     archive: archiveOnly
       ? { name: archiveSetName(content.map((file) => file.name), root), nzbIndexes: content.map((file) => file.nzbIndex),
-          bytes: content.reduce((n, file) => n + file.length, 0) }
+          bytes: content.reduce((n, file) => n + file.length, 0),
+          complete: archiveSetComplete(content.map((file) => file.name), (files || []).map((file) => file.subject)) }
       : null
   }
+}
+
+/**
+ * Whether a post holds a whole archive set, so that its set name may prove it (`nzbDeliveryInspection`). An indexer that lists each
+ * posted file as its own release (ameNZB, 2026-10-31: `[ILA]_Eat-Man_-_01.mkv.006` alone, `... - 01v2.part2.rar` alone) answers one
+ * part of a set, which no downloader can extract: never a delivery. Complete means:
+ *   - one set (every part shares one stem);
+ *   - its first volume is there and the volumes run on without a gap: `.part1.rar` .. `.partN.rar`; `.rar` then `.r00` .. `.rNN`;
+ *     `.001` .. `.NNN` (also `.7z.001`, `.mkv.001`); `.zip` then `.z01` .. `.zNN`; or a lone `.rar` / `.7z` / `.zip`;
+ *   - every file the subjects count (`[i/N]`, PAR2 included) is in the NZB.
+ * A set missing only its last volumes, in a post whose subjects count nothing, reads complete: it fails at extraction, never as
+ * another work.
+ * @param {string[]} names the content files' names (no PAR2)
+ * @param {string[]} subjects every posted file's subject
+ */
+export function archiveSetComplete (names, subjects = []) {
+  const parts = names.map((name) => String(name || '').trim())
+  if (!parts.length) return false
+  const stems = new Set(parts.map((name) => name.replace(/(?:\.part\d+)?\.(?:rar|r\d{2,3}|7z|zip|z\d{2})(?:\.\d{3})?$|\.\d{3}$/i, '').toLowerCase()))
+  if (stems.size !== 1) return false
+  const run = (/** @type {number[]} */ numbers, /** @type {number} */ first) => {
+    const sorted = [...new Set(numbers)].sort((a, b) => a - b)
+    return sorted.length === numbers.length && sorted.every((n, i) => n === first + i)
+  }
+  const numbered = (/** @type {RegExp} */ re) => parts.map((name) => re.exec(name)).filter(Boolean).map((m) => Number(/** @type {any} */ (m)[1]))
+  let whole = false
+  if (parts.every((name) => /\.part\d+\.rar$/i.test(name))) whole = run(numbered(/\.part(\d+)\.rar$/i), 1)
+  else if (parts.every((name) => /\.(?:rar|r\d{2,3})$/i.test(name))) {
+    const heads = parts.filter((name) => /\.rar$/i.test(name)).length
+    const rest = numbered(/\.r(\d{2,3})$/i)
+    whole = heads === 1 && (!rest.length || run(rest, 0))
+  } else if (parts.every((name) => /\.\d{3}$/i.test(name))) {
+    const numbers = numbered(/\.(\d{3})$/i)
+    whole = run(numbers, Math.min(...numbers) === 0 ? 0 : 1)
+  } else if (parts.every((name) => /\.(?:zip|z\d{2})$/i.test(name))) {
+    const heads = parts.filter((name) => /\.zip$/i.test(name)).length
+    const rest = numbered(/\.z(\d{2})$/i)
+    whole = heads === 1 && (!rest.length || run(rest, 1))
+  } else whole = parts.length === 1 && /\.(?:7z|zip|rar)$/i.test(parts[0])
+  if (!whole) return false
+  const counted = Math.max(0, ...subjects.map((subject) => Number(/\[(\d+)\/(\d+)\]/.exec(String(subject || ''))?.[2] || 0)))
+  return subjects.length >= counted
 }
 
 /**

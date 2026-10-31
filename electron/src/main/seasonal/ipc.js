@@ -3,7 +3,7 @@ import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaV
 import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
 import { searchTorrentio } from './torrentio.js'
 import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorrents } from './tsukihime.js'
-import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
+import { searchNewznab, fetchNzbContent, reportNzbDownload, AMENZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
 import { nzbManifestFromXml, nzbSelectionByNames, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
@@ -143,10 +143,11 @@ export function registerSeasonalIpc (appCtx) {
 
   ipcMain.handle('seasonal:searchNewznab', async (_e, opts = {}) => {
     try {
-      const indexer = opts.indexer === 'aninzb' ? 'aninzb' : 'amenzb'
-      const baseUrl = indexer === 'aninzb' ? ANINZB_BASE : AMENZB_BASE
+      // aniNZB is retired (usenetIndexers.js): it no longer answers, so it is never asked.
+      if (opts.indexer === 'aninzb') return { ok: false, error: 'aniNZB is retired', code: 'retired', items: [] }
+      const indexer = 'amenzb'
       const items = await searchNewznab({
-        baseUrl,
+        baseUrl: AMENZB_BASE,
         apikey: opts.apikey,
         q: opts.q,
         infoHash: opts.infoHash,
@@ -217,12 +218,17 @@ export function registerSeasonalIpc (appCtx) {
         return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
       }
       // The selected episode's files, never the post's largest file, when the caller proved a selection.
+      let result
       if (opts.selection) {
         const keep = nzbSelectionByNames(nzbManifestFromXml(nzb, opts.name), opts.selection)
         if (!keep) return { ok: false, reason: 'bad_nzb', detail: 'The NZB no longer holds the selected files.' }
-        return await downloadNzb({ nzb, destDir: opts.destDir, server: provider, selectedFiles: keep })
+        result = await downloadNzb({ nzb, destDir: opts.destDir, server: provider, selectedFiles: keep })
+      } else {
+        result = await downloadNzb({ nzb, destDir: opts.destDir, server: provider })
       }
-      return await downloadNzb({ nzb, destDir: opts.destDir, server: provider })
+      // The indexer that served the NZB hears how it downloaded (its Health indicator); never delays or changes the result.
+      if (opts.nzbUrl) reportNzbDownload({ nzbUrl: opts.nzbUrl, nzb, result, apikey: opts.apikey }).catch(() => {})
+      return result
     } catch (error) {
       debug('downloadNzbDirect failed', error)
       return { ok: false, reason: 'transport', detail: error?.message || String(error) }

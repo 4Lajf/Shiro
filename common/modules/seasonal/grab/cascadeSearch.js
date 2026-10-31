@@ -21,7 +21,7 @@ import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
 import { parentSearchStems } from './titleNormalize.js'
 import { torrentSizeFromSeadexFiles } from './curatedSize.js'
 import { usenetDownloadReady } from './usenetReady.js'
-import { indexerApiKey, indexerHashRows } from './usenetIndexers.js'
+import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT } from './usenetIndexers.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
@@ -1188,9 +1188,9 @@ export async function searchIndexerHash (hash, indexer, usenet, pool = []) {
  * @param {{ serial?: boolean, requestGapMs?: number, pacing?: PacingClock }} [opts]
  */
 async function rematchDeadHashes (items, hosts, usenet, waves, phase, opts = {}) {
-  const indexers = /** @type {('amenzb'|'aninzb')[]} */ ([])
-  if (hosts.includes('amenzb')) indexers.push('amenzb')
-  if (hosts.includes('aninzb')) indexers.push('aninzb')
+  // Only an indexer that states torrent hashes is asked by one (`statesInfoHash`; ameNZB does not): every other request would
+  // spend the day's budget for nothing.
+  const indexers = hashIndexers(usenet).filter((indexer) => hosts.includes(indexer))
   if (!indexers.length) return items
 
   const hashes = collectDeadTorrentHashes(items)
@@ -1928,7 +1928,7 @@ export async function fetchFansubFollowUp (items, target, ctx) {
 async function fetchNewznab (indexer, target, ctx) {
   // ameNZB Hentai cat is for genre-Hentai only — adult TV on Nyaa must not be forced here.
   const cat = ctx.nsfwMode === 'hentai' ? 'Hentai' : undefined
-  // Each indexer gets its own key only (aniNZB searches without one too).
+  // Each indexer gets its own key only.
   const apikey = indexerApiKey(ctx.usenet, indexer) || undefined
   const queries = titleQueries(target)
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
@@ -1948,6 +1948,8 @@ async function fetchNewznab (indexer, target, ctx) {
       err.code = 100
       throw err
     }
+    // The day's budget for this indexer is spent (usenetIndexers.js): a failed host for this search, asked again after 00:00 UTC.
+    if (res?.code === INDEXER_DAILY_LIMIT) throw Object.assign(new Error(res.error || INDEXER_DAILY_LIMIT), { code: INDEXER_DAILY_LIMIT })
     const items = res?.items || []
     if (items.length) return items
   }
