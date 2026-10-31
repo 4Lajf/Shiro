@@ -36,7 +36,9 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
     resolvedEpisode: matchedEpisode,
     fileIndexHints: deliveryFileIndexHintsForCandidate(item),
     pubDate: item?.pubDate ?? item?.date ?? null,
-    ...(Array.isArray(item?.groupListing) ? { groupListing: item.groupListing } : {})
+    ...(Array.isArray(item?.groupListing) ? { groupListing: item.groupListing } : {}),
+    // SeaDex's listing of the target's id, which names the key's file (`seadexProvenFileIndex`).
+    ...(item?.seadex && Array.isArray(item?.sourceFiles) && item.sourceFiles.length ? { listingRow: item } : {})
   }
   const ordinary = seasonalManifestDeliverySelection(target, item?.title || '', manifest, options)
   const standalone = standaloneCatalogReferenceEligible(item, target, manifest)

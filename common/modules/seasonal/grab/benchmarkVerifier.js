@@ -24,7 +24,7 @@ import {
 import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
-import { broadcastOrderEpisode, episodesFromFileName } from '../../anime/episodeFromName.js'
+import { broadcastOrderEpisode, episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles } from '../../torrentSafety.js'
@@ -4061,6 +4061,77 @@ export function episodeTitleProofIndexes (paths, target, packName = '') {
 }
 
 /**
+ * The files SeaDex's own listing names as the key, or []. SeaDex curates releases per AniList entry, and its lookup is pinned to the
+ * target's id (`sourceAnilistId`, the row's `seadex` flag): the torrents it lists there (`sourceFiles`, by their video files, a private
+ * tracker's by its list alone) hold the entry. One of them holding exactly as many episode videos as the entry has episodes (not
+ * credits, menus or trailers), one number each and no number twice, is the entry's run: its file at the key's place in that numbering
+ * (its one video, for a one-episode work) is the key, whatever season or count the names state (`Gintama.S08E01` for `Gintama.`, TVDB's
+ * eighth season; `S00E07` for an OVA's first; `14` past its parent's run). A torrent listed for the entry that holds more (the parent's
+ * pack the extra sits in) or fewer (one part of several) videos names no key: SeaDex proves the work is in it, not which file.
+ * @param {any} candidate a search row
+ * @param {any} target
+ * @returns {Array<{ name: string, length: number }>}
+ */
+export function seadexKeyFiles (candidate, target) {
+  const pinned = Number(candidate?.sourceAnilistId)
+  if (!candidate?.seadex || !Number.isSafeInteger(pinned) || pinned <= 0 || pinned !== Number(target?.anilistId)) return []
+  const episodes = Number(target?.episodes)
+  const key = Number(target?.nextEpisode)
+  if (!(episodes >= 1) || !(key >= 1 && key <= episodes)) return []
+  const named = new Map()
+  // Another key's title that is no name of the work or a related one (`Hibike! Euphonium`, the first episode's, is the franchise's).
+  const workNames = [...allTargetTitles(target), ...(target?.relatedTitles || []).flatMap((related) => related?.titles || [])].map((title) => foldAlnum(spacedLine(title)))
+  const otherTitles = (target?.episodeTitles?.other || []).filter((title) => title.length >= 8 && !workNames.some((work) => work.includes(title)))
+  // The work's own family: an entry of as many episodes there is as much the run SeaDex listed (its parent's pack listed for it).
+  const family = (target?.relatedTitles || []).filter((related) => ['PARENT', 'PREQUEL', 'SEQUEL', 'SIDE_STORY', 'SPIN_OFF'].includes(related?.relationType) &&
+    Number(related?.episodes) === episodes && String(related?.format || '').toUpperCase() !== formatOf(target))
+  for (const torrent of Array.isArray(candidate.sourceFiles) ? candidate.sourceFiles : []) {
+    if (torrent?.source !== 'seadex' || !Array.isArray(torrent.files)) continue
+    const videos = torrent.files.filter((file) => isDeliveryVideoPath(file?.name) && !isJunkExtraTitle(leafName(String(file.name))))
+    if (videos.length !== episodes) continue
+    const numbers = videos.map((file) => episodesFromFileName(leafName(String(file.name)), { allowContentExtras: true }))
+    if (episodes > 1 && (!numbers.every((n) => n.length === 1) || new Set(numbers.map((n) => n[0])).size !== episodes)) continue
+    const file = episodes === 1 ? videos[0] : videos.map((video, i) => [numbers[i][0], video]).sort((a, b) => a[0] - b[0])[key - 1][1]
+    const name = leafName(String(file.name))
+    // Numbers that are not the entry's order (a story's own, `Episode 02 - Mutsukabe Hill` before `Episode 05 - Millionaire
+    // Village`) put another key there: a file spelling another key's title is not the key.
+    const folded = foldAlnum(spacedLine(name))
+    if (otherTitles.some((title) => folded.includes(title))) continue
+    // A file naming such a family entry's kind and not the target's is that entry's (`Kanokon - OVA 1`, the parent OVA's torrent
+    // listed for its Specials).
+    const kind = (format) => (format === 'MOVIE' ? /\b(?:movie|film|gekijouban)\b/i : OWN_FORMAT_WORD[format])?.test(spacedLine(name))
+    if (!kind(formatOf(target)) && family.some((related) => kind(String(related.format).toUpperCase()))) continue
+    named.set(`${name}|${Number(file.length) || 0}`, { name, length: Number(file.length) || 0 })
+  }
+  return [...named.values()]
+}
+
+/**
+ * The index of the one video in `files` that is a file SeaDex's listing names as the key (`seadexKeyFiles`): the same file name, and
+ * the same size where both are known. -1 when none, or when two are.
+ * @param {any} candidate
+ * @param {any} target
+ * @param {Array<{ path?: string, name?: string, length?: number }>} files
+ */
+export function seadexProvenFileIndex (candidate, target, files) {
+  const keys = seadexKeyFiles(candidate, target)
+  if (!keys.length) return -1
+  const hits = (files || []).flatMap((file, index) => {
+    const path = String(file?.path || file?.name || '')
+    const length = Number(file?.length) || 0
+    return isDeliveryVideoPath(path) && keys.some((key) => key.name === leafName(path) && (!(key.length > 0) || !(length > 0) || key.length === length)) ? [index] : []
+  })
+  return hits.length === 1 ? hits[0] : -1
+}
+
+/** Whether SeaDex's listing names the key as a file of this very row's torrent (its own listed files, bound by its hash). */
+export function seadexProvenRow (candidate, target) {
+  const hash = normalizedInfoHash(candidate?.infoHash)
+  const own = hash && (Array.isArray(candidate?.sourceFiles) ? candidate.sourceFiles : []).find((torrent) => torrent?.source === 'seadex' && torrent.infoHash === hash)
+  return !!own && seadexProvenFileIndex(candidate, target, own.files) >= 0
+}
+
+/**
  * The line names the key's own episode title after its number (`episodeTitles.own`, eight letters or more, at least three
  * quarters of the words there), and no other key's: with a number of the key's own (its key, absolute or TVDB number) it
  * says which episode the file is.
@@ -6566,7 +6637,12 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       // The title settles which episode only once a name settled which work: a reading matched a name of the target's own (not a
       // file of another work led by the target's words that happens to spell the title).
       : episodeTitleProof(proofVideos[0].path, target, manifestName || candidate?.title || '') && !otherWork &&
-        proofReadings.some((reading) => reading?.matchedAlias) ? 'title' : null
+        proofReadings.some((reading) => reading?.matchedAlias) ? 'title'
+        // SeaDex's listing for the target's own id names this file as the key (`seadexProvenFileIndex`): it settles which work and which
+        // episode the names leave open or read as another's (`Gintama Season 8` for `Gintama.`); never Anime Tosho's row naming another
+        // work, nor a torrent published before the target aired.
+        : manifestInfoHash && seadexProvenFileIndex(candidate, target, files) === proofVideos[0].index &&
+          !conflicts.some((conflict) => conflict === 'catalog_reference_wrong_work' || /released_before_(?:target|episode)_aired$/.test(conflict)) ? 'seadex' : null
   if (proof) verdict = 'verified'
 
   return {
@@ -6650,7 +6726,10 @@ export function verifySeasonalRuntimeFileMapping (candidate, target, manifest, f
     episodeProof.filePath === (file?.path || file?.name) &&
     episodeProof.fileLength === file?.length &&
     videoIndexes.length === 1 && videoIndexes[0] === index
-  if (targetIsExtra(target) && !ownedNumberedExtra && !ownedUnnumberedStandaloneExtra && !ownedCatalogEpisodeExtra) {
+  // SeaDex's listing for the extra's own id names this very file as its key (`seadexProvenFileIndex`).
+  const ownedSeadexFile = verification.verdict === 'verified' && verification.proof?.by === 'seadex' &&
+    verification.selectedFileIndexes.length === 1 && verification.selectedFileIndexes[0] === index
+  if (targetIsExtra(target) && !ownedNumberedExtra && !ownedUnnumberedStandaloneExtra && !ownedCatalogEpisodeExtra && !ownedSeadexFile) {
     runtimeUncertainties.push('runtime_extra_target_requires_relation_proof')
   }
   const verdict = verification.verdict === 'verified' && runtimeUncertainties.length === 0
