@@ -5,7 +5,7 @@
 // time: the app, every live or pinned probe (no `pacing`), and any cascade that is not answer-driven
 // even when handed one. The paced requests start in the same order either way and decide the same.
 import assert from 'node:assert/strict'
-import { cascadeSearch, resetHostBreakers, runPacedExtendedHosts, runPooled } from '../common/modules/seasonal/grab/cascadeSearch.js'
+import { cascadeSearch, resetHostBreakers, runPooled } from '../common/modules/seasonal/grab/cascadeSearch.js'
 import { fetchSeederScrape } from '../common/modules/seasonal/grab/seederScrape.js'
 import { SEASONAL } from '../common/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
@@ -33,7 +33,7 @@ const gaps = (starts) => starts.slice(1).map((at, index) => at - starts[index])
   console.log('  virtual clock: a wait advances virtual time and resumes after one turn of the event loop')
 }
 
-// ---------------------------------------------------------------- 2. runPooled / runPacedExtendedHosts
+// ---------------------------------------------------------------- 2. runPooled
 /** @param {any} [pacing] */
 async function pooledStarts (pacing) {
   const order = []
@@ -59,24 +59,7 @@ async function pooledStarts (pacing) {
   assert.ok(gaps(replay.virtual).every(gap => gap >= GAP), `replay: every start keeps the gap on the virtual clock (${gaps(replay.virtual)})`)
   assert.ok(replay.elapsed < 4 * GAP - SLACK, `replay: the pool does not wait the gaps in wall time (${Math.round(replay.elapsed)} ms)`)
   assert.ok(clock.waitedMs() >= 4 * GAP - 4, 'replay: the clock skipped the gaps')
-
-  const extended = async (pacing) => {
-    const real = []
-    const t0 = performance.now()
-    const hosts = await runPacedExtendedHosts(['torrentio', 'tsukihime', 'nekobt'], {
-      serial: true, requestGapMs: GAP, ...(pacing ? { pacing } : {}),
-      launch: host => { real.push(performance.now()); return host }
-    })
-    return { hosts, real, elapsed: performance.now() - t0 }
-  }
-  const liveHosts = await extended()
-  assert.ok(gaps(liveHosts.real).every(gap => gap >= GAP - SLACK), 'live: extended hosts keep the real start gap')
-  const hostClock = createReplayPacingClock()
-  const replayHosts = await extended(hostClock)
-  assert.deepEqual(replayHosts.hosts, liveHosts.hosts)
-  assert.ok(replayHosts.elapsed < 2 * GAP - SLACK, 'replay: extended hosts do not wait the gap in wall time')
-  assert.equal(hostClock.waitedMs(), 2 * GAP)
-  console.log('  runPooled / runPacedExtendedHosts: live waits the real gap; a virtual clock keeps the order and skips the wait')
+  console.log('  runPooled: live waits the real gap; a virtual clock keeps the order and skips the wait')
 }
 
 // ---------------------------------------------------------------- 3. the cascade

@@ -114,25 +114,3 @@ export async function sourceDeliveryHealth (sourceHealth, selection, { torrentPa
   return { version: 'source-delivery-health-v1', verdict: fileProven && measured ? 'optional_source_degraded' : 'unproven',
     discoveryComplete: false, failures: sourceHealth?.failures || [], fileProven, measuredSeeders: measured }
 }
-
-/** The API uses an identical, path-specific JSON error for absent indexed works. An
- * independently successful response from the same route family is mandatory to distinguish
- * this from an unavailable route. Unknown/generic 404 responses never become empty results. */
-export function tsukihimeRoute (rawUrl) {
-  try {
-    const url = new URL(rawUrl)
-    if (url.origin !== 'https://api.tsukihime.org') return null
-    if (/^\/v1\/animes\/anilist\/\d+$/.test(url.pathname)) return 'anilist'
-    if (/^\/v1\/animes\/anidb\/\d+$/.test(url.pathname)) return 'anidb'
-    if (/^\/v1\/animes\/\d+\/episodes\/\d+$/.test(url.pathname)) return 'episode'
-  } catch {}
-  return null
-}
-export function tsukihimeSemantic404 (url, status, text, control) {
-  const route = tsukihimeRoute(url)
-  if (status !== 404 || !route || !control || control.route !== route || control.valid !== true) return false
-  try {
-    const body = JSON.parse(text)
-    return Object.keys(body).length === 1 && body.detail === `Tsukihime API Error: URL '/api${new URL(url).pathname}' does not exist.`
-  } catch { return false }
-}

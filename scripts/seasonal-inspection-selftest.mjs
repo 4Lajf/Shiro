@@ -8,7 +8,6 @@ import parseTorrent from 'parse-torrent'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
 import { inspectSeasonalCandidate, inspectPeerMetadata, waitForSeasonalMetadataInspection, MetadataOnlyStore, fetchTorrentMetadataNative } from '../client/lib/seasonalInspection.js'
 import { validateTorrentPayloadInfoHash } from '../common/modules/seasonal/grab/torrentPayload.js'
-import { mapTsukihimeTorrent } from '../electron/src/main/seasonal/tsukihimeParse.js'
 
 const seeder = new WebTorrent({ dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false })
 const peer = new WebTorrent({ dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false })
@@ -77,13 +76,13 @@ try {
   assert.equal(viaIndex.metadataResolver.indexLookup.status, 'matched')
   assert.equal(peer.torrents.length, 0)
 
-  // A TsukiHime row is magnet-only, but it names the Nyaa listing it mirrors. Inspection
-  // must take the metadata from that listing's .torrent instead of waiting on peers.
-  const tsukihimeRow = mapTsukihimeTorrent({ id: 1000079632, name: 'Example Saga S01E01',
-    btih: seed.infoHash, nyaa_id: 4242 })
-  assert.match(tsukihimeRow.link, /^magnet:/)
+  // A magnet-only row that names the Nyaa listing it mirrors (`nyaaUrl`): inspection must
+  // take the metadata from that listing's .torrent instead of waiting on peers.
+  const magnetRow = (infoHash) => ({ title: 'Example Saga S01E01', link: `magnet:?xt=urn:btih:${infoHash}`,
+    guid: '1000079632', infoHash, kind: 'torrent', nyaaUrl: 'https://nyaa.si/view/4242' })
+  const mirrorRow = magnetRow(seed.infoHash)
   const nyaaRequests = []
-  const viaNyaaId = await inspectSeasonalCandidate(peer, { item: tsukihimeRow, target, matchedEpisode: 1 }, {
+  const viaNyaaId = await inspectSeasonalCandidate(peer, { item: mirrorRow, target, matchedEpisode: 1 }, {
     fetchImpl: (url, options) => {
       nyaaRequests.push(url)
       if (url === 'https://nyaa.si/download/4242.torrent') return fetchTorrentMetadataNative(item.link, options)
@@ -96,7 +95,7 @@ try {
   assert.equal(peer.torrents.length, 0, 'Nyaa-id metadata must not join the swarm')
   // The listing is a lead, not proof: bytes of another swarm are refused, never staged.
   const otherSwarm = await inspectSeasonalCandidate(peer, {
-    item: mapTsukihimeTorrent({ name: 'Example Saga S01E01', btih: 'c'.repeat(40), nyaa_id: 4242 }),
+    item: magnetRow('c'.repeat(40)),
     target, matchedEpisode: 1
   }, {
     fetchImpl: (url, options) => url === 'https://nyaa.si/download/4242.torrent'

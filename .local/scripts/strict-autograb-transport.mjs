@@ -23,8 +23,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { createHostCircuitBreaker, hostBreakerOpenError, tsukihimeRoute, tsukihimeSemantic404 } from '../../electron/src/main/seasonal/providerHealth.js'
-import { createTsukihimeTextRequester, validTsukihimeRouteProof } from '../../electron/src/main/seasonal/tsukihimeResponse.js'
+import { createHostCircuitBreaker, hostBreakerOpenError } from '../../electron/src/main/seasonal/providerHealth.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from '../../electron/src/main/seasonal/nyaaHtmlParse.js'
 import {
   animetoshoRows,
@@ -32,12 +31,6 @@ import {
   mapAnimetoshoRow,
   withNzbVariants
 } from '../../electron/src/main/seasonal/animetoshoParse.js'
-import { mapTorrentioStream, torrentioStreams, torrentioUrl } from '../../electron/src/main/seasonal/torrentioParse.js'
-import {
-  expandTsukihimeRows,
-  tsukihimeLookupId,
-  tsukihimeTorrentRows
-} from '../../electron/src/main/seasonal/tsukihimeParse.js'
 import { animetoshoTorznabUrl, parseAnimetoshoTorznab } from '../../electron/src/main/seasonal/torznabParse.js'
 import { ANIMETOSHO_FEED } from '../../common/modules/seasonal/grab/animetoshoHosts.js'
 import {
@@ -150,8 +143,8 @@ export const STRICT_AUTOGRAB_TRANSPORT_VERSION = 'strict-autograb-transport-v10'
 // — the search hosts, SeaDex, relations, curated size, scrapes, and the out-of-run fetches
 // (ani.zip before the cascade, existence / metadata / scrapes after it) — goes through one
 // retry-until-served policy (`scripts/strict-transport-v11.mjs`). nyaa.si is never answered by
-// NyaaCacheV2, no host deadline cuts a request, the Anime Tosho breaker is off, the TsukiHime
-// route proof lives for one run, and a request that runs out of patience defers its row.
+// NyaaCacheV2, no host deadline cuts a request, the Anime Tosho breaker is off, and a request
+// that runs out of patience defers its row.
 // A caller that bounds its own requests in time (a scrape receipt's window, the metadata
 // resolver's budget) first has each answer obtained with `prefetchAnswer` (recorded in the
 // out-of-run log, `payload.prefetch`), so its bounded request is a store hit. The report's
@@ -454,8 +447,6 @@ const SEARCH_TRANSPORT_METHODS = new Set([
   'searchNyaa',
   'searchNyaaTop',
   'searchAnimetosho',
-  'searchTorrentio',
-  'searchTsukihime',
   // Removed in v10; no current trace asks it. Traces recorded before then still did, and their
   // failures stay source failures rather than vanishing from the health replay.
   'searchTokyoTosho'
@@ -503,11 +494,6 @@ function searchSourceFailureReason (request, requests = []) {
   if (request?.skipped) return null
   // A failed nyaa.si search its NyaaCacheV2 fallback answered is a routing event, not a hole.
   if (nyaaSearchRecovered(request, requests)) return null
-  if (request?.semanticNotFound?.version === 'tsukihime-semantic-not-found-v1' && typeof request.semanticNotFound.body === 'string' &&
-      validTsukihimeRouteProof(request.semanticNotFound.control, request.semanticNotFound.observedAt) &&
-      request.status === 404 && request.semanticNotFound.url === request.url &&
-      sha256Bytes(Buffer.from(request.semanticNotFound.body)) === request.sha256 &&
-      tsukihimeSemantic404(request.url, request.status, request.semanticNotFound.body, { route: tsukihimeRoute(request.url), valid: true })) return null
   if (request?.timeout === true) return 'timeout'
   if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
   if (String(request?.error || '')) return String(request.error)
@@ -657,8 +643,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     lastClosedRunId = null
   }
   resetOutOfRun()
-  /** v11: one TsukiHime route-proof requester per run, so no proof outlives its row. */
-  let runTsukihimeText = null
   /** v11, live store: answers about the present count only from this row's probe on (`freshLookup`). */
   let freshnessFloor = null
   /**
@@ -708,7 +692,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     pendingByRun.set(id, new Map())
     activeRunId = id
     acceptingRequests = true
-    if (deterministic) runTsukihimeText = createRunTsukihimeText()
     return id
   }
 
@@ -845,10 +828,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
     trace.sourceHealth = strictSearchSourceHealth(trace)
     if (!trace.endedAt) trace.endedAt = new Date(now()).toISOString()
     if (activeRunId === id) activeRunId = null
-    if (deterministic) {
-      lastClosedRunId = id
-      runTsukihimeText = null
-    }
+    if (deterministic) lastClosedRunId = id
     return cloneTrace(trace)
   }
 
@@ -857,7 +837,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * enough to invoke the shared production parser; normal traces retain its digest, never
    * the body itself.
    */
-  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true, allowHttp404 = false, requestTimeoutCapMs = null }) {
+  async function getText ({ host, transportMethod, url, payload = {}, options = {}, retry = true, requestTimeoutCapMs = null }) {
     // `requestTimeoutCapMs`: a tighter per-request bound from the caller (a v10 nyaa search's host deadline).
     const requestTimeoutMs = Number(requestTimeoutCapMs) > 0
       ? Math.min(timeoutMs, Number(requestTimeoutCapMs))
@@ -976,10 +956,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         attempt.byteLength = bytes.byteLength
         attempt.sha256 = sha256Bytes(bytes)
-        if (allowHttp404 && response?.status === 404) {
-          attempt.error = 'HTTP 404'
-          return { text: new TextDecoder().decode(bytes), attempt }
-        }
         if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
         attempt.ok = true
         return { text: new TextDecoder().decode(bytes), attempt }
@@ -1717,7 +1693,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
 
   /**
    * R7, live mode: answers that state what is true NOW (a nyaa view's existence, a tracker's
-   * seeders, a TsukiHime route control) are served from the run's store only when they were
+   * seeders) are served from the run's store only when they were
    * fetched during this row's probe; an earlier pass's (or an earlier row's) measurement is asked
    * again. Every other answer (searches, metadata) is reused across passes as R5 requires, and a
    * pinned run freezes them all. The floor is set when the probe starts a row.
@@ -1816,10 +1792,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
 
   /**
    * v11's `getText`: one served GET whose 2xx body must pass `parse` (when given) to count as
-   * served. Resolves `{ text, record, parsed }`; a TsukiHime 404 (`allowHttp404`) resolves with
-   * its body for the route-proof requester to judge.
+   * served. Resolves `{ text, record, parsed }`.
    */
-  async function getTextServed ({ host, transportMethod, url, payload = {}, options = {}, allowHttp404 = false, parse = null,
+  async function getTextServed ({ host, transportMethod, url, payload = {}, options = {}, parse = null,
     refusedStatuses = [] }) {
     const trace = activeTrace()
     if (trace.deferred) {
@@ -1856,7 +1831,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       state,
       maxBytes: maxResponseBytes,
       evidenceFromClone: false,
-      storeRequest: storeRequestFor('GET', url, null, null, { fresh: payload?.routeProofControl === true }),
+      storeRequest: storeRequestFor('GET', url),
       pacingHost: pacingHostOf(url),
       egressRequest: egressRequestFor(url, 'GET', SEARCH_REQUEST_HEADERS()),
       doFetch: (signal) => fetchImpl(url, {
@@ -1876,7 +1851,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
           }
         }
         if (isServedRetryableStatus(status, response?.headers)) return { outcome: 'retry', error: `HTTP ${status || 0}` }
-        if (allowHttp404 && status === 404) return { outcome: 'answer', error: 'HTTP 404', value: { text: new TextDecoder().decode(bytes) } }
         // nyaa's search BACKEND failing (its Elasticsearch error page, sent as a 400) has not answered the
         // query yet: retried like a 5xx, never kept as "no rows" (it grows with the load on nyaa).
         if (refusedStatuses.length && nyaaBackendErrorAnswer({ url, status, bytes })) {
@@ -1898,24 +1872,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
       state.settled = true
       pendingByRun.get(trace.runId)?.delete(record.id)
     }
-  }
-
-  /**
-   * v11: the TsukiHime requester of one run. It keeps no proof and no control cooldown
-   * (`proofPerAnswer`): every semantic 404 asks its own same-route control, so whether a
-   * control is sent depends on the answers alone, never on when an earlier one arrived.
-   */
-  function createRunTsukihimeText () {
-    return createTsukihimeTextRequester({ now, proofPerAnswer: true,
-      request: async (url, context) => {
-        const result = await getTextServed({ ...context, url, host: 'tsukihime', allowHttp404: true,
-          // A route-proof control is judged by the requester itself, never by the caller's parser.
-          parse: context.routeProofControl ? null : context.parse,
-          payload: { ...context.payload, ...(context.routeProofControl ? { routeProofControl: true } : {}) } })
-        return { status: result.record.status, body: result.text, record: result.record }
-      },
-      onSemantic404: (response, receipt) => { response.record.semanticNotFound = receipt }
-    })
   }
 
   /** Body checks that make a 2xx count as served for a cascade runtime input. */
@@ -2206,23 +2162,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
       freshnessScope = rowId != null && String(rowId) !== '' ? String(rowId) : null
     }
     return log
-  }
-
-  const tsukihimeText = createTsukihimeTextRequester({ now,
-    request: async (url, context) => {
-      const result = await getText({ ...context, url, host: 'tsukihime', allowHttp404: true,
-        payload: { ...context.payload, ...(context.routeProofControl ? { routeProofControl: true } : {}) } })
-      return { status: result.record.status, body: result.text, record: result.record }
-    },
-    onSemantic404: (response, receipt) => { response.record.semanticNotFound = receipt }
-  })
-  async function getTsukihimeText (context) {
-    // v11: the run's own requester (route proofs never outlive a row); `context.parse` is the
-    // caller's own parser, which a 2xx body must pass to count as served.
-    const requester = deterministic ? (runTsukihimeText || (runTsukihimeText = createRunTsukihimeText())) : tsukihimeText
-    const text = await requester(context.url, context)
-    const record = activeTrace().requests.findLast(request => request.url === context.url && request.host === 'tsukihime')
-    return { text, record }
   }
 
   /** @param {any} trace @param {unknown} input @param {any} init */
@@ -2695,149 +2634,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     }
   }
 
-  async function searchTorrentio (searchOpts = {}) {
-    const url = torrentioUrl(searchOpts)
-    if (!url) return { ok: true, items: [] }
-    if (deterministic) {
-      try {
-        const { parsed: items } = await getTextServed({
-          host: 'torrentio',
-          transportMethod: 'searchTorrentio',
-          url,
-          payload: searchOpts,
-          options: {},
-          parse: (text, record) => countParsed(record, torrentioStreams(JSON.parse(text)).map(mapTorrentioStream).filter(Boolean))
-        })
-        return { ok: true, items }
-      } catch (error) {
-        return { ok: false, error: errorMessage(error), items: [] }
-      }
-    }
-    try {
-      const { text, record } = await getText({
-        host: 'torrentio',
-        transportMethod: 'searchTorrentio',
-        url,
-        payload: searchOpts,
-        options: {}
-      })
-      const streams = parseWithTrace(record, () => {
-        return torrentioStreams(JSON.parse(text))
-      })
-      const items = streams.map(mapTorrentioStream).filter(Boolean)
-      record.parsedItemCount = items.length
-      return { ok: true, items }
-    } catch (error) {
-      return { ok: false, error: errorMessage(error), items: [] }
-    }
-  }
-
-  // v11: the parsers a served TsukiHime 2xx must pass (the same ones the routes below apply).
-  const parseTsukihimeLookup = (text) => tsukihimeLookupId(JSON.parse(text))
-  const parseTsukihimeRows = (text) => tsukihimeTorrentRows(JSON.parse(text))
-
-  /**
-   * Exactly one cascade ladder payload.  The cascade itself owns iteration/fallback;
-   * this mirrors a single Electron IPC call rather than duplicating that policy here.
-   */
-  async function searchTsukihime (searchOpts = {}) {
-    try {
-      const adult = !!searchOpts?.adult
-      if (searchOpts?.anilistId) {
-        const id = Number(searchOpts.anilistId)
-        const episode = Number(searchOpts.episode)
-        if (!Number.isFinite(id) || !Number.isFinite(episode)) return { ok: true, items: [] }
-        const animeUrl = `https://api.tsukihime.org/v1/animes/anilist/${id}`
-        const animeResponse = await getTsukihimeText({
-          host: 'tsukihime',
-          transportMethod: 'searchTsukihime',
-          url: animeUrl,
-          payload: { ...searchOpts, route: 'anilist_lookup' },
-          options: {},
-          parse: parseTsukihimeLookup
-        })
-        const internalId = parseWithTrace(
-          animeResponse.record,
-          () => tsukihimeLookupId(JSON.parse(animeResponse.text))
-        )
-        if (!internalId) return { ok: true, items: [] }
-        let episodeUrl = `https://api.tsukihime.org/v1/animes/${internalId}/episodes/${episode}`
-        if (adult) episodeUrl += '?is_adult=1'
-        const episodeResponse = await getTsukihimeText({
-          host: 'tsukihime',
-          transportMethod: 'searchTsukihime',
-          url: episodeUrl,
-          payload: { ...searchOpts, route: 'anilist_episode', internalId },
-          options: {},
-          parse: parseTsukihimeRows
-        })
-        const rows = parseWithTrace(
-          episodeResponse.record,
-          () => tsukihimeTorrentRows(JSON.parse(episodeResponse.text))
-        )
-        const items = expandTsukihimeRows(rows)
-        episodeResponse.record.parsedItemCount = items.length
-        return { ok: true, items }
-      }
-
-      if (searchOpts?.anidbAid) {
-        const id = Number(searchOpts.anidbAid)
-        const episode = Number(searchOpts.episode)
-        if (!Number.isFinite(id) || !Number.isFinite(episode)) return { ok: true, items: [] }
-        const animeUrl = `https://api.tsukihime.org/v1/animes/anidb/${id}`
-        const animeResponse = await getTsukihimeText({
-          host: 'tsukihime',
-          transportMethod: 'searchTsukihime',
-          url: animeUrl,
-          payload: { ...searchOpts, route: 'anidb_lookup' },
-          options: {},
-          parse: parseTsukihimeLookup
-        })
-        const internalId = parseWithTrace(
-          animeResponse.record,
-          () => tsukihimeLookupId(JSON.parse(animeResponse.text))
-        )
-        if (!internalId) return { ok: true, items: [] }
-        let episodeUrl = `https://api.tsukihime.org/v1/animes/${internalId}/episodes/${episode}`
-        if (adult) episodeUrl += '?is_adult=1'
-        const episodeResponse = await getTsukihimeText({
-          host: 'tsukihime',
-          transportMethod: 'searchTsukihime',
-          url: episodeUrl,
-          payload: { ...searchOpts, route: 'anidb_episode', internalId },
-          options: {},
-          parse: parseTsukihimeRows
-        })
-        const rows = parseWithTrace(
-          episodeResponse.record,
-          () => tsukihimeTorrentRows(JSON.parse(episodeResponse.text))
-        )
-        const items = expandTsukihimeRows(rows)
-        episodeResponse.record.parsedItemCount = items.length
-        return { ok: true, items }
-      }
-
-      const query = String(searchOpts?.q || '').trim()
-      if (!query) return { ok: true, items: [] }
-      const params = new URLSearchParams({ q: query })
-      if (adult) params.set('is_adult', '1')
-      const { text, record } = await getTsukihimeText({
-        host: 'tsukihime',
-        transportMethod: 'searchTsukihime',
-        url: `https://api.tsukihime.org/v1/search/torrents?${params}`,
-        payload: { ...searchOpts, route: 'title' },
-        options: {},
-        parse: parseTsukihimeRows
-      })
-      const rows = parseWithTrace(record, () => tsukihimeTorrentRows(JSON.parse(text)))
-      const items = expandTsukihimeRows(rows)
-      record.parsedItemCount = items.length
-      return { ok: true, items }
-    } catch (error) {
-      return { ok: false, error: errorMessage(error), items: [] }
-    }
-  }
-
   // The canonical strict profile disables Usenet.  Keep the method present so a profile
   // mistake fails closed instead of making the real cascade throw before it records debug.
   async function searchNewznab () {
@@ -2848,8 +2644,6 @@ export function createStrictAutoGrabTransport (opts = {}) {
     searchNyaa,
     searchNyaaTop,
     searchAnimetosho,
-    searchTorrentio,
-    searchTsukihime,
     searchNewznab
   }
 
@@ -3012,12 +2806,6 @@ export async function strictAutograbTransportSelftest () {
     ['animetosho', '{"error":"rate limited"}',
       (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 }),
       /invalid_animetosho_response/],
-    ['torrentio', '{"error":"rate limited"}',
-      (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
-      /invalid_torrentio_response/],
-    ['tsukihime', '{"error":"rate limited"}',
-      (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
-      /invalid_tsukihime_torrents_response/],
     ['nyaa-rss-malformed-item', '<rss><channel><item><title>Maintenance</title></item></channel></rss>',
       (seasonal) => seasonal.searchNyaa('Example', { domain: 'nyaa.si', category: '1_2' }),
       /invalid_nyaa_rss_response/],
@@ -3026,13 +2814,7 @@ export async function strictAutograbTransportSelftest () {
       /invalid_nyaa_html_response/],
     ['animetosho-malformed-row', '[{"notice":"maintenance"}]',
       (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 }),
-      /invalid_animetosho_response/],
-    ['torrentio-malformed-stream', '{"streams":[{"notice":"maintenance"}]}',
-      (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 }),
-      /invalid_torrentio_response/],
-    ['tsukihime-malformed-row', '{"data":[{"notice":"maintenance"}]}',
-      (seasonal) => seasonal.searchTsukihime({ q: 'Example' }),
-      /invalid_tsukihime_torrents_response/]
+      /invalid_animetosho_response/]
   ]
   for (const [label, body, invoke, expectedError] of softFailures) {
     const softTransport = createStrictAutoGrabTransport({
@@ -3055,11 +2837,7 @@ export async function strictAutograbTransportSelftest () {
     ['nyaa-html', '<html><head><title>Nyaa - Browse</title></head><body><table class="torrent-list"><tbody></tbody></table></body></html>',
       (seasonal) => seasonal.searchNyaaTop('Example', { domain: 'nyaa.si', category: '1_2' })],
     ['animetosho', '{"data":[]}',
-      (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 })],
-    ['torrentio', '{"streams":[]}',
-      (seasonal) => seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })],
-    ['tsukihime', '{"data":[]}',
-      (seasonal) => seasonal.searchTsukihime({ q: 'Example' })]
+      (seasonal) => seasonal.searchAnimetosho({ title: 'Example', episode: 1 })]
   ]
   for (const [label, body, invoke] of healthyEmptyResponses) {
     const emptyTransport = createStrictAutoGrabTransport({
@@ -3422,16 +3200,11 @@ export async function strictAutograbTransportSelftest () {
       retryCalls++
       if (retryCalls === 1) return new Response('temporarily unavailable', { status: 503 })
       if (retryCalls === 2) return new Response('rate limited', { status: 429 })
-      return new Response(JSON.stringify({
-        streams: [{
-          infoHash: h1,
-          title: '[Test] Retry Example - 01\n👤 5 💾 1.0 GB'
-        }]
-      }), { status: 200 })
+      return new Response(JSON.stringify([{ id: 1, title: '[Test] Retry Example - 01', info_hash: h1, anidb_aid: 42 }]), { status: 200 })
     }
   })
   const retryRun = retryTransport.beginRun({ selftest: 'retry' })
-  const retried = await retryTransport.seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })
+  const retried = await retryTransport.seasonal.searchAnimetosho({ eid: 42 })
   assert.equal(retried.ok, true)
   assert.equal(retried.items.length, 1)
   const retryTrace = await retryTransport.endRun(retryRun)
@@ -3459,7 +3232,7 @@ export async function strictAutograbTransportSelftest () {
     }
   })
   const retrySleepRun = retrySleepTransport.beginRun({ selftest: 'deadline-during-retry-sleep' })
-  const retrySleepSearch = retrySleepTransport.seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })
+  const retrySleepSearch = retrySleepTransport.seasonal.searchAnimetosho({ eid: 42 })
   await firstRetryableResponseSeen
   // Let `getText` classify the 503 and enter its abortable 400ms sleep.
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -3502,7 +3275,7 @@ export async function strictAutograbTransportSelftest () {
     })
   })
   const pendingRun = pendingTransport.beginRun({ selftest: 'deadline-close' })
-  const pendingSearch = pendingTransport.seasonal.searchTorrentio({ kitsuId: 42, episode: 1 })
+  const pendingSearch = pendingTransport.seasonal.searchAnimetosho({ eid: 42 })
   await Promise.resolve()
   const pendingTrace = await pendingTransport.endRun(pendingRun)
   const pendingResult = await pendingSearch

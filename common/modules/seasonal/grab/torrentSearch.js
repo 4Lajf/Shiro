@@ -50,7 +50,7 @@ export const torrentSearchMeta = writable({
  * Early results, published the moment the fast hosts land.
  *
  * The modal used to render nothing until every host had answered, which made every
- * search feel like its slowest one: SeaDex, AnimeTosho and Torrentio each reply in
+ * search feel like its slowest one: SeaDex and AnimeTosho each reply in
  * 50–450ms, while the Nyaa ladder measured 2.5–10s. Those fast rows are usually most of
  * what the user wants, and they were sitting behind a spinner the whole time.
  *
@@ -76,10 +76,10 @@ let searchToken = 0
 /**
  * Extended search — a top-up over the results already on screen, not a second full run.
  *
- * The first search exhausted the fast hosts and the entire Nyaa ladder; re-asking them
- * costs seconds and returns the same rows. So this only queries what has something new
- * to say: the extended mirrors that were never asked, and any host that *timed out* first
- * time round — Torrentio being the one that actually does.
+ * The first search exhausted the hosts and the entire Nyaa ladder; re-asking them costs
+ * seconds and returns the same rows. So this only queries what has something new to say:
+ * the hosts that *timed out* first time round, with a longer wait. The extended mirrors
+ * (TsukiHime, Torrentio) are no longer asked at all.
  *
  * @param {import('../../../../extensions').TorrentQuery} options
  * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
@@ -275,7 +275,6 @@ export async function searchNyaaTorrentResults (options) {
     return []
   }
 
-  const extendedAvailable = !!(target.anilistId || target.anidbAid)
   const hostTimeoutMs = Math.max(1000, Number(settings?.hostTimeoutMs) || DEFAULT_HOST_TIMEOUT_MS)
   if (!extendedOnly && token === searchToken) {
     torrentSearchMeta.value = {
@@ -284,7 +283,8 @@ export async function searchNyaaTorrentResults (options) {
       hostTimeoutMs,
       at: 0,
       extendedDone: false,
-      extendedAvailable
+      // Known once the search resolves: an extended search only retries hosts that timed out.
+      extendedAvailable: false
     }
   }
   const usenetOn = !!settings.usenet?.enabled
@@ -349,7 +349,7 @@ export async function searchNyaaTorrentResults (options) {
       hostTimeoutMs: cascade.debug?.hostTimeoutMs || hostTimeoutMs,
       at: Date.now(),
       extendedDone: extendedOnly || torrentSearchMeta.value.extendedDone,
-      extendedAvailable
+      extendedAvailable: extendedOnly ? !!torrentSearchMeta.value.extendedAvailable : timedOutHosts.length > 0
     }
   }
   nyaaLog(extendedOnly ? 'extended_cascade' : 'cascade', {

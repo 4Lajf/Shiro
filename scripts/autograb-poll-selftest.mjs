@@ -117,8 +117,6 @@ Object.assign(seasonal, {
   searchNyaaTop: ipc(nyaa.searchNyaaTop),
   searchNyaaFirstHit: async () => ({ ok: false, items: [], query: '' }),
   searchAnimetosho: async opts => { atCalls++; return { ok: true, items: opts?.eid ? [{ ...AT_ROW }] : [] } },
-  searchTorrentio: async () => ({ ok: true, items: [] }),
-  searchTsukihime: async () => ({ ok: true, items: [] }),
   searchNewznab: async () => ({ ok: false, items: [], error: 'off' }),
   nyaaExists: async () => ({ ok: true, status: 200, error: null }),
   ledgerFlags: async ({ anilistId, episode }) => {

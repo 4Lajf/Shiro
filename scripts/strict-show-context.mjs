@@ -7,7 +7,7 @@
  * by an AsyncLocalStorage store for the whole of its probe:
  *
  * - `transport`: the show's own strict transport (its run, trace, request ids, out-of-run log,
- *   TsukiHime route proofs, freshness scope). The run's response store, host pacer and in-flight
+ *   freshness scope). The run's response store, host pacer and in-flight
  *   claims are shared by every show transport (they are run state, not show state).
  * - `state`: the per-show copies of the shared modules' caches (`common/modules/scopedState.js`:
  *   SeaDex responses, the anime-relations graph, curated sizes) and of the probe's own pacing
@@ -31,8 +31,7 @@ import { installScopedStateProvider } from '../common/modules/scopedState.js'
 
 export const STRICT_SHOW_CONTEXT_VERSION = 'strict-show-context-v1'
 /** The `window.seasonal` methods the strict transport implements (bridge.js's IPC surface). */
-export const STRICT_SEASONAL_METHODS = Object.freeze(['searchNyaa', 'searchNyaaTop', 'searchAnimetosho', 'searchTorrentio',
-  'searchTsukihime', 'searchNewznab'])
+export const STRICT_SEASONAL_METHODS = Object.freeze(['searchNyaa', 'searchNyaaTop', 'searchAnimetosho', 'searchNewznab'])
 
 const storage = new AsyncLocalStorage()
 /** @type {any} */

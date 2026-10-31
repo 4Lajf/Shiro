@@ -393,16 +393,12 @@ contextBridge.exposeInMainWorld('seasonal', {
   searchNyaaFirstHit: (queries, opts) => ipcRenderer.invoke('seasonal:searchNyaaFirstHit', queries, opts),
   fetchNyaaRss: (opts) => ipcRenderer.invoke('seasonal:fetchNyaaRss', opts),
   searchAnimetosho: (opts) => ipcRenderer.invoke('seasonal:searchAnimetosho', opts),
-  // These IPC handlers are part of the AutoGrab cascade's extended wave.  Keep the
-  // renderer bridge complete: an implemented main-process source is no source at all if
-  // the cascade cannot call it through `window.seasonal`.
-  searchTorrentio: (opts) => ipcRenderer.invoke('seasonal:searchTorrentio', opts),
-  searchTsukihime: (opts) => ipcRenderer.invoke('seasonal:searchTsukihime', opts),
   searchNewznab: (opts) => ipcRenderer.invoke('seasonal:searchNewznab', opts),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),
   downloadNzbDirect: (opts) => ipcRenderer.invoke('seasonal:downloadNzbDirect', opts),
   toshoMirrors: (url) => ipcRenderer.invoke('seasonal:toshoMirrors', url),
   toshoByHash: (hashes) => ipcRenderer.invoke('seasonal:toshoByHash', hashes),
+  toshoHashRecord: (url) => ipcRenderer.invoke('seasonal:toshoHashRecord', url),
   toshoFind: (opts) => ipcRenderer.invoke('seasonal:toshoFind', opts),
   nyaaExists: (url) => ipcRenderer.invoke('seasonal:nyaaExists', url),
   ledgerFlags: (opts) => ipcRenderer.invoke('seasonal:ledgerFlags', opts),

@@ -619,7 +619,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         // can never be delivered, so the walk ended held every poll. A hold that came only from the undeliverable probe is re-derived
         // from the pruned rows at the next re-pick; a hold an attempt set stands.
         refusedBeforeFetch++
-        const deletedView = nyaaExistenceIdentity(result.item)?.viewUrl
+        // A torrent with no listing of its own was deleted under the listing Anime Tosho's record of its hash names.
+        const deletedView = nyaaExistenceIdentity(result.item)?.viewUrl || existence?.url
         const refused = result.item
         pool = pool.filter(item => item !== refused && candidateHash(item) !== hash &&
           (!deletedView || nyaaExistenceIdentity(item)?.viewUrl !== deletedView))

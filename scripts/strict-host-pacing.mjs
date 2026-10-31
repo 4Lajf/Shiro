@@ -72,7 +72,7 @@ export const STRICT_HOST_PACING = Object.freeze({
 export const STRICT_DIRECT_HOST_CAPS = Object.freeze({
   default: Object.freeze({ maxInFlight: 4, startGapMs: 100 }),
   hosts: Object.freeze(Object.fromEntries([
-    'api.ani.zip', 'releases.moe', 'api.tsukihime.org', 'torrentio.strem.fun', 'storage.animetosho.org', 'storage.animetosho.net'
+    'api.ani.zip', 'releases.moe', 'storage.animetosho.org', 'storage.animetosho.net'
   ].map(host => [host, Object.freeze({ maxInFlight: 4, startGapMs: 250 })])))
 })
 

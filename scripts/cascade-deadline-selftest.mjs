@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cascadeSearch, fetchFansubFollowUp, resetHostBreakers, runPacedExtendedHosts } from '../common/modules/seasonal/grab/cascadeSearch.js'
+import { cascadeSearch, fetchFansubFollowUp, resetHostBreakers } from '../common/modules/seasonal/grab/cascadeSearch.js'
 import { SEASONAL } from '../common/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 
@@ -7,37 +7,9 @@ const originalNow = Date.now
 const originalSettings = settings.value
 const originalHosts = {
   searchNyaa: SEASONAL.searchNyaa,
-  searchTsukihime: SEASONAL.searchTsukihime,
   searchNewznab: SEASONAL.searchNewznab,
   searchAnimetosho: SEASONAL.searchAnimetosho
 }
-const pending = new Map()
-const starts = []
-const extended = runPacedExtendedHosts(['first', 'second', 'third'], {
-  serial: false, requestGapMs: 0,
-  launch: host => {
-    starts.push(host)
-    return new Promise(resolve => pending.set(host, resolve))
-  }
-})
-await new Promise(resolve => setImmediate(resolve))
-assert.deepEqual(starts, ['first', 'second'], 'extended wave caps concurrent hosts at two')
-pending.get('second')({ host: 'second' })
-await new Promise(resolve => setImmediate(resolve))
-assert.deepEqual(starts, ['first', 'second'], 'later host waits for the ordered slot')
-pending.get('first')({ host: 'first' })
-await new Promise(resolve => setImmediate(resolve))
-assert.deepEqual(starts, ['first', 'second', 'third'])
-pending.get('third')({ host: 'third' })
-assert.deepEqual((await extended).map(row => row.host), starts,
-  'reverse completion retains deterministic merge order and every host')
-
-const pacedStarts = []
-await runPacedExtendedHosts(['torrentio', 'tsukihime'], {
-  serial: true, requestGapMs: 15,
-  launch: host => { pacedStarts.push({ host, at: performance.now() }); return host }
-})
-assert.ok(pacedStarts[1].at - pacedStarts[0].at >= 12, 'serial poll keeps inter-host start gap')
 const target = {
   titles: ['Deadline Show', 'Alternate Show'], displayTitle: 'Deadline Show',
   nextEpisode: 1, episodes: 12, latestAired: 12, format: 'TV'
@@ -45,24 +17,6 @@ const target = {
 try {
   settings.value = { ...originalSettings, adult: 'hentai' }
   SEASONAL.searchNyaa = async () => ({ ok: true, items: [] })
-  {
-    let clock = originalNow()
-    Date.now = () => clock
-    let calls = 0
-    SEASONAL.searchTsukihime = async () => {
-      calls++
-      // A completed request consumes the entire host budget. The ladder must
-      // not start another request, even before the timeout callback gets CPU.
-      clock += 30_000
-      return { ok: true, items: [] }
-    }
-    await cascadeSearch({
-      ...target, anilistId: 1, anidbAid: 2, mediaIsAdult: true, mediaGenres: ['Hentai']
-    }, { groups: [], usenet: { enabled: false } }, { modal: true, extendedOnly: true })
-    assert.equal(calls, 1, 'tsukihime must not continue its query ladder after its deadline')
-    SEASONAL.searchTsukihime = originalHosts.searchTsukihime
-    resetHostBreakers()
-  }
   let clock = originalNow()
   Date.now = () => clock
   let newznabCalls = 0

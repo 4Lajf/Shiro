@@ -119,13 +119,13 @@ const seasonalDefaults = {
   searchNyaaFirstHit: async () => ({ ok: false, items: [], query: '', error: 'seasonal IPC unavailable' }),
   fetchNyaaRss: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchAnimetosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
-  searchTorrentio: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
-  searchTsukihime: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchNewznab: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
   toshoMirrors: async () => ({ ok: false, mirrors: [] }),
   toshoByHash: async () => ({ ok: false, rows: [] }),
+  // No answer from Anime Tosho: a torrent naming no nyaa listing is not delivered (fail closed).
+  toshoHashRecord: async () => ({ status: null, error: 'seasonal IPC unavailable' }),
   toshoFind: async () => ({ ok: false, reason: 'unavailable' }),
   // No answer from nyaa: the deletion check fails closed and nothing nyaa-sourced is delivered.
   nyaaExists: async () => ({ ok: false, status: null, error: 'seasonal IPC unavailable' }),

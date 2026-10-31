@@ -20,8 +20,7 @@ import v8 from 'node:v8'
 import { pathToFileURL } from 'node:url'
 import { STRICT_REEXECUTION_VERSION, strictReexecutionIssues, strictRowReexecutable } from './strict-replay.mjs'
 import { RESPONSE_STORE_DIRECTORY, readStoredBody } from './strict-response-store.mjs'
-import { sourceDeliveryHealth, tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
-import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
+import { sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
 import {
   RUN_DEFERRED_SKIP_REASON,
   STRICT_AUTOGRAB_TRANSPORT_V11,
@@ -2596,8 +2595,6 @@ const SEARCH_TRANSPORT_METHODS = new Set([
   'searchNyaa',
   'searchNyaaTop',
   'searchAnimetosho',
-  'searchTorrentio',
-  'searchTsukihime',
   // Removed in transport v10 (REMOVED_SEARCH_HOSTS). Older traces still asked it, and its
   // failures stay source failures there rather than vanishing from the health replay.
   'searchTokyoTosho'
@@ -2617,11 +2614,6 @@ function searchSourceFailureReason (request, requests = [], version = LEGACY_STR
   if (current && request?.skipped === HOST_BREAKER_SKIP_REASON) return HOST_BREAKER_SKIP_REASON
   if (request?.skipped) return null
   if (current && nyaaSearchRecovered(request, requests)) return null
-  const absence = request?.semanticNotFound
-  if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
-      validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
-      sha256(Buffer.from(absence.body)) === request.sha256 &&
-      tsukihimeSemantic404(request.url, request.status, absence.body, { route: tsukihimeRoute(request.url), valid: true })) return null
   if (request?.timeout === true) return 'timeout'
   if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
   if (String(request?.error || '')) return String(request.error)
@@ -3493,13 +3485,9 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
         )
       case 'animetosho':
         return successful((request) => request.host === host && request.transportMethod === 'searchAnimetosho')
-      case 'torrentio':
-        return successful((request) => request.host === host && request.transportMethod === 'searchTorrentio')
       case 'tokyotosho':
         // Removed in v10: a later trace's Tokyo Toshokan row is refused before it gets here.
         return successful((request) => request.host === host && request.transportMethod === 'searchTokyoTosho')
-      case 'tsukihime':
-        return successful((request) => request.host === host && request.transportMethod === 'searchTsukihime')
       case 'seadex':
         return seadexRequests.length === 1
       default:

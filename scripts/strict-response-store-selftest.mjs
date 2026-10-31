@@ -84,7 +84,7 @@ function flakyNetwork (seed, { onAnswer = () => {}, counter = null } = {}) {
   let state = seed >>> 0
   const rand = () => { state = (Math.imul(state ^ (state >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return state / 2 ** 32 }
   const answers = (url) => {
-    const { hostname, pathname, searchParams } = new URL(url)
+    const { hostname, searchParams } = new URL(url)
     if (hostname === 'nyaa.si' && searchParams.get('page') === 'rss') {
       const q = searchParams.get('q') || ''
       const digest = sha1(q)
@@ -94,7 +94,6 @@ function flakyNetwork (seed, { onAnswer = () => {}, counter = null } = {}) {
       return reply(200, rss(...rows))
     }
     if (hostname === 'feed.animetosho.net') return reply(200, '[]')
-    if (hostname === 'api.tsukihime.org') return reply(200, pathname.startsWith('/v1/search/') ? '[]' : '{"data":null}')
     return reply(404, '')
   }
   return {

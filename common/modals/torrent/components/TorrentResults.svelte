@@ -812,8 +812,8 @@
   $: { search?.media?.id; playOfficialUpload = false }
   // Sources that ran out of time. Shown even when the list is *not* empty: a partial
   // result set is indistinguishable from a complete one, so without this the user cannot
-  // tell whether the missing release does not exist or simply never arrived. Torrentio
-  // spent a day answering in ~20s against a 5s budget and every search silently lost it.
+  // tell whether the missing release does not exist or simply never arrived. A source
+  // once spent a day answering in ~20s against a 5s budget and every search silently lost it.
   $: timedOutHosts = ($torrentSearchMeta?.timedOutHosts || []).filter(Boolean)
   $: showTimeoutNotice = $results?.resolved &&
     timedOutHosts.length > 0 &&
@@ -1024,7 +1024,7 @@
   }
 
   /**
-   * Extended search = full refresh with longer host timeout + slow sources.
+   * Extended search = the sources that timed out, asked again with a longer wait.
    * Same behaviour for the toolbar button and empty-state CTA.
    */
   async function runExtendedSearch () {
@@ -1032,9 +1032,7 @@
     extendedSearching = true
     const pending = [...timedOutHosts]
     toast.message('Extended search…', {
-      description: pending.length
-        ? `Adding slow mirrors and retrying ${pending.map(hostLabel).join(', ')}`
-        : 'Adding slow mirrors'
+      description: `Retrying ${pending.map(hostLabel).join(', ')}`
     })
     try {
       // A *top-up*: the rows already on screen stay, and only what the first pass never
@@ -1421,7 +1419,7 @@
   </div>
   <div class='mt-15 mb-sm-15 px-30'>
     <!-- Results are on screen but incomplete. Naming the sources is the point: "some
-         sources timed out" is not actionable, "Torrentio, Nyaa timed out" tells the user
+         sources timed out" is not actionable, "AnimeTosho, Nyaa timed out" tells the user
          which part of the catalogue is missing and whether retrying is worth it. -->
     {#if showTimeoutNotice}
       <div class='timeout-notice d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
@@ -1548,8 +1546,8 @@
     {#if showExtendedCta}
       <div class='extended-cta d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
         <div class='flex-grow-1 text-white font-size-14 mb-10 mb-sm-0 mr-sm-15'>
-          <div class='font-weight-bold mb-5'>No results from fast sources</div>
-          <div class='text-white-50'>Try extended search — retries with slower sources and a longer wait.</div>
+          <div class='font-weight-bold mb-5'>No results yet</div>
+          <div class='text-white-50'>{timedOutHosts.map(hostLabel).join(', ')} did not respond in time. Extended search retries them with a longer wait.</div>
         </div>
         <button
           type='button'

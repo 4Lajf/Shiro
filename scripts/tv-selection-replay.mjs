@@ -49,7 +49,11 @@ export function loadReplayRuntime (workspace) {
     pending = (async () => {
       const { pickAcceptableRelease } = await moduleAt('common/modules/seasonal/grab/pick.js')
       const { selectVerifiedRelease } = await moduleAt('common/modules/seasonal/grab/verifiedSelection.js')
-      const { nyaaExistenceApplies } = await moduleAt('common/modules/seasonal/grab/nyaaExistence.js')
+      const existenceModule = await moduleAt('common/modules/seasonal/grab/nyaaExistence.js')
+      // A torrent naming no listing is checked through Anime Tosho's record of its hash where the commit has that route,
+      // so an unrecorded one replays as unconfirmed there too.
+      const nyaaExistenceApplies = (/** @type {any} */ item) => existenceModule.nyaaExistenceApplies(item) ||
+        !!existenceModule.nyaaHashLookupApplies?.(item)
       const { inspectCandidateManifest } = await moduleAt('common/modules/seasonal/grab/candidateInspection.js')
       const { verifyBenchmarkCandidate, BENCHMARK_TARGET_BUILDER_VERSION, aliasOwnersFor, listAliasOwnershipIndex } = await moduleAt('common/modules/seasonal/grab/benchmarkVerifier.js')
       const { allowedSearchEpisodes, ownEpisodeRenumbering, targetCalendarFacts, mappedEpisodeFromMappings, absoluteFromMappings, ownMappedEpisode, aniListKeyedMappings } = await moduleAt('common/modules/seasonal/grab/episodeMapping.js')

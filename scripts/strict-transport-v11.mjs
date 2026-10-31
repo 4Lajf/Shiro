@@ -6,8 +6,8 @@
  * that checks it (`scripts/seasonal-benchmark-report.mjs`), so the two cannot drift.
  *
  * A request is retried until it is SERVED: a 2xx whose body parses, or a definitive answer the
- * caller interprets itself (a nyaa view 404 is "deleted", a TsukiHime 404 carries its route
- * proof, any other 4xx but 429 is the host's answer). Timeouts, network errors, 429, 5xx and
+ * caller interprets itself (a nyaa view 404 is "deleted", any other 4xx but 429 is the host's
+ * answer). Timeouts, network errors, 429, 5xx and
  * a 2xx body that fails to parse are retried with exponential backoff (1, 2, 4 ... seconds,
  * capped at 60 s, upward jitter only) that honours `Retry-After`. Each attempt has its own
  * generous timeout; a request whose next retry would end past its patience window is
@@ -16,12 +16,9 @@
  *
  * Nothing here is used by the Electron app.
  */
-import { tsukihimeRoute, tsukihimeSemantic404 } from '../electron/src/main/seasonal/providerHealth.js'
-import { validTsukihimeRouteProof } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
 import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
-import { createHash } from 'node:crypto'
 import { RESPONSE_STORE_RECORD_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus, nyaaBackendErrorAnswer } from './strict-response-store.mjs'
 
 /** A nyaa 400 that is its search backend failing (`nyaaBackendErrorAnswer`) is not an answer: retried, never stored. */
@@ -383,11 +380,6 @@ export function answerDrivenSearchFailureReason (request) {
   if (request?.deferred != null) return REQUEST_DEFERRED_REASON
   // nyaa refused the query itself: its answer (no rows), as in the app.
   if (nyaaSearchQueryRefused(request)) return null
-  const absence = request?.semanticNotFound
-  if (absence?.version === 'tsukihime-semantic-not-found-v1' && typeof absence.body === 'string' &&
-      validTsukihimeRouteProof(absence.control, absence.observedAt) && request.status === 404 && absence.url === request.url &&
-      createHash('sha256').update(Buffer.from(absence.body)).digest('hex') === request.sha256 &&
-      tsukihimeSemantic404(request.url, request.status, absence.body, { route: tsukihimeRoute(request.url), valid: true })) return null
   if (request?.timeout === true) return 'timeout'
   if (request?.ok !== true) return String(request?.error || `http_${request?.status ?? 'failure'}`)
   if (String(request?.error || '')) return String(request.error)

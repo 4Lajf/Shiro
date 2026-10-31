@@ -7,7 +7,7 @@
  */
 
 /**
- * @typedef {'seadex' | 'animetosho' | 'torrentio' | 'tsukihime' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
+ * @typedef {'seadex' | 'animetosho' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
  */
 
 /**
@@ -51,9 +51,7 @@ export function hostsFor (opts) {
     anidbEid,
     usenetOn = false,
     amenzbKey = '',
-    aninzbOn = true,
-    kitsuId = null,
-    imdbId = ''
+    aninzbOn = true
   } = opts
 
   /** @type {HostId[]} */
@@ -85,14 +83,8 @@ export function hostsFor (opts) {
   else if (!anidbEid && !anidbAid && !anilistId) skip('animetosho', 'missing_eid')
   else add('animetosho')
 
-  // Torrentio — id-addressed by Kitsu (or IMDb); no title, so nothing to flood.
-  if (sukebeiOnly) skip('torrentio', 'nsfw_skip')
-  else if (!kitsuId && !imdbId) skip('torrentio', 'missing_id')
-  else add('torrentio')
-
-  // TsukiHime — both; prefers alID or aid
-  if (!anilistId && !anidbAid) skip('tsukihime', 'missing_id')
-  else add('tsukihime')
+  // The extended sources (Tokyo Toshokan, TsukiHime, Torrentio) are not asked: the owner dropped
+  // them (2026-10-10). Anime Tosho NEW, SeaDex and nyaa cover what they carried.
 
   // Nyaa / Sukebei — tracker wave. Hentai → sukebei only; adult-non-hentai → nyaa
   // (same as SFW trackers). Optional: adult could escalate to sukebei on empty later.
@@ -129,8 +121,6 @@ export function hostsFor (opts) {
 export const HOST_LABELS = {
   seadex: 'SeaDex',
   animetosho: 'AnimeTosho',
-  torrentio: 'Torrentio',
-  tsukihime: 'TsukiHime',
   nyaa: 'Nyaa',
   sukebei: 'Sukebei',
   amenzb: 'ameNZB',
@@ -144,26 +134,14 @@ export function hostLabel (host) {
 
 /**
  * @param {HostId[]} hosts
- * @param {'A' | 'C' | 'E'} wave
+ * @param {'A' | 'C'} wave
  */
 export function hostsInWave (hosts, wave) {
-  /** @type {Record<'A' | 'C' | 'E', HostId[]>} */
+  /** @type {Record<'A' | 'C', HostId[]>} */
   const map = {
-    // Primary ID hosts — TsukiHime is demoted to extended (E); it often times out.
+    // Primary ID hosts.
     A: ['seadex', 'animetosho', 'amenzb', 'aninzb'],
-    C: ['nyaa', 'sukebei'],
-    /**
-     * Extended / slow mirror — opt-in in the torrent modal; AutoGrab runs after A–C fail.
-     *
-     * Torrentio sits here rather than in A because it is a general-purpose streaming
-     * index, not an anime one: it carries none of the signals the rest of the pipeline
-     * relies on — no trusted flag, no remake flag, no reliable size or upload date — so
-     * its rows arrive stripped of everything the ranking uses to tell a good release from
-     * a bad one. Measured on Mushoku Tensei, that let a "1080p S01 batch" reported as
-     * 173 MiB take the top four slots ahead of real Blu-ray encodes. It is still worth
-     * asking when the anime-native hosts come back empty.
-     */
-    E: ['torrentio', 'tsukihime']
+    C: ['nyaa', 'sukebei']
   }
   const allow = new Set(map[wave])
   return hosts.filter((h) => allow.has(h))

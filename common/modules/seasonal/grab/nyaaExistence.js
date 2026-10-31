@@ -12,10 +12,21 @@
  * An unknown answer never opens the oversized size tier: it says nothing about whether the
  * in-band release can work, only that it could not be confirmed right now.
  *
- * Pure apart from the injected `request`; the Electron client routes it through main-process
- * IPC, the benchmark through its post-cascade verification fetch. Both keep this receipt.
+ * A torrent that names no nyaa listing (an Anime Tosho row without `nyaaUrl`, a SeaDex row on another
+ * tracker) is looked up by its info hash on Anime Tosho, which mirrors nyaa and keeps its record of a
+ * torrent after nyaa deletes it (`lookupByHash`, `hashListing`):
+ *
+ *   AT's record names a nyaa listing   → that listing is checked as above
+ *   AT's record names another tracker  → never on nyaa: `unlisted`, left to the trust rules
+ *   AT has no record of the hash       → `unlisted` when the row's own source names no nyaa listing,
+ *                                        but `unknown` for a row Anime Tosho itself listed
+ *   no answer, or a record it cannot read → `unknown`: nothing is delivered this poll
+ *
+ * Pure apart from the injected `request` / `lookupByHash`; the Electron client routes them through
+ * main-process IPC, the benchmark through its post-cascade verification fetch. Both keep this receipt.
  */
 import { nyaaIdentity } from './nyaaCache.js'
+import { ANIMETOSHO_FEED } from './animetoshoHosts.js'
 
 export const NYAA_EXISTENCE_VERSION = 'nyaa-existence-v1'
 export const NYAA_EXISTENCE_TIMEOUT_MS = 10_000
@@ -27,6 +38,13 @@ export const NYAA_EXISTENCE_RECEIPT_KEYS = Object.freeze(['version', 'domain', '
  */
 export const NYAA_EXISTENCE_STRICT_BINDING = 'strict_transport_explicit_get_only'
 export const NYAA_EXISTENCE_BOUND_RECEIPT_KEYS = Object.freeze([...NYAA_EXISTENCE_RECEIPT_KEYS, 'binding', 'strictTransportVersion', 'cascadeRunId'])
+/** The receipt of a torrent with no nyaa listing of its own: Anime Tosho's record by hash, and the listing it names. */
+export const NYAA_HASH_EXISTENCE_VERSION = 'nyaa-existence-hash-v1'
+export const NYAA_HASH_EXISTENCE_RECEIPT_KEYS = Object.freeze(['version', 'infoHash', 'lookupUrl', 'lookupStatus', 'lookupRecord', 'lookup',
+  'domain', 'nyaaId', 'url', 'status', 'verdict', 'error', 'checkedAt'])
+export const NYAA_HASH_EXISTENCE_BOUND_RECEIPT_KEYS = Object.freeze([...NYAA_HASH_EXISTENCE_RECEIPT_KEYS, 'binding', 'strictTransportVersion', 'cascadeRunId'])
+/** Verdict of a torrent that was never on nyaa, by its own source's record: the deletion check does not apply. */
+export const NYAA_UNLISTED_VERDICT = 'unlisted'
 
 /**
  * @param {unknown} status
@@ -74,6 +92,86 @@ export function nyaaExistenceIdentity (item) {
   return nyaaIdentity(item) || nzbSourceNyaaIdentity(item)
 }
 
+/** @param {unknown} value */
+const infoHashOf = (value) => {
+  const hash = String(value || '').trim().toLowerCase()
+  return /^[0-9a-f]{40}$/.test(hash) ? hash : null
+}
+
+/**
+ * Whether the deletion check reaches this row through Anime Tosho's record of its hash: a torrent
+ * that names no nyaa listing of its own. An NZB keeps its own rule (`nzbSourceNyaaIdentity`).
+ * @param {any} item
+ */
+export function nyaaHashLookupApplies (item) {
+  return !!item && item.kind !== 'nzb' && !nyaaIdentity(item)
+}
+
+/** Anime Tosho's exact-hash record URL (the request `toshoByHash` makes). @param {any} item */
+export function nyaaHashLookupUrl (item) {
+  const hash = infoHashOf(item?.infoHash)
+  return hash ? `${ANIMETOSHO_FEED}/json?show=torrent&hash=${hash}` : null
+}
+
+/** A row Anime Tosho itself listed: its record must exist, so a hash it does not know is no answer. @param {any} item */
+const animetoshoSourced = (item) => item?.animetoshoListed === true || String(item?.host || '').toLowerCase() === 'animetosho'
+
+/**
+ * The fields of Anime Tosho's hash record the listing is read from, or null when the answer holds no record
+ * of this torrent. Throws on an answer that is not a record at all (not JSON, another torrent's record).
+ * @param {string} json
+ * @param {string} infoHash
+ * @returns {{ source: string, nyaaId: number | null, nyaaSubdom: string | null } | null}
+ */
+export function animetoshoHashRecord (json, infoHash) {
+  const row = JSON.parse(json)
+  if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('not_a_record')
+  // A miss answers with an empty object rather than a 404.
+  if (!row.id) return null
+  const recorded = infoHashOf(row.info_hash)
+  if (recorded && recorded !== infoHash) throw new Error('other_torrent')
+  const nyaaId = Number(row.nyaa_id)
+  return {
+    source: String(row.source || '').trim().toLowerCase(),
+    nyaaId: Number.isSafeInteger(nyaaId) ? nyaaId : null,
+    nyaaSubdom: row.nyaa_subdom == null ? null : String(row.nyaa_subdom).trim().toLowerCase()
+  }
+}
+
+/**
+ * What Anime Tosho's hash record says about the torrent's nyaa listing (the rule `animetoshoNyaaViewUrl` reads rows by).
+ *
+ * @param {{ source: string, nyaaId: number | null, nyaaSubdom: string | null } | null} record null: no record of the hash
+ * @param {any} item the row the hash was looked up for
+ * @param {boolean} answered whether Anime Tosho answered at all
+ * @returns {{ lookup: 'listed', viewUrl: string } | { lookup: 'unlisted' | 'not_indexed' | 'unknown' }}
+ */
+export function hashListing (record, item, answered) {
+  if (!answered) return { lookup: 'unknown' }
+  if (record == null) return { lookup: 'not_indexed' }
+  // Another tracker (nekoBT) is the torrent's source: Anime Tosho records a placeholder id, never a nyaa listing.
+  if (record.source && record.source !== 'nyaa') return { lookup: 'unlisted' }
+  const id = record.nyaaId
+  if (id == null || id <= 0) return { lookup: 'unknown' }
+  if (!record.nyaaSubdom || record.nyaaSubdom === 'www') return { lookup: 'listed', viewUrl: `https://nyaa.si/view/${id}` }
+  if (record.nyaaSubdom === 'sukebei') return { lookup: 'listed', viewUrl: `https://sukebei.nyaa.si/view/${id}` }
+  // The same number names unrelated torrents on the two trackers: any other subdomain names no listing it can check.
+  return { lookup: 'unknown' }
+}
+
+/**
+ * The verdict a hash lookup that names no listing to check stands for. A hash Anime Tosho has no record of was never
+ * on nyaa only when the row's own source names no nyaa listing either; a row Anime Tosho listed itself must have a
+ * record, so its missing one is no answer.
+ * @param {'unlisted' | 'not_indexed' | 'unknown'} lookup
+ * @param {any} item
+ */
+export function hashLookupVerdict (lookup, item) {
+  if (lookup === 'unlisted') return NYAA_UNLISTED_VERDICT
+  if (lookup === 'not_indexed' && !animetoshoSourced(item)) return NYAA_UNLISTED_VERDICT
+  return 'unknown'
+}
+
 /**
  * What one existence receipt means for the delivery walk. `null` lets the attempt proceed
  * (no nyaa identity, or nyaa confirmed the torrent); otherwise the attempt's decision and
@@ -83,7 +181,7 @@ export function nyaaExistenceIdentity (item) {
  * @returns {{ decision: 'rejected' | 'unproven', reason: string } | null}
  */
 export function nyaaExistenceAttemptOutcome (receipt) {
-  if (receipt == null || receipt.verdict === 'exists') return null
+  if (receipt == null || receipt.verdict === 'exists' || receipt.verdict === NYAA_UNLISTED_VERDICT) return null
   if (receipt.verdict === 'deleted') return { decision: 'rejected', reason: NYAA_DELETED_REASON }
   return { decision: 'unproven', reason: NYAA_EXISTENCE_UNCONFIRMED_REASON }
 }
@@ -92,38 +190,50 @@ export function nyaaExistenceAttemptOutcome (receipt) {
  * One checker per AutoGrab run: identical view URLs share one request.
  *
  * `request(url)` resolves to `{ status }` (an HTTP answer of any status) or rejects / resolves
- * `{ error }` when no answer arrived. Rows without a nyaa identity resolve to `null` — the
- * gate does not apply to them. An NZB is checked against the listing it was posted from
- * (`nzbSourceNyaaIdentity`).
+ * `{ error }` when no answer arrived. An NZB is checked against the listing it was posted from
+ * (`nzbSourceNyaaIdentity`); an NZB without one resolves to `null`, the gate does not apply.
+ *
+ * A torrent with no nyaa listing of its own is looked up by hash first (`lookupByHash(url)`, Anime
+ * Tosho's record: `{ status, json }`, or `{ error }` / a rejection when no answer arrived), and its
+ * receipt is `NYAA_HASH_EXISTENCE_VERSION`. Without `lookupByHash` it is never confirmed (fail closed).
  *
  * `binding` (benchmark only) stamps every receipt with the strict run it belongs to.
  *
  * @param {{
  *   request: (url: string) => Promise<{ status?: number, error?: string } | null | undefined>,
+ *   lookupByHash?: ((url: string) => Promise<{ status?: number, json?: string, error?: string } | null | undefined>) | null,
  *   now?: () => number,
  *   binding?: { strictTransportVersion: string, cascadeRunId: string } | null
  * }} opts
  */
-export function createNyaaExistenceChecker ({ request, now = Date.now, binding = null }) {
+export function createNyaaExistenceChecker ({ request, lookupByHash = null, now = Date.now, binding = null }) {
   if (typeof request !== 'function') throw new TypeError('request is required')
   /** @type {Map<string, Promise<any>>} */
   const cache = new Map()
-  return function confirmNyaaExists (item) {
-    const identity = nyaaExistenceIdentity(item)
-    if (!identity) return Promise.resolve(null)
+  const bound = binding
+    ? {
+        binding: NYAA_EXISTENCE_STRICT_BINDING,
+        strictTransportVersion: String(binding.strictTransportVersion || ''),
+        cascadeRunId: String(binding.cascadeRunId || '')
+      }
+    : {}
+  /** @param {string} viewUrl */
+  const askNyaa = async (viewUrl) => {
+    try {
+      const answer = await request(viewUrl)
+      const code = Number(answer?.status)
+      if (Number.isSafeInteger(code) && code >= 100 && code <= 599) return { status: code, error: null }
+      return { status: null, error: String(answer?.error || 'no_http_status').slice(0, 200) }
+    } catch (caught) {
+      return { status: null, error: String(caught?.message || caught || 'request_failed').replace(/\s+/g, ' ').slice(0, 200) }
+    }
+  }
+  /** @param {{ domain: string, id: number, viewUrl: string }} identity */
+  const confirmListing = (identity) => {
     const hit = cache.get(identity.viewUrl)
     if (hit) return hit
     const pending = (async () => {
-      let status = null
-      let error = null
-      try {
-        const answer = await request(identity.viewUrl)
-        const code = Number(answer?.status)
-        if (Number.isSafeInteger(code) && code >= 100 && code <= 599) status = code
-        else error = String(answer?.error || 'no_http_status').slice(0, 200)
-      } catch (caught) {
-        error = String(caught?.message || caught || 'request_failed').replace(/\s+/g, ' ').slice(0, 200)
-      }
+      const { status, error } = await askNyaa(identity.viewUrl)
       return {
         version: NYAA_EXISTENCE_VERSION,
         domain: identity.domain,
@@ -133,17 +243,60 @@ export function createNyaaExistenceChecker ({ request, now = Date.now, binding =
         verdict: nyaaExistenceVerdict(status),
         error,
         checkedAt: new Date(now()).toISOString(),
-        ...(binding
-          ? {
-              binding: NYAA_EXISTENCE_STRICT_BINDING,
-              strictTransportVersion: String(binding.strictTransportVersion || ''),
-              cascadeRunId: String(binding.cascadeRunId || '')
-            }
-          : {})
+        ...bound
       }
     })()
     cache.set(identity.viewUrl, pending)
     return pending
+  }
+  /** @param {any} item */
+  const confirmByHash = (item) => {
+    const infoHash = infoHashOf(item?.infoHash)
+    const lookupUrl = nyaaHashLookupUrl(item)
+    const key = `hash:${infoHash}:${animetoshoSourced(item) ? 'at' : 'other'}`
+    const hit = infoHash ? cache.get(key) : null
+    if (hit) return hit
+    const pending = (async () => {
+      let lookupStatus = null
+      let lookupRecord = null
+      let error = null
+      let answered = false
+      if (!lookupUrl) error = 'no_info_hash'
+      else if (typeof lookupByHash !== 'function') error = 'no_hash_lookup'
+      else {
+        try {
+          const answer = await lookupByHash(lookupUrl)
+          const code = Number(answer?.status)
+          if (Number.isSafeInteger(code) && code >= 100 && code <= 599) lookupStatus = code
+          if (lookupStatus !== 200 || typeof answer?.json !== 'string') {
+            error = String(answer?.error || (lookupStatus ? `lookup_http_${lookupStatus}` : 'no_http_status')).slice(0, 200)
+          } else {
+            lookupRecord = animetoshoHashRecord(answer.json, /** @type {string} */ (infoHash))
+            answered = true
+          }
+        } catch (caught) {
+          error = String(caught?.message || caught || 'lookup_failed').replace(/\s+/g, ' ').slice(0, 200)
+        }
+      }
+      const listing = hashListing(lookupRecord, item, answered)
+      const base = { version: NYAA_HASH_EXISTENCE_VERSION, infoHash, lookupUrl, lookupStatus, lookupRecord, lookup: listing.lookup }
+      if (listing.lookup === 'listed') {
+        const identity = /** @type {{ domain: 'nyaa.si' | 'sukebei.nyaa.si', id: number, viewUrl: string }} */ (nyaaIdentity({ nyaaUrl: listing.viewUrl }))
+        const { status, error: nyaaError } = await askNyaa(identity.viewUrl)
+        return { ...base, domain: identity.domain, nyaaId: identity.id, url: identity.viewUrl, status, verdict: nyaaExistenceVerdict(status),
+          error: nyaaError, checkedAt: new Date(now()).toISOString(), ...bound }
+      }
+      return { ...base, domain: null, nyaaId: null, url: null, status: null, verdict: hashLookupVerdict(listing.lookup, item),
+        error: listing.lookup === 'unknown' ? (error || 'listing_unreadable') : null, checkedAt: new Date(now()).toISOString(), ...bound }
+    })()
+    if (infoHash) cache.set(key, pending)
+    return pending
+  }
+  return function confirmNyaaExists (item) {
+    const identity = nyaaExistenceIdentity(item)
+    if (identity) return confirmListing(identity)
+    if (nyaaHashLookupApplies(item)) return confirmByHash(item)
+    return Promise.resolve(null)
   }
 }
 
@@ -164,7 +317,10 @@ export function createNyaaExistenceChecker ({ request, now = Date.now, binding =
  */
 export function nyaaExistenceReceiptIssues (receipt, candidate, expected = null) {
   const identity = nyaaIdentity(candidate)
-  if (!identity) return receipt == null ? [] : ['nyaa_existence_receipt_unexpected']
+  if (!identity) {
+    if (receipt == null) return []
+    return nyaaHashLookupApplies(candidate) ? nyaaHashReceiptIssues(receipt, candidate, expected) : ['nyaa_existence_receipt_unexpected']
+  }
   if (receipt == null) return ['nyaa_existence_receipt_missing']
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return ['nyaa_existence_receipt_invalid']
   const keys = Object.keys(receipt)
@@ -182,15 +338,68 @@ export function nyaaExistenceReceiptIssues (receipt, candidate, expected = null)
     return ['nyaa_existence_receipt_identity_mismatch']
   }
   if (receipt.verdict !== nyaaExistenceVerdict(receipt.status)) return ['nyaa_existence_receipt_verdict_mismatch']
-  if (expected) {
-    const checkedAt = Date.parse(receipt.checkedAt)
-    const notBefore = Date.parse(String(expected.notBefore || ''))
-    if (receipt.binding !== NYAA_EXISTENCE_STRICT_BINDING ||
-        !String(expected.strictTransportVersion || '') || receipt.strictTransportVersion !== expected.strictTransportVersion ||
-        !String(expected.cascadeRunId || '') || receipt.cascadeRunId !== expected.cascadeRunId ||
-        !Number.isFinite(notBefore) || checkedAt < notBefore || checkedAt > (expected.nowMs ?? Date.now())) {
-      return ['nyaa_existence_receipt_binding_invalid']
-    }
+  return bindingIssues(receipt, expected)
+}
+
+/**
+ * @param {any} receipt
+ * @param {{ strictTransportVersion?: unknown, cascadeRunId?: unknown, notBefore?: unknown, nowMs?: number } | null} expected
+ * @returns {string[]}
+ */
+function bindingIssues (receipt, expected) {
+  if (!expected) return []
+  const checkedAt = Date.parse(receipt.checkedAt)
+  const notBefore = Date.parse(String(expected.notBefore || ''))
+  if (receipt.binding !== NYAA_EXISTENCE_STRICT_BINDING ||
+      !String(expected.strictTransportVersion || '') || receipt.strictTransportVersion !== expected.strictTransportVersion ||
+      !String(expected.cascadeRunId || '') || receipt.cascadeRunId !== expected.cascadeRunId ||
+      !Number.isFinite(notBefore) || checkedAt < notBefore || checkedAt > (expected.nowMs ?? Date.now())) {
+    return ['nyaa_existence_receipt_binding_invalid']
   }
   return []
+}
+
+/**
+ * A hash-route receipt replayed against the torrent it gated: bound to its hash and Anime Tosho's URL for it, the lookup
+ * re-read from the record fields it kept, and the verdict that reading implies (nyaa's status for a listed one).
+ * @param {any} receipt
+ * @param {any} candidate
+ * @param {{ strictTransportVersion?: unknown, cascadeRunId?: unknown, notBefore?: unknown, nowMs?: number } | null} expected
+ * @returns {string[]}
+ */
+function nyaaHashReceiptIssues (receipt, candidate, expected) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return ['nyaa_existence_receipt_invalid']
+  const keys = Object.keys(receipt)
+  const shape = expected ? NYAA_HASH_EXISTENCE_BOUND_RECEIPT_KEYS : NYAA_HASH_EXISTENCE_RECEIPT_KEYS
+  if (keys.length !== shape.length || keys.some((key) => !shape.includes(key)) || receipt.version !== NYAA_HASH_EXISTENCE_VERSION ||
+      typeof receipt.checkedAt !== 'string' || !Number.isFinite(Date.parse(receipt.checkedAt))) {
+    return ['nyaa_existence_receipt_invalid']
+  }
+  if (receipt.infoHash !== infoHashOf(candidate?.infoHash) || receipt.lookupUrl !== nyaaHashLookupUrl(candidate)) {
+    return ['nyaa_existence_receipt_identity_mismatch']
+  }
+  const record = receipt.lookupRecord
+  const recordOk = record === null || (record && typeof record === 'object' && Object.keys(record).sort().join(',') === 'nyaaId,nyaaSubdom,source' &&
+    typeof record.source === 'string' && (record.nyaaId === null || Number.isSafeInteger(record.nyaaId)) &&
+    (record.nyaaSubdom === null || typeof record.nyaaSubdom === 'string'))
+  if (!recordOk || (record !== null && receipt.lookupStatus !== 200)) return ['nyaa_existence_receipt_invalid']
+  // A record was read only from an answer: no record with a 200 is a miss, anything else is no answer.
+  const answered = receipt.lookupStatus === 200 && (record !== null || receipt.lookup === 'not_indexed')
+  const listing = hashListing(record, candidate, answered)
+  if (listing.lookup !== receipt.lookup) return ['nyaa_existence_receipt_verdict_mismatch']
+  if (listing.lookup === 'listed') {
+    const identity = nyaaIdentity({ nyaaUrl: listing.viewUrl })
+    if (!identity || receipt.domain !== identity.domain || receipt.nyaaId !== identity.id || receipt.url !== identity.viewUrl) {
+      return ['nyaa_existence_receipt_identity_mismatch']
+    }
+    const statusOk = receipt.status === null || (Number.isSafeInteger(receipt.status) && receipt.status >= 100 && receipt.status <= 599)
+    const errorOk = receipt.status === null ? typeof receipt.error === 'string' && receipt.error.length > 0 : receipt.error === null
+    if (!statusOk || !errorOk) return ['nyaa_existence_receipt_invalid']
+    if (receipt.verdict !== nyaaExistenceVerdict(receipt.status)) return ['nyaa_existence_receipt_verdict_mismatch']
+  } else {
+    if (receipt.domain !== null || receipt.nyaaId !== null || receipt.url !== null || receipt.status !== null) return ['nyaa_existence_receipt_invalid']
+    if (receipt.verdict !== hashLookupVerdict(listing.lookup, candidate)) return ['nyaa_existence_receipt_verdict_mismatch']
+    if (listing.lookup === 'unknown' ? !(typeof receipt.error === 'string' && receipt.error) : receipt.error !== null) return ['nyaa_existence_receipt_invalid']
+  }
+  return bindingIssues(receipt, expected)
 }

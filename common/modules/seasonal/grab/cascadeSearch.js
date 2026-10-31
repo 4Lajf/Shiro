@@ -1,8 +1,7 @@
 /**
- * Multi-host cascade: Wave A (ID-addressed) → C (trackers) → E (extended) → rank once.
- * The modal fans every host out in parallel; AutoGrab walks the waves and stops at the
- * first acceptable release. Wave E (TsukiHime) is opt-in in the modal and a last resort
- * for AutoGrab.
+ * Multi-host cascade: Wave A (ID-addressed) and C (trackers) together → rank once.
+ * The modal fans every host out in parallel; AutoGrab paces them and ranks what came back.
+ * The extended sources (Tokyo Toshokan, TsukiHime, Torrentio) are no longer asked.
  */
 import { SEASONAL } from '@/modules/bridge.js'
 import { settings as appSettings } from '@/modules/settings.js'
@@ -12,7 +11,6 @@ import { releaseLanguageLabel, detectReleaseLanguage, sourceBucketLanguageLabel,
 import { classifyNsfwMode, hostsFor, hostsInWave } from './nsfwHosts.js'
 import { buildSearchQueries } from './searchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
-import { mayBeTrusted } from './listedTrust.js'
 import { groupLadder } from './filters.js'
 import { allowedSearchEpisodes, preferredSearchEpisode } from './episodeMapping.js'
 import { collectDeadTorrentHashes } from './hashRematch.js'
@@ -228,19 +226,6 @@ function pacingOf (ctx) {
   return isPacingClock(ctx?.pacing) ? ctx.pacing : WALL_PACING
 }
 
-// Extended hosts have independent inputs. Keep their request starts paced and
-// the in-flight count bounded, but do not make one mirror wait for the other's
-// full response. Promise.all preserves source order for merging and ranking.
-export async function runPacedExtendedHosts (hosts, { serial, requestGapMs, launch, pacing = WALL_PACING }) {
-  const jobs = []
-  for (let i = 0; i < hosts.length; i++) {
-    if (i >= 2) await jobs[i - 2]
-    if (serial && i > 0 && requestGapMs) await pacing.sleep(requestGapMs)
-    jobs.push(Promise.resolve().then(() => launch(hosts[i])))
-  }
-  return Promise.all(jobs)
-}
-
 /**
  * @param {Promise<T>} promise
  * @param {number} ms
@@ -449,8 +434,8 @@ async function askNyaa (ctx, method, q, opts, role, deadlineExpired) {
  * Tag every non-English row so the UI can fold it into its own labelled section.
  *
  * Primary Nyaa search stays English (`1_2`). Non-English / RAW arrives via (1) Nyaa
- * `1_0` language fallback and (2) ID-addressed hosts — Torrentio for `kitsu:3148:1`
- * returns whatever exists, including Italian or Polish. Those rows must never be mistaken for English.
+ * `1_0` language fallback and (2) ID-addressed hosts, which return whatever exists,
+ * including Italian or Polish. Those rows must never be mistaken for English.
  *
  * @param {import('./types.js').NyaaItem[]} list
  */
@@ -498,56 +483,6 @@ export function tagSourceBucket (list) {
   })
 }
 
-/** English rows only — used to decide whether Wave E is worth the cost. */
-const englishOnly = (list) => (list || []).filter((it) => !it.fallbackLanguage)
-
-/**
- * The Wave E gate asks the final picker whether the primary English pool can actually
- * produce a delivery. `pickAcceptableRelease` hydrates curated sizes in place, so replay
- * shallow copies of rows here: probing must not alter the pool that the real final pick
- * later receives. Nested provenance is copied too because merge / file-hint evidence is
- * part of the candidate identity retained for debug and delivery verification.
- *
- * This is intentionally a read-only preflight: it never enqueues, remembers a group, or
- * marks a ledger entry. Network reads made by the picker (size / swarm hydration) are the
- * same evidence it needs to make its final decision.
- *
- * @param {import('./types.js').NyaaItem[]} items
- */
-function cloneItemsForPickPreflight (items) {
-  return (items || []).map((item) => ({
-    ...item,
-    ...(Array.isArray(item?.sourceFiles) ? { sourceFiles: item.sourceFiles.slice() } : {}),
-    ...(Array.isArray(item?.fileIdxConflict)
-      ? { fileIdxConflict: item.fileIdxConflict.map((hint) => ({ ...hint })) }
-      : {}),
-    ...(item?._queryRoles instanceof Set ? { _queryRoles: new Set(item._queryRoles) } : {})
-  }))
-}
-
-/**
- * Compact, serialisable provenance for why Wave E ran or was skipped.
- * @param {any} pick
- * @param {number} primaryEnglishCount
- */
-function waveEGateEvidence (pick, primaryEnglishCount) {
-  const item = pick?.item || null
-  return {
-    policy: 'english_primary_final_picker_v1',
-    primaryEnglishCount,
-    pickable: !!(pick?.ok && item),
-    reason: pick?.ok ? null : (pick?.reason || 'no_result'),
-    candidate: item
-      ? {
-          title: item.title || null,
-          host: item.host || null,
-          kind: item.kind || 'torrent',
-          infoHash: item.infoHash || null
-        }
-      : null
-  }
-}
-
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} seasonalSettings
@@ -561,6 +496,46 @@ function mediaStub (target) {
 }
 
 /**
+ * How long nyaa.si stays the source a release must come from (owner rule F1): an episode aired
+ * within this window is fresh, and its pick waits for nyaa; anything older takes Anime Tosho NEW
+ * (and SeaDex) as its primary source, so a failed nyaa search no longer holds the pick back.
+ */
+export const NYAA_FRESH_WINDOW_MS = 48 * 60 * 60 * 1000
+
+/** Hosts whose answer stands for media past the fresh window when nyaa fails. */
+const OLDER_MEDIA_PRIMARY_HOSTS = Object.freeze(['animetosho', 'seadex'])
+
+/** @param {unknown} value an epoch (ms or s) or a date string */
+function instantMs (value) {
+  if (value == null || value === '') return null
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? (value < 1e11 ? value * 1000 : value) : null
+  const ms = Date.parse(String(value))
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * Whether the target episode is past nyaa's fresh window (`NYAA_FRESH_WINDOW_MS`): it aired (AniList's
+ * broadcast instant, else ani.zip's air date) at least that long ago, or nothing dates it and the show is
+ * known not to be airing. An undated episode of an airing (or just finished) show, or of a target that does
+ * not say, stays fresh: nyaa keeps its veto.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {number} [now]
+ */
+export function pastNyaaFreshWindow (target, now = Date.now()) {
+  const aired = instantMs(target?.airedAt) ?? instantMs(target?.episodeAirDate)
+  if (aired != null) return now - aired >= NYAA_FRESH_WINDOW_MS
+  return target?.airing === false
+}
+
+/**
+ * The extended wave's record in the cascade trace. No extended source is asked any more; the
+ * strict benchmark report still requires the field, so it states that the wave did not apply.
+ */
+const NO_EXTENDED_WAVE = Object.freeze({ policy: 'english_primary_final_picker_v1', applicable: false,
+  primaryEnglishCount: null, pickable: null, reason: 'no_extended_hosts', candidate: null })
+
+/**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} seasonalSettings
  * @param {{
@@ -568,14 +543,14 @@ function mediaStub (target) {
  *   debug?: boolean,
  *   modal?: boolean,
  *   hostTimeoutMs?: number,
- *   includeExtended?: boolean,
  *   extendedOnly?: boolean,
  *   retryHosts?: string[],
  *   serial?: boolean,
  *   requestGapMs?: number,
  *   answerDriven?: boolean,
- *   pacing?: PacingClock
- * }} [opts]  `modal: true` fetches hosts in parallel (excl. extended mirrors).
+ *   pacing?: PacingClock,
+ *   now?: number
+ * }} [opts]  `modal: true` fetches hosts in parallel.
  *   `answerDriven: true` (strict benchmark only; ignored by the modal) makes the AutoGrab
  *   pool a function of the hosts' answers alone: no host budget, deadline or partial salvage
  *   decides which requests are sent or which answers are used, no NyaaCacheV2 fallback is
@@ -583,10 +558,11 @@ function mediaStub (target) {
  *   than completion order. Its transport is expected to retry every request until served.
  *   `pacing` (answer-driven only, ignored otherwise): the clock the serial start gaps are kept
  *   on instead of the wall clock. The gaps themselves (and so concurrency) are unchanged.
- *   `extendedOnly` = top-up pass: extended mirrors + AnimeTosho + whatever `retryHosts`
- *   names (the hosts that timed out first time round). Never re-runs the Nyaa ladder.
+ *   `extendedOnly` (modal only) = top-up pass: only the hosts `retryHosts` names (the ones
+ *   that timed out first time round), with the caller's longer budget.
  *   `serial: true` (automatic polls) preserves per-host query pacing while overlapping
  *   at most two independent hosts in each wave.
+ *   `now` (tests): the clock nyaa's fresh window is read against (`pastNyaaFreshWindow`).
  */
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   const globalSettings = appSettings.value || {}
@@ -600,7 +576,6 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // old default `enabled: true` saved with no client configured.
   const usenetOn = modal ? !!usenet.enabled : usenetDownloadReady(usenet)
   const extendedOnly = !!opts.extendedOnly
-  const includeExtended = !!opts.includeExtended || extendedOnly
   const answerDriven = !modal && opts.answerDriven === true
   // Only answer-driven runs pass a fourth argument; every other call is exactly as before.
   const hostTiming = answerDriven ? [{ answerDriven: true }] : []
@@ -641,9 +616,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     anidbEid: target.anidbEid,
     usenetOn,
     amenzbKey: usenet.amenzbApiKey || '',
-    aninzbOn: usenet.aninzb !== false,
-    kitsuId: target.kitsuId,
-    imdbId: target.imdbId
+    aninzbOn: usenet.aninzb !== false
   })
 
   /** @type {import('./types.js').NyaaItem[]} */
@@ -691,7 +664,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     ledger: answerDriven ? { ...(opts.ledger || {}), answerDriven: true } : (opts.ledger || {})
   }
 
+  // Primary hosts that answered with rows: past nyaa's fresh window, their answer stands when nyaa fails (F1).
+  /** @type {Set<string>} */
+  const answeredPrimary = new Set()
   const recordWave = (wave, v) => {
+    if (v.ok && (v.count || v.items?.length) && OLDER_MEDIA_PRIMARY_HOSTS.includes(v.host)) answeredPrimary.add(v.host)
     timings.push({
       host: v.host,
       ms: v.ms ?? 0,
@@ -715,42 +692,32 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     )
   }
 
-  // Modal UI: hit every fast host in parallel (TsukiHime is extended-only).
+  // Modal UI: hit every host in parallel.
   // Usenet indexers are in `hosts` only when the user configured them, and the modal has
   // its own section for what they return, so they fan out here like any other host. They
   // used to be excluded, which left that section fed only by the NZB variants that ride
-  // along on AnimeTosho/TsukiHime rows — never by ameNZB or aninzb themselves.
+  // along on AnimeTosho rows — never by ameNZB or aninzb themselves.
   if (modal) {
-    // Wave E hosts are slower mirrors. They are an escalation, not part of
-    // the fan-out: run them only when the fast hosts failed to produce an acceptable
-    // *English* release, or when the user explicitly asked for an extended search.
-    const extendedHosts = hostsInWave(hosts, 'E')
-    const isExtended = (h) => extendedHosts.includes(h)
-
     // Extended search is a *top-up*, not a redo. The first search already exhausted the
-    // fast hosts and the whole Nyaa ladder; asking them again costs seconds and returns
-    // the same rows, because nothing about the index changed in the ten seconds since.
-    // What is worth asking again is narrow and specific:
-    //   - the extended mirrors, which were never asked (TsukiHime, Torrentio)
-    //   - hosts that timed out, which answered nothing and might now
-    // AnimeTosho is deliberately *not* here: it answers in ~300ms and already ran in the
-    // main search alongside SeaDex and Nyaa, so re-asking it is the same wasted round trip
-    // as re-asking them. The caller keeps its existing results and merges these in.
+    // hosts and the whole Nyaa ladder; asking them again costs seconds and returns the same
+    // rows, because nothing about the index changed in the ten seconds since. What is worth
+    // asking again is the hosts that timed out, which answered nothing and might now. The
+    // caller keeps its existing results and merges these in.
     const retryHosts = new Set((opts.retryHosts || []).filter(Boolean))
     const modalHosts = (extendedOnly
-      ? hosts.filter((h) => isExtended(h) || retryHosts.has(h))
+      ? hosts.filter((h) => retryHosts.has(h))
       // A host the breaker has tripped is skipped rather than waited on — otherwise a
       // dead source sets the floor for every search. An explicit extended search still
       // asks it, since that is the user deliberately choosing to wait.
-      : hosts.filter((h) => !isExtended(h) && !hostIsTripped(h)))
+      : hosts.filter((h) => !hostIsTripped(h)))
     for (const h of hosts) {
-      if (!extendedOnly && !isExtended(h) && hostIsTripped(h)) skipped.push({ host: h, reason: 'not_responding' })
+      if (!extendedOnly && hostIsTripped(h)) skipped.push({ host: h, reason: 'not_responding' })
     }
-    const waveLabel = extendedOnly ? 'extended top-up' : (includeExtended ? 'modal+extended' : 'modal')
+    const waveLabel = extendedOnly ? 'extended top-up' : 'modal'
     console.log(`[cascade] ${waveLabel} search timeout=${hostTimeoutMs}ms hosts=${modalHosts.join(',') || '(none)'}`)
 
-    // Two phases, because the hosts are two different animals. SeaDex, AnimeTosho and
-    // Torrentio each answer in 50–450ms; the Nyaa ladder measured 2.5–10s. Waiting on the
+    // Two phases, because the hosts are two different animals. SeaDex and AnimeTosho
+    // each answer in 50–450ms; the Nyaa ladder measured 2.5–10s. Waiting on the
     // slow one before showing anything means every search feels like its worst host, even
     // though most of the good rows were ready almost immediately.
     //
@@ -769,7 +736,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     // recorded together at the end. That is what lets phase 1 report partial results:
     // `items` fills incrementally instead of all at once.
     const settleOne = (host) => (v) => {
-      recordWave(extendedOnly ? 'E' : 'modal', v && v.host ? v : { host, ok: false, timedOut: false, count: 0, items: [], error: String(v), ms: 0 })
+      recordWave(extendedOnly ? 'top-up' : 'modal', v && v.host ? v : { host, ok: false, timedOut: false, count: 0, items: [], error: String(v), ms: 0 })
     }
     const launchAndRecord = (host) => launch(host).then(settleOne(host), settleOne(host))
 
@@ -779,7 +746,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     const fastSettled = Promise.all(fastJobs)
 
     // Phase 1 must not wait for the slowest *fast* host. Measured on KINO: SeaDex
-    // answered in 16ms and AnimeTosho in 302ms, but Torrentio hung to its full 5s budget
+    // answered in 16ms and AnimeTosho in 302ms, but a third host hung to its full 5s budget
     // and phase 1 reported at 5094ms — five seconds of spinner with 75 rows already in
     // hand. Report whatever has landed by the cap; a straggler is not lost, it keeps
     // running and its rows arrive with phase 2.
@@ -806,29 +773,6 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     await fastSettled
     await Promise.all(slowJobs)
     items = tagForeignReleases(items)
-
-    // Strictly opt-in. Both extended hosts can add substantial search time, so neither may be
-    // spent on the user's behalf. Even "we found nothing in English" is not enough: that
-    // is a good reason to *offer* an extended search, not to silently pay 5–15s for one.
-    // AutoGrab still escalates into wave E on its own; nobody is waiting on that.
-    // In `extendedOnly` the extended hosts are already in `modalHosts` above, so this
-    // second pass would run them twice.
-    const runExtended = (includeExtended && !extendedOnly) ? extendedHosts : []
-    if (runExtended.length) {
-      console.log(`[cascade] modal extended search → ${runExtended.join(',')} (user-requested)`)
-      const extendedResults = await Promise.allSettled(runExtended.map((host) =>
-        timedFetchHost(host, (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, partial, deadlineAt }), hostTimeoutMs)
-      ))
-      for (const r of extendedResults) {
-        const v = r.status === 'fulfilled'
-          ? r.value
-          : { host: '?', ok: false, timedOut: false, count: 0, items: [], error: String(r.reason), ms: 0 }
-        recordWave('E', v)
-      }
-      items = tagForeignReleases(items)
-    } else if (extendedHosts.length) {
-      waves.push({ wave: 'E', host: extendedHosts.join('|'), ok: true, count: 0, skipped: 'not_requested' })
-    }
 
     /**
      * Wave F on the modal path too — this is the path that most needs it.
@@ -900,7 +844,6 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
         preferDelivery,
         pickKind: pick.ok ? (pick.kind || pick.pick?.winner?.kind || 'torrent') : null,
         modal: true,
-        extended: includeExtended,
         extendedOnly,
         queryHits: queryHitLog.slice(),
         missingAnidbEid: !target.anidbEid && !!target.anilistId,
@@ -911,11 +854,10 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
 
   /**
    * A nyaa search failed after its retries: nothing is picked from what is left (see
-   * `createNyaaHealth`). The show is retried on the next poll. `pick` and `waveEGate` keep the
-   * shape of a picked-nothing result; neither ran.
-   * @param {any} [waveEGate]
+   * `createNyaaHealth`). The show is retried on the next poll. `pick` keeps the shape of a
+   * picked-nothing result; it never ran.
    */
-  const nyaaDeferred = (waveEGate = null) => {
+  const nyaaDeferred = () => {
     const failures = nyaaHealth.failures.slice()
     console.warn(`[cascade] nyaa unavailable (${failures.length} failed search${failures.length === 1 ? '' : 'es'}) — nothing picked, retrying next poll`)
     if (timedOutHosts.length) {
@@ -944,8 +886,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
         pickKind: null,
         queryHits: queryHitLog.slice(),
         missingAnidbEid: !target.anidbEid && !!target.anilistId,
-        waveEGate: waveEGate || { policy: 'english_primary_final_picker_v1', applicable: hostsInWave(hosts, 'E').length > 0,
-          primaryEnglishCount: null, pickable: null, reason: NYAA_UNAVAILABLE_REASON, candidate: null },
+        waveEGate: NO_EXTENDED_WAVE,
         serial,
         nyaaFailures: failures,
         deferred: NYAA_UNAVAILABLE_REASON,
@@ -1000,7 +941,12 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   }
   // A failed nyaa search: no partial-pool pick, no extended or fansub waves for it either.
   await settleNyaa()
-  if (nyaaHealth.failures.length) return nyaaDeferred()
+  // A failed nyaa search holds the pick back while the episode is fresh, or when no primary host answered with rows. Past
+  // the fresh window, Anime Tosho NEW / SeaDex are the primary source and their answer stands (F1); whatever is delivered
+  // still passes nyaa's deletion check (nyaaExistence.js), which fails closed on its own.
+  const olderMedia = pastNyaaFreshWindow(target, typeof opts.now === 'number' ? opts.now : Date.now())
+  const nyaaVetoes = () => nyaaHealth.failures.length > 0 && !(olderMedia && answeredPrimary.size > 0)
+  if (nyaaVetoes()) return nyaaDeferred()
 
   const ledgerOpts = {
     ...opts.ledger,
@@ -1012,71 +958,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // covers both host families, since they no longer run in separate waves.
   items = await rematchDeadHashes(items, hosts, usenet, waves, 'A', { serial, requestGapMs, pacing: pacingOf(hostCtx) })
   items = tagForeignReleases(items)
-  const waveE = hostsInWave(hosts, 'E')
-  const primaryEnglish = englishOnly(items)
-  let waveEGate = {
-    policy: 'english_primary_final_picker_v1',
-    applicable: waveE.length > 0,
-    primaryEnglishCount: primaryEnglish.length,
-    pickable: null,
-    reason: waveE.length ? null : 'no_extended_hosts',
-    candidate: null
-  }
 
-  // Only skip extended hosts when the *same final picker* can turn an English primary
-  // row into a delivery. The former cheap acceptance probe missed final-only rejections
-  // such as raw discs and auto-grab size bands, which left the search empty after E was
-  // incorrectly skipped.
-  //
-  // The preflight keeps the strict size refusal (`oversizeFallback: false`): an oversize-only
-  // primary pool is not "deliverable" for this question, so the extended hosts still get a
-  // chance to supply an in-band copy. The final pick below may then fall back to the
-  // oversized tier (the smallest healthy release, or a far healthier or curated one at most
-  // 1.25x its size) if none arrived.
-  if (waveE.length) {
-    // Nor does it re-measure an all-zero pool (`confirmListingZeros`): a dead primary pool asks
-    // the extended hosts as before, and the final pick below scrapes those zeros once.
-    const preflight = await pickAcceptableRelease(
-      cloneItemsForPickPreflight(primaryEnglish),
-      target,
-      seasonalSettings,
-      // Nor does a pack above the ceiling count as deliverable before its files are measured.
-      { ...ledgerOpts, oversizeFallback: false, confirmListingZeros: false, confirmListingZerosPublic: false, packSizeBySelectedFiles: false }
-    )
-    waveEGate = {
-      ...waveEGate,
-      ...waveEGateEvidence(preflight, primaryEnglish.length),
-      ...(preflight.pick?.seederScrapes ? { seederScrapes: preflight.pick.seederScrapes } : {})
-    }
-    // Stop only on a deliverable release (`stopOnDeliverable`): a primary pick that is untrusted or below the preferred
-    // resolution does not skip the extended hosts, which may carry a trusted or full-resolution copy.
-    if (ledgerOpts.stopOnDeliverable === true && waveEGate.pickable &&
-        (!mayBeTrusted(preflight.item) || preflight.event?.resolutionFallback === true)) {
-      waveEGate = { ...waveEGate, pickable: false, reason: 'not_deliverable_yet' }
-    }
-  }
-
-  // —— Wave E (extended / TsukiHime) — unless the primary final pick is deliverable ——
-  if (waveE.length && !waveEGate.pickable) {
-    const results = await runPacedExtendedHosts(waveE, {
-      serial, requestGapMs, pacing: pacingOf(hostCtx),
-      launch: host => timedFetchHost(host,
-        (partial, deadlineAt) => fetchHost(host, target, { ...hostCtx, partial, deadlineAt }), hostTimeoutMs, ...hostTiming)
-    })
-    for (const result of results) recordWave('E', result)
-  } else if (waveE.length) {
-    waves.push({
-      wave: 'E',
-      host: waveE.join('|'),
-      ok: true,
-      count: 0,
-      skipped: 'primary_final_pickable',
-      gate: waveEGate.policy
-    })
-  }
-
-  // —— Wave F (fansub top-up) — only when the tier came back empty ——
-  if (hosts.includes('nyaa')) {
+  // —— Wave F (fansub top-up) — only when the tier came back empty, and never on a nyaa that already failed ——
+  if (hosts.includes('nyaa') && !nyaaHealth.failures.length) {
     const before = items.length
     const fansub = await fetchFansubFollowUp(items, target, { ...hostCtx })
     if (fansub.timedOut && !timedOutHosts.includes('nyaa')) timedOutHosts.push('nyaa')
@@ -1101,7 +985,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     }
   }
   await settleNyaa()
-  if (nyaaHealth.failures.length) return nyaaDeferred(waveEGate)
+  if (nyaaVetoes()) return nyaaDeferred()
 
   // Single final rank/pick after all scheduled waves (+ rematch). Prefer English;
   // when that pool is empty, pickAcceptableRelease may approve RAW / any language
@@ -1137,7 +1021,11 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       queryHits: queryHitLog.slice(),
       missingAnidbEid,
       idPrimarySkipped,
-      waveEGate,
+      waveEGate: NO_EXTENDED_WAVE,
+      // Past the fresh window a nyaa failure did not hold the pick back: Anime Tosho / SeaDex answered (F1).
+      ...(nyaaHealth.failures.length
+        ? { nyaaFailuresTolerated: nyaaHealth.failures.slice(), nyaaVetoWaived: { reason: 'older_media_primary_answered', hosts: [...answeredPrimary] } }
+        : {}),
       serial,
       ...(answerDriven ? { answerDriven: true } : {})
     }
@@ -1402,30 +1290,6 @@ async function fetchHost (host, target, ctx) {
       if (deadlineExpired()) return []
       return mergeByHash(torznabItems, titled)
     }
-    case 'torrentio': {
-      const ep = ctx.ep || target.nextEpisode
-      const res = await SEASONAL.searchTorrentio({
-        kitsuId: target.kitsuId,
-        imdbId: target.imdbId,
-        episode: ep,
-        // IMDb numbers a season straight through; Kitsu restarts each part at 1. See
-        // torrentioUrl for the probe that pins this down.
-        mappedEpisode: ctx.ep ? undefined : target.mappedEpisode,
-        season: target.seasonHint,
-        movie: Number(target.latestAired) === 1 && Number(target.nextEpisode) === 1
-      })
-      return res?.items || []
-    }
-    case 'tsukihime': {
-      /** @type {any} */
-      let res = null
-      for (const payload of tsukihimeRequestLadder(target, ctx)) {
-        if (deadlineExpired()) break
-        res = await SEASONAL.searchTsukihime(payload)
-        if (res?.items?.length) break
-      }
-      return res?.items || []
-    }
     case 'nyaa':
       // 1_2 = English-translated anime first. Raw / non-English rows are fetched later
       // via `buildLanguageFallbackQueries` + category `1_0` when English finds nothing
@@ -1541,37 +1405,6 @@ const MAX_NEWZNAB_TITLES = 3
  * @param {import('./types.js').GrabTarget} target
  * @returns {string[]}
  */
-/**
- * The TsukiHime requests to try, in order, until one returns something.
- *
- * Its id endpoints answer 404 for anything it has not mapped — and an obscure entry is
- * exactly the kind it has not mapped, which is also exactly the kind this host is being
- * asked about, since it only runs once the anime-native hosts have come back empty. So
- * the id ladder alone silently contributes nothing on the entries it was escalated to
- * for: `Gintama: Dai Hanseikai` and `Lupin III 3DCG` both audited as "nothing exists on
- * any index" while sitting in TsukiHime's own text search the whole time. The IPC handler
- * already accepted a `q`; nothing ever passed one.
- *
- * Pure, and exported, so the ordering is testable without a bridge — the id lookups must
- * still go first, because a text query cannot tell two entries of a franchise apart.
- *
- * @param {import('./types.js').GrabTarget} target
- * @param {{ ep?: number, nsfwMode?: string }} ctx
- * @returns {Array<Record<string, any>>}
- */
-export function tsukihimeRequestLadder (target, ctx = {}) {
-  // Genre-Hentai only — adult-non-hentai (Redo of Healer) is still SFW-index content.
-  const adult = ctx.nsfwMode === 'hentai'
-  const episode = ctx.ep || target?.nextEpisode
-  /** @type {Array<Record<string, any>>} */
-  const out = []
-  if (target?.anilistId) out.push({ anilistId: target.anilistId, episode, adult })
-  if (target?.anidbAid) out.push({ anidbAid: target.anidbAid, episode, adult })
-  const q = titleQueries(target)[0]
-  if (q) out.push({ q, adult })
-  return out
-}
-
 export function titleQueries (target) {
   const seen = new Set()
   /** @type {string[]} */

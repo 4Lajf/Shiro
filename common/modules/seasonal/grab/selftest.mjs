@@ -117,7 +117,6 @@ import { scoreReleaseQuality, scoreSeedHealth, matchesPreferredResolution, build
 import { totalReleaseScore, compareReleaseCandidates, seederTier, preferenceRank, aliveRank, sizeToBytes } from './rankCandidates.js'
 import { classifyNsfwMode, hostsFor, hostsInWave, HOST_LABELS, hostLabel } from './nsfwHosts.js'
 import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl, nyaaCategory } from '../../../../electron/src/main/seasonal/nyaaHtmlParse.js'
-import { torrentioUrl, mapTorrentioStream } from '../../../../electron/src/main/seasonal/torrentioParse.js'
 import { detectReleaseLanguage, detectGroupLanguage, releaseLanguageLabel, hasEnglishReleaseMarker, sourceBucketLanguageLabel, statedReleaseLanguage, subtitleLanguageClaim } from '../../anime/releaseLanguage.js'
 import { FANSUB_GROUPS } from './fansubGroups.js'
 // Pulls the `@/` alias graph — run this suite via scripts/shiru-node-hooks.mjs.
@@ -202,7 +201,7 @@ import {
   resolveReleaseToTarget
 } from './resolve.js'
 import { officialUploadFor, confirmOfficialUpload, isLikelyTrailerClip } from './officialUpload.js'
-import { tsukihimeRequestLadder, fetchAnimetoshoTitleRoute } from './cascadeSearch.js'
+import { fetchAnimetoshoTitleRoute } from './cascadeSearch.js'
 import { SEASONAL } from '../../bridge.js'
 import { seadexTorrentsFromResponse } from '../../anime/seadex.js'
 
@@ -1566,10 +1565,13 @@ ok('hostsFor matrix SFW vs NSFW', () => {
   assert.ok(!sfw.hosts.includes('sukebei'))
   // Tokyo Toshokan is no longer a source: never asked, never even listed as skipped.
   for (const mode of ['sfw', 'adult', 'hentai']) {
-    const all = hostsFor({ nsfwMode: mode, anilistId: 1, anidbAid: 2, anidbEid: 3, kitsuId: 4, usenetOn: true, amenzbKey: 'k' })
+    const all = hostsFor({ nsfwMode: mode, anilistId: 1, anidbAid: 2, anidbEid: 3, usenetOn: true, amenzbKey: 'k' })
     assert.ok(![...all.hosts, ...all.skipped.map((s) => s.host)].includes('tokyotosho'), mode)
+    // Neither are the dropped extended sources (TsukiHime, Torrentio).
+    for (const gone of ['tsukihime', 'torrentio']) assert.ok(![...all.hosts, ...all.skipped.map((s) => s.host)].includes(gone), `${mode} ${gone}`)
   }
-  assert.deepEqual(hostsInWave(['seadex', 'animetosho', 'torrentio', 'tsukihime', 'tokyotosho', 'nyaa'], 'E'), ['torrentio', 'tsukihime'])
+  assert.deepEqual(hostsInWave(['seadex', 'animetosho', 'tokyotosho', 'nyaa', 'amenzb'], 'A'), ['seadex', 'animetosho', 'amenzb'])
+  assert.deepEqual(hostsInWave(['seadex', 'animetosho', 'tokyotosho', 'nyaa', 'sukebei'], 'C'), ['nyaa', 'sukebei'])
 
   // Genre-Hentai (euphoria) → sukebei only, not Nyaa.
   const hentai = hostsFor({ nsfwMode: 'hentai', anilistId: 1, anidbAid: 2, usenetOn: true, amenzbKey: 'k', aninzbOn: true })
@@ -1577,11 +1579,10 @@ ok('hostsFor matrix SFW vs NSFW', () => {
   assert.ok(!hentai.hosts.includes('animetosho'))
   assert.ok(!hentai.hosts.includes('nyaa'))
   assert.ok(hentai.hosts.includes('sukebei'))
-  assert.ok(hentai.hosts.includes('tsukihime'))
   assert.ok(hentai.hosts.includes('amenzb'))
 
   // Adult non-hentai (Redo of Healer) → Nyaa + SFW ID hosts, not sukebei-primary.
-  const adult = hostsFor({ nsfwMode: 'adult', anilistId: 113425, anidbEid: 1, kitsuId: 1, usenetOn: false })
+  const adult = hostsFor({ nsfwMode: 'adult', anilistId: 113425, anidbEid: 1, usenetOn: false })
   assert.ok(adult.hosts.includes('nyaa'))
   assert.ok(adult.hosts.includes('seadex'))
   assert.ok(adult.hosts.includes('animetosho'))
@@ -6263,41 +6264,6 @@ await okAsync('an extras word in the show\'s own name cannot veto its only relea
   assert.ok(await unreadRefused('[G] Some Show Movie [720p]', series))
 })
 
-console.log('extended hosts')
-ok('TsukiHime falls back to its text search when the ids are unmapped', () => {
-  // Its id endpoints 404 on anything it has not mapped — and an obscure entry is exactly
-  // what it has not mapped, which is also exactly what this host gets escalated to for.
-  // `Gintama: Dai Hanseikai` and `Lupin III 3DCG` both audited as "nothing exists on any
-  // index" while sitting in TsukiHime's own text search; the IPC handler already took a
-  // `q` and nothing ever passed one.
-  const target = {
-    anilistId: 10643,
-    anidbAid: 7213,
-    nextEpisode: 1,
-    searchQueries: ['gintama dai hanseikai'],
-    titles: ['Gintama: Dai Hanseikai'],
-    displayTitle: 'Gintama: Dai Hanseikai'
-  }
-  const ladder = tsukihimeRequestLadder(target, { nsfwMode: 'sfw' })
-  assert.equal(ladder.length, 3, JSON.stringify(ladder))
-  // Ids stay first: a text query cannot tell two entries of one franchise apart, so it
-  // is a last resort and never a replacement.
-  assert.ok(ladder[0].anilistId && !ladder[0].q, JSON.stringify(ladder))
-  assert.ok(ladder[1].anidbAid && !ladder[1].q, JSON.stringify(ladder))
-  assert.equal(ladder[2].q, 'Gintama: Dai Hanseikai')
-  assert.equal(ladder[2].adult, false)
-
-  // Missing aid just drops that rung.
-  const noAid = tsukihimeRequestLadder({ ...target, anidbAid: null }, { nsfwMode: 'sfw' })
-  assert.deepEqual(noAid.map((r) => Object.keys(r)[0]), ['anilistId', 'q'])
-  // Nothing to search on — no empty query goes out.
-  assert.equal(tsukihimeRequestLadder({ anilistId: 1, nextEpisode: 1 }, {}).length, 1)
-  // Adult non-hentai must not flip TsukiHime into the adult catalog.
-  assert.ok(tsukihimeRequestLadder(target, { nsfwMode: 'adult' }).every((r) => r.adult === false))
-  // Adult mode is carried on every rung, including the text one.
-  assert.ok(tsukihimeRequestLadder(target, { nsfwMode: 'hentai' }).every((r) => r.adult === true))
-})
-
 console.log('the official upload is the release')
 ok('a very short web piece offers its official upload', () => {
   // These have no torrent anywhere and never will — a run of one-minute noodle ads, a
@@ -8973,30 +8939,30 @@ ok('the tooltip says which of the two sources is in force', () => {
 
 console.log('host circuit breaker')
 await okAsync('a repeatedly timing-out host stops being waited on', async () => {
-  // Measured across 11 shows while Torrentio was degraded: the Nyaa ladder finished in
+  // Measured across 11 shows while one extended host was degraded: the Nyaa ladder finished in
   // 1.5–3.5s yet every search took ~5050ms, because one dead host sat on its full budget
   // every time. Three strikes and it is skipped until the cooldown lapses.
   resetHostBreakers()
   // A ref'd timer keeps the loop alive; the host timeout (unref'd) fires first.
   const hang = () => new Promise((r) => setTimeout(() => r([]), 3000))
   for (let i = 0; i < 3; i++) {
-    const r = await timedFetchHostForTest('torrentio', hang, 30)
+    const r = await timedFetchHostForTest('seadex', hang, 30)
     assert.equal(r.timedOut, true)
   }
-  assert.equal(hostIsTrippedForTest('torrentio'), true)
+  assert.equal(hostIsTrippedForTest('seadex'), true)
   // A host that never failed is unaffected — the breaker must be per-host.
-  assert.equal(hostIsTrippedForTest('seadex'), false)
+  assert.equal(hostIsTrippedForTest('nyaa'), false)
 })
 await okAsync('one success clears the count', async () => {
   resetHostBreakers()
   // A ref'd timer keeps the loop alive; the host timeout (unref'd) fires first.
   const hang = () => new Promise((r) => setTimeout(() => r([]), 3000))
-  await timedFetchHostForTest('torrentio', hang, 30)
-  await timedFetchHostForTest('torrentio', hang, 30)
-  await timedFetchHostForTest('torrentio', async () => [{ title: 'x' }], 1000)
+  await timedFetchHostForTest('seadex', hang, 30)
+  await timedFetchHostForTest('seadex', hang, 30)
+  await timedFetchHostForTest('seadex', async () => [{ title: 'x' }], 1000)
   // Two strikes then a success must not leave it one failure from tripping.
-  await timedFetchHostForTest('torrentio', hang, 30)
-  assert.equal(hostIsTrippedForTest('torrentio'), false)
+  await timedFetchHostForTest('seadex', hang, 30)
+  assert.equal(hostIsTrippedForTest('seadex'), false)
   resetHostBreakers()
 })
 
@@ -9004,7 +8970,7 @@ console.log('host labels')
 ok('every routable host has a display label', () => {
   // The ids are internal routing keys. One reaching the UI unlabelled reads like a typo,
   // so this fails when a host is added without a name rather than at render time.
-  const { hosts } = hostsFor({ nsfwMode: 'sfw', anilistId: 1, anidbAid: 1, anidbEid: 1, kitsuId: 1, usenetOn: true, amenzbKey: 'k' })
+  const { hosts } = hostsFor({ nsfwMode: 'sfw', anilistId: 1, anidbAid: 1, anidbEid: 1, usenetOn: true, amenzbKey: 'k' })
   for (const h of hosts) assert.ok(HOST_LABELS[h], `no label for host "${h}"`)
 })
 ok('an unknown host degrades to its id, never to blank', () => {
@@ -9027,8 +8993,8 @@ await okAsync('Nyaa and AnimeTosho get their longer budgets while ordinary singl
   const tosho = await timedFetchHostForTest('animetosho', slow(120), 40)
   assert.equal(tosho.timedOut, false)
   // …while an ordinary single-request host on the same base budget is cut off.
-  const torrentio = await timedFetchHostForTest('torrentio', slow(120), 40)
-  assert.equal(torrentio.timedOut, true)
+  const seadex = await timedFetchHostForTest('seadex', slow(120), 40)
+  assert.equal(seadex.timedOut, true)
   assert.equal(hostBudgetForTest('animetosho', DEFAULT_HOST_TIMEOUT_MS), ANIMETOSHO_HOST_TIMEOUT_MS)
   assert.equal(ANIMETOSHO_HOST_TIMEOUT_MS, 15000)
 })
@@ -9107,7 +9073,7 @@ await okAsync('a timed-out host keeps the rows it already had', async () => {
   // `nyaa` would be lifted to LADDER_HOST_TIMEOUT_MS and never trip. The sink itself is
   // host-agnostic; Nyaa is simply the host that hits it in practice.
   let latePartial
-  const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('torrentio', async (partial) => {
+  const { items, timedOut, ok: hostOk } = await timedFetchHostForTest('seadex', async (partial) => {
     latePartial = partial
     partial.push({ title: 'a', infoHash: 'h1' })
     partial.push({ title: 'b', infoHash: 'h2' })
@@ -9682,49 +9648,6 @@ await okAsync('English still beats language-fallback when both resolve', async (
   )
   assert.equal(pick.ok, true)
   assert.equal(pick.item?.infoHash, 'cafebabe')
-})
-
-console.log('torrentio addressing')
-ok('Kitsu takes the part-relative episode', () => {
-  // Mushoku Tensei II Part 2: AniList ep 1, season-continuous ep 13.
-  assert.equal(
-    torrentioUrl({ kitsuId: 47694, episode: 1, mappedEpisode: 13, season: 2 }),
-    'https://torrentio.strem.fun/stream/series/kitsu:47694:1.json'
-  )
-})
-ok('IMDb takes the season-continuous episode', () => {
-  // kitsu:…:1 and tt…:2:13 are the same episode; tt…:2:1 is Part 1's première.
-  assert.equal(
-    torrentioUrl({ imdbId: 'tt13293588', episode: 1, mappedEpisode: 13, season: 2 }),
-    'https://torrentio.strem.fun/stream/series/tt13293588:2:13.json'
-  )
-})
-ok('IMDb falls back to the plain episode when nothing is mapped', () => {
-  assert.equal(
-    torrentioUrl({ imdbId: 'tt13911284', episode: 4, season: 1 }),
-    'https://torrentio.strem.fun/stream/series/tt13911284:1:4.json'
-  )
-})
-ok('movies drop the episode entirely', () => {
-  assert.equal(
-    torrentioUrl({ kitsuId: 123, episode: 1, movie: true }),
-    'https://torrentio.strem.fun/stream/movie/kitsu:123.json'
-  )
-})
-ok('no id yields no url', () => {
-  assert.equal(torrentioUrl({ episode: 1 }), '')
-})
-ok('Torrentio maps the 💾 figure as the resolved file, not the torrent', () => {
-  const item = mapTorrentioStream({
-    infoHash: 'abc',
-    fileIdx: 0,
-    title: '[Trix] Shingeki no Kyojin (S01-04 + OVAs) (COMPLETE)\nepisode.mkv\n👤 12 💾 322.93 MB ⚙️'
-  })
-  assert.equal(item.size, '322.93 MB')
-  assert.equal(item.sizeIsPerFile, true)
-  assert.equal(item.host, 'torrentio')
-  assert.equal(item.fileIdx, 0)
-  assert.equal(item.fileIdxPath, 'episode.mkv')
 })
 
 console.log('sort engine defaults')
@@ -15321,97 +15244,11 @@ ok('provider paths and shared swarms cannot bypass a seasonal selection veto', (
   assert.equal(seasonalWholePackFallbackIsSafe([vetoed, unresolved]), false)
 })
 
-await okAsync('Wave E only skips when the primary final picker can actually deliver', async () => {
+await okAsync('an oversize-only primary falls back to the smallest, with no extended wave to ask', async () => {
   const { cascadeSearch } = await import('./cascadeSearch.js')
   const { SEASONAL } = await import('@/modules/bridge.js')
   const { settings: appSettings } = await import('@/modules/settings.js')
   const previousNyaa = SEASONAL.searchNyaa
-  const previousTsukihime = SEASONAL.searchTsukihime
-  const previousAppSettings = appSettings.value
-  const target = tgt({
-    nextEpisode: 1,
-    latestAired: 12,
-    titles: ['Gate Show'],
-    searchQueries: ['Gate Show'],
-    displayTitle: 'Gate Show',
-    title: 'Gate Show',
-    format: 'TV',
-    resolution: '1080',
-    mediaIsAdult: true,
-    mediaGenres: ['Hentai']
-  })
-  const cfg = settings({
-    groups: [],
-    allowUntrustedDownloads: true,
-    allowRemake: true,
-    autoGrabSize: 'standard'
-  })
-
-  try {
-    // Hentai routes to Sukebei (C) plus TsukiHime (E), avoiding unrelated ID hosts and
-    // proving that E was actually asked rather than merely represented in the debug shape.
-    appSettings.value = { ...previousAppSettings, adult: 'hentai' }
-
-    const run = async ({ primary, fallback, reason }) => {
-      let tsukihimeCalls = 0
-      SEASONAL.searchNyaa = async () => ({ ok: true, items: [primary] })
-      SEASONAL.searchTsukihime = async () => {
-        tsukihimeCalls++
-        return { ok: true, items: [fallback] }
-      }
-
-      const out = await cascadeSearch(target, cfg, { serial: false, requestGapMs: 0 })
-      assert.equal(out.ok, true)
-      assert.equal(out.item.infoHash, fallback.infoHash, `${reason} primary must not suppress the E fallback`)
-      assert.ok(tsukihimeCalls > 0, `${reason} must run TsukiHime`)
-      assert.equal(out.debug.waveEGate.policy, 'english_primary_final_picker_v1')
-      assert.equal(out.debug.waveEGate.pickable, false)
-      assert.equal(out.debug.waveEGate.reason, reason)
-      assert.ok(out.debug.waves.some((wave) => wave.wave === 'E' && wave.host === 'tsukihime' && !wave.skipped))
-    }
-
-    // Both rows pass the old cheap acceptance gate. Only final-pick rules reject them.
-    await run({
-      primary: nyaa({
-        title: '[Group] Gate Show - 01 BDMV 1080p',
-        infoHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        size: 1_000_000_000
-      }),
-      fallback: nyaa({
-        title: '[Fallback] Gate Show - 01 [1080p]',
-        infoHash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-        size: 1_000_000_000,
-        seeders: 10
-      }),
-      reason: 'raw_disc'
-    })
-    await run({
-      primary: nyaa({
-        title: '[Group] Gate Show - 01 [1080p]',
-        infoHash: 'cccccccccccccccccccccccccccccccccccccccc',
-        size: 100_000_000_000
-      }),
-      fallback: nyaa({
-        title: '[Fallback] Gate Show - 01 [1080p]',
-        infoHash: 'dddddddddddddddddddddddddddddddddddddddd',
-        size: 1_000_000_000,
-        seeders: 10
-      }),
-      reason: 'over_size_band'
-    })
-  } finally {
-    SEASONAL.searchNyaa = previousNyaa
-    SEASONAL.searchTsukihime = previousTsukihime
-    appSettings.value = previousAppSettings
-  }
-})
-
-await okAsync('an oversize-only primary still asks Wave E, then the final pick falls back to the smallest', async () => {
-  const { cascadeSearch } = await import('./cascadeSearch.js')
-  const { SEASONAL } = await import('@/modules/bridge.js')
-  const { settings: appSettings } = await import('@/modules/settings.js')
-  const previousNyaa = SEASONAL.searchNyaa
-  const previousTsukihime = SEASONAL.searchTsukihime
   const previousAppSettings = appSettings.value
   const target = tgt({
     nextEpisode: 1,
@@ -15431,19 +15268,12 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
   const smaller = nyaa({ title: '[Smaller] Gate Show - 01 [1080p]', infoHash: 'f'.repeat(40), size: 3_000_000_000, seeders: 10 })
   try {
     appSettings.value = { ...previousAppSettings, adult: 'hentai' }
-    let tsukihimeCalls = 0
     SEASONAL.searchNyaa = async () => ({ ok: true, items: [larger, smaller] })
-    SEASONAL.searchTsukihime = async () => {
-      tsukihimeCalls++
-      return { ok: true, items: [] }
-    }
     const out = await cascadeSearch(target, cfg, { serial: false, requestGapMs: 0 })
-    // Discovery stayed strict: the preflight refused, so the extended host was asked for an
-    // in-band release before anything oversized was taken.
-    assert.ok(tsukihimeCalls > 0, 'an oversize-only primary must not skip Wave E')
-    assert.equal(out.debug.waveEGate.pickable, false)
-    assert.equal(out.debug.waveEGate.reason, 'over_size_band')
-    assert.ok(out.debug.waves.some((wave) => wave.wave === 'E' && wave.host === 'tsukihime' && !wave.skipped))
+    // The extended sources are gone: the gate record says so, and no wave E is asked.
+    assert.deepEqual(out.debug.waveEGate, { policy: 'english_primary_final_picker_v1', applicable: false,
+      primaryEnglishCount: null, pickable: null, reason: 'no_extended_hosts', candidate: null })
+    assert.ok(!out.debug.waves.some((wave) => wave.wave === 'E'))
     // Nothing in band came back, so the final pick is the smallest oversized release.
     assert.equal(out.ok, true)
     assert.equal(out.item.infoHash, smaller.infoHash)
@@ -15451,7 +15281,6 @@ await okAsync('an oversize-only primary still asks Wave E, then the final pick f
     assert.ok(out.event.sizeFallback)
   } finally {
     SEASONAL.searchNyaa = previousNyaa
-    SEASONAL.searchTsukihime = previousTsukihime
     appSettings.value = previousAppSettings
   }
 })
@@ -15658,11 +15487,9 @@ await okAsync('AutoGrab actually uses paced concurrent breadth and keeps the sam
   const { SEASONAL } = await import('@/modules/bridge.js')
   const { settings: appSettings } = await import('@/modules/settings.js')
   const previousNyaa = SEASONAL.searchNyaa
-  const previousTsukihime = SEASONAL.searchTsukihime
   const previousSettings = appSettings.value
   try {
     appSettings.value = { ...previousSettings, adult: 'hentai' }
-    SEASONAL.searchTsukihime = async () => ({ ok: true, items: [] })
     const target = tgt({ titles: ['Boundary Show'], searchQueries: ['Boundary Show'],
       displayTitle: 'Boundary Show', title: 'Boundary Show', format: 'TV', seasonHint: 1,
       latestAired: 12, episodes: 12, nextEpisode: 1, resolution: '1080',
@@ -15697,7 +15524,6 @@ await okAsync('AutoGrab actually uses paced concurrent breadth and keeps the sam
     assert.equal(paced.out.item.infoHash, unpaced.out.item.infoHash)
   } finally {
     SEASONAL.searchNyaa = previousNyaa
-    SEASONAL.searchTsukihime = previousTsukihime
     appSettings.value = previousSettings
     resetHostBreakers()
   }

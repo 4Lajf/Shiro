@@ -319,6 +319,29 @@ export async function fetchAnimetoshoByHash (infoHash) {
 }
 
 /**
+ * Anime Tosho's raw exact-hash record, for AutoGrab's deletion check of a torrent that names no
+ * nyaa listing of its own (`nyaaExistence.js`). Unlike `fetchAnimetoshoByHash` it keeps a failed
+ * request apart from a miss: `{ status: 200, json }` is an answer (`{}` when Anime Tosho has no
+ * record of the hash), `{ status: null, error }` is none, and the check then fails closed.
+ * Never cached: the answer is read once per AutoGrab run, through the checker's own cache.
+ *
+ * @param {string} url `nyaaHashLookupUrl` of the row
+ * @returns {Promise<{ status: number | null, json?: string, error?: string }>}
+ */
+export async function fetchAnimetoshoHashRecord (url) {
+  const match = /^(.*)\/json\?show=torrent&hash=([0-9a-f]{40})$/.exec(String(url || ''))
+  if (!match || match[1] !== ANIMETOSHO_FEED) return { status: null, error: 'not_a_hash_record_url' }
+  try {
+    // A metadata lookup, not a search: outside the feed's search breaker (see fetchFeed).
+    const json = await fetchFeed(url, undefined, text => text, { breaker: false })
+    return { status: 200, json }
+  } catch (e) {
+    debug('hash record lookup failed', e?.message || e)
+    return { status: null, error: String(e?.message || e).slice(0, 200) }
+  }
+}
+
+/**
  * Find one release on AnimeTosho, on demand.
  *
  * Two routes, cheapest first. The hash lookup is exact but only finds releases AnimeTosho

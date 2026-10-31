@@ -1,8 +1,6 @@
 import { ipcMain } from 'electron'
 import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaViewStatus } from './nyaa.js'
-import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, findAnimetoshoRelease } from './animetosho.js'
-import { searchTorrentio } from './torrentio.js'
-import { searchTsukihimeByAnilist, searchTsukihimeByAnidb, searchTsukihimeTorrents } from './tsukihime.js'
+import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
 import { searchNewznab, fetchNzbContent, AMENZB_BASE, ANINZB_BASE } from './newznab.js'
 import { enqueueNzb } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
@@ -80,15 +78,6 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
-  ipcMain.handle('seasonal:searchTorrentio', async (_e, opts = {}) => {
-    try {
-      return { ok: true, items: await searchTorrentio(opts) }
-    } catch (error) {
-      debug('torrentio failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
   ipcMain.handle('seasonal:searchAnimetosho', async (_e, opts = {}) => {
     try {
       // Anime Tosho NEW's Torznab API by MyAnimeList id: the cascade's first Anime Tosho
@@ -120,23 +109,6 @@ export function registerSeasonalIpc (appCtx) {
     } catch (error) {
       debug('nyaaExists failed', error)
       return { ok: false, status: null, error: error?.message || String(error) }
-    }
-  })
-
-  ipcMain.handle('seasonal:searchTsukihime', async (_e, opts = {}) => {
-    try {
-      let items = []
-      if (opts.anilistId) {
-        items = await searchTsukihimeByAnilist(opts.anilistId, opts.episode, { adult: !!opts.adult })
-      } else if (opts.anidbAid) {
-        items = await searchTsukihimeByAnidb(opts.anidbAid, opts.episode, { adult: !!opts.adult })
-      } else if (opts.q) {
-        items = await searchTsukihimeTorrents(opts.q, { adult: !!opts.adult })
-      }
-      return { ok: true, items }
-    } catch (error) {
-      debug('tsukihime failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
     }
   })
 
@@ -240,6 +212,17 @@ export function registerSeasonalIpc (appCtx) {
     } catch (error) {
       debug('toshoByHash failed', error)
       return { ok: false, rows: [] }
+    }
+  })
+
+  // Deletion safety for a torrent with no nyaa listing of its own: Anime Tosho's raw record of its
+  // hash. Never throws; no answer reads as "cannot confirm", which fails the delivery closed.
+  ipcMain.handle('seasonal:toshoHashRecord', async (_e, url) => {
+    try {
+      return await fetchAnimetoshoHashRecord(String(url || ''))
+    } catch (error) {
+      debug('toshoHashRecord failed', error)
+      return { status: null, error: error?.message || String(error) }
     }
   })
 

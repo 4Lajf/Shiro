@@ -653,7 +653,7 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     /**
      * `notBefore` (ISO time, live mode): the answer must have been fetched at or after it, else
      * it is a miss and the network is asked again. A live run passes it for answers that state
-     * what is true now (a nyaa view's existence, a tracker's seeders, a TsukiHime route control),
+     * what is true now (a nyaa view's existence, a tracker's seeders),
      * so a row decided on a later pass or day never reads an earlier pass's measurement. Pinned
      * mode never passes it: its answers are frozen by design (R7).
      * `scope` (both modes): the row an answer about the present is for. Only that row's own

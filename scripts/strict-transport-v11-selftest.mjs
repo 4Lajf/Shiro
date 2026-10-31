@@ -6,7 +6,7 @@
  *   R2  one retry-until-served policy (backoff, Retry-After, parse failures, patience -> deferral)
  *       for searches, cascade runtime inputs and the out-of-run fetches;
  *   R3  an answer-driven cascade over slow, flaky hosts builds the same pool and pick on every run;
- *   R4  no breaker and no TsukiHime route proof outlives a row;
+ *   R4  no breaker outlives a row;
  *   R8  the version strings, and the app's default transport (v10) untouched.
  *
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/strict-transport-v11-selftest.mjs
@@ -374,36 +374,6 @@ await ok('R4: no Anime Tosho breaker in v11 — failures in one row never skip a
   assert.equal(v10Trace.requests.at(-1).skipped, 'host_breaker_open')
 })
 
-await ok('R4: a TsukiHime 404 asks its own route control in every row (no proof or cooldown carried between answers)', async () => {
-  const semantic404 = path => JSON.stringify({ detail: `Tsukihime API Error: URL '/api${path}' does not exist.` })
-  const controls = []
-  const h = servedHarness({
-    answer: (url) => {
-      const { pathname } = new URL(url)
-      if (/^\/v1\/animes\/anilist\/\d+$/.test(pathname)) return reply(200, JSON.stringify({ data: { id: 9 } }))
-      if (pathname === '/v1/animes/2020/episodes/1') { controls.push(url); return reply(200, '[]') }
-      if (/^\/v1\/animes\/9\/episodes\/\d+$/.test(pathname)) return reply(404, semantic404(pathname))
-      return reply(404, '{}')
-    }
-  })
-  for (const targetId of [1, 2]) {
-    const run = h.transport.beginRun({ targetId })
-    for (const episode of [1, 2]) {
-      const res = await h.transport.seasonal.searchTsukihime({ anilistId: 5, episode })
-      assert.equal(res.ok, true)
-      assert.deepEqual(res.items, [])
-    }
-    const trace = await h.transport.endRun(run)
-    const misses = trace.requests.filter(r => r.status === 404)
-    assert.equal(misses.length, 2)
-    assert.ok(misses.every(r => r.semanticNotFound?.control?.url === 'https://api.tsukihime.org/v1/animes/2020/episodes/1'))
-    assert.ok(misses.every(r => answerDrivenSearchFailureReason(r) === null), 'a proven 404 is a healthy answer')
-    assert.equal(trace.sourceHealth.verdict, 'healthy')
-    assert.ok(trace.requests.every(r => servedRequestIssue(r, { policy: h.policy }) === null))
-  }
-  assert.equal(controls.length, 4, 'one control per semantic 404, in each row, however close together they came')
-})
-
 await ok('R2: cascade runtime inputs are retried until served; the caller gets the served Response and keeps its own abort', async () => {
   const seadex = 'https://releases.moe/api/collections/entries/records?filter=alID%3D1&expand=trs'
   const slow = 'https://releases.moe/api/collections/entries/records?filter=alID%3D2&expand=trs'
@@ -443,7 +413,7 @@ await ok('a v11 row whose cascade scheduled SeaDex must carry its SeaDex lookup 
     run = h.transport.beginRun({ targetId: 21 })
     silent = await h.transport.endRun(run)
   } finally { restore() }
-  const debug = { hostsScheduled: ['seadex', 'nyaa'], hostsSkipped: [{ host: 'torrentio', reason: 'missing_id' }] }
+  const debug = { hostsScheduled: ['seadex', 'nyaa'], hostsSkipped: [{ host: 'animetosho', reason: 'missing_eid' }] }
   assert.equal(answerDrivenSeadexLookupIssue({ transport: asked, cascade: { debug } }, 21), null)
   assert.equal(answerDrivenSeadexLookupIssue({ transport: silent, cascade: { debug } }, 21), 'candidate_pool_seadex_lookup_missing')
   assert.equal(answerDrivenSeadexLookupIssue({ transport: asked, cascade: { debug } }, 22), 'candidate_pool_seadex_lookup_missing', 'the lookup of another target does not count')
@@ -802,7 +772,7 @@ function flakyNetwork (seed) {
   let state = seed >>> 0
   const rand = () => { state = (Math.imul(state ^ (state >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return state / 2 ** 32 }
   const answers = (url) => {
-    const { hostname, pathname, searchParams } = new URL(url)
+    const { hostname, searchParams } = new URL(url)
     if (hostname === 'nyaa.si' && searchParams.get('page') === 'rss') {
       const q = searchParams.get('q') || ''
       const digest = sha1(q)
@@ -818,7 +788,6 @@ function flakyNetwork (seed) {
       return reply(200, rss(rssItem({ title: '[OldGroup] Determinism Show - 01 [480p]', id: 5000000 + parseInt(sha1(q).slice(0, 5), 16) % 1000, hash: sha1(`c${q}`), seeders: 40 })))
     }
     if (hostname === 'feed.animetosho.net') return reply(200, '[]')
-    if (hostname === 'api.tsukihime.org') return reply(200, pathname.startsWith('/v1/search/') ? '[]' : '{"data":null}')
     return reply(404, '')
   }
   let logicalClock = realNow()

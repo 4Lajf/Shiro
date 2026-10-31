@@ -1,77 +1,25 @@
 import assert from 'node:assert/strict'
 import { hostBreakerFailureKind, sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
-import { createTsukihimeTextRequester } from '../electron/src/main/seasonal/tsukihimeResponse.js'
 import { createStrictAutoGrabTransport } from '../.local/scripts/strict-autograb-transport.mjs'
 import { measuredSeederCount } from '../electron/src/main/seasonal/providerSeeders.js'
-import { mapTsukihimeTorrent, expandTsukihimeRows } from '../electron/src/main/seasonal/tsukihimeParse.js'
-import { directTorrentMetadataUrls, normalizeTorrentId } from '../common/modules/seasonal/grab/torrentId.js'
-import { mapTorrentioStream } from '../electron/src/main/seasonal/torrentioParse.js'
 import { parseNyaaRssXml } from '../electron/src/main/seasonal/nyaaHtmlParse.js'
 
 for (const value of [undefined, null, '', 'unknown', '1.5', -1, NaN, Infinity, true]) {
   assert.equal(measuredSeederCount(value), null)
-  assert.equal(mapTsukihimeTorrent({ name: 'Title - 01', seeders: value }).seeders, null)
 }
 for (const value of [0, '0', 4, '4']) assert.equal(measuredSeederCount(value), Number(value))
-{
-  // TsukiHime rows name the Nyaa listing they mirror; the mapping keeps it so metadata can
-  // come from that listing's .torrent rather than from peers. Identity fields are untouched.
-  const hash = 'b'.repeat(40)
-  const row = { id: 1000079632, name: '[Coalgirls]_Mai_Otome_(960x720_Blu-Ray_FLAC)', btih: hash,
-    nyaa_id: 517215, sukebei_id: 0, nzb_url: 'https://example.invalid/release.nzb' }
-  const [torrent, nzb] = expandTsukihimeRows([row])
-  assert.equal(torrent.nyaaUrl, 'https://nyaa.si/view/517215')
-  assert.equal(torrent.link, `magnet:?xt=urn:btih:${hash}`)
-  assert.equal(torrent.guid, '1000079632')
-  assert.equal(torrent.infoHash, hash)
-  assert.deepEqual(directTorrentMetadataUrls(torrent), ['https://nyaa.si/download/517215.torrent'])
-  assert.equal(normalizeTorrentId(torrent), 'https://nyaa.si/download/517215.torrent')
-  assert.equal(nzb.kind, 'nzb')
-  assert.equal(nzb.nyaaUrl, undefined, 'the NZB variant is not the Nyaa torrent')
-  assert.equal(mapTsukihimeTorrent({ name: 'Title - 01', btih: hash, sukebei_id: 42 }).nyaaUrl,
-    'https://sukebei.nyaa.si/view/42')
-  for (const value of [undefined, null, 0, '', 'abc', -1, 1.5, '12; rm']) {
-    const mapped = mapTsukihimeTorrent({ name: 'Title - 01', btih: hash, nyaa_id: value })
-    assert.equal(mapped.nyaaUrl, undefined, String(value))
-    assert.deepEqual(directTorrentMetadataUrls(mapped), [])
-  }
-}
-assert.equal(mapTorrentioStream({ infoHash: 'a'.repeat(40), title: 'Title - 01' }).seeders, null)
 for (const [seeders, expected] of [['', null], ['<nyaa:seeders>0</nyaa:seeders>', 0], ['<nyaa:seeders>bad</nyaa:seeders>', null]]) {
   const xml = `<rss><channel><item><title>Title - 01</title><link>https://nyaa.si/download/1.torrent</link><nyaa:infoHash>${'a'.repeat(40)}</nyaa:infoHash>${seeders}</item></channel></rss>`
   assert.equal(parseNyaaRssXml(xml)[0].seeders, expected)
 }
 
-const time = 100_000
 // Tokyo Toshokan's provider backoff went with the host; the Anime Tosho breaker keeps its own
 // classification, and a breaker refusal still counts for nothing against the host.
 assert.equal(hostBreakerFailureKind(new Error('HTTP 522')), 'http_transient')
 assert.equal(hostBreakerFailureKind(Object.assign(new Error('host_breaker_open:animetosho'), { code: 'HOST_BREAKER_OPEN' })), null)
 
-const missingUrl = 'https://api.tsukihime.org/v1/animes/anilist/384'
-const missingBody = JSON.stringify({ detail: "Tsukihime API Error: URL '/api/v1/animes/anilist/384' does not exist." })
-for (const [status, body, controlWorks, expected] of [
-  [200, '{"data":null}', true, 'empty'],
-  [404, missingBody, true, 'empty'],
-  [404, missingBody, false, 'failure'],
-  [404, '<html>Not Found</html>', true, 'failure'],
-  [404, '{"detail":"Not Found"}', true, 'failure'],
-  [500, '{}', true, 'failure']
-]) {
-  const calls = []
-  const receipts = []
-  const fetchText = createTsukihimeTextRequester({ now: () => time, request: async url => {
-    calls.push(url)
-    return url === missingUrl ? { status, body } : { status: controlWorks ? 200 : 404, body: controlWorks ? '{"id":2020}' : missingBody }
-  }, onSemantic404: (_, receipt) => receipts.push(receipt) })
-  if (expected === 'failure') await assert.rejects(fetchText(missingUrl), /HTTP/)
-  else assert.equal(await fetchText(missingUrl), '{"data":null}')
-  assert.equal(receipts.length, status === 404 && expected === 'empty' ? 1 : 0)
-  assert.ok(calls.length <= 2)
-}
-
 const hash = 'a'.repeat(40)
-const health = { verdict: 'unproven', failures: [{ host: 'tsukihime', reason: 'timeout' }] }
+const health = { verdict: 'unproven', failures: [{ host: 'animetosho', reason: 'timeout' }] }
 const selection = { ok: true, selected: { infoHash: hash, seeders: 3 }, operationalFinality: { verdict: 'verified_measured_seeders', reason: 'source_measured_live_seeders', seeders: 3 },
   selectedFileVerification: { fetchStatus: 'fetched', manifest: { infoHash: hash, files: [{ path: 'Show - 01.mkv', length: 12 }] },
     torrentSha256: 'b'.repeat(64), manifestSha256: 'c'.repeat(64), deliverySelectedFileIndexes: [0], verification: { verdict: 'verified' } } }
@@ -88,18 +36,9 @@ for (const mutate of [s => delete s.selectedFileVerification, s => { s.selected.
   const changed = structuredClone(selection); mutate(changed)
   assert.equal((await sourceDeliveryHealth(health, changed)).verdict, 'unproven')
 }
-// The strict transport mirrors the app's source list: Tokyo Toshokan is not one of them.
+// The strict transport mirrors the app's source list: Tokyo Toshokan, TsukiHime and Torrentio are not in it.
 const transport = createStrictAutoGrabTransport({ fetchImpl: async () => { throw new Error('no network expected') } })
 assert.equal(transport.seasonal.searchTokyoTosho, undefined, 'the transport no longer offers Tokyo Toshokan')
-const semanticTransport = createStrictAutoGrabTransport({ fetchImpl: async url => new Response(url === missingUrl ? missingBody : '{"id":2020}', { status: url === missingUrl ? 404 : 200 }) })
-const run = semanticTransport.beginRun({ targetId: 384 })
-assert.deepEqual(await semanticTransport.seasonal.searchTsukihime({ anilistId: 384, episode: 1 }), { ok: true, items: [] })
-const trace = await semanticTransport.endRun(run)
-assert.equal(trace.sourceHealth.verdict, 'healthy')
-assert.equal(trace.requests[0].status, 404, 'semantic absence never rewrites the original HTTP evidence')
-assert.equal(trace.requests[0].ok, false)
-assert.equal(trace.requests.length, 2)
-delete trace.requests[0].semanticNotFound.control
-const { strictSearchSourceHealth } = await import('../.local/scripts/strict-autograb-transport.mjs')
-assert.equal(strictSearchSourceHealth(trace).verdict, 'unproven')
+assert.equal(transport.seasonal.searchTsukihime, undefined, 'the transport no longer offers TsukiHime')
+assert.equal(transport.seasonal.searchTorrentio, undefined, 'the transport no longer offers Torrentio')
 console.log('provider-health selftest passed')

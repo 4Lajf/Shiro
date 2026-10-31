@@ -2530,11 +2530,13 @@ function reportFileProof (tamper, opts = {}) {
       const transport = row.strictReplay.transport
       const failed = structuredClone(transport.requests[0])
       // Tokyo Toshokan was the optional source of every pre-v10 run; v10 has none such left, and
-      // Torrentio (also one try, no retry) stands in.
-      const degradedHost = opts.degradedHost ?? (opts.v10Profile ? 'torrentio' : 'tokyotosho')
+      // an Anime Tosho title search (one try, no retry, under its host deadline) stands in.
+      const degradedHost = opts.degradedHost ?? (opts.v10Profile ? 'animetosho' : 'tokyotosho')
       const degradedRoute = degradedHost === 'tokyotosho'
         ? { transportMethod: 'searchTokyoTosho', url: 'https://www.tokyotosho.info/rss.php?terms=Example&type=1' }
-        : { transportMethod: 'searchTorrentio', url: 'https://torrentio.strem.fun/stream/series/kitsu:1:1.json' }
+        : { transportMethod: 'searchAnimetosho', url: 'https://feed.animetosho.net/json?q=Example',
+            request: { payload: { route: 'title', title: 'Example', episode: 1 },
+              options: { deadlineAt: Date.parse(failed.attempts[0].startedAt) + 15_000 } } }
       Object.assign(failed, { id: transport.requests.length + 1, host: degradedHost, ...degradedRoute, parsedItemCount: 0,
         status: 500, error: 'HTTP 500', ok: false, retryPolicy: { kind: 'no_retry', retries: 0, baseDelayMs: 0 } })
       Object.assign(failed.attempts[0], { maxAttempts: 1, status: 500, error: 'HTTP 500', ok: false, retryable: true })

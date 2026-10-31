@@ -119,7 +119,7 @@ await ok('a show is bound to `ports[id mod K]`; only nyaa, sukebei and the AT fe
   assert.equal(egress.forShow(7).route('nyaa.si'), 'dc-10002')
   assert.equal(egress.forShow(9).route('sukebei.nyaa.si'), 'dc-10001')
   assert.equal(egress.forShow(5).route('feed.animetosho.net'), 'dc-10003')
-  for (const host of ['releases.moe', 'api.ani.zip', 'storage.animetosho.org', 'tracker.opentrackr.org', 'api.tsukihime.org']) {
+  for (const host of ['releases.moe', 'api.ani.zip', 'storage.animetosho.org', 'tracker.opentrackr.org']) {
     assert.equal(egress.forShow(5).route(host), null, host)
   }
   assert.equal(egressScheduleGroup('nyaa.si', STRICT_EGRESS_HOST_PACING, 'dc-10003'), 'nyaa@dc-10003')

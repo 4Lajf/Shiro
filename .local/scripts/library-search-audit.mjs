@@ -5433,8 +5433,27 @@ async function strictNyaaViewStatus (url) {
   }
 }
 
+/**
+ * Deletion safety for a torrent with no nyaa listing of its own: Anime Tosho's exact-hash record
+ * (`nyaaHashLookupUrl`), through the same post-cascade GET boundary as AutoGrab's `toshoHashRecord`.
+ * @param {string} url
+ */
+async function strictAnimetoshoHashRecord (url) {
+  try {
+    const response = await strictAutoGrabTransport.fetchPostCascadeVerification(url, { method: 'GET', redirect: 'error' })
+    if (response.status !== 200) {
+      try { await response.body?.cancel() } catch {}
+      return { status: Number(response.status) || null, error: `http_${response.status}` }
+    }
+    return { status: 200, json: await response.text() }
+  } catch (error) {
+    return { status: null, error: String(error?.message || error) }
+  }
+}
+
 async function prepareStrictDeliverySelection (cascade, transport, target, {
   dry = false, progressDir = null, verifyFiles = verifySelectedTorrentFiles, existenceRequest = strictNyaaViewStatus,
+  existenceLookup = strictAnimetoshoHashRecord,
   usenetFallback = usenetFallbackProfile(STRICT_AUTOGRAB_PROFILE_VERSION),
   listedFilesFetch = (url, init) => strictAutoGrabTransport.fetchPostCascadeVerification(url, init)
 } = {}) {
@@ -5447,7 +5466,7 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   // report then refuses its delivery evidence for this profile.
   // Every receipt is bound to this run's strict transport (version and run id), which the
   // report requires. One checker serves the walk and the NZB fallback, as one serves AutoGrab's.
-  const confirmExists = dry ? null : createNyaaExistenceChecker({ request: existenceRequest,
+  const confirmExists = dry ? null : createNyaaExistenceChecker({ request: existenceRequest, lookupByHash: existenceLookup,
     binding: { strictTransportVersion: transport?.version, cascadeRunId: transport?.runId } })
   const ledger = { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: true, confirmListingZerosPublic: true,
     packSizeBySelectedFiles: STRICT_AUTOGRAB_GLOBAL_SETTINGS.torrentStreamedDownload === true,
@@ -5595,7 +5614,7 @@ async function verifiedSelectionHarnessSelftest () {
   const blocked = await prepareStrictDeliverySelection(cascade, unavailable, target, { verifyFiles: () => { throw new Error('must not inspect') } })
   assert.equal(blocked.deliverySelection, null)
   const degradedTransport = frozenJson(transport)
-  degradedTransport.requests.push({ id: 2, host: 'torrentio', transportMethod: 'searchTorrentio', ok: false, timeout: true, error: 'timeout' })
+  degradedTransport.requests.push({ id: 2, host: 'animetosho', transportMethod: 'searchAnimetosho', ok: false, timeout: true, error: 'timeout' })
   degradedTransport.sourceHealth = strictSearchSourceHealth(degradedTransport)
   const degraded = await prepareStrictDeliverySelection(cascade, degradedTransport, target, { verifyFiles, existenceRequest })
   assert.equal(degraded.ok, true, 'A recorded optional timeout must not suppress inspection of an available candidate')
@@ -7831,7 +7850,6 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'scripts/benchmark-streaming-io.mjs',
   'electron/src/main/seasonal/providerHealth.js',
   'electron/src/main/seasonal/providerSeeders.js',
-  'electron/src/main/seasonal/tsukihimeResponse.js',
   'package.json',
   'pnpm-lock.yaml',
   'common/modules/seasonal/defaults.js',
@@ -7899,7 +7917,6 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/torrent.js',
   'common/modules/library/lists.js',
   'common/modules/util.js',
-  'electron/src/main/seasonal/torrentioParse.js',
   'electron/src/main/seasonal/animetoshoParse.js',
   'electron/src/main/seasonal/animetosho.js',
   // Anime Tosho NEW's Torznab route, nyaa's search URLs and retry policy, and the nyaa
@@ -7914,7 +7931,6 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'electron/src/main/seasonal/http.js',
   'electron/src/main/seasonal/ipc.js',
   'electron/src/main/seasonal/nyaaHtmlParse.js',
-  'electron/src/main/seasonal/tsukihimeParse.js',
   'common/modules/bridge.js',
   'electron/src/preload/preload.js',
   'client/core/webtorrent.js',

@@ -60,7 +60,6 @@ const { mergeByHash } = await import('../common/modules/seasonal/grab/mergeByHas
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { fetchSeederScrape, seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, nzbSourceListed, nzbSourceListings, IN_BAND_UNUSABLE_REASONS } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
-const { expandTsukihimeRows } = await import('../electron/src/main/seasonal/tsukihimeParse.js')
 const { deliveryWalkFailureReason, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 const { fetchHostForTest, animetoshoTorznabRequest, timedFetchHost, cascadeSearch, resetHostBreakers, nyaaHealthForTest, settleNyaaSearchesForTest } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 const retry = await import('../common/modules/seasonal/grab/nyaaRetry.js')
@@ -448,8 +447,6 @@ await ok('AutoGrab: after exhausted retries the show is deferred to the next pol
     nyaa.resetNyaaResponseCacheForTest()
     resetHostBreakers()
     seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
-    seasonal.searchTsukihime = async () => ({ ok: true, items: [] })
-    seasonal.searchTorrentio = async () => ({ ok: true, items: [] })
     seasonal.searchNyaa = electronSearch
     seasonal.searchNyaaTop = electronTop
     // Control: nyaa.si answers (with nothing) → the Anime Tosho row is picked.
@@ -483,7 +480,7 @@ await ok('AutoGrab: after exhausted retries the show is deferred to the next pol
     // The client turns it into a retry-next-poll grab event, never "no release".
     const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
     const deferAt = client.indexOf('if (nyaaUnavailable(cascade)) {')
-    assert.ok(deferAt > 0 && deferAt < client.indexOf('const topUp = await cascadeSearch'), 'deferred before the extended top-up and the probe')
+    assert.ok(deferAt > 0 && deferAt < client.indexOf('tryPriorEpisodeProbe(target'), 'deferred before the prior-episode probe')
     assert.match(client, /status: 'failed',\r?\n\s+reason: NYAA_UNAVAILABLE_REASON,/)
     assert.equal(reasonInfo(retry.NYAA_UNAVAILABLE_REASON).label, 'Nyaa unavailable, retrying next check')
   } finally {
@@ -773,8 +770,6 @@ await ok('modal on a failing nyaa: one search\'s retries, then the listing stops
     nyaa.resetNyaaResponseCacheForTest()
     resetHostBreakers()
     seasonal.searchAnimetosho = async () => ({ ok: true, items: [] })
-    seasonal.searchTsukihime = async () => ({ ok: true, items: [] })
-    seasonal.searchTorrentio = async () => ({ ok: true, items: [] })
     seasonal.searchNyaa = electronSearch
     seasonal.searchNyaaTop = electronTop
     globalThis.__atsearchNet = url => url.includes('nyaa.si/') ? { status: 503, body: '' } : { status: 404, body: '' }
@@ -868,9 +863,9 @@ console.log('seeder counts from mirrors are hints')
 await ok('mergeByHash keeps a measured count over a mirror row\'s unset one, in either order', async () => {
   const cacheRow = recordedCacheRow({ title: 'X - 01', infoHash: HASH_A, host: 'nyaa', seeders: 0,
     guid: 'https://cache.animetosho.net/nyaasi/view/9', link: 'https://storage.animetosho.net/nyaasi_archive/1/2.torrent' })
-  const tsukihime = { title: 'X - 01', infoHash: HASH_A, host: 'tsukihime', seeders: 7, guid: 't1', link: `magnet:?xt=urn:btih:${HASH_A}` }
-  assert.equal(mergeByHash([cacheRow], [tsukihime])[0].seeders, 7)
-  assert.equal(mergeByHash([tsukihime], [cacheRow])[0].seeders, 7)
+  const mirror = { title: 'X - 01', infoHash: HASH_A, host: 'animetosho', seeders: 7, guid: 't1', link: `magnet:?xt=urn:btih:${HASH_A}` }
+  assert.equal(mergeByHash([cacheRow], [mirror])[0].seeders, 7)
+  assert.equal(mergeByHash([mirror], [cacheRow])[0].seeders, 7)
   const live = { title: 'X - 01', infoHash: HASH_A, host: 'nyaa', seeders: 5, guid: 'https://nyaa.si/view/9', link: 'https://nyaa.si/download/9.torrent' }
   for (const merged of [mergeByHash([live], [cacheRow])[0], mergeByHash([cacheRow], [live])[0]]) {
     assert.equal(merged.seeders, 5)
@@ -933,7 +928,11 @@ await ok('existence checker: 200 exists, 404/410 deleted, anything else unknown;
   await check(view(1))
   await check({ nyaaUrl: 'https://nyaa.si/view/1', guid: '417698', host: 'animetosho' })
   assert.equal(asked.filter(url => url === 'https://nyaa.si/view/1').length, 1, 'cached per run')
-  assert.equal(await check({ guid: HASH_B, link: `magnet:?xt=urn:btih:${HASH_B}`, host: 'torrentio' }), null, 'no nyaa identity, no gate')
+  // G1: a torrent naming no nyaa listing is not waved through. Without a hash lookup this checker cannot read Anime Tosho's
+  // record of it, so it is never confirmed (fail closed); scripts/nyaa-hash-existence-selftest.mjs covers the lookup itself.
+  const unlisted = await check({ guid: HASH_B, infoHash: HASH_B, link: `magnet:?xt=urn:btih:${HASH_B}`, host: 'seadex' })
+  assert.equal(unlisted.verdict, 'unknown', 'no nyaa identity and no lookup: unconfirmed, not skipped')
+  assert.equal(unlisted.error, 'no_hash_lookup')
   assert.equal(await check({ ...view(1), kind: 'nzb' }), null)
   const sukebei = await check({ guid: 'https://cache.animetosho.net/nyaasi-sukebei/view/77', host: 'sukebei' })
   assert.equal(sukebei.url, 'https://sukebei.nyaa.si/view/77')
@@ -943,7 +942,9 @@ await ok('existence checker: 200 exists, 404/410 deleted, anything else unknown;
   assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, view(9)), ['nyaa_existence_receipt_identity_mismatch'])
   assert.deepEqual(existence.nyaaExistenceReceiptIssues({ ...receipt, verdict: 'exists' }, view(2)), ['nyaa_existence_receipt_verdict_mismatch'])
   assert.deepEqual(existence.nyaaExistenceReceiptIssues(null, view(2)), ['nyaa_existence_receipt_missing'])
-  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { guid: HASH_B, host: 'animetosho' }), ['nyaa_existence_receipt_unexpected'])
+  // A listing's receipt cannot stand in for the hash route of a torrent that names none.
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { guid: HASH_B, infoHash: HASH_B, host: 'animetosho' }), ['nyaa_existence_receipt_invalid'])
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { ...view(2), kind: 'nzb' }), ['nyaa_existence_receipt_unexpected'])
 })
 
 await ok('Electron nyaaViewStatus: one status-only request to the canonical view URL', async () => {
@@ -1427,10 +1428,6 @@ await ok('AT JSON rows name their nyaa listing; nekoBT rows and NZB variants do 
   const [, nekoNzb] = withNzbVariants([{ ...mapAnimetoshoRow({ id: 2, title: 'A - 01', info_hash: HASH_B, source: 'nekobt', nyaa_id: -1 }),
     nzbUrl: 'https://feed.animetosho.net/nzb/2' }])
   assert.equal(nekoNzb.sourceNyaaUrl, undefined)
-  const [, tsukiNzb] = expandTsukihimeRows([{ btih: HASH_A, name: 'A - 01', nyaa_id: 2015894, nzb_url: 'https://tsukihime.test/nzb/1' }])
-  assert.equal(tsukiNzb.kind, 'nzb')
-  assert.equal(tsukiNzb.nyaaUrl, undefined)
-  assert.equal(tsukiNzb.sourceNyaaUrl, 'https://nyaa.si/view/2015894')
   assert.equal(mapAnimetoshoRow({ id: 3, title: 'A - 01', info_hash: HASH_A, source: 'nyaa', nyaa_id: 5, nyaa_subdom: null }).nyaaUrl,
     'https://nyaa.si/view/5')
   assert.equal(mapAnimetoshoRow({ id: 3, title: 'A - 01', info_hash: HASH_A, source: 'nyaa', nyaa_id: 5, nyaa_subdom: 'sukebei' }).nyaaUrl,
@@ -1659,8 +1656,6 @@ await ok('episode route: an eid row stays episode-addressed when it dedupes with
     nyaa.resetNyaaResponseCacheForTest()
     resetHostBreakers()
     seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
-    seasonal.searchTsukihime = async () => ({ ok: true, items: [] })
-    seasonal.searchTorrentio = async () => ({ ok: true, items: [] })
     seasonal.searchNyaa = electronSearch
     seasonal.searchNyaaTop = electronTop
     const NYAA_TWIN = rssItem({ title: AT_ROW.title, link: 'https://nyaa.si/download/2104724.torrent',
@@ -2004,6 +1999,54 @@ await ok('trust: AT-listed + a dangerous file -> blocked', async () => {
     inspectCandidate: async () => ({ ...verifiedFiles(['Example - 01.mkv', 'setup.exe']), verification: { verdict: 'verified' } }) })
   assert.equal(unscreened.ok, false)
   assert.deepEqual(unscreened.attempts.map(a => a.reason), ['not_trusted'])
+})
+
+await ok('F1: past nyaa\'s 48h fresh window a failed nyaa search does not hold back the Anime Tosho pick; a fresh episode still waits', async () => {
+  const { pastNyaaFreshWindow, NYAA_FRESH_WINDOW_MS } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+  const now = Date.parse('2026-10-31T12:00:00Z')
+  assert.equal(NYAA_FRESH_WINDOW_MS, 48 * 3600 * 1000)
+  assert.equal(pastNyaaFreshWindow({ airedAt: now - 49 * 3600 * 1000 }, now), true)
+  assert.equal(pastNyaaFreshWindow({ airedAt: now - 47 * 3600 * 1000 }, now), false)
+  assert.equal(pastNyaaFreshWindow({ episodeAirDate: '2020-01-01' }, now), true, 'ani.zip\'s air date dates it when AniList has no schedule')
+  assert.equal(pastNyaaFreshWindow({ airing: false }, now), true, 'an undated episode of a show known not to be airing is old')
+  assert.equal(pastNyaaFreshWindow({ airing: true }, now), false, 'an undated episode of an airing show stays fresh')
+  assert.equal(pastNyaaFreshWindow({}, now), false, 'a target that does not say keeps nyaa\'s veto')
+
+  const clock = fakeRetryClock()
+  const failingNyaa = url => url.startsWith('https://nyaa.si/') ? { status: 503, body: '' } : { status: 404, body: '' }
+  const run = async (target, atItems) => {
+    nyaa.resetNyaaResponseCacheForTest()
+    resetHostBreakers()
+    seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? atItems.map(row => ({ ...row })) : [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    globalThis.__atsearchNet = failingNyaa
+    return cascadeSearch(target, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1, now })
+  }
+  try {
+    // Older media: Anime Tosho answered, so its row is picked; the tolerated failures stay in the trace, and no later
+    // nyaa wave is asked of a nyaa that already failed.
+    const old = await run({ ...AUTOGRAB_TARGET, airedAt: now - 30 * 24 * 3600 * 1000 }, [AT_ROW])
+    assert.equal(old.ok, true, `older media picks Anime Tosho's row (${old.reason})`)
+    assert.equal(old.item.infoHash, HASH_B)
+    assert.equal(retry.cascadeNyaaUnavailable(old), false, 'the client does not defer it')
+    assert.ok(old.debug.nyaaFailuresTolerated.length > 0)
+    assert.deepEqual(old.debug.nyaaVetoWaived, { reason: 'older_media_primary_answered', hosts: ['animetosho'] })
+    assert.ok(!old.debug.waves.some(w => w.wave === 'F'), 'no fansub follow-up on a failed nyaa')
+    // Older media, but no primary host answered with rows: nothing stands, the show waits as before.
+    const empty = await run({ ...AUTOGRAB_TARGET, airedAt: now - 30 * 24 * 3600 * 1000 }, [])
+    assert.equal(empty.ok, false)
+    assert.equal(empty.reason, retry.NYAA_UNAVAILABLE_REASON)
+    // A fresh episode (aired an hour ago) waits for nyaa even though Anime Tosho had a pickable row.
+    const fresh = await run({ ...AUTOGRAB_TARGET, airedAt: now - 3600 * 1000 }, [AT_ROW])
+    assert.equal(fresh.ok, false)
+    assert.equal(fresh.item, null)
+    assert.equal(fresh.reason, retry.NYAA_UNAVAILABLE_REASON)
+  } finally {
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+  }
+  void clock
 })
 
 console.log(`atsearch selftest ok (${passed} checks)`)

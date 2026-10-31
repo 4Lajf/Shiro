@@ -417,34 +417,10 @@ async function processTargetBody (target, settings, opts, stats) {
 
   // A nyaa search failed after its retries: nothing is picked from the rest of the pool, and
   // the show waits for the next poll (the same retry-next-check state as an unconfirmed nyaa
-  // listing). Neither the extended top-up nor the prior-episode probe runs on a broken nyaa.
+  // listing). The prior-episode probe does not run on a broken nyaa either.
   if (nyaaUnavailable(cascade)) {
     await deferNyaaUnavailable(target, cascade, stats, dbg)
     return
-  }
-
-  /**
-   * Nothing usable from the anime-native hosts, so pay for the slow mirrors.
-   *
-   * Extended hosts are opt-in everywhere else because they cost 5–15s and usually time
-   * out, which is far too much to spend on a background poll that will run again shortly.
-   * On a deliberate download there is no "again shortly" — the user asked once — so an
-   * empty first pass is exactly the reason the extended search exists.
-   */
-  if (opts.thorough && !(cascade.ok && cascade.item)) {
-    // The first pass's trace is kept: it explains *why* the extended search was needed,
-    // which is the interesting half. The top-up runs without its own debug so the two
-    // cannot overwrite each other.
-    const firstDebug = cascade.debug
-    const topUp = await cascadeSearch(target, settings, { ...cascadeOpts, extendedOnly: true, debug: false })
-    if (nyaaUnavailable(topUp)) {
-      await deferNyaaUnavailable(target, topUp, stats, dbg)
-      return
-    }
-    if (topUp.ok && topUp.item) {
-      cascade = { ...topUp, debug: topUp.debug || firstDebug }
-      if (dbg) dbg.extendedRecovered = true
-    }
   }
 
   for (const it of cascade.items || []) {
@@ -649,7 +625,7 @@ async function processTargetBody (target, settings, opts, stats) {
   // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
   // listing deleted uploads, which can be malware). The gate is never skipped: a caller
   // without the sweep's shared checker gets one for this target.
-  const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
+  const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url), lookupByHash: url => SEASONAL.toshoHashRecord(url) })
   const deliveryLedger = {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
     isClaimed: () => false,
@@ -939,7 +915,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
   // Deletion safety: one existence check per nyaa torrent per sweep, shared by every target.
-  const confirmNyaaExists = createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url) })
+  const confirmNyaaExists = createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url), lookupByHash: url => SEASONAL.toshoHashRecord(url) })
 
   try {
     await ensureRelations()

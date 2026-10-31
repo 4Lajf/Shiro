@@ -5,7 +5,7 @@
  * invokes every provider handler with the network answering 404. Each one must come back
  * with that transport error, not with a ReferenceError: a handler that calls a provider
  * it never imported fails exactly the same way in the packaged app, and its `catch`
- * hides the cause behind `{ ok: false }`. Torrentio shipped like that.
+ * hides the cause behind `{ ok: false }`. A provider once shipped like that.
  *
  * It also checks that every channel the preload bridge invokes has a handler here.
  *
@@ -83,13 +83,12 @@ try {
     'seasonal:searchNyaaTop': ['Frieren', {}],
     'seasonal:searchNyaaFirstHit': [['Frieren'], {}],
     'seasonal:fetchNyaaRss': [{}],
-    'seasonal:searchTorrentio': [{ kitsuId: 46474, episode: 1 }],
     'seasonal:searchAnimetosho': [{ q: 'Frieren' }],
-    // Anime Tosho NEW's Torznab route by MAL id (separate call: object keys are unique).
-    'seasonal:searchTsukihime': [{ q: 'Frieren' }],
+    // Anime Tosho NEW's Torznab route by MAL id: a separate call below (object keys are unique).
     'seasonal:searchNewznab': [{ q: 'Frieren', apikey: 'selftest' }],
     'seasonal:toshoMirrors': ['https://animetosho.org/view/selftest'],
     'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']],
+    'seasonal:toshoHashRecord': ['https://feed.animetosho.net/json?show=torrent&hash=0123456789abcdef0123456789abcdef01234567'],
     'seasonal:nyaaExists': ['https://nyaa.si/view/1']
   }
   for (const [channel, args] of Object.entries(calls)) {
@@ -113,8 +112,11 @@ try {
   const exists = await electron.handlers.get('seasonal:nyaaExists')({}, 'https://nyaa.si/view/1')
   assert.deepEqual(exists, { ok: true, status: 404, error: null }, 'the deletion check reports the status nyaa answered')
 
-  // Torrentio must actually reach its host through electron.net.
-  assert.ok(electron.requests.some(url => /torrentio/i.test(url)), 'torrentio requested its host')
+  // The dropped extended sources (TsukiHime, Torrentio) are gone the same way.
+  for (const channel of ['seasonal:searchTorrentio', 'seasonal:searchTsukihime']) {
+    assert.equal(electron.handlers.has(channel), false, `the removed ${channel} channel stays unregistered`)
+  }
+  assert.ok(!electron.requests.some(url => /torrentio|tsukihime/i.test(url)), 'nothing asks TsukiHime or Torrentio')
   // Tokyo Toshokan is no longer a source: nothing may register or invoke its channel.
   assert.equal(electron.handlers.has('seasonal:searchTokyoTosho'), false, 'the removed Tokyo Toshokan channel stays unregistered')
   assert.ok(!electron.requests.some(url => /tokyotosho/i.test(url)), 'nothing asks Tokyo Toshokan')

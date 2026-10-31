@@ -139,7 +139,6 @@ function answer (rawUrl) {
   }
   if (url.hostname === 'releases.moe') return json({ page: 1, perPage: 50, totalItems: 0, totalPages: 0, items: [] })
   if (url.hostname === 'raw.githubusercontent.com') return { status: 200, body: '# anime-relations\n::meta\n- version: 1.3.0\n- last_modified: 2026-01-01\n::rules\n' }
-  if (url.hostname === 'api.tsukihime.org') return /\/animes\//.test(url.pathname) ? json({ data: null }) : json([])
   if (url.hostname === 'nyaa.tracker.wf') return { status: 200, body: scrapeBody(scrapeHashes(rawUrl)) }
   if (url.hostname === 'cp.cloudflare.com') return { status: 204, body: null }
   return { status: 404, body: 'unknown' }
