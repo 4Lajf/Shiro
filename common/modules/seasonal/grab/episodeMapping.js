@@ -102,14 +102,16 @@ function broadcastSlots (numbers) {
 }
 
 /**
- * True when AniList's chain makes the entry a first season: its relations are known and none is a serial prequel (an anime TV, TV
- * short or ONA entry it follows), as `targetInstallment` reads the target's related works. Unknown relations decide nothing.
+ * True when AniList's chain makes the entry a first season: its relations are known and it follows no anime work at all, no prequel
+ * of any format and no parent. Only direct edges are known here, and a chain often runs through a film or an OVA (`Initial D FOURTH
+ * STAGE` after the `Third Stage` film, `Genshiken 2` after its OVA), so a non-serial prequel leaves the season to TVDB as before.
+ * Unknown relations decide nothing.
  * @param {any} media
  */
 function anilistFirstInstallment (media) {
   const edges = media?.relations?.edges
   if (!Array.isArray(edges)) return false
-  return !edges.some((edge) => edge?.relationType === 'PREQUEL' && serialFormat(edge.node) &&
+  return !edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
     (edge.node?.type == null || String(edge.node.type).toUpperCase() === 'ANIME'))
 }
 
@@ -164,7 +166,7 @@ export function resolveSeasonHint (media, mappings, episode) {
       const season = declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season
       return season > 0 && season <= fromMap && heads.has(foldAlnum(stripSeasonWords(title).body))
     }))
-  // AniList's season where TVDB's differs (owner spec E4): an entry with no serial prequel in AniList's chain is its first season,
+  // AniList's season where TVDB's differs (owner spec E4): an entry that follows no anime work in AniList's chain is its first season,
   // whatever season TVDB files the key under (a long first run TVDB cuts into seasons, a spin-off filed under its parent). TVDB's
   // stays the target's `mappedSeason`, an accepted alternate (`mappedSeasonOwn` in resolve.js, `statedSeasonAccepted` in identity.js).
   if (fromMap && !mapContradicted) return fromMap > 1 && anilistFirstInstallment(media) ? 1 : fromMap

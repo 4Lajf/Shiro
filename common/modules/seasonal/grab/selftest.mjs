@@ -3922,22 +3922,22 @@ ok('the modal and AutoGrab share one season-hint policy', () => {
 })
 
 ok('AniList\'s chain, not TVDB, gives a first installment its season (owner spec E4)', () => {
-  // TVDB files a key under season 3 (a long first run it cuts into seasons, a spin-off under its parent); AniList knows no serial
-  // prequel, so the entry is season 1. TVDB's number stays the target's `mappedSeason`, read elsewhere as an accepted alternate.
+  // TVDB files a key under season 3 (a long first run it cuts into seasons); AniList knows no prequel or parent, so the entry is
+  // season 1. TVDB's number stays the target's `mappedSeason`, read elsewhere as an accepted alternate.
   const mappings = { episodes: { 1: { seasonNumber: 3, episodeNumber: 5 } } }
   const show = { id: 3, format: 'TV', episodes: 24, title: { romaji: 'Example Saga' } }
   const sequelOnly = { edges: [{ relationType: 'SEQUEL', node: { id: 4, type: 'ANIME', format: 'TV', title: { romaji: 'Example Saga: Next' } } }] }
   assert.equal(resolveSeasonHint({ ...show, relations: { edges: [] } }, mappings, 1), 1, 'no relations at all: the first installment')
   assert.equal(resolveSeasonHint({ ...show, relations: sequelOnly }, mappings, 1), 1, 'a sequel only')
-  // A non-serial prequel (a film, an OVA) or a manga prequel does not make it a later season.
-  for (const node of [{ type: 'ANIME', format: 'MOVIE' }, { type: 'ANIME', format: 'OVA' }, { type: 'MANGA', format: 'MANGA' }]) {
-    assert.equal(resolveSeasonHint({ ...show, relations: { edges: [{ relationType: 'PREQUEL', node: { id: 5, ...node, title: { romaji: 'Prior' } } }] } }, mappings, 1),
-      1, JSON.stringify(node))
-  }
-  // A serial prequel: AniList's chain names no season here, so TVDB's stands, as before.
-  for (const format of ['TV', 'TV_SHORT', 'ONA']) {
-    assert.equal(resolveSeasonHint({ ...show, relations: { edges: [{ relationType: 'PREQUEL', node: { id: 6, type: 'ANIME', format, title: { romaji: 'Prior' } } }] } }, mappings, 1),
-      3, format)
+  // A manga prequel is no installment of the anime.
+  assert.equal(resolveSeasonHint({ ...show, relations: { edges: [{ relationType: 'PREQUEL', node: { id: 5, type: 'MANGA', format: 'MANGA', title: { romaji: 'Prior' } } }] } }, mappings, 1), 1)
+  // Any anime prequel or parent: the chain may run through a film or an OVA (`Initial D FOURTH STAGE` after the `Third Stage` film,
+  // `Genshiken 2` after its OVA), which direct edges cannot see past, so TVDB's stands, as before.
+  for (const relationType of ['PREQUEL', 'PARENT']) {
+    for (const format of ['TV', 'TV_SHORT', 'ONA', 'MOVIE', 'OVA', 'SPECIAL']) {
+      assert.equal(resolveSeasonHint({ ...show, relations: { edges: [{ relationType, node: { id: 6, type: 'ANIME', format, title: { romaji: 'Prior' } } }] } }, mappings, 1),
+        3, `${relationType} ${format}`)
+    }
   }
   // Unknown relations decide nothing: TVDB's stands.
   assert.equal(resolveSeasonHint(show, mappings, 1), 3)
