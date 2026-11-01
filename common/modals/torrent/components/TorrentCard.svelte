@@ -594,6 +594,18 @@
     <button type='button' class='route-menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
     <div bind:this={menuEl} class='route-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       {#if hasTorrent}
+        <!-- Plays in Shiru's player right away, downloading as it plays. -->
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
+          <span class='flex-grow-1'>Play now</span>
+          {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
+        </button>
+      {/if}
+      <button type='button' class='route-menu-item' role='menuitem' disabled title='Not available yet'>
+        <span class='flex-grow-1'>Watch online</span>
+        <span class='route-default'>{clickAction === 'online' ? 'default · ' : ''}coming soon</span>
+      </button>
+      <div class='route-menu-sep' />
+      {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
           <span class='flex-grow-1'>Download as torrent</span>
           {#if clickAction === 'download' && defaultRoute === 'torrent'}<span class='route-default'>default</span>{/if}
@@ -605,17 +617,6 @@
           {#if !usenetReady}<span class='route-default'>not set up</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
-      {#if hasTorrent}
-        <!-- Plays in Shiru's player right away, downloading as it plays. -->
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
-          <span class='flex-grow-1'>Play now</span>
-          {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
-        </button>
-      {/if}
-      <button type='button' class='route-menu-item' role='menuitem' disabled title='Not available yet'>
-        <span class='flex-grow-1'>Watch online</span>
-        <span class='route-default'>{clickAction === 'online' ? 'default · ' : ''}coming soon</span>
-      </button>
       <div class='route-menu-sep' />
       {#if result.toshoUrl || result.mirrors?.length || pageUrl}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Other links…</button>
