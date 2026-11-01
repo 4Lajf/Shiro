@@ -24,7 +24,6 @@ import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTra
 import { usenetDownloadReady } from './usenetReady.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
-import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
@@ -229,45 +228,19 @@ async function processTarget (target, settings, opts, stats) {
 }
 
 /**
- * Record a show whose nyaa search failed after its retries (`NYAA_UNAVAILABLE_REASON`).
- *
- * Nothing was picked, and nothing may be: the pool is missing nyaa's answer, so neither a
- * partial-pool pick, the oversized tier nor "no release exists" is true. The event is a
- * `failed` grab with the reason, like `nyaa_existence_unconfirmed`, so the next poll runs the
- * show again and the poster says why it is waiting.
- *
- * @param {import('./types.js').GrabTarget} target
- * @param {{ nyaaFailures?: Array<{ host?: string, role?: string, error?: string }>, debug?: any }} cascade
- * @param {{ skipped: number }} stats
- * @param {any} dbg
+ * The sources a search's cascade could not reach, as the grab event and AutoGrab's log carry them (`sourceOutages`): each counted
+ * as no rows and none held the pick back (owner, 2026-11-01: "dont wait on any source just note the outage and return 0").
+ * @param {Array<{ host?: string, error?: string, timedOut?: boolean }>} [list]
+ * @returns {Array<{ host: string, error: string, timedOut: boolean }>}
  */
-async function deferNyaaUnavailable (target, cascade, stats, dbg) {
-  stats.skipped++
-  const failures = (cascade.nyaaFailures || []).slice(0, 6).map(f => ({
-    host: f.host || 'nyaa', role: f.role || 'search', error: String(f.error || '').slice(0, 200)
-  }))
-  console.warn(`[AutoGrab] nyaa unavailable for ${target.anilistId}:${target.nextEpisode}, retrying next check`,
-    failures.map(f => `${f.role}: ${f.error}`).join('; '))
-  await SEASONAL.upsertGrab({
-    anilistId: target.anilistId,
-    episode: target.nextEpisode,
-    status: 'failed',
-    reason: NYAA_UNAVAILABLE_REASON,
-    detail: { cause: NYAA_UNAVAILABLE_REASON, message: 'Nyaa unavailable, retrying next check', failures },
-    // Nothing was picked: an earlier attempt's release must not read as this one's.
-    title: undefined,
-    hash: undefined,
-    displayTitle: target.displayTitle,
-    cover: target.cover,
-    updatedAt: Date.now()
-  })
-  if (dbg) {
-    dbg.outcome = NYAA_UNAVAILABLE_REASON
-    dbg.reason = 'Nyaa unavailable, retrying next check'
-    dbg.nyaaFailures = failures
-    if (cascade.debug) dbg.cascade = cascade.debug
-    activeDebugTargets?.push(dbg)
+function outagesOf (list) {
+  /** @type {Map<string, { host: string, error: string, timedOut: boolean }>} */
+  const byHost = new Map()
+  for (const o of Array.isArray(list) ? list : []) {
+    const host = String(o?.host || '')
+    if (host && !byHost.has(host)) byHost.set(host, { host, error: String(o?.error || 'failed').slice(0, 200), timedOut: !!o?.timedOut })
   }
+  return [...byHost.values()].slice(0, 8)
 }
 
 /**
@@ -454,13 +427,11 @@ async function processTargetBody (target, settings, opts, stats) {
     modal: !!opts.thorough
   }
   let cascade = await cascadeSearch(target, settings, cascadeOpts)
-
-  // A nyaa search failed after its retries: nothing is picked from the rest of the pool, and
-  // the show waits for the next poll (the same retry-next-check state as an unconfirmed nyaa
-  // listing). The prior-episode probe does not run on a broken nyaa either.
-  if (nyaaUnavailable(cascade)) {
-    await deferNyaaUnavailable(target, cascade, stats, dbg)
-    return
+  // A source that failed counted as no rows; the pick goes ahead on the rest and the outage rides on the grab event.
+  let outages = outagesOf(cascade.sourceOutages)
+  if (outages.length) {
+    console.warn(`[AutoGrab] ${target.anilistId}:${target.nextEpisode}: sources down this check, counted as no rows:`,
+      outages.map(o => `${o.host} (${o.error})`).join(', '))
   }
 
   for (const it of cascade.items || []) {
@@ -479,6 +450,7 @@ async function processTargetBody (target, settings, opts, stats) {
     dbg.episodeNumbering = target.episodeNumbering || null
     dbg.cascade = cascade.debug
     if (cascade.pick) dbg.pick = cascade.pick
+    if (outages.length) dbg.sourceOutages = outages
     dbg.queries = (cascade.debug?.waves || []).map((w) => ({
       q: `${w.wave}:${w.host}`,
       ok: !!w.ok,
@@ -523,11 +495,10 @@ async function processTargetBody (target, settings, opts, stats) {
         inferred: probe.inferred || null
       }
     }
+    // A probe search nyaa did not answer counts as no rows, like any failed source.
     if (probeFailures.length) {
-      await deferNyaaUnavailable(target, {
-        nyaaFailures: probeFailures.map(error => ({ host: 'nyaa', role: 'prior_episode_probe', error }))
-      }, stats, dbg)
-      return
+      outages = outagesOf([...outages, { host: 'nyaa', error: probeFailures[0] }])
+      if (dbg) dbg.sourceOutages = outages
     }
     if (probe.ok && probe.target) {
       activeTarget = target.userInitiated
@@ -554,10 +525,8 @@ async function processTargetBody (target, settings, opts, stats) {
         },
         debug: false
       })
-      if (nyaaUnavailable(retry)) {
-        await deferNyaaUnavailable(activeTarget, retry, stats, dbg)
-        return
-      }
+      outages = outagesOf([...outages, ...(retry.sourceOutages || [])])
+      if (dbg && outages.length) dbg.sourceOutages = outages
       if (retry.ok && retry.item) {
         pass = { ok: true, reason: null, items: retry.items, result: retry, skips: retry.skips || [] }
         if (dbg) {
@@ -632,6 +601,7 @@ async function processTargetBody (target, settings, opts, stats) {
       : null
     await SEASONAL.upsertGrab({
       anilistId: target.anilistId,
+      sourceOutages: outages,
       episode: target.nextEpisode,
       status: 'skipped',
       reason: surfaced,
@@ -758,6 +728,7 @@ async function processTargetBody (target, settings, opts, stats) {
           : ranOut ? (allDeleted ? 'nyaa_deleted' : 'delivery_unproven') : UNREAD_DELIVERY_UNVERIFIED
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
+        sourceOutages: outages,
         episode: activeTarget.nextEpisode,
         status: 'failed',
         reason: failureReason,
@@ -855,6 +826,7 @@ async function processTargetBody (target, settings, opts, stats) {
         : deliveryWalkFailureReason(verified.reason, verified.sizeBandHold)
       await SEASONAL.upsertGrab({
         anilistId: activeTarget.anilistId,
+        sourceOutages: outages,
         episode: activeTarget.nextEpisode,
         status: 'failed',
         reason: failureReason,
@@ -888,6 +860,7 @@ async function processTargetBody (target, settings, opts, stats) {
   stats.matched++
   const event = {
     ...(activeResult.event || result.event),
+    sourceOutages: outages,
     title: activeItem.title,
     hash: activeItem.infoHash,
     group: (activeResult.event || result.event)?.group,

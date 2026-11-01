@@ -830,6 +830,10 @@
               {#if grabReason?.detailMessage && showFailActions}
                 <div class="grab-hover-meta text-muted" title={grabReason.detailMessage}>{grabReason.detailMessage}</div>
               {/if}
+              <!-- A source this check could not reach counted as no rows; the pick did not wait for it. -->
+              {#if grabReason?.outageMessage}
+                <div class="grab-hover-meta text-warning" title={grabReason.outageMessage}>{grabReason.outageMessage}</div>
+              {/if}
               {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
                 <div class="grab-hover-meta text-muted d-flex align-items-center" title="Shiru never downloads from private trackers">
                   <Lock size="1.1rem" class="mr-5 flex-shrink-0" />{privateNote}

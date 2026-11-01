@@ -6,8 +6,9 @@
  * search that times out, errors, or answers 429/5xx is retried with exponential backoff and
  * jitter (1 s, 2 s, 4 s), never sooner than a `Retry-After` the server sent, within a bounded
  * number of attempts and within the caller's `deadlineAt`. When it still fails, the error is
- * thrown, and AutoGrab picks nothing for that show this poll (`NYAA_UNAVAILABLE_REASON`): the
- * next poll asks again.
+ * thrown, and the search counts as no rows: AutoGrab picks from what the other sources answered
+ * and notes the outage (owner, 2026-11-01: "dont wait on any source just note the outage and
+ * return 0"). A nyaa torrent is still taken only once nyaa confirms it exists (nyaaExistence.js).
  *
  * Every search at one nyaa host also shares one pacing gate per process (`createNyaaHostGate`):
  * retries keep the ladder's start gap, a `Retry-After` holds back every search, and once a
@@ -22,19 +23,19 @@
  */
 
 /**
- * Grab-event reason (and cascade `reason`) for a show whose nyaa search failed after its
- * retries. Nothing is picked; the show waits for the next poll.
+ * Grab-event reason (and cascade `reason`) under which, before 2026-11-01, a show whose nyaa search failed after its retries
+ * waited for the next poll. No cascade ends so any more; events and benchmark records written before still carry it.
  */
 export const NYAA_UNAVAILABLE_REASON = 'nyaa_unavailable'
 
 /**
- * Whether a cascade result saw a nyaa search fail after its retries: `NYAA_UNAVAILABLE_REASON`
- * from the AutoGrab path, or `nyaaFailures` on the listing path (`modal`, which a thorough grab
- * also takes). AutoGrab then picks nothing for the show this poll.
+ * Whether a cascade result ended deferred for a failed nyaa search (`NYAA_UNAVAILABLE_REASON`): only results recorded before
+ * 2026-11-01. A result's `nyaaFailures` is the outage noted beside a pick, never a hold.
  * @param {any} cascade
  */
 export function cascadeNyaaUnavailable (cascade) {
-  return cascade?.reason === NYAA_UNAVAILABLE_REASON || (Array.isArray(cascade?.nyaaFailures) && cascade.nyaaFailures.length > 0)
+  return cascade?.reason === NYAA_UNAVAILABLE_REASON || cascade?.pick?.deferred === NYAA_UNAVAILABLE_REASON ||
+    cascade?.debug?.deferred === NYAA_UNAVAILABLE_REASON
 }
 
 export const NYAA_RETRY_POLICY = Object.freeze({

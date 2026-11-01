@@ -268,10 +268,11 @@ await ok('retry loop: an attempt cut short by the caller\'s deadline is the call
   assert.equal(retry.nyaaAttemptTimedOut(Object.assign(new Error('HTTP 503'), { status: 503 })), false)
 })
 
-await ok('cascade result: a nyaa failure (AutoGrab reason or listing nyaaFailures) defers the show; nothing else does', async () => {
+await ok('cascade result: only a deferral recorded before 2026-11-01 reads as nyaa_unavailable; a noted nyaa outage is no hold', async () => {
   assert.equal(retry.cascadeNyaaUnavailable({ ok: false, reason: retry.NYAA_UNAVAILABLE_REASON }), true)
-  assert.equal(retry.cascadeNyaaUnavailable({ ok: false, reason: 'modal_no_pick', nyaaFailures: [{ host: 'nyaa', role: 'or', error: 'HTTP 503' }] }), true)
-  for (const result of [{ ok: false, reason: 'no_result' }, { ok: false, reason: 'modal_no_pick', nyaaFailures: [] }, { ok: true, item: {} }, null]) {
+  assert.equal(retry.cascadeNyaaUnavailable({ ok: false, pick: { deferred: retry.NYAA_UNAVAILABLE_REASON } }), true)
+  for (const result of [{ ok: false, reason: 'no_result' }, { ok: false, reason: 'modal_no_pick', nyaaFailures: [{ host: 'nyaa', role: 'or', error: 'HTTP 503' }] },
+    { ok: true, item: {}, nyaaFailures: [{ host: 'nyaa', role: 'or', error: 'HTTP 503' }] }, { ok: true, item: {} }, null]) {
     assert.equal(retry.cascadeNyaaUnavailable(result), false)
   }
 })
@@ -441,7 +442,7 @@ await ok('no app nyaa search path asks NyaaCacheV2: Electron client, cascade lad
   }
 })
 
-await ok('AutoGrab: after exhausted retries the show is deferred to the next poll with no pick, though Anime Tosho had a pickable row', async () => {
+await ok('AutoGrab: after exhausted retries nyaa counts as no rows, Anime Tosho\'s row is picked and the outage is noted', async () => {
   const clock = fakeRetryClock()
   try {
     nyaa.resetNyaaResponseCacheForTest()
@@ -462,27 +463,26 @@ await ok('AutoGrab: after exhausted retries the show is deferred to the next pol
     electron.requests.length = 0
     clock.sleeps.length = 0
     const out = await cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
-    assert.equal(out.ok, false)
-    assert.equal(out.item, null, 'no partial-pool pick')
-    assert.equal(out.reason, retry.NYAA_UNAVAILABLE_REASON, 'not no_result, not an oversized stand-in')
-    assert.deepEqual(out.skips, [])
-    assert.equal(out.debug.deferred, retry.NYAA_UNAVAILABLE_REASON)
+    // The owner, 2026-11-01: "dont wait on any source just note the outage and return 0".
+    assert.equal(out.ok, true, `the pick goes ahead without nyaa (${out.reason})`)
+    assert.equal(out.item.infoHash, HASH_B, 'Anime Tosho\'s row')
+    assert.equal(retry.cascadeNyaaUnavailable(out), false, 'no deferral')
+    assert.equal(out.debug.deferred, undefined)
+    assert.ok(out.sourceOutages.some(o => o.host === 'nyaa' && /HTTP 503/.test(o.error)), JSON.stringify(out.sourceOutages))
     assert.ok(out.nyaaFailures.some(f => /HTTP 503 \(4 attempts\)/.test(f.error)), JSON.stringify(out.nyaaFailures))
     // A search in flight beside it stops at its next attempt once the host gate opens.
     assert.ok(out.nyaaFailures.every(f => /HTTP 503 \([1-4] attempts\)|^HTTP 503$|nyaa failing, not asked/.test(f.error)), JSON.stringify(out.nyaaFailures))
-    assert.ok(out.items.some(item => item.infoHash === HASH_B), 'the AT row was in the pool and still not picked')
+    assert.ok(out.items.some(item => item.infoHash === HASH_B), 'the AT row was in the pool')
     assert.ok(clock.sleeps.length >= 3 && clock.sleeps.every(ms => ms >= 2000), 'every backoff honoured Retry-After: 2')
     assert.ok(electron.requests.every(url => !url.startsWith(CACHE_HOST)), 'cache.animetosho.net is never contacted')
     assert.ok(!out.debug.waves.some(w => w.wave === 'E' || w.wave === 'F'), 'no later wave runs on a broken nyaa')
     const firstQuery = electron.requests[0]
     assert.ok(electron.requests.filter(url => url === firstQuery).length === 4, 'the failing query was retried within the attempt')
 
-    // The client turns it into a retry-next-poll grab event, never "no release".
+    // The client writes no retry-next-poll event for it: the outage rides on the pick's own event.
     const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-    const deferAt = client.indexOf('if (nyaaUnavailable(cascade)) {')
-    assert.ok(deferAt > 0 && deferAt < client.indexOf('tryPriorEpisodeProbe(target'), 'deferred before the prior-episode probe')
-    assert.match(client, /status: 'failed',\r?\n\s+reason: NYAA_UNAVAILABLE_REASON,/)
-    assert.equal(reasonInfo(retry.NYAA_UNAVAILABLE_REASON).label, 'Nyaa unavailable, retrying next check')
+    assert.ok(!/NYAA_UNAVAILABLE_REASON|nyaaUnavailable\(/.test(client), 'the client never defers for nyaa')
+    assert.match(client, /sourceOutages: outages,/)
   } finally {
     nyaa.setNyaaRetryDepsForTest()
     resetHostBreakers()
@@ -779,7 +779,8 @@ await ok('modal on a failing nyaa: one search\'s retries, then the listing stops
     const distinct = new Set(nyaaRequests).size
     console.log(`    modal: ${nyaaRequests.length} nyaa requests for ${distinct} queries, ${out.nyaaFailures?.length} failures`)
     assert.ok(out.nyaaFailures.length >= 1)
-    assert.equal(retry.cascadeNyaaUnavailable(out), true)
+    assert.ok(out.sourceOutages.some(o => o.host === 'nyaa'), 'the listing names nyaa as down')
+    assert.equal(retry.cascadeNyaaUnavailable(out), false, 'a listing never defers')
     // Before: every query of every wave, each four times (40 requests for 10 queries). Now the
     // first wave (4 queries in flight together) is all that is sent, and its retries stop once
     // one search has given up (the host gate), so no query is asked four times but that one.
@@ -2025,7 +2026,7 @@ await ok('trust: AT-listed + a dangerous file -> blocked', async () => {
   assert.deepEqual(unscreened.attempts.map(a => a.reason), ['not_trusted'])
 })
 
-await ok('F1: past nyaa\'s 48h fresh window a failed nyaa search does not hold back the Anime Tosho pick; a fresh episode still waits', async () => {
+await ok('a failed nyaa search holds back no pick, fresh episode or old (owner 2026-11-01; F1\'s fresh window only dates the trace)', async () => {
   const { pastNyaaFreshWindow, NYAA_FRESH_WINDOW_MS } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
   const now = Date.parse('2026-10-31T12:00:00Z')
   assert.equal(NYAA_FRESH_WINDOW_MS, 48 * 3600 * 1000)
@@ -2054,18 +2055,18 @@ await ok('F1: past nyaa\'s 48h fresh window a failed nyaa search does not hold b
     assert.equal(old.ok, true, `older media picks Anime Tosho's row (${old.reason})`)
     assert.equal(old.item.infoHash, HASH_B)
     assert.equal(retry.cascadeNyaaUnavailable(old), false, 'the client does not defer it')
-    assert.ok(old.debug.nyaaFailuresTolerated.length > 0)
-    assert.deepEqual(old.debug.nyaaVetoWaived, { reason: 'older_media_primary_answered', hosts: ['animetosho'] })
+    assert.ok(old.nyaaFailures.length > 0 && old.debug.pastNyaaFreshWindow === true)
     assert.ok(!old.debug.waves.some(w => w.wave === 'F'), 'no fansub follow-up on a failed nyaa')
-    // Older media, but no primary host answered with rows: nothing stands, the show waits as before.
+    // No host answered with rows: the outage counts as no rows, so there is no release this check, not a wait.
     const empty = await run({ ...AUTOGRAB_TARGET, airedAt: now - 30 * 24 * 3600 * 1000 }, [])
     assert.equal(empty.ok, false)
-    assert.equal(empty.reason, retry.NYAA_UNAVAILABLE_REASON)
-    // A fresh episode (aired an hour ago) waits for nyaa even though Anime Tosho had a pickable row.
+    assert.notEqual(empty.reason, retry.NYAA_UNAVAILABLE_REASON)
+    assert.ok(empty.sourceOutages.some(o => o.host === 'nyaa'))
+    // A fresh episode (aired an hour ago) is picked from Anime Tosho's row too.
     const fresh = await run({ ...AUTOGRAB_TARGET, airedAt: now - 3600 * 1000 }, [AT_ROW])
-    assert.equal(fresh.ok, false)
-    assert.equal(fresh.item, null)
-    assert.equal(fresh.reason, retry.NYAA_UNAVAILABLE_REASON)
+    assert.equal(fresh.ok, true, `a fresh episode does not wait for nyaa (${fresh.reason})`)
+    assert.equal(fresh.item.infoHash, HASH_B)
+    assert.equal(fresh.debug.pastNyaaFreshWindow, false)
   } finally {
     nyaa.setNyaaRetryDepsForTest()
     resetHostBreakers()

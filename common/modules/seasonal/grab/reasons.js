@@ -3,6 +3,7 @@
  * Codes stay machine-stable; UI should always go through these helpers.
  */
 import { privatelyAvailableText } from './privateAvailability.js'
+import { hostLabel } from './nsfwHosts.js'
 
 /**
  * @typedef {Object} ReasonInfo
@@ -211,9 +212,8 @@ const REASONS = {
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
-  // A nyaa search failed after its retries with backoff (nyaaRetry.js), so the pool was missing
-  // nyaa's answer and nothing was picked from the rest (cascadeSearch's `createNyaaHealth`).
-  // Transient: the next poll searches again.
+  // Events recorded before 2026-11-01: a failed nyaa search held the pick back. Since then no source outage holds a pick (the
+  // owner: "dont wait on any source just note the outage and return 0"); the outage rides on the event (`sourceOutages`).
   nyaa_unavailable: {
     label: 'Nyaa unavailable, retrying next check',
     summary: 'Nyaa did not answer the search (it timed out, errored or was rate-limited, even after a few retries), so AutoGrab picked nothing rather than choose from an incomplete list.',
@@ -508,8 +508,22 @@ export function eventReasonInfo (ev) {
     summary: cause && code === 'enqueue_failed' ? cause.summary : base.summary,
     steps: cause && code === 'enqueue_failed' && cause.steps.length ? cause.steps : base.steps,
     code,
-    detailMessage
+    detailMessage,
+    outageMessage: sourceOutageText(ev.sourceOutages)
   }
+}
+
+/**
+ * The sources a check could not reach, for the poster and AutoGrab's log: "SeaDex (seadex_http_503) and Anime Tosho (timed out)
+ * did not answer this check; their releases were not considered." Each counted as no rows; none held the pick back.
+ * @param {Array<{ host?: string, error?: string, timedOut?: boolean }> | undefined} outages
+ */
+export function sourceOutageText (outages) {
+  const list = (Array.isArray(outages) ? outages : []).filter((o) => o?.host)
+  if (!list.length) return ''
+  const named = list.map((o) => `${hostLabel(String(o.host))} (${o.timedOut ? 'timed out' : String(o.error || 'failed').slice(0, 80)})`)
+  const joined = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
+  return `${joined} did not answer this check; ${list.length === 1 ? 'its' : 'their'} releases were not considered.`
 }
 
 /**
@@ -618,6 +632,8 @@ export function debugTargetGuide (t) {
   } else {
     happened.push('No Nyaa queries were recorded for this target.')
   }
+  const outages = sourceOutageText(t?.sourceOutages)
+  if (outages) happened.push(`Sources down: ${outages}`)
 
   if (t?.probe?.inferred) {
     const inf = t.probe.inferred

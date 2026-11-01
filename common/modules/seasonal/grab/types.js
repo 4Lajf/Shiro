@@ -120,6 +120,8 @@
  * @property {number} [firstAttemptAt] when this episode's row was first written (the ledger keeps it)
  * @property {Array<import('./privateAvailability.js').PrivatelyAvailable>} [privatelyAvailable] releases refused as
  *   private-tracker-only (never downloaded): name, hash, size, episodes, tracker HOSTS only (never an announce URL).
+ * @property {Array<{ host: string, error: string, timedOut: boolean }>} [sourceOutages] the sources the check's search could not
+ *   reach (counted as no rows; none held the pick back); an empty list clears the last check's.
  * @property {{ message?: string, cause?: string, hash?: string, magnetPreview?: string, waitedMs?: number, error?: string, waitingFor?: string, heldUntil?: number }} [detail]
  *   `waitingFor` / `heldUntil` accompany a `wrong_group` hold: which groups may be taken now,
  *   and when the hold becomes a pending decision (24h after airing, or the next ladder step if later).

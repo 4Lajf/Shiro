@@ -900,6 +900,10 @@
     timedOutHosts.length > 0 &&
     !extendedSearching &&
     !showExtendedCta
+  // Sources that answered with an error (SeaDex, Anime Tosho, Nyaa, an indexer...): counted as no rows, never waited on. Named
+  // like the timeouts, because a list missing a source looks complete.
+  $: failedHosts = ($torrentSearchMeta?.failedHosts || []).filter((f) => f?.host && !timedOutHosts.includes(f.host))
+  $: showFailedNotice = $results?.resolved && failedHosts.length > 0
   // Clear the in-flight flag once the refreshed cascade resolves.
   $: if ($results?.resolved && extendedSearching) extendedSearching = false
 
@@ -1508,6 +1512,20 @@
     <!-- Results are on screen but incomplete. Naming the sources is the point: "some
          sources timed out" is not actionable, "AnimeTosho, Nyaa timed out" tells the user
          which part of the catalogue is missing and whether retrying is worth it. -->
+    {#if showFailedNotice}
+      <div class='timeout-notice d-flex flex-column mb-15 px-15 py-12 rounded-3'>
+        <div class='font-size-14'>
+          <div class='font-weight-bold mb-5 d-flex align-items-center'>
+            <AlertTriangle size='1.5rem' class='mr-5 flex-shrink-0' />
+            {failedHosts.length === 1 ? 'A source is down' : 'Some sources are down'}
+          </div>
+          <div class='text-white-50' title={failedHosts.map((f) => `${hostLabel(f.host)}: ${f.error}`).join('\n')}>
+            <strong>{failedHosts.map((f) => hostLabel(f.host)).join(', ')}</strong>
+            {failedHosts.length === 1 ? 'did not answer' : 'did not answer'} &mdash; this list may be missing releases.
+          </div>
+        </div>
+      </div>
+    {/if}
     {#if showTimeoutNotice}
       <div class='timeout-notice d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
         <div class='flex-grow-1 font-size-14 mb-10 mb-sm-0 mr-sm-15'>

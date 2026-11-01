@@ -23,17 +23,27 @@ export function setReleaseIndexCandidateSource (fn) {
 /**
  * The index's releases for the target's episode as Nyaa search rows. Only releases with a Nyaa id and a name: the id is what the
  * existence check and the `.torrent` link read, the name is what the name stage reads. None when nothing is connected, and none
- * when the source fails.
+ * when the source fails (`releaseIndexSearch` says which).
  * @param {any} target
  * @returns {import('./types.js').NyaaItem[]}
  */
 export function releaseIndexSearchRows (target) {
-  if (!source || !target) return []
+  return releaseIndexSearch(target).rows
+}
+
+/**
+ * `releaseIndexSearchRows` with the source's failure: `error` when the connected index threw (no rows, and an outage the cascade
+ * notes; nothing waits for it, owner 2026-11-01), else null.
+ * @param {any} target
+ * @returns {{ rows: import('./types.js').NyaaItem[], error: string | null }}
+ */
+export function releaseIndexSearch (target) {
+  if (!source || !target) return { rows: [], error: null }
   let rows
   try {
     rows = source(target)
-  } catch {
-    return []
+  } catch (e) {
+    return { rows: [], error: String(e?.message || e || 'failed').slice(0, 200) }
   }
   /** @type {import('./types.js').NyaaItem[]} */
   const out = []
@@ -64,5 +74,5 @@ export function releaseIndexSearchRows (target) {
       idLead: true
     }))
   }
-  return out
+  return { rows: out, error: null }
 }

@@ -1,9 +1,9 @@
 /**
  * One AutoGrab poll end to end (client.js `checkNow`) on a failing, then recovering nyaa.si.
  *
- * - A poll whose nyaa searches still fail after their retries writes one 'failed' grab with
- *   reason `nyaa_unavailable`, enqueues nothing (though Anime Tosho had a pickable row), never
- *   asks cache.animetosho.net, and leaves the episode unclaimed, so the next poll reruns it.
+ * - A poll whose nyaa searches still fail after their retries counts them as no rows (the owner, 2026-11-01: "dont wait on any
+ *   source just note the outage and return 0"): it picks Anime Tosho's row (nyaa's deletion check still answers for it), notes
+ *   nyaa's outage on the grab event (`sourceOutages`), and never asks cache.animetosho.net.
  * - The next poll, with nyaa answering on a retry, enqueues exactly what a first-try poll does.
  *
  * No network: Electron's `net` is scripted, the IPC surface is a fake ledger, and the modules
@@ -107,7 +107,7 @@ globalThis.__pollTargets = [TARGET]
 
 const electron = await import(electronStub)
 const nyaa = await import('../electron/src/main/seasonal/nyaa.js')
-const { NYAA_GATE_POLICY, NYAA_UNAVAILABLE_REASON } = await import('../common/modules/seasonal/grab/nyaaRetry.js')
+const { NYAA_GATE_POLICY } = await import('../common/modules/seasonal/grab/nyaaRetry.js')
 /** @param {(q: string, opts: any) => Promise<any[]>} fn */
 const ipc = fn => async (q, opts) => {
   try { return { ok: true, items: await fn(q, opts) } } catch (error) { return { ok: false, items: [], error: String(error?.message || error) } }
@@ -142,7 +142,7 @@ Object.assign(seasonal, {
 
 await import('fake-indexeddb/auto')
 const client = await import('../common/modules/seasonal/grab/client.js')
-const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+const { eventReasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 
 // The client's retry waits resolve at once and move its clock to when they would have woken.
 const clock = { skew: 0, backoffs: [], now: () => Date.now() + clock.skew }
@@ -191,7 +191,7 @@ function scriptNyaa (failFirst, failure) {
   }
 }
 
-console.log('AutoGrab poll: nyaa unavailable waits for the next poll')
+console.log('AutoGrab poll: an unavailable nyaa counts as no rows, and the outage is noted')
 
 freshPoll()
 scriptNyaa(0, null)
@@ -204,30 +204,27 @@ await ok('control: nyaa.si answers at once, and the best release is enqueued', a
   assert.deepEqual(clock.backoffs, [])
 })
 
-await ok('nyaa.si failing after its retries: one failed grab (nyaa_unavailable), nothing enqueued, no cache, not claimed', async () => {
+await ok('nyaa.si failing after its retries: its searches count as no rows, Anime Tosho\'s row is enqueued, the outage is noted', async () => {
   freshPoll()
   scriptNyaa(Infinity, { status: 503, body: '', headers: { 'retry-after': '2' } })
   const out = await poll()
-  const deferred = summary()
+  const outage = summary()
   assert.equal(out.ok, true, String(out.error))
-  assert.deepEqual(deferred.enqueued, [], 'no download from the partial pool')
-  assert.deepEqual(deferred.events, [{ status: 'failed', reason: NYAA_UNAVAILABLE_REASON, hash: undefined, title: undefined, group: undefined }])
-  assert.equal(reasonInfo(events[0].reason).label, 'Nyaa unavailable, retrying next check')
   assert.ok(atCalls > 0, 'Anime Tosho was asked and had a pickable row')
+  assert.deepEqual(outage.enqueued.map(e => e.hash), [HASH_B], 'the pick goes ahead on Anime Tosho\'s row')
+  assert.ok(!events.some(e => e.reason === 'nyaa_unavailable'), 'no show waits for nyaa')
+  const noted = events.at(-1).sourceOutages
+  assert.ok(Array.isArray(noted) && noted.some(o => o.host === 'nyaa' && /503/.test(o.error)), `the event notes nyaa's outage: ${JSON.stringify(noted)}`)
+  // The poster names it (with SeaDex here too: the test's network status is offline, which SeaDex counts as no answer).
+  assert.match(eventReasonInfo(events.at(-1)).outageMessage, /Nyaa \(HTTP 503.*did not answer this check; (its|their) releases were not considered\.$/)
   assert.ok(clock.backoffs.length >= 3 && clock.backoffs.every(ms => ms >= 2000), `Retry-After honoured: ${clock.backoffs}`)
   assert.ok(electron.requests.length > 0 && electron.requests.every(url => !url.includes('cache.animetosho')), 'cache.animetosho.net is never asked')
-  const flags = await seasonal.ledgerFlags({ anilistId: TARGET.anilistId, episode: 1 })
-  assert.equal(flags.claimedEpisode, false, 'the episode is not held: the next poll reruns it')
 
   // The next poll, minutes later: the host gate's pause (NYAA_GATE_POLICY.openMs) is long over.
   // nyaa answers each query on its first retry.
   assert.ok(nyaa.nyaaHostGateSnapshotForTest('nyaa').openUntil > clock.now(), 'this poll left the host gate open')
   assert.ok(NYAA_GATE_POLICY.openMs < 5 * 60_000, 'shorter than any poll interval')
-  nyaa.resetNyaaHostGateForTest()
-  clock.skew = 0
-  events.length = 0
-  clock.backoffs.length = 0
-  globalThis.__enqueued = []
+  freshPoll()
   scriptNyaa(1, { status: 503, body: '' })
   const next = await poll()
   const recovered = summary()
@@ -245,7 +242,7 @@ await ok('a recovered retry on a fresh poll (429, Retry-After: 3) is exactly a f
   assert.deepEqual(summary(), firstTry)
 })
 
-await ok('one query nyaa never answers in time defers only its own show (never the shows after it); after 3 polls it reads as no rows', async () => {
+await ok('one query nyaa never answers in time counts as no rows: every show is picked, the slow one from its other queries', async () => {
   // Recorded: 25 long OR / breadth queries timed out at 6 s in every master run that asked them.
   const show = (anilistId, name) => ({ ...TARGET, anilistId, anidbEid: anilistId * 10, anidbAid: anilistId * 10 + 1,
     titles: [name], rawSearchTitles: [name], displayTitle: name })
@@ -286,14 +283,13 @@ await ok('one query nyaa never answers in time defers only its own show (never t
       assert.ok(p.enqueued.some(e => e.title.includes('Healthy Show')), `poll ${i + 1}: Healthy Show is picked (${JSON.stringify(p.events)})`)
       assert.equal(p.gateOpenUntil, 0, `poll ${i + 1}: a query timing out does not close nyaa to every other show`)
     }
-    for (const p of polls.slice(0, 2)) {
-      assert.deepEqual(p.events.filter(e => e.status === 'failed').map(e => e.reason), [NYAA_UNAVAILABLE_REASON], 'only the slow show waits')
+    for (const [i, p] of polls.entries()) {
+      assert.deepEqual(p.events.filter(e => e.status === 'failed'), [], `poll ${i + 1}: nothing waits for the slow query`)
+      assert.ok(p.enqueued.some(e => e.title.includes('Slowquery Show')), `poll ${i + 1}: the slow show is picked from its other queries`)
     }
     assert.equal(polls[0].slowAsked, 2, 'poll 1: the usual short attempts')
     assert.equal(polls[1].slowAsked, 1, 'poll 2: one long attempt for a query that timed out before')
     assert.equal(polls[2].slowAsked, 1, 'poll 3: still asked')
-    assert.deepEqual(polls[2].events.filter(e => e.status === 'failed'), [], 'poll 3: the query is read as no rows, nothing is deferred')
-    assert.ok(polls[2].enqueued.some(e => e.title.includes('Slowquery Show')), 'poll 3: the slow show is picked from its other queries')
   } finally {
     globalThis.__pollTargets = [TARGET]
     nyaa.resetNyaaSlowQueriesForTest()
