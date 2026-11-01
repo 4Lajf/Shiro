@@ -677,6 +677,11 @@ export const defaults = {
   torrentPort: 0,
   torrentStreamedDownload: true,
   torrentSort: 'best',
+  /**
+   * What a click on a release in the torrent search does: 'download', 'play' (play now, downloading as it plays), or 'online'
+   * (watch online, not built yet: a click shows a notice). Right-click a release for every option (owner 2026-11-01).
+   */
+  torrentClickAction: 'download',
   /** Auto-expand the bottom download bar when a new download starts. */
   downloadDrawerAutoExpand: false,
   /**

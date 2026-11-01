@@ -128,6 +128,13 @@
     <option value='batch'>Batch</option>
   </select>
 </SettingCard>
+<SettingCard title='Click on a Release' description='What clicking a release in the torrent search does. Right-click a release for every option. Watch online is not available yet: until it is, a click only shows a notice.'>
+  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
+    <option value='download' selected>Download</option>
+    <option value='play'>Play now</option>
+    <option value='online'>Watch online (coming soon)</option>
+  </select>
+</SettingCard>
 <SettingCard title='Preferred Audio' description='Prioritizes results matching the preferred language, otherwise will default to Japanese. This language will be loaded automatically when the video is loaded.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
     <option value='eng'>English</option>

@@ -6,6 +6,7 @@
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
+  import { toast } from 'svelte-sonner'
   import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert, Award } from 'lucide-svelte'
   import { seederTier } from '@/modules/seasonal/grab/rankCandidates.js'
   import { formatScoreBreakdown, sortEngineFromSettings } from '@/modules/seasonal/grab/sortEngine.js'
@@ -532,6 +533,7 @@
   let menuY = 0
   /** @type {HTMLElement | null} */
   let menuEl = null
+  $: clickAction = $settings.torrentClickAction || 'download'
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
   /** @param {MouseEvent} e */
@@ -559,8 +561,15 @@
 
   function onCardActivate () {
     if (type === 'error') return
+    // The click action setting (owner 2026-11-01). Watch online is not built yet: it says so and does nothing.
+    const action = settings.value?.torrentClickAction
+    if (action === 'online') return watchOnline()
+    if (action === 'play' && hasTorrent) return play(result)
     if (typeof queue === 'function') queue(result)
     else play(result)
+  }
+  function watchOnline () {
+    toast.message('Watch online is coming soon', { description: 'It is not available yet. Right-click a release to download or play it.' })
   }
 
   let card
@@ -587,18 +596,26 @@
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
           <span class='flex-grow-1'>Download as torrent</span>
-          {#if defaultRoute === 'torrent' && hasNzb}<span class='route-default'>default</span>{/if}
+          {#if clickAction === 'download' && defaultRoute === 'torrent'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
       {#if hasNzb}
         <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady} title={usenetReady ? 'Straight from your Usenet provider — no seeders needed' : 'Set up Usenet first: Settings → Seasonal → Usenet'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
           <span class='flex-grow-1'>Download over Usenet (NZB)</span>
-          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if defaultRoute === 'nzb' && hasTorrent}<span class='route-default'>default</span>{/if}
+          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
       {#if hasTorrent}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>Stream now</button>
+        <!-- Plays in Shiru's player right away, downloading as it plays. -->
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
+          <span class='flex-grow-1'>Play now</span>
+          {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
+        </button>
       {/if}
+      <button type='button' class='route-menu-item' role='menuitem' disabled title='Not available yet'>
+        <span class='flex-grow-1'>Watch online</span>
+        <span class='route-default'>{clickAction === 'online' ? 'default · ' : ''}coming soon</span>
+      </button>
       <div class='route-menu-sep' />
       {#if result.toshoUrl || result.mirrors?.length || pageUrl}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Other links…</button>
