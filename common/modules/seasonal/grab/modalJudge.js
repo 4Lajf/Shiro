@@ -18,7 +18,7 @@ import { ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
-import { releaseIndexNameOnlyAnswers, sanitizePossiblyInaccurate } from './possiblyInaccurate.js'
+import { releaseIndexNameOnlyAnswers, sanitizePossiblyInaccurate, SEEDERS_UNMEASURED } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
 const POSSIBLE_MATCH_CAP = 24
@@ -92,7 +92,14 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   // Releases nothing proves (walk refusals first, then the index's name-only answers), by hash.
   /** @type {Map<string, { reason: string, record?: any }>} */
   const unprovenByHash = new Map()
-  for (const record of sanitizePossiblyInaccurate(opts.unproven)) unprovenByHash.set(record.infoHash, { reason: record.reason, record })
+  // The walk's delivery whose swarm nobody could count is no "possibly inaccurate" row: its files were verified. It is marked
+  // (`verifiedUnmeasured`) for the modal's "Seeders not confirmed" section instead.
+  /** @type {Map<string, any>} */
+  const unmeasuredByHash = new Map()
+  for (const record of sanitizePossiblyInaccurate(opts.unproven)) {
+    if (record.reason === SEEDERS_UNMEASURED) unmeasuredByHash.set(record.infoHash, record)
+    else unprovenByHash.set(record.infoHash, { reason: record.reason, record })
+  }
   // A name-only answer carries its name and size, so it is listed even when the search did not return it.
   for (const answer of releaseIndexNameOnlyAnswers(target)) {
     if (!unprovenByHash.has(answer.infoHash)) unprovenByHash.set(answer.infoHash, { reason: 'index_name_only', record: answer.title ? answer : undefined })
@@ -186,6 +193,11 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     candidate.isBatchRow = item.isBatch != null
       ? !!item.isBatch
       : parseEpisodeField(parsed.episodeNumber).single == null
+    // What proves it beyond its name (`rowProof`: the release index's hash, SeaDex's listing, the episode's own title), and
+    // whether AutoGrab's walk verified its files with nobody able to count its swarm: the two facts that put a row with no
+    // seeder count in "Seeders not confirmed" (modalView.js `splitUnmeasuredProven`). Neither admits anything here.
+    if (resolved.proof) candidate.proof = resolved.proof
+    if (unmeasuredByHash.has(String(item?.infoHash || '').toLowerCase())) candidate.verifiedUnmeasured = true
     return candidate
   }))
 
@@ -267,8 +279,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   }
 
   /**
-   * @param {{ item: import('./types.js').NyaaItem, preferenceRank?: number, qualityScore?: number, totalScore?: number, isBatchRow?: boolean, superseded?: boolean, _breakdown?: any, _axis?: any, _codec?: any, _audio?: any }} row
-   * @param {{ possibleMatch?: boolean, rejectReason?: string, uncertainties?: string[] }} [extra]
+   * @param {{ item: import('./types.js').NyaaItem, parsed?: any, preferenceRank?: number, qualityScore?: number, totalScore?: number, isBatchRow?: boolean, superseded?: boolean, _breakdown?: any, _axis?: any, _codec?: any, _audio?: any, proof?: string, verifiedUnmeasured?: boolean }} row
+   * @param {{ possibleMatch?: boolean, rejectReason?: string, uncertainties?: string[], verifiedUnmeasured?: boolean }} [extra]
    */
   const toModalRow = (row, extra = {}) => {
     const { item, preferenceRank: rank = 99, qualityScore = 0, totalScore = 0 } = row
@@ -323,11 +335,27 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       possibleMatch: !!extra.possibleMatch,
       rejectReason: extra.rejectReason || undefined,
       // What the walk's file check left open, for the section's why line (possiblyInaccurateWhy).
-      uncertainties: extra.uncertainties?.length ? extra.uncertainties : undefined
+      uncertainties: extra.uncertainties?.length ? extra.uncertainties : undefined,
+      // Proof beyond the name, and AutoGrab's verified-but-uncounted delivery (see the judged rows above).
+      proof: row.proof || undefined,
+      verifiedUnmeasured: !!(row.verifiedUnmeasured || extra.verifiedUnmeasured)
     }
   }
 
   const mapped = accepted.map((row) => toModalRow(row))
+  // AutoGrab's verified-but-uncounted delivery the search did not return this time: shown from the walk's record, in the same
+  // "Seeders not confirmed" section. A release the search returned is judged as any row (above), never added twice.
+  const judgedHashes = new Set(judged.map((row) => String(row.item?.infoHash || '').toLowerCase()).filter(Boolean))
+  for (const [infoHash, record] of unmeasuredByHash) {
+    if (judgedHashes.has(infoHash)) continue
+    const item = { title: record.title || infoHash, infoHash, size: record.size, seeders: record.seeders }
+    let parsed = null
+    try {
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
+      if (parsed) parsed = { ...parsed, raw: { ...(parsed.raw || {}), file_name: item.title } }
+    } catch {}
+    mapped.push(toModalRow({ item, parsed, preferenceRank: 99, qualityScore: 0, totalScore: 0 }, { verifiedUnmeasured: true }))
+  }
   // The "Possibly inaccurate" section, shown whenever it has rows (owner, 2026-10-29). First the
   // releases nothing proves although they look like this episode (the walk refused their files,
   // or the index names them by name only), each from the search row when the pool has it, else

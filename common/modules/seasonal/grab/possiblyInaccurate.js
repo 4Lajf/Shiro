@@ -46,6 +46,16 @@ export function possiblyInaccurateBadge (reason) {
 /** The walk's refusals the section shows (`walkUnprovenReason`). */
 export const WALK_UNPROVEN_REASONS = Object.freeze(['files_unproven', 'oversized_unproven'])
 
+/**
+ * The walk's own delivery of a release whose files it verified but whose seeders no tracker or peer could count
+ * (`verified_delivery_availability_unknown`, verifiedSelection.js). Not "possibly inaccurate": the modal shows it in its own
+ * section, "Seeders not confirmed — check manually" (owner, 2026-11-01: "output them but in a different section for user to
+ * check manually maybe they have seeds"). Kept in the same per-episode record so it reaches the modal the same way.
+ */
+export const SEEDERS_UNMEASURED = 'seeders_unmeasured'
+/** Every reason a stored record may carry. */
+const RECORD_REASONS = Object.freeze([...WALK_UNPROVEN_REASONS, SEEDERS_UNMEASURED])
+
 /** Records kept per episode; the walk inspects at most 15 releases. */
 const RECORD_CAP = 15
 
@@ -86,6 +96,11 @@ export function possiblyInaccurateFromWalk (walk, seenAt = new Date().toISOStrin
   const delivered = hashOf(walk?.result?.item?.infoHash)
   /** @type {any[]} */
   const records = []
+  // A delivery whose swarm nobody could count: kept first, so the cap never drops it (`SEEDERS_UNMEASURED`).
+  if (delivered && walk?.reason === 'verified_delivery_availability_unknown') {
+    const item = walk.result.item
+    records.push({ infoHash: delivered, title: item?.title, reason: SEEDERS_UNMEASURED, size: item?.size, seeders: item?.seeders, seenAt })
+  }
   for (const attempt of Array.isArray(walk?.attempts) ? walk.attempts : []) {
     const item = attempt?.result?.item
     const reason = walkUnprovenReason({
@@ -146,7 +161,7 @@ export function sanitizePossiblyInaccurate (list) {
   for (const row of list) {
     const infoHash = hashOf(row?.infoHash)
     const reason = String(row?.reason || '')
-    if (!infoHash || !WALK_UNPROVEN_REASONS.includes(reason) || out.some((prior) => prior.infoHash === infoHash)) continue
+    if (!infoHash || !RECORD_REASONS.includes(reason) || out.some((prior) => prior.infoHash === infoHash)) continue
     const seeders = Number(row?.seeders)
     out.push({
       infoHash,

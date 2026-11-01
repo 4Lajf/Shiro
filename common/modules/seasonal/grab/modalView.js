@@ -178,6 +178,83 @@ export function splitUnconfirmedCopies (rows) {
 }
 
 /**
+ * Whether a torrent row belongs in "Seeders not confirmed — check manually" (owner, 2026-11-01: "output them but in a different
+ * section for user to check manually maybe they have seeds"): something beyond its name stands behind it, AutoGrab's walk
+ * verified its files (`verifiedUnmeasured`) or a proof admits it (`proof`: the release index's hash, SeaDex's listing, the
+ * episode's own title), and nobody has a seeder count for it, the listing showing none (`null`) or zero. A dead row nothing
+ * proves stays "Unseeded"; a row whose count is above zero is in the list. The section only shows rows: it proves nothing.
+ * @param {any} r
+ */
+export function unmeasuredProven (r) {
+  if (!r || r.kind === 'nzb' || r.possibleMatch || r.usenetUnconfigured) return false
+  if (!r.verifiedUnmeasured && !r.proof) return false
+  return r.seeders == null || Number(r.seeders) === 0
+}
+
+/**
+ * Split the torrent rows of the "Seeders not confirmed" section off the rest (`unmeasuredProven`), order kept.
+ * @template T
+ * @param {T[]} rows
+ * @returns {{ rows: T[], unmeasured: T[] }}
+ */
+export function splitUnmeasuredProven (rows) {
+  const list = Array.isArray(rows) ? rows : []
+  return { rows: list.filter((r) => !unmeasuredProven(r)), unmeasured: list.filter((r) => unmeasuredProven(r)) }
+}
+
+/** How long a seeder count the user checked by hand stands in for the listing's missing one. */
+export const SEEDER_CHECK_TTL_MS = 24 * 60 * 60 * 1000
+const SEEDER_CHECKS_KEY = 'shiru:seederChecks'
+const SEEDER_CHECKS_CAP = 500
+
+/**
+ * The seeder counts checked by hand (owner, 2026-10-31: "expose a check seeders button that will do that and save the new
+ * seeders"), by info hash: `{ seeders, at }`. Stored in `localStorage`, bounded, newest kept.
+ * @returns {Record<string, { seeders: number, at: number }>}
+ */
+export function readSeederChecks () {
+  try {
+    const parsed = JSON.parse(globalThis.localStorage?.getItem(SEEDER_CHECKS_KEY) || '{}')
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Save checked counts (`{ hash: seeders }`), each stamped now.
+ * @param {Record<string, number>} counts
+ * @param {number} [now]
+ */
+export function saveSeederChecks (counts, now = Date.now()) {
+  const map = readSeederChecks()
+  for (const [hash, seeders] of Object.entries(counts || {})) {
+    const h = String(hash || '').toLowerCase()
+    const n = Number(seeders)
+    if (/^[a-f0-9]{40}$/.test(h) && Number.isFinite(n) && n >= 0) map[h] = { seeders: n, at: now }
+  }
+  const entries = Object.entries(map).sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0)).slice(0, SEEDER_CHECKS_CAP)
+  try { globalThis.localStorage?.setItem(SEEDER_CHECKS_KEY, JSON.stringify(Object.fromEntries(entries))) } catch {}
+}
+
+/**
+ * Put a recent hand check on a row whose listing has no count or zero: its `seeders` and `seedersCheckedAt`. A count the listing
+ * itself measured above zero is never replaced; a check older than `SEEDER_CHECK_TTL_MS` is ignored.
+ * @param {any} row
+ * @param {Record<string, { seeders: number, at: number }>} checks
+ * @param {number} [now]
+ */
+export function applySeederCheck (row, checks, now = Date.now()) {
+  const hash = String(row?.hash || row?.infoHash || '').toLowerCase()
+  const check = hash ? checks?.[hash] : null
+  if (!check || now - Number(check.at) > SEEDER_CHECK_TTL_MS) return row
+  if (row.seeders != null && Number(row.seeders) > 0) return row
+  row.seeders = check.seeders
+  row.seedersCheckedAt = check.at
+  return row
+}
+
+/**
  * Per-episode size of a row for the card, and whether it is an estimate (owner C9).
  *
  * A pack's figure is its total over the episodes it covers — an estimate, so it carries a
