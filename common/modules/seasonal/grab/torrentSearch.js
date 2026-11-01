@@ -15,7 +15,7 @@ import { addCatalogAliases } from './catalogAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
-import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
+import { effectivePreferredGroup, lastGroupFor, lastLineFor } from './groupAffinity.js'
 import { extrasParentMedia, pickEpisodeRules, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
@@ -254,6 +254,8 @@ export async function searchNyaaTorrentResults (options) {
     // SeaDex, what they pinned ranks below it. Flattening them here is what made the
     // comparator unable to tell a decision from a standing wish.
     lastPlayedGroup: lastGroupFor(media.id)?.group || '',
+    // And the line it was taken in, so the list's order inside that group is AutoGrab's (`releaseLine.js`).
+    lastPlayedLine: lastLineFor(media.id),
     preferredGroup: perShow.preferredGroup || '',
     logContext: { mediaId: media.id, episode },
     unproven

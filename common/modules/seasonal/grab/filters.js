@@ -137,7 +137,7 @@ const MARKER_IS_TARGET_IDENTITY_RE = /^(?:OVA|ONA|OAD|OAV|SPECIAL)$/i
  *
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @returns {{ lastPlayedGroup: string, preferredGroup: string }}
+ * @returns {{ lastPlayedGroup: string, preferredGroup: string, lastPlayedLine?: import('./releaseLine.js').ReleaseLine }}
  */
 export function groupPreferencesFor (target, settings) {
   const per = settings?.perShow?.[target?.anilistId]
@@ -147,10 +147,19 @@ export function groupPreferencesFor (target, settings) {
   // last-played group: only a run lock naming another group is one.
   const onTarget = String(target?.preferredGroup || '').trim()
   const runLock = onTarget && foldGroupFamily(onTarget) !== foldGroupFamily(scoped) ? onTarget : ''
-  const learned = String(lastGroupFor(target?.anilistId)?.group || '').trim()
+  const record = lastGroupFor(target?.anilistId)
+  const learned = String(record?.group || '').trim()
+  const lastPlayedGroup = runLock || learned
+  // The rest of the line that group was last taken in (`releaseLine.js`), when the record is of that group: a run lock naming
+  // another group has no line of its own yet.
+  const lastPlayedLine = record && lastPlayedGroup && foldGroupFamily(learned) === foldGroupFamily(lastPlayedGroup) &&
+    (record.resolution || Number(record.bytesPerEpisode) > 0)
+    ? { resolution: record.resolution || null, bytesPerEpisode: Number(record.bytesPerEpisode) || null }
+    : null
   return {
-    lastPlayedGroup: runLock || learned,
-    preferredGroup: scoped
+    lastPlayedGroup,
+    preferredGroup: scoped,
+    ...(lastPlayedLine ? { lastPlayedLine } : {})
   }
 }
 

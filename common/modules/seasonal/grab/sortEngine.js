@@ -30,6 +30,7 @@ import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpa
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
 import { groupStandingRank } from './knownGroup.js'
+import { lineContinuityRank } from './releaseLine.js'
 import {
   scoreSeedHealth,
   detectCodec,
@@ -563,6 +564,14 @@ export function compareIdentityPrelude (a, b, opts = {}) {
     const la = foldGroupFamily(releaseGroupKey(a)) === lastKey ? 1 : 0
     const lb = foldGroupFamily(releaseGroupKey(b)) === lastKey ? 1 : 0
     if (la !== lb) return lb - la
+    // Inside that group, the encode the show was taken in: its resolution, then its size band (`releaseLine.js`, owner
+    // 2026-11-01: "the most seemless and consistent"). Only orders the group's own rows; never refuses one.
+    if (la && opts.lastPlayedLine) {
+      const minutes = episodeMinutesForSize(opts.target || opts.media)
+      const ca = lineContinuityRank(a, opts.lastPlayedLine, minutes)
+      const cb = lineContinuityRank(b, opts.lastPlayedLine, minutes)
+      if (ca !== cb) return ca - cb
+    }
   }
 
   // A sequel's row that is positively its prequel goes behind every row that is not — see

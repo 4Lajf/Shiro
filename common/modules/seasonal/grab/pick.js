@@ -1439,6 +1439,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        * browsing activity.
        */
       lastPlayedGroup: groupPrefs.lastPlayedGroup,
+      lastPlayedLine: groupPrefs.lastPlayedLine,
       preferredGroup: groupPrefs.preferredGroup,
       /**
        * The user's download-size preference, applied here and nowhere else.
@@ -1482,6 +1483,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
       settings,
       target,
       lastPlayedGroup: groupPrefs.lastPlayedGroup,
+      lastPlayedLine: groupPrefs.lastPlayedLine,
       preferredGroup: groupPrefs.preferredGroup,
       attemptedFamilies: ledger.deliveryAttemptedFamilies
     })
@@ -1840,7 +1842,7 @@ export function oversizeHealthOverride (ordered, opts = {}, ratio = OVERSIZE_NEA
   // the score reads it (`preferenceRank` under 40; an empty list ranks every row alike).
   const wanted = (c) => (!!pinnedKey && groupOf(c) === pinnedKey) || Number(c?.preferenceRank ?? 50) < 40
   const familyAttempts = (c) => opts.attemptedFamilies?.[deliveryAttemptFamily(c)] || 0
-  const identityOpts = { settings: opts.settings, target: opts.target, lastPlayedGroup: opts.lastPlayedGroup }
+  const identityOpts = { settings: opts.settings, target: opts.target, lastPlayedGroup: opts.lastPlayedGroup, lastPlayedLine: opts.lastPlayedLine }
   const titleOf = (c) => String(c?.item?.title || c?.title || '')
   const language = (c) => `${(c?.item?.fallbackLanguage || c?.fallbackLanguage) ? 'fallback' : 'primary'}|${overrideLanguageKey(titleOf(c))}`
   const xLanguage = language(x)
