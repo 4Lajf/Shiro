@@ -577,7 +577,7 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v66: v64 whose NZB fallback reads each post's own NZB, as AutoGrab does (`nzbManifestPending`); every NZB read is a receipt the
 // report rebuilds the post's manifest from (scripts/strict-usenet-fallback.mjs `nzbManifestFetches`, spec audit item 10).
 // v67: v66 + v65 (one screen that reads each post's own NZB and follows an unmeasured-swarm delivery).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v69'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5714,7 +5714,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v67')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v69')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
@@ -6013,9 +6013,10 @@ async function probeEntryStrictAutograbInShow (entry, {
   const outOfRun = strictAutoGrabTransport.takeOutOfRunTrace()
   if (outOfRun && transport && typeof transport === 'object') transport.outOfRun = outOfRun
   const requestDeferred = answerDrivenRowDeferred(transport)
-  // The shared cascade's `nyaa_unavailable` (a nyaa search failed, so it picked nothing; the app
-  // waits for its next poll) is, here, a request the transport could not get served: the row is
-  // retried and then deferred like any unserved request, never given a verdict.
+  // A cascade recorded before 2026-11-01 that ended `nyaa_unavailable` (a nyaa search failed, so it picked nothing) is, here, a
+  // request the transport could not get served: the row is retried and then deferred like any unserved request. Since then no
+  // source outage holds the app's pick ("dont wait on any source"), so a failed source counts as no rows here too and the pick is
+  // judged as the app makes it.
   const nyaaUnavailable = cascadeNyaaUnavailable(cascade)
   const verifiedDegradedDelivery = !requestDeferred && !nyaaUnavailable && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     discovery.verdict === 'optional_source_degraded'

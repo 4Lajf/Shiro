@@ -23,8 +23,7 @@ import { usenetDownloadReady } from './usenetReady.js'
 import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT, userIndexers, NEWZNAB_HOST } from './usenetIndexers.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
-import { releaseIndexSearchRows } from './releaseIndexSearch.js'
-import { NYAA_UNAVAILABLE_REASON } from './nyaaRetry.js'
+import { releaseIndexSearch } from './releaseIndexSearch.js'
 import Debug from 'debug'
 
 export { mergeByHash, mergeSeeders }
@@ -330,9 +329,12 @@ async function answerDrivenFetchHost (host, fn) {
  *
  * nyaa.si alone answers a nyaa search (there is no mirror fallback), and the Electron client
  * already retried a failing one with backoff before it reports `{ ok: false }`. A search that
- * still failed leaves the pool without rows nyaa would have returned. AutoGrab must not pick
- * from such a pool (a partial AnimeTosho / SeaDex pool, the oversized tier, or "no release
- * exists"): the cascade returns `NYAA_UNAVAILABLE_REASON` and the show waits for the next poll.
+ * still failed leaves the pool without rows nyaa would have returned. No source outage holds the
+ * pick back (owner, 2026-11-01: "dont wait on any source just note the outage and return 0"): the
+ * failed search counts as no rows, its ladder asks nyaa nothing more, the cascade picks from what
+ * the other hosts answered, and the failures ride on the result (`nyaaFailures`, `sourceOutages`)
+ * for the modal's notice and AutoGrab's log. A nyaa torrent is still taken only once nyaa confirms
+ * it exists (nyaaExistence.js), which fails closed.
  *
  * Not failures, as before: a search the ladder never sent because its host deadline had passed,
  * one whose only failed attempt was cut short by that deadline (both `host_deadline_aborted`,
@@ -499,14 +501,11 @@ function mediaStub (target) {
 }
 
 /**
- * How long nyaa.si stays the source a release must come from (owner rule F1): an episode aired
- * within this window is fresh, and its pick waits for nyaa; anything older takes Anime Tosho NEW
- * (and SeaDex) as its primary source, so a failed nyaa search no longer holds the pick back.
+ * nyaa's fresh window (owner rule F1): an episode aired within it is fresh, anything older takes Anime Tosho NEW (and SeaDex) as
+ * its primary source. Since 2026-11-01 no failed source holds a pick back in either case; the trace still dates the episode
+ * (`debug.pastNyaaFreshWindow`).
  */
 export const NYAA_FRESH_WINDOW_MS = 48 * 60 * 60 * 1000
-
-/** Hosts whose answer stands for media past the fresh window when nyaa fails. */
-const OLDER_MEDIA_PRIMARY_HOSTS = Object.freeze(['animetosho', 'seadex'])
 
 /** @param {unknown} value an epoch (ms or s) or a date string */
 function instantMs (value) {
@@ -668,11 +667,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     ledger: answerDriven ? { ...(opts.ledger || {}), answerDriven: true } : (opts.ledger || {})
   }
 
-  // Primary hosts that answered with rows: past nyaa's fresh window, their answer stands when nyaa fails (F1).
-  /** @type {Set<string>} */
-  const answeredPrimary = new Set()
   const recordWave = (wave, v) => {
-    if (v.ok && (v.count || v.items?.length) && OLDER_MEDIA_PRIMARY_HOSTS.includes(v.host)) answeredPrimary.add(v.host)
     timings.push({
       host: v.host,
       ms: v.ms ?? 0,
@@ -694,6 +689,21 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       items,
       (v.items || []).map((it) => (it.host ? it : { ...it, host: v.host }))
     )
+  }
+  // The sources that did not answer this search (an error or a timeout with nothing kept; nyaa's failed searches): each counts as
+  // no rows and none holds the pick back (owner, 2026-11-01). The outage is noted where the user sees it: the modal's notice, the
+  // grab event (`sourceOutages`) and AutoGrab's log.
+  const sourceOutages = () => {
+    /** @type {Map<string, { host: string, error: string, timedOut: boolean }>} */
+    const byHost = new Map()
+    for (const w of waves) {
+      if (w.ok || !w.host || byHost.has(w.host)) continue
+      byHost.set(w.host, { host: w.host, error: String(w.error || (w.timedOut ? 'timed out' : 'failed')).slice(0, 200), timedOut: !!w.timedOut })
+    }
+    if (nyaaHealth.failures.length && !byHost.has('nyaa')) {
+      byHost.set('nyaa', { host: 'nyaa', error: String(nyaaHealth.failures[0].error || 'failed').slice(0, 200), timedOut: false })
+    }
+    return [...byHost.values()]
   }
 
   // Modal UI: hit every host in parallel.
@@ -831,8 +841,10 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
      * The shape is kept so the return contract does not fork between the two branches.
      */
     const pick = { ok: false, item: null, event: null, skips: [], reason: 'modal_no_pick' }
-    // Listed, never picked; a thorough AutoGrab reads `nyaaFailures` and defers (client.js).
+    // Listed, never picked. A failed source is a notice (`sourceOutages`), never a hold: a thorough AutoGrab picks from the rows
+    // that came back.
     await settleNyaaSearches(nyaaHealth)
+    const outages = sourceOutages()
 
     if (timedOutHosts.length) {
       console.warn(`[cascade] timed out: ${timedOutHosts.map((h) => `${h}@${hostBudget(h, hostTimeoutMs)}ms`).join(', ')}`)
@@ -842,6 +854,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       ...pick,
       items,
       ...(nyaaHealth.failures.length ? { nyaaFailures: nyaaHealth.failures.slice() } : {}),
+      ...(outages.length ? { sourceOutages: outages } : {}),
       debug: {
         nsfwMode,
         hostsScheduled: modalHosts,
@@ -858,50 +871,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
         extendedOnly,
         queryHits: queryHitLog.slice(),
         missingAnidbEid: !target.anidbEid && !!target.anilistId,
-        ...(nyaaHealth.failures.length ? { nyaaFailures: nyaaHealth.failures.slice() } : {})
-      }
-    }
-  }
-
-  /**
-   * A nyaa search failed after its retries: nothing is picked from what is left (see
-   * `createNyaaHealth`). The show is retried on the next poll. `pick` keeps the shape of a
-   * picked-nothing result; it never ran.
-   */
-  const nyaaDeferred = () => {
-    const failures = nyaaHealth.failures.slice()
-    console.warn(`[cascade] nyaa unavailable (${failures.length} failed search${failures.length === 1 ? '' : 'es'}) — nothing picked, retrying next poll`)
-    if (timedOutHosts.length) {
-      console.warn(`[cascade] timed out: ${timedOutHosts.map((h) => `${h}@${hostBudget(h, hostTimeoutMs)}ms`).join(', ')}`)
-    }
-    return {
-      ok: false,
-      item: null,
-      event: null,
-      skips: [],
-      reason: NYAA_UNAVAILABLE_REASON,
-      pick: { deferred: NYAA_UNAVAILABLE_REASON, preferredGroups: [], attempts: [] },
-      nyaaFailures: failures,
-      items,
-      debug: {
-        nsfwMode,
-        hostsScheduled: hosts,
-        hostsSkipped: skipped,
-        waves,
-        timings,
-        timedOutHosts: [...new Set(timedOutHosts)],
-        hostTimeoutMs,
-        itemCount: items.length,
-        ladder,
-        preferDelivery,
-        pickKind: null,
-        queryHits: queryHitLog.slice(),
-        missingAnidbEid: !target.anidbEid && !!target.anilistId,
-        waveEGate: NO_EXTENDED_WAVE,
-        serial,
-        nyaaFailures: failures,
-        deferred: NYAA_UNAVAILABLE_REASON,
-        ...(answerDriven ? { answerDriven: true } : {})
+        ...(nyaaHealth.failures.length ? { nyaaFailures: nyaaHealth.failures.slice() } : {}),
+        ...(outages.length ? { sourceOutages: outages } : {})
       }
     }
   }
@@ -950,14 +921,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       recordWave(hostsInWave(hosts, 'C').includes(v.host) ? 'C' : 'A', v)
     }
   }
-  // A failed nyaa search: no partial-pool pick, no extended or fansub waves for it either.
+  // A failed nyaa search counts as no rows: the pick goes ahead on what the other hosts answered (owner, 2026-11-01), no later
+  // nyaa wave asks it again, and whatever is delivered still passes nyaa's deletion check (nyaaExistence.js), which fails closed.
   await settleNyaa()
-  // A failed nyaa search holds the pick back while the episode is fresh, or when no primary host answered with rows. Past
-  // the fresh window, Anime Tosho NEW / SeaDex are the primary source and their answer stands (F1); whatever is delivered
-  // still passes nyaa's deletion check (nyaaExistence.js), which fails closed on its own.
-  const olderMedia = pastNyaaFreshWindow(target, typeof opts.now === 'number' ? opts.now : Date.now())
-  const nyaaVetoes = () => nyaaHealth.failures.length > 0 && !(olderMedia && answeredPrimary.size > 0)
-  if (nyaaVetoes()) return nyaaDeferred()
 
   const ledgerOpts = {
     ...opts.ledger,
@@ -997,7 +963,6 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     }
   }
   await settleNyaa()
-  if (nyaaVetoes()) return nyaaDeferred()
 
   items = withReleaseIndexRows(items, target, waves)
 
@@ -1012,6 +977,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   }
 
   const missingAnidbEid = !target.anidbEid && !!target.anilistId
+  const outages = sourceOutages()
+  if (outages.length) console.warn(`[cascade] sources down this search, counted as no rows: ${outages.map((o) => `${o.host} (${o.error})`).join(', ')}`)
   const idPrimarySkipped = skipped.filter((s) =>
     (s.host === 'animetosho' && s.reason === 'missing_eid') ||
     (s.host === 'seadex' && s.reason === 'missing_alid')
@@ -1020,6 +987,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   return {
     ...pick,
     items,
+    ...(nyaaHealth.failures.length ? { nyaaFailures: nyaaHealth.failures.slice() } : {}),
+    ...(outages.length ? { sourceOutages: outages } : {}),
     debug: {
       nsfwMode,
       hostsScheduled: hosts,
@@ -1036,10 +1005,9 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       missingAnidbEid,
       idPrimarySkipped,
       waveEGate: NO_EXTENDED_WAVE,
-      // Past the fresh window a nyaa failure did not hold the pick back: Anime Tosho / SeaDex answered (F1).
-      ...(nyaaHealth.failures.length
-        ? { nyaaFailuresTolerated: nyaaHealth.failures.slice(), nyaaVetoWaived: { reason: 'older_media_primary_answered', hosts: [...answeredPrimary] } }
-        : {}),
+      pastNyaaFreshWindow: pastNyaaFreshWindow(target, typeof opts.now === 'number' ? opts.now : Date.now()),
+      ...(nyaaHealth.failures.length ? { nyaaFailures: nyaaHealth.failures.slice() } : {}),
+      ...(outages.length ? { sourceOutages: outages } : {}),
       serial,
       ...(answerDriven ? { answerDriven: true } : {})
     }
@@ -1077,7 +1045,10 @@ export async function searchIndexerHash (hash, indexer, usenet, pool = []) {
  */
 function withReleaseIndexRows (items, target, waves) {
   const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
-  const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
+  const answer = releaseIndexSearch(target)
+  // A failed index is an outage the result notes (`sourceOutages`), its rows none.
+  if (answer.error) waves.push({ wave: 'I', host: 'releaseindex', ok: false, count: 0, error: answer.error })
+  const indexRows = answer.rows.filter((row) => !listed.has(row.infoHash))
   if (!indexRows.length) return items
   waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
   return [...items, ...indexRows]

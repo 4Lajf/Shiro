@@ -27,9 +27,11 @@ const SEARCH_GAP_MS = 500
 const EARLY_STOP_HITS = 20
 
 /**
- * Meta from the last modal cascade — timeouts / timings for the torrent UI.
+ * Meta from the last modal cascade — timeouts / timings for the torrent UI. `failedHosts`: the sources that answered with an error
+ * (`sourceOutages` that did not time out), each counted as no rows; the list is shown with a notice naming them.
  * @type {import('simple-store-svelte').Writable<{
  *   timedOutHosts: string[],
+ *   failedHosts: Array<{ host: string, error: string }>,
  *   timings: { host: string, ms: number, ok: boolean, timedOut?: boolean, count: number }[],
  *   hostTimeoutMs: number,
  *   at: number,
@@ -39,6 +41,7 @@ const EARLY_STOP_HITS = 20
  */
 export const torrentSearchMeta = writable({
   timedOutHosts: [],
+  failedHosts: [],
   timings: [],
   hostTimeoutMs: DEFAULT_HOST_TIMEOUT_MS,
   at: 0,
@@ -229,6 +232,7 @@ export async function searchNyaaTorrentResults (options) {
   if (!extendedOnly && token === searchToken) {
     torrentSearchMeta.value = {
       timedOutHosts: [],
+      failedHosts: [],
       timings: [],
       hostTimeoutMs,
       at: 0,
@@ -291,12 +295,17 @@ export async function searchNyaaTorrentResults (options) {
   /** @type {import('./types.js').NyaaItem[]} */
   let items = cascade.items || []
   const timedOutHosts = cascade.debug?.timedOutHosts || []
+  const failedHosts = (cascade.sourceOutages || []).filter((o) => o?.host && !o.timedOut && !timedOutHosts.includes(o.host))
+    .map((o) => ({ host: String(o.host), error: String(o.error || 'failed') }))
   if (token === searchToken) {
     torrentSearchMeta.value = {
       ...torrentSearchMeta.value,
       timedOutHosts: extendedOnly
         ? [...new Set([...(torrentSearchMeta.value.timedOutHosts || []), ...timedOutHosts])]
         : timedOutHosts,
+      failedHosts: extendedOnly
+        ? [...(torrentSearchMeta.value.failedHosts || []).filter((f) => !failedHosts.some((g) => g.host === f.host)), ...failedHosts]
+        : failedHosts,
       timings: extendedOnly
         ? [...(torrentSearchMeta.value.timings || []), ...(cascade.debug?.timings || [])]
         : (cascade.debug?.timings || []),

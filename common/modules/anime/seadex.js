@@ -126,12 +126,17 @@ export function seadexTorrentsFromResponse (data, anilistId) {
 export async function fetchSeadexTorrents (anilistId, { reportFailure = false } = {}) {
   const id = Number(anilistId)
   if (!Number.isFinite(id) || id <= 0) return []
-  if (status.value === 'offline') return []
   const state = cacheState()
   const startedAtRevision = state.revision
 
   const cached = state.cache.get(id)
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.torrents
+  // Offline is no answer either: the cached one stands, else it is a failed lookup.
+  if (status.value === 'offline') {
+    if (cached) return cached.torrents
+    if (reportFailure) throw new SeaDexUnavailableError('seadex_offline')
+    return []
+  }
 
   try {
     const url = `${SEADEX_ENTRIES}?expand=trs&filter=alID=${id}&perPage=50`

@@ -715,15 +715,19 @@ try {
     assert.equal(answerDrivenCascadeNyaaUnavailable(refused.strictReplay.cascade), false)
     assert.notEqual(refused.status, 'unproven_source_failure', `a refused query decides the row (${refused.status})`)
     assert.deepEqual(answerDrivenUndecidedRowIssues(refused), [])
-    // 403: nyaa will not serve us; the cascade's nyaa_unavailable is a retryable hole, never a verdict.
+    // 403: nyaa will not serve us. Since 2026-11-01 the cascade holds no pick for a source outage (the owner: "dont wait on any
+    // source just note the outage and return 0"): its failed searches count as no rows. The strict benchmark still files the row as
+    // a retryable source failure, by its own rules for a request nyaa never served (a measurement, not the app waiting).
     const forbidden = probed[910004]
-    assert.equal(answerDrivenCascadeNyaaUnavailable(forbidden.strictReplay.cascade), true)
-    assert.equal(forbidden.status, 'unproven_source_failure', 'nyaa_unavailable files the row as a retryable source failure')
-    assert.equal(forbidden.missClass, 'source_failure_retryable')
+    assert.ok(nyaaSearches(forbidden).length > 0 && nyaaSearches(forbidden).every(request => request.status === 403), 'nyaa answered 403')
+    assert.equal(answerDrivenCascadeNyaaUnavailable(forbidden.strictReplay.cascade), false, 'the cascade no longer defers')
+    assert.equal(forbidden.status, 'unproven_source_failure', 'the unserved request leaves the row retryable')
     assert.deepEqual(answerDrivenUndecidedRowIssues(forbidden), [])
-    assert.deepEqual(answerDrivenUndecidedRowIssues({ ...forbidden, status: 'no_result' }), ['cascade_nyaa_unavailable_row_decided'],
-      'the report flags such a row had it been given a verdict')
-    console.log('  nyaa refusing a query (404) is a stored answer that decides the row; nyaa not serving us (403) leaves it retryable')
+    // A cascade recorded before then that ended `nyaa_unavailable` is still an undecided row; the report flags it given a verdict.
+    const recordedDeferral = { ...forbidden, status: 'no_result', strictReplay: { ...forbidden.strictReplay, cascade: { pick: { deferred: 'nyaa_unavailable' } } } }
+    assert.deepEqual(answerDrivenUndecidedRowIssues(recordedDeferral), ['cascade_nyaa_unavailable_row_decided'],
+      'the report flags a recorded deferral given a verdict')
+    console.log('  nyaa refusing a query (404) is a stored answer that decides the row; nyaa not serving us (403) holds no pick, the row stays retryable')
   }
   console.log(`strict-replay selftest passed (${asked.length} scripted answers; v4 receipts: ${announceReceipts.length})`)
 } finally {

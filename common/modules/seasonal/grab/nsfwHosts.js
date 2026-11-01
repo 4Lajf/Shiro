@@ -130,7 +130,9 @@ export const HOST_LABELS = {
   sukebei: 'Sukebei',
   amenzb: 'ameNZB',
   aninzb: 'aniNZB',
-  newznab: 'Usenet indexers'
+  newznab: 'Usenet indexers',
+  // Not a searched host: the release index's rows join after the waves (cascadeSearch's `withReleaseIndexRows`); named in outages.
+  releaseindex: 'Release index'
 }
 
 /** @param {string} host */
