@@ -2140,19 +2140,29 @@ const EXTRA_KIND_LABEL = '(?:OVA|OAD|OAV|ONA|Specials?|SP)'
  * `Kuma Miko OVAs`, `Danchigai - OVA`), where that parent relates no other extra out by the torrent (`extras`, known): what
  * `parentPackLoneExtra` reads in the parent's pack, read in any torrent. Nothing else answers to the parent's name: no other related
  * work bears it, and the shared-name index has no work for it but the parent and the extra. No words after the number name another
- * video of it (a digest, a preview). Its doubts of whose name it bears and which extra it is (`PARENT_PACK_SETTLES`, an extra's marker)
- * are settled; any conflict or other doubt stays. Returns the settled verification, else null.
+ * video of it (a digest, a preview), and the torrent's videos so named are the extra's run: a one-episode extra's alone, a longer one's
+ * numbering within its count (`Special 01` beside `Special 02` and `03` is no one-episode special; `Special 01..09` no 8-episode
+ * run). Its doubts of whose name it bears and which extra it is (`PARENT_PACK_SETTLES`, an extra's marker) are settled; any conflict or
+ * other doubt stays. Returns the settled verification, else null.
  */
-function parentHeadKindFile (target, verification, path, published) {
+function parentHeadKindFile (target, verification, path, published, paths = [path]) {
   const count = Number(target?.episodes)
   const wanted = Number(target?.nextEpisode)
   if (!verification || !targetIsExtra(target) || !(wanted >= 1 && wanted <= count)) return null
   const parents = relatedOf(target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
   if (parents.length !== 1 || !Array.isArray(parents[0].extras)) return null
   if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published))) return null
+  const start = instantMs(target?.startAirDate)
+  if (start != null && published != null && published < start - DAY_MS) return null
+  const labelled = (file) => new RegExp(`^(.*?)[\\s_.-]+${EXTRA_KIND_LABEL}(?:[\\s_.-]*#?\\s*0*(\\d{1,3})(?:v\\d)?)?(?=[\\s_.\\])[(-]|$)`, 'i')
+    .exec(leafName(file).replace(/^(?:\s*\[[^\]]*\]\s*)+/, ''))
   const leaf = leafName(path).replace(/^(?:\s*\[[^\]]*\]\s*)+/, '')
-  const match = new RegExp(`^(.*?)[\\s_.-]+${EXTRA_KIND_LABEL}(?:[\\s_.-]*#?\\s*0*(\\d{1,3})(?:v\\d)?)?(?=[\\s_.\\])[(-]|$)`, 'i').exec(leaf)
+  const match = labelled(path)
   if (!match) return null
+  // The torrent's videos named so: the extra's run, within its count.
+  const run = paths.filter((other) => isDeliveryVideoPath(other)).map(labelled)
+    .filter((other) => other && foldAlnum(other[1].replace(/[\s_.-]+$/, '')) === foldAlnum(match[1].replace(/[\s_.-]+$/, '')))
+  if (count === 1 ? run.length > 1 : run.some((other) => other[2] != null && Number(other[2]) > count) || run.length > count) return null
   const stated = match[2] == null ? null : Number(match[2])
   if (stated == null ? count !== 1 : stated !== wanted) return null
   const rest = leaf.slice(match.index + match[0].length).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[_.]/g, ' ')
@@ -6723,7 +6733,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
     const slotProven = !!parentSlot?.parentSlot
     // The one selected video named by the extra's parent and an extra's kind word, the parent having no other extra (`parentHeadKindFile`).
     const headKind = !baseNamed && !parentPackExtra && !parentSlot && video && selectedFileIndexes.length === 1 && !wholePackFallback &&
-      !usedFileIndexHint && verification?.verdict !== 'verified' && parentHeadKindFile(originalTarget, verification, file.path, publishedAt)
+      !usedFileIndexHint && verification?.verdict !== 'verified' && parentHeadKindFile(originalTarget, verification, file.path, publishedAt, paths)
     if (headKind) verification = headKind
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),
       ...(parentPackExtra || slotProven ? { parentPackExtra: true } : {}), ...(slotProven ? { parentSlot: true } : {}),
