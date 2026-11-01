@@ -217,6 +217,24 @@ export function splitUsenetRows (rows) {
   return { usenet: list.filter(isUsenet), torrents: list.filter((r) => !isUsenet(r)) }
 }
 
+/**
+ * The route a click on a modal row downloads by: `'nzb'` or `'torrent'` (owner 2026-11-01: "make a setting that would allow
+ * for default setting to download from NZB or torrent"; right-click picks the other). The setting is the one AutoGrab's
+ * tie-break reads (`usenet.preferDelivery`), so the modal and AutoGrab never prefer different routes. An NZB row is Usenet; a
+ * torrent with no Usenet copy, or with Usenet unable to download, is a torrent. Otherwise: "Prefer Usenet" takes the NZB,
+ * "Prefer torrent" the torrent, and "Auto" the torrent while its swarm is alive and the NZB when it is dead.
+ * @param {any} row
+ * @param {{ usenetReady?: boolean, prefer?: string, alive?: boolean }} [opts]
+ * @returns {'nzb' | 'torrent'}
+ */
+export function modalDeliveryRoute (row, opts = {}) {
+  if (row?.kind === 'nzb') return 'nzb'
+  if (!row?.nzbUrl || !opts.usenetReady) return 'torrent'
+  if (opts.prefer === 'usenet') return 'nzb'
+  if (opts.prefer === 'torrent') return 'torrent'
+  return opts.alive === false ? 'nzb' : 'torrent'
+}
+
 /** How long a seeder count the user checked by hand stands in for the listing's missing one. */
 export const SEEDER_CHECK_TTL_MS = 24 * 60 * 60 * 1000
 const SEEDER_CHECKS_KEY = 'shiru:seederChecks'

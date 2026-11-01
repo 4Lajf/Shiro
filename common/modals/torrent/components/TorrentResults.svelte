@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
@@ -1211,8 +1211,29 @@
     close()
   }
 
-  /** @param {import('../../../../extensions').TorrentResult} result */
-  function queue (result) {
+  /**
+   * The route a click on a row downloads by: the delivery setting AutoGrab's tie-break reads (`modalDeliveryRoute`). Right-click
+   * on a card picks either route explicitly (owner 2026-11-01).
+   */
+  $: routeOf = (/** @type {any} */ result) => modalDeliveryRoute(result, {
+    usenetReady: usenetConfigured,
+    prefer: $settings.seasonal?.usenet?.preferDelivery,
+    alive: aliveRank(result) > 0
+  })
+
+  /**
+   * @param {import('../../../../extensions').TorrentResult} result
+   * @param {'torrent' | 'nzb'} [route] the card's right-click choice; a click takes the delivery setting's route
+   */
+  function queue (result, route = routeOf(result)) {
+    if (route === 'nzb' && result?.kind !== 'nzb') {
+      if (!usenetConfigured) {
+        toast.warning('Usenet not set up', { description: 'Set up Usenet under Settings → Seasonal → Usenet to download over NZB.' })
+        return
+      }
+      queueNzb(result)
+      return
+    }
     if (result?.usenetUnconfigured || (result?.kind === 'nzb' && !$settings.seasonal?.usenet?.enabled)) {
       toast.warning('Usenet not configured', {
         description: 'Enable Seasonal → Usenet archives and set a download client to use NZB results.'
@@ -1753,7 +1774,7 @@
          pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
          autoplay would take, in its place, never as a separate first card. -->
     {#each filterResults(lookup, searchText) as result}
-      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
+      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
     {/each}
     {#if queries}
       {#await queries then queries}
@@ -1795,9 +1816,9 @@
         {/if}
         {#each filterResults(lookupUsenet, searchText) as result}
           {#if usenetConfigured}
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           {:else}
-            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} /></div>
+            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
           {/if}
         {/each}
       {/if}
@@ -1818,7 +1839,7 @@
         {#each filterResults(lookupForeign, searchText) as result}
           <div class='foreign-row'>
             <span class='lang-badge'>{result.languageLabel || 'Non-English'}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           </div>
         {/each}
       {/if}
@@ -1833,7 +1854,7 @@
           Shiru <strong>could not prove</strong> these are this episode, and AutoGrab never downloads them. Some look right by their title but their files did not prove the episode; others only share title words (wrong season or episode, naming drift). The badge says why. Check carefully before downloading.
         </p>
         {#each filterResults(lookupPossible, searchText) as result}
-          <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
+          <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
@@ -1847,7 +1868,7 @@
           Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
         </p>
         {#each filterResults(lookupUnconfirmed, searchText) as result}
-          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
@@ -1860,7 +1881,7 @@
       </p>
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
-          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
             <button type='button' class='btn btn-sm mr-10' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
             {#if result.seedersCheckedAt}
@@ -1879,7 +1900,7 @@
       </button>
       {#if viewDead}
         {#each filterResults(lookupDead, searchText) as result}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} /></div>
+          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
         {/each}
       {/if}
     {/if}

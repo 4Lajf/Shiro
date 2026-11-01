@@ -55,6 +55,8 @@ export function hoverTip (node, param) {
 
   function show (x, y) {
     if (!text || tip) return
+    // A title tip drawn by `installTitleTips` gives way to this one.
+    for (const other of document.querySelectorAll('.shiru-hover-tip[data-shiru-global-tip]')) other.remove()
     tip = document.createElement('div')
     tip.className = 'shiru-hover-tip'
     tip.setAttribute('role', 'tooltip')
@@ -99,5 +101,124 @@ export function hoverTip (node, param) {
       node.removeEventListener('pointerleave', hide)
       node.removeEventListener('pointerdown', hide)
     }
+  }
+}
+
+/** Marks a tip drawn by `installTitleTips`, so a `hoverTip` action's own tip can replace it. */
+const GLOBAL_TIP = 'data-shiru-global-tip'
+/** Where a `title` goes once the native tooltip is taken away from it. */
+const TITLE_STASH = 'data-shiru-tip'
+
+/**
+ * Every native `title` tooltip in the app, drawn as the styled tip instead (owner 2026-11-01: "remove the native unstyled
+ * tooltips from every point of the app").
+ *
+ * One delegated listener for the whole document rather than an action on each element: a `title` can come from any
+ * component, including ones that set it later. On hover the element's `title` moves to `data-shiru-tip` (so Chromium never
+ * draws its own box) and the same `.shiru-hover-tip` the `hoverTip` action uses appears after a short delay. A `title` a
+ * component writes again later is picked up on the next hover. A `hoverTip` action's tip wins over this one.
+ * @returns {() => void} uninstall
+ */
+export function installTitleTips () {
+  const DELAY = 450
+  const GAP = 8
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null
+  /** @type {HTMLElement | null} */
+  let tip = null
+  /** @type {Element | null} */
+  let owner = null
+  let x = 0
+  let y = 0
+
+  /** @param {Element} el */
+  function textOf (el) {
+    const title = el.getAttribute('title')
+    if (title != null) {
+      if (title.trim()) el.setAttribute(TITLE_STASH, title)
+      el.removeAttribute('title')
+    }
+    return el.getAttribute(TITLE_STASH) || ''
+  }
+
+  function place () {
+    if (!tip) return
+    const rect = tip.getBoundingClientRect()
+    const left = x + GAP + rect.width > window.innerWidth ? x - GAP - rect.width : x + GAP
+    const top = y + GAP + rect.height > window.innerHeight ? y - GAP - rect.height : y + GAP
+    tip.style.left = `${Math.max(GAP, left)}px`
+    tip.style.top = `${Math.max(GAP, top)}px`
+  }
+
+  function show () {
+    timer = null
+    if (!owner || !owner.isConnected) return
+    // An element's own hoverTip is up: it says more than a title does.
+    if (document.querySelector(`.shiru-hover-tip:not([${GLOBAL_TIP}])`)) return
+    const text = owner.getAttribute(TITLE_STASH)
+    if (!text) return
+    tip = document.createElement('div')
+    tip.className = 'shiru-hover-tip'
+    tip.setAttribute('role', 'tooltip')
+    tip.setAttribute(GLOBAL_TIP, '')
+    tip.textContent = text
+    document.body.appendChild(tip)
+    place()
+  }
+
+  function hide () {
+    if (timer) clearTimeout(timer)
+    timer = null
+    tip?.remove()
+    tip = null
+    owner = null
+  }
+
+  /** @param {PointerEvent} e */
+  function onOver (e) {
+    if (e.pointerType === 'touch') return
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null)
+    // Always strip the native title first, even where no tip is shown, so Chromium has nothing to draw.
+    const el = target?.closest(`[title], [${TITLE_STASH}]`) || null
+    if (el && el.hasAttribute('title')) textOf(el)
+    if (el === owner) return
+    hide()
+    if (!el || !el.getAttribute(TITLE_STASH)) return
+    owner = el
+    x = e.clientX
+    y = e.clientY
+    timer = setTimeout(show, DELAY)
+  }
+
+  /** @param {PointerEvent} e */
+  function onMove (e) {
+    x = e.clientX
+    y = e.clientY
+    if (tip) place()
+  }
+
+  /** @param {PointerEvent} e */
+  function onOut (e) {
+    if (!owner) return
+    const to = /** @type {Node | null} */ (e.relatedTarget)
+    if (!to || !owner.contains(to)) hide()
+  }
+
+  document.addEventListener('pointerover', onOver, true)
+  document.addEventListener('pointermove', onMove, true)
+  document.addEventListener('pointerout', onOut, true)
+  document.addEventListener('pointerdown', hide, true)
+  document.addEventListener('wheel', hide, { capture: true, passive: true })
+  document.addEventListener('keydown', hide, true)
+  window.addEventListener('blur', hide)
+  return () => {
+    hide()
+    document.removeEventListener('pointerover', onOver, true)
+    document.removeEventListener('pointermove', onMove, true)
+    document.removeEventListener('pointerout', onOut, true)
+    document.removeEventListener('pointerdown', hide, true)
+    document.removeEventListener('wheel', hide, true)
+    document.removeEventListener('keydown', hide, true)
+    window.removeEventListener('blur', hide)
   }
 }

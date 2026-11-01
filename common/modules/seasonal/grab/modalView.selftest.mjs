@@ -12,7 +12,7 @@ import { isDualAudioRelease, detectSourceClass } from './releaseQuality.js'
 import {
   relaxResolution, modalResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey,
   packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION,
-  splitUsenetRows
+  splitUsenetRows, modalDeliveryRoute
 } from './modalView.js'
 import { detectReleaseLanguage } from '../../anime/releaseLanguage.js'
 
@@ -373,6 +373,19 @@ ok('a torrent sharing its info hash with its own NZB stays a torrent (Tsuihou Sa
   const split = splitUsenetRows([torrent, nzb, unconfigured, lone])
   assert.deepEqual(split.torrents, [torrent, lone])
   assert.deepEqual(split.usenet, [nzb, unconfigured])
+})
+
+ok('a click downloads by the delivery setting; right-click overrides it (owner 2026-11-01)', () => {
+  const both = { kind: 'torrent', nzbUrl: 'https://feed.animetosho.net/nzb/1', seeders: 90 }
+  const torrentOnly = { kind: 'torrent', seeders: 90 }
+  const nzb = { kind: 'nzb', nzbUrl: 'https://x/1' }
+  assert.equal(modalDeliveryRoute(nzb), 'nzb')
+  assert.equal(modalDeliveryRoute(torrentOnly, { usenetReady: true, prefer: 'usenet' }), 'torrent', 'no Usenet copy')
+  assert.equal(modalDeliveryRoute(both, { usenetReady: false, prefer: 'usenet' }), 'torrent', 'Usenet cannot download')
+  assert.equal(modalDeliveryRoute(both, { usenetReady: true, prefer: 'usenet' }), 'nzb')
+  assert.equal(modalDeliveryRoute(both, { usenetReady: true, prefer: 'torrent', alive: false }), 'torrent')
+  assert.equal(modalDeliveryRoute(both, { usenetReady: true, prefer: 'auto', alive: true }), 'torrent', 'auto: a live swarm')
+  assert.equal(modalDeliveryRoute(both, { usenetReady: true, prefer: 'auto', alive: false }), 'nzb', 'auto: a dead swarm')
 })
 
 console.log(`modal view selftest: ${passed} passed`)

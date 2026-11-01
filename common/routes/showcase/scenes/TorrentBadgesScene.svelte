@@ -56,14 +56,15 @@
   /** The reason chip a "Possibly inaccurate" row carries, as TorrentResults builds it. @param {string} why */
   const reasonOf = (why) => ({ badge: possiblyInaccurateBadge(why), why: possiblyInaccurateWhy(why) })
 
-  /** @type {Array<{ group: string, heading: string, chips: string, result: any, type?: string, reason?: any, findLinks?: boolean }>} */
+  /** @type {Array<{ group: string, heading: string, chips: string, result: any, type?: string, reason?: any, findLinks?: boolean, defaultRoute?: string }>} */
   const CASES = [
     // Download route
     { group: 'route', heading: 'Plain torrent, nothing extra', chips: 'resolution only; no LINKS (no release page)', result: row('[Doomdos] Showcase Anime - 03 [1080p]', 'Doomdos') },
     { group: 'route', heading: 'Torrent with its release page', chips: 'LINKS', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [D0EE360D].mkv', 'SubsPlease', { trusted: true, seeders: 286, nyaaUrl }) },
-    { group: 'route', heading: 'Torrent that also has a Usenet copy', chips: 'DIRECT + LINKS', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 85, nyaaUrl, nzbUrl }) },
+    { group: 'route', heading: 'Torrent that also has a Usenet copy', chips: 'LINKS; right-click: torrent (click) or Usenet', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 85, nyaaUrl, nzbUrl }) },
+    { group: 'route', heading: 'Usenet preferred (delivery setting)', chips: 'right-click: Usenet is the click route', defaultRoute: 'nzb', result: row('[SubsPlease] Showcase Anime - 03 (720p) [7E57AB12].mkv', 'SubsPlease', { trusted: true, seeders: 64, nyaaUrl, nzbUrl }) },
     { group: 'route', heading: 'Nothing found yet, can look it up', chips: 'FIND LINKS', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 97 }), findLinks: true },
-    { group: 'route', heading: 'NZB, Usenet ready', chips: 'DIRECT, no seeders', result: row('[Erai-raws] Showcase Anime - 03 [1080p].nzb', 'Erai-raws', { kind: 'nzb', nzbUrl, seeders: null }) },
+    { group: 'route', heading: 'NZB, Usenet ready', chips: 'no seeders; click downloads over Usenet', result: row('[Erai-raws] Showcase Anime - 03 [1080p].nzb', 'Erai-raws', { kind: 'nzb', nzbUrl, seeders: null }) },
     { group: 'route', heading: 'NZB, Usenet not set up', chips: 'no route chip, no seeders (the Usenet section notice explains it)', result: row('[Erai-raws] Showcase Anime - 03 [720p].nzb', 'Erai-raws', { kind: 'nzb', nzbUrl, usenetUnconfigured: true, seeders: null }) },
     // Section chips
     { group: 'sections', heading: 'Best Release', chips: 'Best Release + green border', type: 'best', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [D0EE360D].mkv', 'SubsPlease', { trusted: true, seeders: 286, nyaaUrl }) },
@@ -88,7 +89,7 @@
     { group: 'flags', heading: 'Found by extended search', chips: 'NEW', result: row('[Tsundere-Raws] Showcase Anime - 03 VOSTFR [CR 1080p]', 'Tsundere-Raws', { fromExtended: true, seeders: 6, nyaaUrl }) },
     { group: 'flags', heading: 'No group', chips: 'No Group, nothing else', result: row('Showcase Anime 03 1080p', '', { seeders: 3 }) },
     // Possibly inaccurate (reason chip; hover it for the long reason)
-    { group: 'possible', heading: 'Wrong episode', chips: 'Wrong episode? + DIRECT + LINKS', reason: reasonOf('wrong_episode'), result: row('[Erai-raws] Showcase Anime - 18 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl, nzbUrl, possibleMatch: true }) },
+    { group: 'possible', heading: 'Wrong episode', chips: 'Wrong episode? + LINKS', reason: reasonOf('wrong_episode'), result: row('[Erai-raws] Showcase Anime - 18 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl, nzbUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Wrong season', chips: 'Wrong season?', reason: reasonOf('wrong_season'), result: row('[SubsPlease] Showcase Anime S2 - 03 (1080p) [AB12CD34].mkv', 'SubsPlease', { seeders: 140, nyaaUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Files did not prove it', chips: "Files don't prove this episode", reason: reasonOf('files_unproven'), result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 22, nyaaUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Index name match only', chips: 'Matched by name only, unknown seeders', reason: reasonOf('index_name_only'), result: row('[Doomdos] Showcase Anime - 03 [1080p IQ WEB-DL]', 'Doomdos', { seeders: null, possibleMatch: true }) },
@@ -98,8 +99,8 @@
     { group: 'terms', heading: 'Remux, surround audio', chips: 'Remux, TrueHD 5.1, DTS-HD MA', result: row('[Beatrice-Raws] Showcase Anime 03 [BDRemux 1080p AVC TrueHD 5.1 DTS-HD MA]', 'Beatrice-Raws', { seeders: 9, nyaaUrl }) },
     { group: 'terms', heading: '4K stream', chips: '2160p, HDR, AV1, E-AC-3', result: row('[Doomdos] Showcase Anime - 03 [2160p NF WEB-DL AV1 HDR E-AC-3]', 'Doomdos', { seeders: 7, nyaaUrl }) },
     // Worst case
-    { group: 'worst', heading: 'Every chip at once', chips: 'NZB route + section + fansub + links + curated + best + re-encode + raw disc + pending + terms', type: 'best', result: row('[Kaleido-subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC TrueHD 5.1) [Dual Audio][Multi Sub]', 'Kaleido-subs', { trusted: true, seadex: true, seadexBest: true, remake: true, rawDisc: true, seeders: 0, nyaaUrl, nzbUrl, ladderSection: 'fansub', pendingSection: 'deadResults', fromExtended: true }) },
-    { group: 'worst', heading: 'Pack with every chip', chips: 'batch + per-ep size + only ep + DIRECT + LINKS + Simulcast pick + terms', result: row('[Erai-raws] Showcase Anime (01-12) [1080p CR WEB-DL AVC AAC][MultiSub] (Batch)', 'Erai-raws', { trusted: true, batch: true, episodesCovered: 12, size: 8_400_000_000, seeders: 140, nyaaUrl, nzbUrl, ladderSection: 'ripper' }) }
+    { group: 'worst', heading: 'Every chip at once', chips: 'section + fansub + links + curated + best + re-encode + raw disc + pending + terms', type: 'best', result: row('[Kaleido-subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC TrueHD 5.1) [Dual Audio][Multi Sub]', 'Kaleido-subs', { trusted: true, seadex: true, seadexBest: true, remake: true, rawDisc: true, seeders: 0, nyaaUrl, nzbUrl, ladderSection: 'fansub', pendingSection: 'deadResults', fromExtended: true }) },
+    { group: 'worst', heading: 'Pack with every chip', chips: 'batch + per-ep size + only ep + LINKS + Simulcast pick + terms', result: row('[Erai-raws] Showcase Anime (01-12) [1080p CR WEB-DL AVC AAC][MultiSub] (Batch)', 'Erai-raws', { trusted: true, batch: true, episodesCovered: 12, size: 8_400_000_000, seeders: 140, nyaaUrl, nzbUrl, ladderSection: 'ripper' }) }
   ]
 
   $: shown = state === 'all' ? CASES : CASES.filter((c) => c.group === state)
@@ -114,7 +115,7 @@
 
 <SceneShell
   title='Torrent badges'
-  hint='Real torrent-modal cards with fixture rows, one per chip combination. The caption names the chips each row should show. DIRECT shows as if Usenet were set up.'
+  hint='Real torrent-modal cards with fixture rows, one per chip combination. The caption names the chips each row should show. Right-click a card for its download routes; Usenet acts as if it were set up.'
   states={STATES}
   {state}
   onState={(id) => { state = id }}
@@ -135,11 +136,11 @@
             type={c.type || 'default'}
             reason={c.reason || null}
             play={noop('Play')}
-            queue={noop('Queue')}
+            queue={(result, route) => noop(route === 'nzb' ? 'Usenet download' : route === 'torrent' ? 'Torrent download' : 'Click (default route)')(result)}
+            defaultRoute={c.defaultRoute || 'torrent'}
             openMirrors={noop('LINKS')}
             findLinks={c.findLinks ? findLinks : undefined}
             {scrapeRow}
-            directDownload={noop('DIRECT')}
             usenetReady={!c.result.usenetUnconfigured}
           />
         </div>

@@ -370,6 +370,7 @@
 </script>
 
 <script>
+  import { tick } from 'svelte'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
@@ -381,10 +382,10 @@
 
   /** @type {Function} */
   export let play = () => {}
-  /** @type {Function} Queue for download (default card action) */
+  /** @type {Function} Queue for download (default card action): `queue(result)` takes `defaultRoute`, `queue(result, route)` that route */
   export let queue = null
-  /** @type {((r: any) => void) | null} Take the Usenet route instead of the torrent. */
-  export let directDownload = null
+  /** The route a click downloads by (`modalDeliveryRoute`): 'torrent' or 'nzb'. */
+  export let defaultRoute = 'torrent'
   /** @type {((r: any) => void) | null} Show this release's third-party mirror links. */
   export let openMirrors = null
   /** @type {((r: any) => Promise<void>) | null} Ask AnimeTosho about this one release. */
@@ -477,6 +478,37 @@
     syncScorePeek(e)
   }
 
+  // Right-click menu. Portaled to <body>: the card scales on hover, and a transformed ancestor breaks position: fixed.
+  let menuOpen = false
+  let menuX = 0
+  let menuY = 0
+  /** @type {HTMLElement | null} */
+  let menuEl = null
+  $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
+  $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
+  /** @param {MouseEvent} e */
+  async function openMenu (e) {
+    if (type === 'error') return
+    menuX = e.clientX
+    menuY = e.clientY
+    menuOpen = true
+    await tick()
+    if (!menuEl) return
+    const pad = 8
+    menuX = Math.min(Math.max(pad, menuX), window.innerWidth - menuEl.offsetWidth - pad)
+    menuY = Math.min(Math.max(pad, menuY), window.innerHeight - menuEl.offsetHeight - pad)
+  }
+  /** @param {() => void} action */
+  function fromMenu (action) {
+    menuOpen = false
+    action()
+  }
+  /** @param {HTMLElement} node */
+  function toBody (node) {
+    document.body.appendChild(node)
+    return { destroy () { node.remove() } }
+  }
+
   function onCardActivate () {
     if (type === 'error') return
     if (typeof queue === 'function') queue(result)
@@ -500,6 +532,35 @@
 </script>
 
 <svelte:window on:keydown={onWindowKey} on:keyup={onWindowKey} />
+{#if menuOpen}
+  <div class='route-menu-layer' use:toBody>
+    <button type='button' class='route-menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
+    <div bind:this={menuEl} class='route-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+      {#if hasTorrent}
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
+          <span class='flex-grow-1'>Download as torrent</span>
+          {#if defaultRoute === 'torrent' && hasNzb}<span class='route-default'>default</span>{/if}
+        </button>
+      {/if}
+      {#if hasNzb}
+        <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady} title={usenetReady ? 'Straight from your Usenet provider — no seeders needed' : 'Set up Usenet first: Settings → Seasonal → Usenet'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+          <span class='flex-grow-1'>Download over Usenet (NZB)</span>
+          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if defaultRoute === 'nzb' && hasTorrent}<span class='route-default'>default</span>{/if}
+        </button>
+      {/if}
+      {#if hasTorrent}
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>Stream now</button>
+      {/if}
+      <div class='route-menu-sep' />
+      {#if result.toshoUrl || result.mirrors?.length || pageUrl}
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Other links…</button>
+      {/if}
+      {#if hasTorrent}
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'magnet URL'))}>Copy magnet link</button>
+      {/if}
+    </div>
+  </div>
+{/if}
 <div
   class='card bg-dark p-15 d-flex mx-0 mb-10 mt-0 position-relative rounded-3'
   class:pointer={type !== 'error'}
@@ -510,7 +571,7 @@
   role='button'
   tabindex='0'
   use:click={onCardActivate}
-  on:contextmenu|preventDefault={() => type !== 'error' && copyToClipboard(result.link, 'magnet URL')}
+  on:contextmenu|preventDefault={openMenu}
   on:pointerenter={onCardPointerEnter}
   on:pointermove={onCardPointerMove}
   on:pointerleave={onCardPointerLeave}
@@ -555,7 +616,7 @@
   </div>
   <button type='button' tabindex='-1' class='position-absolute torrent-safe-area top-0 right-0 h-full w-50 bg-transparent border-0 shadow-none not-reactive z-1' class:d-none={type === 'error'} use:click={() => {}}/>
   <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
-    <div class='d-flex w-full'>
+    <div class='d-flex w-full align-items-center'>
       {#if type === 'error'}
         <div class='d-flex align-items-center justify-content-center mr-10 z-1' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'} title='Extension Error'>
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
@@ -595,24 +656,19 @@
       <!-- The row's actions, apart from its labels (owner 2026-11-01: LINKS sat among the chips and the card took its click).
            `torrent-button` keeps the card from activating, as it does for the play button. -->
       {#if type !== 'error'}
-        <div class='d-flex align-items-center ml-auto mr-10 z-1 card-actions gap-5'>
-          <!-- "DIRECT" rather than "NZB": the format is an implementation detail, "straight from a server instead of from
-               peers" is what decides it. Only once Usenet can download: Anime Tosho holds an NZB of nearly every release, so
-               without a download client every row offered a route that cannot work (owner 2026-11-01). -->
-          {#if usenetReady && (result.kind === 'nzb' || result.nzbUrl)}
-            <button
-              type='button'
-              class='torrent-button rounded px-10 py-5 border text-nowrap font-weight-bold d-flex align-items-center action-btn direct-badge'
-              title='Download directly over Usenet — no peers needed, speed does not depend on seeders'
-              on:click|stopPropagation={() => directDownload?.(result)}
-            >
-              DIRECT
-            </button>
+        <div class='d-flex align-items-center ml-auto z-1 card-actions'>
+          {#if result.batch}
+            <div class='d-flex mr-10' title='Batch'><Database size='2.5rem'/></div>
+          {/if}
+          {#if result.source?.icon}
+            <img class='wh-25 mr-10' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
+          {:else if result.source?.managed}
+            <div class='d-flex mr-10' title={result.source.name}><HardDrive size='2.5rem'/></div>
           {/if}
           {#if result.toshoUrl || result.mirrors?.length || pageUrl}
             <button
               type='button'
-              class='torrent-button rounded px-10 py-5 border text-nowrap font-weight-bold d-flex align-items-center action-btn mirror-btn'
+              class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
               title='Other download links for this release: its nyaa / Anime Tosho page and any mirrors found'
               on:click|stopPropagation={() => openMirrors?.(result)}
             >
@@ -624,7 +680,7 @@
                  can easily be absent from both. This asks about this one release directly. -->
             <button
               type='button'
-              class='torrent-button rounded px-10 py-5 border text-nowrap font-weight-bold d-flex align-items-center action-btn find-btn'
+              class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn find-btn'
               title='Look this release up on AnimeTosho for direct download links'
               disabled={finding}
               on:click|stopPropagation={async () => { finding = true; try { await findLinks(result) } finally { finding = false } }}
@@ -632,20 +688,16 @@
               {finding ? 'CHECKING…' : 'FIND LINKS'}
             </button>
           {/if}
-          {#if result.batch}
-            <div class='d-flex ml-10' title='Batch'><Database size='2.5rem'/></div>
+        </div>
+      {:else}
+        <div class='d-flex z-1 ml-auto'>
+          {#if result.source?.icon}
+            <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
+          {:else}
+            <FileQuestion size='2.5rem' />
           {/if}
         </div>
       {/if}
-      <div class='d-flex z-1' class:ml-auto={type === 'error'} >
-        {#if result.source?.icon}
-          <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
-        {:else if result.source?.managed}
-          <HardDrive size='2.5rem'/>
-        {:else}
-          <FileQuestion size='2.5rem' />
-        {/if}
-      </div>
     </div>
     <div
       class='py-5 font-size-14 d-flex align-items-center position-relative'
@@ -711,22 +763,22 @@
           <!-- Why the row is only possibly this episode ("Possibly inaccurate"), as a chip in the row like every other label;
                the longer reason is its tooltip (owner 2026-11-01: uniform spacing, no separate line above the card). -->
           {#if reason?.badge}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center reason-chip' title={reason.why || reason.badge}>{reason.badge}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip reason-chip' title={reason.why || reason.badge}>{reason.badge}</div>
           {/if}
           {#if pendingSectionNote(result)}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center pending-chip' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip pending-chip' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
           {/if}
           {#if sectionLabel}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center section-chip section-{result.ladderSection}' title='Why this release is placed here'>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-chip section-{result.ladderSection}' title='Why this release is placed here'>
               {sectionLabel}
             </div>
           {/if}
           {#if isFansub}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
           {/if}
           {#if result.seadex}
             <div
-              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center seadex-badge'
+              class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge'
               class:seadex-badge-best={result.seadexBest}
               title={result.seadexBest ? 'Curated Best' : 'Curated Alt'}
             >
@@ -744,7 +796,7 @@
           <!-- The card's own type, which the list sets on the row autoplay would take — so the
                badge sits in the row's ladder position rather than on a separate first card. -->
           {#if type === 'best'}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--success-color-very-dim); border-color: var(--success-color-light) !important; color: var(--success-color-light)'>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: var(--success-color-light)'>
               Best Release
             </div>
           {/if}
@@ -754,7 +806,7 @@
                group's release. The field name stays `remake` — it is Nyaa's — but every
                surface that shows it says re-encode. -->
           {#if result.remake}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--danger-color-very-dim); border-color: var(--danger-color) !important; color: var(--danger-color)'>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: var(--danger-color)'>
               re-encode
             </div>
           {/if}
@@ -764,8 +816,8 @@
                of the same show, which also says "BD" in the title. -->
           {#if result.rawDisc}
             <div
-              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center'
-              style='background: var(--warning-color-very-dim); border-color: var(--warning-color) !important; color: var(--warning-color)'
+              class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip'
+              style='--chip: var(--warning-color)'
               title='Whole-disc image (BDMV / ISO / BD50) — not a playable episode encode. AutoGrab will not take this.'
             >
               raw disc
@@ -776,7 +828,7 @@
             {#each terms as term}
               <!-- Colour-coded by kind (owner C10): resolution and service green, codec and
                    bit depth blue, audio and source orange, web source purple. -->
-              <div class='rounded px-15 py-5 bg-very-dark text-nowrap d-flex align-items-center term-chip' style='color: {term.color || "#fff"}; border-color: {term.color || "transparent"}'>
+              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.color || "#fff"}'>
                 {term.text}
               </div>
             {/each}
@@ -883,21 +935,8 @@
   .seadex-mark {
     color: var(--primary-color-light, #3db4f2);
   }
-  .seadex-badge {
-    background: color-mix(in srgb, var(--primary-color, #3db4f2) 18%, transparent);
-    border-color: var(--primary-color-light, #3db4f2) !important;
-    color: var(--primary-color-light, #3db4f2);
-  }
-  .seadex-badge-best {
-    background: color-mix(in srgb, var(--primary-color, #3db4f2) 28%, transparent);
-  }
-  /* Distinct from the amber "not configured" state — this one is a capability, not a
-     warning, so it reads as cool and confident rather than cautionary. */
-  .direct-badge {
-    background: rgba(96, 165, 250, 0.16);
-    border-color: #60a5fa !important;
-    color: #93c5fd;
-  }
+  .seadex-badge { --chip: var(--primary-color-light, #3db4f2); }
+  .chip.seadex-badge-best { background: color-mix(in srgb, var(--chip) 32%, transparent); }
   .seeders-pill {
     font-size: 1.45rem;
     letter-spacing: 0.02em;
@@ -921,19 +960,52 @@
     color: #93c5fd;
     background: rgba(96, 165, 250, 0.16);
   }
-  .term-chip {
-    border: 1px solid transparent;
+  /* Every label chip: a soft fill of its colour and a light tint of it as text, no outline, the size of the LINKS button
+     (owner 2026-11-01). Each chip sets only `--chip`. */
+  .chip {
+    font-size: 1.2rem;
+    line-height: 1;
+    border: 0;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
   /* One colour per ladder section, so the head of the list reads as its sections. */
-  .section-chip { background: rgba(255, 255, 255, 0.06); }
-  .section-recent { border-color: #4ade80 !important; color: #86efac; }
-  .section-seadex { border-color: #3db4f2 !important; color: #7dd3fc; }
-  .section-fansub { border-color: #f472b6 !important; color: #f9a8d4; }
-  .section-disc { border-color: #fb923c !important; color: #fdba74; }
-  .section-ripper { border-color: #a78bfa !important; color: #c4b5fd; }
-  .pending-chip { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.25) !important; color: rgba(255, 255, 255, 0.75); font-weight: 600 !important; }
-  .action-btn { font-size: 1.2rem; line-height: 1; }
-  .reason-chip { background: hsla(35, 60%, 40%, 0.25); border-color: hsla(35, 90%, 60%, 0.8) !important; color: hsla(35, 90%, 72%, 0.95); }
+  .section-recent { --chip: #4ade80; }
+  .section-seadex { --chip: #3db4f2; }
+  .section-fansub { --chip: #f472b6; }
+  .section-disc { --chip: #fb923c; }
+  .section-ripper { --chip: #a78bfa; }
+  .pending-chip { --chip: #9ca3af; font-weight: 600 !important; }
+  .action-btn { --chip: #d1d5db; background: color-mix(in srgb, var(--chip) 28%, transparent); color: #ffffff; cursor: pointer; }
+  .action-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--chip) 40%, transparent); }
+  :global(.route-menu-layer) { position: fixed; inset: 0; z-index: 100000; }
+  :global(.route-menu-backdrop) { position: fixed; inset: 0; background: transparent; border: 0; padding: 0; }
+  :global(.route-menu) {
+    position: fixed;
+    min-width: 24rem;
+    padding: 0.4rem 0;
+    background: var(--dm-card-bg, #1e1e24);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 0.4rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+  :global(.route-menu-item) {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    padding: 0.6rem 1.2rem;
+    font-size: 1.35rem;
+    cursor: pointer;
+  }
+  :global(.route-menu-item:hover:not(:disabled)) { background: rgba(255, 255, 255, 0.08); }
+  :global(.route-menu-item:disabled) { opacity: 0.45; cursor: default; }
+  :global(.route-menu-sep) { height: 1px; margin: 0.35rem 0; background: rgba(255, 255, 255, 0.1); }
+  :global(.route-default) { margin-left: 1.2rem; font-size: 1.1rem; color: rgba(255, 255, 255, 0.5); }
+  .reason-chip { --chip: hsl(35, 90%, 60%); }
   /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
   .primary-metadata {
     flex-shrink: 0;
@@ -943,8 +1015,7 @@
     min-width: 0;
     padding-left: 1rem;
   }
-  .kind-chip { background: rgba(255, 255, 255, 0.04); }
-  .kind-fansub { border-color: #f472b6 !important; color: #f9a8d4; }
+  .kind-fansub { --chip: #f472b6; }
   .seeders-pill .seed-warn {
     font-size: 1.05rem;
     font-weight: 700;

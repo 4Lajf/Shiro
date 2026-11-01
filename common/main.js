@@ -4,6 +4,10 @@ import { cacheReady, migrationStatus } from '@/modules/cache.js'
 import '@/css.css'
 import '@/themes.css'
 import '@/typography.css'
+import { installTitleTips } from '@/modules/lib/hoverTip.js'
+
+// Native title tooltips are drawn as the app's styled tip instead (owner 2026-11-01).
+installTitleTips()
 
 let migration = null
 const unsubscribe = migrationStatus.subscribe(value => {

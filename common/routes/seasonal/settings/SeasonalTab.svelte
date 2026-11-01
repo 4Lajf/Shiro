@@ -732,7 +732,7 @@
       </p>
     {/if}
 
-    <SettingCard title="Prefer delivery" description="Tie-break when the same release ranks equally as torrent and NZB. Ladder / quality still win first.">
+    <SettingCard title="Default download route" description="For a release that exists as both a torrent and an NZB: what a click in the torrent search downloads, and AutoGrab's tie-break when both rank equally (ladder and quality still win first). Right-click a release in the torrent search to take the other route.">
       <select
         class="form-control bg-dark w-200 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
@@ -744,9 +744,9 @@
           persist()
         }}
       >
-        <option value="auto">Auto (healthy magnet if available)</option>
-        <option value="torrent">Prefer torrent</option>
-        <option value="usenet">Prefer Usenet / NZB</option>
+        <option value="auto">Auto (torrent while it has seeders)</option>
+        <option value="torrent">Torrent</option>
+        <option value="usenet">Usenet / NZB</option>
       </select>
     </SettingCard>
 
