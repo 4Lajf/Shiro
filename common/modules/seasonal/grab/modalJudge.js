@@ -37,6 +37,14 @@ const POSSIBLE_REJECT_REASONS = new Set(['no_match', 'wrong_episode', 'wrong_sea
  * shows whenever it has rows; re-dubs lead its near-misses, so the cap never drops them.
  */
 const ALWAYS_SURFACED_REJECT = 'derivative_work'
+/**
+ * Refusals that leave a release's identity undecided rather than judge it another show or episode. The modal and AutoGrab
+ * share one judgement, and the modal hides a release only when that judgement says wrong show or wrong episode (owner,
+ * 2026-10-31); these go to the "Possibly inaccurate" section, uncapped, like AutoGrab's own unproven refusals. Every other
+ * refusal is a judgement: the resolver's `no_match` / `wrong_episode` / `wrong_season` / `wrong_sibling`, and every listing
+ * conflict (`listingContradiction`, the verifier's contradicted verdict).
+ */
+export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias'])
 
 
 
@@ -100,7 +108,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
    * @param {import('./types.js').NyaaItem} item
    * @param {any} [parsed]
    */
-  const noteReject = (reason, item, parsed) => {
+  const noteReject = (rawReason, item, parsed) => {
+    // A listing contradiction names the work it points at (`wrong_sibling:5`, `listingContradiction`); the fold and the counts read
+    // its kind, so a series' film refused by the relations still folds as the near-miss a resolver `wrong_sibling` is.
+    const reason = String(rawReason).split(':')[0]
     const key = reason in skipCounts ? reason : 'other'
     skipCounts[key] = (skipCounts[key] || 0) + 1
     if (rejectSamples.length < LOG_REJECT_SAMPLES) {
@@ -135,8 +146,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       return { item, reject: 'parse' }
     }
 
-    // The one identity judgement the picker asks (`judgeRelease`), with the listing's contradiction alone: the user chooses here.
-    const resolved = await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'modal' })
+    // The one identity judgement the picker asks (`judgeRelease`), with the listing's contradiction alone (the user chooses
+    // here), and the picker's proof outside the name (`rowProof`: the release index, SeaDex's listing of the target's own id, a
+    // file spelling the episode's title), which admits a row its name refuses as the target's episode.
+    const resolved = await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'modal', proof: true })
     if (!resolved.ok) {
       return { item, parsed, reject: resolved.reason || 'no_match' }
     }
@@ -177,6 +190,10 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
     const unproven = unprovenOf(row.item)
     if (unproven) {
       unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason, uncertainties: unproven.record?.uncertainties })
+      continue
+    }
+    if (row.reject && MODAL_IDENTITY_UNPROVEN.has(row.reject)) {
+      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: row.reject })
       continue
     }
     if (row.reject) {

@@ -1,44 +1,18 @@
 import { lastAired, nextAiring, getAniMappings } from '@/modules/anime/anime.js'
-import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
 import { getListLedgerMedia, getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
-import { isAiringOrJustFinished, airingWindowState, episodeAiredAt } from './airing.js'
-import { collectTitleSources, expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
-import {
-  extrasParentMedia,
-  pickEpisodeRules,
-  priorPartOffset,
-  resolveExtrasParentSeasonHint,
-  resolveSeasonHint,
-  resolveTvSlotEpisodeForTarget,
-  targetEpisodeFacts,
-  aniListKeyedMappings,
-  parentSpecialEpisodeTitles,
-  parentSpecialSlot,
-  extrasParentAnidbAid
-} from './episodeMapping.js'
-import { oversizeIdentityFromMedia } from './pick.js'
+import { airingWindowState } from './airing.js'
+import { collectTitleSources } from './titleNormalize.js'
+import { extrasParentMedia, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
-import { benchmarkRelatedTitleSnapshot } from './benchmarkVerifier.js'
+import { buildGrabTarget } from './grabTarget.js'
 import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
-
-/**
- * Preserve only literal anime-relation identities on a grab target: the direct relations, and apart from them
- * (`sequelChain`) the serial sequels of a direct serial sequel the list resolves. The benchmark's own builder
- * (`benchmarkRelatedTitleSnapshot`), less its `nodeType` record: a relation id or format alone cannot tell a franchise
- * head from a separately catalogued work, so a node without titles contributes nothing.
- *
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- * @param {(id: number) => any} resolveMedia
- */
-const relationEvidence = (media, resolveMedia) => Object.fromEntries(Object.entries(benchmarkRelatedTitleSnapshot(media, resolveMedia))
-  .map(([field, relations]) => [field, relations.map(({ nodeType, ...relation }) => relation)]))
 
 /**
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
@@ -55,6 +29,29 @@ function resolveLatestAired (media) {
     aired = media.episodes
   }
   return aired || 0
+}
+
+/**
+ * The newest aired episode, as AutoGrab reads it (`resolveLatestAired`), for a caller that builds its own target context.
+ * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
+ */
+export const latestAiredEpisode = (media) => resolveLatestAired(media)
+
+/**
+ * The user's whole list as the targets read it: the alias-ownership ledger (`listAliasOwnershipIndex`, the same definition
+ * the benchmark probe and report use), every entry whatever its status and every direct anime relation those carry. It
+ * holds no ani.zip titles, which only the queued entries have fetched.
+ * @param {any[]} fallbackMedia read when the list itself cannot be
+ */
+export async function listLedger (fallbackMedia = []) {
+  let ledgerMedia = fallbackMedia
+  try {
+    ledgerMedia = await getListLedgerMedia()
+  } catch (e) {
+    debug('list ledger media failed; ledger falls back to the seasonal entries', e)
+  }
+  const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
+  return { media: ledgerMedia, aliasOwnership }
 }
 
 /**
@@ -151,9 +148,6 @@ export async function buildGrabWorkQueue (opts = {}) {
       debug('ani.zip mappings failed', media.id, e)
     }
 
-    const epRules = pickEpisodeRules(perShow)
-    const mappingTitles = titlesFromAniMappings(mappings)
-
     /** @type {number[]} */
     const episodes = []
     if (forced != null) {
@@ -183,156 +177,33 @@ export async function buildGrabWorkQueue (opts = {}) {
         debug('ani.zip parent mappings failed', extrasParent.id, e)
       }
     }
-    const extrasParentSeasonHint = resolveExtrasParentSeasonHint(media, extrasParentMappings)
-    const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {
-      mappingTitles,
-      localeTitleKeys: localeTitleKeys(mappings)
-    })
-    const { titles, searchQueries } = expandTitleVariants(matchTitles, {
-      forSearch: searchPriority,
-      seasonHint: seasonHint || undefined
-    })
-    const cover = media.coverImage?.extraLarge || media.coverImage?.large || ''
-    const displayTitle = anilistClient.title(media)
-      || media.title?.romaji
-      || media.title?.english
-      || media.title?.userPreferred
-      || searchPriority[0]
-      || String(media.id)
-    const behind = Math.max(0, latestAired - progress)
-    // The catalog's literal titles (the target's `rawSearchTitles`, and the oversized tier's identity gate
-    // `listingVerified`): the expanded `titles` hold parent-series search stems that cannot prove a
-    // release is this entry, and an alias another list entry also owns proves only the shared spelling.
-    const oversizeIdentity = oversizeIdentityFromMedia(media, mappings)
 
     for (const nextEpisode of episodes) {
-      const mediaTitles = [
-        media.title?.romaji,
-        media.title?.english,
-        media.title?.userPreferred,
-        ...(media.synonyms || [])
-      ].filter(Boolean)
-      const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, {
-        resolveMedia,
-        titles: mediaTitles
-      })
-      // The modal search derives the same facts with the same helper (torrentSearch.js).
-      const { seasonHint: epSeasonHint, absoluteEpisode, mappedEpisode, absoluteEpisodePrior, chainEpisodes, episodeAirDate, followingAirDate, startAirDate, mappedSeason, sceneNumbering, episodeTitles, weeklyRelease } = targetEpisodeFacts(media, mappings, nextEpisode, {
-        titles: mediaTitles,
-        priorPartEpisodes,
-        priorChainComplete,
-        seasonHint
-      })
-      const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
-        titles: mediaTitles,
-        format: media.format,
-        episodes: media.episodes
-      })
-      const anidbAid = mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined
-      const anidbEid = anidbEidFromMappings(mappings, nextEpisode) ?? undefined
-
-      targets.push({
-        anilistId: media.id,
-        idMal: media.idMal,
-        titles,
-        searchQueries,
-        // The catalog titles the searches start from, as the benchmark probe sets them (the baseline search's own
-        // catalog titles read them).
-        searchPriority,
-        mappingTitles,
+      targets.push(buildGrabTarget(media, {
+        episode: nextEpisode,
+        mappings,
+        extrasParentMappings,
+        perShow,
+        settings,
         progress,
-        nextEpisode,
         latestAired,
-        behind,
+        displayTitle: anilistClient.title(media),
+        listStatus,
+        resolveMedia,
+        seasonHint,
         // An explicit run-level group wins: a multi-episode download locks to whatever the
         // first episode settled on, so the season does not arrive as a patchwork of groups.
         // Otherwise the unattended lock applies — never `perShow.preferredGroup`, which is
         // the group the user browses the modal with and has nothing to say about what runs
         // unattended.
         preferredGroup: opts.preferredGroup || perShow.autoGrabGroup,
-        // Says which of the two stored preferences applies downstream. `acceptCandidate` and
-        // `groupLadder` are reached from both missions and cannot tell them apart otherwise.
-        groupScope: 'autograb',
-        // Release identity follows the premiere, not the catalog's seasonal bucket.
-        year: Number(media.startDate?.year) || Number(media.seasonYear) || undefined,
-        // Scales AutoGrab size bands (24-min TV ceilings) to this entry's runtime.
-        duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
-        format: media.format || undefined,
-        // How many episodes this entry itself holds. `latestAired` stands in for it while a
-        // work is still airing, but a multi-episode film "Part" needs the declared count to
-        // work out where its episodes sit inside a complete-run pack.
-        episodes: Number(media.episodes) > 0 ? Number(media.episodes) : undefined,
-        enabled: perShow.enabled !== false,
-        resolution: settings.resolution,
-        cover,
-        displayTitle,
-        // The primary romaji and English titles, as the benchmark probe sets them: the verifier reads them as the target's
-        // own primary names (`displayTitle` follows the user's title language).
-        title: media.title?.romaji || undefined,
-        english: media.title?.english || undefined,
-        mappedEpisode: mappedEpisode ?? undefined,
-        absoluteEpisode: absoluteEpisode ?? undefined,
-        absoluteEpisodePrior: absoluteEpisodePrior ?? undefined,
-        // AniList's serial chain count before the entry, where known whole: what a number counted on names.
-        chainEpisodes: chainEpisodes ?? undefined,
-        tvSlotEpisode: tvSlotEpisode ?? undefined,
-        seasonHint: epSeasonHint ?? undefined,
-        extrasParentSeasonHint: extrasParentSeasonHint ?? undefined,
-        anidbAid: Number.isFinite(anidbAid) ? anidbAid : undefined,
-        anidbEid: anidbEid != null ? anidbEid : undefined,
-        // An extra AniDB files under its parent: the parent's id, which AnimeTosho's parent route asks (`extrasParentAnidbAid`).
-        extrasParentAnidbAid: extrasParentAnidbAid(media, mappings, extrasParentMappings) ?? undefined,
-        // Drives the trusted-uploader requirement: it is a rule about unattended grabbing
-        // of currently-airing shows, not about every release the app can reach.
-        airing: isAiringOrJustFinished(media),
-        // When this episode aired in Japan — the clock the group ladder escalates against.
-        // Absent for anything AniList has no schedule node for, which the ladder reads as
-        // "no timing", not as "aired long ago".
-        airedAt: episodeAiredAt(media, nextEpisode) ?? undefined,
-        // When this episode aired (ani.zip) and when the entry premiered (AniList): a release
-        // published clearly before either cannot be it (`benchmarkVerifier`).
-        episodeAirDate: episodeAirDate ?? undefined,
-        // When the episode after it aired: a number stated in the days right after a long gap
-        // may be the group's name for that newer episode (`benchmarkVerifier`).
-        followingAirDate: followingAirDate ?? undefined,
-        startAirDate: startAirDate ?? undefined,
-        // TVDB's numbering of this episode when it runs behind AniList's (an `Episode 0`
-        // AniList counts): `- 12` may then be TVDB's name for the next episode.
-        // The TVDB season of `mappedEpisode`: a pack in that season numbering below it holds earlier entries.
-        mappedSeason: mappedSeason ?? undefined,
-        sceneNumbering: sceneNumbering ?? undefined,
-        // Its ani.zip title and those around it: a line spelling another names that episode. An extra ani.zip files under no AniDB work
-        // of its own reads them off the parent's AniDB special it is (`parentSpecialEpisodeTitles`).
-        episodeTitles: episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, extrasParentMappings, nextEpisode) ?? undefined,
-        // Where TVDB files the extra among its parent's specials, and the parent's season 0 there (`parentSpecialSlot`).
-        parentSpecialSlot: parentSpecialSlot(media, mappings, extrasParentMappings, nextEpisode) ?? undefined,
-        // The numbers a weekly release of it may state and until when it goes out (the airing fingerprint).
-        weeklyRelease: weeklyRelease ?? undefined,
-        nativeTitles: nativeTitlesFor(media, mappings),
-        ...relationEvidence(media, resolveMedia),
-        // The catalog's literal titles, exactly as the benchmark probe builds them: every verifier rule that reads
-        // `rawSearchTitles` (own titles, catalog seasons, generated aliases told apart) then judges what was measured.
-        rawSearchTitles: oversizeIdentity ? oversizeIdentity.rawSearchTitles.slice() : [],
-        oversizeIdentity,
-        mediaIsAdult: !!media.isAdult,
-        mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
-        listStatus: listStatus || undefined,
-        ...epRules
-      })
+        groupScope: 'autograb'
+      }))
     }
   }
 
-  // The alias-ownership ledger (`listAliasOwnershipIndex`, the same definition the benchmark
-  // probe and report use): every entry of the user's list whatever its status, and every
-  // direct anime relation those entries carry. It does not depend on which entries this pass
-  // queued, and it holds no ani.zip titles, which only the queued entries have fetched.
-  let ledgerMedia = entries.map((entry) => entry?.media)
-  try {
-    ledgerMedia = await getListLedgerMedia()
-  } catch (e) {
-    debug('list ledger media failed; ledger falls back to the seasonal entries', e)
-  }
-  const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
+  // It does not depend on which entries this pass queued (`listLedger`).
+  const { aliasOwnership } = await listLedger(entries.map((entry) => entry?.media))
   for (const target of targets) {
     target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles.length ? target.rawSearchTitles : target.titles, aliasOwnership)
   }

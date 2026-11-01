@@ -12,7 +12,9 @@ import { seadexKeyFiles, seadexProvenFileIndex, seadexProvenRow } from './benchm
 import { manifestInspection, classifyDeliveryInspection } from './candidateInspection.js'
 import { rowProof } from './pick.js'
 import { resolveReleaseToTarget } from './resolve.js'
-import { parseReleaseTitle } from '../../anime/anitomyParse.js'
+import { parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
+import { judgeModalResults } from './modalJudge.js'
+import { judgeRelease } from './identity.js'
 
 const fixtures = JSON.parse(fs.readFileSync(new URL('./fixtures/seadexProof.fixtures.json', import.meta.url), 'utf8'))
 const leaf = (path) => String(path).split('/').at(-1)
@@ -152,6 +154,26 @@ assert.deepEqual(seadexKeyFiles(row('gintama', '24be73035c1f'), { ...fixtures.gi
     assert.equal((await resolve(line, pinned, { ...target, mappedSeason: 7 })).ok, true, line)
     assert.equal((await resolve(line, {}, { ...target, mappedSeason: 7 })).ok, false, line)
     assert.equal((await resolve(line, { seadex: true, sourceAnilistId: 20996 }, { ...target, mappedSeason: 7 })).reason, 'wrong_season', line)
+  }
+}
+
+// 4. The search modal admits what the picker's proof admits (`judgeModalResults` runs `rowProof` as `pickAcceptableRelease` does): a
+// SeaDex-proven row its name refuses is listed, and the same row pinned to a related entry's id is not.
+{
+  const settings = { trustedFirst: true, allowRemake: true, groups: [], blacklistGroups: [], resolution: '' }
+  const listedTitles = async (items, target) => (await judgeModalResults(items, target, settings, { usenetOn: false }))
+    .filter((r) => !r.possibleMatch).map((r) => r.title)
+  for (const [name, hash, refusal] of [['gintama', 'd1a495f46245', 'wrong_season'], ['dragonMaidOva', '9a7f498c676f', 'wrong_episode'],
+    ['whiteAlbum2ndSeason', '1ce82c0cab2f', 'wrong_season'], ['kishibeRohanOva', 'c1e12934a236', 'wrong_season']]) {
+    const { target } = fixtures[name]
+    const candidate = { ...row(name, hash), trusted: true, seeders: 5 }
+    // The shared judgement without the proof (`judgeRelease`, the modal's listing contradiction) refuses it: by the resolver or by the
+    // listing verifier, both a refusal of its name.
+    const named = await judgeRelease(candidate, target, applyIndexerMetadata(await parseReleaseTitle(candidate.title), candidate), { listing: 'contradiction' })
+    assert.equal(named.ok, false, `${name} ${hash}: the name refuses it`)
+    assert.equal(named.reason, refusal, `${name} ${hash}`)
+    assert.deepEqual(await listedTitles([candidate], target), [candidate.title], `${name} ${hash}: the modal lists it on SeaDex's proof`)
+    assert.deepEqual(await listedTitles([{ ...candidate, sourceAnilistId: target.anilistId + 1 }], target), [], `${name} ${hash}: pinned to another id`)
   }
 }
 

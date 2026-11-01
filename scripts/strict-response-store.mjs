@@ -221,6 +221,15 @@ function createAnswerIndex () {
   }
 }
 
+/**
+ * Whether `lookup`'s `askAgain` turns a stored entry into a miss: its status is the one asked
+ * again and it was fetched before the retry began.
+ * @param {any} entry @param {{ status: number, before: string } | null} askAgain
+ */
+function askedAgain (entry, askAgain) {
+  return askAgain != null && Number(entry?.status) === Number(askAgain.status) && String(entry?.fetchedAt) < String(askAgain.before)
+}
+
 function bodyPath (dir, sha) {
   return path.join(dir, 'bodies', sha.slice(0, 2), `${sha}.gz`)
 }
@@ -632,10 +641,11 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
     return holder != null && !holder.unreadable && processAlive(Number(holder.pid))
   }
 
-  /** @param {string} key @param {string | null} notBefore @param {string | null} scope */
-  function runHit (key, notBefore = null, scope = null) {
+  /** @param {string} key @param {string | null} notBefore @param {string | null} scope @param {{ status: number, before: string } | null} askAgain */
+  function runHit (key, notBefore = null, scope = null, askAgain = null) {
     const entry = index.get(key, scope)
     if (!entry || (notBefore != null && entry.fetchedAt < notBefore)) return null
+    if (askedAgain(entry, askAgain)) return null
     const bytes = readStoredBody(root, entry.bodySha256)
     if (!bytes || bytes.byteLength !== entry.byteLength) return null
     // An older store may hold a nyaa backend failure kept as an answer: never served (asked again).
@@ -659,16 +669,19 @@ export function openResponseStore ({ dir, lane = 'main', reuseFrom = null, maxRe
      * `scope` (both modes): the row an answer about the present is for. Only that row's own
      * measurement is served (in a pinned run, the source run's measurement for that row), never
      * another row's, so two rows that ask one tracker or one view each replay what they saw.
-     * @param {string} key @param {{ notBefore?: string | null, scope?: string | null }} [opts]
+     * `askAgain` (both modes): an answer with this status fetched before `before` is a miss, so
+     * the network is asked again. The end-of-run transient retry passes it for a stored non-answer
+     * (a magnet swarm's recorded silence) of the row it retries, never for a definitive answer.
+     * @param {string} key @param {{ notBefore?: string | null, scope?: string | null, askAgain?: { status: number, before: string } | null }} [opts]
      * @returns {{ entry: any, bytes: Uint8Array, from: 'run' | 'reuse' } | null}
      */
-    lookup (key, { notBefore = null, scope = null } = {}) {
-      let hit = runHit(key, notBefore, scope)
-      if (!hit) { absorb(); hit = runHit(key, notBefore, scope) }
+    lookup (key, { notBefore = null, scope = null, askAgain = null } = {}) {
+      let hit = runHit(key, notBefore, scope, askAgain)
+      if (!hit) { absorb(); hit = runHit(key, notBefore, scope, askAgain) }
       if (hit) { stats.run++; return { ...hit, from: 'run' } }
       if (!reuse || notBefore != null) return null
       const source = reuse.get(key, scope)
-      if (!source) return null
+      if (!source || askedAgain(source, askAgain)) return null
       const bytes = reuse.readBody(source.bodySha256)
       if (!bytes || bytes.byteLength !== source.byteLength) return null
       if (nyaaBackendErrorAnswer({ status: source.status, bytes })) return null

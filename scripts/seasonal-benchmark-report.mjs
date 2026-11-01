@@ -19,6 +19,7 @@ import os from 'node:os'
 import v8 from 'node:v8'
 import { pathToFileURL } from 'node:url'
 import { STRICT_REEXECUTION_VERSION, strictReexecutionIssues, strictRowReexecutable } from './strict-replay.mjs'
+import { reportTransientRetry } from './strict-transient-retry.mjs'
 import { RESPONSE_STORE_DIRECTORY, readStoredBody } from './strict-response-store.mjs'
 import { sourceDeliveryHealth } from '../electron/src/main/seasonal/providerHealth.js'
 import { tsukihimeRoute, tsukihimeSemantic404, validTsukihimeRouteProof } from './legacy-extended-hosts.mjs'
@@ -7375,6 +7376,8 @@ for (const entry of rowEntries) {
       binary = notPassVerdict('integrity_issue')
     }
     if (row?.strictReplay?.transport?.responseStore?.mode === 'pinned') pinnedReplayRows++
+    // Probed again after the main pass because a magnet swarm did not answer (scripts/strict-transient-retry.mjs).
+    const transientRetry = reportTransientRetry(row)
     // Counted beside NOT PASS, never as PASS: releases the walk refused only for lack of proof. Read
     // only from a walk the replay confirmed: a walk it refused (an integrity issue) proves nothing.
     let possiblyInaccurate = []
@@ -7388,7 +7391,8 @@ for (const entry of rowEntries) {
       verdictGroup: binary.group,
       notPassReason: binary.state === 'NOT_PASS' ? binary.reason : null,
       ...(rowPrivatelyAvailable ? { privatelyAvailable: rowPrivatelyAvailable } : {}),
-      ...(possiblyInaccurate.length ? { possiblyInaccurate } : {}) })
+      ...(possiblyInaccurate.length ? { possiblyInaccurate } : {}),
+      ...(transientRetry ? { transientRetry } : {}) })
     reportProgress('replaying', { completed: summary.rows.length, total: reportEntries.length, id }, summary.rows.length % 25 === 0)
   }
 }
@@ -7432,6 +7436,10 @@ summary.verdicts = {
   possiblyInaccurate: reportVerdictHeadline.possiblyInaccurate,
   possiblyInaccurateByGroup: reportVerdictHeadline.possiblyInaccurateByGroup
 }
+// Rows probed again at the end of the run because a magnet swarm did not answer, and how many of them PASS.
+const transientRetryRows = summary.rows.filter(row => row.transientRetry)
+summary.transientRetry = { retried: transientRetryRows.length, passOnRetry: transientRetryRows.filter(row => row.verdict === 'PASS').length,
+  ids: transientRetryRows.map(row => row.id) }
 // The possibly-inaccurate shows, each with the group it stays in and the releases that put it here.
 summary.possiblyInaccurateShows = summary.rows.filter(row => row.possiblyInaccurate?.length)
   .map(row => ({ id: row.id, format: row.format, verdictGroup: row.verdictGroup, notPassReason: row.notPassReason,
@@ -7564,6 +7572,7 @@ line('  unsupported format MUSIC', summary.counts.excludedUnsupportedMusic)
 line('retryable source-failure rows', summary.counts.unprovenSourceFailures)
 line('retryable nyaa existence-unconfirmed rows', summary.counts.nyaaExistenceUnconfirmed)
 line('retryable metadata-failure rows', summary.counts.unprovenMetadataFailures)
+line('rows retried after a silent magnet swarm', `${summary.transientRetry.retried} (PASS on retry ${summary.transientRetry.passOnRetry})`)
 line('eligible target coverage', formattedRate(summary.metrics.eligibleTargetCoverage))
 line('eligible mapped-target coverage', formattedRate(summary.metrics.eligibleMappedTargetCoverage))
 line('stress-profile selection coverage', formattedRate(summary.metrics.stressProfileSelectionCoverage))

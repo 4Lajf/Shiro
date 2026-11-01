@@ -2,6 +2,7 @@
  * Shared AniList → AniDB / ani.zip id resolution for extensions + AutoGrab.
  */
 import { getAniMappings } from '@/modules/anime/anime.js'
+import { anidbEidFromMappings } from './anidbEid.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:anime:aniIds')
@@ -32,19 +33,7 @@ function getRelation (list, type) {
   return list.find(({ relationType }) => relationType === type)?.node?.id
 }
 
-/**
- * Best-effort AniDB episode id from ani.zip episode map (no AL airdate matching).
- * @param {any} mappings
- * @param {number} episode
- * @returns {number | null}
- */
-export function anidbEidFromMappings (mappings, episode) {
-  const ep = Number(episode)
-  if (!Number.isFinite(ep) || !mappings?.episodes) return null
-  const row = mappings.episodes[ep] || mappings.episodes[String(ep)]
-  const eid = row?.anidbEid ?? row?.anidb_eid
-  return eid != null ? Number(eid) : null
-}
+export { anidbEidFromMappings }
 
 /**
  * @typedef {Object} ResolvedAniIds
