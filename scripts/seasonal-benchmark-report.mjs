@@ -488,11 +488,21 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true },
+  // v65: v64 whose NZB fallback also follows a verified delivery nobody could count; a post its files prove replaces the torrent (owner rule I3).
+  all_content_verified_selection_v65: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, unknownSwarmUsenet: true },
   // v66: v64 whose NZB fallback reads each post's own NZB, recorded as receipts and replayed (spec audit item 10).
   all_content_verified_selection_v66: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true }
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true },
+  // v67: v66 + v65: the NZB fallback reads each post's own NZB and also follows a verified delivery nobody could count.
+  all_content_verified_selection_v67: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -566,7 +576,9 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v38: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v53: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v64: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v66: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v65: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v66: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v67: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -4598,7 +4610,9 @@ async function replayRowUsenetFallback (row, selection, target, cacheEvidence, i
   if (!recorded) return { issues: ['usenet_fallback_record_missing'], certification: null }
   const ledger = selection.deliverySelection
   const replay = row.strictReplay
+  // v65: a verified delivery nobody could count is the one delivered walk the fallback reads (`unknownSwarmDelivery`).
   const walk = usenetFallbackWalk({ reason: ledger ? ledger.reason : selection.reason, sizeBandHold: holdReason,
+    delivered: selection.ok === true ? selection.selected?.infoHash : null,
     attempts: (ledger?.attempts || []).map(attempt => ({ reason: attempt?.reason, infoHash: attempt?.selected?.infoHash })) })
   let items
   try {
@@ -4663,7 +4677,9 @@ async function replayRowUsenetFallback (row, selection, target, cacheEvidence, i
   if (attemptedFetchUrl) return { issues: [`usenet_fallback_unexpected_fetch:${attemptedFetchUrl}`], certification: null }
   if (failure || !result) return { issues: ['usenet_fallback_replay_failed'], certification: null }
   // The row's status agrees with the certificate: a certified delivery is its pass, anything else is not (a deferred row aside).
-  if (!result.issues.length && row.status !== 'unproven_source_failure' &&
+  // v65: after an unmeasured torrent the status is the post's only when the post replaced it; otherwise it is the torrent's.
+  const postDecides = selection.ok !== true || selection.usenetFallback?.screen?.ok === true
+  if (!result.issues.length && postDecides && row.status !== 'unproven_source_failure' &&
       (row.status === 'ok') !== usenetFallbackCertified(selection.usenetFallback)) {
     return { issues: ['usenet_fallback_status_mismatch'], certification: null }
   }
@@ -6834,12 +6850,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v66'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v66'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
@@ -7095,7 +7111,10 @@ for (const entry of rowEntries) {
     if (usenet.certification.verdict === 'refused') summary.counts.usenetDeliveryUnproven++
     return 'none'
   }
-  if (selection.ok && Object.hasOwn(selection, 'usenetFallback')) {
+  // v65: a verified delivery nobody could count is followed by the fallback, which a post its files prove replaces it with.
+  const unknownSwarmFollowed = selection.ok && VERIFIED_DELIVERY_PROFILES[selection.policy]?.unknownSwarmUsenet === true &&
+    selection.deliverySelection?.reason === 'verified_delivery_availability_unknown'
+  if (selection.ok && Object.hasOwn(selection, 'usenetFallback') && !unknownSwarmFollowed) {
     // A delivered torrent is never followed, let alone replaced, by an NZB.
     summary.integrity.strictPickerReplayMismatchIds.push(id)
     summary.integrity.strictPickerReplayIssues[String(id)] = ['usenet_fallback_after_delivery']
@@ -7127,6 +7146,24 @@ for (const entry of rowEntries) {
     }
     if (privateOut.records.length) rowPrivatelyAvailable = privateOut.records
     rowWalkConfirmed = true
+    // v65: the unmeasured torrent's fallback must have run; a post it delivered is the row's (certified: PASS via Usenet, else no
+    // pass), and with none the torrent is scored below as before.
+    if (unknownSwarmFollowed) {
+      if (!Object.hasOwn(selection, 'usenetFallback')) {
+        summary.integrity.strictPickerReplayMismatchIds.push(id)
+        summary.integrity.strictPickerReplayIssues[String(id)] = ['usenet_fallback_record_missing']
+        continue
+      }
+      const replaced = selection.usenetFallback?.screen?.ok === true
+      const usenet = await fileUsenetFallback(walk.holdReason ?? null)
+      if (usenet === 'integrity' || usenet === 'certified') continue
+      if (replaced) {
+        if (usenet === 'deferred') continue
+        summary.counts.noSelection++
+        summary.byRank[band].noSelection++
+        continue
+      }
+    }
     if (!selection.ok) {
       const usenet = await fileUsenetFallback(walk.holdReason ?? null)
       if (usenet === 'integrity' || usenet === 'certified') continue

@@ -250,7 +250,7 @@ if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
 const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified,
-  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES } =
+  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES, unknownSwarmDelivery } =
   await import('../../scripts/strict-usenet-fallback.mjs')
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
@@ -572,9 +572,12 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // work's name by the catalog) and every gate asks the one identity judgement (`identity.js`).
 // v53: v52 with v38's identity changes; walk, size policy, NZB fallback, pack-file selection and catalog filing are v52's.
 // v64: v63 with v53's change (one identity judgement for every gate).
+// v65: v64 whose NZB fallback also follows a verified delivery nobody could count (`verified_delivery_availability_unknown`):
+// a Usenet post its own files prove replaces that torrent, and the row is scored on the post (owner rule I3, spec audit item 5).
 // v66: v64 whose NZB fallback reads each post's own NZB, as AutoGrab does (`nzbManifestPending`); every NZB read is a receipt the
 // report rebuilds the post's manifest from (scripts/strict-usenet-fallback.mjs `nzbManifestFetches`, spec audit item 10).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v66'
+// v67: v66 + v65 (one screen that reads each post's own NZB and follows an unmeasured-swarm delivery).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5397,6 +5400,8 @@ function strictProbeOutcomeStatus (sourceHealthy, selection, verifiedDegradedDel
   // v17: so does a Usenet fallback whose NZB nyaa could not vouch for; a certified Usenet delivery is the row's pass.
   if (!selection?.ok && usenetFallbackUnconfirmed(selection?.usenetFallback)) return RETRYABLE_SOURCE_FAILURE_STATUS
   if (!selection?.ok) return usenetFallbackCertified(selection?.usenetFallback) ? 'ok' : 'miss'
+  // v65: an unmeasured torrent a Usenet post replaced is the post's row: certified, or a miss.
+  if (selection.usenetFallback?.screen?.ok === true) return usenetFallbackCertified(selection.usenetFallback) ? 'ok' : 'miss'
   // A fetched manifest with an ambiguous or contradicted identity is complete evidence and
   // therefore terminal. Only absence of the metadata proof is retryable.
   if (selectedMetadataProofNeedsRetry(selection)) return RETRYABLE_METADATA_FAILURE_STATUS
@@ -5627,8 +5632,9 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     }
   })
   const finalAttempt = selection.finalAttemptIndex == null ? attempts.at(-1) : attempts[selection.finalAttemptIndex]
-  // The walk's own view of how it ended, which the report rebuilds from this ledger and its replayed size-band hold.
-  const usenet = selection.ok ? undefined : await fallback(selection)
+  // The walk's own view of how it ended, which the report rebuilds from this ledger and its replayed size-band hold. v65: a
+  // verified delivery nobody could count asks it too (`unknownSwarmDelivery`); a post its files prove replaces the torrent.
+  const usenet = selection.ok && !unknownSwarmDelivery(selection, STRICT_AUTOGRAB_PROFILE_VERSION) ? undefined : await fallback(selection)
   return {
     ...(usenet !== undefined ? { usenetFallback: usenet } : {}),
     candidatePool, initialCascade, ok: selection.ok,
@@ -5708,7 +5714,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v66')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v67')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

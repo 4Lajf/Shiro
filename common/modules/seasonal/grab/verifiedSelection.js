@@ -153,6 +153,8 @@ export const NZB_FALLBACK_DEAD_HASH_VERSION = 'nzb-fallback-v2'
 export const NZB_FALLBACK_FILES_VERSION = 'nzb-fallback-files-v1'
 /** v2's dead-hash lookups with the files screen of `NZB_FALLBACK_FILES_VERSION` (the merged profile). */
 export const NZB_FALLBACK_DEAD_HASH_FILES_VERSION = 'nzb-fallback-v2-files-v1'
+/** That screen also after a verified delivery whose swarm nobody could count (`unknownSwarmUsenet`, owner rule I3; profile v65). */
+export const NZB_FALLBACK_UNKNOWN_SWARM_VERSION = 'nzb-fallback-v2-files-unknown-swarm-v1'
 /**
  * Dead torrents whose Anime Tosho record one fallback asks for. Measured on the 696 dead-swarm shows of integ-1b270bf1: the proven NZB
  * was the first uncovered dead hash for 5 of the 7 shows it reaches, the 2nd and 6th for the others.
@@ -1116,6 +1118,10 @@ const NZB_FALLBACK_ENDINGS = Object.freeze(['no_seeders', 'candidate_pool_exhaus
   'no_acceptable_release', 'no_verified_release', 'repeated_candidate_hash', 'over_size_band'])
 /** Walk outcomes that prove a torrent's files wrong or unsafe, or its listing deleted: an NZB posting it is no copy either. */
 const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsafe_torrent', NYAA_DELETED_REASON, 'not_trusted'])
+/** The walk's delivery of a verified torrent no tracker or peer could count (`unknownFallback` above). */
+export const AVAILABILITY_UNKNOWN_REASON = 'verified_delivery_availability_unknown'
+/** An unmeasured-swarm screen (`unknownSwarmUsenet`) whose post was not proven by its own files: the torrent stays the delivery. */
+export const NZB_NOT_FILE_PROVEN_REASON = 'nzb_not_file_proven'
 
 /**
  * After a torrent walk that delivered nothing, screen the pool's NZB rows as the first pick's screen would (`screenNzbDelivery`):
@@ -1123,12 +1129,20 @@ const NZB_FALLBACK_DISQUALIFYING = Object.freeze(['contradicted_delivery', 'unsa
  * that ran out of deliverable torrents falls back (never one waiting on nyaa or on an in-band torrent still pending), and an NZB
  * posting a torrent the walk proved wrong, unsafe or deleted stays out. Returns the screen's result, or null when nothing applies.
  *
+ * `ledger.unknownSwarmUsenet` (owner rule I3, 2026-10-31: a delivery whose seeders nobody measured is no pass, route it to Usenet):
+ * a walk that delivers a verified torrent no tracker or peer could count (`verified_delivery_availability_unknown`) is screened too,
+ * with that torrent's hash first among the Anime Tosho lookups. Only a post proven by its own files (`usenetFileProof`, the
+ * accepted attempt's `files.verdict`) and trusted (its tracker's mark, or nyaa confirming its listing) replaces the torrent; anything
+ * else ends `nzb_not_file_proven` (or the screen's own ending) with `ok: false`, and the caller delivers the torrent as before.
+ *
  * @param {{ walk: any, items: any[], target: any, settings: any, ledger?: any, confirmExists: Function, fetchListedFiles?: Function | null,
  *   fullPoolResult?: any, picker?: Function, fetchNzbManifest?: Function | null }} opts
  */
 export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
   picker = pickAcceptableRelease, deadHashes = [], lookupHash = null, fetchNzbManifest = null }) {
-  if (!walk || walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))) return null
+  const unknownSwarm = ledger?.unknownSwarmUsenet === true && ledger?.usenetFileProof === true && walk?.ok === true &&
+    walk.reason === AVAILABILITY_UNKNOWN_REASON
+  if (!walk || (!unknownSwarm && (walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))))) return null
   // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it. Through v1 a walk the
   // size preference ended without any hold stayed out too; under `usenetFileProof` no torrent worked there, and a post is sized and
   // ranked by its own files, so only the attempt's hold keeps Usenet out.
@@ -1139,9 +1153,11 @@ export async function screenNzbFallback ({ walk, items, target, settings, ledger
   // screen that asked about any keeps its result, even an empty one: those answers are part of what it decided on.
   // An indexer's NZB of a dead torrent carries no file list of its own: it may join only a screen that reads the NZB's files.
   const ownManifest = ledger?.usenetFileProof === true && typeof fetchNzbManifest === 'function'
+  // The unmeasured torrent's own post is the likeliest copy of the same files: asked first.
+  const unmeasured = unknownSwarm ? String(walk.result?.item?.infoHash || '').toLowerCase() : ''
+  const asked = [...new Set([...(/^[a-f\d]{40}$/.test(unmeasured) ? [unmeasured] : []), ...deadTorrentHashes(deadHashes, walk.attempts)])]
   const lookup = typeof lookupHash === 'function'
-    ? await deadHashNzbRows(items, deadTorrentHashes(deadHashes, walk.attempts).filter((hash) => !disqualified.has(hash)), lookupHash,
-      { ownManifest })
+    ? await deadHashNzbRows(items, asked.filter((hash) => !disqualified.has(hash)), lookupHash, { ownManifest })
     : { asked: 0, rows: [] }
   const added = lookup.rows
   const ended = (/** @type {string} */ reason, /** @type {any} */ terminalResult = null) => lookup.asked
@@ -1158,7 +1174,24 @@ export async function screenNzbFallback ({ walk, items, target, settings, ledger
   // The screened pool holds NZBs only; their torrents' nyaa listings come from the whole pool.
   const screen = await screenNzbDelivery({ items: nzbs, target, settings, initialResult, ledger, confirmExists, fetchListedFiles, picker,
     sourceListings: nzbSourceListings(pool), fetchNzbManifest })
-  return lookup.asked ? { ...screen, added } : screen
+  // An unmeasured torrent is replaced only by a post its own files prove; otherwise it stays the delivery.
+  const kept = unknownSwarm && screen.ok && !nzbFileProven(screen)
+    ? { ...screen, ok: false, reason: NZB_NOT_FILE_PROVEN_REASON, result: null, terminalResult: null }
+    : screen
+  return lookup.asked ? { ...kept, added } : kept
+}
+
+/**
+ * Whether a screen's delivery may replace a verified torrent: a post its own files (or Anime Tosho's list of them) proved, in the
+ * accepted last attempt, and trusted as that torrent is: marked trusted by its tracker, or its nyaa listing confirmed to exist (the
+ * listing rule, listedTrust.js). An untrusted post nobody vouched for never replaces a delivery (Kamen no Maid Guy, 3616, replay
+ * 2026-11-01: an Anime Tosho post with no confirmed listing displaced a verified torrent).
+ */
+function nzbFileProven (screen) {
+  const last = screen?.attempts?.at(-1)
+  const item = screen?.result?.item
+  return !!screen?.ok && item?.kind === 'nzb' && last?.decision === 'accepted' && last.files?.verdict === 'accepted' &&
+    !!item.nzbSelection && (item.trusted === true || last.existence?.verdict === 'exists')
 }
 
 /**

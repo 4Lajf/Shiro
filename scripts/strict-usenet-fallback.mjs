@@ -9,8 +9,14 @@
  * picked no torrent at all (every torrent dead, say) hands the fallback the cascade's own ending, as a walk that never got a
  * candidate: with Usenet on, the app's first pick would have ranked those NZBs against the same dead torrents.
  *
+ * From v65 (owner rule I3, 2026-10-31: seeders nobody measured is no pass, route it to Usenet) the fallback also runs after a walk
+ * that delivered a verified torrent whose swarm no tracker or peer could count (`verified_delivery_availability_unknown`); a post
+ * proven by its files replaces that torrent (the app's `unknownSwarmUsenet`), and the row is scored on the post.
+ *
  * From v66 the screen reads each post's own NZB, as AutoGrab does; every NZB it read is a receipt (`fetchUsenetNzbManifestReceipt`)
  * the replay rebuilds the post's manifest from, and a post its own NZB's files prove is certified on them (`files.source` 'nzb').
+ *
+ * v67 combines them: the screen reads each post's own NZB and also runs after an unmeasured-swarm delivery.
  *
  * The fallback's decision is recorded on the row (`productionSelection.usenetFallback`, `usenetFallbackRecord`) and replayed by the
  * strict report from that record alone (`replayUsenetFallback`): the production screen runs again over the recorded candidate pool,
@@ -29,7 +35,7 @@
  */
 import { createHash } from 'node:crypto'
 import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION, NZB_FALLBACK_DEAD_HASH_VERSION, NZB_FALLBACK_FILES_VERSION,
-  NZB_FALLBACK_DEAD_HASH_FILES_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
+  NZB_FALLBACK_DEAD_HASH_FILES_VERSION, NZB_FALLBACK_UNKNOWN_SWARM_VERSION, AVAILABILITY_UNKNOWN_REASON } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { listedFilesVerdict } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { animetoshoCatalogReferenceUrl, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES } from '../common/modules/seasonal/grab/catalogReference.js'
 import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues, nyaaHashLookupApplies, NYAA_HASH_EXISTENCE_VERSION } from '../common/modules/seasonal/grab/nyaaExistence.js'
@@ -54,6 +60,8 @@ export const USENET_LISTED_FILES_RECEIPT_VERSION = 'usenet-listed-files-v1'
  * report rebuilds every manifest from those receipts with the production code. Screen `nzb-fallback-v2-files-nzb-v1`.
  */
 export const NZB_FALLBACK_NZB_READ_VERSION = 'nzb-fallback-v2-files-nzb-v1'
+/** v67: that screen also after a verified delivery nobody could count (`NZB_FALLBACK_UNKNOWN_SWARM_VERSION`, v65), one screen doing both. */
+export const NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION = 'nzb-fallback-v2-files-nzb-unknown-swarm-v1'
 export const USENET_NZB_MANIFEST_RECEIPT_VERSION = 'usenet-nzb-manifest-v1'
 /** The largest NZB the benchmark reads (a season pack's NZB is a few MB). */
 export const USENET_NZB_MAX_BYTES = 32 * 1024 * 1024
@@ -92,16 +100,28 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v38: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v53: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v64: NZB_FALLBACK_DEAD_HASH_FILES_VERSION,
+  // v65: v64's screen, also after a verified delivery whose swarm nobody could count (owner rule I3).
+  all_content_verified_selection_v65: NZB_FALLBACK_UNKNOWN_SWARM_VERSION,
   // v66: v64's screen reading each post's own NZB, from receipts (spec audit item 10).
-  all_content_verified_selection_v66: NZB_FALLBACK_NZB_READ_VERSION })
+  all_content_verified_selection_v66: NZB_FALLBACK_NZB_READ_VERSION,
+  // v67: v66 + v65, one screen doing both.
+  all_content_verified_selection_v67: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
-  version === NZB_FALLBACK_NZB_READ_VERSION
+  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
 const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
-  version === NZB_FALLBACK_NZB_READ_VERSION
-/** Screens that read each post's own NZB (v66), from the ordered `nzbManifestFetches` receipts. */
-const nzbReadScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_NZB_READ_VERSION
-/** Profiles whose fallback reads each post's own NZB (v66). */
+  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+/** Screens that also run after a verified delivery of an unmeasured swarm (`unknownSwarmUsenet`: v65, v67). */
+const unknownSwarmScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION ||
+  version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+/** Profiles whose fallback also follows an unmeasured-swarm delivery (v65, v67), which a Usenet post its files prove replaces. */
+export const usenetFallbackAfterUnknownSwarm = profileVersion => unknownSwarmScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
+/** Whether a walk is one such delivery, which the profile's fallback screens. */
+export const unknownSwarmDelivery = (walk, profileVersion) => usenetFallbackAfterUnknownSwarm(profileVersion) && walk?.ok === true &&
+  walk.reason === AVAILABILITY_UNKNOWN_REASON
+/** Screens that read each post's own NZB (v66, v67), from the ordered `nzbManifestFetches` receipts. */
+const nzbReadScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+/** Profiles whose fallback reads each post's own NZB (v66, v67). */
 export const usenetFallbackReadsNzb = profileVersion => nzbReadScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 /** Profiles whose fallback asks about the pool's dead torrents (screen v2). */
@@ -131,26 +151,32 @@ export function strictUsenetFallbackSettings (settings) {
  */
 export function strictUsenetFallbackLedger (ledger, screenVersion = NZB_FALLBACK_VERSION) {
   return { ...ledger, nzbFilesPending: true, ...(filesScreen(screenVersion) ? { usenetFileProof: true } : {}),
+    ...(unknownSwarmScreen(screenVersion) ? { unknownSwarmUsenet: true } : {}),
     ...(nzbReadScreen(screenVersion) ? { nzbManifestPending: true } : {}) }
 }
 
 /**
  * What `screenNzbFallback` reads of the walk: its ending, its size-band hold when it ended over_size_band (the one ending the hold
- * decides), and each attempt's reason and hash (an NZB of a torrent proven wrong, unsafe, untrusted or deleted stays out).
- * @param {{ reason: any, sizeBandHold?: any, attempts?: Array<{ reason?: any, infoHash?: any }> }} walk
+ * decides), and each attempt's reason and hash (an NZB of a torrent proven wrong, unsafe, untrusted or deleted stays out). A walk
+ * that delivered a verified torrent nobody could count (`verified_delivery_availability_unknown`, v65) is the one delivered walk it
+ * reads: `ok`, and that torrent's hash (`delivered`), which the screen asks Anime Tosho about first.
+ * @param {{ reason: any, sizeBandHold?: any, attempts?: Array<{ reason?: any, infoHash?: any }>, delivered?: any }} walk
  */
-export function usenetFallbackWalk ({ reason, sizeBandHold = null, attempts = [] }) {
+export function usenetFallbackWalk ({ reason, sizeBandHold = null, attempts = [], delivered = null }) {
+  const unknownSwarm = reason === AVAILABILITY_UNKNOWN_REASON
   return {
-    ok: false,
+    ok: unknownSwarm,
     reason: reason == null ? null : String(reason),
     sizeBandHold: reason === 'over_size_band' ? (sizeBandHold ?? null) : null,
+    ...(unknownSwarm ? { result: { item: { infoHash: String(delivered || '').toLowerCase() || null } } } : {}),
     attempts: attempts.map(attempt => ({ reason: attempt?.reason ?? null,
       result: { item: { infoHash: String(attempt?.infoHash || '').toLowerCase() || null } } }))
   }
 }
 
 /** The recorded view of the walk (`usenetFallbackWalk` without its attempts, which the row's ledger already holds). */
-const walkView = walk => ({ reason: walk.reason, sizeBandHold: walk.sizeBandHold })
+const walkView = walk => ({ reason: walk.reason, sizeBandHold: walk.sizeBandHold,
+  ...(walk.ok ? { delivered: walk.result?.item?.infoHash ?? null } : {}) })
 
 /**
  * The two fields of an NZB row the candidate-pool projection does not keep and the screen reads: the nyaa listing it posts
@@ -366,10 +392,12 @@ export function nzbManifestFromReceipt (receipt, item) {
  */
 export async function runUsenetFallback ({ walk: ran, items, target, settings, ledger, confirmExists, fetchImpl, fullPoolResult,
   deadHashes = null, screenVersion = Array.isArray(deadHashes) ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION }) {
-  // A delivered torrent is never followed, let alone replaced, by an NZB.
-  if (ran?.ok !== false) throw new Error('usenet_fallback_after_delivery')
+  // A delivered torrent is never followed, let alone replaced, by an NZB; from v65 one whose swarm nobody could count is, by a post
+  // its own files prove.
+  const unknownSwarm = ran?.ok === true && unknownSwarmScreen(screenVersion) && ran.reason === AVAILABILITY_UNKNOWN_REASON
+  if (ran?.ok !== false && !unknownSwarm) throw new Error('usenet_fallback_after_delivery')
   // The screen reads the walk only through this view, which the report rebuilds from the row's ledger.
-  const walk = usenetFallbackWalk({ reason: ran.reason, sizeBandHold: ran.sizeBandHold,
+  const walk = usenetFallbackWalk({ reason: ran.reason, sizeBandHold: ran.sizeBandHold, delivered: unknownSwarm ? ran.result?.item?.infoHash : null,
     attempts: (ran.attempts || []).map((/** @type {any} */ attempt) => ({ reason: attempt?.reason, infoHash: attempt?.result?.item?.infoHash ?? attempt?.infoHash })) })
   const listedFilesFetches = []
   const fetchListedFiles = async item => {
