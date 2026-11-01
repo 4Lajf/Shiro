@@ -6,6 +6,7 @@ import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { airingWindowState } from './airing.js'
 import { collectTitleSources } from './titleNormalize.js'
 import { extrasParentMedia, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
+import { addCatalogAliases } from './catalogAliases.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import { buildGrabTarget } from './grabTarget.js'
 import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
@@ -206,6 +207,9 @@ export async function buildGrabWorkQueue (opts = {}) {
   const { aliasOwnership } = await listLedger(entries.map((entry) => entry?.media))
   for (const target of targets) {
     target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles.length ? target.rawSearchTitles : target.titles, aliasOwnership)
+    // Other catalogs' names that name this work and no other (`addCatalogAliases`), after the ledger as the benchmark probe adds
+    // them: matched and proven, never searched (`cascadeSearch` runs on `searchTargetOf`).
+    addCatalogAliases(target)
   }
 
   return targets.sort((a, b) => {

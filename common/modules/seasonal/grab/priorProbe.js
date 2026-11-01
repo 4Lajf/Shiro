@@ -9,6 +9,7 @@ import {
   preferredSearchEpisode
 } from './episodeMapping.js'
 import { groupLadder } from './filters.js'
+import { searchTargetOf } from './catalogAliases.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:priorProbe')
@@ -22,7 +23,8 @@ export function buildPriorProbeQueries (target, settings) {
   const priorSeason = Number(target.nextEpisode) - 1
   if (!Number.isFinite(priorSeason) || priorSeason < 1) return []
 
-  const stem = (target.searchQueries?.length ? target.searchQueries : target.titles)
+  // A query never reads a catalog alias (`searchTargetOf`).
+  const stem = (target.searchQueries?.length ? target.searchQueries : searchTargetOf(target).titles)
     .filter(isLatinSearchable)[0]
   if (!stem) return []
 

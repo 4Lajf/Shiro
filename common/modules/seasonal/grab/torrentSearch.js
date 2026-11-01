@@ -11,6 +11,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getSeasonalSettings } from '../settings.js'
 import { latestAiredEpisode, listLedger } from './workQueue.js'
 import { buildGrabTarget } from './grabTarget.js'
+import { addCatalogAliases } from './catalogAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
@@ -245,6 +246,8 @@ export async function searchNyaaTorrentResults (options) {
   // phase 2 re-runs over the full pool, so the two lists are produced by identical code —
   // a partial list that ranked by different rules would reorder under the user mid-read.
   /** @param {import('./types.js').NyaaItem[]} sourceItems */
+  // Other catalogs' names that name this work and no other (`addCatalogAliases`): matched, never searched.
+  addCatalogAliases(target)
   const buildResults = (sourceItems) => judgeModalResults(sourceItems, target, settings, {
     usenetOn,
     // The two group signals kept apart: what the user last actually took ranks above
