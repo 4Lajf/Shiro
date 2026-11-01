@@ -562,12 +562,16 @@ export function extraParentPack (paths, below, wanted, target) {
 
 // A film's own word in a file name (`Movie 05`, `Film 1-6`, `Gekijouban`, `劇場版`).
 const FILM_WORD = /\b(?:movies?|films?|gekijou?ban)\b|劇場版/i
+// A number a file states as the film's part (`Hashire Melos (1992) - Part 1 (LD)`).
+const FILM_PART_NUMBER = /\b(?:part|pt)\.?\s*(\d{1,2})\b/i
 
 /**
  * Whether file `index` of a film target's torrent is an episode of a series run: it states one plain number, and the torrent's videos
  * of the same name (`packFileBase`) state two numbers or more, none naming itself a film (`[Xrip][Little_Witch_Academia][BDrip][01]`
  * beside `[02]` and `[03]`: the TV series' first BD volume, not the 2013 film). A file naming the film by a word of its kind or by an own
  * title's subtitle (`namesOwnSubtitle`), or in a torrent calling itself films (`Digimon Adventure Tri {Film 1-6 Batch}`), stays the film's.
+ * So does a number the film's own count holds, for a film AniList counts in parts (`Byousoku 5 Centimeter - 02` of its 3), and one
+ * the file states only as its part (`Hashire Melos (1992) - Part 1 (LD)`).
  * @param {string[]} paths the torrent's file paths
  * @param {number} index
  * @param {any} target
@@ -578,7 +582,13 @@ export function seriesRunFileForFilm (paths, index, target, packName = '') {
   const leaf = leafName(paths[index] || '')
   if (FILM_WORD.test(leaf.replace(/[_.]/g, ' ')) || namesOwnSubtitle(leaf, target)) return false
   const stated = (path) => episodesFromFileName(leafName(path))
-  if (stated(paths[index]).length !== 1) return false
+  const own = stated(paths[index])
+  if (own.length !== 1) return false
+  const parts = Number(target?.episodes) || 0
+  if (parts >= 2 && own[0] >= 1 && own[0] <= parts) return false
+  const spaced = leaf.replace(/[_.]/g, ' ')
+  const part = spaced.match(FILM_PART_NUMBER)
+  if (part && Number(part[1]) === own[0] && episodesFromFileName(spaced.replace(FILM_PART_NUMBER, ' ')).length === 0) return false
   const base = packFileBase(paths[index])
   const run = paths.filter((path) => isDeliveryVideoPath(path) && packFileBase(path) === base && !FILM_WORD.test(leafName(path).replace(/[_.]/g, ' ')))
   return new Set(run.flatMap(stated)).size >= 2
