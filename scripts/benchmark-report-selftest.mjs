@@ -3267,8 +3267,8 @@ check('a supplemental receipt cannot be attached to a non-extra target', reportF
 // contradicting one turns it into a contradiction the record must carry, and its bytes are bound to their digest.
 const durationReceipt = (row, minutes) => {
   const record = row.productionSelection.selectedFileVerification
-  const json = JSON.stringify({ info_hash: record.manifest.infoHash, deleted: false,
-    files: record.manifest.files.map(file => ({ filename: file.path, size: file.length, info: { mediainfo: `General\nDuration : ${minutes} min` } })) })
+  const files = record.manifest.files.map(file => ({ filename: file.path, size: file.length, info: { mediainfo: `General\nDuration : ${minutes} min` } }))
+  const json = JSON.stringify({ info_hash: record.manifest.infoHash, deleted: false, files })
   return { version: DURATION_REFERENCE_VERSION, url: animetoshoCatalogReferenceUrl(row.productionSelection.selected), status: 'fetched', json, sha256: sha256(json) }
 }
 const durationFitting = reportFileProof(({ row }) => {
