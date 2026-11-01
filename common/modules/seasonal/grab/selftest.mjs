@@ -3921,6 +3921,35 @@ ok('the modal and AutoGrab share one season-hint policy', () => {
   )
 })
 
+ok('AniList\'s chain, not TVDB, gives a first installment its season (owner spec E4)', () => {
+  // TVDB cuts the run into seasons (key 1 its S01E01, key 30 its S03E05); AniList knows no prequel or parent, so the entry is season 1
+  // throughout. TVDB's number stays the target's `mappedSeason`, read elsewhere as an accepted alternate.
+  const split = { episodes: { 1: { seasonNumber: 1, episodeNumber: 1 }, 30: { seasonNumber: 3, episodeNumber: 5 } } }
+  const show = { id: 3, format: 'TV', episodes: 50, title: { romaji: 'Example Saga' } }
+  const first = { ...show, relations: { edges: [] } }
+  const sequelOnly = { edges: [{ relationType: 'SEQUEL', node: { id: 4, type: 'ANIME', format: 'TV', title: { romaji: 'Example Saga: Next' } } }] }
+  assert.equal(resolveSeasonHint(first, split, 30), 1, 'a split run is AniList\'s season 1')
+  assert.equal(resolveSeasonHint(first, split, 1), 1)
+  assert.equal(resolveSeasonHint({ ...show, relations: sequelOnly }, split, 30), 1, 'a sequel only')
+  // A manga prequel is no installment of the anime.
+  assert.equal(resolveSeasonHint({ ...show, relations: { edges: [{ relationType: 'PREQUEL', node: { id: 5, type: 'MANGA', format: 'MANGA', title: { romaji: 'Prior' } } }] } }, split, 30), 1)
+  // An entry TVDB files under a later season from its first key on keeps TVDB's season: groups number those by it (`[izu] Saint Beast
+  // ... Season 02` for `Saint Beast: Kouin Jojishi Tenshi Tan`, which AniList links to no prequel).
+  assert.equal(resolveSeasonHint(first, { episodes: { 1: { seasonNumber: 3, episodeNumber: 1 } } }, 1), 3, 'filed under a later season from the start')
+  // Any anime prequel or parent: the chain may run through a film or an OVA (`Initial D FOURTH STAGE` after the `Third Stage` film,
+  // `Genshiken 2` after its OVA), which direct edges cannot see past, so TVDB's split stands, as before.
+  for (const relationType of ['PREQUEL', 'PARENT']) {
+    for (const format of ['TV', 'TV_SHORT', 'ONA', 'MOVIE', 'OVA', 'SPECIAL']) {
+      assert.equal(resolveSeasonHint({ ...show, relations: { edges: [{ relationType, node: { id: 6, type: 'ANIME', format, title: { romaji: 'Prior' } } }] } }, split, 30),
+        3, `${relationType} ${format}`)
+    }
+  }
+  // Unknown relations decide nothing: TVDB's stands.
+  assert.equal(resolveSeasonHint(show, split, 30), 3)
+  // A season the title declares still wins over both.
+  assert.equal(resolveSeasonHint({ ...first, title: { romaji: 'Example Saga Season 2' } }, split, 30), 2)
+})
+
 ok('a long official title is also searchable by its first two segments', () => {
   // Phrases match by adjacency, so a three-segment official title matches nothing at
   // all once a namer shortens it — `NARUTO: Soyokazeden - Naruto to Mashin to Mitsu no
