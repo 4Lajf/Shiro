@@ -51,6 +51,12 @@ export const DEFAULT_SEASONAL = {
   allowRemake: true,
   /** Per-host cascade timeout (ms) for torrent search / AutoGrab. */
   hostTimeoutMs: 5000,
+  /**
+   * Base URL of the episode-title service (the release index's `episode-titles` route, `episodeTitleSources.js`): MyAnimeList's
+   * episode titles, which prove a file names the wanted episode where ani.zip has none. Empty = off. Read fail-open
+   * (`episodeTitleClient.js`): a slow or failing service adds no titles and holds nothing up.
+   */
+  episodeTitleSource: '',
   resolution: '1080',
   /**
    * Download size to prefer when committing without the search modal, by per-episode band.

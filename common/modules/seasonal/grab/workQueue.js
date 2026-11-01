@@ -7,6 +7,7 @@ import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule } from
 import { collectTitleSources } from './titleNormalize.js'
 import { extrasParentMedia, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
 import { addCatalogAliases } from './catalogAliases.js'
+import { addSourceEpisodeTitles } from './episodeTitleClient.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import { buildGrabTarget } from './grabTarget.js'
 import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
@@ -195,6 +196,10 @@ export async function buildGrabWorkQueue (opts = {}) {
     // them: matched and proven, never searched (`cascadeSearch` runs on `searchTargetOf`).
     addCatalogAliases(target)
   }
+  // MyAnimeList's titles of each target's episode from the episode-title service, all at once and fail-open
+  // (`addSourceEpisodeTitles`): an absent or slow service adds nothing and holds the pass up by its timeout at most.
+  const episodeTitleSource = String(settings.episodeTitleSource || '').trim()
+  if (episodeTitleSource) await Promise.all(targets.map((target) => addSourceEpisodeTitles(target, { baseUrl: episodeTitleSource })))
 
   return targets.sort((a, b) => {
     if (b.behind !== a.behind) return b.behind - a.behind

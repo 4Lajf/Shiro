@@ -12,6 +12,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { latestAiredEpisode, listLedger } from './workQueue.js'
 import { buildGrabTarget } from './grabTarget.js'
 import { addCatalogAliases } from './catalogAliases.js'
+import { addSourceEpisodeTitles } from './episodeTitleClient.js'
 import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
@@ -248,6 +249,8 @@ export async function searchNyaaTorrentResults (options) {
   /** @param {import('./types.js').NyaaItem[]} sourceItems */
   // Other catalogs' names that name this work and no other (`addCatalogAliases`): matched, never searched.
   addCatalogAliases(target)
+  // MyAnimeList's titles of the episode, fail-open (`addSourceEpisodeTitles`): an absent or slow service adds nothing.
+  if (String(settings.episodeTitleSource || '').trim()) await addSourceEpisodeTitles(target, { baseUrl: String(settings.episodeTitleSource).trim() })
   const buildResults = (sourceItems) => judgeModalResults(sourceItems, target, settings, {
     usenetOn,
     // The two group signals kept apart: what the user last actually took ranks above
