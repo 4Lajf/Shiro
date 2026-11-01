@@ -53,8 +53,7 @@ assert.ok(TRACKER_ATTEMPT_MS < TRACKER_CHECK_DEADLINE_MS)
   const hash = 'ab'.repeat(20)
   let asked = 0
   const failing = async () => { asked++; throw new Error('ETIMEDOUT') }
-  let clock = 0
-  const health = createTrackerHealth({ now: () => clock })
+  const health = createTrackerHealth({ now: () => 0 })
   for (let i = 0; i < TRACKER_OUTAGE_MISSES; i++) {
     const receipt = await fetchSeederScrape([hash], { fetchImpl: failing, health })
     assert.equal(receipt.requests[0].reason, 'fetch_failed')
@@ -99,8 +98,7 @@ const udpImpl = slow => async (host, port, requested) => {
 }
 const httpImpl = async () => { throw new Error('ECONNREFUSED') }
 {
-  let clock = 0
-  const health = createTrackerHealth({ now: () => clock })
+  const health = createTrackerHealth({ now: () => 0 })
   const ask = () => fetchAnnounceScrape(payload, hash, { clientTrackers: [OPENTRACKR, STEALTH], udpImpl: udpImpl(STEALTH), httpImpl, health })
   for (let i = 0; i < TRACKER_OUTAGE_MISSES; i++) await ask()
   assert.equal(health.skip(STEALTH), true)

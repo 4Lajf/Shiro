@@ -174,8 +174,10 @@ function noteTrackers (health, rows) {
  * The breaker a check uses: the caller's, else the process's when the check asks the network itself; a caller that injects
  * its own transport (the strict benchmark replays stored answers through it) gets none, so a stored answer is never skipped.
  */
-const healthFor = (health, httpImpl, udpImpl) => health !== undefined ? health
-  : httpImpl === nativeScrapeGet && udpImpl === udpExchange ? trackerHealth : null
+function healthFor (health, httpImpl, udpImpl) {
+  if (health !== undefined) return health
+  return httpImpl === nativeScrapeGet && udpImpl === udpExchange ? trackerHealth : null
+}
 
 /**
  * Scrape a verified torrent on every allowlisted public tracker it, or the client, announces

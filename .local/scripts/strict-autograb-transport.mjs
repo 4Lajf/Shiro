@@ -1395,6 +1395,18 @@ export function createStrictAutoGrabTransport (opts = {}) {
       // this request going unanswered, so it never decides whether this request is served.
       state.patienceStarted = now()
       const wallEnd = trackerTimed ? state.patienceStarted + STRICT_TRACKER_DEADLINE_MS : Infinity
+      // v74: one more check of this tracker in a row ended without an answer (a missed deadline, a silence, a refusal); the
+      // breaker opens at STRICT_TRACKER_OUTAGE_MISSES, and the outage is noted in the run log once.
+      const noteTrackerMiss = () => {
+        const health = trackerOutages.get(trackerHost) || { misses: 0, until: 0 }
+        health.misses++
+        if (health.misses >= STRICT_TRACKER_OUTAGE_MISSES && health.until <= now()) {
+          health.until = now() + STRICT_TRACKER_OUTAGE_COOLDOWN_MS
+          console.warn(`  [tracker] ${trackerHost}: ${health.misses} checks in a row ended unanswered (deadline ${STRICT_TRACKER_DEADLINE_MS / 1000} s); ` +
+            `noted as an outage, skipped for ${STRICT_TRACKER_OUTAGE_COOLDOWN_MS / 60_000} min (its counts read unknown)`)
+        }
+        trackerOutages.set(trackerHost, health)
+      }
       // v74: the tracker's check ends unanswered (`tracker_deadline`, or `tracker_outage` when skipped): stored like a silence.
       const trackerUnanswered = (reason, attempt, nextDelayMs) => {
         record.unanswered = { reason, patienceMs: STRICT_TRACKER_DEADLINE_MS,
@@ -1407,16 +1419,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           record.finishedAt = new Date(now()).toISOString()
           record.durationMs = Math.max(0, Math.round(now() - state.started))
         }
-        const health = trackerOutages.get(trackerHost) || { misses: 0, until: 0 }
-        if (reason === STRICT_TRACKER_DEADLINE_REASON) {
-          health.misses++
-          if (health.misses >= STRICT_TRACKER_OUTAGE_MISSES && health.until <= now()) {
-            health.until = now() + STRICT_TRACKER_OUTAGE_COOLDOWN_MS
-            console.warn(`  [tracker] ${trackerHost}: ${health.misses} checks in a row missed the ${STRICT_TRACKER_DEADLINE_MS / 1000} s deadline; ` +
-              `noted as an outage, skipped for ${STRICT_TRACKER_OUTAGE_COOLDOWN_MS / 60_000} min (its counts read unknown)`)
-          }
-        }
-        trackerOutages.set(trackerHost, health)
+        if (reason === STRICT_TRACKER_DEADLINE_REASON) noteTrackerMiss()
         const bytes = unansweredBody(last?.error || reason, reason)
         const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
           status: UNANSWERED_STATUS, bytes, attempts: record.attempts.length, fetchedAt: new Date(now()).toISOString(), ...storeScope(storeRequest) })
@@ -1702,6 +1705,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           // silence itself is recorded and stored as this request's outcome (`unanswered`), so a
           // resumed row, a pinned rerun and the re-execution get the same outcome, and a dead
           // tracker cannot defer every row that needs its count.
+          if (trackerTimed) noteTrackerMiss()
           record.unanswered = { reason: refusedOutcome ? STRICT_REFUSED_REASON : REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs,
             elapsedMs: servedMs, nextDelayMs: delay.delayMs }
           finish(attempt)

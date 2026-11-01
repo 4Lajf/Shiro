@@ -606,7 +606,7 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
   }
 })
 
-await ok('R4 / v74: a v4 tracker that answers its second attempt is served; a host back-off pushing it past the check's deadline leaves its count unknown', async () => {
+await ok('R4 / v74: a v4 tracker that answers its second attempt is served; a host back-off pushing it past the deadline of its check leaves its count unknown', async () => {
   const fs = await import('node:fs')
   const os = await import('node:os')
   const path = await import('node:path')
@@ -628,7 +628,7 @@ await ok('R4 / v74: a v4 tracker that answers its second attempt is served; a ho
         pacer.noteOutcome(host, { failed: true })
       }
       const transport = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
-        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms }, trackerOutages: new Map() })
       const store = openResponseStore({ dir })
       transport.useAnswerStore({ store, hostPacer: pacer })
       transport.takeOutOfRunTrace({ rowStart: true, rowId: 1 })
@@ -702,7 +702,7 @@ await ok('F1: a refused tracker is labelled so only after the same 20 s window a
       }
       const before = pacer.stats()[`host:${host}`]?.backoffMs ?? 0
       const transport = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
-        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms }, trackerOutages: new Map() })
       const store = openResponseStore({ dir })
       transport.useAnswerStore({ store, hostPacer: pacer })
       transport.takeOutOfRunTrace({ rowStart: true, rowId: 1 })

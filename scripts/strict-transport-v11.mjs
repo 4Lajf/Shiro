@@ -283,8 +283,9 @@ function trackerUnansweredIssue (request, policy) {
     return 'transport_request_unanswered_invalid'
   }
   if (window.reason === STRICT_TRACKER_OUTAGE_REASON) {
-    return attempts.length === 0 && window.elapsedMs === 0 && window.nextDelayMs === 0 && request.status == null &&
-      request.error === STRICT_TRACKER_OUTAGE_REASON ? null : 'transport_request_unanswered_invalid'
+    const askedNothing = attempts.length === 0 && window.elapsedMs === 0 && window.nextDelayMs === 0 && request.status == null &&
+      request.error === STRICT_TRACKER_OUTAGE_REASON
+    return askedNothing ? null : 'transport_request_unanswered_invalid'
   }
   if (attempts.length > MAX_SERVED_ATTEMPTS || window.elapsedMs + window.nextDelayMs < window.patienceMs ||
       window.elapsedMs < servedChainMs(attempts)) return 'transport_request_unanswered_invalid'

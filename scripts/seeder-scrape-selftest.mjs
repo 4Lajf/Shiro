@@ -294,7 +294,10 @@ assert.equal(terminal.attempts.length, 0)
 const workerSource = readFileSync(new URL('../client/core/webtorrent.js', import.meta.url), 'utf8')
 const workerMethod = workerSource.match(/  async _scrape\([\s\S]*?\n  \}/)?.[0]
 assert.ok(workerMethod)
-const Worker = new Function('fetchSeederScrape', 'fetchSeederScrapeResponse', `return class { ${workerMethod} }`)(fetchSeederScrape, mock([[h1, 4]]))
+// v74: the worker's scrape takes the process's tracker breaker (trackerHealth.js) and its deadline.
+const { createTrackerHealth, TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerKey } = await import('../common/modules/seasonal/grab/trackerHealth.js')
+const Worker = new Function('fetchSeederScrape', 'fetchSeederScrapeResponse', 'trackerHealth', 'TRACKER_ATTEMPT_MS', 'TRACKER_OUTAGE_COOLDOWN_MS', 'trackerKey',
+  `return class { ${workerMethod} }`)(fetchSeederScrape, mock([[h1, 4]]), createTrackerHealth(), TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerKey)
 const worker = new Worker(); let dispatched
 worker.dispatch = (event, detail) => { dispatched = { event, detail } }
 await worker._scrape({ id: 'test', infoHashes: [h1], receipt: true })
