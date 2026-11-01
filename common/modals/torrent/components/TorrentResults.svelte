@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck } from '@/modules/seasonal/grab/modalView.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -227,7 +227,7 @@
    * @param {((row: Result) => boolean) | null} [recent] recognises the release last selected for this episode
    */
   function sortResults(results, sort, trustedFirst = true, wantRes = '', media = null, recent = null) {
-    const empty = { results: [], usenetResults: [], deadResults: [], foreignResults: [], possibleResults: [], unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: 0, wanted: '' } }
+    const empty = { results: [], usenetResults: [], deadResults: [], unmeasuredResults: [], foreignResults: [], possibleResults: [], unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: 0, wanted: '' } }
     if (!results) return empty
     const engine = sortEngineFromSettings(settings.value?.seasonal)
     const rank = rankContext(media, trustedFirst, wantRes)
@@ -245,6 +245,9 @@
       })
       return result
     })
+    // Seeder counts the user checked by hand (owner: "save the new seeders"), for rows whose listing has none or zero.
+    const seederChecks = readSeederChecks()
+    for (const row of parsedRows) applySeederCheck(row, seederChecks)
     /**
      * Resolution: AutoGrab's rule, not a hard filter (owner B4 / C7).
      *
@@ -292,10 +295,16 @@
     const torrents = deduped.filter((r) => !usenetKeys.has(r.hash || r.link || r.nzbUrl || r.title))
       .filter((r) => !foreignKeys.has(r.hash || r.link || r.title))
       .filter((r) => !possibleKeys.has(r.hash || r.link || r.title))
+    /**
+     * "Seeders not confirmed — check manually" (owner, 2026-11-01: "output them but in a different section for user to check
+     * manually maybe they have seeds"): releases AutoGrab's walk verified or a proof stands behind, with no seeder count
+     * (`unmeasuredProven`, modalView.js). Shown whenever it has rows; a hand check above zero moves a row back into the list.
+     */
+    const unmeasured = splitUnmeasuredProven(torrents)
     // `aliveRank` already returns 1 for NZBs — they have no swarm to be dead.
-    const deadResults = torrents.filter((r) => aliveRank(r) === 0)
+    const deadResults = unmeasured.rows.filter((r) => aliveRank(r) === 0)
     const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
-    const visible = torrents.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
+    const visible = unmeasured.rows.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
     const ranked = [...visible].sort((a, b) => {
       if (sort === 'best' || sort === 'seeders' || !sort) return compareModal(a, b, rank)
       // Dead last, then the group the show is being watched in, then SeaDex — the same
@@ -384,6 +393,7 @@
       results: diversified,
       usenetResults: dedupeByIdentity(usenetResults),
       deadResults: dedupeByIdentity(deadResults),
+      unmeasuredResults: dedupeByIdentity(unmeasured.unmeasured),
       foreignResults: dedupeByIdentity(foreignResults),
       possibleResults: dedupeByIdentity(possibleResults),
       unconfirmedResults: copies.unconfirmed,
@@ -733,6 +743,7 @@
 
   $: lookupUsenet = queryResults?.usenetResults
   $: lookupDead = queryResults?.deadResults
+  $: lookupUnmeasured = queryResults?.unmeasuredResults
   $: lookupForeign = queryResults?.foreignResults
   $: lookupPossible = queryResults?.possibleResults
   /**
@@ -774,7 +785,8 @@
       ...(queryResults?.unconfirmedResults || []),
       ...(queryResults?.foreignResults || []),
       ...(queryResults?.possibleResults || []),
-      ...(queryResults?.deadResults || [])
+      ...(queryResults?.deadResults || []),
+      ...(queryResults?.unmeasuredResults || [])
     ]
   }
 
@@ -805,12 +817,18 @@
         if (h) next[h] = Number(row.complete ?? row.seeders ?? 0) || 0
       }
       scrapedSeeders = next
+      // Saved, stamped (owner: "save the new seeders"): the next search of this episode starts from the hand check.
+      const checkedAt = Date.now()
+      saveSeederChecks(Object.fromEntries(hashes.filter((h) => next[h] != null).map((h) => [h, next[h]])), checkedAt)
       // Write the measurement onto the rows themselves: aliveRank, the seeder tier and
       // the dead/alive bucketing all read `seeders`, so storing it beside them would
       // leave a measured-dead torrent sitting in the healthy list.
       for (const row of pool) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
-        if (h && next[h] != null) row.seeders = next[h]
+        if (h && next[h] != null) {
+          row.seeders = next[h]
+          if (hashes.includes(h)) row.seedersCheckedAt = checkedAt
+        }
       }
       // Re-run the buckets now that the counts are real — same arguments the reactive
       // statement uses, so a measured-dead torrent moves into the unseeded fold.
@@ -1033,7 +1051,7 @@
   $: if ($results?.resolved) {
     enrichTopResults(
       `${searchFoldKey}:${$results.torrents?.length || 0}`,
-      [...(lookup || []), ...(lookupDead || [])]
+      [...(lookup || []), ...(lookupDead || []), ...(lookupUnmeasured || [])]
     )
   }
 
@@ -1803,6 +1821,27 @@
           <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
         {/each}
       {/if}
+    {/if}
+    {#if lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
+      <div class='fold-bar fold-unmeasured mb-10 bd-highlight h-50 w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden bg-dark'>
+        <span class='ml-20 text-left text-truncate'>{lookupUnmeasured.length} Seeders not confirmed &mdash; check manually</span>
+      </div>
+      <p class='text-muted font-size-12 px-20 mb-10'>
+        Releases whose files AutoGrab verified, or that a source proves, but whose seeders no tracker could count. They may still have seeds: check each one before downloading.
+      </p>
+      {#each filterResults(lookupUnmeasured, searchText) as result}
+        <div class='unmeasured-row'>
+          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+          <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
+            <button type='button' class='btn btn-sm mr-10' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
+            {#if result.seedersCheckedAt}
+              <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? 0} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
+            {:else}
+              <span>Not checked yet</span>
+            {/if}
+          </div>
+        </div>
+      {/each}
     {/if}
     {#if lookupDead?.length && filterResults(lookupDead, searchText)?.length}
       <button type='button' class='long-button fold-bar fold-dead mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={() => { viewDead = !viewDead }}>
