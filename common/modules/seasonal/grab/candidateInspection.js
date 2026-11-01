@@ -4,6 +4,7 @@ import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalog
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { sizeToBytes } from './rankCandidates.js'
+import { applyDurationVeto, fetchDurationReference, needsDurationReference } from './durationVeto.js'
 
 /**
  * The release a recorded selection describes: its summary over the exact picker input it was
@@ -30,7 +31,15 @@ export function listedCandidate (item, titles) {
  * one. Synchronous and network-free: the inspection below and the strict report's replay of
  * it both call this, so the replay cannot drift from what production decided.
  */
-export function manifestInspection (item, target, manifest, { matchedEpisode = item?.matchedEpisode, catalogReference = null } = {}) {
+export function manifestInspection (item, target, manifest, { matchedEpisode = item?.matchedEpisode, catalogReference = null, durationReference = null } = {}) {
+  const inspection = fileInspection(item, target, manifest, { matchedEpisode, catalogReference })
+  // The selected file's own length, where its exact-hash record states it (durationVeto.js): a veto after every proof.
+  if (!durationReference) return inspection
+  return { ...inspection, verification: applyDurationVeto(inspection.verification, durationReference, item, target, manifest,
+    inspection.delivery.selectedFileIndexes) }
+}
+
+function fileInspection (item, target, manifest, { matchedEpisode, catalogReference }) {
   const options = {
     candidateGuid: item?.guid,
     resolvedEpisode: matchedEpisode,
@@ -266,10 +275,14 @@ export async function inspectCandidateManifest (item, target, manifest, {
   }
   catalogReference = await enrichBaseSeriesMapping(catalogReference, item, target, manifest, { fetchImpl, signal, untimed })
   if (catalogReference) inspection = manifestInspection(item, target, manifest, { matchedEpisode, catalogReference })
+  const durationReference = needsDurationReference(item, target, manifest, inspection.verification, inspection.delivery.selectedFileIndexes)
+    ? await fetchDurationReference(item, catalogReference, { fetchImpl, signal, untimed }) : null
+  if (durationReference) inspection = manifestInspection(item, target, manifest, { matchedEpisode, catalogReference, durationReference })
   const { delivery } = inspection
   return {
     manifest,
     catalogReference,
+    ...(durationReference ? { durationReference } : {}),
     deliveryPlan: delivery.deliveryPlan,
     deliverySelectedFileIndexes: delivery.selectedFileIndexes,
     deliveryWholePackFallback: delivery.wholePackFallback,
