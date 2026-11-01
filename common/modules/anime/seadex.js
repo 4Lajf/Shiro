@@ -116,10 +116,14 @@ export function seadexTorrentsFromResponse (data, anilistId) {
 }
 
 /**
+ * SeaDex's torrents for an AniList id. A failed lookup (an HTTP error, a network error, an answer for another id) with no cached
+ * answer reads as none, unless `reportFailure` is set: then it throws (`SeaDexUnavailableError`), so the search records SeaDex
+ * as a failed source instead of an answer of nothing (owner spec E3). A cached answer still stands in for a failed refresh.
  * @param {number} anilistId
+ * @param {{ reportFailure?: boolean }} [opts]
  * @returns {Promise<SeaDexTorrentMeta[]>}
  */
-export async function fetchSeadexTorrents (anilistId) {
+export async function fetchSeadexTorrents (anilistId, { reportFailure = false } = {}) {
   const id = Number(anilistId)
   if (!Number.isFinite(id) || id <= 0) return []
   if (status.value === 'offline') return []
@@ -137,12 +141,15 @@ export async function fetchSeadexTorrents (anilistId) {
     })
     if (!res?.ok) {
       debug(`SeaDex HTTP ${res?.status} for alID=${id}`)
-      return cached?.torrents || []
+      if (cached) return cached.torrents
+      if (reportFailure) throw new SeaDexUnavailableError(`seadex_http_${res?.status ?? 'none'}`)
+      return []
     }
     const data = await res.json()
     const torrents = seadexTorrentsFromResponse(data, id)
     if (!torrents) {
       debug(`SeaDex identity mismatch for alID=${id}`)
+      if (reportFailure) throw new SeaDexUnavailableError('seadex_identity_mismatch')
       return []
     }
     // A stale continuation must not repopulate an entry that an independent strict replay
@@ -153,9 +160,22 @@ export async function fetchSeadexTorrents (anilistId) {
     debug(`SeaDex alID=${id}: ${torrents.length} public torrents`)
     return torrents
   } catch (e) {
+    if (e instanceof SeaDexUnavailableError) throw e
     debug(`SeaDex fetch failed for alID=${id}`, e?.message || e)
     if (startedAtRevision !== state.revision) return []
-    return cached?.torrents || []
+    if (cached) return cached.torrents
+    if (reportFailure) throw new SeaDexUnavailableError(`seadex_fetch_failed: ${e?.message || e}`)
+    return []
+  }
+}
+
+/** SeaDex could not answer for the id (see `fetchSeadexTorrents`' `reportFailure`). */
+export class SeaDexUnavailableError extends Error {
+  /** @param {string} message */
+  constructor (message) {
+    super(message)
+    this.name = 'SeaDexUnavailableError'
+    this.code = 'SEADEX_UNAVAILABLE'
   }
 }
 

@@ -1353,44 +1353,44 @@ async function fetchHost (host, target, ctx) {
   }
 }
 
+/**
+ * SeaDex's torrents for the target's id as search rows. A failed lookup throws (`reportFailure`), so the wave records SeaDex
+ * `ok: false` with its error instead of an answer of nothing (owner spec E3); the pick still goes ahead on the other hosts (only a
+ * failed nyaa search holds it back).
+ */
 async function fetchSeadexAsItems (target) {
-  try {
-    const torrents = await fetchSeadexTorrents(Number(target.anilistId))
-    const episodes = allowedSearchEpisodes(target)
-    return (torrents || []).map((t) => {
-      const picked = pickSeadexFile(t.files, episodes)
-      const title = picked?.name || `${t.releaseGroup || 'SeaDex'} ${t.infoHash}`
-      // Sized to match that title, never to the whole torrent behind it.
-      const sizeBytes = seadexRowSize(t.files, picked)
-      return {
-        title,
-        link: t.url || (t.infoHash ? `magnet:?xt=urn:btih:${t.infoHash}` : ''),
-        guid: t.infoHash || t.url,
-        pubDate: t.created || '',
-        // Curated index only — no swarm stats. Null (not 0) so aliveRank /
-        // hydrate treat SeaDex-only rows as unmeasured until Nyaa merges or scrape.
-        seeders: null,
-        trusted: true,
-        remake: false,
-        infoHash: String(t.infoHash || '').toLowerCase(),
-        size: sizeBytes > 0 ? sizeBytes : '',
-        kind: 'torrent',
-        host: 'seadex',
-        seadex: true,
-        seadexBest: !!t.isBest,
-        // SeaDex is queried by AniList identity rather than by title. Keep that exact
-        // request identity on every resulting row so an independent benchmark can verify
-        // that a curated candidate came from the target-specific lookup it claims.
-        sourceAnilistId: Number(t.sourceAnilistId),
-        // Every torrent SeaDex lists under that id, by its video files (`seadexKeyFiles` reads which file is the key from it).
-        ...(t.listing?.length ? { sourceFiles: t.listing } : {}),
-        releaseGroup: t.releaseGroup || ''
-      }
-    })
-  } catch (e) {
-    debug('seadex failed', e)
-    return []
-  }
+  const torrents = await fetchSeadexTorrents(Number(target.anilistId), { reportFailure: true })
+  const episodes = allowedSearchEpisodes(target)
+  return (torrents || []).map((t) => {
+    const picked = pickSeadexFile(t.files, episodes)
+    const title = picked?.name || `${t.releaseGroup || 'SeaDex'} ${t.infoHash}`
+    // Sized to match that title, never to the whole torrent behind it.
+    const sizeBytes = seadexRowSize(t.files, picked)
+    return {
+      title,
+      link: t.url || (t.infoHash ? `magnet:?xt=urn:btih:${t.infoHash}` : ''),
+      guid: t.infoHash || t.url,
+      pubDate: t.created || '',
+      // Curated index only — no swarm stats. Null (not 0) so aliveRank /
+      // hydrate treat SeaDex-only rows as unmeasured until Nyaa merges or scrape.
+      seeders: null,
+      trusted: true,
+      remake: false,
+      infoHash: String(t.infoHash || '').toLowerCase(),
+      size: sizeBytes > 0 ? sizeBytes : '',
+      kind: 'torrent',
+      host: 'seadex',
+      seadex: true,
+      seadexBest: !!t.isBest,
+      // SeaDex is queried by AniList identity rather than by title. Keep that exact
+      // request identity on every resulting row so an independent benchmark can verify
+      // that a curated candidate came from the target-specific lookup it claims.
+      sourceAnilistId: Number(t.sourceAnilistId),
+      // Every torrent SeaDex lists under that id, by its video files (`seadexKeyFiles` reads which file is the key from it).
+      ...(t.listing?.length ? { sourceFiles: t.listing } : {}),
+      releaseGroup: t.releaseGroup || ''
+    }
+  })
 }
 
 /**
