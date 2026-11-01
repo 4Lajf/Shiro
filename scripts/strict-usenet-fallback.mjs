@@ -29,7 +29,7 @@ import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VER
   NZB_FALLBACK_DEAD_HASH_FILES_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { listedFilesVerdict } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { animetoshoCatalogReferenceUrl, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES } from '../common/modules/seasonal/grab/catalogReference.js'
-import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues } from '../common/modules/seasonal/grab/nyaaExistence.js'
+import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues, nyaaHashLookupApplies, NYAA_HASH_EXISTENCE_VERSION } from '../common/modules/seasonal/grab/nyaaExistence.js'
 import { nyaaIdentity } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 
@@ -405,8 +405,18 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   // screen's own, each bound to this run and to the listing it names.
   /** @type {Map<string, any>} */
   const receipts = new Map()
+  // Hash-route receipts (a torrent, or an NZB naming no source listing, checked through Anime Tosho's record of its hash), by hash:
+  // each is replayed against the row it gates when the screen asks, since whether Anime Tosho listed that row changes its reading.
+  /** @type {Map<string, any[]>} */
+  const hashReceipts = new Map()
   for (const receipt of [...walkExistence, ...(screenRecord?.attempts || []).map(attempt => attempt?.nyaaExistence)]) {
     if (receipt == null) continue
+    if (isRecord(receipt) && receipt.version === NYAA_HASH_EXISTENCE_VERSION) {
+      if (typeof receipt.infoHash !== 'string') return fail('usenet_existence_receipt_invalid')
+      const held = hashReceipts.get(receipt.infoHash) || []
+      if (!held.some(prior => sameJson(prior, receipt))) hashReceipts.set(receipt.infoHash, [...held, receipt])
+      continue
+    }
     if (!isRecord(receipt) || typeof receipt.url !== 'string') return fail('usenet_existence_receipt_invalid')
     if (receipts.has(receipt.url) && !sameJson(receipts.get(receipt.url), receipt)) return fail('usenet_existence_receipt_conflict')
     const receiptIssues = nyaaExistenceReceiptIssues(receipt, { nyaaUrl: receipt.url }, binding)
@@ -415,7 +425,17 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   }
   const confirmExists = async (/** @type {any} */ item) => {
     const identity = nyaaExistenceIdentity(item)
-    if (!identity) return null
+    if (!identity) {
+      if (!nyaaHashLookupApplies(item)) return null
+      const held = hashReceipts.get(String(item.infoHash || '').toLowerCase()) || []
+      const receipt = held.find(candidate => !nyaaExistenceReceiptIssues(candidate, item, binding).length)
+      if (!receipt) {
+        const issue = held.length ? `usenet_${nyaaExistenceReceiptIssues(held[0], item, binding)[0]}` : 'usenet_existence_receipt_missing'
+        issues.push(issue)
+        throw new Error(issue)
+      }
+      return receipt
+    }
     const receipt = receipts.get(identity.viewUrl)
     if (!receipt) { issues.push('usenet_existence_receipt_missing'); throw new Error('usenet_existence_receipt_missing') }
     return receipt

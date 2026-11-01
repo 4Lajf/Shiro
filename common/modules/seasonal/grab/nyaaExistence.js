@@ -13,8 +13,9 @@
  * in-band release can work, only that it could not be confirmed right now.
  *
  * A torrent that names no nyaa listing (an Anime Tosho row without `nyaaUrl`, a SeaDex row on another
- * tracker) is looked up by its info hash on Anime Tosho, which mirrors nyaa and keeps its record of a
- * torrent after nyaa deletes it (`lookupByHash`, `hashListing`):
+ * tracker), and an NZB that names no source listing but states its torrent's hash, is looked up by that
+ * info hash on Anime Tosho, which mirrors nyaa and keeps its record of a torrent after nyaa deletes it
+ * (`lookupByHash`, `hashListing`):
  *
  *   AT's record names a nyaa listing   → that listing is checked as above
  *   AT's record names another tracker  → never on nyaa: `unlisted`, left to the trust rules
@@ -100,11 +101,15 @@ const infoHashOf = (value) => {
 
 /**
  * Whether the deletion check reaches this row through Anime Tosho's record of its hash: a torrent
- * that names no nyaa listing of its own. An NZB keeps its own rule (`nzbSourceNyaaIdentity`).
+ * that names no nyaa listing of its own, or an NZB that names no source listing (`nzbSourceNyaaIdentity`)
+ * but states the hash of the torrent it posts (an indexer's `info_hash=` answer, an Anime Tosho post of a
+ * torrent with no nyaa id on its row). Such a post is the payload of that torrent, so a listing nyaa deleted
+ * refuses it as it would the torrent (spec audit G1, 2026-11-01). An NZB stating neither stays outside the gate.
  * @param {any} item
  */
 export function nyaaHashLookupApplies (item) {
-  return !!item && item.kind !== 'nzb' && !nyaaIdentity(item)
+  if (!item || nyaaIdentity(item)) return false
+  return item.kind !== 'nzb' || (!nzbSourceNyaaIdentity(item) && infoHashOf(item.infoHash) != null)
 }
 
 /** Anime Tosho's exact-hash record URL (the request `toshoByHash` makes). @param {any} item */
@@ -191,7 +196,8 @@ export function nyaaExistenceAttemptOutcome (receipt) {
  *
  * `request(url)` resolves to `{ status }` (an HTTP answer of any status) or rejects / resolves
  * `{ error }` when no answer arrived. An NZB is checked against the listing it was posted from
- * (`nzbSourceNyaaIdentity`); an NZB without one resolves to `null`, the gate does not apply.
+ * (`nzbSourceNyaaIdentity`); an NZB without one goes through its torrent's hash as below
+ * (`nyaaHashLookupApplies`), and one with no hash either resolves to `null`, the gate does not apply.
  *
  * A torrent with no nyaa listing of its own is looked up by hash first (`lookupByHash(url)`, Anime
  * Tosho's record: `{ status, json }`, or `{ error }` / a rejection when no answer arrived), and its

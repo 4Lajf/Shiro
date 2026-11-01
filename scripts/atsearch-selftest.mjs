@@ -933,7 +933,12 @@ await ok('existence checker: 200 exists, 404/410 deleted, anything else unknown;
   const unlisted = await check({ guid: HASH_B, infoHash: HASH_B, link: `magnet:?xt=urn:btih:${HASH_B}`, host: 'seadex' })
   assert.equal(unlisted.verdict, 'unknown', 'no nyaa identity and no lookup: unconfirmed, not skipped')
   assert.equal(unlisted.error, 'no_hash_lookup')
-  assert.equal(await check({ ...view(1), kind: 'nzb' }), null)
+  // An NZB naming no source listing goes through its torrent's hash the same way (G1, 2026-11-01): unconfirmed without a lookup.
+  const unsourcedNzb = await check({ ...view(1), kind: 'nzb' })
+  assert.equal(unsourcedNzb.verdict, 'unknown')
+  assert.equal(unsourcedNzb.error, 'no_hash_lookup')
+  // Only an NZB stating neither a source nor a hash stays outside the gate.
+  assert.equal(await check({ guid: 'nzb:1', host: 'amenzb', kind: 'nzb', title: 'x' }), null)
   const sukebei = await check({ guid: 'https://cache.animetosho.net/nyaasi-sukebei/view/77', host: 'sukebei' })
   assert.equal(sukebei.url, 'https://sukebei.nyaa.si/view/77')
   // Receipts validate against the candidate they gated, and nothing else.
@@ -944,7 +949,9 @@ await ok('existence checker: 200 exists, 404/410 deleted, anything else unknown;
   assert.deepEqual(existence.nyaaExistenceReceiptIssues(null, view(2)), ['nyaa_existence_receipt_missing'])
   // A listing's receipt cannot stand in for the hash route of a torrent that names none.
   assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { guid: HASH_B, infoHash: HASH_B, host: 'animetosho' }), ['nyaa_existence_receipt_invalid'])
-  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { ...view(2), kind: 'nzb' }), ['nyaa_existence_receipt_unexpected'])
+  // ...nor for an NZB, whose receipt is its torrent's hash route; one stating no hash has no receipt at all.
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { ...view(2), kind: 'nzb' }), ['nyaa_existence_receipt_invalid'])
+  assert.deepEqual(existence.nyaaExistenceReceiptIssues(receipt, { guid: 'nzb:2', host: 'amenzb', kind: 'nzb' }), ['nyaa_existence_receipt_unexpected'])
 })
 
 await ok('Electron nyaaViewStatus: one status-only request to the canonical view URL', async () => {
@@ -1212,12 +1219,26 @@ await ok('NZB fallback: an NZB whose row names no nyaa listing is checked agains
     confirmExists: countingExistence({ 1: 503 }).check, picker: async () => { throw new Error('an unconfirmed NZB is not re-picked') } })
   assert.equal(first.ok, false)
   assert.equal(first.reason, 'existence_unconfirmed')
-  // No torrent of that hash names a listing: nothing to ask, as for a torrent from another tracker.
+  // No torrent of that hash names a listing: the post is checked through Anime Tosho's record of its torrent's hash, as that torrent
+  // would be (G1, 2026-11-01). Another tracker's torrent was never on nyaa: delivered, nyaa never asked.
   const { t3, n3 } = nzbPool
-  const asked = countingExistence({})
-  const other = await screenNzbFallback({ walk: dead, items: [t3, n3], target: nzbTarget, confirmExists: asked.check, picker })
+  const asked = []
+  const otherTracker = existence.createNyaaExistenceChecker({ request: async url => { asked.push(url); return { status: 200 } },
+    lookupByHash: async () => ({ status: 200, json: JSON.stringify({ id: 3, info_hash: '3'.repeat(40), source: 'nekobt', nyaa_id: -3 }) }) })
+  const other = await screenNzbFallback({ walk: dead, items: [t3, n3], target: nzbTarget, confirmExists: otherTracker, picker })
   assert.equal(other.ok, true)
-  assert.deepEqual(asked.asked, [])
+  assert.equal(other.attempts[0].existence.verdict, 'unlisted')
+  assert.deepEqual(asked, [])
+  // The record names a nyaa listing nyaa deleted: refused as the torrent is.
+  const deletedListing = existence.createNyaaExistenceChecker({ request: async () => ({ status: 404 }),
+    lookupByHash: async () => ({ status: 200, json: JSON.stringify({ id: 3, info_hash: '3'.repeat(40), source: 'nyaa', nyaa_id: 33 }) }) })
+  const refused = await screenNzbFallback({ walk: dead, items: [t3, n3], target: nzbTarget, confirmExists: deletedListing, picker })
+  assert.equal(refused.ok, false)
+  assert.deepEqual(refused.attempts.map(a => [a.reason, a.existence?.url]), [['deleted_on_nyaa', 'https://nyaa.si/view/33']])
+  // No lookup, or no answer: the post waits, as an unconfirmed torrent does.
+  const unanswered = await screenNzbFallback({ walk: dead, items: [t3, n3], target: nzbTarget, confirmExists: countingExistence({}).check, picker })
+  assert.equal(unanswered.ok, false)
+  assert.equal(unanswered.reason, 'existence_unconfirmed')
 })
 
 await ok('NZB delivery: a screen ending on a listing refusal ends for that reason, not a deletion', async () => {
@@ -1292,10 +1313,13 @@ await ok('NZB delivery: a deleted English NZB never turns an oversized RAW row i
   assert.equal(ledgers[0]?.fallbackLanguageOversize, undefined, 'without fullPoolResult, initialResult stays the reference')
 })
 
-await ok('NZB delivery: an NZB with no nyaa source and a torrent pick pass through unasked', async () => {
+await ok('NZB delivery: an NZB of another tracker\'s torrent and a torrent pick pass through, nyaa unasked', async () => {
   const { n3, t3, t1 } = nzbPool
   const { asked, check } = countingExistence({})
-  const fromNeko = await screenNzbDelivery({ target: nzbTarget, items: [n3, t3], initialResult: { ok: true, item: n3 }, confirmExists: check })
+  // G1: the post names no nyaa source, so Anime Tosho's record of its torrent's hash is read; it names another tracker.
+  const nekoRecord = existence.createNyaaExistenceChecker({ request: async url => { asked.push(url); return { status: 200 } },
+    lookupByHash: async () => ({ status: 200, json: JSON.stringify({ id: 3, info_hash: '3'.repeat(40), source: 'nekobt', nyaa_id: -3 }) }) })
+  const fromNeko = await screenNzbDelivery({ target: nzbTarget, items: [n3, t3], initialResult: { ok: true, item: n3 }, confirmExists: nekoRecord })
   assert.equal(fromNeko.ok, true)
   assert.equal(fromNeko.result.item, n3)
   const torrent = await screenNzbDelivery({ target: nzbTarget, items: [t1], initialResult: { ok: true, item: t1 }, confirmExists: check })

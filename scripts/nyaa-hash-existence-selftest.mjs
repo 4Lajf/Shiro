@@ -3,7 +3,7 @@
 // tracker, or does not answer; and the strict report replays each receipt against the torrent it gated.
 import assert from 'node:assert/strict'
 import {
-  createNyaaExistenceChecker, nyaaExistenceAttemptOutcome, nyaaExistenceReceiptIssues, nyaaHashLookupUrl,
+  createNyaaExistenceChecker, nyaaExistenceAttemptOutcome, nyaaExistenceReceiptIssues, nyaaHashLookupUrl, nyaaHashLookupApplies,
   NYAA_HASH_EXISTENCE_VERSION, NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON
 } from '../common/modules/seasonal/grab/nyaaExistence.js'
 
@@ -114,21 +114,50 @@ for (const [label, opts, row] of [
   if (row.infoHash) assert.deepEqual(nyaaExistenceReceiptIssues(receipt, row), [], label)
 }
 
-// 6. A row naming its own listing keeps the direct check (no lookup); an NZB without a source stays outside the gate.
+// 6. A row naming its own listing keeps the direct check (no lookup); an NZB naming neither a source nor a hash stays outside
+// the gate.
 {
   const { check, asked } = checker({ record: {} })
   const receipt = await check(nyaaRow)
   assert.equal(receipt.version, 'nyaa-existence-v1')
   assert.deepEqual(asked.tosho, [])
-  assert.equal(await check({ kind: 'nzb', host: 'animetosho', infoHash: HASH }), null)
+  assert.equal(await check({ kind: 'nzb', host: 'amenzb', title: '[G] Show - 01 [1080p]' }), null)
+  assert.equal(nyaaHashLookupApplies({ kind: 'nzb', host: 'animetosho', infoHash: HASH, sourceNyaaUrl: 'https://nyaa.si/view/7' }), false)
   // Recorded runs before the hash route carried no receipt for these rows; that stays readable.
   assert.deepEqual(nyaaExistenceReceiptIssues(null, atRow), [])
   // A run whose profile has the hash route (v46) must carry the receipt.
   const strict = { strictTransportVersion: 'v11', cascadeRunId: 'r', notBefore: '2026-10-31T00:00:00Z', requireHashReceipt: true }
   assert.deepEqual(nyaaExistenceReceiptIssues(null, atRow, strict), ['nyaa_existence_receipt_missing'])
-  assert.deepEqual(nyaaExistenceReceiptIssues(null, { kind: 'nzb', host: 'animetosho', infoHash: HASH }, strict), [])
+  assert.deepEqual(nyaaExistenceReceiptIssues(null, { kind: 'nzb', host: 'amenzb', title: 'x' }, strict), [])
   // A v1 receipt cannot stand in for the hash route.
   assert.deepEqual(nyaaExistenceReceiptIssues(receipt, atRow), ['nyaa_existence_receipt_invalid'])
+}
+
+// 6b. G1 (spec audit 2026-11-01): an NZB naming no source listing but stating its torrent's hash (an indexer's `info_hash=` post,
+// an Anime Tosho post of a torrent whose row named no nyaa id) is checked through that hash, as the torrent would be.
+{
+  const indexerNzb = { kind: 'nzb', host: 'amenzb', infoHash: HASH, title: '[G] Show - 01 [1080p]', nzbUrl: 'https://amenzb.example/getnzb/1' }
+  const atNzb = { kind: 'nzb', host: 'animetosho', animetoshoListed: true, infoHash: HASH, title: '[G] Show - 01 [1080p]' }
+  assert.equal(nyaaHashLookupApplies(indexerNzb), true)
+  // nyaa deleted the listing the record names: refused as the torrent is.
+  const deleted = checker({ record: { id: 1, info_hash: HASH, source: 'nyaa', nyaa_id: 42 }, status: 404 })
+  const gone = await deleted.check(indexerNzb)
+  assert.equal(gone.version, NYAA_HASH_EXISTENCE_VERSION)
+  assert.equal(gone.verdict, 'deleted')
+  assert.deepEqual(deleted.asked.nyaa, ['https://nyaa.si/view/42'])
+  assert.deepEqual(nyaaExistenceAttemptOutcome(gone), { decision: 'rejected', reason: NYAA_DELETED_REASON })
+  assert.deepEqual(nyaaExistenceReceiptIssues(gone, indexerNzb), [])
+  // Another tracker's torrent, or one Anime Tosho never saw, was never on nyaa: an indexer's post of it proceeds to the trust rules.
+  assert.equal(nyaaExistenceAttemptOutcome(await checker({ record: { id: 1, info_hash: HASH, source: 'nekobt', nyaa_id: -1 } }).check(indexerNzb)), null)
+  assert.equal(nyaaExistenceAttemptOutcome(await checker({ record: {} }).check(indexerNzb)), null)
+  // Anime Tosho's own post of a hash it has no record of, or any lookup that does not answer, fails closed.
+  assert.deepEqual(nyaaExistenceAttemptOutcome(await checker({ record: {} }).check(atNzb)), { decision: 'unproven', reason: NYAA_EXISTENCE_UNCONFIRMED_REASON })
+  for (const opts of [{ record: new Error('socket hang up') }, { record: 'http500' }, { record: {}, lookup: false }]) {
+    assert.deepEqual(nyaaExistenceAttemptOutcome(await checker(opts).check(indexerNzb)), { decision: 'unproven', reason: NYAA_EXISTENCE_UNCONFIRMED_REASON })
+  }
+  // A strict run that has the hash route must carry the post's receipt.
+  const strict = { strictTransportVersion: 'v11', cascadeRunId: 'r', notBefore: '2026-10-31T00:00:00Z', requireHashReceipt: true }
+  assert.deepEqual(nyaaExistenceReceiptIssues(null, indexerNzb, strict), ['nyaa_existence_receipt_missing'])
 }
 
 // 7. Bound receipts (strict benchmark) carry the run binding on the hash route too.
