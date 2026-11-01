@@ -706,7 +706,10 @@ async function processTargetBody (target, settings, opts, stats) {
     holdEveryWeaker: true,
     nzbFilesPending: true,
     usenetFileProof: true,
-    nzbManifestPending: true
+    nzbManifestPending: true,
+    // A verified torrent whose swarm nobody could count is replaced by a Usenet post its own files prove (owner rule I3,
+    // verifiedSelection.js `screenNzbFallback`); with no such post the torrent is delivered as before.
+    unknownSwarmUsenet: true
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
@@ -828,8 +831,9 @@ async function processTargetBody (target, settings, opts, stats) {
     privatelyAvailable = verified.privatelyAvailable || []
     possiblyInaccurate = possiblyInaccurateFromWalk(verified)
     // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
-    // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check).
-    const nzbFallback = verified.ok ? null : await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
+    // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check). A delivered torrent whose
+    // swarm nobody could count asks it too (`unknownSwarmUsenet`); every other delivered walk gets null.
+    const nzbFallback = await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,
       ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result, fetchNzbManifest,
       deadHashes: deadTorrentHashes(pass.skips), lookupHash: deadHashLookup(settings.usenet, deliveryPool) })
     if (dbg && nzbFallback) {
