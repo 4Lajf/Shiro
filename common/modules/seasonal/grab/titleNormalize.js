@@ -4025,8 +4025,10 @@ function stripNonBracketNoise (text) {
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?(?:\s+(?:SUB|DUB|RAW))?\s*[-–—]\s+.+$/i, ' ')
     // Trailing fansub episode dashes: "Show - 01" / "Show - 13v2"
     .replace(/\s[-–]\s*\d{1,3}(?:v\d+)?\b/gi, ' ')
-    // Unbracketed tech tokens (ToonsHub-style flat names)
-    .replace(/\b(?:\d{3,4}p|\d{2,3}(?:\.\d+)?fps|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|VOSTFR|VOSTF|VFF?|VFQ|NF|AMZN|DSNP|CR|HULU)\b/gi, ' ')
+    // Unbracketed tech tokens (ToonsHub-style flat names). A word opening the name and joined by a dot to the name word after it is
+    // the name's own (`Opus.COLORs - 01`, the series `Opus.COLORs`, not the codec before `COLORs`): a tag follows the name it tags.
+    .replace(/\b(?:\d{3,4}p|\d{2,3}(?:\.\d+)?fps|WEB-?DL|WEBRIP|BLURAY|BD(?:RIP)?|HEVC|AVC|AV1|AAC(?:\d(?:\.\d)?)?|FLAC|EAC3|OPUS|X264|X265|H\.?26[45]|10[\s-]?BIT|DUAL(?:-AUDIO)?|MULTI(?:-?SUBS?)?|ENG(?:LISH)?(?:-SUB)?|VOSTFR|VOSTF|VFF?|VFQ|NF|AMZN|DSNP|CR|HULU)\b/gi,
+      (token, at, line) => /^[^\p{L}\p{N}]*$/u.test(line.slice(0, at)) && /^\.\p{L}{2,}/u.test(line.slice(at + token.length)) && /^\p{L}/u.test(token) ? token : ' ')
     .replace(/\.(?:mkv|mp4|avi|ts|m2ts|webm)$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
