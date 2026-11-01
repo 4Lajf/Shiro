@@ -2182,6 +2182,19 @@ function parentHeadKindFile (target, verification, path, published, paths = [pat
     basenameVerification: settle(verification.basenameVerification), contextualVerification: settle(verification.contextualVerification) }
 }
 
+/**
+ * Whether the target is the only work answering to a name of its own: no related work bears it or is a serial work (a franchise's
+ * seasons), no alias owner but the target holds it, and the shared-name index has no other work for it.
+ */
+function soleNamedWork (target, alias) {
+  const base = canonicalAlias(alias).base
+  const self = Number(target?.anilistId)
+  if (!base || base.length < 4 || relatedOf(target).some((relation) => serialFormat(relation) ||
+    titleAny(relation, (title) => canonicalAlias(title).base === base))) return false
+  if ((target?.aliasOwners || []).some((owner) => Number(owner?.id) !== self && String(owner?.key || '').split('|')[0] === base)) return false
+  return ownershipReadings(alias).flatMap((reading) => sharedNameIndex().get(ownershipKey(reading)) || []).every((row) => Number(row.id) === self)
+}
+
 /** Literal episode membership for one multi-episode video, independent of the selector: a joined `SxxEaaEbb` names one file whatever
  * follows it; a dashed run only on a video file name (on a listing it is the release's span). */
 function statedFileEpisodes (title) {
@@ -4873,7 +4886,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // A span of seasons (`Season 1 + 2`) holding one the target's catalog names own states that one too.
       !(seasonSpan && Array.from({ length: Math.max(0, seasonSpan.hi - seasonSpan.lo + 1) }, (_, at) => seasonSpan.lo + at)
         .some((season) => catalogOwnSeason(target, season, episode ?? wanted))) &&
-      !(statedSeason === tvdbSeason && countedKeyNumber(target, episode, published))) {
+      !(statedSeason === tvdbSeason && countedKeyNumber(target, episode, published)) &&
+      // The first season of a primary catalog name only the target answers to (`Amazing.Nuts!.S01E01` of the OVA `Amazing Nuts!`: a
+      // scene release stamping `S01` on every work) is its own (`soleNamedWork`); a synonym may still be an unlisted work's name.
+      !(statedSeason === 1 && !!evidence && !synonymOnly && soleNamedWork(target, evidence.alias))) {
     // A stated season on an entry whose own season is unknown (a sequel without a frozen
     // season) is not evidence for any season, S01 included.
     uncertainties.push('unproven_season_for_unsuffixed_target')

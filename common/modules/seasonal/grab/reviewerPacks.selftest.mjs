@@ -2,7 +2,8 @@
 //
 // Fixtures (fixtures/reviewerPacks.fixtures.jsonl.gz): the probe's target, each opened attempt's candidate, manifest and catalog reference,
 // and the release-index snapshot's rows for the target's episode (the hash proof, run offline). Each target is read as the app builds it:
-// with its catalog aliases (`addCatalogAliases`, as AutoGrab and the modal add them).
+// with its catalog aliases (`addCatalogAliases`, as AutoGrab and the modal add them); the fixture's targets carry the AniDB id and
+// an extra's `parentSpecialSlot` as the app's builder gives them.
 // - IN / LIKELY IN: the reviewer found the target's file in a pack the walk opened. Proven = the inspection accepts that pack and selects
 //   the reviewer's file. Every show in PROVEN must stay proven; one proven beyond it is printed to be pinned.
 // - NOT IN: the reviewer found the target in none of the packs the walk opened (or not in the one named). None may be accepted.
@@ -17,10 +18,10 @@ import { addCatalogAliases } from './catalogAliases.js'
 
 // The IN / LIKELY IN shows proven at b40cbdd7 (25 of 248), and since: 98623, 21255 (`kindNumberedFileClaim`), 1262 (pack-file-selection);
 // E2 round 1: 2905, 21381, 21413, 21784, 21789 (`parentHeadKindFile`), 20568, 15649 (`#NN`), 20523, 130190 (catalog aliases), 20452,
-// 20836, 20837 (the target's AniDB id).
+// 20836, 20837 (the target's AniDB id); round 2: 9002, 19697, 21209, 21508 (the target's parentSpecialSlot), 1998, 100108 (`soleNamedWork`).
 const PROVEN = [1757, 1856, 5347, 6460, 6896, 8197, 8422, 8465, 11113, 16636, 20522, 20540, 20847, 20938, 21790, 98556, 98580, 98746,
   103588, 110261, 111306, 111789, 141534, 176317, 181440, 98623, 21255, 1262,
-  2905, 21381, 21413, 21784, 21789, 20568, 15649, 20523, 130190, 20452, 20836, 20837]
+  2905, 21381, 21413, 21784, 21789, 20568, 15649, 20523, 130190, 20452, 20836, 20837, 9002, 19697, 21209, 21508, 1998, 100108]
 
 const [part, parts] = (process.argv.find((arg) => arg.startsWith('--part='))?.slice(7) || '1/1').split('/').map(Number)
 const [, ...all] = zlib.gunzipSync(fs.readFileSync(new URL('./fixtures/reviewerPacks.fixtures.jsonl.gz', import.meta.url)))

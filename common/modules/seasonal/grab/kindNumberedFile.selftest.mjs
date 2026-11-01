@@ -42,4 +42,10 @@ assert.equal(read(15649, '[DmonHiro] Puchimas! #01 - The Small Characters (BD, 7
 assert.deepEqual(episodesFromFileName("[Grp] Show - 05 - We're #1 [720p].mkv"), [5])
 assert.equal(statedEpisode('[Grp] Other Work #01 [720p].mkv', puchimas), null)
 
+// 5. A scene release's `S01` on a work only the name's target answers to is its own season (`soleNamedWork`); never where a series
+// of the name exists (Black Jack's 1993 OVA beside the TV series).
+assert.equal(read(1998, 'Amazing.Nuts!.S01E01.1080p.AMZN.WEB-DL.JPN.DDP2.0.H.264.ESub-ToonsHub.mkv').verdict, 'verified', 'Amazing Nuts! S01E01')
+assert.ok(read(1520, 'Black Jack (1993) - S01E01 - Clinical Chart 1 Iceberg Chimaera Man [Bluray-1080p][Opus 2.0][AV1]-BlackRabbit.mkv')
+  .uncertainties.includes('unproven_season_for_unsuffixed_target'), 'Black Jack (1993) S01E01')
+
 console.log('kindNumberedFile selftest: ok')
