@@ -1,9 +1,9 @@
-import { lastAired, nextAiring, getAniMappings } from '@/modules/anime/anime.js'
+import { nextAiring, getAniMappings } from '@/modules/anime/anime.js'
 import { getListLedgerMedia, getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
-import { airingWindowState } from './airing.js'
+import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule } from './airing.js'
 import { collectTitleSources } from './titleNormalize.js'
 import { extrasParentMedia, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
@@ -15,27 +15,11 @@ const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
+ * The newest aired episode, as AutoGrab reads it (airing.js, where node-side callers such as the release index's
+ * scripts/identity-offline.mjs read it too), for a caller that builds its own target context.
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  */
-function resolveLatestAired (media) {
-  if (!media) return 0
-  // Prefer nextAiringEpisode — schedule nodes can over-report for unknown totals.
-  if (media.nextAiringEpisode?.episode != null) {
-    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
-  }
-  const last = lastAired(media?.airingSchedule?.nodes)
-  let aired = last?.episode ?? 0
-  if (!aired && media.status === 'FINISHED' && media.episodes) {
-    aired = media.episodes
-  }
-  return aired || 0
-}
-
-/**
- * The newest aired episode, as AutoGrab reads it (`resolveLatestAired`), for a caller that builds its own target context.
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- */
-export const latestAiredEpisode = (media) => resolveLatestAired(media)
+export const latestAiredEpisode = (media) => latestAiredFromSchedule(media)
 
 /**
  * The user's whole list as the targets read it: the alias-ownership ledger (`listAliasOwnershipIndex`, the same definition
@@ -135,7 +119,7 @@ export async function buildGrabWorkQueue (opts = {}) {
       media.mediaListEntry?.status ||
       undefined
 
-    const latestAired = resolveLatestAired(media)
+    const latestAired = latestAiredFromSchedule(media)
     const forced = opts.forceEpisode?.[media.id]
     const upcoming = nextAiring(media?.airingSchedule?.nodes)
     const upcomingEp = upcoming?.episode
