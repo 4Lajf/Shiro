@@ -4451,7 +4451,10 @@ function catalogContestedNamesakes (target, candidate) {
   const span = releaseEpisodeSpan(title, allTargetTitles(target))
   const published = releasePublishedAt(candidate)
   const ownAired = instantMs(target?.episodeAirDate) ?? instantMs(target?.startAirDate)
-  const ownSeason = benchmarkSeasonHint(target)
+  // A series stating no season of its own is the first when no serial prequel comes before it (`Wu Geng Ji` in `S01 + S02`); a film
+  // or other one-off work has none (the WAVE!! film is no `S01E01`).
+  const ownSeason = benchmarkSeasonHint(target) || (serialFormat(target) &&
+    !relatedOf(target).some((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation)) ? 1 : null)
   const seasons = releaseSeasonSpan(title)
   const statesOwnSeason = ownSeason >= 1 && (seasonTokenFromReleaseTitle(title) === ownSeason || (seasons && seasons.lo <= ownSeason && ownSeason <= seasons.hi))
   const namesakes = [
