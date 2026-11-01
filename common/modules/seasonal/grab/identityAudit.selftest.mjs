@@ -2983,6 +2983,12 @@ assert.equal(listing('[Grp] Example Saga - 03 Provisional Title [1080p]', tv).ve
   assert.equal(releaseTypeset('[Grp] Lantern Ci Fu Di Er Ji - 01 [1080p]', tv), '[Grp] Lantern Ci Fu Season 2 - 01 [1080p]')
   const own = { ...tv, title: 'Lantern Di Er Ji', rawSearchTitles: ['Lantern Di Er Ji'], titles: ['Lantern Di Er Ji'] }
   assert.equal(releaseTypeset('[Grp] Lantern Di Er Ji - 01', own), '[Grp] Lantern Di Er Ji - 01', 'an own title spells it')
+  // An own title spelling the words after another spelling of the name does not keep them (gate 135136: the catalog alias `Vanitas no
+  // Carte 2nd Cour` left `Vanitas no Karte 2nd Cour - 01` matching nothing); one spelling them after the line's own word does.
+  const alias = { ...tv, titles: [...(tv.titles || []), 'Lantern Carte 2nd Cour'] }
+  assert.equal(releaseTypeset('[Grp] Lantern Karte 2nd Cour - 01 [1080p].mkv', alias), '[Grp] Lantern Karte Cour 2 - 01 [1080p].mkv', 'another spelling of the name')
+  assert.equal(releaseTypeset('[Grp] Lantern Carte 2nd Cour - 01 [1080p].mkv', alias), '[Grp] Lantern Carte 2nd Cour - 01 [1080p].mkv', 'the own title as written')
+  assert.equal(releaseTypeset('[Grp] Lantern_Di_Er_Ji_-_01', own), '[Grp] Lantern_Di_Er_Ji_-_01', 'an own title spells it, underscored')
 }
 // An own title's main name, and a possessive left off, spell that title (long vowels as written, `ei` as `e`).
 {
