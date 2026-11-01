@@ -1743,3 +1743,35 @@ export function parentSpecialPlace (media, mappings, parentMappings) {
   if (place < 1) return null
   return { parentAnilistId: identity.parentAnilistId, place, count: specials.length, season: resolveExtrasParentSeasonHint(media, parentMappings) }
 }
+
+export const PARENT_SPECIAL_SLOT_VERSION = 'parent-special-slot-v1'
+
+/**
+ * An extra's place in its parent series' TVDB specials (season 0), where TVDB keeps it there: the number a pack of the parent files its
+ * key under (`True Tears - S00E09` for the Raigomaru special), and every season-0 number TVDB gives the parent's AniDB specials and the
+ * extra's own keys (`known`), the list a pack's season 0 is read against (`parentSlotFileIndex`). The slot is the extra's own ani.zip
+ * row for the key where TVDB files it in season 0 of the parent's TVDB series, else, for the first key of an extra ani.zip maps to no
+ * AniDB work, its parent's AniDB special (`parentSpecialIdentity`). Null for any other entry or key.
+ *
+ * @param {any} media the AniList entry
+ * @param {any} mappings the entry's own ani.zip record, or null
+ * @param {any} parentMappings the ani.zip record of its one AniList PARENT (`extrasParentMedia`)
+ * @param {number} episode
+ * @returns {{ version: string, slot: number, known: number[] } | null}
+ */
+export function parentSpecialSlot (media, mappings, parentMappings, episode) {
+  if (!['OVA', 'ONA', 'SPECIAL'].includes(String(media?.format || '').toUpperCase())) return null
+  const parent = extrasParentMedia(media)
+  if (!parent?.id || Number(parentMappings?.mappings?.anilist_id) !== Number(parent.id)) return null
+  const seasonZero = (record) => Object.values(record?.episodes || {}).filter((row) => Number(row?.seasonNumber) === 0 &&
+    Number(row?.episodeNumber) > 0).map((row) => Number(row.episodeNumber))
+  const tvdb = Number(parentMappings?.mappings?.thetvdb_id)
+  const ownRow = mappings?.episodes?.[episode]
+  // The extra's own row counts only in the parent's TVDB series: another series' season 0 is another list.
+  const own = mappings?.mappings?.anidb_id != null && tvdb > 0 && Number(mappings?.mappings?.thetvdb_id) === tvdb &&
+    Number(ownRow?.seasonNumber) === 0 && Number(ownRow?.episodeNumber) > 0 ? Number(ownRow.episodeNumber) : null
+  const slot = own ?? (Number(episode) === 1 ? parentSpecialIdentity(media, mappings, parentMappings)?.tvdbSpecial ?? null : null)
+  if (!(slot > 0)) return null
+  const known = [...new Set([...seasonZero(parentMappings), ...(own != null ? seasonZero(mappings) : []), slot])].sort((a, b) => a - b)
+  return { version: PARENT_SPECIAL_SLOT_VERSION, slot, known }
+}

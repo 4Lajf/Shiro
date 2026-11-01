@@ -12,7 +12,7 @@ import { installmentAbsoluteRange, allowedSearchEpisodes, prequelContinuousPackM
 import { foldAlnum, releaseEpisodeSpan, releaseSeasonSpan, seasonTokenFromReleaseTitle, unaccountedDerivativeMarker } from './titleNormalize.js'
 import { extrasKindFromTitles } from './baselineOrSearch.js'
 import { episodesFromFileName, wantedEpisodeFileIndexes, normalizeOrdinalSeasonLabels } from '../../anime/episodeFromName.js'
-import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, partSeason, pathNamesOwnExtraKind, releasePublishedAt, seadexProvenFileIndex, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { countedOnNumbers, explicitSegmentSeasons, extraMarkedPath, extraNotedPath, episodeTitleProofIndexes, extraParentPack, seriesRunFileForFilm, wordsNameExtraKind, isDeliveryVideoPath as isVideoFilePath, namesFranchise, normalizedInfoHash, ownTitleSeasonNamed, packNumberingOffsets, partSeason, pathNamesOwnExtraKind, releasePublishedAt, seadexProvenFileIndex, parentSlotFileIndex, seasonalTargetIsExtra, torrentRootFolder, unsettledFolder, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
 import { hashProvenFileIndex } from './releaseIndexProof.js'
 import { readCatalogReference } from './catalogReference.js'
 
@@ -1161,6 +1161,9 @@ export function seasonalManifestDeliverySelection (target, releaseTitle, manifes
   // The file SeaDex's listing for the target's id names as the key (`seadexProvenFileIndex`, the row's own `sourceFiles`).
   const seadexIndex = opts.listingRow ? seadexProvenFileIndex(opts.listingRow, target, manifest.files || []) : -1
   if (seadexIndex >= 0) return { deliveryPlan, selectedFileIndexes: [seadexIndex], wholePackFallback: false, proofSelected: 'seadex' }
+  // An extra's file filed in its place among the parent's TVDB specials, the pack numbering them as TVDB does (`parentSlotFileIndex`).
+  const slotIndex = parentSlotFileIndex(target, names, [manifest.name, releaseTitle])
+  if (slotIndex >= 0) return { deliveryPlan, selectedFileIndexes: [slotIndex], wholePackFallback: false, proofSelected: 'parent_slot' }
   const intentSelection = seasonalManifestIntentFileSelection(manifest, deliveryPlan, {
     target,
     // The listing row's publication date: the verifier reads calendar facts against it.

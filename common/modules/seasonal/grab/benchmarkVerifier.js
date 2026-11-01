@@ -687,6 +687,30 @@ function parentPackKindTier (target, verification, index, paths, published) {
     basenameVerification: settle(verification.basenameVerification), contextualVerification: settle(verification.contextualVerification) }
 }
 
+/**
+ * The one selected video of a torrent filed in the extra's place among its parent's TVDB specials (`parentSlotFileIndex`: `True Tears -
+ * S00E09` for the Raigomaru special): the slot says which extra it is. Its doubts of whose name it bears and which extra it is
+ * (`PARENT_PACK_SETTLES`, an extra's marker), and the slot's number read as the extra's episode (`wrong_episode`), are settled; any other
+ * conflict or doubt stays. Where another doubt stays, the slot's number still names no other episode: the file is unproven, not
+ * contradicted. Returns the settled (or unproven) verification, else null.
+ */
+function parentPackSlot (target, verification, index, paths, packNames = []) {
+  if (!verification || parentSlotFileIndex(target, paths, packNames) !== index) return null
+  const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
+  if (![verification, ...readings].every((item) => (item.conflicts || []).every((conflict) => conflict === 'wrong_episode'))) return null
+  const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || doubt === 'unproven_extra_marker'
+  if (![verification, ...readings].every((item) => (item.uncertainties || []).every(settles))) {
+    const open = (reading) => reading && { ...reading, conflicts: [], verdict: reading.verdict === 'contradicted' ? 'ambiguous' : reading.verdict }
+    return { ...open(verification), pathVerification: open(verification.pathVerification), basenameVerification: open(verification.basenameVerification),
+      contextualVerification: open(verification.contextualVerification) }
+  }
+  const settle = (reading) => reading && { ...reading, verdict: 'verified', conflicts: [], uncertainties: [],
+    evidence: [...(reading.evidence || []).filter((value) => value !== 'missing_explicit_episode'), 'parent_tvdb_slot'] }
+  return { ...verification, verdict: 'verified', conflicts: [], uncertainties: [], parentSlot: true,
+    pathVerification: settle(verification.pathVerification), basenameVerification: settle(verification.basenameVerification),
+    contextualVerification: settle(verification.contextualVerification) }
+}
+
 const GENERIC_TITLE_WORDS = new Set([
   'a', 'an', 'the', 'anime', 'animation', 'episode', 'episodes', 'film', 'movie',
   'ova', 'oad', 'ona', 'part', 'season', 'series', 'special', 'specials', 'tv'
@@ -4109,6 +4133,62 @@ export function specialsRunOutrunsTarget (target, paths) {
 }
 
 /**
+ * The season-0 numbers a file name states (`S00E09`, `S0E07`, `(S00E02)`), a bonus filed in season 0 by its note (`S00E07 - Tokuten
+ * Disc Music Clip`) stating none, and a span (`S00E01-E02`) stating both ends.
+ * @param {string} path
+ */
+function seasonZeroNumbers (path) {
+  const leaf = leafName(path).replace(/_/g, ' ')
+  return [...leaf.matchAll(SEASON_ZERO_EPISODE)].filter((m) => !SEASON_ZERO_NOTE.test(leaf.slice(m.index + m[0].length))).flatMap((m) => {
+    const span = /^\s*[-~&+]\s*E?(\d{1,3})(?!\d)/i.exec(leaf.slice(m.index + m[0].length))
+    return span ? [Number(m[1]), Number(span[1])] : [Number(m[1])]
+  })
+}
+
+/**
+ * The one video of a torrent filed in the extra's place among its parent's TVDB specials (`parentSpecialSlot`), or -1. Its name states
+ * season zero and the slot's number alone (`True Tears - S00E09`), no other video states that number, and the season 0 of its folder
+ * numbers the parent's specials as TVDB does: it holds every number TVDB gives them (a franchise's whole season 0 may hold more), or part
+ * of them closing where TVDB's close. A group numbering otherwise counts its own list: `Symphogear (2017) - S00E07..E10` are the four
+ * AXZ shorts TVDB files at 8..11 after a live digest at 7, so its `S00E08` is the second short, not the first. The agreement needs a
+ * second number the folder and TVDB share: a lone `S00E03` says nothing of whose list counts it (`[Gecko] KONOSUBA - S00E03 - Red Stream
+ * Explosion!` is Bonus Stage's first episode, TVDB's S0E6, not the OAD at TVDB's 3). A torrent whose only video it is, named by a whole
+ * own title of the extra no related work shares (`Yuru Yuri - S00E01` listed as `... Doushite☆Tomaranai☆...☆Eternal`), says which
+ * itself. A name spelling another episode's title (`episodeTitles.other`) is that episode's.
+ * @param {any} target
+ * @param {string[]} paths every path in the torrent
+ * @param {string | string[]} [packNames] the torrent's name and its listing's title
+ */
+export function parentSlotFileIndex (target, paths, packNames = []) {
+  const slot = Number(target?.parentSpecialSlot?.slot)
+  const known = new Set((target?.parentSpecialSlot?.known || []).map(Number))
+  if (!(slot > 0) || !known.has(slot) || !targetIsExtra(target)) return -1
+  const videos = (paths || []).flatMap((path, index) => isDeliveryVideoPath(path) ? [index] : [])
+  const stating = videos.filter((index) => seasonZeroNumbers(paths[index]).includes(slot))
+  if (stating.length !== 1) return -1
+  const index = stating[0]
+  const stated = seasonZeroNumbers(paths[index])
+  if (stated.length !== 1) return -1
+  const folder = (path) => path.slice(0, path.lastIndexOf('/') + 1)
+  const listed = new Set(videos.filter((at) => folder(paths[at]) === folder(paths[index])).flatMap((at) => seasonZeroNumbers(paths[at])))
+  const holdsAll = [...known].every((n) => listed.has(n))
+  const closesWithTvdb = [...listed].every((n) => known.has(n)) && Math.max(...listed) === Math.max(...known)
+  if (!holdsAll && !closesWithTvdb) return -1
+  const key = foldAlnum(spacedLine(leafName(paths[index])))
+  if ((target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return -1
+  // The path or the torrent names the parent or the extra by a whole title (`True Tears [BD]/Specials/...`): another series' season 0 is
+  // another list.
+  const parents = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT')
+  const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].map(foldAlnum).filter((name) => name.length >= 5)
+  const parts = [...String(paths[index]).split('/'), ...[].concat(packNames)].filter(Boolean).map((part) => foldAlnum(ownSpelling(part, target)))
+  if (!parts.some((part) => names.some((name) => part.includes(name)))) return -1
+  if ([...listed].filter((n) => known.has(n)).length >= 2) return index
+  const related = relatedTitleList(target).map(foldAlnum)
+  const ownNames = literalTitles(target).map(foldAlnum).filter((name) => name.length >= 10 && !related.some((title) => title.includes(name)))
+  return videos.length === 1 && parts.some((part) => ownNames.some((name) => part.includes(name))) ? index : -1
+}
+
+/**
  * Whether a file name proves the target's episode by its own title: it decides between the key's own numberings (`Mushoku Tensei
  * S01E12 - The Woman with the Demon Eyes` is Part 2's episode 1 by its absolute number), never against them. The name spells one of
  * the episode's proving titles (`provingEpisodeTitles`) and no other key's title; it states no number but the key's own (its key, its
@@ -6592,8 +6672,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       verification?.verdict !== 'verified' && (parentPackLoneExtra(originalTarget, verification, index, paths, publishedAt) ||
         parentPackKindTier(originalTarget, verification, index, paths, publishedAt))
     if (parentPackExtra) verification = parentPackExtra
+    // The one selected video filed in the extra's place among its parent's TVDB specials (`parentPackSlot`).
+    const parentSlot = !baseNamed && !parentPackExtra && video && selectedFileIndexes.length === 1 && !wholePackFallback && !usedFileIndexHint &&
+      verification?.verdict !== 'verified' && parentPackSlot(originalTarget, verification, index, paths, [manifestName, candidate?.title])
+    if (parentSlot) verification = parentSlot
+    const slotProven = !!parentSlot?.parentSlot
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),
-      ...(parentPackExtra ? { parentPackExtra: true } : {}) })
+      ...(parentPackExtra || slotProven ? { parentPackExtra: true } : {}), ...(slotProven ? { parentSlot: true } : {}) })
     if (!video) {
       conflicts.push('delivery_selected_non_video_file')
       continue
@@ -6740,9 +6825,9 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   })) uncertainties.push('manifest_count_names_alternative_version')
   // A torrent whose season 0 numbers the franchise's specials (`specialsRunOutrunsTarget`): a selected file's `S00Exx` is that list's
   // place, under whatever name the pack spells, no key of the target; only the file's own episode title (`episodeTitleProof`) says
-  // which episode it is.
+  // which episode it is, or the extra's own place in that list where the pack numbers it as TVDB does (`parentPackSlot`).
   const specialsRun = specialsRunOutrunsTarget(target, paths)
-  if (specialsRun && selectedVideo.some((file) => [...leafName(file.path).replace(/_/g, ' ').matchAll(SEASON_ZERO_EPISODE)].length)) {
+  if (specialsRun && selectedVideo.some((file) => !file.parentSlot && [...leafName(file.path).replace(/_/g, ' ').matchAll(SEASON_ZERO_EPISODE)].length)) {
     uncertainties.push('manifest_unproven_specials_numbering')
   }
   const filesProven = selectedVideo.length > 0 && selectedVideo.every((file) => file.verification?.verdict === 'verified')

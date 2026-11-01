@@ -58,6 +58,8 @@
  *   midnight). A release published clearly before it cannot be this entry.
  * @property {{ season: number | null, episode: number | null, sameNumberKey: number | null, sameNumberSeason?: number | null, sameNumberAirDate: string | null, shift: 'special' | 'merge' | 'beyond' | 'counted' | 'drift' }} [sceneNumbering]
  *   TVDB's numbering of this episode when it runs behind AniList's (`sceneNumberingFromMappings`).
+ * @property {{ version: string, slot: number, known: number[] }} [parentSpecialSlot] TVDB's season-0 place of the extra's key in its
+ *   parent's specials, and the season-0 numbers TVDB gives the parent's specials (`parentSpecialSlot`)
  * @property {{ own: string[], other: string[] }} [episodeTitles] Folded ani.zip episode titles
  *   (`episodeTitleKeys`): this episode's, and the distinctive ones of the episodes around it and
  *   of the specials. A line spelling another one names that episode, whatever number it states.
