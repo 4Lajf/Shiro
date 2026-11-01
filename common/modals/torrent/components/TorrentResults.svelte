@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -713,14 +713,35 @@
   // lives in localStorage, so resetting it from the toolbar has to re-run this sort.
   /** The release last selected for this episode (or the batch), the ladder's section 1. */
   const isRecentRelease = (r) => !!lastMagnet && sameRelease(r, lastMagnet) && aliveRank(r) > 0
-  $: queryResults = ($groupAffinityVersion, sortResults(
+
+  /**
+   * A row never jumps to another section at the moment of an action (owner, 2026-11-01: "there is a ux issue with immedietally
+   * moving a show thats in a set section to another"). Once a search has resolved, a re-sort caused by an action keeps every row
+   * where it is (`holdSections`, modalView.js) and marks the ones that now belong elsewhere; they move on the next fresh render
+   * only: a new search, reopening the modal, or a sort or resolution the user picks (the view key below). The actions it holds:
+   * Check seeders on a row (its button, its seeder badge) and for the whole list (`rowsTouched`), a queue, play or NZB download
+   * that changes the learned group and "reset learned group" (`$groupAffinityVersion`), Find links on a row and the background
+   * Anime Tosho enrichment (`$results` rows replaced in place).
+   */
+  let heldView = null
+  let rowsTouched = 0
+  /** @param {() => any} compute @param {string} key @param {boolean} resolved */
+  function settleView (compute, key, resolved) {
+    const prior = heldView
+    const snapshot = prior && prior.resolved && resolved && prior.key === key ? snapshotView(prior.view) : null
+    const fresh = compute()
+    const view = snapshot ? holdSections(prior.view, fresh, snapshot) : fresh
+    heldView = { key, resolved, view }
+    return view
+  }
+  $: queryResults = ($groupAffinityVersion, rowsTouched, settleView(() => sortResults(
     $results?.torrents,
     $settings.torrentSort,
     $settings.seasonal?.trustedFirst !== false,
     wantRes,
     search?.media,
     isRecentRelease
-  ))
+  ), `${search?.media?.id}:${search?.episode}|${$settings.torrentSort}|${wantRes}|${$settings.seasonal?.trustedFirst !== false}`, !!$results?.resolved))
   $: lookup = queryResults?.results
   $: lookupUnconfirmed = queryResults?.unconfirmedResults
   // Private-tracker copies AutoGrab recorded for this episode (owner F5). Never offered for
@@ -830,16 +851,9 @@
           if (hashes.includes(h)) row.seedersCheckedAt = checkedAt
         }
       }
-      // Re-run the buckets now that the counts are real — same arguments the reactive
-      // statement uses, so a measured-dead torrent moves into the unseeded fold.
-      queryResults = sortResults(
-        $results?.torrents,
-        $settings.torrentSort,
-        $settings.seasonal?.trustedFirst !== false,
-        wantRes,
-        search?.media,
-        isRecentRelease
-      )
+      // Re-run the buckets now that the counts are real, through the held view: every row stays where the user is looking,
+      // marked with the section it moves to on the next fresh render (`settleView`).
+      rowsTouched++
     } catch (e) {
       console.warn('[scrape] failed', e)
     } finally {
@@ -961,7 +975,7 @@
         description: `Fix the search still pins ${pinned} for this show — remove it there to rank on quality alone.`
       })
     } else {
-      toast.success('Group preference reset', { description: 'Ranking now uses quality and seeders only.' })
+      toast.success('Group preference reset', { description: 'From the next search, ranking uses quality and seeders only.' })
     }
   }
 

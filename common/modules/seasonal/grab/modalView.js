@@ -255,6 +255,94 @@ export function applySeederCheck (row, checks, now = Date.now()) {
 }
 
 /**
+ * The modal's row sections, in the view `sortResults` builds (TorrentResults.svelte).
+ */
+export const MODAL_SECTIONS = Object.freeze(['results', 'unmeasuredResults', 'unconfirmedResults', 'usenetResults', 'foreignResults',
+  'possibleResults', 'deadResults'])
+
+/** A row's identity across re-sorts: what the sections are keyed by. @param {any} r */
+const viewRowKey = (r) => String(r?.hash || r?.link || r?.nzbUrl || r?.title || '').toLowerCase()
+
+/**
+ * Each row's section and badges in a view, by key, taken before a re-sort re-tags the shared row objects.
+ * @param {any} view
+ * @returns {Map<string, { section: string, ladderSection: any, type: any }>}
+ */
+export function snapshotView (view) {
+  /** @type {Map<string, { section: string, ladderSection: any, type: any }>} */
+  const out = new Map()
+  for (const section of MODAL_SECTIONS) {
+    for (const r of view?.[section] || []) {
+      const k = viewRowKey(r)
+      if (k && !out.has(k)) out.set(k, { section, ladderSection: r?.ladderSection ?? null, type: r?.type })
+    }
+  }
+  return out
+}
+
+/**
+ * A row never jumps to another section at the moment of an action (owner, 2026-11-01: "there is a ux issue with immedietally
+ * moving a show thats in a set section to another"). After an in-place action (Check seeders, a queue that changes the learned
+ * group, Find links, the background link enrichment), the view keeps every row where it was: its section, its position and its
+ * badges, with the fresh row object (the new count, links, trust) in that place. A row whose fresh section differs carries it as
+ * `pendingSection` (`pendingSectionNote`). Rows the fresh view has and the held one did not go to their fresh section, at its end.
+ * The caller re-buckets on the next fresh render only: a new search, reopening the modal, or a sort or resolution the user picks.
+ * @param {any} previous the view on screen
+ * @param {any} fresh the same results sorted now
+ * @param {Map<string, { section: string, ladderSection: any, type: any }>} snapshot `snapshotView(previous)`, taken before the re-sort
+ */
+export function holdSections (previous, fresh, snapshot) {
+  /** @type {Map<string, { section: string, row: any }>} */
+  const freshRows = new Map()
+  for (const section of MODAL_SECTIONS) {
+    for (const r of fresh?.[section] || []) {
+      const k = viewRowKey(r)
+      if (k && !freshRows.has(k)) freshRows.set(k, { section, row: r })
+    }
+  }
+  /** @type {Record<string, any[]>} */
+  const out = {}
+  const placed = new Set()
+  for (const section of MODAL_SECTIONS) {
+    out[section] = (previous?.[section] || []).map((old) => {
+      const k = viewRowKey(old)
+      const now = freshRows.get(k)
+      const row = now?.row || old
+      const was = snapshot.get(k)
+      if (was) {
+        row.ladderSection = was.ladderSection
+        row.type = was.type
+      }
+      if (now && now.section !== section) row.pendingSection = now.section
+      else delete row.pendingSection
+      placed.add(k)
+      return row
+    })
+  }
+  for (const [k, { section, row }] of freshRows) {
+    if (placed.has(k)) continue
+    delete row.pendingSection
+    out[section].push(row)
+  }
+  return { ...fresh, ...out, resolution: previous?.resolution ?? fresh?.resolution, hiddenRevisions: previous?.hiddenRevisions ?? fresh?.hiddenRevisions }
+}
+
+/**
+ * What a held row's `pendingSection` means, one short line on its card; '' when it moves nowhere.
+ * @param {any} row
+ */
+export function pendingSectionNote (row) {
+  switch (row?.pendingSection) {
+    case undefined: case null: case '': return ''
+    case 'results': return 'Now seeded: moves to the list on the next search'
+    case 'deadResults': return 'No seeders found: moves to Unseeded on the next search'
+    case 'unmeasuredResults': return 'Seeders not confirmed: moves on the next search'
+    case 'unconfirmedResults': return 'Uncounted copy: moves on the next search'
+    default: return 'Moves to another section on the next search'
+  }
+}
+
+/**
  * Per-episode size of a row for the card, and whether it is an estimate (owner C9).
  *
  * A pack's figure is its total over the episodes it covers — an estimate, so it carries a
