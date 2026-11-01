@@ -45,11 +45,10 @@ export function fromMalApi (json, anilistId) {
   const alt = json.alternative_titles || {}
   const seconds = Number(json.average_episode_duration)
   const genres = (json.genres || []).map((genre) => String(genre?.name || '')).filter(Boolean)
-  const edges = (json.related_anime || []).map((related) => ({
-    relationType: MAL_RELATION[related?.relation_type] || 'OTHER',
-    // MAL's id only: the AniList id and the format of a related work are not in its answer, and stay unknown.
-    node: { idMal: Number(related?.node?.id) || undefined, type: 'ANIME', title: { romaji: related?.node?.title || undefined } }
-  })).filter((edge) => edge.node.idMal || edge.node.title.romaji)
+  // MAL's id only: the AniList id and the format of a related work are not in its answer, and stay unknown.
+  const relatedNode = (node) => ({ idMal: Number(node?.id) || undefined, type: 'ANIME', title: { romaji: node?.title || undefined } })
+  const edges = (json.related_anime || []).map((related) => ({ relationType: MAL_RELATION[related?.relation_type] || 'OTHER', node: relatedNode(related?.node) }))
+    .filter((edge) => edge.node.idMal || edge.node.title.romaji)
   return {
     id: Number(anilistId),
     idMal: Number(json.id),

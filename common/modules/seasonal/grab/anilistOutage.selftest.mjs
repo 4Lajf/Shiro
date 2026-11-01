@@ -36,8 +36,12 @@ assert.equal(kitsu[FALLBACK_SOURCE_KEY], 'kitsu')
 
 // The cached AniList record of the same entry: its relations and synonyms, the fields the fallback lacks.
 const { [FALLBACK_SOURCE_KEY]: marker, ...anilistShape } = kitsu
-const cachedAniList = { ...anilistShape, synonyms: ['Frieren at the Funeral'],
-  relations: { edges: [{ relationType: 'SEQUEL', node: { id: 182255, type: 'ANIME', format: 'TV', title: { romaji: 'Sousou no Frieren 2nd Season' } } }] } }
+const sequelEdge = { relationType: 'SEQUEL', node: { id: 182255, type: 'ANIME', format: 'TV', title: { romaji: 'Sousou no Frieren 2nd Season' } } }
+const cachedAniList = {
+  ...anilistShape,
+  synonyms: ['Frieren at the Funeral'],
+  relations: { edges: [sequelEdge] }
+}
 
 const target = (media) => buildGrabTarget(media, { episode: 5, settings: DEFAULT_SEASONAL, progress: 4, latestAired: 28, groupScope: 'autograb' })
 const judge = async (item, t, opts = { proof: true }) => judgeRelease(item, t, applyIndexerMetadata(await parseReleaseTitle(item.title), item), opts)
@@ -104,9 +108,20 @@ try {
 // 5. The order of sources (owner, "It can run on like mal or anidb data right"): AniList's cached record untouched; else MAL's
 // official API over what the fallback held; a MAL that cannot answer is noted and counts as nothing, never waited on.
 {
-  const malAnswer = { id: 52991, title: 'Sousou no Frieren', alternative_titles: { synonyms: ['Frieren at the Funeral'], en: 'Frieren: Beyond Journey\'s End', ja: '葬送のフリーレン' },
-    start_date: '2023-09-29', end_date: '2024-03-22', media_type: 'tv', status: 'finished_airing', num_episodes: 28, average_episode_duration: 1475,
-    rating: 'pg_13', genres: [{ id: 2, name: 'Adventure' }], related_anime: [{ node: { id: 59978, title: 'Sousou no Frieren 2nd Season' }, relation_type: 'sequel' }] }
+  const malAnswer = {
+    id: 52991,
+    title: 'Sousou no Frieren',
+    alternative_titles: { synonyms: ['Frieren at the Funeral'], en: 'Frieren: Beyond Journey\'s End', ja: '葬送のフリーレン' },
+    start_date: '2023-09-29',
+    end_date: '2024-03-22',
+    media_type: 'tv',
+    status: 'finished_airing',
+    num_episodes: 28,
+    average_episode_duration: 1475,
+    rating: 'pg_13',
+    genres: [{ id: 2, name: 'Adventure' }],
+    related_anime: [{ node: { id: 59978, title: 'Sousou no Frieren 2nd Season' }, relation_type: 'sequel' }]
+  }
   /** @type {Array<{ url: string, headers: any }>} */
   const asked = []
   const answering = (answer) => async (url, init) => {
@@ -152,8 +167,8 @@ try {
   assert.equal(await outageMedia(noMal, { fetch: answering(() => new Response(JSON.stringify(malAnswer))), malClientId: 'client', note }), noMal)
   assert.equal(asked.length, before)
   assert.ok(notes.some((message) => /no MAL id/.test(message)))
-  const mapped = await outageMedia(noMal, { fetch: answering(() => new Response(JSON.stringify(malAnswer))), malClientId: 'client', note,
-    mappings: { mappings: { mal_id: 52991 } } })
+  const malMapping = { mappings: { mal_id: 52991 } }
+  const mapped = await outageMedia(noMal, { fetch: answering(() => new Response(JSON.stringify(malAnswer))), malClientId: 'client', note, mappings: malMapping })
   assert.equal(mapped.idMal, 52991)
   // What MAL leaves out stays unknown: `num_episodes: 0` is MAL's "unknown", not zero episodes.
   assert.equal(fromMalApi({ ...malAnswer, num_episodes: 0, average_episode_duration: 0 }, 154587).episodes, undefined)
