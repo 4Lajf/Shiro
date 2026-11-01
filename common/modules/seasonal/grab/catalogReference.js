@@ -1,4 +1,4 @@
-import { foldAlnum } from './titleNormalize.js'
+import { expandTitleVariants, foldAlnum } from './titleNormalize.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { ANIMETOSHO_FEED, sameAnimetoshoFeedUrl } from './animetoshoHosts.js'
 
@@ -186,6 +186,8 @@ export function readCatalogReference (reference, candidate, target, manifest) {
     const status = row.anidb_aid === target.anidbAid ? 'matched' : 'mismatch'
     return { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, status,
       anidbAid: row.anidb_aid, infoHash: hash(row.info_hash), url: reference.url,
+      // AniDB's own record of the file (its ed2k hash): a filing that holds one is AniDB's, not a name match of Anime Tosho's.
+      ...(positiveId(row.anidb_fid) ? { anidbFid: row.anidb_fid } : {}),
       ...(status === 'matched' && positiveId(target?.anidbEid)
         ? { episodeProof: animetoshoEpisodeProof(row, target, manifest) } : {}) }
   }
@@ -215,10 +217,49 @@ export function readCatalogReference (reference, candidate, target, manifest) {
     infoHash: hash(manifest.infoHash), url: reference.url }
 }
 
+/**
+ * The names a target holds only through an AniDB abbreviation: ani.zip can give a work's lower-case AniDB short title as its
+ * title (`koihimemusou ova` for Shin Koihime†Musou: LIVE Revolution, `baki s1` for Grappler Baki), and no capitalised name of the
+ * target folds to it. Returns the folds of the abbreviations and of every spelling they expand to that no other name reaches.
+ */
+function abbreviationOnlyNames (target) {
+  const named = [target?.title, target?.english, ...(target?.rawSearchTitles || []), ...(target?.mappingTitles || [])]
+    .map(title => String(title || '').trim()).filter(Boolean)
+  const proper = named.filter(title => title !== title.toLowerCase())
+  const properKeys = new Set(proper.map(foldAlnum))
+  const abbreviations = [...new Set((target?.mappingTitles || []).map(title => String(title || '').trim())
+    .filter(title => /[a-z]/.test(title) && title === title.toLowerCase() && !properKeys.has(foldAlnum(title))))]
+  if (!abbreviations.length) return new Set()
+  const reached = new Set(expandTitleVariants(proper).titles.map(foldAlnum))
+  return new Set([...abbreviations, ...expandTitleVariants(abbreviations).titles].map(foldAlnum).filter(key => key && !reached.has(key)))
+}
+
+/** Whether a work outside the target's franchise (its relations, their extras, its sequel chain) contests one of its names. */
+function unrelatedOwner (target) {
+  const related = new Set([target?.anilistId])
+  for (const relation of target?.relatedTitles || []) {
+    related.add(relation?.id)
+    for (const extra of relation?.extras || []) related.add(extra?.id)
+  }
+  for (const link of target?.sequelChain || []) related.add(link?.id)
+  return (target?.aliasOwners || []).some(owner => !related.has(owner?.id))
+}
+
 /** Resolve only ownership of shared literal aliases; all other identity gates survive. */
 export function catalogReferenceTarget (reference, candidate, target, manifest) {
   const proof = readCatalogReference(reference, candidate, target, manifest)
   if (proof?.status !== 'matched') return { target, proof }
+  // Anime Tosho files a release AniDB holds no file record of by its name against AniDB's titles, short ones too: a name the
+  // target answers to only through such an abbreviation is the very name that filing read, so where a work outside the
+  // franchise contests the target's names the filing cannot vouch for it (`[ReDone] Koihime Musou OVA` is Koihime†Musou OVA's,
+  // filed under LIVE Revolution's `koihimemusou ova`). Those names go. Among one franchise's own works (a spin-off, the parent's
+  // OVA) the filing still settles which work it is.
+  const guessed = proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION && !proof.anidbFid && unrelatedOwner(target)
+  const abbreviated = guessed ? abbreviationOnlyNames(target) : new Set()
+  if (abbreviated.size) {
+    const keep = list => Array.isArray(list) ? list.filter(title => !abbreviated.has(foldAlnum(title))) : list
+    target = { ...target, titles: keep(target.titles), rawSearchTitles: keep(target.rawSearchTitles), mappingTitles: keep(target.mappingTitles) }
+  }
   const owned = new Set([...(target.rawSearchTitles || []), ...(target.titles || [])].map(foldAlnum))
   return { proof, target: { ...target,
     // The matched work owns every name it answers to.
