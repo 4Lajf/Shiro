@@ -15,7 +15,7 @@
   import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
   import { isNamedRipper } from '@/modules/seasonal/grab/knownGroup.js'
-  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan } from '@/modules/seasonal/grab/modalView.js'
+  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
   init(true)
@@ -406,9 +406,12 @@
 
   // The ladder section that placed this row (owner C10: "badges per section with colours").
   $: sectionLabel = type === 'error' ? '' : ladderSectionLabel(result?.ladderSection)
-  // Fansub yes / no: a group on the fansub list, or one of the simulcast rippers.
+  // Fansub yes / no (owner C10): a group on the fansub list is a fansub; a simulcast ripper, and any other named group (an
+  // encoder, a remuxer: VARYG), is not. A row with no group name says nothing.
   $: groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
-  $: groupKind = type === 'error' || !groupName ? '' : isFansubGroup(groupName) ? 'fansub' : isNamedRipper(groupName) ? 'ripper' : ''
+  $: groupKind = type === 'error' || !groupName ? '' : isFansubGroup(groupName) ? 'fansub' : isNamedRipper(groupName) ? 'ripper' : 'other'
+  // The release's own page (nyaa, Anime Tosho): what LINKS opens even when no mirror was found (owner C12).
+  $: pageUrl = type === 'error' ? '' : releasePageUrl(result)
   // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
   $: packSize = type === 'error' ? null : packEpisodeSize(result, { episode, format: media?.format, mediaEpisodes: media?.episodes })
 
@@ -686,8 +689,10 @@
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
           {:else if groupKind === 'ripper'}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-ripper' title='{groupName} re-releases a streaming service&#39;s subtitles; not a fansub'>Not a fansub</div>
+          {:else if groupKind === 'other'}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-ripper' title='{groupName} is not on the fansub list'>Not a fansub</div>
           {/if}
-          {#if result.toshoUrl || result.mirrors?.length}
+          {#if result.toshoUrl || result.mirrors?.length || pageUrl}
             <button
               type='button'
               class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center mirror-btn'

@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import { pickAcceptableRelease, listingVerified, listingRefusal, adultTrackerRow, ADULT_TRACKER_UNPROVEN } from '../common/modules/seasonal/grab/pick.js'
 import { selectVerifiedRelease, VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { judgeModalResults } from '../common/modules/seasonal/grab/modalJudge.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
 
 const fixture = JSON.parse(readFileSync(new URL('./oversized-walk.fixture.json', import.meta.url), 'utf8'))
@@ -229,6 +230,20 @@ const kokuhaku = show('101086')
   assert.equal(listingRefusal({ ...megazone.rows[0].item }, mz), null, 'the same doubted pack on nyaa is settled by its files, as before')
   assert.equal(adultTrackerRow({ host: 'nyaa', guid: 'https://sukebei.nyaa.si/view/1' }), true, 'a sukebei listing however the row was found')
   assert.equal(adultTrackerRow({ host: 'nyaa', guid: 'https://nyaa.si/view/1' }), false)
+}
+
+// --- The search modal judges Kokuhaku at the picker's strictness (owner audit I1/I2): the row is not ranked there, it is shown in
+// "Possibly inaccurate" (`MODAL_IDENTITY_UNPROVEN`), never hidden; for a work AniList marks adult it is listed.
+{
+  const { target, rows } = kokuhaku
+  const modalSettings = { trustedFirst: true, allowRemake: true, groups: [], blacklistGroups: [], resolution: '' }
+  const modalRows = async (t) => judgeModalResults(rows.map(r => ({ ...r.item })), t, modalSettings, { usenetOn: false })
+  const shown = (await modalRows(target)).find(r => r.hash === rows[0].item.infoHash)
+  assert.ok(shown, 'shown, not hidden')
+  assert.equal(shown.possibleMatch, true, 'in "Possibly inaccurate", not the ranked list')
+  assert.equal(shown.rejectReason, ADULT_TRACKER_UNPROVEN)
+  const adult = (await modalRows({ ...target, mediaIsAdult: true })).find(r => r.hash === rows[0].item.infoHash)
+  assert.ok(adult && !adult.possibleMatch, 'listed for an adult work')
 }
 
 // --- Production and the benchmark pass the flag on every ledger that feeds the walk; no preflight pick opens the tier (the Wave E

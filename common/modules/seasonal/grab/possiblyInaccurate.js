@@ -31,6 +31,9 @@ export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   index_name_only: 'Matched by name only',
   // The name matches, but it is also a related work's name and nothing else on the line tells them apart (`resolve.js`).
   shared_relation_alias: 'Name shared with a related work',
+  // `listingRefusal` (pick.js): an adult tracker's row for a non-adult show that nothing proves, and an NZB nothing can read.
+  adult_tracker_unproven: 'Adult tracker, not proven this show',
+  unread_delivery_unverified: 'NZB files can\'t be checked',
   wrong_episode: 'Wrong episode?',
   wrong_season: 'Wrong season?'
 })
