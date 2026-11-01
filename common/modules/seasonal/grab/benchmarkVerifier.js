@@ -4439,9 +4439,7 @@ function ownTitleRunsOn (path, target) {
  * - a run past the target's own count that the series' count holds (`DD Hokuto no Ken (01-13)`: the 2013 series' 13, not the 2011
  *   shorts' 12);
  * - or a release out while the series ran, a series that premiered after the target's episode aired (`[HorribleSubs] Ongaku Shoujo -
- *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short);
- * - or a later series of the name, premiering after the target's own run ended, with the release out after it premiered
- *   (`[DragsterPS] Baki S02` of 2019, the 2018 ONA's second cour, for the 2001 Grappler Baki's second season).
+ *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short).
  * The series are the related serial works answering to an own name and the alias owners (works answering to one) that are serial.
  * A release dated or counted none of these ways is left to the filing.
  */
@@ -4451,8 +4449,6 @@ function catalogContestedNamesakes (target, candidate) {
   const span = releaseEpisodeSpan(String(candidate?.title || ''), allTargetTitles(target))
   const published = releasePublishedAt(candidate)
   const ownAired = instantMs(target?.episodeAirDate) ?? instantMs(target?.startAirDate)
-  // The target's own run: weekly from its first key, as long as its count.
-  const ownLast = ownAired == null ? null : ownAired + Math.max(1, own || 1) * 7 * DAY_MS
   const namesakes = [
     ...relatedOf(target).filter((relation) => serialFormat(relation) &&
       [...workOwnershipKeys(relation.titles || []).keys()].some((key) => ownKeys.has(key))),
@@ -4464,7 +4460,6 @@ function catalogContestedNamesakes (target, candidate) {
     if (span && own > 0 && span.hi > own && count >= span.hi) return true
     const window = premiereWindow(work)
     if (published == null || ownAired == null || !window || !(ownAired < window[0])) return false
-    if (ownLast != null && window[0] > ownLast && published >= window[0] - AIRDATE_MARGIN_MS) return true
     const end = runEnd(work)
     let last = null
     if (end.unended) last = Infinity
