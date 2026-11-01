@@ -4439,16 +4439,21 @@ function ownTitleRunsOn (path, target) {
  * - a run past the target's own count that the series' count holds (`DD Hokuto no Ken (01-13)`: the 2013 series' 13, not the 2011
  *   shorts' 12);
  * - or a release out while the series ran, a series that premiered after the target's episode aired (`[HorribleSubs] Ongaku Shoujo -
- *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short).
+ *   01` of July 2018: the 2018 series' premiere week, three years after the 2015 short), unless the release states the target's
+ *   own season or a span holding it (`Battle Through The Heavens - Season 3` for the third season, out while the fifth aired).
  * The series are the related serial works answering to an own name and the alias owners (works answering to one) that are serial.
  * A release dated or counted none of these ways is left to the filing.
  */
 function catalogContestedNamesakes (target, candidate) {
   const ownKeys = new Set(workOwnershipKeys(allTargetTitles(target)).keys())
   const own = Number(target?.episodes)
-  const span = releaseEpisodeSpan(String(candidate?.title || ''), allTargetTitles(target))
+  const title = String(candidate?.title || '')
+  const span = releaseEpisodeSpan(title, allTargetTitles(target))
   const published = releasePublishedAt(candidate)
   const ownAired = instantMs(target?.episodeAirDate) ?? instantMs(target?.startAirDate)
+  const ownSeason = benchmarkSeasonHint(target)
+  const seasons = releaseSeasonSpan(title)
+  const statesOwnSeason = ownSeason >= 1 && (seasonTokenFromReleaseTitle(title) === ownSeason || (seasons && seasons.lo <= ownSeason && ownSeason <= seasons.hi))
   const namesakes = [
     ...relatedOf(target).filter((relation) => serialFormat(relation) &&
       [...workOwnershipKeys(relation.titles || []).keys()].some((key) => ownKeys.has(key))),
@@ -4459,7 +4464,7 @@ function catalogContestedNamesakes (target, candidate) {
     const count = Number(work.episodes)
     if (span && own > 0 && span.hi > own && count >= span.hi) return true
     const window = premiereWindow(work)
-    if (published == null || ownAired == null || !window || !(ownAired < window[0])) return false
+    if (statesOwnSeason || published == null || ownAired == null || !window || !(ownAired < window[0])) return false
     const end = runEnd(work)
     let last = null
     if (end.unended) last = Infinity
