@@ -11,6 +11,7 @@ import { buildGrabTarget } from './grabTarget.js'
 import { judgeRelease, FALLBACK_METADATA_UNPROVEN } from './identity.js'
 import { MODAL_IDENTITY_UNPROVEN } from './modalJudge.js'
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
+import { fromMalApi, outageMedia, resetOutageMetadataForTest } from './outageMetadata.js'
 import { seadexTorrentsFromResponse } from '../../anime/seadex.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
@@ -100,8 +101,70 @@ try {
   assert.equal(other.ok, false, 'pinned to another id')
 }
 
-// 5. The queue no longer skips fallback-only media.
+// 5. The order of sources (owner, "It can run on like mal or anidb data right"): AniList's cached record untouched; else MAL's
+// official API over what the fallback held; a MAL that cannot answer is noted and counts as nothing, never waited on.
+{
+  const malAnswer = { id: 52991, title: 'Sousou no Frieren', alternative_titles: { synonyms: ['Frieren at the Funeral'], en: 'Frieren: Beyond Journey\'s End', ja: '葬送のフリーレン' },
+    start_date: '2023-09-29', end_date: '2024-03-22', media_type: 'tv', status: 'finished_airing', num_episodes: 28, average_episode_duration: 1475,
+    rating: 'pg_13', genres: [{ id: 2, name: 'Adventure' }], related_anime: [{ node: { id: 59978, title: 'Sousou no Frieren 2nd Season' }, relation_type: 'sequel' }] }
+  /** @type {Array<{ url: string, headers: any }>} */
+  const asked = []
+  const answering = (answer) => async (url, init) => {
+    asked.push({ url: String(url), headers: init?.headers })
+    return answer()
+  }
+  const notes = []
+  const note = (message) => notes.push(message)
+  resetOutageMetadataForTest()
+  assert.equal(await outageMedia(merged, { fetch: answering(() => new Response('{}')), malClientId: 'client', note }), merged, 'AniList\'s own record is used as is')
+  assert.equal(asked.length, 0, 'and MAL is not asked')
+
+  const fromMal = await outageMedia(kitsu, { fetch: answering(() => new Response(JSON.stringify(malAnswer), { status: 200 })), malClientId: 'client', note })
+  assert.equal(asked.length, 1)
+  assert.match(asked[0].url, /^https:\/\/api\.myanimelist\.net\/v2\/anime\/52991\?fields=/, 'the official API only')
+  assert.equal(asked[0].headers['X-MAL-CLIENT-ID'], 'client', 'with the app\'s registered client')
+  assert.equal(fromMal[FALLBACK_SOURCE_KEY], 'mal')
+  assert.equal(fromMal.id, 154587, 'the AniList id is kept')
+  assert.equal(fromMal.duration, 25, 'MAL\'s own runtime')
+  assert.deepEqual(fromMal.relations.edges.map((edge) => [edge.relationType, edge.node.idMal, edge.node.format]), [['SEQUEL', 59978, undefined]],
+    'MAL\'s relations, the related work\'s format unknown')
+  const malTarget = target(fromMal)
+  assert.equal(malTarget.metadataSource, 'mal')
+  assert.equal((await judge(ownRow, malTarget)).reason, FALLBACK_METADATA_UNPROVEN, 'MAL data is no AniList record: id-bound proof only')
+  // Reused within the outage: no second request.
+  await outageMedia(kitsu, { fetch: answering(() => new Response(JSON.stringify(malAnswer), { status: 200 })), malClientId: 'client', note })
+  assert.equal(asked.length, 1)
+
+  // MAL down, slow or refusing: noted, the held record stands, nothing waits.
+  for (const [label, fail] of [['HTTP 503', () => new Response('', { status: 503 })], ['network', () => { throw new TypeError('fetch failed') }],
+    ['timeout', () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]]) {
+    resetOutageMetadataForTest()
+    notes.length = 0
+    const held = await outageMedia(kitsu, { fetch: answering(fail), malClientId: 'client', note })
+    assert.equal(held, kitsu, label)
+    assert.ok(notes.some((message) => /going on without it/.test(message)), label)
+  }
+  // No MAL id anywhere: no request, noted. The ani.zip mapping names one when the held record does not.
+  resetOutageMetadataForTest()
+  notes.length = 0
+  const before = asked.length
+  const noMal = { ...kitsu, idMal: undefined }
+  assert.equal(await outageMedia(noMal, { fetch: answering(() => new Response(JSON.stringify(malAnswer))), malClientId: 'client', note }), noMal)
+  assert.equal(asked.length, before)
+  assert.ok(notes.some((message) => /no MAL id/.test(message)))
+  const mapped = await outageMedia(noMal, { fetch: answering(() => new Response(JSON.stringify(malAnswer))), malClientId: 'client', note,
+    mappings: { mappings: { mal_id: 52991 } } })
+  assert.equal(mapped.idMal, 52991)
+  // What MAL leaves out stays unknown: `num_episodes: 0` is MAL's "unknown", not zero episodes.
+  assert.equal(fromMalApi({ ...malAnswer, num_episodes: 0, average_episode_duration: 0 }, 154587).episodes, undefined)
+  assert.equal(fromMalApi({ ...malAnswer, num_episodes: 0, average_episode_duration: 0 }, 154587).duration, undefined)
+  assert.equal(fromMalApi({ ...malAnswer, rating: 'rx' }, 154587).isAdult, true)
+  resetOutageMetadataForTest()
+}
+
+// 6. The queue no longer skips fallback-only media, and reads the MAL record through `outageMedia`.
 const queue = fs.readFileSync(new URL('./workQueue.js', import.meta.url), 'utf8')
 assert.ok(!/skipping fallback-only metadata/.test(queue) && !/if \(media\[FALLBACK_SOURCE_KEY\]\) \{\s*debug\([^)]*\)\s*continue/.test(queue))
+assert.match(queue, /media = await outageMedia\(listMedia, \{ fetch: globalThis\.fetch, malClientId,/)
 
 console.log('anilistOutage selftest: ok')
