@@ -89,7 +89,7 @@ const reportRow = entry => {
   if (malId === CASE.falseUnaired) {
     return { ...notPass('unaired', null), verdict: 'UNREACHABLE', notPassReason: null }
   }
-  if (malId === CASE.regressionSize) return notPass('over_size_band', 'blocked_by_size')
+  if (malId === CASE.regressionSize) return notPass('over_size_band', notPassVerdict('over_size_band').group)
   if (malId === CASE.regressionTimeout) {
     return { ...notPass('source_timeout', notPassVerdict('source_timeout').group), status: 'source_failure',
       counts: { eligible: 1, unprovenSourceFailures: 1 }, independentVerdict: 'unproven' }

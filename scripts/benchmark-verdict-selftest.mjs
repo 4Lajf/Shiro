@@ -9,6 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import {
+  GROUP_LABEL,
+  NOT_PASS_GROUPS,
   STATE,
   addVerdict,
   emptyVerdictTally,
@@ -232,9 +234,27 @@ check('Defect A: a metadata hole is unproven + RETRYING, never FAILED, even besi
   }
 })
 
-check('over the size band is NOT PASS blocked by size (inside the denominator)', () => {
+check('over the size band is NOT PASS insufficient evidence, worded as the app words it (size is never a refusal)', () => {
   const v = verdictOf(noPickProbe('over_size_band'))
-  assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
+  assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'insufficient_evidence'])
+  assert.equal(verdictLabel('over_size_band'), 'No release could be proven')
+  assert.ok(!NOT_PASS_GROUPS.includes('blocked_by_size') && !Object.values(GROUP_LABEL).some(label => /size/i.test(label)), 'no size group')
+})
+
+check('a tally or row stored with the retired size group counts under insufficient evidence', () => {
+  const stored = emptyVerdictTally()
+  stored.states.NOT_PASS = 2
+  stored.notPass.blocked_by_size = { total: 2, reasons: { over_size_band: 2 } }
+  stored.possiblyInaccurate = 1
+  stored.possiblyInaccurateByGroup = { blocked_by_size: 1 }
+  const merged = mergeVerdictTallies([stored, addVerdict(emptyVerdictTally(), { state: STATE.NOT_PASS, reason: 'no_seeders_unconfirmed' })])
+  assert.equal(merged.notPass.blocked_by_size, undefined)
+  assert.deepEqual(merged.notPass.insufficient_evidence, { total: 3, reasons: { over_size_band: 2, no_seeders_unconfirmed: 1 } })
+  assert.deepEqual(merged.possiblyInaccurateByGroup, { insufficient_evidence: 1 })
+  const h = verdictHeadline(merged)
+  assert.equal(Object.values(h.notPassByGroup).reduce((n, bucket) => n + bucket.total, 0), h.notPass, 'every NOT PASS row is in a group')
+  const row = rowsVerdictHeadline([{ verdict: STATE.NOT_PASS, verdictReason: 'over_size_band', verdictGroup: 'insufficient_evidence' }])
+  assert.equal(row.notPassByGroup.insufficient_evidence.total, 1)
 })
 
 check('no_result / no_match stay NOT PASS no acceptable release', () => {
@@ -436,7 +456,7 @@ check('an accepted candidate that was alive (delivery unproven) keeps the entry 
   assert.equal(verdictOf(probe).state, STATE.NOT_PASS)
 })
 
-check('Finding: an alive over-size candidate plus an in-band copy measured dead is NOT PASS blocked by size', () => {
+check('Finding: an alive over-size candidate plus an in-band copy measured dead is NOT PASS insufficient evidence', () => {
   // The picker refuses the 200-seed remux at the size ceiling (before any scrape), then
   // scrapes the in-band copy to zero and stops at no_seeders. The remux is matcher-accepted
   // and was never measured dead, so the entry must stay in the denominator.
@@ -455,11 +475,11 @@ check('Finding: an alive over-size candidate plus an in-band copy measured dead 
   for (const v of [gate.verdict, gateVerdict(gate, probe, { final: true }),
     reportRowVerdict({ delta: { noSelection: 1 }, issues: [], probe })]) {
     assert.notEqual(v.state, STATE.UNREACHABLE)
-    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'blocked_by_size'])
+    assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'insufficient_evidence'])
   }
   // Control: the same over-size row on its own is the same verdict.
   const alone = verdictOf(noPickProbe('over_size_band', { skips: [{ reason: 'over_size_band', hash: H('a') }] }))
-  assert.deepEqual([alone.state, alone.group], [STATE.NOT_PASS, 'blocked_by_size'])
+  assert.deepEqual([alone.state, alone.group], [STATE.NOT_PASS, 'insufficient_evidence'])
 })
 
 check('Finding: a multi-season batch over the ceiling plus a dead single is never UNREACHABLE', () => {
@@ -472,7 +492,7 @@ check('Finding: a multi-season batch over the ceiling plus a dead single is neve
     pool: [poolRow(H('c')), poolRow(H('e'))]
   })
   const v = verdictOf(probe)
-  assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
+  assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'insufficient_evidence'])
 })
 
 check('Finding: post-acceptance refusals recorded on a delivery attempt also keep the entry reachable', () => {
@@ -592,9 +612,9 @@ check('ledger: wrong-work evidence in reasons beats the terminal stop', () => {
     latestFaultyReplay: { reason: 'over_size_band' } })
   assert.deepEqual([v.reason, v.group], ['wrong_sibling', 'wrong_series'])
   const filed = ledgerRowVerdict({ status: 'unproven', reasons: ['catalog_reference_wrong_work'], latestFaultyReplay: { reason: 'over_size_band' } })
-  assert.equal(filed.group, 'blocked_by_size', 'an AnimeTosho filing alone does not name wrong series')
+  assert.equal(filed.group, 'insufficient_evidence', 'an AnimeTosho filing alone does not name wrong series')
   const size = ledgerRowVerdict({ status: 'unproven', reasons: ['selected_file_extra_identity_unproven'], latestFaultyReplay: { reason: 'over_size_band' } })
-  assert.equal(size.group, 'blocked_by_size')
+  assert.equal(size.group, 'insufficient_evidence')
 })
 
 check('ledger: pending saved passes, source failures and diagnostic deliveries are not PASS', () => {
@@ -613,7 +633,7 @@ check('report rows: final verdicts from row deltas', () => {
   assert.equal(reportRowVerdict({ delta: { unprovenSourceFailures: 1 } }).reason, 'source_timeout')
   assert.equal(reportRowVerdict({ delta: { eligible: 1, unprovenMetadataFailures: 1 } }).reason, 'metadata_unavailable')
   const size = reportRowVerdict({ delta: { eligible: 1, noSelection: 1 }, probe: noPickProbe('over_size_band') })
-  assert.deepEqual([size.state, size.group], [STATE.NOT_PASS, 'blocked_by_size'])
+  assert.deepEqual([size.state, size.group], [STATE.NOT_PASS, 'insufficient_evidence'])
   const dead = reportRowVerdict({ delta: { eligible: 1, noSelection: 1 }, probe: deadSwarmProbe() })
   assert.deepEqual([dead.state, dead.reason], [STATE.UNREACHABLE, 'no_seeders'])
   const wrong = reportRowVerdict({ delta: { eligible: 1, selected: 1, selectedFileContradicted: 1 },
@@ -660,7 +680,7 @@ check('headline: every entry lands in exactly one state; PASS / (PASS + NOT PASS
   const lines = formatHeadline(h, { compact: true })
   assert.equal(lines.length, 2)
   assert.equal(lines[0], 'PASS 2 / reachable 5 = 40.00%   in flight: 1 retrying (in reachable, not PASS), 0 checking')
-  assert.match(lines[1], /^UNREACHABLE 3 \(not in %\): unmapped 1, unaired 1, no seeders 1 \| NOT PASS 2: blocked by size 1, no acceptable release 1 \| RETRYING 1 \(in reachable\)$/)
+  assert.match(lines[1], /^UNREACHABLE 3 \(not in %\): unmapped 1, unaired 1, no seeders 1 \| NOT PASS 2: no acceptable release 1, insufficient evidence 1 \| RETRYING 1 \(in reachable\)$/)
 })
 
 check('Finding: retried, deferred and deadline-expired rows stay in the live denominator', () => {
@@ -811,11 +831,11 @@ check('NOW pane: a final verdict or the next CHECK ends a retry', () => {
     assert.match(formatHeadline(headline, { compact: true })[0], /^PASS 2 \/ reachable 5 = 40\.00% · possibly inaccurate 2 \(NOT PASS\)$/)
     assert.doesNotMatch(formatHeadline(without, { compact: true })[0], /possibly inaccurate/)
     // ...split by the NOT PASS group each row stays in, in the headline and its full form.
-    assert.deepEqual(headline.possiblyInaccurateByGroup, { wrong_series: 1, blocked_by_size: 1 })
+    assert.deepEqual(headline.possiblyInaccurateByGroup, { wrong_series: 1, insufficient_evidence: 1 })
     const full = formatHeadline(headline)
     const at = full.findIndex(line => line.startsWith('POSSIBLY INACCURATE 2 '))
     assert.ok(at > 0)
-    assert.deepEqual(full.slice(at + 1, at + 3).map(line => line.trim()), ['1  wrong series', '1  blocked by size'])
+    assert.deepEqual(full.slice(at + 1, at + 3).map(line => line.trim()), ['1  wrong series', '1  insufficient evidence'])
   })
 
   check('possibly inaccurate: tallies merge the group split like every other count', () => {
@@ -824,7 +844,7 @@ check('NOW pane: a final verdict or the next CHECK ends a retry', () => {
       addVerdict(emptyVerdictTally(), { state: STATE.NOT_PASS, reason: 'over_size_band', possiblyInaccurate: true }),
       addVerdict(emptyVerdictTally(), { state: STATE.PASS, possiblyInaccurate: true })
     ])
-    assert.deepEqual([merged.possiblyInaccurate, merged.possiblyInaccurateByGroup], [2, { no_acceptable_release: 1, blocked_by_size: 1 }])
+    assert.deepEqual([merged.possiblyInaccurate, merged.possiblyInaccurateByGroup], [2, { no_acceptable_release: 1, insufficient_evidence: 1 }])
   })
 
   check('possibly inaccurate: each candidate keeps what the file check left open (bounded codes)', () => {
@@ -906,7 +926,7 @@ const threeVerdicts = probe => {
 
 // The next two checks classify probes recorded under the strict (pre-v8) size policy, which
 // historical probes and the Wave E preflight still use; the default policy is checked after them.
-await realPickerCheck('real picker: alive over-size remux + in-band copy scraped dead is NOT PASS blocked by size on every path (strict pre-v8 size policy)', async () => {
+await realPickerCheck('real picker: alive over-size remux + in-band copy scraped dead is NOT PASS insufficient evidence on every path (strict pre-v8 size policy)', async () => {
   const { result, probe } = await realPickerProbe([
     { title: '[BigRemux] Pipeline Show - 01 [BD 1080p FLAC REMUX]', infoHash: H('a'), host: 'nyaa', guid: 'https://nyaa.si/view/1',
       link: 'https://nyaa.si/download/1.torrent', trusted: true, seeders: 200, size: 9000 * MB },
@@ -914,7 +934,7 @@ await realPickerCheck('real picker: alive over-size remux + in-band copy scraped
   ], { oversizeFallback: false })
   assert.equal(result.reason, 'no_seeders')
   assert.deepEqual(result.skips.map(skip => skip.reason), ['over_size_band', 'no_seeders'])
-  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'blocked_by_size'])
+  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.reason, v.group], [STATE.NOT_PASS, 'over_size_band', 'insufficient_evidence'])
 })
 
 await realPickerCheck('real picker: a multi-season batch over the ceiling + a dead single is NOT PASS, never UNREACHABLE (strict pre-v8 size policy)', async () => {
@@ -925,7 +945,7 @@ await realPickerCheck('real picker: a multi-season batch over the ceiling + a de
   ], { oversizeFallback: false })
   // The batch is matcher-accepted and refused only at the ceiling; the single scrapes dead.
   assert.deepEqual([result.reason, result.skips.map(skip => skip.reason)], ['no_seeders', ['over_size_band', 'no_seeders']])
-  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'blocked_by_size'])
+  for (const v of threeVerdicts(probe)) assert.deepEqual([v.state, v.group], [STATE.NOT_PASS, 'insufficient_evidence'])
 })
 
 await realPickerCheck('real picker: under the default (v8) size policy the same pool takes the live over-size remux instead of refusing', async () => {
