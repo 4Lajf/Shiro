@@ -14,8 +14,17 @@ const hex = (c) => c.repeat(40)
 const T = { anilistId: 70, nextEpisode: 5 }
 const answer = {
   releases: [
-    { btih: hex('a'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, uploaded: '2026-11-01T00:00:00.000Z', file: '[G] Show - 05 (1080p).mkv', tier: 1,
-      existence: { status: 'present', checkedAt: '2026-11-01T10:00:00.000Z' }, seedersShared: { seeders: 9, leechers: 1, checkedAt: '2026-11-01T11:00:00.000Z', source: 'app' } },
+    {
+      btih: hex('a'),
+      name: '[G] Show - 05 (1080p)',
+      size: 100,
+      nyaa: 11,
+      uploaded: '2026-11-01T00:00:00.000Z',
+      file: '[G] Show - 05 (1080p).mkv',
+      tier: 1,
+      existence: { status: 'present', checkedAt: '2026-11-01T10:00:00.000Z' },
+      seedersShared: { seeders: 9, leechers: 1, checkedAt: '2026-11-01T11:00:00.000Z', source: 'app' }
+    },
     { btih: hex('b'), name: '[H] Show - 05', size: 200, nyaa: 12, uploaded: null, file: '[H] Show - 05.mkv', tier: 5 }
   ]
 }

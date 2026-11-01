@@ -84,8 +84,15 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     prefetch,
     releases,
     /** `releaseIndexSearch.js` rows: what the search's name stage and the walk read, plus the index's checks of the release. */
-    rows: (target) => releases(target).map((r) => ({ btih: r.btih, name: r.name, size: r.size ?? null, nyaa: r.nyaa ?? null, uploaded: r.uploaded ?? null,
-      existence: r.existence ?? null, seedersShared: r.seedersShared ?? null })),
+    rows: (target) => releases(target).map((r) => ({
+      btih: r.btih,
+      name: r.name,
+      size: r.size ?? null,
+      nyaa: r.nyaa ?? null,
+      uploaded: r.uploaded ?? null,
+      existence: r.existence ?? null,
+      seedersShared: r.seedersShared ?? null
+    })),
     /** `releaseIndexProof.js` rows: the index's tier 1-2 answers (a file AniDB identified by its hash), by file name only. */
     proofs: (target) => releases(target).filter((r) => (r.tier === 1 || r.tier === 2) && typeof r.file === 'string' && r.file)
       .map((r) => ({ btih: r.btih, file: r.file, size: null })),
@@ -123,8 +130,12 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), timeoutMs)
       try {
-        const res = await fetchImpl(`${base}/releases/${hash}/seeders`, { method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ seeders, leechers: Number.isSafeInteger(leechers) ? leechers : null, checkedAt }) })
+        const res = await fetchImpl(`${base}/releases/${hash}/seeders`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ seeders, leechers: Number.isSafeInteger(leechers) ? leechers : null, checkedAt })
+        })
         return res.ok
       } catch {
         return false

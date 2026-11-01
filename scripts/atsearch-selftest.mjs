@@ -497,8 +497,10 @@ await ok('AutoGrab: with nyaa down, the release index\'s stored answer stands in
     seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
     seasonal.searchNyaa = electronSearch
     seasonal.searchNyaaTop = electronTop
-    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 503, body: '', headers: { 'retry-after': '2' } }
-      : url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
+    globalThis.__atsearchNet = url => {
+      if (url.startsWith('https://nyaa.si/')) return { status: 503, body: '', headers: { 'retry-after': '2' } }
+      return url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
+    }
     const run = async (status, rows) => {
       nyaa.resetNyaaResponseCacheForTest()
       resetHostBreakers()
