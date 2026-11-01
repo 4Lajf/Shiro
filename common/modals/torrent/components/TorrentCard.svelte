@@ -1,5 +1,4 @@
 <script context='module'>
-  import TorrentButton from '@/components/TorrentButton.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { click } from '@/modules/lib/click.js'
   import { fastPrettyBytes, since, matchPhrase, createListener } from '@/modules/util.js'
@@ -17,6 +16,49 @@
   import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, pendingSectionNote } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
+
+  /**
+   * The card's palette (owner 2026-11-01: "revise the entire color palette to be more coherent"). Colour carries meaning
+   * only: good / recommended, caution, bad, SeaDex, fansub, and one hue per ladder section. Technical terms (source,
+   * service, codec, audio, language) share one quiet tone; resolution is graded: 1080p and up good, 720p caution, below bad.
+   */
+  export const CHIP_COLORS = Object.freeze({ good: '#4ade80', warn: '#fbbf24', bad: '#f87171', neutral: '#94a3b8' })
+  const TERM_ORDER = ['resolution', 'source', 'service', 'video', 'audio', 'language']
+  const SOURCE_TERMS = new Set(['Blu-ray', 'Raw', 'WEB-DL', 'WEBRip'])
+  const LANGUAGE_TERMS = new Set(['Multi Sub', 'Dual Audio', 'English Audio', 'Chinese Audio', 'Uncensored'])
+  /** @param {{ key?: string, term: { text: string, color?: string } }} t */
+  function termKind (t) {
+    if (t.key === 'SERVICE') return 'service'
+    if (t.term.color === 'var(--quaternary-color)') return 'resolution'
+    if (SOURCE_TERMS.has(t.term.text)) return 'source'
+    if (t.term.color === 'var(--tertiary-color)') return 'video'
+    if (LANGUAGE_TERMS.has(t.term.text)) return 'language'
+    return 'audio'
+  }
+  /** @param {string} text "1080p", "720", "1920x1080" */
+  export function resolutionChipColor (text) {
+    const nums = String(text).match(/\d{3,4}/g) || []
+    const lines = Number(/x/i.test(String(text)) ? nums[nums.length - 1] : nums[0])
+    if (!Number.isFinite(lines)) return CHIP_COLORS.neutral
+    return lines >= 1080 ? CHIP_COLORS.good : lines >= 720 ? CHIP_COLORS.warn : CHIP_COLORS.bad
+  }
+  /**
+   * The technical terms in one fixed order (resolution, source, service, video, audio, language), each once, with its colour.
+   * @param {Array<{ key?: string, term: { text: string, color?: string } }> | null | undefined} termObjects
+   * @param {{ drop?: string }} [opts] a term another chip already says (the "Blu-ray pick" section drops "Blu-ray")
+   */
+  export function orderedTerms (termObjects, opts = {}) {
+    const seen = new Set()
+    const out = []
+    for (const t of termObjects || []) {
+      const text = t?.term?.text
+      if (!text || seen.has(text) || text === opts.drop) continue
+      seen.add(text)
+      out.push({ text, kind: termKind(t) })
+    }
+    out.sort((a, b) => TERM_ORDER.indexOf(a.kind) - TERM_ORDER.indexOf(b.kind))
+    return out.map(({ text, kind }) => ({ text, chip: kind === 'resolution' ? resolutionChipColor(text) : CHIP_COLORS.neutral }))
+  }
   init(true)
 
   /** @typedef {import('../../../../extensions').TorrentResult} Result */
@@ -406,6 +448,8 @@
 
   // The ladder section that placed this row (owner C10: "badges per section with colours").
   $: sectionLabel = type === 'error' ? '' : ladderSectionLabel(result?.ladderSection)
+  // Shown unless another chip already says it: the SeaDex chip, or LAST USED / PINNED beside the group name.
+  $: showSection = !!sectionLabel && result?.ladderSection !== 'seadex' && !(result?.ladderSection === 'recent' && preferredHit)
   // A group on the fansub list gets a "Fansub" chip (owner C10). Every other row says nothing: owner 2026-11-01 "do not display
   // not a fansub, display only fansub labels when present".
   $: groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
@@ -474,6 +518,10 @@
     scorePeek = false
   }
   function onWindowKey (e) {
+    if (menuOpen && e.key === 'Escape') {
+      menuOpen = false
+      return
+    }
     if (!cardHovered) return
     syncScorePeek(e)
   }
@@ -614,7 +662,6 @@
     </div>
     <div class='position-absolute rounded-3 opacity-transition-hack' style='background: var(--torrent-card-gradient);' />
   </div>
-  <button type='button' tabindex='-1' class='position-absolute torrent-safe-area top-0 right-0 h-full w-50 bg-transparent border-0 shadow-none not-reactive z-1' class:d-none={type === 'error'} use:click={() => {}}/>
   <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
     <div class='d-flex w-full align-items-center'>
       {#if type === 'error'}
@@ -711,8 +758,6 @@
         {#await simplifyFilename({ media, episode }, result.parseObject) then fileName}
           <span class='overflow-hidden text-truncate' title={scorePeek ? undefined : result.title}>{fileName}</span>
         {/await}
-        <span class='ml-auto mr-5 w-30 h-10 flex-shrink-0'/>
-        <TorrentButton class='position-absolute btn btn-square shadow-none bg-transparent bd-highlight h-40 w-40 right-0 mr--8 z-1' action='watch' onWatch={() => play(result)} hash={result.hash} torrentID={result.link} search={{ media, episode: (media?.format !== 'MOVIE' && result.type !== 'batch') && episode }} size={'2.5rem'} strokeWidth={'2.3'}/>
       {/if}
     </div>
     {#if type !== 'error'}
@@ -760,77 +805,42 @@
           <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
-          <!-- Why the row is only possibly this episode ("Possibly inaccurate"), as a chip in the row like every other label;
-               the longer reason is its tooltip (owner 2026-11-01: uniform spacing, no separate line above the card). -->
+          <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
+               is placed here, warnings, then the release's technical terms (`orderedTerms`). A label that would repeat another
+               is left out: the SeaDex chip says what the ladder's "SeaDex" would, "Fansub pick" what "Fansub" would, "Blu-ray
+               pick" what the Blu-ray term would, and LAST USED / PINNED beside the group what "Recently selected" would.
+               `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
+               SeaDex chip never meet on one card. -->
           {#if reason?.badge}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip reason-chip' title={reason.why || reason.badge}>{reason.badge}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title={reason.why || reason.badge}>{reason.badge}</div>
           {/if}
           {#if pendingSectionNote(result)}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip pending-chip' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
           {/if}
-          {#if sectionLabel}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-chip section-{result.ladderSection}' title='Why this release is placed here'>
-              {sectionLabel}
-            </div>
+          {#if type === 'best'}
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good' title='The release a click or autoplay takes'>Best Release</div>
           {/if}
-          {#if isFansub}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
+          {#if showSection}
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}' title='Why this release is placed here'>{sectionLabel}</div>
           {/if}
           {#if result.seadex}
-            <div
-              class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge'
-              class:seadex-badge-best={result.seadexBest}
-              title={result.seadexBest ? 'Curated Best' : 'Curated Alt'}
-            >
-              {result.seadexBest ? 'Curated Best' : 'Curated Alt'}
-            </div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge' class:seadex-badge-best={result.seadexBest} title={result.seadexBest ? 'SeaDex lists this as the best release' : 'SeaDex lists this as an alternative'}>{result.seadexBest ? 'SeaDex best' : 'SeaDex alt'}</div>
           {/if}
-          <!-- Curated and Best Release are separate badges and both sit at the head of the
-               list: SeaDex rows lead, the top non-curated row follows.
-
-               No `!result.seadex` guard here. `judgeModalResults` establishes the invariant
-               by never crowning a curated row, and `crownBestRelease` re-asserts it after
-               the component re-sorts — so a curated row cannot arrive carrying
-               `type: 'best'`. Re-adding the guard here would only hide a break in that
-               invariant rather than fix it. -->
-          <!-- The card's own type, which the list sets on the row autoplay would take — so the
-               badge sits in the row's ladder position rather than on a separate first card. -->
-          {#if type === 'best'}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: var(--success-color-light)'>
-              Best Release
-            </div>
+          {#if isFansub && result.ladderSection !== 'fansub'}
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
           {/if}
-          <!-- "Remake" is Nyaa's word for its uploader-declared flag, and it means nothing
-               outside Nyaa: a person reading the list takes it for a remake of the *show*.
-               What the flag actually says is that this is someone's re-encode of another
-               group's release. The field name stays `remake` — it is Nyaa's — but every
-               surface that shows it says re-encode. -->
+          <!-- "Remake" is Nyaa's word for its uploader-declared flag: someone's re-encode of another group's release, never a
+               remake of the show. The field stays `remake`; every surface says re-encode. -->
           {#if result.remake}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: var(--danger-color)'>
-              re-encode
-            </div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title='A re-encode of another group&#39;s release (nyaa remake flag)'>re-encode</div>
           {/if}
-          <!-- A BDMV / ISO / BD50 dump is still listed — the modal shows everything that
-               matched — but it is not a playable episode encode, and AutoGrab will not take
-               it. The badge is the only signal that distinguishes it from a Blu-ray *encode*
-               of the same show, which also says "BD" in the title. -->
+          <!-- A BDMV / ISO / BD50 dump: listed, but not a playable episode encode, and AutoGrab will not take it. -->
           {#if result.rawDisc}
-            <div
-              class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip'
-              style='--chip: var(--warning-color)'
-              title='Whole-disc image (BDMV / ISO / BD50) — not a playable episode encode. AutoGrab will not take this.'
-            >
-              raw disc
-            </div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-bad' title='Whole-disc image (BDMV / ISO / BD50) — not a playable episode encode. AutoGrab will not take this.'>raw disc</div>
           {/if}
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
-            {@const terms = termObjects?.map(term => term.term).filter((term, index, self) => index === self.findLastIndex(_term => _term.text === term.text))}
-            {#each terms as term}
-              <!-- Colour-coded by kind (owner C10): resolution and service green, codec and
-                   bit depth blue, audio and source orange, web source purple. -->
-              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.color || "#fff"}'>
-                {term.text}
-              </div>
+            {#each orderedTerms(termObjects, { drop: result.ladderSection === 'disc' ? 'Blu-ray' : '' }) as term}
+              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
             {/each}
           {/await}
         </div>
@@ -847,10 +857,10 @@
     font-size: 1.05rem;
     font-weight: 700;
     letter-spacing: 0.04em;
-    padding: 0.1rem 0.5rem;
+    padding: 0.15rem 0.5rem;
     border-radius: 0.35rem;
-    background: hsla(210, 85%, 55%, 0.9);
-    color: #0d0d0d;
+    background: color-mix(in srgb, #60a5fa 22%, transparent);
+    color: color-mix(in srgb, #60a5fa 55%, #ffffff);
     white-space: nowrap;
   }
 
@@ -858,10 +868,10 @@
     font-size: 1.05rem;
     font-weight: 700;
     letter-spacing: 0.04em;
-    padding: 0.1rem 0.5rem;
+    padding: 0.15rem 0.5rem;
     border-radius: 0.35rem;
-    background: hsla(145, 60%, 40%, 0.9);
-    color: #0d0d0d;
+    background: color-mix(in srgb, #4ade80 22%, transparent);
+    color: color-mix(in srgb, #4ade80 55%, #ffffff);
     white-space: nowrap;
   }
   .score-peeking {
@@ -935,7 +945,7 @@
   .seadex-mark {
     color: var(--primary-color-light, #3db4f2);
   }
-  .seadex-badge { --chip: var(--primary-color-light, #3db4f2); }
+  .seadex-badge { --chip: #60a5fa; }
   .chip.seadex-badge-best { background: color-mix(in srgb, var(--chip) 32%, transparent); }
   .seeders-pill {
     font-size: 1.45rem;
@@ -970,12 +980,15 @@
     color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
   /* One colour per ladder section, so the head of the list reads as its sections. */
+  .chip-good { --chip: #4ade80; }
+  .chip-warn { --chip: #fbbf24; }
+  .chip-bad { --chip: #f87171; }
+  .chip-neutral { --chip: #94a3b8; }
   .section-recent { --chip: #4ade80; }
-  .section-seadex { --chip: #3db4f2; }
+  .section-seadex { --chip: #60a5fa; }
   .section-fansub { --chip: #f472b6; }
   .section-disc { --chip: #fb923c; }
   .section-ripper { --chip: #a78bfa; }
-  .pending-chip { --chip: #9ca3af; font-weight: 600 !important; }
   .action-btn { --chip: #d1d5db; background: color-mix(in srgb, var(--chip) 28%, transparent); color: #ffffff; cursor: pointer; }
   .action-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--chip) 40%, transparent); }
   :global(.route-menu-layer) { position: fixed; inset: 0; z-index: 100000; }
@@ -1005,7 +1018,6 @@
   :global(.route-menu-item:disabled) { opacity: 0.45; cursor: default; }
   :global(.route-menu-sep) { height: 1px; margin: 0.35rem 0; background: rgba(255, 255, 255, 0.1); }
   :global(.route-default) { margin-left: 1.2rem; font-size: 1.1rem; color: rgba(255, 255, 255, 0.5); }
-  .reason-chip { --chip: hsl(35, 90%, 60%); }
   /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
   .primary-metadata {
     flex-shrink: 0;
@@ -1023,20 +1035,20 @@
     opacity: 0.95;
   }
   .seed-dead {
-    color: #ff8a9a;
-    background: rgba(229, 32, 76, 0.22);
+    color: color-mix(in srgb, #f87171 60%, #ffffff);
+    background: color-mix(in srgb, #f87171 20%, transparent);
   }
   .seed-low {
-    color: #ffc107;
-    background: rgba(245, 180, 72, 0.2);
+    color: color-mix(in srgb, #fbbf24 60%, #ffffff);
+    background: color-mix(in srgb, #fbbf24 20%, transparent);
   }
   .seed-ok {
     color: rgba(255, 255, 255, 0.85);
     background: rgba(255, 255, 255, 0.06);
   }
   .seed-good {
-    color: #9be7b8;
-    background: rgba(76, 175, 122, 0.18);
+    color: color-mix(in srgb, #4ade80 60%, #ffffff);
+    background: color-mix(in srgb, #4ade80 20%, transparent);
   }
   .seed-badge-dead {
     background: rgba(229, 32, 76, 0.22);

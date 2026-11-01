@@ -405,6 +405,17 @@
     }
   }
 
+  /**
+   * Move a dialog layer to <body> while it is open, and close it on Esc.
+   * @param {HTMLElement} node @param {() => void} onEscape
+   */
+  function onBody (node, onEscape) {
+    document.body.appendChild(node)
+    const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.stopPropagation(); onEscape?.() } }
+    window.addEventListener('keydown', onKey, true)
+    return { destroy () { window.removeEventListener('keydown', onKey, true); node.remove() } }
+  }
+
   function filterResults(results, searchText) {
     if (!searchText?.length) return results
     return results.filter(({ title }) => matchPhrase(searchText, title, 0.4, false, true)) || []
@@ -574,10 +585,8 @@
   }
 
   // Phase 1: the ID-addressed hosts answer in well under half a second while the Nyaa
-  // ladder can take ten. Showing their rows straight away means the list is usable almost
-  // immediately and Nyaa's arrive underneath it, rather than everything waiting on the
-  // slowest host. Deduped by hash on arrival of the full set, so a row shown early is not
-  // duplicated when the search resolves.
+  // ladder can take ten. Only the banner shows that phase (which hosts are still running and
+  // for how long); the rows wait for the full, judged answer (owner 2026-11-01).
   let phaseHash = ''
   let phasePending = []
   let phaseStartedAt = 0
@@ -601,7 +610,8 @@
       if (key !== phaseHash) {
         phaseHash = key
         phasePending = p.pending || []
-        addResults(p.results, { managed: true, name: 'Built-in (partial)' })
+        // The partial rows are not listed (owner 2026-11-01: "show only" the full answer): they arrived without the full
+        // search's judging, rendered half-empty and were then replaced wholesale. The banner says what is still running.
       }
     } else if (!p) {
       phaseHash = ''
@@ -1925,7 +1935,9 @@
      user is about to leave the app for a file host we do not control, and that should be
      a decision, not a stray click. -->
 {#if mirrorFor}
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Other download links'>
+  <!-- On <body> (owner 2026-11-01: it scrolled with the list and its text broke at source line ends): the modal's scroller is
+       transformed, which pins a fixed layer to it, and it inherits the app's pre-line. Esc closes it. -->
+  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Other download links' use:onBody={() => { mirrorFor = null }}>
     <button type='button' class='mirror-scrim' aria-label='Close' on:click={() => { mirrorFor = null }}></button>
     <div class='mirror-box bg-very-dark rounded-3 p-20'>
       <h4 class='font-weight-bold mb-5'>Other download links</h4>
@@ -1936,10 +1948,7 @@
           These open in your browser
         </div>
         <div class='text-white-50'>
-          They are hosted by third parties, not by Shiru. Expect adverts, and be wary of
-          fake download buttons and anything asking you to install software or sign in.
-          Shiru does not check these files and is not responsible for what you download
-          from them.
+          They are hosted by third parties, not by Shiru. Expect adverts, and be wary of fake download buttons and anything asking you to install software or sign in. Shiru does not check these files and is not responsible for what you download from them.
         </div>
       </div>
       {#if mirrorsLoading}
@@ -1978,6 +1987,7 @@
     position: fixed;
     inset: 0;
     z-index: 100010;
+    white-space: normal;
     display: flex;
     align-items: center;
     justify-content: center;
