@@ -314,12 +314,18 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   const named = media({ title: { romaji: 'Example Saga (2014)', english: 'Example Saga Series 2' }, synonyms: ['Example Saga Season 2'] })
   assert.notEqual(resolveSeasonHint(named, mappings, 71), 2)
   assert.equal(resolveSeasonHint(named, mappings, 3), 1)
-  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Zero' }, synonyms: [] }), mappings, 71), 2,
-    'an unnumbered sequel does not contradict TVDB')
-  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Season 3' }, synonyms: [] }), mappings, 71), 2,
-    'a sequel numbered above the hint does not contradict it')
-  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Other Story Season 2' }, synonyms: [] }), mappings, 71), 2,
-    'another name does not contradict it')
+  // Owner spec E4: with no serial prequel the entry is AniList's first installment, so season 1 whatever its sequel is called; TVDB's
+  // split (season 2 for episode 71) stays the target's `mappedSeason`, an accepted alternate. Until 7fa8ddbd these read TVDB's 2.
+  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Zero' }, synonyms: [] }), mappings, 71), 1,
+    'an unnumbered sequel: AniList\'s first installment')
+  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Season 3' }, synonyms: [] }), mappings, 71), 1,
+    'a sequel numbered above the hint: AniList\'s first installment')
+  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Other Story Season 2' }, synonyms: [] }), mappings, 71), 1,
+    'another name: AniList\'s first installment')
+  // With a serial prequel AniList's chain names no season, and TVDB's split stands as before.
+  const followed = media({ title: { romaji: 'Example Saga Zero' }, synonyms: [] })
+  followed.relations.edges.push({ relationType: 'PREQUEL', node: { id: 9, type: 'ANIME', format: 'TV', title: { romaji: 'Example Saga Origins' } } })
+  assert.equal(resolveSeasonHint(followed, mappings, 71), 2, 'a serial prequel: TVDB\'s split stands')
 }
 
 // ---- review round 6 (strict-title-v29 / strict-file-v36 / audit-target-v21) ----------------------
@@ -1889,7 +1895,10 @@ assert.ok(!titlesLooselyMatch('Lupin III Part IV', 'Lupin III: PART 5'))
   const media = (romaji, format = 'TV') => ({ format, episodes: 24, title: { romaji }, relations: { edges: [] } })
   const mapped = (season) => ({ episodes: { 1: { seasonNumber: season, episodeNumber: 1 } } })
   assert.equal(resolveSeasonHint(media('Example Hero X'), mapped(1), 1), 1, 'X is the name')
-  assert.equal(resolveSeasonHint(media('Example Hero X'), mapped(3), 1), 3, 'TVDB season 3, not 10')
+  // `Jashin-chan Dropkick X` follows its serial prequels; with none (AniList's first installment) the entry is season 1 (owner spec E4).
+  const followed = { ...media('Example Hero X'), relations: { edges: [{ relationType: 'PREQUEL', node: { id: 8, type: 'ANIME', format: 'TV', title: { romaji: 'Example Hero' } } }] } }
+  assert.equal(resolveSeasonHint(followed, mapped(3), 1), 3, 'TVDB season 3, not 10')
+  assert.equal(resolveSeasonHint(media('Example Hero X'), mapped(3), 1), 1, 'no serial prequel: season 1, not TVDB\'s 3 nor 10')
   assert.equal(resolveSeasonHint(media('Example Saga II'), mapped(1), 1), 2, 'II within one of TVDB')
   assert.equal(resolveSeasonHint(media('Example Saga ga Ii'), mapped(1), 1), 1, 'a lowercase word, no numeral')
   assert.equal(resolveSeasonHint(media('Example Saga Season 5'), mapped(3), 1), 5, 'a worded season stands')

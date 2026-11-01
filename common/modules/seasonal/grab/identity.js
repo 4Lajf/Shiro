@@ -11,8 +11,9 @@
  *
  * Seasons (`seasonEvidence`): the target's AniList season is the one its own catalog names declare, else its place after its
  * serial prequels (`targetInstallment` without a frozen hint); TVDB's season for the key (ani.zip, `mappedSeason`) is an accepted
- * alternate, never the season by itself. The gates still read the target's `seasonHint` (title, then ani.zip); where that and
- * the AniList season differ the stricter reading stands, and `globalThis.__shiruIdentityTrace` (an array, set by the replay
+ * alternate, never the season by itself. The gates read the target's `seasonHint` (`resolveSeasonHint`: the title, then ani.zip, except
+ * that an entry with no serial prequel in AniList's chain is season 1 whatever season TVDB files it under); where that and the AniList
+ * season still differ the stricter reading stands, and `globalThis.__shiruIdentityTrace` (an array, set by the replay
  * harness) records every row the two matchers or the two season sources read differently, so a looser rule is adopted only
  * on a measured replay.
  */
