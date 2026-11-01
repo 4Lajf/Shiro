@@ -60,6 +60,7 @@ import { toTorrentFile } from 'parse-torrent'
 import { OPENTRACKR_UDP_ENDPOINT, OPENTRACKR_SCRAPE_BUDGET_MS, OPENTRACKR_SCRAPE_VERSION } from '../common/modules/seasonal/grab/seederScrape.js'
 import bencode from 'bencode'
 import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl } from '../common/modules/seasonal/grab/catalogReference.js'
+import { addCatalogAliases } from '../common/modules/seasonal/grab/catalogAliases.js'
 import { createBenchmarkSubset } from './benchmark-scope.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -541,7 +542,8 @@ function fixtureTargetSnapshot () {
     targetEvidenceSha256: sha256(JSON.stringify(evidence))
   }
   target.allowedEpisodes = allowedSearchEpisodes(target)
-  return target
+  // The search adds AniList id 1's catalog aliases to the built target (`addCatalogAliases`), as on a live run.
+  return addCatalogAliases(target)
 }
 
 /**
@@ -719,7 +721,8 @@ function fixtureRuntimeExtraTargetSnapshot () {
   attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   target.allowedEpisodes = allowedSearchEpisodes(target)
-  return target
+  // The search adds AniList id 1's catalog aliases to the built target (`addCatalogAliases`), as on a live run.
+  return addCatalogAliases(target)
 }
 
 /**
@@ -1555,6 +1558,8 @@ function fixtureCatalogMovieTargetSnapshot () {
   Object.assign(evidence.runtimeTarget, { idMal: 32281, title: target.title, english: target.english, displayTitle: target.displayTitle, duration: 106 })
   evidence.aniZipMapping = mappings
   evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  // The rewritten titles take the catalog aliases again, as the search adds them to a built target.
+  addCatalogAliases(target)
   attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   return target
@@ -1608,6 +1613,8 @@ function fixtureSourceCatalogTargetSnapshot () {
   Object.assign(target, { anidbAid: 42, titles: expanded.titles, searchQueries: expanded.searchQueries,
     searchPriority, relatedTitles, relationSnapshotSha256: sha256(JSON.stringify(relatedTitles)), mappingSha256: sha256(JSON.stringify(mappings)) })
   evidence.aniZipMappingFetch = targetMappingFetchReceipt(1, mappings)
+  // The rewritten titles take the catalog aliases again, as the search adds them to a built target.
+  addCatalogAliases(target)
   attachFixtureAliasOwners(target)
   rehashTargetEvidence(target)
   return target
