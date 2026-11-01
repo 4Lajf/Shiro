@@ -414,6 +414,17 @@ function nonAdultTarget (target) {
 }
 
 /**
+ * True for an adult-tracker row for a work AniList marks neither adult nor Hentai whose listing is not `verified` for the target and
+ * whose hash the release index does not prove (`ADULT_TRACKER_UNPROVEN`; see `listingRefusal`). Only those two lift it: a SeaDex or
+ * episode-title proof (`rowProof`) does not, since another work sharing a word of the title can carry either.
+ * @param {any} item
+ * @param {any} target
+ */
+export function adultTrackerUnproven (item, target) {
+  return adultTrackerRow(item) && nonAdultTarget(target) && !listingVerified(item, target) && !hashProvenRow(target, item?.infoHash)
+}
+
+/**
  * Why the search ladder, the picker and NZB delivery may not take a row the resolver admitted, or null: the listing
  * verifier's contradiction (`listingContradiction`), or, for a row whose files nothing downloads before it is delivered
  * (an NZB), a missing proof. A torrent's doubt is settled by the files its delivery walk reads. An NZB's is settled by the
@@ -458,9 +469,7 @@ export function rowProof (item, target) {
 export function listingRefusal (item, target, { filesPending = false, manifestPending = false, matchedEpisode, filesVerdict } = {}) {
   const contradiction = listingContradiction(item, target)
   if (contradiction) return contradiction
-  if (adultTrackerRow(item) && nonAdultTarget(target) && !listingVerified(item, target) && !hashProvenRow(target, item?.infoHash)) {
-    return ADULT_TRACKER_UNPROVEN
-  }
+  if (adultTrackerUnproven(item, target)) return ADULT_TRACKER_UNPROVEN
   if (item?.kind !== 'nzb') return null
   // `filesVerdict`: the NZB screen's own reading of the post's files (`nzbDeliveryInspection`), which then decides in place of the
   // listed file list (null: no manifest could be read).

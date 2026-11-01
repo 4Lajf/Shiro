@@ -13,6 +13,11 @@
  * that delivered a verified torrent whose swarm no tracker or peer could count (`verified_delivery_availability_unknown`); a post
  * proven by its files replaces that torrent (the app's `unknownSwarmUsenet`), and the row is scored on the post.
  *
+ * From v66 the screen reads each post's own NZB, as AutoGrab does; every NZB it read is a receipt (`fetchUsenetNzbManifestReceipt`)
+ * the replay rebuilds the post's manifest from, and a post its own NZB's files prove is certified on them (`files.source` 'nzb').
+ *
+ * v67 combines them: the screen reads each post's own NZB and also runs after an unmeasured-swarm delivery.
+ *
  * The fallback's decision is recorded on the row (`productionSelection.usenetFallback`, `usenetFallbackRecord`) and replayed by the
  * strict report from that record alone (`replayUsenetFallback`): the production screen runs again over the recorded candidate pool,
  * with Anime Tosho's file lists and nyaa's existence answers served from the receipts the probe took.
@@ -33,9 +38,10 @@ import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VER
   NZB_FALLBACK_DEAD_HASH_FILES_VERSION, NZB_FALLBACK_UNKNOWN_SWARM_VERSION, AVAILABILITY_UNKNOWN_REASON } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { listedFilesVerdict } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { animetoshoCatalogReferenceUrl, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES } from '../common/modules/seasonal/grab/catalogReference.js'
-import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues } from '../common/modules/seasonal/grab/nyaaExistence.js'
+import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues, nyaaHashLookupApplies, NYAA_HASH_EXISTENCE_VERSION } from '../common/modules/seasonal/grab/nyaaExistence.js'
 import { nyaaIdentity } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
+import { parseNzb, nzbTitle, nzbManifest } from '../common/modules/seasonal/grab/nzbManifest.js'
 
 export const STRICT_USENET_FALLBACK_VERSION = 'strict-usenet-fallback-v1'
 /**
@@ -46,6 +52,19 @@ export const STRICT_USENET_FALLBACK_VERSION = 'strict-usenet-fallback-v1'
 export const STRICT_USENET_FALLBACK_DEAD_HASH_VERSION = 'strict-usenet-fallback-v2'
 /** The receipt of one Anime Tosho exact-hash lookup the screen made for an NZB's file list. */
 export const USENET_LISTED_FILES_RECEIPT_VERSION = 'usenet-listed-files-v1'
+/**
+ * v66 (spec audit item 10): the screen reads each post's own NZB, as AutoGrab does (`fetchNzbManifest`, the app's `nzbManifestPending`),
+ * so an indexer's post or one whose torrent Anime Tosho never listed can be proven in the benchmark too. Each NZB the screen asked for is a
+ * receipt (`USENET_NZB_MANIFEST_RECEIPT_VERSION`) in its own ordered stream, `nzbManifestFetches`: the NZB's sha256, its title and, per
+ * posted file, its subject, segment count and segment bytes, which is all `nzbManifest` reads of it (`nzbManifestFromReceipt`). The
+ * report rebuilds every manifest from those receipts with the production code. Screen `nzb-fallback-v2-files-nzb-v1`.
+ */
+export const NZB_FALLBACK_NZB_READ_VERSION = 'nzb-fallback-v2-files-nzb-v1'
+/** v67: that screen also after a verified delivery nobody could count (`NZB_FALLBACK_UNKNOWN_SWARM_VERSION`, v65), one screen doing both. */
+export const NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION = 'nzb-fallback-v2-files-nzb-unknown-swarm-v1'
+export const USENET_NZB_MANIFEST_RECEIPT_VERSION = 'usenet-nzb-manifest-v1'
+/** The largest NZB the benchmark reads (a season pack's NZB is a few MB). */
+export const USENET_NZB_MAX_BYTES = 32 * 1024 * 1024
 /** Profiles whose rows carry the fallback (and the screen version each was recorded under). */
 export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_selection_v17: NZB_FALLBACK_VERSION,
   all_content_verified_selection_v18: NZB_FALLBACK_VERSION,
@@ -82,19 +101,28 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v53: NZB_FALLBACK_DEAD_HASH_VERSION,
   all_content_verified_selection_v64: NZB_FALLBACK_DEAD_HASH_FILES_VERSION,
   // v65: v64's screen, also after a verified delivery whose swarm nobody could count (owner rule I3).
-  all_content_verified_selection_v65: NZB_FALLBACK_UNKNOWN_SWARM_VERSION })
+  all_content_verified_selection_v65: NZB_FALLBACK_UNKNOWN_SWARM_VERSION,
+  // v66: v64's screen reading each post's own NZB, from receipts (spec audit item 10).
+  all_content_verified_selection_v66: NZB_FALLBACK_NZB_READ_VERSION,
+  // v67: v66 + v65, one screen doing both.
+  all_content_verified_selection_v67: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
-  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION
+  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
 const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
-  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION
-/** Screens that also run after a verified delivery of an unmeasured swarm (`unknownSwarmUsenet`). */
-const unknownSwarmScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION
-/** Profiles whose fallback also follows an unmeasured-swarm delivery (v65), which a Usenet post its files prove replaces. */
+  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+/** Screens that also run after a verified delivery of an unmeasured swarm (`unknownSwarmUsenet`: v65, v67). */
+const unknownSwarmScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION ||
+  version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+/** Profiles whose fallback also follows an unmeasured-swarm delivery (v65, v67), which a Usenet post its files prove replaces. */
 export const usenetFallbackAfterUnknownSwarm = profileVersion => unknownSwarmScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 /** Whether a walk is one such delivery, which the profile's fallback screens. */
 export const unknownSwarmDelivery = (walk, profileVersion) => usenetFallbackAfterUnknownSwarm(profileVersion) && walk?.ok === true &&
   walk.reason === AVAILABILITY_UNKNOWN_REASON
+/** Screens that read each post's own NZB (v66, v67), from the ordered `nzbManifestFetches` receipts. */
+const nzbReadScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+/** Profiles whose fallback reads each post's own NZB (v66, v67). */
+export const usenetFallbackReadsNzb = profileVersion => nzbReadScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
 /** Profiles whose fallback asks about the pool's dead torrents (screen v2). */
 export const usenetFallbackDeadHashLookups = profileVersion => deadHashScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
@@ -115,15 +143,16 @@ export function strictUsenetFallbackSettings (settings) {
 
 /**
  * The walk's ledger as AutoGrab's delivery ledger hands it to the screen: an NZB's file list is fetched before delivery. From
- * nzb-fallback-files-v1 the screen proves, selects and sizes a post by its files (`usenetFileProof`). The benchmark never fetches an NZB
- * itself (no `nzbManifestPending`): Anime Tosho's file list of the torrent a post mirrors is its manifest, the same file names the
- * post states.
+ * nzb-fallback-files-v1 the screen proves, selects and sizes a post by its files (`usenetFileProof`). Through v64 the benchmark never
+ * fetches an NZB itself (no `nzbManifestPending`): Anime Tosho's file list of the torrent a post mirrors is its manifest, the same file
+ * names the post states. From v66 it reads each post's own NZB as AutoGrab does (`nzbManifestPending`, receipts in `nzbManifestFetches`).
  * @param {any} ledger
  * @param {string} [screenVersion] the screen the row is recorded (or replayed) under
  */
 export function strictUsenetFallbackLedger (ledger, screenVersion = NZB_FALLBACK_VERSION) {
   return { ...ledger, nzbFilesPending: true, ...(filesScreen(screenVersion) ? { usenetFileProof: true } : {}),
-    ...(unknownSwarmScreen(screenVersion) ? { unknownSwarmUsenet: true } : {}) }
+    ...(unknownSwarmScreen(screenVersion) ? { unknownSwarmUsenet: true } : {}),
+    ...(nzbReadScreen(screenVersion) ? { nzbManifestPending: true } : {}) }
 }
 
 /**
@@ -181,7 +210,7 @@ const jsonCopy = value => value == null ? null : JSON.parse(JSON.stringify(value
  * @param {any[]} items the pool it screened (the cascade's items)
  * @param {any[]} listedFilesFetches
  */
-export function usenetScreenRecord (screen, items, listedFilesFetches) {
+export function usenetScreenRecord (screen, items, listedFilesFetches, nzbManifestFetches = null) {
   if (!screen) return null
   // v2: a row the screen added from a dead torrent's Anime Tosho record is indexed after the pool's own rows.
   const screened = [...(items || []), ...(screen.added || [])]
@@ -198,7 +227,9 @@ export function usenetScreenRecord (screen, items, listedFilesFetches) {
       ...(attempt.files ? { files: jsonCopy(attempt.files) } : {}),
       ...(attempt.selectedFilesSize ? { selectedFilesSize: jsonCopy(attempt.selectedFilesSize) } : {})
     })),
-    listedFilesFetches: jsonCopy(listedFilesFetches || [])
+    listedFilesFetches: jsonCopy(listedFilesFetches || []),
+    // v66: each post's own NZB the screen read, in order.
+    ...(Array.isArray(nzbManifestFetches) ? { nzbManifestFetches: jsonCopy(nzbManifestFetches) } : {})
   }
 }
 
@@ -217,7 +248,10 @@ export function usenetDeliveryCertification (screen, target, listings) {
   if (!last || item?.kind !== 'nzb' || last.result?.item !== item || last.decision !== 'accepted') {
     return { verdict: 'refused', reason: 'usenet_delivery_unbound' }
   }
-  if (listedFilesVerdict(item, target, screen.result?.pick?.winner?.matchedEpisode) !== 'accepted') {
+  // The post's own NZB proved its files (v66, `files.source` 'nzb': the walk's inspection of the manifest rebuilt from its receipt),
+  // or Anime Tosho's file list of the torrent it posts does.
+  const ownFiles = last.files?.source === 'nzb' && last.files?.verdict === 'accepted'
+  if (!ownFiles && listedFilesVerdict(item, target, screen.result?.pick?.winner?.matchedEpisode) !== 'accepted') {
     return { verdict: 'refused', reason: 'usenet_files_unproven' }
   }
   const identity = nyaaExistenceIdentity(nzbSourceListed(item, listings))
@@ -286,6 +320,69 @@ export function usenetListedFilesFromReceipt (receipt, item) {
   return listed && listed.infoHash === String(item?.infoHash || '').toLowerCase() ? listed : null
 }
 
+/** The URL an NZB row's own NZB is fetched from (the app's `seasonal:nzbManifest`), or null. */
+export const usenetNzbUrl = item => {
+  const url = String(item?.nzbUrl || (item?.kind === 'nzb' ? item?.link : '') || '')
+  return /^https?:\/\//i.test(url) ? url : null
+}
+
+/**
+ * The post's own NZB as a receipt (v66): what `nzbManifest` reads of it, per posted file its subject, segment count and segment
+ * bytes, with the NZB's title and sha256. A failed fetch is a receipt too: the screen then reads Anime Tosho's file list, as AutoGrab
+ * does when its NZB fetch fails.
+ * @param {any} item
+ * @param {(url: string, init: any) => Promise<any>} fetchImpl
+ */
+export async function fetchUsenetNzbManifestReceipt (item, fetchImpl) {
+  const url = usenetNzbUrl(item)
+  const base = { version: USENET_NZB_MANIFEST_RECEIPT_VERSION, url }
+  if (!url) return { ...base, status: 'unavailable', reason: 'no_nzb_url' }
+  try {
+    const response = await fetchImpl(url, { method: 'GET', redirect: 'error' })
+    if (response.status !== 200 || response.url !== url) {
+      try { await response.body?.cancel?.() } catch {}
+      return { ...base, status: 'unavailable', reason: `http_${response.status}` }
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > USENET_NZB_MAX_BYTES) return { ...base, status: 'unavailable', reason: 'too_large' }
+    const xml = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(bytes)
+    const files = parseNzb(xml)
+    if (!files.length) return { ...base, status: 'unavailable', reason: 'no_files' }
+    return { ...base, status: 'fetched', sha256: sha256Hex(bytes), title: nzbTitle(xml),
+      files: files.map(file => ({ subject: file.subject, segments: file.segments.length, bytes: file.segments.reduce((n, s) => n + (Number(s.bytes) || 0), 0) })) }
+  } catch {
+    return { ...base, status: 'unavailable', reason: 'fetch_failed' }
+  }
+}
+
+/** Issues of one NZB receipt for the post it was taken for. */
+export function usenetNzbManifestReceiptIssues (receipt, item) {
+  if (!isRecord(receipt) || receipt.version !== USENET_NZB_MANIFEST_RECEIPT_VERSION || receipt.url !== usenetNzbUrl(item)) {
+    return ['usenet_nzb_manifest_receipt_unbound']
+  }
+  const keys = Object.keys(receipt).sort().join(',')
+  if (receipt.status === 'fetched') {
+    return keys === 'files,sha256,status,title,url,version' && /^[a-f\d]{64}$/.test(String(receipt.sha256)) && typeof receipt.title === 'string' &&
+      Array.isArray(receipt.files) && receipt.files.length > 0 &&
+      receipt.files.every(file => isRecord(file) && Object.keys(file).sort().join(',') === 'bytes,segments,subject' && typeof file.subject === 'string' &&
+        Number.isSafeInteger(file.segments) && file.segments > 0 && Number.isSafeInteger(file.bytes) && file.bytes >= 0)
+      ? [] : ['usenet_nzb_manifest_receipt_invalid']
+  }
+  return receipt.status === 'unavailable' && keys === 'reason,status,url,version' && typeof receipt.reason === 'string'
+    ? [] : ['usenet_nzb_manifest_receipt_invalid']
+}
+
+/**
+ * The manifest a receipt proves for the post (`nzbManifestFromXml` of the NZB it was read from): the files rebuilt with their segment
+ * counts and bytes (all `nzbManifest` reads of a segment list), titled by the NZB, else by the row. null for a failed fetch.
+ */
+export function nzbManifestFromReceipt (receipt, item) {
+  if (receipt?.status !== 'fetched') return null
+  const files = receipt.files.map(file => ({ subject: file.subject, groups: [],
+    segments: Array.from({ length: file.segments }, (_, index) => ({ number: index + 1, bytes: index === 0 ? file.bytes : 0, messageId: `r${index}` })) }))
+  return nzbManifest(files, { title: receipt.title || String(item?.title || '') })
+}
+
 /**
  * Probe side: run the app's fallback after a walk that delivered nothing and return its record for the row.
  *
@@ -314,10 +411,17 @@ export async function runUsenetFallback ({ walk: ran, items, target, settings, l
     listedFilesFetches.push(receipt)
     return usenetHashRecordFromReceipt(receipt, hash)
   } : null
+  // v66: each post's own NZB, as AutoGrab reads it, a receipt in its own stream.
+  const nzbManifestFetches = nzbReadScreen(screenVersion) ? [] : null
+  const fetchNzbManifest = nzbManifestFetches ? async (/** @type {any} */ item) => {
+    const receipt = await fetchUsenetNzbManifestReceipt(item, fetchImpl)
+    nzbManifestFetches.push(receipt)
+    return nzbManifestFromReceipt(receipt, item)
+  } : null
   const screen = await screenNzbFallback({ walk, items, target, settings: strictUsenetFallbackSettings(settings),
     ledger: strictUsenetFallbackLedger(ledger, screenVersion), confirmExists, fetchListedFiles, fullPoolResult, deadHashes: deadHashes || [],
-    lookupHash })
-  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, deadHashLookups: !!lookupHash, screenVersion })
+    lookupHash, fetchNzbManifest })
+  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, deadHashLookups: !!lookupHash, screenVersion, nzbManifestFetches })
 }
 
 /** The mapped Anime Tosho row a receipt proves for one dead torrent's hash (its NZB, file list and listing), or null. */
@@ -334,14 +438,14 @@ const addedNzbRowRecord = row => ({ infoHash: row.infoHash, title: row.title, li
 
 /** The row's record of one fallback run. */
 export function usenetFallbackRecord ({ walk, items, target, screen, listedFilesFetches, deadHashLookups = false,
-  screenVersion = deadHashLookups ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION }) {
+  screenVersion = deadHashLookups ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION, nzbManifestFetches = null }) {
   return {
     version: deadHashLookups ? STRICT_USENET_FALLBACK_DEAD_HASH_VERSION : STRICT_USENET_FALLBACK_VERSION,
     screenVersion,
     walk: walkView(walk),
     nzbRows: usenetNzbRows(items),
     ...(deadHashLookups ? { addedNzbRows: (screen?.added || []).map(addedNzbRowRecord) } : {}),
-    screen: usenetScreenRecord(screen, items, listedFilesFetches),
+    screen: usenetScreenRecord(screen, items, listedFilesFetches, nzbReadScreen(screenVersion) ? (nzbManifestFetches || []) : null),
     certification: usenetDeliveryCertification(screen, target, nzbSourceListings(items))
   }
 }
@@ -402,7 +506,10 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
     }
   }
   const screenRecord = record.screen
-  if (screenRecord != null && (!isRecord(screenRecord) || !Array.isArray(screenRecord.attempts) || !Array.isArray(screenRecord.listedFilesFetches))) {
+  const readsNzb = nzbReadScreen(record.screenVersion)
+  if (screenRecord != null && (!isRecord(screenRecord) || !Array.isArray(screenRecord.attempts) || !Array.isArray(screenRecord.listedFilesFetches) ||
+      // v66 records each NZB the screen read; no other screen carries that stream.
+      readsNzb !== Object.hasOwn(screenRecord, 'nzbManifestFetches') || (readsNzb && !Array.isArray(screenRecord.nzbManifestFetches)))) {
     return fail('usenet_fallback_record_invalid')
   }
   const issues = []
@@ -424,12 +531,32 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
     if (receiptIssues.length) { issues.push(...receiptIssues); return null }
     return usenetHashRecordFromReceipt(receipt, hash)
   } : null
+  // v66: each post's own NZB, served in the order the screen asked, rebuilt into its manifest by the production code.
+  const nzbFetches = readsNzb ? screenRecord?.nzbManifestFetches || [] : []
+  let nzbServed = 0
+  const fetchNzbManifest = readsNzb ? async (/** @type {any} */ item) => {
+    const receipt = nzbFetches[nzbServed++]
+    if (!receipt) { issues.push('usenet_nzb_manifest_receipt_missing'); throw new Error('usenet_nzb_manifest_receipt_missing') }
+    const receiptIssues = usenetNzbManifestReceiptIssues(receipt, item)
+    if (receiptIssues.length) { issues.push(...receiptIssues); return null }
+    return nzbManifestFromReceipt(receipt, item)
+  } : null
   // nyaa's answers: the walk's receipts (one checker served both, so a listing the walk asked about is not asked again) and the
   // screen's own, each bound to this run and to the listing it names.
   /** @type {Map<string, any>} */
   const receipts = new Map()
+  // Hash-route receipts (a torrent, or an NZB naming no source listing, checked through Anime Tosho's record of its hash), by hash:
+  // each is replayed against the row it gates when the screen asks, since whether Anime Tosho listed that row changes its reading.
+  /** @type {Map<string, any[]>} */
+  const hashReceipts = new Map()
   for (const receipt of [...walkExistence, ...(screenRecord?.attempts || []).map(attempt => attempt?.nyaaExistence)]) {
     if (receipt == null) continue
+    if (isRecord(receipt) && receipt.version === NYAA_HASH_EXISTENCE_VERSION) {
+      if (typeof receipt.infoHash !== 'string') return fail('usenet_existence_receipt_invalid')
+      const held = hashReceipts.get(receipt.infoHash) || []
+      if (!held.some(prior => sameJson(prior, receipt))) hashReceipts.set(receipt.infoHash, [...held, receipt])
+      continue
+    }
     if (!isRecord(receipt) || typeof receipt.url !== 'string') return fail('usenet_existence_receipt_invalid')
     if (receipts.has(receipt.url) && !sameJson(receipts.get(receipt.url), receipt)) return fail('usenet_existence_receipt_conflict')
     const receiptIssues = nyaaExistenceReceiptIssues(receipt, { nyaaUrl: receipt.url }, binding)
@@ -438,7 +565,17 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   }
   const confirmExists = async (/** @type {any} */ item) => {
     const identity = nyaaExistenceIdentity(item)
-    if (!identity) return null
+    if (!identity) {
+      if (!nyaaHashLookupApplies(item)) return null
+      const held = hashReceipts.get(String(item.infoHash || '').toLowerCase()) || []
+      const receipt = held.find(candidate => !nyaaExistenceReceiptIssues(candidate, item, binding).length)
+      if (!receipt) {
+        const issue = held.length ? `usenet_${nyaaExistenceReceiptIssues(held[0], item, binding)[0]}` : 'usenet_existence_receipt_missing'
+        issues.push(issue)
+        throw new Error(issue)
+      }
+      return receipt
+    }
     const receipt = receipts.get(identity.viewUrl)
     if (!receipt) { issues.push('usenet_existence_receipt_missing'); throw new Error('usenet_existence_receipt_missing') }
     return receipt
@@ -447,13 +584,14 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   try {
     screen = await screenNzbFallback({ walk, items: pool, target, settings: strictUsenetFallbackSettings(settings),
       ledger: strictUsenetFallbackLedger(ledger, record.screenVersion), confirmExists, fetchListedFiles, fullPoolResult,
-      deadHashes: deadHashLookups ? deadHashes : [], lookupHash })
+      deadHashes: deadHashLookups ? deadHashes : [], lookupHash, fetchNzbManifest })
   } catch {
     return fail('usenet_fallback_replay_failed')
   }
   if (served < fetches.length) issues.push('usenet_listed_files_receipt_unused')
+  if (nzbServed < nzbFetches.length) issues.push('usenet_nzb_manifest_receipt_unused')
   const replayed = usenetFallbackRecord({ walk, items: pool, target, screen, listedFilesFetches: fetches.slice(0, served), deadHashLookups,
-    screenVersion: record.screenVersion })
+    screenVersion: record.screenVersion, nzbManifestFetches: readsNzb ? nzbFetches.slice(0, nzbServed) : null })
   if (deadHashLookups && !sameJson(replayed.addedNzbRows, record.addedNzbRows)) issues.push('usenet_added_nzb_rows_mismatch')
   if (!sameJson(replayed.screen, screenRecord)) issues.push('usenet_screen_mismatch')
   if (!sameJson(replayed.certification, record.certification)) issues.push('usenet_certification_mismatch')

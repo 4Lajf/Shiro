@@ -53,12 +53,17 @@ const atFetch = records => async url => {
   const bytes = new TextEncoder().encode(body || '{}')
   return { status: body ? 200 : 404, url, body: null, arrayBuffer: async () => bytes.buffer }
 }
-const nyaa = statuses => createNyaaExistenceChecker({ binding, now: () => checkedAt,
-  request: async url => statuses[url.split('/').pop()] === 'error' ? { error: 'fetch failed' } : { status: statuses[url.split('/').pop()] ?? 200 } })
+// The deletion check's Anime Tosho hash lookup (a post naming no listing, G1) reads `hashRecords`, by hash.
+const nyaa = (statuses, hashRecords = {}) => createNyaaExistenceChecker({ binding, now: () => checkedAt,
+  request: async url => statuses[url.split('/').pop()] === 'error' ? { error: 'fetch failed' } : { status: statuses[url.split('/').pop()] ?? 200 },
+  lookupByHash: async url => {
+    const body = hashRecords[/hash=([a-f\d]{40})$/.exec(url)?.[1]]
+    return body === 'error' ? { error: 'fetch failed' } : { status: 200, json: body || '{}' }
+  } })
 
 /** One probe run and its replay over the projected pool. */
-async function roundTrip (items, { walk, statuses = {}, records = {}, mutate = null, walkExistence = [], replayItems = projected(items) } = {}) {
-  const record = await runUsenetFallback({ walk, items, target, settings, ledger, confirmExists: nyaa(statuses), fetchImpl: atFetch(records),
+async function roundTrip (items, { walk, statuses = {}, records = {}, hashRecords = {}, mutate = null, walkExistence = [], replayItems = projected(items) } = {}) {
+  const record = await runUsenetFallback({ walk, items, target, settings, ledger, confirmExists: nyaa(statuses, hashRecords), fetchImpl: atFetch(records),
     fullPoolResult: { ok: false } })
   const tampered = structuredClone(record)
   mutate?.(tampered)
@@ -150,11 +155,48 @@ await ok('guard: a delivery on the listing alone, or a list of other bytes, is n
   const t3 = torrent(3, { host: 'animetosho', guid: 'at-3', link: 'magnet:?xt=urn:btih:' + '3'.repeat(40) })
   const n3 = { ...nzbOf(t3), sourceNyaaUrl: undefined, guid: 'nzb:at-3' }
   delete n3.sourceNyaaUrl
-  const untrusted = await roundTrip([t3, n3], { walk: { ...metadataTimeout, attempts: [] },
-    records: { [t3.infoHash]: atRecord(t3, '[ASW] Pipeline Show - 01 [1080p] (v3).mkv') } })
+  const t3Records = { [t3.infoHash]: atRecord(t3, '[ASW] Pipeline Show - 01 [1080p] (v3).mkv') }
+  // G1: the post names no listing, so its deletion check goes through Anime Tosho's record of its hash (here another tracker's).
+  const otherTracker = { [t3.infoHash]: JSON.stringify({ id: 9003, info_hash: t3.infoHash, source: 'nekobt', nyaa_id: -3 }) }
+  const untrusted = await roundTrip([t3, n3], { walk: { ...metadataTimeout, attempts: [] }, records: t3Records, hashRecords: otherTracker })
   assert.equal(untrusted.record.screen.ok, true)
+  assert.equal(untrusted.record.screen.attempts[0].nyaaExistence.verdict, 'unlisted')
   assert.deepEqual(untrusted.record.certification, { verdict: 'refused', reason: 'usenet_not_trusted' })
+  assert.deepEqual(untrusted.replayed.issues, [])
   assert.deepEqual(usenetDeliveryCertification(null, target, new Map()), { verdict: 'not_applicable', reason: null })
+})
+
+await ok('G1: a post naming no listing is deletion-checked through its torrent\'s hash, and the replay reads that receipt', async () => {
+  const t3 = torrent(3, { host: 'animetosho', guid: 'at-3', link: 'magnet:?xt=urn:btih:' + '3'.repeat(40) })
+  const n3 = { ...nzbOf(t3), guid: 'nzb:at-3' }
+  delete n3.sourceNyaaUrl
+  const records = { [t3.infoHash]: atRecord(t3, '[ASW] Pipeline Show - 01 [1080p] (v3).mkv') }
+  const listed = { [t3.infoHash]: JSON.stringify({ id: 9003, info_hash: t3.infoHash, source: 'nyaa', nyaa_id: 33 }) }
+  const walk = { ...metadataTimeout, attempts: [] }
+  // nyaa deleted the listing Anime Tosho's record names: the post is that payload, refused.
+  const deleted = await roundTrip([t3, n3], { walk, records, hashRecords: listed, statuses: { 33: 404 } })
+  assert.deepEqual(deleted.record.screen.attempts.map(a => [a.reason, a.nyaaExistence?.lookup, a.nyaaExistence?.url]),
+    [['deleted_on_nyaa', 'listed', 'https://nyaa.si/view/33']])
+  assert.equal(deleted.record.certification.verdict, 'not_delivered')
+  assert.deepEqual(deleted.replayed.issues, [])
+  // A lookup that does not answer, or Anime Tosho's own post of a hash it has no record of, waits like an unconfirmed torrent.
+  for (const hashRecords of [{ [t3.infoHash]: 'error' }, {}]) {
+    const waiting = await roundTrip([t3, n3], { walk, records, hashRecords })
+    assert.equal(usenetFallbackUnconfirmed(waiting.record), true)
+    assert.deepEqual(waiting.replayed.issues, [])
+  }
+  // Still on nyaa: delivered; the replay rejects the receipt rebound to another hash, or dropped.
+  const exists = await roundTrip([t3, n3], { walk, records, hashRecords: listed })
+  assert.equal(exists.record.screen.ok, true)
+  assert.deepEqual(exists.replayed.issues, [])
+  const rebound = await roundTrip([t3, n3], { walk, records, hashRecords: listed, mutate: r => { r.screen.attempts[0].nyaaExistence.infoHash = '4'.repeat(40) } })
+  assert.equal(rebound.replayed.issues[0], 'usenet_existence_receipt_missing')
+  const dropped = await roundTrip([t3, n3], { walk, records, hashRecords: listed, mutate: r => { r.screen.attempts[0].nyaaExistence = null } })
+  assert.equal(dropped.replayed.issues[0], 'usenet_existence_receipt_missing')
+  const forged = await roundTrip([t3, n3], { walk, records, hashRecords: listed, statuses: { 33: 404 },
+    mutate: r => { r.screen.attempts[0].nyaaExistence.status = 200; r.screen.attempts[0].nyaaExistence.verdict = 'exists' } })
+  // A receipt rewritten to "exists" over a refusal no longer replays to the recorded screen.
+  assert.ok(forged.replayed.issues.includes('usenet_screen_mismatch'), JSON.stringify(forged.replayed.issues))
 })
 
 await ok('replay fails closed: forged, missing or rebound receipts and listings', async () => {

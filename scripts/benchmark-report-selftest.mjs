@@ -2702,7 +2702,7 @@ function checkOversizeHoldEvidence () {
       held.rows[0]?.verdict === 'NOT_PASS' && (outcome === 'unproven'
         ? inaccurate?.length === 1 && inaccurate[0].reason === 'files_unproven' && /^[a-f0-9]{40}$/.test(inaccurate[0].infoHash) &&
           Array.isArray(inaccurate[0].uncertainties) &&
-          held.verdicts.possiblyInaccurate === 1 && held.verdicts.possiblyInaccurateByGroup.blocked_by_size === 1
+          held.verdicts.possiblyInaccurate === 1 && held.verdicts.possiblyInaccurateByGroup.insufficient_evidence === 1
         : inaccurate === undefined && held.verdicts.possiblyInaccurate === 0) &&
       held.verdicts.pass === 0 && held.verdicts.notPass === 1)
     const displaced = run(outcome, extra, 'taken')

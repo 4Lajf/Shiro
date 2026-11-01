@@ -208,9 +208,14 @@ const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptio
   await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
-// (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
+// (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead. A certified
+// report connects the snapshot only once the app connects the API (spec audit item 3); until then it is withheld, and
+// `--with-release-index` connects it for a separate, labelled number that never certifies (benchmark-release-index.mjs).
 const { setReleaseIndexProofSource } = await import('../common/modules/seasonal/grab/releaseIndexProof.js')
-if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
+const { WITH_RELEASE_INDEX_FLAG, releaseIndexMode, releaseIndexConnected, releaseIndexModeLine } = await import('./benchmark-release-index.mjs')
+const RELEASE_INDEX_MODE = releaseIndexMode({ snapshot: process.env.SHIRU_RELEASE_INDEX_SNAPSHOT || null,
+  withIndex: process.argv.slice(2).includes(WITH_RELEASE_INDEX_FLAG) })
+if (releaseIndexConnected(RELEASE_INDEX_MODE)) {
   const releaseIndexSnapshot = JSON.parse((await import('node:fs')).readFileSync(process.env.SHIRU_RELEASE_INDEX_SNAPSHOT, 'utf8'))
   setReleaseIndexProofSource((target) => releaseIndexSnapshot.releases?.[`${Number(target?.anilistId)}:${Number(target?.nextEpisode)}`] || [])
 }
@@ -487,7 +492,17 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v65: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, unknownSwarmUsenet: true }
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, unknownSwarmUsenet: true },
+  // v66: v64 whose NZB fallback reads each post's own NZB, recorded as receipts and replayed (spec audit item 10).
+  all_content_verified_selection_v66: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true },
+  // v67: v66 + v65: the NZB fallback reads each post's own NZB and also follows a verified delivery nobody could count.
+  all_content_verified_selection_v67: { version: 'verified-selection-v19', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -561,7 +576,9 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v38: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v53: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v64: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v65: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v65: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v66: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v67: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -792,6 +809,8 @@ function parseArgs (argv) {
       i++
     }
     else if (arg === REPORT_WORKER_FLAG) out.reportWorker = true
+    // Read at load (RELEASE_INDEX_MODE), so the replay workers, started with the same arguments, read it too.
+    else if (arg === WITH_RELEASE_INDEX_FLAG) out.withReleaseIndex = true
     else throw new Error(`Unknown argument: ${arg}`)
   }
   if (!out.dir) throw new Error('usage: --dir <benchmark directory> [--library <path>] [--require-mal-universe --expect N] [--allow-stale-source]')
@@ -2119,6 +2138,8 @@ const summary = {
   schemaVersion: 12,
   generatedAt: new Date().toISOString(),
   corpus: path.basename(args.dir),
+  // How the release index's snapshot was used (benchmark-release-index.mjs): 'with_index' numbers are labelled and never certify.
+  releaseIndex: { mode: RELEASE_INDEX_MODE, connected: releaseIndexConnected(RELEASE_INDEX_MODE) },
   library: {
     path: path.relative(root, libraryPath) || libraryPath,
     sha256: librarySha256,
@@ -6603,6 +6624,13 @@ function finishParallelPlayback (parallel, entries) {
  * @param {number[]} ids
  * @param {{ signal?: AbortSignal }} [options]
  */
+/** The re-executed walks' env: without the index snapshot when the report withholds it, so they prove what the report proves. */
+function reexecutionEnv () {
+  const env = { ...process.env }
+  if (!releaseIndexConnected(RELEASE_INDEX_MODE)) delete env.SHIRU_RELEASE_INDEX_SNAPSHOT
+  return env
+}
+
 async function runStrictReexecution (ids, { signal } = {}) {
   const started = Date.now()
   const defaultLanes = Math.max(1, Math.min(4, os.cpus().length - 1))
@@ -6628,7 +6656,7 @@ async function runStrictReexecution (ids, { signal } = {}) {
       const child = spawn(process.execPath, ['--max-old-space-size=4096', '--import', hooks, '--experimental-default-type=module', audit,
         '--strict-replay-probes', out, '--progress', path.resolve(args.dir), '--library', libraryPath,
         '--replay-ids', idsFile, '--replay-scratch', path.join(workDir, `scratch-${lane}`)],
-      { cwd: root, stdio: ['ignore', logFd, logFd], env: { ...process.env }, ...(signal ? { signal } : {}) })
+      { cwd: root, stdio: ['ignore', logFd, logFd], env: reexecutionEnv(), ...(signal ? { signal } : {}) })
       child.on('error', (error) => { failures.push(`lane_${lane}_spawn:${error.message}`); resolve() })
       child.on('exit', (code, signal) => {
         try { fs.closeSync(logFd) } catch {}
@@ -6822,12 +6850,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered
@@ -7455,6 +7483,8 @@ summary.metrics.passOfReachable = rate(reportVerdictHeadline.pass, reportVerdict
 summary.unreachable = reportVerdictHeadline.unreachable
 summary.verdicts = {
   version: reportVerdictHeadline.version,
+  // The labelled with-index number (`--with-release-index`): counts hash-proof deliveries the app cannot make yet.
+  withIndex: RELEASE_INDEX_MODE === 'with_index',
   pass: reportVerdictHeadline.pass,
   // v17: PASS rows delivered over Usenet, inside `pass`.
   passViaUsenet: reportVerdictHeadline.passViaUsenet,
@@ -7557,7 +7587,8 @@ const truthFailures =
   summary.counts.selectedFileUnavailable > 0 ||
   !summary.run.allPickerSelectionsFileManifestVerified
 summary.frozenEvidenceReady = !integrityFailures && !truthFailures
-summary.strictReady = summary.frozenEvidenceReady && !args.allowStaleSource
+// A with-index number counts hash-proof deliveries the app cannot make, so it never certifies.
+summary.strictReady = summary.frozenEvidenceReady && !args.allowStaleSource && RELEASE_INDEX_MODE !== 'with_index'
 
 const encodedSummary = JSON.stringify(summary, null, 2)
 // Deterministic fault injection used only by benchmark-report-selftest: simulate a
@@ -7685,8 +7716,10 @@ line(
 )
 // Binary headline, printed in addition to (never instead of) strict certification. The
 // exit code below stays tied to strictReady.
+const releaseIndexLine = releaseIndexModeLine(RELEASE_INDEX_MODE)
+if (releaseIndexLine) console.log(releaseIndexLine)
 for (const headlineLine of formatHeadline(reportVerdictHeadline, { compact: true })) {
-  console.log(headlineLine)
+  console.log(RELEASE_INDEX_MODE === 'with_index' ? `with index: ${headlineLine}` : headlineLine)
 }
 summary.pinnedReplay = summary.run.responseStore?.mode === 'pinned' || pinnedReplayRows > 0
 if (summary.pinnedReplay) summary.run.pinnedReplayRows = pinnedReplayRows

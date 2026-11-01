@@ -1,10 +1,12 @@
 import { ipcMain } from 'electron'
 import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaViewStatus } from './nyaa.js'
 import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
-import { searchNewznab, fetchNzbContent, reportNzbDownload, AMENZB_BASE } from './newznab.js'
-import { enqueueNzb } from './sabnzbd.js'
+import { searchNewznab, fetchNzbContent, reportNzbDownload, newznabCaps, AMENZB_BASE } from './newznab.js'
+import { normalizeIndexerBase, NEWZNAB_HOST } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
+import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
 import { nzbManifestFromXml, nzbSelectionByNames, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
+import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
   loadLedger,
   getGrabs,
@@ -117,15 +119,21 @@ export function registerSeasonalIpc (appCtx) {
     try {
       // aniNZB is retired (usenetIndexers.js): it no longer answers, so it is never asked.
       if (opts.indexer === 'aninzb') return { ok: false, error: 'aniNZB is retired', code: 'retired', items: [] }
-      const indexer = 'amenzb'
+      // The user's own indexer (`{ id, baseUrl, limits }`): asked on its own https base only, rows filed under the one Newznab host.
+      const spec = opts.indexer && typeof opts.indexer === 'object' ? opts.indexer : null
+      const base = spec ? normalizeIndexerBase(spec.baseUrl) : AMENZB_BASE
+      if (!base) return { ok: false, error: 'indexer base URL must be https', code: 'bad_base', items: [] }
       const items = await searchNewznab({
-        baseUrl: AMENZB_BASE,
+        baseUrl: base,
         apikey: opts.apikey,
         q: opts.q,
         infoHash: opts.infoHash,
-        animeId: opts.animeId,
+        animeId: spec ? undefined : opts.animeId,
         cat: opts.cat,
-        host: indexer
+        t: opts.t,
+        limit: opts.limit,
+        host: spec ? NEWZNAB_HOST : 'amenzb',
+        ...(spec ? { indexer: { id: String(spec.id), baseUrl: base, limits: spec.limits } } : {})
       })
       return { ok: true, items }
     } catch (error) {
@@ -139,11 +147,20 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
+  /** One of the user's indexers' caps (`t=caps`, read once a day): limits, search functions, the anime category. */
+  ipcMain.handle('seasonal:newznabCaps', async (_e, opts = {}) => {
+    try {
+      return { ok: true, caps: await newznabCaps({ indexer: opts.indexer, apikey: opts.apikey }) }
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error), code: error?.code, caps: null }
+    }
+  })
+
   ipcMain.handle('seasonal:enqueueNzb', async (_e, opts = {}) => {
     try {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
-        nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
+        nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey, opts.indexer)
       }
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
@@ -164,6 +181,13 @@ export function registerSeasonalIpc (appCtx) {
         nzbUrl: nzbContent ? undefined : opts.nzbUrl,
         name: opts.name
       })
+      // The indexer that served the NZB hears how it downloaded (its Health indicator), as from the built-in downloader: the download
+      // client's history is polled for the job until it finishes. Never delays or changes the enqueue's result.
+      if (result?.ok && result.id && opts.nzbUrl && nzbIndexerOf(opts.nzbUrl)) {
+        watchNzbJob({ opts: { client: opts.client || 'sabnzbd', url: opts.url, apiKey: opts.apiKey, username: opts.username, password: opts.password },
+          id: result.id,
+          onOutcome: (outcome) => reportNzbDownload({ nzbUrl: opts.nzbUrl, nzb: nzbContent || '', result: outcome, apikey: opts.apikey }) })
+      }
       return result
     } catch (error) {
       debug('enqueueNzb failed', error)
@@ -185,7 +209,7 @@ export function registerSeasonalIpc (appCtx) {
       if (!provider.host) {
         return { ok: false, reason: 'no_provider', detail: 'No Usenet provider is configured.' }
       }
-      const nzb = opts.nzbContent || (opts.nzbUrl ? await fetchNzbContent(opts.nzbUrl, opts.apikey) : '')
+      const nzb = opts.nzbContent || (opts.nzbUrl ? await fetchNzbContent(opts.nzbUrl, opts.apikey, opts.indexer) : '')
       if (!nzb) {
         return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
       }
@@ -230,7 +254,7 @@ export function registerSeasonalIpc (appCtx) {
   ipcMain.handle('seasonal:nzbManifest', async (_e, opts = {}) => {
     try {
       if (!opts.nzbUrl) return { ok: false, error: 'missing nzb url' }
-      const manifest = nzbManifestFromXml(await fetchNzbContent(opts.nzbUrl, opts.apikey), opts.name)
+      const manifest = nzbManifestFromXml(await fetchNzbContent(opts.nzbUrl, opts.apikey, opts.indexer), opts.name)
       return manifest ? { ok: true, manifest } : { ok: false, error: 'The NZB holds no files.' }
     } catch (error) {
       debug('nzbManifest failed', error)

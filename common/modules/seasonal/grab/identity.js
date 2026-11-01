@@ -17,7 +17,7 @@
  * on a measured replay.
  */
 import { resolveReleaseToTarget } from './resolve.js'
-import { listingContradiction, listingRefusal, rowProof } from './pick.js'
+import { ADULT_TRACKER_UNPROVEN, adultTrackerUnproven, listingContradiction, listingRefusal, rowProof } from './pick.js'
 import { targetInstallment, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { declaredSeasonFromMediaTitle, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 
@@ -82,7 +82,8 @@ export function resolveOptionsFor (item) {
  * `listing`: which of the listing verifier's answers refuses a row the resolver admitted. `'refusal'` (unattended delivery: the
  * picker, the ladder's stop test, the foreign fallback) is the contradiction plus what an unread delivery or an adult-tracker row
  * must prove (`listingRefusal`); `'contradiction'` (the modal, where the user chooses) is the contradiction alone. `proof`: a row's
- * proof outside its name (`rowProof`) admits it whatever the name says, as the picker does.
+ * proof outside its name (`rowProof`) admits it whatever the name says, as the picker does, except an unproven adult-tracker row
+ * (`adultTrackerUnproven`), which only a hash proof admits.
  *
  * @param {any} item the search row
  * @param {any} target
@@ -103,6 +104,9 @@ export async function judgeRelease (item, target, parsed, opts = {}) {
   // The proof rides on every row that has one (the picker ranks by it); it admits only the rows the name refuses.
   const proof = opts.proof ? rowProof(item, target) : null
   if (!refusal) return { ok: true, episode: resolved.episode, reason: null, ...(proof ? { proof } : {}), resolved }
+  // Only the release index's hash lifts the adult-tracker refusal (`adultTrackerUnproven`): a SeaDex or episode-title proof never
+  // admits an unproven adult-tracker row, whichever reading refused it.
+  if (proof && proof !== 'hash' && adultTrackerUnproven(item, target)) return { ok: false, reason: ADULT_TRACKER_UNPROVEN, resolved }
   if (proof) return { ok: true, episode: Number(target?.nextEpisode) || 1, reason: null, proof, resolved: { ...resolved, ok: true, episode: Number(target?.nextEpisode) || 1, proof } }
   return { ok: false, reason: refusal, resolved }
 }

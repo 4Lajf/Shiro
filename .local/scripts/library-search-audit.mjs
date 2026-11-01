@@ -574,7 +574,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v64: v63 with v53's change (one identity judgement for every gate).
 // v65: v64 whose NZB fallback also follows a verified delivery nobody could count (`verified_delivery_availability_unknown`):
 // a Usenet post its own files prove replaces that torrent, and the row is scored on the post (owner rule I3, spec audit item 5).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v65'
+// v66: v64 whose NZB fallback reads each post's own NZB, as AutoGrab does (`nzbManifestPending`); every NZB read is a receipt the
+// report rebuilds the post's manifest from (scripts/strict-usenet-fallback.mjs `nzbManifestFetches`, spec audit item 10).
+// v67: v66 + v65 (one screen that reads each post's own NZB and follows an unmeasured-swarm delivery).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5711,7 +5714,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v65')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v67')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

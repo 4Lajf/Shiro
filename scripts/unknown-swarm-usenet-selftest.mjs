@@ -16,7 +16,8 @@ const { nzbManifestFromXml } = await import('../common/modules/seasonal/grab/nzb
 const { createNyaaExistenceChecker } = await import('../common/modules/seasonal/grab/nyaaExistence.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 const { runUsenetFallback, replayUsenetFallback, usenetFallbackWalk, usenetFallbackAfterUnknownSwarm, unknownSwarmDelivery,
-  strictUsenetFallbackLedger, USENET_FALLBACK_PROFILES } = await import('./strict-usenet-fallback.mjs')
+  strictUsenetFallbackLedger, USENET_FALLBACK_PROFILES, usenetFallbackReadsNzb, usenetFallbackDeadHashLookups,
+  NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION } = await import('./strict-usenet-fallback.mjs')
 
 let checks = 0
 async function ok (name, fn) {
@@ -75,6 +76,10 @@ await ok('guard: a file-proven post nobody vouched for (untrusted, no confirmed 
   const bare = { ...post, sourceNyaaUrl: undefined }
   delete bare.sourceNyaaUrl
   const walk = { ...unmeasured, result: { item: atTorrent }, attempts: [{ reason: AVAILABILITY_UNKNOWN_REASON, result: { item: atTorrent } }] }
+  // The post names no listing, so its deletion check reads Anime Tosho's record of its hash (G1): another tracker's torrent, never on
+  // nyaa, so nothing confirms it (no lookup at all would end the screen existence_unconfirmed, keeping the torrent too).
+  const exists = createNyaaExistenceChecker({ request: async () => ({ status: 200 }),
+    lookupByHash: async () => ({ status: 200, json: JSON.stringify({ id: 5, info_hash: torrent.infoHash, source: 'nekobt', nyaa_id: -5 }) }) })
   const screen = await screenNzbFallback({ walk, items: [atTorrent, bare], target, settings, ledger, confirmExists: exists,
     fetchNzbManifest: async () => manifest })
   assert.equal(screen.ok, false)
@@ -139,6 +144,40 @@ await ok('benchmark v65: the screen after an unmeasured delivery is recorded, re
   await assert.rejects(runUsenetFallback({ walk: unmeasured, items: [torrent, post], target, settings: strict, ledger: base, confirmExists: nyaa,
     fetchImpl, fullPoolResult: { ok: true, item: torrent }, deadHashes: [], screenVersion: USENET_FALLBACK_PROFILES.all_content_verified_selection_v64 }),
   /usenet_fallback_after_delivery/)
+})
+
+await ok('benchmark v67 (v66 + v65): one screen reads the post\'s own NZB after an unmeasured delivery, recorded and replayed', async () => {
+  const PROFILE = 'all_content_verified_selection_v67'
+  assert.equal(USENET_FALLBACK_PROFILES[PROFILE], NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION)
+  assert.equal(usenetFallbackAfterUnknownSwarm(PROFILE), true)
+  assert.equal(usenetFallbackReadsNzb(PROFILE), true)
+  assert.equal(usenetFallbackDeadHashLookups(PROFILE), true)
+  assert.deepEqual(Object.entries(strictUsenetFallbackLedger({}, NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION)).sort(),
+    [['nzbFilesPending', true], ['nzbManifestPending', true], ['unknownSwarmUsenet', true], ['usenetFileProof', true]])
+  // v65 and v66 keep their own screens.
+  assert.equal(usenetFallbackReadsNzb('all_content_verified_selection_v65'), false)
+  assert.equal(usenetFallbackAfterUnknownSwarm('all_content_verified_selection_v66'), false)
+  const binding = { strictTransportVersion: 'strict-autograb-transport-v11', cascadeRunId: 'unknown-swarm-v67', notBefore: '2026-11-01T00:00:00.000Z' }
+  const nyaa = createNyaaExistenceChecker({ binding, now: () => Date.parse('2026-11-01T01:00:00.000Z'), request: async () => ({ status: 200 }) })
+  // Anime Tosho lists no files of the torrent (404); the post's own NZB is served.
+  const fetchImpl = async (url) => {
+    const body = url === post.nzbUrl ? postXml : null
+    const bytes = new TextEncoder().encode(body ?? '{}')
+    return { status: body ? 200 : 404, url, body: null, arrayBuffer: async () => bytes.buffer }
+  }
+  const strict = { ...settings, usenet: { ...settings.usenet, enabled: false } }
+  const base = { isSeenHash: () => false, isClaimed: () => false, packSizeBySelectedFiles: true }
+  const ran = await runUsenetFallback({ walk: unmeasured, items: [torrent, post], target, settings: strict, ledger: base, confirmExists: nyaa,
+    fetchImpl, fullPoolResult: { ok: true, item: torrent }, deadHashes: [], screenVersion: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
+  assert.deepEqual(ran.walk, { reason: AVAILABILITY_UNKNOWN_REASON, sizeBandHold: null, delivered: torrent.infoHash })
+  assert.deepEqual(ran.screen.attempts.map((a) => [a.reason, a.files?.source, a.files?.verdict]), [['nzb_delivery', 'nzb', 'accepted']])
+  assert.equal(ran.screen.nzbManifestFetches.length, 1)
+  assert.deepEqual(ran.certification, { verdict: 'certified', reason: 'usenet_delivery' })
+  const walk = usenetFallbackWalk({ reason: AVAILABILITY_UNKNOWN_REASON, delivered: torrent.infoHash,
+    attempts: [{ reason: AVAILABILITY_UNKNOWN_REASON, infoHash: torrent.infoHash }] })
+  const projected = [torrent, post].map((item) => { const copy = { ...item }; delete copy.sourceNyaaUrl; return copy })
+  assert.deepEqual(await replayUsenetFallback({ record: ran, profileVersion: PROFILE, items: projected, walk, target, settings: strict, ledger: base,
+    walkExistence: [], fullPoolResult: { ok: true, item: torrent }, binding, deadHashes: [] }), { issues: [], certification: ran.certification })
 })
 
 console.log(`unknown swarm usenet selftest ok (${checks} checks)`)

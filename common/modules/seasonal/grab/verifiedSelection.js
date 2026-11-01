@@ -942,7 +942,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
  * `initialResult` as `fullPoolResult`, so a screen re-pick is never mistaken for the full pool.
  *
  * The listing an NZB's deletion check asks about is its own `sourceNyaaUrl`, else that of the pool's torrent with its hash
- * (`nzbSourceListed`; `sourceListings`, by default `nzbSourceListings(items)`).
+ * (`nzbSourceListed`; `sourceListings`, by default `nzbSourceListings(items)`), else the one Anime Tosho's record of that hash names
+ * (nyaaExistence.js `nyaaHashLookupApplies`: an unanswered lookup is `existence_unconfirmed`, as for a torrent).
  *
  * v2 (`ledger.usenetFileProof`, nzb-fallback-v2): an NZB is a manifest, and the screen reads it as the walk reads a torrent's. The
  * post's own file list (`fetchNzbManifest(item)`: nzbManifest.js `nzbManifest`, or null; AutoGrab fetches the NZB), else Anime
