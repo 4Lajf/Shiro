@@ -52,6 +52,7 @@ import {
   verifySeasonalRuntimeFileMapping
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import { inspectedCandidate, listedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { DURATION_REFERENCE_MAX_BYTES, DURATION_REFERENCE_VERSION, applyDurationVeto, needsDurationReference } from '../common/modules/seasonal/grab/durationVeto.js'
 import {
   normalizeSeasonalRuntimeProof,
   seasonalManifestIntentFileSelection,
@@ -188,6 +189,21 @@ import {
   nyaaExistenceReceiptIssues
 } from '../common/modules/seasonal/grab/nyaaExistence.js'
 import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
+
+/**
+ * The selected file's exact-hash length receipt (durationVeto.js) is admissible only when production would have asked for it
+ * (`needsDurationReference` over the inspection it vetoes) and its body is the one it hashed.
+ */
+function durationReceiptValid (reference, candidate, target, manifest, verification, selectedFileIndexes) {
+  if (!isRecord(reference) || reference.version !== DURATION_REFERENCE_VERSION) return false
+  const fetched = reference.status === 'fetched'
+  const validBody = fetched
+    ? typeof reference.json === 'string' && Buffer.byteLength(reference.json) <= DURATION_REFERENCE_MAX_BYTES && sha256(reference.json) === reference.sha256
+    : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
+  return exactObjectKeys(reference, fetched ? ['version', 'url', 'status', 'json', 'sha256'] : ['version', 'url', 'status', 'reason']) && validBody &&
+    needsDurationReference(candidate, target, manifest, verification, selectedFileIndexes) &&
+    sameAnimetoshoFeedUrl(reference.url, `${ANIMETOSHO_FEED}/json?show=torrent&hash=${String(manifest?.infoHash || '').toLowerCase()}`)
+}
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report
@@ -4116,8 +4132,13 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
   const { item, issues: listingIssues } = replayInspectedCandidate(record, selected, replay?.cascade?.candidatePool)
   issues.push(...listingIssues)
   const replayed = manifestInspection(item, target, record.manifest, { catalogReference: reference })
-  const { ordinary: ordinaryDelivery, ordinaryProof, delivery, verification: proof } = replayed
+  const { ordinary: ordinaryDelivery, ordinaryProof, delivery, verification: unvetoed } = replayed
   if (reference && !catalogReceiptValid(reference, item, target, record.manifest, ordinaryProof)) issues.push('delivery_catalog_receipt_invalid')
+  const durationReference = record.durationReference ?? null
+  if (durationReference && !durationReceiptValid(durationReference, item, target, record.manifest, unvetoed, delivery.selectedFileIndexes)) {
+    issues.push('delivery_duration_receipt_invalid')
+  }
+  const proof = applyDurationVeto(unvetoed, durationReference, item, target, record.manifest, delivery.selectedFileIndexes)
   if (!validRuntimeOwnershipCatalogReceipt(record, item, target)) {
     issues.push('delivery_runtime_ownership_catalog_receipt_invalid')
   }
@@ -7345,6 +7366,12 @@ for (const entry of rowEntries) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
     continue
   }
+  const durationReference = fileRecord.durationReference ?? null
+  if (!validatedInspection && durationReference && !durationReceiptValid(durationReference, inspectedItem, effectiveTarget, fileRecord.manifest,
+    replayedInspection.verification, replayedInspection.delivery.selectedFileIndexes)) {
+    summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
+    continue
+  }
   const delivery = validatedInspection?.delivery || replayedInspection.delivery
   if (
     !sameJson(fileRecord.deliveryPlan, delivery.deliveryPlan) ||
@@ -7361,7 +7388,8 @@ for (const entry of rowEntries) {
     summary.integrity.selectedFileDeliveryHintMismatchIds.push(id)
     continue
   }
-  const fileReplay = validatedInspection?.proof || replayedInspection.verification
+  const fileReplay = validatedInspection?.proof ||
+    applyDurationVeto(replayedInspection.verification, durationReference, inspectedItem, effectiveTarget, fileRecord.manifest, delivery.selectedFileIndexes)
   if (!sameVerificationEvidence(fileRecord.verification, fileReplay)) {
     summary.integrity.selectedFileVerificationReplayMismatchIds.push(id)
     continue

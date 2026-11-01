@@ -244,6 +244,16 @@ export async function fetchCatalogReference (candidate, { target, fetchImpl = gl
     source ? ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS : CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal, untimed })
 }
 
+/**
+ * The exact-hash AnimeTosho record of a candidate as a receipt of `version` (durationVeto.js reads its files' MediaInfo), with
+ * the catalog reference's transport: one bounded GET, its failure a visible `unavailable` receipt. null without an info hash.
+ */
+export async function fetchAnimetoshoRecord (candidate, version, maxBytes, { fetchImpl = globalThis.fetch, signal, untimed = false } = {}) {
+  const url = animetoshoCatalogReferenceUrl(candidate)
+  if (!url) return null
+  return fetchReferenceBody({ version, url }, 'json', maxBytes, ANIMETOSHO_CATALOG_REFERENCE_TIMEOUT_MS, { fetchImpl, signal, untimed })
+}
+
 async function fetchReferenceBody (base, bodyKey, maxBytes, timeoutMs, { fetchImpl = globalThis.fetch, signal, untimed = false } = {}) {
   const url = base.url
   const controller = new AbortController()
