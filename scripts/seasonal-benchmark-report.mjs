@@ -222,7 +222,7 @@ const { deliveryAttemptFamily } = await import('../common/modules/seasonal/grab/
 const { selectedFilesSizeVerdict, applySelectedFilesSize, attemptHoldsSizeBand, repickLedger, privatelyAvailableRecord, privateTrackerOnlyOutcome } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { setAsideDownloadBytes, provenSetAsideAttempt, standingRow, standingOptions, standingBelowPending, TRANSIENT_ATTEMPT_REASONS, STRONGER_RELEASE_PENDING,
   STRONGER_RELEASE_UNCOUNTED, uncountedSwarmStands, belowUncounted, rankRow, rankOptions, rankedBelowPending,
-  STRONGER_SET_ASIDE, healthView, outrankingSetAside } =
+  STRONGER_SET_ASIDE, healthView, outrankingSetAside, trustedHashes } =
   await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { replayUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackCertified, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
@@ -4248,7 +4248,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const healthOverSize = sizeOrdersOnly && profile?.healthOverSize === true
   /** @type {any[]} */
   const availabilityReadings = []
-  const viewAt = (/** @type {number} */ index) => healthView(replayedResults[index], availabilityReadings[index])
+  const poolTrusted = healthOverSize ? trustedHashes(replay.cascade.candidatePool) : null
+  const viewAt = (/** @type {number} */ index) => healthView(replayedResults[index], availabilityReadings[index], poolTrusted)
   const setAsideStanding = () => {
     if (!provenReturn || !sizeRefusedProven.size) return null
     const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(replayedResults[entry.index]))
@@ -4539,7 +4540,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     // v20: nor is one a proven set-aside release outranks; the walk delivers that release instead.
     const outranked = healthOverSize && inspection.decision === 'accepted'
-      ? strongerSetAsideUpTo(index, healthView(result, availabilityReadings[index])) : null
+      ? strongerSetAsideUpTo(index, healthView(result, availabilityReadings[index], poolTrusted)) : null
     if (outranked) {
       inspection.decision = 'unproven'
       inspection.reason = STRONGER_SET_ASIDE

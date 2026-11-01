@@ -6,7 +6,7 @@
 //   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/health-over-size-selftest.mjs
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { selectVerifiedRelease, setAsideOutranks, outrankingSetAside, healthView, HEALTH_OVER_SIZE, STRONGER_SET_ASIDE,
+import { selectVerifiedRelease, setAsideOutranks, outrankingSetAside, healthView, trustedHashes, HEALTH_OVER_SIZE, STRONGER_SET_ASIDE,
   VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 
 assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v20')
@@ -119,6 +119,22 @@ assert.equal(outrankingSetAside([], view(rel(2)), {}), null)
   assert.equal(on.ok, true)
 }
 
+// Ooku: the trusted batch was taken up by its Anime Tosho row; nyaa's trusted row of the same hash makes it trusted.
+{
+  const nyaaRow = rel(1, { seeders: 7, bytes: 11.8 * GiB, trusted: true, group: 'Erai-raws' })
+  const atRow = { ...nyaaRow, trusted: false, host: 'animetosho' }
+  const ember = rel(2, { seeders: 13, bytes: 1.2 * GiB, group: 'EMBER' })
+  const pool = trustedHashes([nyaaRow, atRow, ember])
+  const asView = (/** @type {any} */ row) => healthView({ item: row, parsed: row.parsed }, { status: 'measured_live', seeders: row.seeders }, pool)
+  assert.equal(asView(atRow).trusted, true)
+  assert.equal(asView(ember).trusted, false)
+  assert.equal(setAsideOutranks(asView(atRow), asView(ember), {}), 'trusted')
+  const walked = await selectVerifiedRelease({ items: [atRow, ember, nyaaRow], target: {}, settings: { autoGrabSize: 'standard' }, ledger: HEALTH,
+    picker: async (/** @type {any[]} */ rows, _t, _s, /** @type {any} */ ledger) => picker(rows.filter(row => row !== nyaaRow), _t, _s, ledger),
+    inspectCandidate: async row => inspection(row) })
+  assert.equal(walked.result.item.infoHash, atRow.infoHash, 'the trusted batch, by whichever row the walk took it up')
+}
+
 // --- "so you should use the proven entries more" (owner 2026-11-01): every proven set-aside release competes, whatever set it aside.
 // Resolution as the name states it: a frame size reads as its height.
 {
@@ -163,7 +179,8 @@ assert.ok(/all_content_verified_selection_v68: \{ version: 'verified-selection-v
 assert.ok(report.includes("const healthOverSize = sizeOrdersOnly && profile?.healthOverSize === true"))
 assert.ok(report.includes('outrankingSetAside(provenCompetitorsUpTo(count), viewAt(smallest.index), standingOpts) || smallest'))
 assert.ok(report.includes('provenHeld.set(hash, { index, bytes: setAsideDownloadBytes(sizeVerdict, attempt.selectedFileVerification?.manifest?.files), inspection })'))
-assert.ok(report.includes('strongerSetAsideUpTo(index, healthView(result, availabilityReadings[index]))'))
+assert.ok(report.includes('strongerSetAsideUpTo(index, healthView(result, availabilityReadings[index], poolTrusted))'))
+assert.ok(report.includes('const poolTrusted = healthOverSize ? trustedHashes(replay.cascade.candidatePool) : null'))
 assert.ok(report.includes("return ['delivery_continued_after_set_aside_outranked']"))
 
 console.log('PASS health over size: a proven set-aside release clearly healthier, trusted or of higher standing beats a weaker delivery; comparable releases keep the size order')

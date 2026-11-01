@@ -491,13 +491,26 @@ export const STRONGER_SET_ASIDE = 'stronger_set_aside'
 export const HEALTH_OVER_SIZE = Object.freeze({ ratio: 2, gap: 3 })
 
 /**
- * What v20 compares a release on: its standing row, its counted seeders (null when not counted), and whether it is trusted.
+ * The hashes some row of the pool lists as trusted. A torrent is the same bytes wherever it is listed, so nyaa's trusted listing
+ * makes Anime Tosho's copy of it trusted too (Ooku: the walk took up the trusted Erai batch by its Anime Tosho row).
+ * @param {any[]} items the discovery pool
+ */
+export function trustedHashes (items) {
+  return new Set((Array.isArray(items) ? items : []).filter(item => item?.trusted === true && item?.kind !== 'nzb')
+    .map(item => candidateHash(item)).filter(Boolean))
+}
+
+/**
+ * What v20 compares a release on: its standing row, its counted seeders (null when not counted), and whether it is trusted
+ * (`mayBeTrusted`, or a trusted row of the pool lists its hash).
  * @param {any} result a pick result
  * @param {any} availability the attempt's availability reading
+ * @param {Set<string> | null} [trusted] `trustedHashes` of the pool
  */
-export function healthView (result, availability) {
+export function healthView (result, availability, trusted = null) {
   const seeders = availability?.status === 'measured_live' && Number.isFinite(Number(availability?.seeders)) ? Number(availability.seeders) : null
-  return { standing: standingRow(result), seeders, trusted: mayBeTrusted(result?.item) }
+  const hash = candidateHash(result?.item)
+  return { standing: standingRow(result), seeders, trusted: mayBeTrusted(result?.item) || (!!hash && !!trusted?.has(hash)) }
 }
 
 /**
@@ -781,7 +794,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
    */
   const provenHeld = new Map()
   const attemptHashes = () => attempts.map(attempt => candidateHash(attempt.result?.item) || '')
-  const viewOf = (/** @type {number} */ index) => healthView(attempts[index].result, attempts[index].availability)
+  const poolTrusted = healthOverSize ? trustedHashes(items) : null
+  const viewOf = (/** @type {number} */ index) => healthView(attempts[index].result, attempts[index].availability, poolTrusted)
   /**
    * v20: every proven release the walk set aside, whatever for (its size, or a stronger release still unsettled), that no later
    * attempt took up again and no uncounted release stands above, with what it is compared on. A delivery competes with all of them.
@@ -980,7 +994,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const holdForUncounted = sized.decision === 'accepted' && !holdForStronger && weakerThanUncounted(result)
     // v20: nor is one a proven set-aside release outranks; that release is delivered instead.
     const outranked = healthOverSize && sized.decision === 'accepted' && !holdForStronger && !holdForUncounted
-      ? strongerSetAside(healthView(result, availability)) : null
+      ? strongerSetAside(healthView(result, availability, poolTrusted)) : null
     const decision = holdForStronger || holdForUncounted || outranked ? 'unproven' : sized.decision
     const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : holdForUncounted ? STRONGER_RELEASE_UNCOUNTED
       : outranked ? STRONGER_SET_ASIDE : sized.reason
