@@ -36,6 +36,18 @@ const STATES_SEVERAL = /(?<![\dx])\d{1,4}\s*(?:-|~|to|&|\+)\s*\d{1,4}(?![\dp])|\
 // A part of one work split over several files (`Part 1`, `CD1`, `Vol. 2`): a short length is that part's.
 const STATES_PART = /(?:^|[^a-z])(?:part|pt|cd|disc|disk|vol(?:ume)?)\.?\s*\d/i
 
+// Below this a stated length is a broken header, not the file's: `[SparklingLemonade] Spider Riders - 01v2.avi` states 6,000 minutes
+// for 337 MB (8 kb/s); the lowest real delivered file measured runs at 189 kb/s.
+const MIN_KBPS = 64
+
+/** A listed file's MediaInfo length in minutes, null when absent or when its size cannot hold that much video. */
+function statedMinutes (file) {
+  const minutes = mediainfoDurationMinutes(file?.info?.mediainfo)
+  if (!(minutes > 0)) return null
+  const bytes = Number(file?.size)
+  return bytes > 0 && (bytes * 8) / (minutes * 60) / 1000 < MIN_KBPS ? null : minutes
+}
+
 /** The target's per-episode length in minutes (AniList's), else null. */
 function targetLength (target) {
   const length = Number(target?.duration)
@@ -87,7 +99,7 @@ export function readDurationVeto (reference, candidate, target, manifest, select
     return (listedPath === path || listedPath.split('/').at(-1) === leaf) && Number(file?.size) === Number(selected?.length)
   })
   if (listed.length !== 1) return unavailable
-  const minutes = mediainfoDurationMinutes(listed[0]?.info?.mediainfo)
+  const minutes = statedMinutes(listed[0])
   if (!(minutes > 0)) return unavailable
   const result = { minutes: Math.round(minutes * 10) / 10, length }
   // Short: an episode the name numbers, under a third of the target's (a TV episode for a film); a film's only surviving
@@ -104,7 +116,7 @@ export function readDurationVeto (reference, candidate, target, manifest, select
   const folderMinutes = row.files.filter(file => {
     const listedPath = String(file?.filename || '').replace(/\\/g, '/')
     return isVideoFilePath(listedPath) && folderOf(listedPath) === folder
-  }).reduce((sum, file) => sum + (mediainfoDurationMinutes(file?.info?.mediainfo) || 0), 0)
+  }).reduce((sum, file) => sum + (statedMinutes(file) || 0), 0)
   if (!(minutes > 1.25 * run || folderMinutes > 2 * run)) return { status: 'consistent', ...result }
   return { status: 'contradicted', kind: 'long', ...result, folderMinutes: Math.round(folderMinutes) }
 }

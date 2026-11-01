@@ -11,6 +11,7 @@
 //   the file by under 3x (Gargantia OVA, Mewtwo Returns, Amagami SS short animations, Parasite Dolls, Abashiri Ikka), the only
 //   surviving 16-minute fragment of the 2007 JoJo Phantom Blood film (its name numbers no episode), and ten random deliveries whose
 //   length fits.
+// - Unread: Spider Riders 01v2.avi, whose header states 6,000 minutes for 337 MB (8 kb/s): a broken length, not the file's.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {
@@ -38,11 +39,12 @@ for (const fixture of fixtures) {
   const candidate = { infoHash }
   assert.equal(needsDurationReference(candidate, target, manifest, { verdict: 'verified' }, selected), true, `${id} ${title}: asks`)
   const veto = readDurationVeto(receipt(infoHash, record), candidate, target, manifest, selected)
-  if (expect === 'consistent') assert.equal(veto.status, 'consistent', `${id} ${title}: kept (${JSON.stringify(veto)})`)
+  const kept = expect === 'consistent' || expect === 'unavailable'
+  if (kept) assert.equal(veto.status, expect, `${id} ${title}: kept (${JSON.stringify(veto)})`)
   else assert.deepEqual([veto.status, veto.kind], ['contradicted', expect], `${id} ${title}: vetoed (${JSON.stringify(veto)})`)
   const verification = applyDurationVeto({ verdict: 'verified', conflicts: [], uncertainties: [] }, receipt(infoHash, record), candidate, target, manifest, selected)
-  assert.equal(verification.verdict, expect === 'consistent' ? 'verified' : 'contradicted', `${id}: verdict`)
-  if (expect !== 'consistent') assert.deepEqual(verification.conflicts, [DURATION_CONFLICT], `${id}: conflict`)
+  assert.equal(verification.verdict, kept ? 'verified' : 'contradicted', `${id}: verdict`)
+  if (!kept) assert.deepEqual(verification.conflicts, [DURATION_CONFLICT], `${id}: conflict`)
 }
 
 // Every doubt leaves the delivery as it was.
