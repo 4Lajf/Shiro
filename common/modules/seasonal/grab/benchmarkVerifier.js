@@ -730,15 +730,20 @@ function normalizeReleaseBrackets (value) {
 const PINYIN_DIGITS = ['yi', 'er', 'san', 'si', 'wu', 'liu', 'qi', 'ba', 'jiu', 'shi']
 /**
  * A release's installment words in the one form every reader reads (resolve's too): a cour by its ordinal (`Show 2nd Cour - 01` is
- * `Show Cour 2 - 01`), a season in pinyin (`Di Er Ji`, 第二季, is `Season 2`); not words an own title spells.
+ * `Show Cour 2 - 01`), a season in pinyin (`Di Er Ji`, 第二季, is `Season 2`); not words an own title spells after the line's own word
+ * before them (`Lantern Di Er Ji` keeps them; `Vanitas no Karte 2nd Cour` is typeset though a catalog alias spells `Vanitas no Carte 2nd
+ * Cour`: that title is another spelling of the name, and as written the line would match neither).
  */
 export function releaseTypeset (value, target) {
   const line = String(value || '')
   if (!/cour|\bdi\b/i.test(line)) return line
   const own = allTargetTitles(target).map(foldAlnum)
-  const kept = (words) => own.some((title) => title.includes(foldAlnum(words)))
-  return line.replace(/\b(\d{1,2})(?:st|nd|rd|th)([\s._-]+)cour\b/gi, (words, n, gap) => kept(words) ? words : `Cour${gap}${n}`)
-    .replace(/\bdi([\s._-]+)(yi|er|san|si|wu|liu|qi|ba|jiu|shi)[\s._-]+ji\b/gi, (words, gap, n) => kept(words) ? words : `Season${gap}${PINYIN_DIGITS.indexOf(n.toLowerCase()) + 1}`)
+  const kept = (/** @type {string} */ words, /** @type {number} */ offset) => {
+    const before = /([\p{L}\p{N}]+)[\s._-]*$/u.exec(line.slice(0, offset))?.[1] || ''
+    return own.some((title) => title.includes(foldAlnum(`${before}${words}`)))
+  }
+  return line.replace(/\b(\d{1,2})(?:st|nd|rd|th)([\s._-]+)cour\b/gi, (words, n, gap, offset) => kept(words, offset) ? words : `Cour${gap}${n}`)
+    .replace(/\bdi([\s._-]+)(yi|er|san|si|wu|liu|qi|ba|jiu|shi)[\s._-]+ji\b/gi, (words, gap, n, offset) => kept(words, offset) ? words : `Season${gap}${PINYIN_DIGITS.indexOf(n.toLowerCase()) + 1}`)
 }
 
 const SEASON_ORDINALS = { first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th' }
