@@ -14,7 +14,6 @@
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
-  import { isNamedRipper } from '@/modules/seasonal/grab/knownGroup.js'
   import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, pendingSectionNote } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
@@ -406,16 +405,20 @@
 
   // The ladder section that placed this row (owner C10: "badges per section with colours").
   $: sectionLabel = type === 'error' ? '' : ladderSectionLabel(result?.ladderSection)
-  // Fansub yes / no (owner C10): a group on the fansub list is a fansub; a simulcast ripper, and any other named group (an
-  // encoder, a remuxer: VARYG), is not. A row with no group name says nothing.
+  // A group on the fansub list gets a "Fansub" chip (owner C10). Every other row says nothing: owner 2026-11-01 "do not display
+  // not a fansub, display only fansub labels when present".
   $: groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
-  $: groupKind = type === 'error' || !groupName ? '' : isFansubGroup(groupName) ? 'fansub' : isNamedRipper(groupName) ? 'ripper' : 'other'
+  $: isFansub = type !== 'error' && !!groupName && isFansubGroup(groupName)
   // The release's own page (nyaa, Anime Tosho): what LINKS opens even when no mirror was found (owner C12).
   $: pageUrl = type === 'error' ? '' : releasePageUrl(result)
   // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
   $: packSize = type === 'error' ? null : packEpisodeSize(result, { episode, format: media?.format, mediaEpisodes: media?.episodes })
 
   export let type = 'default'
+  /** Usenet can download (enabled and a download client set): only then is DIRECT offered. */
+  export let usenetReady = false
+  /** `{ badge, why }` for a "Possibly inaccurate" row; null elsewhere. @type {{ badge: string, why?: string } | null} */
+  export let reason = null
   export let countdown = -1
 
   // Recomputed when the media, the parsed group, or the stored preference changes; cheap
@@ -435,7 +438,8 @@
   $: errorType = type === 'error' ? (result.title?.match(/no results|no matching|none were usable|extension is not enabled/i) ? 'warning' : 'error') : ''
   $: seeds = result?.seeders == null ? null : (Number(result.seeders) || 0)
   $: seedInfo = seederTier(seeds)
-  $: showSeeders = type !== 'error' && (!result.source?.managed || !result.source?.name?.match(/completed/i))
+  // An NZB has no swarm, so no seeder badge at all (owner 2026-11-01: "NZB wont have seeders so we do not need to display that").
+  $: showSeeders = type !== 'error' && result.kind !== 'nzb' && !result.usenetUnconfigured && (!result.source?.managed || !result.source?.name?.match(/completed/i))
 
   let scorePeek = false
   let cardHovered = false
@@ -588,10 +592,52 @@
           <div class='ml-10'>[{countdown}]</div>
         {/if}
       </div>
-      {#if type !== 'error' && result.batch}
-        <div class='d-flex ml-auto mr-10 z-1' title='Batch'><Database size='2.5rem'/></div>
+      <!-- The row's actions, apart from its labels (owner 2026-11-01: LINKS sat among the chips and the card took its click).
+           `torrent-button` keeps the card from activating, as it does for the play button. -->
+      {#if type !== 'error'}
+        <div class='d-flex align-items-center ml-auto mr-10 z-1 card-actions gap-5'>
+          <!-- "DIRECT" rather than "NZB": the format is an implementation detail, "straight from a server instead of from
+               peers" is what decides it. Only once Usenet can download: Anime Tosho holds an NZB of nearly every release, so
+               without a download client every row offered a route that cannot work (owner 2026-11-01). -->
+          {#if usenetReady && (result.kind === 'nzb' || result.nzbUrl)}
+            <button
+              type='button'
+              class='torrent-button rounded px-10 py-5 border text-nowrap font-weight-bold d-flex align-items-center action-btn direct-badge'
+              title='Download directly over Usenet — no peers needed, speed does not depend on seeders'
+              on:click|stopPropagation={() => directDownload?.(result)}
+            >
+              DIRECT
+            </button>
+          {/if}
+          {#if result.toshoUrl || result.mirrors?.length || pageUrl}
+            <button
+              type='button'
+              class='torrent-button rounded px-10 py-5 border text-nowrap font-weight-bold d-flex align-items-center action-btn mirror-btn'
+              title='Other download links for this release: its nyaa / Anime Tosho page and any mirrors found'
+              on:click|stopPropagation={() => openMirrors?.(result)}
+            >
+              LINKS
+            </button>
+          {:else if findLinks}
+            <!-- Nothing was found for this row automatically — the enrichment pass is
+                 bounded, and AnimeTosho's search caps at 75 rows, so a release it holds
+                 can easily be absent from both. This asks about this one release directly. -->
+            <button
+              type='button'
+              class='torrent-button rounded px-10 py-5 border text-nowrap font-weight-bold d-flex align-items-center action-btn find-btn'
+              title='Look this release up on AnimeTosho for direct download links'
+              disabled={finding}
+              on:click|stopPropagation={async () => { finding = true; try { await findLinks(result) } finally { finding = false } }}
+            >
+              {finding ? 'CHECKING…' : 'FIND LINKS'}
+            </button>
+          {/if}
+          {#if result.batch}
+            <div class='d-flex ml-10' title='Batch'><Database size='2.5rem'/></div>
+          {/if}
+        </div>
       {/if}
-      <div class='d-flex z-1' class:ml-auto={type === 'error' || !result.batch} >
+      <div class='d-flex z-1' class:ml-auto={type === 'error'} >
         {#if result.source?.icon}
           <img class='wh-25' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
         {:else if result.source?.managed}
@@ -618,7 +664,8 @@
       {/if}
     </div>
     {#if type !== 'error'}
-      <div class='metadata-container d-flex w-full align-items-start text-dark font-size-14' style='line-height: 1;'>
+      <!-- z-1: above the card's border overlay, so the seeder badge takes its click and the chips show their tooltips. -->
+      <div class='metadata-container d-flex w-full align-items-start text-dark font-size-14 position-relative z-1' style='line-height: 1;'>
         <div class='primary-metadata py-5 d-flex flex-row align-items-center flex-wrap gap-5'>
           <div class='text-light d-flex align-items-center text-nowrap'>{fastPrettyBytes(result.size)}</div>
           <!-- A pack's cost is what the wanted episode's files weigh, not the whole torrent
@@ -639,7 +686,7 @@
               this={canScrape ? 'button' : 'div'}
               type={canScrape ? 'button' : undefined}
               role={canScrape ? undefined : 'status'}
-              class='seeders-pill d-flex align-items-center text-nowrap font-weight-bold'
+              class='seeders-pill d-flex align-items-center text-nowrap font-weight-bold' class:torrent-button={canScrape}
               class:seed-dead={seedInfo.tier === 'dead'}
               class:seed-low={seedInfo.tier === 'low'}
               class:seed-ok={seedInfo.tier === 'ok'}
@@ -661,24 +708,10 @@
           <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
-          <!-- "DIRECT" rather than "NZB": the format is an implementation detail, but
-               "this downloads straight from a server instead of from peers" is the thing
-               that decides whether the user wants it. -->
-          {#if result.usenetUnconfigured}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center nzb-badge' title='Usenet result found — enable Seasonal → Usenet to download it'>
-              NZB · not configured
-            </div>
-          {:else if result.kind === 'nzb' || result.nzbUrl}
-            <!-- A control, not a label. Clicking the card downloads the torrent; this is
-                 how the user chooses the direct route instead, without leaving the row. -->
-            <button
-              type='button'
-              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center direct-badge direct-btn'
-              title='Download directly over Usenet — no peers needed, speed does not depend on seeders'
-              on:click|stopPropagation={() => directDownload?.(result)}
-            >
-              DIRECT
-            </button>
+          <!-- Why the row is only possibly this episode ("Possibly inaccurate"), as a chip in the row like every other label;
+               the longer reason is its tooltip (owner 2026-11-01: uniform spacing, no separate line above the card). -->
+          {#if reason?.badge}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center reason-chip' title={reason.why || reason.badge}>{reason.badge}</div>
           {/if}
           {#if pendingSectionNote(result)}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center pending-chip' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
@@ -688,35 +721,8 @@
               {sectionLabel}
             </div>
           {/if}
-          {#if groupKind === 'fansub'}
+          {#if isFansub}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
-          {:else if groupKind === 'ripper'}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-ripper' title='{groupName} re-releases a streaming service&#39;s subtitles; not a fansub'>Not a fansub</div>
-          {:else if groupKind === 'other'}
-            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center kind-chip kind-ripper' title='{groupName} is not on the fansub list'>Not a fansub</div>
-          {/if}
-          {#if result.toshoUrl || result.mirrors?.length || pageUrl}
-            <button
-              type='button'
-              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center mirror-btn'
-              title='Other download links for this release'
-              on:click|stopPropagation={() => openMirrors?.(result)}
-            >
-              LINKS
-            </button>
-          {:else if type !== 'error' && findLinks}
-            <!-- Nothing was found for this row automatically — the enrichment pass is
-                 bounded, and AnimeTosho's search caps at 75 rows, so a release it holds
-                 can easily be absent from both. This asks about this one release directly. -->
-            <button
-              type='button'
-              class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center find-btn'
-              title='Look this release up on AnimeTosho for direct download links'
-              disabled={finding}
-              on:click|stopPropagation={async () => { finding = true; try { await findLinks(result) } finally { finding = false } }}
-            >
-              {finding ? 'CHECKING…' : 'FIND LINKS'}
-            </button>
           {/if}
           {#if result.seadex}
             <div
@@ -885,11 +891,6 @@
   .seadex-badge-best {
     background: color-mix(in srgb, var(--primary-color, #3db4f2) 28%, transparent);
   }
-  .nzb-badge {
-    background: rgba(255, 193, 7, 0.14);
-    border-color: #ffc107 !important;
-    color: #ffc107;
-  }
   /* Distinct from the amber "not configured" state — this one is a capability, not a
      warning, so it reads as cool and confident rather than cautionary. */
   .direct-badge {
@@ -930,9 +931,20 @@
   .section-fansub { border-color: #f472b6 !important; color: #f9a8d4; }
   .section-disc { border-color: #fb923c !important; color: #fdba74; }
   .section-ripper { border-color: #a78bfa !important; color: #c4b5fd; }
+  .pending-chip { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.25) !important; color: rgba(255, 255, 255, 0.75); font-weight: 600 !important; }
+  .action-btn { font-size: 1.2rem; line-height: 1; }
+  .reason-chip { background: hsla(35, 60%, 40%, 0.25); border-color: hsla(35, 90%, 60%, 0.8) !important; color: hsla(35, 90%, 72%, 0.95); }
+  /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
+  .primary-metadata {
+    flex-shrink: 0;
+    flex-wrap: nowrap !important;
+  }
+  .secondary-metadata {
+    min-width: 0;
+    padding-left: 1rem;
+  }
   .kind-chip { background: rgba(255, 255, 255, 0.04); }
   .kind-fansub { border-color: #f472b6 !important; color: #f9a8d4; }
-  .kind-ripper { border-color: rgba(255, 255, 255, 0.3) !important; color: rgba(255, 255, 255, 0.7); }
   .seeders-pill .seed-warn {
     font-size: 1.05rem;
     font-weight: 700;

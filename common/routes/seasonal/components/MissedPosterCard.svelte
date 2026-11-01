@@ -719,7 +719,7 @@
 
 <div
   bind:this={container}
-  class="d-flex px-md-20 px-sm-10 px-5 py-20 position-relative small-card-ct seasonal-card-ct"
+  class="d-flex px-md-10 px-sm-5 px-5 py-15 position-relative small-card-ct seasonal-card-ct"
   class:zoom-hover={!enablePreview && !menuOpen}
   class:not-reactive={!$reactive}
 >
@@ -749,6 +749,10 @@
       <div class="w-full text-center airing-line text-muted" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
         Episode {grabTargetEp}
       </div>
+    {:else}
+      <!-- Owner 2026-11-01: the line above the poster must not push one card's poster below its
+           neighbours', so a card with nothing to say still reserves the line. -->
+      <div class="w-full text-center airing-line airing-line-empty" class:tight-top={previewMode === 'episode'} aria-hidden="true">&nbsp;</div>
     {/if}
     <div
       bind:this={poster}
@@ -1257,6 +1261,9 @@
   }
   .airing-line.tight-top {
     padding-bottom: 0.65rem;
+  }
+  .airing-line-empty {
+    visibility: hidden;
   }
   /* Portaled to body — keep layer out of any transformed/filtered ancestors. */
   .menu-layer {

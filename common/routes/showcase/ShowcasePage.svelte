@@ -7,6 +7,7 @@
   import SeasonalScene from './scenes/SeasonalScene.svelte'
   import WeekScene from './scenes/WeekScene.svelte'
   import TorrentSearchScene from './scenes/TorrentSearchScene.svelte'
+  import TorrentBadgesScene from './scenes/TorrentBadgesScene.svelte'
   import DownloadsScene from './scenes/DownloadsScene.svelte'
   import HomeCardsScene from './scenes/HomeCardsScene.svelte'
   import NotificationsScene from './scenes/NotificationsScene.svelte'
@@ -16,6 +17,7 @@
     { id: 'seasonal', label: 'Seasonal' },
     { id: 'week', label: 'Week schedule' },
     { id: 'torrents', label: 'Torrent search' },
+    { id: 'badges', label: 'Torrent badges' },
     { id: 'downloads', label: 'Downloads' },
     { id: 'home', label: 'Home cards' },
     { id: 'notifications', label: 'Notifications' }
@@ -67,6 +69,8 @@
         <WeekScene />
       {:else if activeView === 'torrents'}
         <TorrentSearchScene />
+      {:else if activeView === 'badges'}
+        <TorrentBadgesScene />
       {:else if activeView === 'downloads'}
         <DownloadsScene />
       {:else if activeView === 'home'}

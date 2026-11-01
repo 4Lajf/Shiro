@@ -9041,18 +9041,16 @@ ok('a reset does not remove a pinned group', () => {
   clearGroup(9007)
   assert.equal(effectivePreferredGroup(9007, 'Erai-raws')?.group, 'Erai-raws')
 })
-ok('the tooltip says which of the two sources is in force', () => {
+ok('the tooltip names the AutoGrab group and nothing else', () => {
   rememberGroup(9008, 'SubsPlease', 4)
-  assert.match(describeAutoGrabGroup(9008, ''), /SubsPlease/)
-  assert.match(describeAutoGrabGroup(9008, ''), /episode 4/)
+  assert.equal(describeAutoGrabGroup(9008, ''), 'AutoGrab: SubsPlease')
   // The pin passed here is the *unattended* one. This tooltip claims what AutoGrab will
   // take, and AutoGrab resolves through `configuredGroup` — reading the browsing preference
   // made it wrong in exactly the case the per-mission split created.
-  assert.match(describeAutoGrabGroup(9008, 'Erai-raws'), /Erai-raws/)
-  assert.match(describeAutoGrabGroup(9008, 'Erai-raws'), /Pinned for AutoGrab/)
+  assert.equal(describeAutoGrabGroup(9008, 'Erai-raws'), 'AutoGrab: Erai-raws (pinned)')
   clearGroup(9008)
-  // No preference is still worth a sentence — a blank tooltip reads as broken.
-  assert.match(describeAutoGrabGroup(9008, ''), /no preferred group/i)
+  // Owner 2026-11-01: no group, no tooltip.
+  assert.equal(describeAutoGrabGroup(9008, ''), '')
 })
 
 console.log('host circuit breaker')

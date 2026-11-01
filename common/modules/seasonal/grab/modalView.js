@@ -202,6 +202,21 @@ export function splitUnmeasuredProven (rows) {
   return { rows: list.filter((r) => !unmeasuredProven(r)), unmeasured: list.filter((r) => unmeasuredProven(r)) }
 }
 
+/**
+ * Split the Usenet rows (an NZB, or a row offered only over Usenet) off the torrents, by kind. Never by key: Anime Tosho lists
+ * a release's NZB under the torrent's own info hash, and a hash key took every torrent with a Usenet copy out of the list with
+ * its NZB (Tsuihou Sareta ep 3, 2026-11-01: SubsPlease / Erai-raws / ASW gone, one card left). The torrent stays in the
+ * torrent list; its Usenet copy is the card's DIRECT button and the NZB row in the Usenet section.
+ * @template T
+ * @param {T[]} rows
+ * @returns {{ usenet: T[], torrents: T[] }}
+ */
+export function splitUsenetRows (rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const isUsenet = (/** @type {any} */ r) => r?.kind === 'nzb' || !!r?.usenetUnconfigured
+  return { usenet: list.filter(isUsenet), torrents: list.filter((r) => !isUsenet(r)) }
+}
+
 /** How long a seeder count the user checked by hand stands in for the listing's missing one. */
 export const SEEDER_CHECK_TTL_MS = 24 * 60 * 60 * 1000
 const SEEDER_CHECKS_KEY = 'shiru:seederChecks'
@@ -274,8 +289,15 @@ export function applySeederCheck (row, checks, now = Date.now()) {
 export const MODAL_SECTIONS = Object.freeze(['results', 'unmeasuredResults', 'unconfirmedResults', 'usenetResults', 'foreignResults',
   'possibleResults', 'deadResults'])
 
-/** A row's identity across re-sorts: what the sections are keyed by. @param {any} r */
-const viewRowKey = (r) => String(r?.hash || r?.link || r?.nzbUrl || r?.title || '').toLowerCase()
+/**
+ * A row's identity across re-sorts: what the sections are keyed by. The kind is part of it: Anime Tosho lists a release's NZB
+ * under the torrent's own info hash, and a hash-only key held each torrent in its NZB's Usenet place, marked "Now seeded"
+ * (2026-11-01). @param {any} r
+ */
+const viewRowKey = (r) => {
+  const id = String(r?.hash || r?.link || r?.nzbUrl || r?.title || '').toLowerCase()
+  return id ? `${r?.kind === 'nzb' || r?.usenetUnconfigured ? 'nzb' : 'torrent'}:${id}` : ''
+}
 
 /**
  * Each row's section and badges in a view, by key, taken before a re-sort re-tags the shared row objects.

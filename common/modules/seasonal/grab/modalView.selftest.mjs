@@ -11,7 +11,8 @@ import { enrichResultScores, sortEngineFromSettings, formatScoreBreakdown } from
 import { isDualAudioRelease, detectSourceClass } from './releaseQuality.js'
 import {
   relaxResolution, modalResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey,
-  packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION
+  packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION,
+  splitUsenetRows
 } from './modalView.js'
 import { detectReleaseLanguage } from '../../anime/releaseLanguage.js'
 
@@ -361,5 +362,17 @@ console.log('re-audit follow-ups 2026-10-31 (A2, A4, B5, C4)')
   passed++
   console.log('  ok  A2 pack span, A4 health over size, B5 weak swarms, C4 bracket codes')
 }
+
+ok('a torrent sharing its info hash with its own NZB stays a torrent (Tsuihou Sareta ep 3)', () => {
+  // Anime Tosho lists the NZB under the torrent's hash; splitting by that key emptied the list to the one row with no NZB.
+  const hash = '3930d47cb0'.padEnd(40, '0')
+  const torrent = row('SubsPlease', 'Show - 03 (1080p)', 1.4 * GIB, { hash, seeders: 293, nzbUrl: 'https://feed.animetosho.net/nzb/1' })
+  const nzb = row('SubsPlease', 'Show - 03 (1080p)', 1.4 * GIB, { hash, kind: 'nzb', seeders: null, nzbUrl: 'https://feed.animetosho.net/nzb/1' })
+  const unconfigured = row('Erai-raws', 'Show - 03 [1080p]', 1.4 * GIB, { usenetUnconfigured: true, kind: 'nzb' })
+  const lone = row('Doomdos', 'Show - 3 [1080p IQ WEB-DL]', 0.4 * GIB, { seeders: null })
+  const split = splitUsenetRows([torrent, nzb, unconfigured, lone])
+  assert.deepEqual(split.torrents, [torrent, lone])
+  assert.deepEqual(split.usenet, [nzb, unconfigured])
+})
 
 console.log(`modal view selftest: ${passed} passed`)

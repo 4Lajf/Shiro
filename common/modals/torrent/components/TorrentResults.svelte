@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
@@ -291,10 +291,11 @@
      * about rows that may not be obtainable at all. What made the old fold unreachable was
      * that it stayed shut even when Usenet was ready; it now opens on exactly that.
      */
-    const usenetResults = deduped.filter((r) => r.kind === 'nzb' || r.usenetUnconfigured)
+    // By kind (`splitUsenetRows`): a torrent sharing its info hash with its own NZB stays a torrent.
+    const byKind = splitUsenetRows(deduped)
+    const usenetResults = byKind.usenet
       .filter((r) => !possibleKeys.has(r.hash || r.link || r.nzbUrl || r.title))
-    const usenetKeys = new Set(usenetResults.map((r) => r.hash || r.link || r.nzbUrl || r.title))
-    const torrents = deduped.filter((r) => !usenetKeys.has(r.hash || r.link || r.nzbUrl || r.title))
+    const torrents = byKind.torrents
       .filter((r) => !foreignKeys.has(r.hash || r.link || r.title))
       .filter((r) => !possibleKeys.has(r.hash || r.link || r.title))
     /**
@@ -778,6 +779,16 @@
    */
   $: usenetConfigured = usenetDownloadReady($settings.seasonal?.usenet)
   let viewDead = false
+  /** The collapsible fold bars on screen, top to bottom: each pins above the ones after it. */
+  $: stickyBars = [
+    lookupUsenet?.length && filterResults(lookupUsenet, searchText)?.length && 'usenet',
+    lookupForeign?.length && filterResults(lookupForeign, searchText)?.length && 'foreign',
+    lookupPossible?.length && filterResults(lookupPossible, searchText)?.length && 'possible',
+    lookupUnconfirmed?.length && filterResults(lookupUnconfirmed, searchText)?.length && 'unconfirmed',
+    lookupDead?.length && filterResults(lookupDead, searchText)?.length && 'dead'
+  ].filter(Boolean)
+  /** @param {string[]} bars @param {string} id */
+  const foldBottom = (bars, id) => `calc(${Math.max(0, bars.length - 1 - bars.indexOf(id))} * (var(--fold-bar-height) + var(--fold-bar-gap)))`
   let viewForeign = false
   let viewPossible = false
   let viewUnconfirmed = false
@@ -1742,7 +1753,7 @@
          pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
          autoplay would take, in its place, never as a separate first card. -->
     {#each filterResults(lookup, searchText) as result}
-      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
     {/each}
     {#if queries}
       {#await queries then queries}
@@ -1764,7 +1775,7 @@
       {/each}
     {/if}
     {#if lookupUsenet?.length && filterResults(lookupUsenet, searchText)?.length}
-      <button type='button' class='long-button fold-bar fold-usenet mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={() => { viewUsenet = !viewUsenet }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'usenet')} class='long-button fold-bar fold-usenet mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={() => { viewUsenet = !viewUsenet }}>
         <span class='ml-20 text-left text-truncate'>{lookupUsenet.length} Usenet / NZB result{lookupUsenet.length > 1 ? 's' : ''}</span>
         <svelte:component this={ viewUsenet ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
@@ -1773,30 +1784,31 @@
           <!-- The setup steps live in the section header rather than a settings screen the
                user would have to go looking for: an empty-looking fold explains nothing, and
                this is the moment they have a reason to care. -->
-          <p class='text-muted font-size-12 px-20 mb-10'>
+          <p class='section-note text-muted font-size-12 px-20 mb-10'>
             These NZB matches exist, but Shiru cannot download them yet. Two things are needed:
             turn on <strong>Seasonal → Usenet archives</strong> and add your indexer API key
             (AnimeNZB), then point Shiru at the program that does the downloading — a running
-            <strong>SABnzbd</strong> or <strong>NZBGet</strong>, with its URL and API key. Usenet
-            also needs a news provider account; Shiru does not supply one.
+            <strong>SABnzbd</strong> or <strong>NZBGet</strong>, with its URL and API key. The downloader also needs a
+            <strong>news provider</strong>: a paid Usenet server account the files are actually downloaded from. The indexer
+            only says where a release is; the provider's servers hold it. Shiru does not supply one.
           </p>
         {/if}
         {#each filterResults(lookupUsenet, searchText) as result}
           {#if usenetConfigured}
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
           {:else}
-            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} /></div>
+            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} /></div>
           {/if}
         {/each}
       {/if}
     {/if}
     {#if lookupForeign?.length && filterResults(lookupForeign, searchText)?.length}
-      <button type='button' class='long-button fold-bar fold-foreign mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewForeign} class:bg-primary={viewForeign} use:click={() => { viewForeign = !viewForeign }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'foreign')} class='long-button fold-bar fold-foreign mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewForeign} class:bg-primary={viewForeign} use:click={() => { viewForeign = !viewForeign }}>
         <span class='ml-20 text-left text-truncate'>{lookupForeign.length} Other language / RAW result{lookupForeign.length > 1 ? 's' : ''}</span>
         <svelte:component this={ viewForeign ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewForeign}
-        <p class='text-muted font-size-12 px-20 mb-10'>
+        <p class='section-note text-muted font-size-12 px-20 mb-10'>
           {#if queryResults?.results?.length}
             These releases show evidence of having no English subtitles (another language's code, or a raw broadcast), so they are kept apart from the list above. Check the badge before downloading.
           {:else}
@@ -1806,40 +1818,36 @@
         {#each filterResults(lookupForeign, searchText) as result}
           <div class='foreign-row'>
             <span class='lang-badge'>{result.languageLabel || 'Non-English'}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
           </div>
         {/each}
       {/if}
     {/if}
     {#if lookupPossible?.length && filterResults(lookupPossible, searchText)?.length}
-      <button type='button' class='long-button fold-bar fold-possible mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={() => { viewPossible = !viewPossible }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'possible')} class='long-button fold-bar fold-possible mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={() => { viewPossible = !viewPossible }}>
         <span class='ml-20 text-left text-truncate'>{POSSIBLY_INACCURATE_TITLE} ({lookupPossible.length})</span>
         <svelte:component this={ viewPossible ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewPossible}
-        <p class='text-muted font-size-12 px-20 mb-10'>
+        <p class='section-note text-muted font-size-12 px-20 mb-10'>
           Shiru <strong>could not prove</strong> these are this episode, and AutoGrab never downloads them. Some look right by their title but their files did not prove the episode; others only share title words (wrong season or episode, naming drift). The badge says why. Check carefully before downloading.
         </p>
         {#each filterResults(lookupPossible, searchText) as result}
-          <div class='possible-row'>
-            <span class='possible-badge'>{possiblyInaccurateBadge(result.rejectReason)}</span>
-            <span class='possible-why font-size-12 text-muted'>{possiblyInaccurateWhy(result.rejectReason, result.uncertainties)}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
-          </div>
+          <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
     {#if lookupUnconfirmed?.length && filterResults(lookupUnconfirmed, searchText)?.length}
-      <button type='button' class='long-button fold-bar fold-unconfirmed mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUnconfirmed} class:bg-primary={viewUnconfirmed} use:click={() => { viewUnconfirmed = !viewUnconfirmed }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'unconfirmed')} class='long-button fold-bar fold-unconfirmed mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUnconfirmed} class:bg-primary={viewUnconfirmed} use:click={() => { viewUnconfirmed = !viewUnconfirmed }}>
         <span class='ml-20 text-left text-truncate'>{lookupUnconfirmed.length} Unconfirmed seeders (other cop{lookupUnconfirmed.length > 1 ? 'ies' : 'y'})</span>
         <svelte:component this={ viewUnconfirmed ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewUnconfirmed}
-        <p class='text-muted font-size-12 px-20 mb-10'>
+        <p class='section-note text-muted font-size-12 px-20 mb-10'>
           Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
         </p>
         {#each filterResults(lookupUnconfirmed, searchText) as result}
-          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
@@ -1847,12 +1855,12 @@
       <div class='fold-bar fold-unmeasured mb-10 bd-highlight h-50 w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden bg-dark'>
         <span class='ml-20 text-left text-truncate'>{lookupUnmeasured.length} Seeders not confirmed &mdash; check manually</span>
       </div>
-      <p class='text-muted font-size-12 px-20 mb-10'>
+      <p class='section-note text-muted font-size-12 px-20 mb-10'>
         Releases whose files AutoGrab verified, or that a source proves, but whose seeders no tracker could count. They may still have seeds: check each one before downloading.
       </p>
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
-          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} />
           <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
             <button type='button' class='btn btn-sm mr-10' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
             {#if result.seedersCheckedAt}
@@ -1865,13 +1873,13 @@
       {/each}
     {/if}
     {#if lookupDead?.length && filterResults(lookupDead, searchText)?.length}
-      <button type='button' class='long-button fold-bar fold-dead mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={() => { viewDead = !viewDead }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'dead')} class='long-button fold-bar fold-dead mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={() => { viewDead = !viewDead }}>
         <span class='ml-20 text-left text-truncate'>{lookupDead.length} Unseeded result{lookupDead.length > 1 ? 's' : ''} (no peers)</span>
         <svelte:component this={ viewDead ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewDead}
         {#each filterResults(lookupDead, searchText) as result}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} media={search.media} episode={search.episode} /></div>
+          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} directDownload={queueNzb} usenetReady={usenetConfigured} media={search.media} episode={search.episode} /></div>
         {/each}
       {/if}
     {/if}
@@ -2006,8 +2014,8 @@
 
   /*
    * Fold bars stay reachable at the bottom edge while the main list scrolls past them.
-   * Two sticky siblings would otherwise pin to the same line and overlap, so the upper
-   * one is offset by exactly one bar height — the unseeded fold always sits last.
+   * Each one's `bottom` is the bars rendered after it (`foldBottom`): a fixed slot per bar
+   * left a bar floating over the list whenever a bar below it was absent (2026-11-01).
    */
   .fold-bar {
     /* Matches the h-50 height and mb-10 margin the bars are laid out with. */
@@ -2017,44 +2025,13 @@
     z-index: 3;
   }
 
-  .fold-usenet {
-    bottom: calc(var(--fold-bar-height) + var(--fold-bar-gap));
-  }
-
-  .fold-foreign {
-    bottom: calc((var(--fold-bar-height) + var(--fold-bar-gap)) * 2);
-  }
-
-  .fold-possible {
-    bottom: calc((var(--fold-bar-height) + var(--fold-bar-gap)) * 3);
-  }
-
-  .fold-dead {
-    bottom: 0;
-  }
 
   .foreign-row {
     position: relative;
   }
 
-  .possible-row {
-    position: relative;
-  }
-
-  .possible-why {
-    margin-left: 0.6rem;
-  }
-
-  .possible-badge {
-    display: inline-block;
-    margin: 0 0 0.4rem 1.2rem;
-    padding: 0.15rem 0.55rem;
-    border-radius: 0.35rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: hsla(35, 90%, 70%, 0.95);
-    background: hsla(35, 60%, 40%, 0.25);
+  .section-note {
+    white-space: normal;
   }
 
   /* Sits on the card itself, not in the fold header: the header scrolls away, and a row

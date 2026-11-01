@@ -12,7 +12,6 @@
  * `perShow.autoGrabGroup`, and a tooltip that answers "what will AutoGrab take" using the
  * modal's rule was wrong in exactly the case it exists to explain.
  */
-import { lastGroupFor } from './groupAffinity.js'
 import { configuredGroup } from './filters.js'
 import { getSeasonalSettings } from '../settings.js'
 
@@ -29,22 +28,10 @@ export function describeAutoGrabGroup (mediaId, explicit) {
     { anilistId: Number(mediaId), groupScope: 'autograb', preferredGroup: explicit },
     settings
   )
-  // No preference is the normal state for a show never downloaded — and "we have not
-  // decided yet" is worth saying, because the alternative reading of a missing tooltip is
-  // that the feature is broken.
-  if (!group) {
-    return 'AutoGrab: no preferred group yet.\nThe first download picks on quality, then later episodes stay with that group.'
-  }
-
-  // Which of the three sources answered decides how the tooltip explains itself.
-  const pinnedHere = String(explicit || '').trim()
-  const pinnedInSettings = String(settings?.perShow?.[mediaId]?.autoGrabGroup || '').trim()
-  if (pinnedHere || pinnedInSettings) {
-    return `AutoGrab prefers ${group} for this show.\nPinned for AutoGrab — it outranks the group you last downloaded.`
-  }
-
-  const last = lastGroupFor(mediaId)
-  const ep = Number(last?.episode)
-  const from = Number.isFinite(ep) && ep > 0 ? ` (episode ${ep})` : ''
-  return `AutoGrab waits for ${group} for this show.\nLearned from your last download${from} so the season stays consistent: no other group is taken, and you are asked when ${group} has not released an episode.\nRight-click to reset, or pin a different group in Fix the search.`
+  // Owner 2026-11-01: the tip names the group and nothing else. How the preference was learned
+  // and what AutoGrab does without one is not something the user needs told on every hover, so
+  // a show with no group says nothing.
+  if (!group) return ''
+  const pinned = String(explicit || '').trim() || String(settings?.perShow?.[mediaId]?.autoGrabGroup || '').trim()
+  return pinned ? `AutoGrab: ${group} (pinned)` : `AutoGrab: ${group}`
 }

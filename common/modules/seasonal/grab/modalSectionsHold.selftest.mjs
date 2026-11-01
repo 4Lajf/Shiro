@@ -62,4 +62,17 @@ assert.deepEqual(names(view, 'results'), ['A', 'D'], 'a row that was not on scre
 view = bucket([a2, b, c, d])
 assert.deepEqual([names(view, 'results'), names(view, 'unmeasuredResults'), names(view, 'deadResults')], [['B', 'C', 'D'], [], ['A']])
 
+// A torrent and its own NZB share the info hash (Anime Tosho): each keeps its own place and neither is marked as moving.
+{
+  const hash = 'd'.repeat(40)
+  const torrent = { title: 'T', hash, kind: 'torrent', seeders: 90 }
+  const nzb = { title: 'T', hash, kind: 'nzb', seeders: null }
+  const split = (list) => ({ results: list.filter((r) => r.kind !== 'nzb'), usenetResults: list.filter((r) => r.kind === 'nzb'), resolution: {} })
+  const first = split([torrent, nzb])
+  const held = holdSections(first, split([torrent, nzb]), snapshotView(first))
+  assert.deepEqual([names(held, 'results'), names(held, 'usenetResults')], [['T'], ['T']])
+  assert.equal(held.results[0].pendingSection, undefined, 'the torrent is not held in its NZB\'s place')
+  assert.equal(held.usenetResults[0].pendingSection, undefined)
+}
+
 console.log('modalSectionsHold selftest: ok')
