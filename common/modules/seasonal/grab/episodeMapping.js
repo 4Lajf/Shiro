@@ -166,10 +166,14 @@ export function resolveSeasonHint (media, mappings, episode) {
       const season = declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season
       return season > 0 && season <= fromMap && heads.has(foldAlnum(stripSeasonWords(title).body))
     }))
-  // AniList's season where TVDB's differs (owner spec E4): an entry that follows no anime work in AniList's chain is its first season,
-  // whatever season TVDB files the key under (a long first run TVDB cuts into seasons, a spin-off filed under its parent). TVDB's
-  // stays the target's `mappedSeason`, an accepted alternate (`mappedSeasonOwn` in resolve.js, `statedSeasonAccepted` in identity.js).
-  if (fromMap && !mapContradicted) return fromMap > 1 && anilistFirstInstallment(media) ? 1 : fromMap
+  // AniList's season where TVDB's differs (owner spec E4): a run TVDB cuts into seasons (its first key TVDB's season 1, a later key
+  // season N) is season 1 throughout when the entry follows no anime work in AniList's chain. TVDB's number stays the target's
+  // `mappedSeason`. An entry TVDB files under a later season from its first key on (a spin-off or a sequel AniList links only as a
+  // side story: `Saint Beast` (2007), `Danganronpa 3`) keeps TVDB's season: groups number those by it, and the replay
+  // (season-ctl-7fa8ddbd vs season-dbfb5e7b) refused `[izu] Saint Beast ... Season 02` under AniList's 1.
+  if (fromMap && !mapContradicted) {
+    return fromMap > 1 && seasonHintFromMappings(mappings, 1) === 1 && anilistFirstInstallment(media) ? 1 : fromMap
+  }
   if (fromTitle) return fromTitle
   const trailing = seasonHintFromTrailingDigit(media)
   if (trailing) return trailing

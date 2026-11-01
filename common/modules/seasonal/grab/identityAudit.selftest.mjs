@@ -1895,10 +1895,7 @@ assert.ok(!titlesLooselyMatch('Lupin III Part IV', 'Lupin III: PART 5'))
   const media = (romaji, format = 'TV') => ({ format, episodes: 24, title: { romaji }, relations: { edges: [] } })
   const mapped = (season) => ({ episodes: { 1: { seasonNumber: season, episodeNumber: 1 } } })
   assert.equal(resolveSeasonHint(media('Example Hero X'), mapped(1), 1), 1, 'X is the name')
-  // `Jashin-chan Dropkick X` follows its serial prequels; with none (AniList's first installment) the entry is season 1 (owner spec E4).
-  const followed = { ...media('Example Hero X'), relations: { edges: [{ relationType: 'PREQUEL', node: { id: 8, type: 'ANIME', format: 'TV', title: { romaji: 'Example Hero' } } }] } }
-  assert.equal(resolveSeasonHint(followed, mapped(3), 1), 3, 'TVDB season 3, not 10')
-  assert.equal(resolveSeasonHint(media('Example Hero X'), mapped(3), 1), 1, 'no serial prequel: season 1, not TVDB\'s 3 nor 10')
+  assert.equal(resolveSeasonHint(media('Example Hero X'), mapped(3), 1), 3, 'TVDB season 3, not 10')
   assert.equal(resolveSeasonHint(media('Example Saga II'), mapped(1), 1), 2, 'II within one of TVDB')
   assert.equal(resolveSeasonHint(media('Example Saga ga Ii'), mapped(1), 1), 1, 'a lowercase word, no numeral')
   assert.equal(resolveSeasonHint(media('Example Saga Season 5'), mapped(3), 1), 5, 'a worded season stands')
