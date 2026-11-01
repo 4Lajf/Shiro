@@ -119,6 +119,40 @@ assert.equal(outrankingSetAside([], view(rel(2)), {}), null)
   assert.equal(on.ok, true)
 }
 
+// --- "so you should use the proven entries more" (owner 2026-11-01): every proven set-aside release competes, whatever set it aside.
+// Resolution as the name states it: a frame size reads as its height.
+{
+  const opts = { target: { resolution: '1080' }, settings: { resolution: '1080' } }
+  const pack = { ...rel(1, { seeders: 13, group: '' }), title: 'Show + OVA + SP [10bit BD 720p]', parsed: { releaseGroup: '' } }
+  const doki = { ...rel(2, { seeders: 1, trusted: true, group: 'Doki' }), title: 'Show 3 (2011) [Doki][848x480 h264 BD AAC]' }
+  assert.equal(setAsideOutranks(view(pack), view(doki), opts), 'resolution', 'a proven 720p pack outranks a 848x480 release of a known group')
+  assert.equal(setAsideOutranks(view(doki), view(pack), opts), null)
+}
+// Valkyria Chronicles 3's shape (no preferred resolution, as in the benchmark): a named group's 1080p release timed out, a no-name
+// proven 720p pack was held below it as `stronger_release_pending`, and a known group's `848x480` release, not below it on standing,
+// verified with one seeder. The held proven pack outranks it on resolution and is delivered; with nothing else, the hold still ends
+// the walk.
+{
+  const settings = { autoGrabSize: 'standard' }
+  const top = { ...rel(1, { seeders: 30, group: 'Zxqvw' }), title: '[Zxqvw] Show - 01 [1080p][BD]' }
+  const pack = { ...rel(2, { seeders: 13, group: '' }), title: 'Show + OVA + SP [10bit BD 720p]' }
+  const late = { ...rel(3, { seeders: 1, group: 'SubsPlease' }), title: '[SubsPlease] Show - 01 [848x480 h264 BD AAC]' }
+  const inspectTimingOut = async (/** @type {any} */ row) => row === top ? { verification: { verdict: 'unavailable' } } : inspection(row)
+  const LEDGER = { oversizeWalkProof: true, sizeOrdersOnly: true, uncountedStands: true }
+  const run = (/** @type {any[]} */ items, /** @type {any} */ ledger) => selectVerifiedRelease({ items, target: {}, settings, ledger, picker,
+    inspectCandidate: inspectTimingOut })
+  const off = await run([top, pack, late], LEDGER)
+  assert.deepEqual(off.attempts.map(attempt => attempt.reason), ['delivery_unavailable', 'stronger_release_pending', 'verified_delivery'],
+    'without the flag the weaker release is delivered while the proven pack waits (the recorded walk)')
+  const on = await run([top, pack, late], { ...LEDGER, healthOverSize: true })
+  assert.equal(on.result.item.infoHash, pack.infoHash)
+  assert.equal(on.continuationReason, STRONGER_SET_ASIDE)
+  assert.deepEqual(on.attempts.map(attempt => attempt.reason), ['delivery_unavailable', 'stronger_release_pending', STRONGER_SET_ASIDE])
+  const held = await run([top, pack], { ...LEDGER, healthOverSize: true })
+  assert.equal(held.ok, false, 'a walk that delivers nothing still waits for the stronger release')
+  assert.equal(held.reason, 'stronger_release_pending')
+}
+
 // The app and the benchmark ask for it; the report's replay calls the walk's own definitions.
 const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 assert.equal(read('common/modules/seasonal/grab/client.js').match(/healthOverSize: true/g)?.length, 1)
@@ -127,7 +161,8 @@ assert.equal(audit.match(/healthOverSize: true/g)?.length, 1)
 const report = read('scripts/seasonal-benchmark-report.mjs')
 assert.ok(/all_content_verified_selection_v68: \{ version: 'verified-selection-v20',[^}]*healthOverSize: true \}/.test(report))
 assert.ok(report.includes("const healthOverSize = sizeOrdersOnly && profile?.healthOverSize === true"))
-assert.ok(report.includes('outrankingSetAside(liveSetAsideUpTo(standing, count), viewAt(smallest.index), standingOpts) || smallest'))
+assert.ok(report.includes('outrankingSetAside(provenCompetitorsUpTo(count), viewAt(smallest.index), standingOpts) || smallest'))
+assert.ok(report.includes('provenHeld.set(hash, { index, bytes: setAsideDownloadBytes(sizeVerdict, attempt.selectedFileVerification?.manifest?.files), inspection })'))
 assert.ok(report.includes('strongerSetAsideUpTo(index, healthView(result, availabilityReadings[index]))'))
 assert.ok(report.includes("return ['delivery_continued_after_set_aside_outranked']"))
 

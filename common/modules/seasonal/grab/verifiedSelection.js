@@ -139,6 +139,9 @@ import { isUsenetIndexer } from './usenetIndexers.js'
 // seeders and at least three more). A delivery it outranks is not taken (`stronger_set_aside`), and the walk delivers the set-aside
 // release with that continuation; the proven return at the end of a walk prefers such a release to the smallest one. Within
 // comparable health and standing, size still orders as before. An uncounted swarm is never compared (it is no proven release).
+// Owner 2026-11-01, "so you should use the proven entries more": every proven release the walk set aside competes so, whatever set
+// it aside: its size, or a stronger release still unsettled (`stronger_release_pending`, held proven releases included). The hold
+// itself stands: a walk that delivers nothing still ends `stronger_release_pending`; only a weaker delivery yields to them.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v20'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
@@ -348,14 +351,28 @@ export function belowUncounted (uncounted, row, opts) {
   const heightUncounted = statedHeight(uncounted)
   const heightRow = statedHeight(row)
   if (!heightUncounted || !heightRow) return false
+  if (resolutionRank(heightRow, opts) < resolutionRank(heightUncounted, opts)) return false
+  return standingBelowPending([withStatedResolution(uncounted)], withStatedResolution(row), opts)
+}
+
+/**
+ * A stated height's place on the preferred resolution's ladder (lower is better; off the ladder after it), or, with no
+ * preference, the higher the better.
+ * @param {number} height @param {any} opts `standingOptions`
+ */
+function resolutionRank (height, opts) {
   const ladder = resolutionLadder(opts?.target?.resolution || opts?.settings?.resolution)
-  const rank = (/** @type {number} */ height) => ladder.length ? (ladder.includes(String(height)) ? ladder.indexOf(String(height)) : ladder.length) : -height
-  if (rank(heightRow) < rank(heightUncounted)) return false
-  const stated = (/** @type {any} */ r) => {
-    const height = statedHeight(r)
-    return height ? { ...r, parseObject: { ...(r?.parseObject || {}), video_resolution: `${height}p` } } : r
-  }
-  return standingBelowPending([stated(uncounted)], stated(row), opts)
+  return ladder.length ? (ladder.includes(String(height)) ? ladder.indexOf(String(height)) : ladder.length) : -height
+}
+
+/**
+ * A standing row read with the resolution its name states (`statedHeight`) as its parse, so the comparator's resolution term reads
+ * a frame size (`848x480`) or a glued tier (`[BD_1080p]`) too. A row stating none is unchanged.
+ * @param {any} row
+ */
+function withStatedResolution (row) {
+  const height = statedHeight(row)
+  return height ? { ...row, parseObject: { ...(row?.parseObject || {}), video_resolution: `${height}p` } } : row
 }
 
 /**
@@ -485,14 +502,27 @@ export function healthView (result, availability) {
 
 /**
  * v20: why the set-aside release `aside` clearly outranks `other` (both `healthView`s), or null. Identity and standing first
- * (`compareIdentityPrelude || compareStanding`, the holds' comparison: alive, season, resolution, last-played group, SeaDex, pinned
- * group, group standing); one ranked below never outranks. Then trust; then health (`HEALTH_OVER_SIZE`) over two counted swarms.
+ * (`compareIdentityPrelude`, then the stated resolutions on the preferred one's ladder, then `compareStanding`: alive, season, resolution,
+ * last-played group, SeaDex, pinned group, group standing); one ranked below never outranks. Then trust; then health (`HEALTH_OVER_SIZE`) over two counted swarms.
  * The one definition the walk and the strict report's replay both call.
  * @param {ReturnType<typeof healthView>} aside @param {ReturnType<typeof healthView>} other @param {any} opts `standingOptions`
- * @returns {'standing' | 'trusted' | 'healthier' | null}
+ * @returns {'standing' | 'resolution' | 'trusted' | 'healthier' | null}
  */
 export function setAsideOutranks (aside, other, opts) {
-  const order = compareIdentityPrelude(aside.standing, other.standing, opts) || compareStanding(aside.standing, other.standing, opts)
+  // Each read with the resolution its name states: Valkyria Chronicles 3's `[Doki][848x480 h264 BD AAC]` read as no resolution, so
+  // group standing alone ranked it over a proven 720p pack with 13 seeders against its 1 (pass-audit-1915c6e5 section 2).
+  const a = withStatedResolution(aside.standing)
+  const b = withStatedResolution(other.standing)
+  const prelude = compareIdentityPrelude(a, b, opts)
+  if (prelude > 0) return null
+  if (prelude < 0) return 'standing'
+  // Resolution gates standing (owner): two stated resolutions neither of which is the preferred one, by the preferred one's ladder.
+  const heightA = statedHeight(a)
+  const heightB = statedHeight(b)
+  if (heightA && heightB && resolutionRank(heightA, opts) !== resolutionRank(heightB, opts)) {
+    return resolutionRank(heightA, opts) < resolutionRank(heightB, opts) ? 'resolution' : null
+  }
+  const order = compareStanding(a, b, opts)
   if (order > 0) return null
   if (order < 0) return 'standing'
   if (aside.trusted !== other.trusted) return aside.trusted ? 'trusted' : null
@@ -744,12 +774,22 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (standing.size !== candidates.length) heldBack = true
     return standing.size ? standing : null
   }
+  /**
+   * v20: the proven releases held back as `stronger_release_pending` (files verified, swarm counted live), by hash. They wait for
+   * the stronger unsettled release, never for a weaker delivery (owner 2026-11-01: "so you should use the proven entries more").
+   * @type {Map<string, { index: number, bytes: number }>}
+   */
+  const provenHeld = new Map()
   const attemptHashes = () => attempts.map(attempt => candidateHash(attempt.result?.item) || '')
   const viewOf = (/** @type {number} */ index) => healthView(attempts[index].result, attempts[index].availability)
-  /** v20: the standing set-aside releases no later attempt took up again, with what they are compared on. */
-  const liveSetAside = (/** @type {Map<string, { index: number, bytes: number }>} */ standing) => {
+  /**
+   * v20: every proven release the walk set aside, whatever for (its size, or a stronger release still unsettled), that no later
+   * attempt took up again and no uncounted release stands above, with what it is compared on. A delivery competes with all of them.
+   */
+  const provenCompetitors = () => {
     const hashes = attemptHashes()
-    return [...standing].filter(([hash, entry]) => !hashes.slice(entry.index + 1).includes(hash))
+    return [...sizeRefusedProven, ...provenHeld]
+      .filter(([hash, entry]) => !hashes.slice(entry.index + 1).includes(hash) && !weakerThanUncounted(attempts[entry.index].result))
       .map(([, entry]) => ({ ...entry, view: viewOf(entry.index) }))
   }
   const provenSetAside = () => {
@@ -757,13 +797,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (!standing) return null
     const smallest = provenSetAsideAttempt(standing, attemptHashes())
     if (!healthOverSize || !smallest) return smallest
-    return outrankingSetAside(liveSetAside(standing), viewOf(smallest.index), standingOpts) || smallest
+    return outrankingSetAside(provenCompetitors(), viewOf(smallest.index), standingOpts) || smallest
   }
   /** v20: the proven set-aside release that outranks a delivery seen as `view`, or null. */
-  const strongerSetAside = (/** @type {ReturnType<typeof healthView>} */ view) => {
-    const standing = setAsideStanding()
-    return standing ? outrankingSetAside(liveSetAside(standing), view, standingOpts) : null
-  }
+  const strongerSetAside = (/** @type {ReturnType<typeof healthView>} */ view) => outrankingSetAside(provenCompetitors(), view, standingOpts)
   /** A set-aside release as the walk's delivery, with `continuationReason` the reason it stands in. */
   const setAsideDelivery = (/** @type {{ index: number }} */ proven, /** @type {string} */ continuationReason, /** @type {any} */ terminal) => {
     const attempt = attempts[proven.index]
@@ -952,6 +989,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (attemptReason === 'private_tracker_only') {
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
       if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
+    }
+    // v20: a proven release held for a stronger unsettled one still competes with every later delivery.
+    if (healthOverSize && holdForStronger && availability.status === 'measured_live') {
+      provenHeld.set(hash, { index: attempts.length - 1, bytes: setAsideDownloadBytes(sizeVerdict, rawInspection?.manifest?.files) })
     }
     // The set-aside release that outranks this delivery is delivered in its place.
     if (outranked) return setAsideDelivery(outranked, STRONGER_SET_ASIDE, null)

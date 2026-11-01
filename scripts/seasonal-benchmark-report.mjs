@@ -4256,21 +4256,23 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     if (standing.size !== candidates.length) heldBack = true
     return standing.size ? standing : null
   }
-  /** The standing set-aside releases no attempt before `count` took up again, with what v20 compares them on. */
-  const liveSetAsideUpTo = (/** @type {Map<string, any>} */ standing, /** @type {number} */ count) =>
-    [...standing].filter(([hash, entry]) => !attemptHashes.slice(entry.index + 1, count).includes(hash))
+  // The proven releases held back as `stronger_release_pending` (files verified, swarm counted live), as the walk's `provenHeld`.
+  /** @type {Map<string, { index: number, bytes: number, inspection: any }>} */
+  const provenHeld = new Map()
+  /** Every proven set-aside release (size or a pending hold) no attempt before `count` took up again, as `provenCompetitors`. */
+  const provenCompetitorsUpTo = (/** @type {number} */ count) =>
+    [...sizeRefusedProven, ...provenHeld]
+      .filter(([hash, entry]) => !attemptHashes.slice(entry.index + 1, count).includes(hash) && !weakerThanUncounted(replayedResults[entry.index]))
       .map(([, entry]) => ({ ...entry, view: viewAt(entry.index) }))
   const provenUpTo = (/** @type {number} */ count) => {
     const standing = setAsideStanding()
     if (!standing) return null
     const smallest = provenSetAsideAttempt(standing, attemptHashes.slice(0, count))
     if (!healthOverSize || !smallest) return smallest
-    return outrankingSetAside(liveSetAsideUpTo(standing, count), viewAt(smallest.index), standingOpts) || smallest
+    return outrankingSetAside(provenCompetitorsUpTo(count), viewAt(smallest.index), standingOpts) || smallest
   }
-  const strongerSetAsideUpTo = (/** @type {number} */ count, /** @type {any} */ view) => {
-    const standing = setAsideStanding()
-    return standing ? outrankingSetAside(liveSetAsideUpTo(standing, count), view, standingOpts) : null
-  }
+  const strongerSetAsideUpTo = (/** @type {number} */ count, /** @type {any} */ view) =>
+    outrankingSetAside(provenCompetitorsUpTo(count), view, standingOpts)
   let accepted = null
   let acceptedInspection = null
   let fallback = null
@@ -4519,6 +4521,10 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
       heldBack = true
       inspection.decision = 'unproven'
       inspection.reason = STRONGER_RELEASE_PENDING
+      // v20: a proven held release still competes with every later delivery.
+      if (healthOverSize && availabilityStatus === 'measured_live') {
+        provenHeld.set(hash, { index, bytes: setAsideDownloadBytes(sizeVerdict, attempt.selectedFileVerification?.manifest?.files), inspection })
+      }
     }
     if (fallback === index && fallback !== priorFallback && weakerThanPending(result)) {
       heldBack = true
