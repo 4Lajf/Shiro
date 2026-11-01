@@ -121,49 +121,60 @@ export function nzbManifest (files, { title = '' } = {}) {
     archive: archiveOnly
       ? { name: archiveSetName(content.map((file) => file.name), root), nzbIndexes: content.map((file) => file.nzbIndex),
           bytes: content.reduce((n, file) => n + file.length, 0),
-          complete: archiveSetComplete(content.map((file) => file.name), (files || []).map((file) => file.subject)) }
+          complete: archiveSetComplete(content, (files || []).map((file) => file.subject)) }
       : null
   }
 }
 
 /**
  * Whether a post holds a whole archive set, so that its set name may prove it (`nzbDeliveryInspection`). An indexer that lists each
- * posted file as its own release (ameNZB, 2026-10-31: `[ILA]_Eat-Man_-_01.mkv.006` alone, `... - 01v2.part2.rar` alone) answers one
- * part of a set, which no downloader can extract: never a delivery. Complete means:
+ * posted file as its own release (ameNZB, 2026-10-31/11-01: `[ILA]_Eat-Man_-_01.mkv.006` alone, `... - 01v2.part2.rar` alone, and
+ * `[ILA]_Eat-Man_-_01.mkv.001` with the episode's PAR2 set but none of its other parts) answers part of a set, which no downloader can
+ * extract: never a delivery. Complete means:
  *   - one set (every part shares one stem);
- *   - its first volume is there and the volumes run on without a gap: `.part1.rar` .. `.partN.rar`; `.rar` then `.r00` .. `.rNN`;
- *     `.001` .. `.NNN` (also `.7z.001`, `.mkv.001`); `.zip` then `.z01` .. `.zNN`; or a lone `.rar` / `.7z` / `.zip`;
+ *   - its volumes run from the first without a gap: `.part1.rar` .. `.partN.rar`; `.rar` then `.r00` .. `.rNN`; `.001` .. `.NNN`
+ *     (also `.7z.001`, `.mkv.001`); `.z01` .. `.zNN` then `.zip`; or a lone `.rar` / `.7z` / `.zip` (one volume);
+ *   - a multi-volume set ends on its last volume: at least two volumes, the last one smaller than the first (a splitter cuts
+ *     fixed-size parts and only the last is short, so a set whose last part is full-size goes on past what the post holds);
  *   - every file the subjects count (`[i/N]`, PAR2 included) is in the NZB.
- * A set missing only its last volumes, in a post whose subjects count nothing, reads complete: it fails at extraction, never as
- * another work.
- * @param {string[]} names the content files' names (no PAR2)
+ * The size comparison needs the sizes: a set none of whose parts states one (never a parsed NZB, whose files always carry their
+ * segments' bytes) is judged by its names alone.
+ * @param {Array<{ name: string, length: number }>} parts the content files (no PAR2)
  * @param {string[]} subjects every posted file's subject
  */
-export function archiveSetComplete (names, subjects = []) {
-  const parts = names.map((name) => String(name || '').trim())
-  if (!parts.length) return false
-  const stems = new Set(parts.map((name) => name.replace(/(?:\.part\d+)?\.(?:rar|r\d{2,3}|7z|zip|z\d{2})(?:\.\d{3})?$|\.\d{3}$/i, '').toLowerCase()))
+export function archiveSetComplete (parts, subjects = []) {
+  const files = (Array.isArray(parts) ? parts : []).map((file) => ({ name: String(file?.name || '').trim(), length: Number(file?.length) || 0 }))
+  if (!files.length) return false
+  const stems = new Set(files.map((file) => file.name.replace(/(?:\.part\d+)?\.(?:rar|r\d{2,3}|7z|zip|z\d{2})(?:\.\d{3})?$|\.\d{3}$/i, '').toLowerCase()))
   if (stems.size !== 1) return false
-  const run = (/** @type {number[]} */ numbers, /** @type {number} */ first) => {
-    const sorted = [...new Set(numbers)].sort((a, b) => a - b)
-    return sorted.length === numbers.length && sorted.every((n, i) => n === first + i)
+  const all = (/** @type {RegExp} */ re) => files.every((file) => re.test(file.name))
+  const numberOf = (/** @type {RegExp} */ re, /** @type {any} */ file) => Number(re.exec(file.name)?.[1])
+  /** The volumes in order, when they run from `first` without a gap; null otherwise. */
+  const ordered = (/** @type {RegExp} */ re, /** @type {number} */ first, /** @type {any[]} */ list = files) => {
+    const sorted = [...list].sort((a, b) => numberOf(re, a) - numberOf(re, b))
+    return sorted.every((file, i) => numberOf(re, file) === first + i) ? sorted : null
   }
-  const numbered = (/** @type {RegExp} */ re) => parts.map((name) => re.exec(name)).filter(Boolean).map((m) => Number(/** @type {any} */ (m)[1]))
-  let whole = false
-  if (parts.every((name) => /\.part\d+\.rar$/i.test(name))) whole = run(numbered(/\.part(\d+)\.rar$/i), 1)
-  else if (parts.every((name) => /\.(?:rar|r\d{2,3})$/i.test(name))) {
-    const heads = parts.filter((name) => /\.rar$/i.test(name)).length
-    const rest = numbered(/\.r(\d{2,3})$/i)
-    whole = heads === 1 && (!rest.length || run(rest, 0))
-  } else if (parts.every((name) => /\.\d{3}$/i.test(name))) {
-    const numbers = numbered(/\.(\d{3})$/i)
-    whole = run(numbers, Math.min(...numbers) === 0 ? 0 : 1)
-  } else if (parts.every((name) => /\.(?:zip|z\d{2})$/i.test(name))) {
-    const heads = parts.filter((name) => /\.zip$/i.test(name)).length
-    const rest = numbered(/\.z(\d{2})$/i)
-    whole = heads === 1 && (!rest.length || run(rest, 1))
-  } else whole = parts.length === 1 && /\.(?:7z|zip|rar)$/i.test(parts[0])
-  if (!whole) return false
+  /** @type {Array<{ name: string, length: number }> | null} */
+  let volumes = null
+  if (all(/\.part\d+\.rar$/i)) volumes = ordered(/\.part(\d+)\.rar$/i, 1)
+  else if (all(/\.(?:rar|r\d{2,3})$/i)) {
+    const heads = files.filter((file) => /\.rar$/i.test(file.name))
+    const rest = ordered(/\.r(\d{2,3})$/i, 0, files.filter((file) => !/\.rar$/i.test(file.name)))
+    volumes = heads.length === 1 && rest ? [heads[0], ...rest] : null
+  } else if (all(/\.\d{3}$/i)) {
+    const first = Math.min(...files.map((file) => numberOf(/\.(\d{3})$/i, file))) === 0 ? 0 : 1
+    volumes = ordered(/\.(\d{3})$/i, first)
+  } else if (all(/\.(?:zip|z\d{2})$/i)) {
+    const heads = files.filter((file) => /\.zip$/i.test(file.name))
+    const rest = ordered(/\.z(\d{2})$/i, 1, files.filter((file) => !/\.zip$/i.test(file.name)))
+    volumes = heads.length === 1 && rest ? [...rest, heads[0]] : null
+  } else if (files.length === 1 && /\.(?:7z|zip|rar)$/i.test(files[0].name)) volumes = files
+  if (!volumes) return false
+  const sized = volumes.every((file) => file.length > 0)
+  if (!sized && volumes.some((file) => file.length > 0)) return false
+  // One volume is whole only as a lone `.rar` / `.7z` / `.zip`; `.part1.rar` or `.001` alone opens a set it does not end.
+  if (volumes.length === 1 ? !/\.(?:7z|zip|rar)$/i.test(volumes[0].name) || /\.part\d+\.rar$/i.test(volumes[0].name)
+    : sized && !(volumes[volumes.length - 1].length < volumes[0].length)) return false
   const counted = Math.max(0, ...subjects.map((subject) => Number(/\[(\d+)\/(\d+)\]/.exec(String(subject || ''))?.[2] || 0)))
   return subjects.length >= counted
 }

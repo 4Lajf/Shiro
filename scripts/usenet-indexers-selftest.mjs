@@ -255,27 +255,44 @@ await ok('only a screen that reads NZB files takes indexer rows: v1 and a lookup
 })
 
 await ok('archive sets: only a whole set is proven by its name; one part of a set (ameNZB lists each part as a release) never is', async () => {
-  for (const [names, whole] of [
-    [['[G] Show - 01.part1.rar', '[G] Show - 01.part2.rar', '[G] Show - 01.part3.rar'], true],
-    [['[G] Show - 01.part2.rar'], false],
-    [['[G] Show - 01.part1.rar', '[G] Show - 01.part3.rar'], false],
-    [['[G] Show - 01.rar', '[G] Show - 01.r00', '[G] Show - 01.r01'], true],
-    [['[G] Show - 01.rar', '[G] Show - 01.r01'], false],
-    [['[G] Show - 01.r00', '[G] Show - 01.r01'], false],
-    [['[G] Show - 01.7z.001', '[G] Show - 01.7z.002'], true],
-    [['[G] Show - 01.7z.002'], false],
-    [['[ILA]_Eat-Man_-_01.mkv.006'], false],
-    [['[G] Show - 01.7z'], true],
-    [['[G] Show - 01.zip', '[G] Show - 01.z01'], true],
-    [['[G] Show - 01.part1.rar', '[G] Other - 02.part1.rar'], false]
-  ]) assert.equal(archiveSetComplete(names, names.map(() => '')), whole, names.join(' '))
+  // Volumes of a split: full-size parts, the last one short (`short`), or every part full-size (`full`: the set goes on).
+  const vols = (names, last = 'short') => names.map((name, i) => ({ name, length: i === names.length - 1 && last === 'short' && names.length > 1 ? 40 : 100 }))
+  for (const [parts, whole] of [
+    [vols(['[G] Show - 01.part1.rar', '[G] Show - 01.part2.rar', '[G] Show - 01.part3.rar']), true],
+    [vols(['[G] Show - 01.part1.rar', '[G] Show - 01.part2.rar'], 'full'), false],
+    [vols(['[G] Show - 01.part2.rar']), false],
+    [vols(['[G] Show - 01.part1.rar']), false],
+    [vols(['[G] Show - 01.part1.rar', '[G] Show - 01.part3.rar']), false],
+    [vols(['[G] Show - 01.rar', '[G] Show - 01.r00', '[G] Show - 01.r01']), true],
+    [vols(['[G] Show - 01.rar']), true],
+    [vols(['[G] Show - 01.rar', '[G] Show - 01.r01']), false],
+    [vols(['[G] Show - 01.r00', '[G] Show - 01.r01']), false],
+    [vols(['[G] Show - 01.7z.001', '[G] Show - 01.7z.002']), true],
+    [vols(['[G] Show - 01.7z.001']), false],
+    [vols(['[G] Show - 01.7z.002']), false],
+    [vols(['[ILA]_Eat-Man_-_01.mkv.006']), false],
+    [vols(['[ILA]_Eat-Man_-_01.mkv.001']), false],
+    [vols(['[ILA]_Eat-Man_-_01.mkv.001', '[ILA]_Eat-Man_-_01.mkv.002'], 'full'), false],
+    [vols(['[G] Show - 01.7z']), true],
+    [vols(['[G] Show - 01.z01', '[G] Show - 01.zip']), true],
+    [vols(['[G] Show - 01.part1.rar', '[G] Other - 02.part1.rar']), false],
+    [[{ name: '[G] Show - 01.part1.rar', length: 100 }, { name: '[G] Show - 01.part2.rar', length: 0 }], false]
+  ]) assert.equal(archiveSetComplete(parts, parts.map(() => '')), whole, parts.map((p) => p.name).join(' '))
   // A post whose subjects count five files but holds three is missing parts.
-  const names = ['[G] Show - 01.part1.rar', '[G] Show - 01.part2.rar', '[G] Show - 01.part3.rar']
-  assert.equal(archiveSetComplete(names, names.map((_, i) => `[G] Show - 01 [${i + 1}/5] - "${names[i]}" yEnc (1/1)`)), false)
-  assert.equal(archiveSetComplete(names, names.map((_, i) => `[G] Show - 01 [${i + 1}/3] - "${names[i]}" yEnc (1/1)`)), true)
+  const set = vols(['[G] Show - 01.part1.rar', '[G] Show - 01.part2.rar', '[G] Show - 01.part3.rar'])
+  assert.equal(archiveSetComplete(set, set.map((p, i) => `[G] Show - 01 [${i + 1}/5] - "${p.name}" yEnc (1/1)`)), false)
+  assert.equal(archiveSetComplete(set, set.map((p, i) => `[G] Show - 01 [${i + 1}/3] - "${p.name}" yEnc (1/1)`)), true)
   // The real shape: ameNZB's release `Eat - Man - 01 ,464p_ ~bY ILA` is the sixth split part of the episode alone.
   const fragment = nzbManifestFromXml('<nzb><head><meta type="x-nzb-id">1</meta></head><file poster="p" date="1" subject="Eat - Man - 01 ,464p|.mkv ~bY ILA - &#34;[ILA]_Eat-Man_-_01.mkv.006&#34; yEnc (1/34) 26214400 bytes"><groups><group>a.b.m.anime</group></groups><segments><segment bytes="400000" number="1">a@b</segment></segments></file></nzb>', 'Eat - Man - 01')
   assert.equal(fragment.archive.complete, false)
+  // The episode's first part with its whole PAR2 set (ameNZB release `Eat - Man - 01 ,464p_.mkv ~bY ILA`): .002 onward are other
+  // releases, the full-size .001 says the set goes on, and the recovery data (~26 MB) cannot rebuild the rest.
+  const firstPart = nzbManifestFromXml('<nzb><head><meta type="x-nzb-id">721296</meta></head>' +
+    ['[ILA]_Eat-Man_-_01.mkv.001" yEnc (031/100) 24960000', '[ILA]_Eat-Man_-_01.mkv.vol063+37.par2" yEnc (38/38) 9317592'].map((tail, i) =>
+      `<file poster="p" date="1" subject="Eat - Man - 01 ,464p|.mkv ~bY ILA - &#34;${tail.replace('"', '&#34;')} bytes"><groups><group>a.b.m.anime</group></groups><segments>` +
+      Array.from({ length: i ? 38 : 100 }, (_, n) => `<segment bytes="250000" number="${n + 1}">s${i}-${n}@x</segment>`).join('') + '</segments></file>').join('') + '</nzb>',
+  'Eat - Man - 01 ,464p_.mkv ~bY ILA')
+  assert.equal(firstPart.archive.complete, false)
   const eatMan = { anilistId: 1704, displayTitle: 'EAT-MAN', title: 'EAT-MAN', titles: ['EAT-MAN', 'Eat-Man'], rawSearchTitles: ['EAT-MAN'], nextEpisode: 1,
     episodes: 12, latestAired: 12, format: 'TV', seasonHint: 1, duration: 24 }
   assert.equal(nzbDeliveryInspection({ title: 'Eat - Man - 01 ,464p_ ~bY ILA - [ILA]_Eat-Man_-_01', kind: 'nzb', host: 'amenzb' }, eatMan, { manifest: fragment }).verdict,
