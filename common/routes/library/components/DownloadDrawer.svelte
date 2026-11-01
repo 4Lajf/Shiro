@@ -179,7 +179,7 @@
                 type='button'
                 use:click={rescan}
                 disabled={scanning || $loadingSession}
-                title={scanning || $loadingSession ? 'Scanning...' : 'Rescan library folders and torrent cache'}
+                title={scanning || $loadingSession ? 'Scanning...' : 'Rescan library'}
                 class='toolbar-btn muted-btn d-flex align-items-center justify-content-center'
                 class:cursor-wait={scanning || $loadingSession}
               >

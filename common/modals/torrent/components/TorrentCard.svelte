@@ -12,7 +12,7 @@
   import { formatScoreBreakdown, sortEngineFromSettings } from '@/modules/seasonal/grab/sortEngine.js'
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
-  import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
+  import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
   import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, pendingSectionNote } from '@/modules/seasonal/grab/modalView.js'
 
@@ -192,6 +192,10 @@
    * @param {Object} search
    * @param {AnitomyResult} param0
    */
+  // Longest key first, so "DTS-HD MA" is found before "DTS" takes its first three letters (a "DTS" chip and "HD MA" left in the name).
+  let termKeys = null
+  const termKeysLongestFirst = () => (termKeys ??= Object.keys(termMapping).sort((a, b) => b.length - a.length))
+
   export async function sanitiseTerms (search, { video_term: vid, audio_term: aud, video_resolution: resolution, file_name: _fileName, release_group: group }) {
     const isEnglishDubbed = await malDubs.isDubMedia(search?.media)
     const video = !Array.isArray(vid) ? [vid] : vid
@@ -229,7 +233,7 @@
       }
     }
 
-    for (const key of Object.keys(termMapping)) {
+    for (const key of termKeysLongestFirst()) {
       if (!fileName?.trim().replace(/[[\](){}]/g, '').trim()) break
       if (fileName && (isEnglishDubbed || termMapping[key] !== termMapping.ENGLISHAUDIO) && !terms.some(existingTerm => existingTerm.key === key)) {
         if (!fileName.toLowerCase().includes(key.toLowerCase())) {
@@ -310,10 +314,23 @@
 
     [group, checksum, ...resolutions, ...video, ...audio].forEach(removeTerm)
     const sanitized = (await sanitiseTerms(search, result))
-    sanitized.forEach(term => removeTerm(term.key))
+    // Longest first, so "DTS-HD MA" goes whole instead of leaving "HD MA" behind once "DTS" is cut.
+    ;[...sanitized].sort((a, b) => String(b.key).length - String(a.key).length).forEach(term => removeTerm(term.key))
+    // The streaming service has its own chip (sanitiseTerms), so its code leaves the name too: "[CR]" beside Crunchyroll.
+    if (detectStreamingService(name)) simpleName = stripStreamingServiceTokens(simpleName)
 
     // Clean file name...
     simpleName = simpleName
+
+      // No checksums, whether or not the parse named one (owner 2026-11-01): a CRC32 in brackets, e.g. [D0EE360D] or (D0EE360D).
+      .replace(/[[(][0-9a-f]{8}[\])]/gi, '')
+
+      // Nor what a label or icon already says: a WxH resolution (the resolution chip), "Batch" (the batch icon).
+      .replace(/\b\d{3,4}\s*[x×]\s*\d{3,4}\b/gi, '')
+      .replace(/[[(]\s*batch\s*[\])]/gi, '')
+
+      // Nor the file extension: what the release is, is on its labels.
+      .replace(/\.(?:mkv|mp4|avi|m4v|webm|nzb|torrent)\s*$/i, '')
 
       // Normalize apostrophes and single quotes to standard '
       // Covers: ` ' ' ‛ ′ ‵ ʻ ʼ ʽ
@@ -600,7 +617,7 @@
           {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
-      <button type='button' class='route-menu-item' role='menuitem' disabled title='Not available yet'>
+      <button type='button' class='route-menu-item' role='menuitem' disabled>
         <span class='flex-grow-1'>Watch online</span>
         <span class='route-default'>{clickAction === 'online' ? 'default · ' : ''}coming soon</span>
       </button>
@@ -612,7 +629,7 @@
         </button>
       {/if}
       {#if hasNzb}
-        <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady} title={usenetReady ? 'Straight from your Usenet provider — no seeders needed' : 'Set up Usenet first: Settings → Seasonal → Usenet'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+        <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
           <span class='flex-grow-1'>Download over Usenet (NZB)</span>
           {#if !usenetReady}<span class='route-default'>not set up</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
         </button>
@@ -642,7 +659,7 @@
   on:pointermove={onCardPointerMove}
   on:pointerleave={onCardPointerLeave}
   class:score-peeking={scorePeek}
-  title={type === 'error' ? `${result.source?.name || 'Unknown Source'}: ${result.title}` : (scorePeek ? undefined : result.parseObject?.file_name)}
+  title={type === 'error' ? `${result.source?.name || 'Unknown Source'}: ${result.title}` : undefined}
 >
   {#if scorePeek && scoreTable.rows.length}
     <div class='score-peek' role='tooltip'>
@@ -709,7 +726,7 @@
         {/if}
         {#if preferredHit}
           {#if groupPref.source === 'override'}
-            <span class='last-used-badge ml-10' title='Preferred group for this show, set in Fix the search'>PINNED</span>
+            <span class='last-used-badge ml-10' title='Pinned group for this show'>PINNED</span>
           {:else}
             <span class='last-used-badge ml-10' title='You used this group for episode {groupPref.episode ?? "?"}'>LAST USED</span>
           {/if}
@@ -734,7 +751,7 @@
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
-              title='Other download links for this release: its nyaa / Anime Tosho page and any mirrors found'
+              title='Other download links'
               on:click|stopPropagation={() => openMirrors?.(result)}
             >
               LINKS
@@ -746,7 +763,7 @@
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn find-btn'
-              title='Look this release up on AnimeTosho for direct download links'
+              title='Look for download links'
               disabled={finding}
               on:click|stopPropagation={async () => { finding = true; try { await findLinks(result) } finally { finding = false } }}
             >
@@ -774,7 +791,7 @@
         <span class='overflow-hidden text-truncate'>{result.title}</span>
       {:else}
         {#await simplifyFilename({ media, episode }, result.parseObject) then fileName}
-          <span class='overflow-hidden text-truncate' title={scorePeek ? undefined : result.title}>{fileName}</span>
+          <span class='overflow-hidden text-truncate'>{fileName}</span>
         {/await}
       {/if}
     </div>
@@ -787,10 +804,10 @@
                (owner C9). `~` marks the estimate: total over the episodes it covers. -->
           {#if packSize}
             {#if packSize.perEpisode}
-              <div class='text-light d-flex align-items-center text-nowrap pack-size' title='Size per episode{packSize.estimate ? " (estimated from the pack total)" : ""}'>&nbsp;({packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}/ep)</div>
+              <div class='text-light d-flex align-items-center text-nowrap pack-size' title='Size per episode'>&nbsp;({packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}/ep)</div>
             {/if}
             {#if packSize.onlyEpisode != null}
-              <div class='only-episode d-flex align-items-center text-nowrap ml-5' title='Only this episode is downloaded out of the pack'>downloads only ep {packSize.onlyEpisode}</div>
+              <div class='only-episode d-flex align-items-center text-nowrap ml-5'>downloads only ep {packSize.onlyEpisode}</div>
             {/if}
           {/if}
           {#if showSeeders}
@@ -807,7 +824,7 @@
               class:seed-ok={seedInfo.tier === 'ok'}
               class:seed-good={seedInfo.tier === 'good'}
               class:seed-button={canScrape}
-              title={canScrape ? 'Ask the trackers how many seeders this has' : (seedInfo.label || (seeds == null ? 'Seeders unknown' : `${seeds} seeders`))}
+              title={canScrape ? 'Check seeders' : (seedInfo.label || (seeds == null ? 'Seeders unknown' : `${seeds} seeders`))}
               on:click|stopPropagation={onSeederBadge}
             >
               {#if checkingSeeders}
@@ -833,28 +850,28 @@
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title={reason.why || reason.badge}>{reason.badge}</div>
           {/if}
           {#if pendingSectionNote(result)}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral'>{pendingSectionNote(result)}</div>
           {/if}
           {#if type === 'best'}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good' title='The release a click or autoplay takes'>Best Release</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good'>Best Release</div>
           {/if}
           {#if showSection}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}' title='Why this release is placed here'>{sectionLabel}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}'>{sectionLabel}</div>
           {/if}
           {#if result.seadex}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge' class:seadex-badge-best={result.seadexBest} title={result.seadexBest ? 'SeaDex best' : 'SeaDex alt'}>{result.seadexBest ? 'Curated Best' : 'Curated Alt'}</div>
           {/if}
           {#if isFansub && result.ladderSection !== 'fansub'}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-fansub'>Fansub</div>
           {/if}
           <!-- "Remake" is Nyaa's word for its uploader-declared flag: someone's re-encode of another group's release, never a
                remake of the show. The field stays `remake`; every surface says re-encode. -->
           {#if result.remake}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title='A re-encode of another group&#39;s release (nyaa remake flag)'>re-encode</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn'>re-encode</div>
           {/if}
           <!-- A BDMV / ISO / BD50 dump: listed, but not a playable episode encode, and AutoGrab will not take it. -->
           {#if result.rawDisc}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-bad' title='Whole-disc image (BDMV / ISO / BD50) — not a playable episode encode. AutoGrab will not take this.'>raw disc</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-bad' title='A full disc image, not a playable episode'>raw disc</div>
           {/if}
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
             {#each orderedTerms(termObjects, { drop: result.ladderSection === 'disc' ? 'Blu-ray' : '' }) as term}

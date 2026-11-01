@@ -152,6 +152,15 @@ export function detectStreamingService (title) {
   return ''
 }
 
+/**
+ * Every token `detectStreamingService` reads, removed from a display name once the service is shown as its own chip (owner
+ * 2026-11-01: the name should not repeat what the labels say, e.g. "[CR]" beside a Crunchyroll chip).
+ * @param {string} [text]
+ */
+export function stripStreamingServiceTokens (text) {
+  return String(text || '').replace(/(^|[\s[\](){}._+-])(?:CRUNCHYROLL|NETFLIX|AMZN|DSNP|HIDIVE|HULU|ABEMA|B-?GLOBAL|BILIBILI(?:[\s._-]+INTERNATIONAL)?|BSTATION|BAHA|U-?NEXT|CR|NF|AMZ|DSNY|ADN|HMAX)(?=$|[\s[\](){}._+-])/gi, '$1')
+}
+
 /** Service names unambiguous on their own (the haystack is upper-case, separators as spaces). */
 const STREAMING_SERVICE_NAMES = Object.freeze([
   ['Crunchyroll', / CRUNCHYROLL /],

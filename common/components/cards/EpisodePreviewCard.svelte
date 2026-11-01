@@ -51,7 +51,7 @@
         autoplay />
     {/if}
     {#if data.failed}
-      <div class='pl-10 pt-10 z-10 position-absolute top-0 left-0 text-danger icon-shadow' title='Failed to resolve media'>
+      <div class='pl-10 pt-10 z-10 position-absolute top-0 left-0 text-danger icon-shadow' title='Show not recognised'>
         <RefreshCwOff size='3rem' />
       </div>
     {/if}

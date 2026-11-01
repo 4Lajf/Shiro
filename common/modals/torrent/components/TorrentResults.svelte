@@ -1534,7 +1534,7 @@
         {#if learnedGroup}
           <div
             class='d-flex align-items-center mr-5'
-            use:hoverTip={`Ranking pins ${groupPref?.group} to the top of this list${groupPref?.source === 'override' ? ' (set in Fix the search)' : ` — you took it for episode ${learnedGroup.episode ?? '?'}`}.\nReset to rank on quality and seeders alone.`}
+            use:hoverTip={`${groupPref?.group} is listed first. Click to reset.`}
           >
             <button
               type='button'
@@ -1557,7 +1557,7 @@
           </button>
         </div>
         {#if unmeasured}
-          <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Check seeders for results with no peer info'>
+          <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Check seeders'>
             <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={scrapeSeeders} disabled={scraping}>
               <Radio size='1.8rem' class={scraping ? 'spinning' : ''} />
             </button>

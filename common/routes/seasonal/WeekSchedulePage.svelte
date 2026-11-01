@@ -67,7 +67,7 @@
           class:btn-link={$weekListMode !== 'show'}
           class:text-muted={$weekListMode === 'all'}
           use:click={cycleWeekListMode}
-          title="Cycle: Show all → Hide my anime → Show my anime"
+          title="Change filter"
         >
           <svelte:component this={ModeIcon} size="1.5rem" class="mr-5" />
           {modeLabel}

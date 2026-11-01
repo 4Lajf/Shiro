@@ -113,7 +113,7 @@
         class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
         use:click={refresh}
         disabled={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
-        title="Refresh list (Today / Airing / Continue Watching)"
+        title="Refresh"
       >
         <RefreshCw size="1.8rem" class={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading' ? 'spin' : ''} />
       </button>
@@ -175,7 +175,7 @@
             {#if !autoOn}
               <span class="status-chip muted" title="Enable AutoGrab in Settings → Seasonal">AutoGrab off</span>
             {:else if $grabMeta.quiet}
-              <span class="status-chip muted" title="Quiet hours — auto polls paused; manual grab still works">Quiet</span>
+              <span class="status-chip muted" title="Quiet hours: AutoGrab is paused">Quiet</span>
             {:else if grabBusy}
               <span class="status-chip active">Searching Nyaa…</span>
             {/if}
@@ -184,7 +184,7 @@
               class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
               on:click={runGrabCheck}
               disabled={grabBusy}
-              title="Grab: search Nyaa & queue missing episodes for this day"
+              title="Download missing episodes for this day"
             >
               <Download size="1.5rem" class="mr-5 {grabBusy ? 'spin' : ''}" />
               <span class="font-size-12">{grabBusy ? 'Grabbing…' : 'Grab'}</span>

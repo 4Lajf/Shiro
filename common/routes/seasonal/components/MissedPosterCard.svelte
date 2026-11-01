@@ -841,7 +841,7 @@
               {/if}
               {#if showFailActions}
                 <div class="grab-hover-actions">
-                  <button type="button" class="grab-hover-btn primary" title="See what AutoGrab tried and how to fix it" on:click|stopPropagation={openFailDebug}>
+                  <button type="button" class="grab-hover-btn primary" title="What AutoGrab tried" on:click|stopPropagation={openFailDebug}>
                     <Bug size="1.2rem" /> Why? Open debug
                   </button>
                   {#if showFixSearchHint(grabReason?.code)}
