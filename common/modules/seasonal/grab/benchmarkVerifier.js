@@ -2139,6 +2139,77 @@ function kindNumberedFileClaim (line, target) {
   return literalTitles(target).some((title) => spelled.test(String(title))) ? null : { title: name, episode }
 }
 
+// The words any extra's file labels its number with (`OVA 01`, `OAD`, `SP1`, `Special 01`, `ONA 2`).
+const EXTRA_KIND_LABEL = '(?:OVA|OAD|OAV|ONA|Specials?|SP)'
+// Each kind's words in a title, plurals too (`Kuma Miko OVAs`).
+const KIND_WORD = { OVA: /\bo(?:va|ad|av)s?\b/i, ONA: /\bonas?\b/i, SPECIAL: /\b(?:specials?|sps?)\b/i }
+
+/**
+ * An extra's one selected video named by its one serial parent's whole title and an extra's kind word, the extra's wanted number after
+ * the word or none for a one-episode extra (`[H&D-HAS] Sansha Sanyou - SP01` of `Sansha Sanyou Specials`, `Kuma Miko - OVA 1` of
+ * `Kuma Miko OVAs`, `Danchigai - OVA`), where that parent relates no other extra out by the torrent (`extras`, known): what
+ * `parentPackLoneExtra` reads in the parent's pack, read in any torrent. Nothing else answers to the parent's name: no other related
+ * work bears it, and the shared-name index has no work for it but the parent and the extra. No words after the number name another
+ * video of it or another work's episode: only tags follow (`Kurokami Special 黒神 The Animation - 01` is no special's file). The word is
+ * the target's kind: its format's, or one its own titles carry (`Kuma Miko OVAs`, a special); another kind is another extra's (`Ika
+ * Musume OVA - 01` beside the Specials). The torrent's videos so named are the extra's run: a one-episode extra's alone, a longer one's
+ * numbering within its count (`Special 01` beside `Special 02` and `03` is no one-episode special; `Special 01..09` no 8-episode
+ * run). Its doubts of whose name it bears and which extra it is (`PARENT_PACK_SETTLES`) are settled; an extra's marker (a `Bonus/`,
+ * `Menu/` or `Events/` folder, an `[Event]` tag: a bonus video under the episode's name), any conflict or other doubt stays. Returns the
+ * settled verification, else null.
+ */
+function parentHeadKindFile (target, verification, path, published, paths = [path]) {
+  const count = Number(target?.episodes)
+  const wanted = Number(target?.nextEpisode)
+  if (!verification || !targetIsExtra(target) || !(wanted >= 1 && wanted <= count)) return null
+  const parents = relatedOf(target).filter((relation) => ['PREQUEL', 'PARENT'].includes(relation?.relationType) && serialFormat(relation))
+  if (parents.length !== 1 || !Array.isArray(parents[0].extras)) return null
+  if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published))) return null
+  const start = instantMs(target?.startAirDate)
+  if (start != null && published != null && published < start - DAY_MS) return null
+  const labelled = (file) => new RegExp(`^(.*?)[\\s_.-]+(${EXTRA_KIND_LABEL})(?:[\\s_.-]*#?\\s*0*(\\d{1,3})(?:v\\d)?)?(?=[\\s_.\\])[(-]|$)`, 'i')
+    .exec(leafName(file).replace(/^(?:\s*\[[^\]]*\]\s*)+/, ''))
+  const leaf = leafName(path).replace(/^(?:\s*\[[^\]]*\]\s*)+/, '')
+  const match = labelled(path)
+  if (!match) return null
+  // The torrent's videos named so: the extra's run, within its count.
+  const run = paths.filter((other) => isDeliveryVideoPath(other)).map(labelled)
+    .filter((other) => other && foldAlnum(other[1].replace(/[\s_.-]+$/, '')) === foldAlnum(match[1].replace(/[\s_.-]+$/, '')))
+  if (count === 1 ? run.length > 1 : run.some((other) => other[3] != null && Number(other[3]) > count) || run.length > count) return null
+  const kind = /^o(?:va|ad|av)$/i.test(match[2]) ? 'OVA' : /^ona$/i.test(match[2]) ? 'ONA' : 'SPECIAL'
+  if (kind !== formatOf(target) && !literalTitles(target).some((title) => KIND_WORD[kind].test(title))) return null
+  const stated = match[3] == null ? null : Number(match[3])
+  if (stated == null ? count !== 1 : stated !== wanted) return null
+  const rest = leaf.slice(match.index + match[0].length).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+  if (/[\p{L}\p{N}]/u.test(rest)) return null
+  const name = match[1].replace(/[\s_.-]+$/, '')
+  const key = foldAlnum(name)
+  if (key.length < 3 || !(parents[0].titles || []).some((title) => foldAlnum(title) === key) ||
+    relatedOf(target).some((relation) => relation !== parents[0] && titleAny(relation, (title) => foldAlnum(title) === key))) return null
+  const owners = ownershipReadings(name).flatMap((reading) => sharedNameIndex().get(ownershipKey(reading)) || [])
+  if (!owners.every((row) => [Number(target?.anilistId), Number(parents[0].id)].includes(Number(row.id)))) return null
+  const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
+  if (![verification, ...readings].every((item) => !(item.conflicts || []).length &&
+    (item.uncertainties || []).every((doubt) => PARENT_PACK_SETTLES.has(doubt)))) return null
+  const settle = (reading) => reading && { ...reading, verdict: 'verified', conflicts: [], uncertainties: [],
+    evidence: [...(reading.evidence || []).filter((value) => value !== 'missing_explicit_episode'), 'parent_head_kind_file'] }
+  return { ...verification, verdict: 'verified', conflicts: [], uncertainties: [], pathVerification: settle(verification.pathVerification),
+    basenameVerification: settle(verification.basenameVerification), contextualVerification: settle(verification.contextualVerification) }
+}
+
+/**
+ * Whether the target is the only work answering to a name of its own: no related work bears it or is a serial work (a franchise's
+ * seasons), no alias owner but the target holds it, and the shared-name index has no other work for it.
+ */
+function soleNamedWork (target, alias) {
+  const base = canonicalAlias(alias).base
+  const self = Number(target?.anilistId)
+  if (!base || base.length < 4 || relatedOf(target).some((relation) => serialFormat(relation) ||
+    titleAny(relation, (title) => canonicalAlias(title).base === base))) return false
+  if ((target?.aliasOwners || []).some((owner) => Number(owner?.id) !== self && String(owner?.key || '').split('|')[0] === base)) return false
+  return ownershipReadings(alias).flatMap((reading) => sharedNameIndex().get(ownershipKey(reading)) || []).every((row) => Number(row.id) === self)
+}
+
 /** Literal episode membership for one multi-episode video, independent of the selector: a joined `SxxEaaEbb` names one file whatever
  * follows it; a dashed run only on a video file name (on a listing it is the release's span). */
 function statedFileEpisodes (title) {
@@ -2208,6 +2279,9 @@ export function statedEpisode (title, target, bare = true) {
       (relatedAny(target, (relation) => !['PREQUEL', 'PARENT'].includes(relation?.relationType) && titleAny(relation, (title) => foldAlnum(title) === barKey)) &&
         !(target?.rawSearchTitles || allTargetTitles(target)).some((title) => foldAlnum(title) === barKey)))
   if (dash) return barOther ? null : Number(dash[1])
+  // `Show #01 - Title`, `Show #1 [360p]`: the count after a number sign, the name before it a literal target name.
+  const sign = /^(.*?)\s*#\s*0*(\d{1,3})(?:v\d+)?(?=\s*(?:[-–—[(]|$|\.(?:mkv|mp4|m4v|avi|mov|webm|m2ts|mts|ts|wmv|ogv)\b))/i.exec(line)
+  if (sign && Number(sign[2]) > 0 && titleEvidence(sign[1], target)) return Number(sign[2])
   if (!bare) return null
   // Real files commonly use "Death Note 01 .mkv". Accept the terminal number only when removing it leaves a literal target alias; a
   // title numeral or arbitrary tail cannot become episode evidence. This rule is deliberately unavailable for tracker headlines.
@@ -4841,7 +4915,10 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
       // A span of seasons (`Season 1 + 2`) holding one the target's catalog names own states that one too.
       !(seasonSpan && Array.from({ length: Math.max(0, seasonSpan.hi - seasonSpan.lo + 1) }, (_, at) => seasonSpan.lo + at)
         .some((season) => catalogOwnSeason(target, season, episode ?? wanted))) &&
-      !(statedSeason === tvdbSeason && countedKeyNumber(target, episode, published))) {
+      !(statedSeason === tvdbSeason && countedKeyNumber(target, episode, published)) &&
+      // The first season of a primary catalog name only the target answers to (`Amazing.Nuts!.S01E01` of the OVA `Amazing Nuts!`: a
+      // scene release stamping `S01` on every work) is its own (`soleNamedWork`); a synonym may still be an unlisted work's name.
+      !(statedSeason === 1 && !!evidence && !synonymOnly && soleNamedWork(target, evidence.alias))) {
     // A stated season on an entry whose own season is unknown (a sequel without a frozen
     // season) is not evidence for any season, S01 included.
     uncertainties.push('unproven_season_for_unsuffixed_target')
@@ -6691,8 +6768,13 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
       verification?.verdict !== 'verified' && parentPackSlot(originalTarget, verification, index, paths, [manifestName, candidate?.title])
     if (parentSlot) verification = parentSlot
     const slotProven = !!parentSlot?.parentSlot
+    // The one selected video named by the extra's parent and an extra's kind word, the parent having no other extra (`parentHeadKindFile`).
+    const headKind = !baseNamed && !parentPackExtra && !parentSlot && video && selectedFileIndexes.length === 1 && !wholePackFallback &&
+      !usedFileIndexHint && verification?.verdict !== 'verified' && parentHeadKindFile(originalTarget, verification, file.path, publishedAt, paths)
+    if (headKind) verification = headKind
     selectedFiles.push({ index, path: file.path, length: file.length, video, verification, ...(baseNamed ? { baseNamed: true } : {}),
-      ...(parentPackExtra || slotProven ? { parentPackExtra: true } : {}), ...(slotProven ? { parentSlot: true } : {}) })
+      ...(parentPackExtra || slotProven ? { parentPackExtra: true } : {}), ...(slotProven ? { parentSlot: true } : {}),
+      ...(headKind ? { parentHeadKind: true } : {}) })
     if (!video) {
       conflicts.push('delivery_selected_non_video_file')
       continue
@@ -6850,7 +6932,7 @@ export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opt
   // series of the extra's name no related work of the extra's answers to (`unrelatedPackSeries`). A torrent's only video
   // proving the extra by its own name settles the torrent's name (`Show [BD].mkv (Spanish subs)`, `Show [ENG RUS subs]`).
   const extraNamed = filesProven && targetIsExtra(target) && (parentPackRead || !unrelatedPackSeries(target, files, selectedFileIndexes)) &&
-    selectedVideo.every((file) => file.parentPackExtra || [file.verification.pathVerification,
+    selectedVideo.every((file) => file.parentPackExtra || file.parentHeadKind || [file.verification.pathVerification,
       file.verification.basenameVerification].some((reading) => reading?.verdict === 'verified' && reading.matchedAlias &&
       (lone || namesOwnKind(reading.title, target) || literalTitles(target).includes(reading.matchedAlias))))
   const packLine = (uncertainty) => !(filesProven && ['unproven_alias_ownership', 'unproven_unqualified_head'].includes(uncertainty)) &&
