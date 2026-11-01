@@ -676,6 +676,9 @@ async function processTargetBody (target, settings, opts, stats) {
     oversizeProvenReturn: true,
     // A transient failure holds back every weaker release, not only one of lower standing (verifiedSelection.js v19).
     holdEveryWeaker: true,
+    // A proven release set aside for its size is delivered over a weaker one it clearly outranks: standing, trust or a clearly
+    // healthier swarm (verifiedSelection.js v20; owner 2026-11-01, "Yes, health wins").
+    healthOverSize: true,
     nzbFilesPending: true,
     usenetFileProof: true,
     nzbManifestPending: true,
