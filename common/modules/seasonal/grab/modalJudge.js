@@ -71,7 +71,7 @@ export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias'])
  * section whatever this judge makes of them, so they are never ranked or crowned. A refused
  * release the search did not return this time is listed from the record itself.
  *
- * @param {{ usenetOn?: boolean, lastPlayedGroup?: string, preferredGroup?: string, logContext?: { mediaId?: number, episode?: number }, unproven?: any[] }} [opts]
+ * @param {{ usenetOn?: boolean, lastPlayedGroup?: string, lastPlayedLine?: import('./releaseLine.js').ReleaseLine | null, preferredGroup?: string, logContext?: { mediaId?: number, episode?: number }, unproven?: any[] }} [opts]
  * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
  */
 export async function judgeModalResults (sourceItems, target, settings, opts = {}) {
@@ -211,7 +211,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   // The group affinity has to be applied here too, not only in the component that
   // re-sorts afterwards: `bestPref` below crowns the "Best Release" badge, and a badge
   // chosen by different rules than the list lands on a row that is not at the top.
-  const rankOpts = { trustedFirst, sortEngine: engine, settings, target, lastPlayedGroup: opts.lastPlayedGroup, preferredGroup: opts.preferredGroup }
+  const rankOpts = { trustedFirst, sortEngine: engine, settings, target, lastPlayedGroup: opts.lastPlayedGroup, lastPlayedLine: opts.lastPlayedLine || null, preferredGroup: opts.preferredGroup }
 
   /**
    * "Best Release" badge = the Sort Engine's winner *among the releases that are not

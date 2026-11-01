@@ -59,7 +59,7 @@ export { foldGroup, foldGroupFamily, groupsMatch } from './groupFold.js'
 
 /**
  * @param {number|string} mediaId
- * @returns {{ group: string, at: number, episode?: number } | null}
+ * @returns {{ group: string, at: number, episode?: number, resolution?: string, bytesPerEpisode?: number } | null}
  */
 export function lastGroupFor (mediaId) {
   if (mediaId == null) return null
@@ -68,19 +68,41 @@ export function lastGroupFor (mediaId) {
 }
 
 /**
+ * The rest of the release line the show was last taken in (resolution and size per episode, `releaseLine.js`), or null when
+ * nothing was recorded beside the group.
+ * @param {number|string} mediaId
+ * @returns {import('./releaseLine.js').ReleaseLine | null}
+ */
+export function lastLineFor (mediaId) {
+  const hit = lastGroupFor(mediaId)
+  if (!hit || (!hit.resolution && !(Number(hit.bytesPerEpisode) > 0))) return null
+  return { resolution: hit.resolution || null, bytesPerEpisode: Number(hit.bytesPerEpisode) || null }
+}
+
+/**
  * Record the group the user just took. Called on play *and* queue: both are the user
  * choosing this release over the others in front of them, which is the signal we want.
  * A release with no parseable group is ignored rather than stored blank — that would
  * silently clear a perfectly good preference.
+ *
+ * `line` is the rest of the release line it was taken in (`releaseLineOf`, releaseLine.js: resolution and size per episode), so
+ * the next episode can follow the same encode of that group, not only the group.
  * @param {number|string} mediaId
  * @param {string} group
  * @param {number} [episode]
+ * @param {import('./releaseLine.js').ReleaseLine} [line]
  */
-export function rememberGroup (mediaId, group, episode) {
+export function rememberGroup (mediaId, group, episode, line = {}) {
   const name = String(group || '').trim()
   if (mediaId == null || !name) return
   const map = read()
-  map[String(mediaId)] = { group: name, at: Date.now(), episode: Number(episode) || undefined }
+  map[String(mediaId)] = {
+    group: name,
+    at: Date.now(),
+    episode: Number(episode) || undefined,
+    ...(line?.resolution ? { resolution: String(line.resolution) } : {}),
+    ...(Number(line?.bytesPerEpisode) > 0 ? { bytesPerEpisode: Number(line.bytesPerEpisode) } : {})
+  }
   write(map)
   debug(`remembered ${name} for media ${mediaId}`)
 }

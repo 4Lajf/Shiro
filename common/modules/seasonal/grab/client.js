@@ -16,6 +16,8 @@ import { cascadeSearch, searchIndexerHash } from './cascadeSearch.js'
 import { hashIndexers, nzbApiKeyFor } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
+import { releaseLineOf } from './releaseLine.js'
+import { episodesCovered } from './sortEngine.js'
 import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { identifyRelease, appIdentityDeps } from './identityService.js'
 import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome, deadHashNzbRows, deadTorrentHashes } from './verifiedSelection.js'
@@ -938,7 +940,9 @@ async function processTargetBody (target, settings, opts, stats) {
      */
     if (event?.group) {
       stats.group = event.group
-      rememberGroup(target.anilistId, event.group, target.nextEpisode)
+      // With the line it was taken in (resolution, size per episode: `releaseLine.js`), so the next episode follows the same encode.
+      rememberGroup(target.anilistId, event.group, target.nextEpisode,
+        releaseLineOf({ ...activeItem, episodesCovered: episodesCovered(activeItem, activeTarget) }))
     }
   }
   if (dbg) {

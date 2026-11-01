@@ -365,9 +365,10 @@ export function standingRow (result) {
  * @param {any} settings
  */
 export function standingOptions (target, settings) {
+  /** @type {{ lastPlayedGroup: string, preferredGroup: string, lastPlayedLine?: any }} */
   let groups = { lastPlayedGroup: '', preferredGroup: '' }
   try { if (target && settings) groups = groupPreferencesFor(target, settings) } catch {}
-  return { target, settings, lastPlayedGroup: groups.lastPlayedGroup, preferredGroup: groups.preferredGroup }
+  return { target, settings, lastPlayedGroup: groups.lastPlayedGroup, lastPlayedLine: groups.lastPlayedLine || null, preferredGroup: groups.preferredGroup }
 }
 
 /**

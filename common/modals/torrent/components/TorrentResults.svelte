@@ -123,6 +123,9 @@
   function rankGroupsFor (mediaId) {
     return {
       lastPlayedGroup: lastGroupFor(mediaId)?.group || '',
+      // The rest of the line it was taken in (`releaseLine.js`): inside that group the order is AutoGrab's continuity, so the
+      // "Recently selected" row is the release AutoGrab would take next.
+      lastPlayedLine: lastLineFor(mediaId),
       preferredGroup: settings.value?.seasonal?.perShow?.[mediaId]?.preferredGroup || ''
     }
   }
@@ -474,9 +477,11 @@
     rememberGroup,
     clearGroup,
     lastGroupFor,
+    lastLineFor,
     effectivePreferredGroup,
     groupAffinityVersion
   } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { releaseLineOf } from '@/modules/seasonal/grab/releaseLine.js'
 
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
   export let search
@@ -1150,7 +1155,7 @@
     }
     $currentMedia = search
     $currentMedia.accuracy = result.accuracy
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode)
+    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     add(result.link, { media: search?.media, episode: search?.episode }, result.hash)
@@ -1170,7 +1175,7 @@
       return
     }
     if (!result?.link) return
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode)
+    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     stage(result.link, { media: search?.media, episode: search?.episode }, result.hash)
@@ -1215,7 +1220,7 @@
         direct = { ok: false, reason: 'transport', detail: e?.message || String(e) }
       }
       if (direct?.ok) {
-        rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode)
+        rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
         toast.success('Downloaded', { description: 'Direct from Usenet — no seeders needed.' })
         close()
         return
