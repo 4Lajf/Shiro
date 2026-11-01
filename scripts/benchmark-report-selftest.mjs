@@ -60,6 +60,7 @@ import { toTorrentFile } from 'parse-torrent'
 import { OPENTRACKR_UDP_ENDPOINT, OPENTRACKR_SCRAPE_BUDGET_MS, OPENTRACKR_SCRAPE_VERSION } from '../common/modules/seasonal/grab/seederScrape.js'
 import bencode from 'bencode'
 import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl } from '../common/modules/seasonal/grab/catalogReference.js'
+import { DURATION_REFERENCE_VERSION, applyDurationVeto } from '../common/modules/seasonal/grab/durationVeto.js'
 import { createBenchmarkSubset } from './benchmark-scope.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -3261,6 +3262,34 @@ check('a supplemental receipt cannot be attached to a non-extra target', reportF
     version: ANIMETOSHO_CATALOG_REFERENCE_VERSION,
     url: animetoshoCatalogReferenceUrl(row.productionSelection.selected), status: 'fetched', json, sha256: sha256(json)
   }
+}).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+// The selected file's exact-hash length receipt (durationVeto.js) is replayed: a fitting length leaves the proof as it was, a
+// contradicting one turns it into a contradiction the record must carry, and its bytes are bound to their digest.
+const durationReceipt = (row, minutes) => {
+  const record = row.productionSelection.selectedFileVerification
+  const json = JSON.stringify({ info_hash: record.manifest.infoHash, deleted: false,
+    files: record.manifest.files.map(file => ({ filename: file.path, size: file.length, info: { mediainfo: `General\nDuration : ${minutes} min` } })) })
+  return { version: DURATION_REFERENCE_VERSION, url: animetoshoCatalogReferenceUrl(row.productionSelection.selected), status: 'fetched', json, sha256: sha256(json) }
+}
+const durationFitting = reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.durationReference = durationReceipt(row, 24)
+})
+check('a fitting duration receipt leaves a verified selection verified',
+  durationFitting.frozenEvidenceReady === true && durationFitting.counts.selectedFileVerified === 1)
+const durationVetoed = reportFileProof(({ row }) => {
+  const record = row.productionSelection.selectedFileVerification
+  record.durationReference = durationReceipt(row, 2)
+  record.verification = applyDurationVeto(record.verification, record.durationReference, row.productionSelection.selected,
+    { duration: 24 }, record.manifest, record.deliverySelectedFileIndexes)
+})
+check('a contradicting duration receipt replays as a contradicted selection',
+  durationVetoed.counts.selectedFileContradicted === 1 && durationVetoed.integrity.selectedFileVerificationReplayMismatchIds.length === 0)
+check('a contradicting duration receipt the record ignores is a replay mismatch', reportFileProof(({ row }) => {
+  row.productionSelection.selectedFileVerification.durationReference = durationReceipt(row, 2)
+}).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
+check('duration receipt bytes are bound to their digest', reportFileProof(({ row }) => {
+  const reference = durationReceipt(row, 24)
+  row.productionSelection.selectedFileVerification.durationReference = { ...reference, json: `${reference.json} ` }
 }).integrity.selectedFileVerificationReplayMismatchIds.includes(1))
 // The group listing the probe inspected with is replayed from the candidate pool, never taken from the record.
 check('a recorded group listing the candidate pool does not hold is rejected', reportFileProof(({ row }) => {
