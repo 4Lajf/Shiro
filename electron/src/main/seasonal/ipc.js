@@ -2,9 +2,10 @@ import { ipcMain } from 'electron'
 import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaViewStatus } from './nyaa.js'
 import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
 import { searchNewznab, fetchNzbContent, reportNzbDownload, AMENZB_BASE } from './newznab.js'
-import { enqueueNzb } from './sabnzbd.js'
+import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
 import { nzbManifestFromXml, nzbSelectionByNames, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
+import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
   loadLedger,
   getGrabs,
@@ -164,6 +165,13 @@ export function registerSeasonalIpc (appCtx) {
         nzbUrl: nzbContent ? undefined : opts.nzbUrl,
         name: opts.name
       })
+      // The indexer that served the NZB hears how it downloaded (its Health indicator), as from the built-in downloader: the download
+      // client's history is polled for the job until it finishes. Never delays or changes the enqueue's result.
+      if (result?.ok && result.id && opts.nzbUrl && nzbIndexerOf(opts.nzbUrl)) {
+        watchNzbJob({ opts: { client: opts.client || 'sabnzbd', url: opts.url, apiKey: opts.apiKey, username: opts.username, password: opts.password },
+          id: result.id,
+          onOutcome: (outcome) => reportNzbDownload({ nzbUrl: opts.nzbUrl, nzb: nzbContent || '', result: outcome, apikey: opts.apikey }) })
+      }
       return result
     } catch (error) {
       debug('enqueueNzb failed', error)

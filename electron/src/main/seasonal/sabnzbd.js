@@ -3,6 +3,7 @@
  */
 import Debug from 'debug'
 import { fetchRaw } from './http.js'
+import { nzbgetAuth, watchNzbJob as watchNzbJobWith } from './nzbClientHistory.js'
 
 const debug = Debug('ui:seasonal:sabnzbd')
 
@@ -106,6 +107,7 @@ async function enqueueNzbGet (base, opts) {
   if (!nzbContent) return { ok: false, error: 'No NZB content' }
 
   const b64 = Buffer.from(nzbContent, 'utf8').toString('base64')
+  const auth = nzbgetAuth(opts)
   const payload = {
     jsonrpc: '2.0',
     method: 'append',
@@ -124,10 +126,6 @@ async function enqueueNzbGet (base, opts) {
     id: 1
   }
 
-  const auth = opts.username || opts.password
-    ? 'Basic ' + Buffer.from(`${opts.username || ''}:${opts.password || opts.apiKey || ''}`).toString('base64')
-    : (opts.apiKey ? 'Basic ' + Buffer.from(`:${opts.apiKey}`).toString('base64') : '')
-
   try {
     const { status, body } = await fetchRaw(`${base}/jsonrpc`, {
       method: 'POST',
@@ -145,4 +143,12 @@ async function enqueueNzbGet (base, opts) {
     debug('nzbget append failed', e)
     return { ok: false, error: e?.message || String(e) }
   }
+}
+
+/**
+ * Poll the download client's history for one job until it finishes (nzbClientHistory.js `watchNzbJob`, over the main process's HTTP).
+ * @param {Omit<Parameters<typeof watchNzbJobWith>[0], 'request'>} watch
+ */
+export function watchNzbJob (watch) {
+  return watchNzbJobWith({ ...watch, request: fetchRaw })
 }
