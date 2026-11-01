@@ -577,7 +577,7 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v66: v64 whose NZB fallback reads each post's own NZB, as AutoGrab does (`nzbManifestPending`); every NZB read is a receipt the
 // report rebuilds the post's manifest from (scripts/strict-usenet-fallback.mjs `nzbManifestFetches`, spec audit item 10).
 // v67: v66 + v65 (one screen that reads each post's own NZB and follows an unmeasured-swarm delivery).
-// v68 (number pending from the coordinator): v67 with verified-selection-v20: a proven release set aside for its size outranks a
+// v68 (assigned by the coordinator): v67 with verified-selection-v20: a proven release set aside for its size outranks a
 // weaker delivery when it is clearly higher on standing or trust or clearly healthier (`healthOverSize`; owner 2026-11-01).
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v68'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
