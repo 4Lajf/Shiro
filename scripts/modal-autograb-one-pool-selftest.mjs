@@ -40,7 +40,9 @@ try {
   assert.ok(pools.modal.hashes.includes(hex('d')), 'the release index answers the modal too')
   assert.ok(pools.modal.waves.includes('I') && pools.autograb.waves.includes('I'))
   assert.deepEqual(pools.modal.newznab, pools.autograb.newznab, 'the same Newznab questions, the dead-hash rematch included')
-  assert.ok(pools.modal.newznab.includes('rematch'), 'a dead torrent (no seeders) is rematched on Newznab in the modal too')
+  // A dead torrent is asked by its hash only of an indexer that states torrent hashes (usenetIndexers.js `statesInfoHash`). ameNZB
+  // does not (2026-10-31: `info_hash=` answers nothing and its rows carry no hash), so neither path spends its daily budget asking.
+  assert.ok(!pools.modal.newznab.includes('rematch'), 'no info_hash rematch on an indexer that states no torrent hash')
 } finally {
   Object.assign(SEASONAL, original)
   settings.value = originalSettings
