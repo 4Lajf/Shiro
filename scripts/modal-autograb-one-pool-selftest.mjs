@@ -1,7 +1,7 @@
 // One pool, two rankers (owner, 2026-10-31): the search modal and AutoGrab gather the same candidates, every discovery method of
 // both. With every host stubbed to the same answers, the modal's cascade and AutoGrab's return the same releases: the per-group
 // fansub follow-up, Newznab whenever Usenet is enabled (AutoGrab's picker still passes over an NZB no client can take), the dead-hash
-// rematch, and the release index's answers. Only the ranking differs (modalJudge.js / pick.js).
+// rematch (asked of an indexer that states hashes), and the release index's answers. Only the ranking differs (modalJudge.js / pick.js).
 import assert from 'node:assert/strict'
 import { cascadeSearch, resetHostBreakers } from '../common/modules/seasonal/grab/cascadeSearch.js'
 import { setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
@@ -39,8 +39,11 @@ try {
   assert.ok(pools.modal.hashes.includes(hex('c')), 'Newznab answers whenever Usenet is enabled')
   assert.ok(pools.modal.hashes.includes(hex('d')), 'the release index answers the modal too')
   assert.ok(pools.modal.waves.includes('I') && pools.autograb.waves.includes('I'))
-  assert.deepEqual(pools.modal.newznab, pools.autograb.newznab, 'the same Newznab questions, the dead-hash rematch included')
-  assert.ok(pools.modal.newznab.includes('rematch'), 'a dead torrent (no seeders) is rematched on Newznab in the modal too')
+  assert.deepEqual(pools.modal.newznab, pools.autograb.newznab, 'the same Newznab questions')
+  // Both run the same dead-hash rematch (`rematchDeadHashes`), which asks only an indexer that states torrent hashes
+  // (`hashIndexers`, usenetIndexers.js): ameNZB does not and aniNZB is retired, so a dead torrent (no seeders) is asked of
+  // neither picker by its hash.
+  assert.ok(pools.modal.newznab.includes('search') && !pools.modal.newznab.includes('rematch'), 'no hash question to an indexer that ignores hashes')
 } finally {
   Object.assign(SEASONAL, original)
   settings.value = originalSettings
