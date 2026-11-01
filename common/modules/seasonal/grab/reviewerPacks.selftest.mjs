@@ -17,11 +17,11 @@ import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { addCatalogAliases } from './catalogAliases.js'
 
 // The IN / LIKELY IN shows proven at b40cbdd7 (25 of 248), and since: 98623, 21255 (`kindNumberedFileClaim`), 1262 (pack-file-selection);
-// E2 round 1: 2905, 21381, 21413, 21784, 21789 (`parentHeadKindFile`), 20568, 15649 (`#NN`), 20523, 130190 (catalog aliases), 20452,
+// E2 round 1: 2905, 21413, 21784, 21789 (`parentHeadKindFile`; 21381 `Danchigai - OVA` dropped: an OVA word for AniList's special), 20568, 15649 (`#NN`), 20523, 130190 (catalog aliases), 20452,
 // 20836, 20837 (the target's AniDB id); round 2: 9002, 19697, 21209, 21508 (the target's parentSpecialSlot), 1998, 100108 (`soleNamedWork`).
 const PROVEN = [1757, 1856, 5347, 6460, 6896, 8197, 8422, 8465, 11113, 16636, 20522, 20540, 20847, 20938, 21790, 98556, 98580, 98746,
   103588, 110261, 111306, 111789, 141534, 176317, 181440, 98623, 21255, 1262,
-  2905, 21381, 21413, 21784, 21789, 20568, 15649, 20523, 130190, 20452, 20836, 20837, 9002, 19697, 21209, 21508, 1998, 100108]
+  2905, 21413, 21784, 21789, 20568, 15649, 20523, 130190, 20452, 20836, 20837, 9002, 19697, 21209, 21508, 1998, 100108]
 
 const [part, parts] = (process.argv.find((arg) => arg.startsWith('--part='))?.slice(7) || '1/1').split('/').map(Number)
 const [, ...all] = zlib.gunzipSync(fs.readFileSync(new URL('./fixtures/reviewerPacks.fixtures.jsonl.gz', import.meta.url)))

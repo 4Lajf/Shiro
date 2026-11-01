@@ -2141,6 +2141,8 @@ function kindNumberedFileClaim (line, target) {
 
 // The words any extra's file labels its number with (`OVA 01`, `OAD`, `SP1`, `Special 01`, `ONA 2`).
 const EXTRA_KIND_LABEL = '(?:OVA|OAD|OAV|ONA|Specials?|SP)'
+// Each kind's words in a title, plurals too (`Kuma Miko OVAs`).
+const KIND_WORD = { OVA: /\bo(?:va|ad|av)s?\b/i, ONA: /\bonas?\b/i, SPECIAL: /\b(?:specials?|sps?)\b/i }
 
 /**
  * An extra's one selected video named by its one serial parent's whole title and an extra's kind word, the extra's wanted number after
@@ -2148,10 +2150,13 @@ const EXTRA_KIND_LABEL = '(?:OVA|OAD|OAV|ONA|Specials?|SP)'
  * `Kuma Miko OVAs`, `Danchigai - OVA`), where that parent relates no other extra out by the torrent (`extras`, known): what
  * `parentPackLoneExtra` reads in the parent's pack, read in any torrent. Nothing else answers to the parent's name: no other related
  * work bears it, and the shared-name index has no work for it but the parent and the extra. No words after the number name another
- * video of it (a digest, a preview), and the torrent's videos so named are the extra's run: a one-episode extra's alone, a longer one's
+ * video of it or another work's episode: only tags follow (`Kurokami Special 黒神 The Animation - 01` is no special's file). The word is
+ * the target's kind: its format's, or one its own titles carry (`Kuma Miko OVAs`, a special); another kind is another extra's (`Ika
+ * Musume OVA - 01` beside the Specials). The torrent's videos so named are the extra's run: a one-episode extra's alone, a longer one's
  * numbering within its count (`Special 01` beside `Special 02` and `03` is no one-episode special; `Special 01..09` no 8-episode
- * run). Its doubts of whose name it bears and which extra it is (`PARENT_PACK_SETTLES`, an extra's marker) are settled; any conflict or
- * other doubt stays. Returns the settled verification, else null.
+ * run). Its doubts of whose name it bears and which extra it is (`PARENT_PACK_SETTLES`) are settled; an extra's marker (a `Bonus/`,
+ * `Menu/` or `Events/` folder, an `[Event]` tag: a bonus video under the episode's name), any conflict or other doubt stays. Returns the
+ * settled verification, else null.
  */
 function parentHeadKindFile (target, verification, path, published, paths = [path]) {
   const count = Number(target?.episodes)
@@ -2162,7 +2167,7 @@ function parentHeadKindFile (target, verification, path, published, paths = [pat
   if (parents[0].extras.some((extra) => Number(extra?.id) !== Number(target?.anilistId) && !premieredAfter(extra, published))) return null
   const start = instantMs(target?.startAirDate)
   if (start != null && published != null && published < start - DAY_MS) return null
-  const labelled = (file) => new RegExp(`^(.*?)[\\s_.-]+${EXTRA_KIND_LABEL}(?:[\\s_.-]*#?\\s*0*(\\d{1,3})(?:v\\d)?)?(?=[\\s_.\\])[(-]|$)`, 'i')
+  const labelled = (file) => new RegExp(`^(.*?)[\\s_.-]+(${EXTRA_KIND_LABEL})(?:[\\s_.-]*#?\\s*0*(\\d{1,3})(?:v\\d)?)?(?=[\\s_.\\])[(-]|$)`, 'i')
     .exec(leafName(file).replace(/^(?:\s*\[[^\]]*\]\s*)+/, ''))
   const leaf = leafName(path).replace(/^(?:\s*\[[^\]]*\]\s*)+/, '')
   const match = labelled(path)
@@ -2170,11 +2175,13 @@ function parentHeadKindFile (target, verification, path, published, paths = [pat
   // The torrent's videos named so: the extra's run, within its count.
   const run = paths.filter((other) => isDeliveryVideoPath(other)).map(labelled)
     .filter((other) => other && foldAlnum(other[1].replace(/[\s_.-]+$/, '')) === foldAlnum(match[1].replace(/[\s_.-]+$/, '')))
-  if (count === 1 ? run.length > 1 : run.some((other) => other[2] != null && Number(other[2]) > count) || run.length > count) return null
-  const stated = match[2] == null ? null : Number(match[2])
+  if (count === 1 ? run.length > 1 : run.some((other) => other[3] != null && Number(other[3]) > count) || run.length > count) return null
+  const kind = /^o(?:va|ad|av)$/i.test(match[2]) ? 'OVA' : /^ona$/i.test(match[2]) ? 'ONA' : 'SPECIAL'
+  if (kind !== formatOf(target) && !literalTitles(target).some((title) => KIND_WORD[kind].test(title))) return null
+  const stated = match[3] == null ? null : Number(match[3])
   if (stated == null ? count !== 1 : stated !== wanted) return null
-  const rest = leaf.slice(match.index + match[0].length).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/[_.]/g, ' ')
-  if (PACK_EXTRA_JUNK.test(rest) || /\b(?:digests?|recaps?|summary|making|omake|bonus|commentary)\b/i.test(rest)) return null
+  const rest = leaf.slice(match.index + match[0].length).replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+  if (/[\p{L}\p{N}]/u.test(rest)) return null
   const name = match[1].replace(/[\s_.-]+$/, '')
   const key = foldAlnum(name)
   if (key.length < 3 || !(parents[0].titles || []).some((title) => foldAlnum(title) === key) ||
@@ -2182,8 +2189,8 @@ function parentHeadKindFile (target, verification, path, published, paths = [pat
   const owners = ownershipReadings(name).flatMap((reading) => sharedNameIndex().get(ownershipKey(reading)) || [])
   if (!owners.every((row) => [Number(target?.anilistId), Number(parents[0].id)].includes(Number(row.id)))) return null
   const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
-  const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || doubt === 'unproven_extra_marker'
-  if (![verification, ...readings].every((item) => !(item.conflicts || []).length && (item.uncertainties || []).every(settles))) return null
+  if (![verification, ...readings].every((item) => !(item.conflicts || []).length &&
+    (item.uncertainties || []).every((doubt) => PARENT_PACK_SETTLES.has(doubt)))) return null
   const settle = (reading) => reading && { ...reading, verdict: 'verified', conflicts: [], uncertainties: [],
     evidence: [...(reading.evidence || []).filter((value) => value !== 'missing_explicit_episode'), 'parent_head_kind_file'] }
   return { ...verification, verdict: 'verified', conflicts: [], uncertainties: [], pathVerification: settle(verification.pathVerification),
