@@ -15,7 +15,7 @@
   import { detectStreamingService } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
   import { isNamedRipper } from '@/modules/seasonal/grab/knownGroup.js'
-  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
+  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, pendingSectionNote } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
   init(true)
@@ -679,6 +679,9 @@
             >
               DIRECT
             </button>
+          {/if}
+          {#if pendingSectionNote(result)}
+            <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center pending-chip' title='This release stays here until the next search'>{pendingSectionNote(result)}</div>
           {/if}
           {#if sectionLabel}
             <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center section-chip section-{result.ladderSection}' title='Why this release is placed here'>
