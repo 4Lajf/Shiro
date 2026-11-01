@@ -93,8 +93,8 @@ export function readDurationVeto (reference, candidate, target, manifest, select
   // Short: an episode the name numbers, under a third of the target's (a TV episode for a film); a film's only surviving
   // fragment states no episode (`JoJo's Bizarre Adventure Phantom Blood (2007) (WEB-DL 240p)`, 16 of 120 minutes).
   if (minutes < length / 3) {
-    return episodesFromFileName(leaf).length > 0 && !STATES_PART.test(leaf.replace(/_/g, ' '))
-      ? { status: 'contradicted', kind: 'short', ...result } : { status: 'consistent', ...result }
+    const numbered = episodesFromFileName(leaf).length > 0 && !STATES_PART.test(leaf.replace(/_/g, ' '))
+    return { status: numbered ? 'contradicted' : 'consistent', ...(numbered ? { kind: 'short' } : {}), ...result }
   }
   const episodes = Number(target?.episodes)
   if (!(minutes > 3 * length && minutes - length >= 10) || !(Number.isInteger(episodes) && episodes > 0) ||
@@ -105,8 +105,8 @@ export function readDurationVeto (reference, candidate, target, manifest, select
     const listedPath = String(file?.filename || '').replace(/\\/g, '/')
     return isVideoFilePath(listedPath) && folderOf(listedPath) === folder
   }).reduce((sum, file) => sum + (mediainfoDurationMinutes(file?.info?.mediainfo) || 0), 0)
-  return minutes > 1.25 * run || folderMinutes > 2 * run ? { status: 'contradicted', kind: 'long', ...result, folderMinutes: Math.round(folderMinutes) }
-    : { status: 'consistent', ...result }
+  if (!(minutes > 1.25 * run || folderMinutes > 2 * run)) return { status: 'consistent', ...result }
+  return { status: 'contradicted', kind: 'long', ...result, folderMinutes: Math.round(folderMinutes) }
 }
 
 /** The verification with the veto applied: a contradicted length turns a verified delivery into a contradicted one. */

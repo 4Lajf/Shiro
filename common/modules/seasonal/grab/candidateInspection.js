@@ -35,8 +35,8 @@ export function manifestInspection (item, target, manifest, { matchedEpisode = i
   const inspection = fileInspection(item, target, manifest, { matchedEpisode, catalogReference })
   // The selected file's own length, where its exact-hash record states it (durationVeto.js): a veto after every proof.
   if (!durationReference) return inspection
-  return { ...inspection, verification: applyDurationVeto(inspection.verification, durationReference, item, target, manifest,
-    inspection.delivery.selectedFileIndexes) }
+  const verification = applyDurationVeto(inspection.verification, durationReference, item, target, manifest, inspection.delivery.selectedFileIndexes)
+  return { ...inspection, verification }
 }
 
 function fileInspection (item, target, manifest, { matchedEpisode, catalogReference }) {
@@ -275,8 +275,10 @@ export async function inspectCandidateManifest (item, target, manifest, {
   }
   catalogReference = await enrichBaseSeriesMapping(catalogReference, item, target, manifest, { fetchImpl, signal, untimed })
   if (catalogReference) inspection = manifestInspection(item, target, manifest, { matchedEpisode, catalogReference })
-  const durationReference = needsDurationReference(item, target, manifest, inspection.verification, inspection.delivery.selectedFileIndexes)
-    ? await fetchDurationReference(item, catalogReference, { fetchImpl, signal, untimed }) : null
+  let durationReference = null
+  if (needsDurationReference(item, target, manifest, inspection.verification, inspection.delivery.selectedFileIndexes)) {
+    durationReference = await fetchDurationReference(item, catalogReference, { fetchImpl, signal, untimed })
+  }
   if (durationReference) inspection = manifestInspection(item, target, manifest, { matchedEpisode, catalogReference, durationReference })
   const { delivery } = inspection
   return {

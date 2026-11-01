@@ -171,20 +171,6 @@ function catalogReceiptValid (reference, candidate, target, manifest, ordinaryPr
     [CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION].includes(reference.version) &&
     readCatalogReference(reference, candidate, target, manifest)?.status !== 'invalid'
 }
-/**
- * The selected file's exact-hash length receipt (durationVeto.js) is admissible only when production would have asked for it
- * (`needsDurationReference` over the inspection it vetoes) and its body is the one it hashed.
- */
-function durationReceiptValid (reference, candidate, target, manifest, verification, selectedFileIndexes) {
-  if (!isRecord(reference) || reference.version !== DURATION_REFERENCE_VERSION) return false
-  const fetched = reference.status === 'fetched'
-  const validBody = fetched
-    ? typeof reference.json === 'string' && Buffer.byteLength(reference.json) <= DURATION_REFERENCE_MAX_BYTES && sha256(reference.json) === reference.sha256
-    : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
-  return exactObjectKeys(reference, fetched ? ['version', 'url', 'status', 'json', 'sha256'] : ['version', 'url', 'status', 'reason']) && validBody &&
-    needsDurationReference(candidate, target, manifest, verification, selectedFileIndexes) &&
-    sameAnimetoshoFeedUrl(reference.url, `${ANIMETOSHO_FEED}/json?show=torrent&hash=${String(manifest?.infoHash || '').toLowerCase()}`)
-}
 import { animetoshoRows, mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { acquireStrictBenchmarkLock } from '../.local/scripts/strict-benchmark-lock.mjs'
 import { formatHeadline, notPassVerdict, possiblyInaccurateCandidates, reportRowVerdict, rowsVerdictHeadline } from './benchmark-verdict.mjs'
@@ -203,6 +189,21 @@ import {
   nyaaExistenceReceiptIssues
 } from '../common/modules/seasonal/grab/nyaaExistence.js'
 import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse.js'
+
+/**
+ * The selected file's exact-hash length receipt (durationVeto.js) is admissible only when production would have asked for it
+ * (`needsDurationReference` over the inspection it vetoes) and its body is the one it hashed.
+ */
+function durationReceiptValid (reference, candidate, target, manifest, verification, selectedFileIndexes) {
+  if (!isRecord(reference) || reference.version !== DURATION_REFERENCE_VERSION) return false
+  const fetched = reference.status === 'fetched'
+  const validBody = fetched
+    ? typeof reference.json === 'string' && Buffer.byteLength(reference.json) <= DURATION_REFERENCE_MAX_BYTES && sha256(reference.json) === reference.sha256
+    : reference.status === 'unavailable' && /^(?:http_\d{3}|body_unavailable|too_large|timeout_or_aborted|fetch_failed)$/.test(reference.reason)
+  return exactObjectKeys(reference, fetched ? ['version', 'url', 'status', 'json', 'sha256'] : ['version', 'url', 'status', 'reason']) && validBody &&
+    needsDurationReference(candidate, target, manifest, verification, selectedFileIndexes) &&
+    sameAnimetoshoFeedUrl(reference.url, `${ANIMETOSHO_FEED}/json?show=torrent&hash=${String(manifest?.infoHash || '').toLowerCase()}`)
+}
 
 const { default: parseTorrent } = await import('parse-torrent')
 // The production picker uses the renderer alias (`@/`) and Anitomy's WASM glue. The report

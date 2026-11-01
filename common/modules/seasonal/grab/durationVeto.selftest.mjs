@@ -79,10 +79,11 @@ const catalog = { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, url: url(w4.inf
 const reused = await fetchDurationReference(w4Candidate, catalog, { fetchImpl: () => { throw new Error('must not fetch') } })
 assert.deepEqual(reused, { version: DURATION_REFERENCE_VERSION, url: url(w4.infoHash), status: 'fetched', json: catalog.json, sha256: catalog.sha256 })
 const body = new TextEncoder().encode(JSON.stringify(w4.record))
-const fetched = await fetchDurationReference(w4Candidate, null, { fetchImpl: async (asked) => {
+const serve = async (asked) => {
   assert.equal(asked, url(w4.infoHash))
   return { status: 200, url: asked, body: new Blob([body]).stream() }
-} })
+}
+const fetched = await fetchDurationReference(w4Candidate, null, { fetchImpl: serve })
 assert.equal(fetched.status, 'fetched')
 assert.equal(fetched.version, DURATION_REFERENCE_VERSION)
 assert.match(fetched.sha256, /^[a-f\d]{64}$/)
@@ -95,21 +96,32 @@ assert.equal(await fetchDurationReference({ infoHash: 'nope' }, null, { fetchImp
 // episodes is contradicted and refused.
 const guards = JSON.parse(fs.readFileSync(new URL('./fixtures/sharedFileGuards.fixtures.json', import.meta.url), 'utf8'))
 const owner = guards.ddHokuto2013
-const ownerRecord = { info_hash: owner.manifest.infoHash, deleted: false,
-  files: owner.manifest.files.map(file => ({ filename: file.path, size: file.length, info: { mediainfo: 'General\nDuration : 23 min 54 s' } })) }
+const ownerFiles = owner.manifest.files.map(file => ({
+  filename: file.path,
+  size: file.length,
+  info: { mediainfo: 'General\nDuration : 23 min 54 s' }
+}))
+const ownerRecord = { info_hash: owner.manifest.infoHash, deleted: false, files: ownerFiles }
+const ownerReceipt = receipt(owner.manifest.infoHash, ownerRecord)
 const inspect = (target) => {
   const plain = manifestInspection(owner.candidate, target, owner.manifest, { catalogReference: owner.catalogReference })
   assert.equal(plain.verification.verdict, 'verified', 'the owner verifies by its name')
   assert.equal(needsDurationReference(owner.candidate, target, owner.manifest, plain.verification, plain.delivery.selectedFileIndexes), true)
-  const inspection = manifestInspection(owner.candidate, target, owner.manifest, { catalogReference: owner.catalogReference,
-    durationReference: receipt(owner.manifest.infoHash, ownerRecord) })
-  return { inspection, verdict: classifyDeliveryInspection({ manifest: owner.manifest, verification: inspection.verification,
-    deliverySelectedFileIndexes: inspection.delivery.selectedFileIndexes, deliveryWholePackFallback: inspection.delivery.wholePackFallback }) }
+  const options = { catalogReference: owner.catalogReference, durationReference: ownerReceipt }
+  const inspection = manifestInspection(owner.candidate, target, owner.manifest, options)
+  const classified = {
+    manifest: owner.manifest,
+    verification: inspection.verification,
+    deliverySelectedFileIndexes: inspection.delivery.selectedFileIndexes,
+    deliveryWholePackFallback: inspection.delivery.wholePackFallback
+  }
+  return { inspection, verdict: classifyDeliveryInspection(classified) }
 }
 assert.equal(inspect({ ...owner.target, duration: 24 }).verdict, 'accepted', 'a fitting length changes nothing')
 const shorts = inspect({ ...owner.target, duration: 3, episodes: 12 })
 assert.equal(shorts.verdict, 'rejected')
-assert.deepEqual(shorts.inspection.verification.durationVeto, { status: 'contradicted', kind: 'long', minutes: 23.9, length: 3,
-  folderMinutes: Math.round(23.9 * ownerRecord.files.filter(file => /\.mkv$/.test(file.filename)).length) })
+const batchMinutes = Math.round(23.9 * ownerFiles.filter(file => /\.mkv$/.test(file.filename)).length)
+const expected = { status: 'contradicted', kind: 'long', minutes: 23.9, length: 3, folderMinutes: batchMinutes }
+assert.deepEqual(shorts.inspection.verification.durationVeto, expected)
 
 console.log(`durationVeto selftest: ok (${fixtures.length} recorded deliveries)`)
