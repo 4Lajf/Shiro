@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import zlib from 'node:zlib'
 import { verifyBenchmarkCandidate, statedEpisode } from './benchmarkVerifier.js'
+import { episodesFromFileName } from '../../anime/episodeFromName.js'
 
 const targets = new Map(zlib.gunzipSync(fs.readFileSync(new URL('./fixtures/reviewerPacks.fixtures.jsonl.gz', import.meta.url)))
   .toString('utf8').split('\n').filter(Boolean).slice(1).map((line) => JSON.parse(line)).map((row) => [row.id, row.target]))
@@ -31,5 +32,14 @@ for (const [id, file] of [[21279, '[DB]High School DxD BorN_-_SP01_(10bit_BD1080
   assert.notEqual(reading.verdict, 'verified', file)
   assert.ok(reading.evidence.includes('missing_explicit_episode'), `${file}: ${JSON.stringify(reading.evidence)}`)
 }
+
+// 4. A count after a number sign, under a literal name, where nothing else states one (`episodesFromFileName`, `statedEpisode`).
+const puchimas = targets.get(15649) // Puchimas!: Petit iDOLM@STER, ONA
+assert.deepEqual(episodesFromFileName('[DmonHiro] Puchimas! #01 - The Small Characters (BD, 720p) [F6758E5C].mkv'), [1])
+assert.equal(statedEpisode('[DmonHiro] Puchimas! #01 - The Small Characters (BD, 720p) [F6758E5C].mkv', puchimas), 1)
+assert.equal(read(15649, '[DmonHiro] Puchimas! #01 - The Small Characters (BD, 720p) [F6758E5C].mkv').verdict, 'verified')
+// An episode title's sign after the plain number is the title's; a sign under another name states nothing of the target.
+assert.deepEqual(episodesFromFileName("[Grp] Show - 05 - We're #1 [720p].mkv"), [5])
+assert.equal(statedEpisode('[Grp] Other Work #01 [720p].mkv', puchimas), null)
 
 console.log('kindNumberedFile selftest: ok')

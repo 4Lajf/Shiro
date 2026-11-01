@@ -419,6 +419,10 @@ export function episodesFromFileName (name, opts = {}) {
     found = n
   }
   if (found != null) return [found]
+  // A count after a number sign (`Puchimas! #01 - The Small Characters`, `Mahoyome #1`), where nothing else states one: an episode
+  // title's `#1` after a plain number (`Show - 05 - We're #1`) never gets here.
+  const numbered = stem.match(/(?:^|[\s._-])#\s*0*(\d{1,3})(?:v\d+)?(?=$|[\s._-])/)
+  if (numbered && Number(numbered[1]) > 0) return [Number(numbered[1])]
   const bracketed = bracketedEpisode(base)
   return bracketed == null ? [] : [bracketed]
 }

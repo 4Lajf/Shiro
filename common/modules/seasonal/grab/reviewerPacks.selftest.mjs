@@ -1,7 +1,8 @@
 // Spec rule E2: the right file in a release the walk opened is proven. The pack review's verdicts on the full-9a17c728 walk are the cases.
 //
 // Fixtures (fixtures/reviewerPacks.fixtures.jsonl.gz): the probe's target, each opened attempt's candidate, manifest and catalog reference,
-// and the release-index snapshot's rows for the target's episode (the hash proof, run offline).
+// and the release-index snapshot's rows for the target's episode (the hash proof, run offline). Each target is read as the app builds it:
+// with its catalog aliases (`addCatalogAliases`, as AutoGrab and the modal add them).
 // - IN / LIKELY IN: the reviewer found the target's file in a pack the walk opened. Proven = the inspection accepts that pack and selects
 //   the reviewer's file. Every show in PROVEN must stay proven; one proven beyond it is printed to be pinned.
 // - NOT IN: the reviewer found the target in none of the packs the walk opened (or not in the one named). None may be accepted.
@@ -12,6 +13,7 @@ import fs from 'node:fs'
 import zlib from 'node:zlib'
 import { manifestInspection, classifyDeliveryInspection } from './candidateInspection.js'
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
+import { addCatalogAliases } from './catalogAliases.js'
 
 // The IN / LIKELY IN shows proven at b40cbdd7 (25 of 248), and since: 98623, 21255 (`kindNumberedFileClaim`), 1262 (pack-file-selection).
 const PROVEN = [1757, 1856, 5347, 6460, 6896, 8197, 8422, 8465, 11113, 16636, 20522, 20540, 20847, 20938, 21790, 98556, 98580, 98746,
@@ -35,11 +37,12 @@ const proven = new Set()
 const wrong = []
 try {
   for (const row of rows) {
-    setReleaseIndexProofSource((target) => Number(target?.anilistId) === Number(row.target.anilistId) &&
-      Number(target?.nextEpisode) === Number(row.target.nextEpisode) ? row.releaseIndex : [])
+    const target = addCatalogAliases(structuredClone(row.target))
+    setReleaseIndexProofSource((asked) => Number(asked?.anilistId) === Number(target.anilistId) &&
+      Number(asked?.nextEpisode) === Number(target.nextEpisode) ? row.releaseIndex : [])
     for (const attempt of row.attempts) {
       const { manifest } = attempt
-      const inspection = manifestInspection(attempt.candidate, row.target, manifest, { catalogReference: attempt.catalogReference })
+      const inspection = manifestInspection(attempt.candidate, target, manifest, { catalogReference: attempt.catalogReference })
       const selected = inspection.delivery.selectedFileIndexes || []
       const verdict = classifyDeliveryInspection({ manifest, verification: inspection.verification, deliverySelectedFileIndexes: selected,
         deliveryWholePackFallback: inspection.delivery.wholePackFallback })
