@@ -13,9 +13,9 @@ import zlib from 'node:zlib'
 import { manifestInspection, classifyDeliveryInspection } from './candidateInspection.js'
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 
-// The IN / LIKELY IN shows proven at b40cbdd7 (25 of 248), and since: 98623, 21255 (`kindNumberedFileClaim`).
+// The IN / LIKELY IN shows proven at b40cbdd7 (25 of 248), and since: 98623, 21255 (`kindNumberedFileClaim`), 1262 (pack-file-selection).
 const PROVEN = [1757, 1856, 5347, 6460, 6896, 8197, 8422, 8465, 11113, 16636, 20522, 20540, 20847, 20938, 21790, 98556, 98580, 98746,
-  103588, 110261, 111306, 111789, 141534, 176317, 181440, 98623, 21255]
+  103588, 110261, 111306, 111789, 141534, 176317, 181440, 98623, 21255, 1262]
 
 const [part, parts] = (process.argv.find((arg) => arg.startsWith('--part='))?.slice(7) || '1/1').split('/').map(Number)
 const [, ...all] = zlib.gunzipSync(fs.readFileSync(new URL('./fixtures/reviewerPacks.fixtures.jsonl.gz', import.meta.url)))
