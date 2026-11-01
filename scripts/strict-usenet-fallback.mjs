@@ -105,7 +105,9 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   // v66: v64's screen reading each post's own NZB, from receipts (spec audit item 10).
   all_content_verified_selection_v66: NZB_FALLBACK_NZB_READ_VERSION,
   // v67: v66 + v65, one screen doing both.
-  all_content_verified_selection_v67: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
+  all_content_verified_selection_v67: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
+  // v68: v67's screen; the walk is v20.
+  all_content_verified_selection_v68: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
   version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION

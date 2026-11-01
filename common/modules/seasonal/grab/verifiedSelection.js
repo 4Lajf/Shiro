@@ -9,7 +9,7 @@ import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
 import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
 import { detectResolution, resolutionLadder } from './releaseQuality.js'
 import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
-import { animetoshoListed, listingTrusted } from './listedTrust.js'
+import { animetoshoListed, listingTrusted, mayBeTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
 import { isUsenetIndexer } from './usenetIndexers.js'
@@ -133,7 +133,13 @@ import { isUsenetIndexer } from './usenetIndexers.js'
 // below it by the picker's own comparator (`rankedBelowPending`: identity, standing, size order, MKV, score; `standingOrder`, the
 // size preference in megabytes). Only a release the comparator cannot tell from it (a tie) still delivers; the next poll retries
 // the stronger one. v18's uncounted-swarm hold keeps its own standing comparison.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v19'
+// v20 (`ledger.healthOverSize`, owner 2026-11-01: "Yes, health wins"): a proven release set aside for its size (files verified,
+// swarm counted live) is delivered in place of a weaker one when it clearly outranks it (`setAsideOutranks`): higher on identity or
+// standing, else trusted against an untrusted one, else a clearly healthier counted swarm (`HEALTH_OVER_SIZE`: at least twice the
+// seeders and at least three more). A delivery it outranks is not taken (`stronger_set_aside`), and the walk delivers the set-aside
+// release with that continuation; the proven return at the end of a walk prefers such a release to the smallest one. Within
+// comparable health and standing, size still orders as before. An uncounted swarm is never compared (it is no proven release).
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v20'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -457,6 +463,66 @@ export function provenSetAsideAttempt (proven, attemptHashes) {
   return best
 }
 
+/** The walk's outcome for a verified release a proven set-aside release outranks (v20, `healthOverSize`). */
+export const STRONGER_SET_ASIDE = 'stronger_set_aside'
+/**
+ * v20: how much healthier a set-aside release's counted swarm must be to outrank another of equal standing: at least `ratio`
+ * times its seeders (a zero counts as one) and at least `gap` more. Measured on the 10 walks of audit-1915c6e5-all that delivered
+ * another release after a verified size set-aside: 2x/+3 takes 5 (5 vs 1, 102 vs 7, 27 vs 6, 17 vs 8, 14 vs 6), 3x takes 3, and
+ * none of the 5 left (28 vs 9, 19 vs 13, 6 vs 7, 13 vs 7 trusted, 27 vs 27) is near the line.
+ */
+export const HEALTH_OVER_SIZE = Object.freeze({ ratio: 2, gap: 3 })
+
+/**
+ * What v20 compares a release on: its standing row, its counted seeders (null when not counted), and whether it is trusted.
+ * @param {any} result a pick result
+ * @param {any} availability the attempt's availability reading
+ */
+export function healthView (result, availability) {
+  const seeders = availability?.status === 'measured_live' && Number.isFinite(Number(availability?.seeders)) ? Number(availability.seeders) : null
+  return { standing: standingRow(result), seeders, trusted: mayBeTrusted(result?.item) }
+}
+
+/**
+ * v20: why the set-aside release `aside` clearly outranks `other` (both `healthView`s), or null. Identity and standing first
+ * (`compareIdentityPrelude || compareStanding`, the holds' comparison: alive, season, resolution, last-played group, SeaDex, pinned
+ * group, group standing); one ranked below never outranks. Then trust; then health (`HEALTH_OVER_SIZE`) over two counted swarms.
+ * The one definition the walk and the strict report's replay both call.
+ * @param {ReturnType<typeof healthView>} aside @param {ReturnType<typeof healthView>} other @param {any} opts `standingOptions`
+ * @returns {'standing' | 'trusted' | 'healthier' | null}
+ */
+export function setAsideOutranks (aside, other, opts) {
+  const order = compareIdentityPrelude(aside.standing, other.standing, opts) || compareStanding(aside.standing, other.standing, opts)
+  if (order > 0) return null
+  if (order < 0) return 'standing'
+  if (aside.trusted !== other.trusted) return aside.trusted ? 'trusted' : null
+  if (aside.seeders == null || other.seeders == null) return null
+  return aside.seeders >= HEALTH_OVER_SIZE.ratio * Math.max(1, other.seeders) && aside.seeders - other.seeders >= HEALTH_OVER_SIZE.gap
+    ? 'healthier' : null
+}
+
+/**
+ * v20: of the set-aside candidates (`{ index, bytes, view }`), the one to deliver over `other`, or null when none outranks it. Among
+ * several, the one that outranks the others on the same terms, then the most seeders, then the fewest bytes, then the earliest.
+ * @param {Array<{ index: number, bytes: number, view: ReturnType<typeof healthView> }>} candidates
+ * @param {ReturnType<typeof healthView>} other @param {any} opts
+ */
+export function outrankingSetAside (candidates, other, opts) {
+  /** @type {any} */
+  let best = null
+  for (const candidate of candidates) {
+    if (!setAsideOutranks(candidate.view, other, opts)) continue
+    if (!best) { best = candidate; continue }
+    const ahead = setAsideOutranks(candidate.view, best.view, opts)
+    const behind = setAsideOutranks(best.view, candidate.view, opts)
+    if (ahead && !behind) { best = candidate; continue }
+    if (behind && !ahead) continue
+    const seeders = (candidate.view.seeders ?? -1) - (best.view.seeders ?? -1)
+    if (seeders > 0 || (seeders === 0 && (candidate.bytes < best.bytes || (candidate.bytes === best.bytes && candidate.index < best.index)))) best = candidate
+  }
+  return best
+}
+
 const candidateHash = item => {
   const hash = String(item?.infoHash || '').trim().toLowerCase()
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
@@ -668,21 +734,47 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let unknownStands = false
   const weakerThanUncounted = (/** @type {any} */ pickResult) => unknownStands && !!unknownFallback && !weakerThanPending(unknownFallback.result) &&
     belowUncounted(standingRow(unknownFallback.result), standingRow(pickResult), standingOpts)
-  const provenSetAside = () => {
+  // v20: a proven set-aside release outranks a weaker delivery, and the smallest set-aside one (see VERIFIED_SELECTION_VERSION).
+  const healthOverSize = sizeOrdersOnly && ledger.healthOverSize === true
+  /** The proven set-aside releases no hold keeps back, or null when there are none. */
+  const setAsideStanding = () => {
     if (!provenReturn || !sizeRefusedProven.size) return null
     const candidates = [...sizeRefusedProven].filter(([, entry]) => !weakerThanUncounted(attempts[entry.index].result))
     const standing = new Map(candidates.filter(([, entry]) => !weakerThanPending(attempts[entry.index].result)))
     if (standing.size !== candidates.length) heldBack = true
-    return standing.size ? provenSetAsideAttempt(standing, attempts.map(attempt => candidateHash(attempt.result?.item) || '')) : null
+    return standing.size ? standing : null
   }
-  /** The set-aside proven release as the walk's delivery, in place of the ending `continuationReason`; null when there is none. */
-  const provenDelivery = (/** @type {string} */ continuationReason, /** @type {any} */ terminal) => {
-    const proven = provenSetAside()
-    if (!proven) return null
+  const attemptHashes = () => attempts.map(attempt => candidateHash(attempt.result?.item) || '')
+  const viewOf = (/** @type {number} */ index) => healthView(attempts[index].result, attempts[index].availability)
+  /** v20: the standing set-aside releases no later attempt took up again, with what they are compared on. */
+  const liveSetAside = (/** @type {Map<string, { index: number, bytes: number }>} */ standing) => {
+    const hashes = attemptHashes()
+    return [...standing].filter(([hash, entry]) => !hashes.slice(entry.index + 1).includes(hash))
+      .map(([, entry]) => ({ ...entry, view: viewOf(entry.index) }))
+  }
+  const provenSetAside = () => {
+    const standing = setAsideStanding()
+    if (!standing) return null
+    const smallest = provenSetAsideAttempt(standing, attemptHashes())
+    if (!healthOverSize || !smallest) return smallest
+    return outrankingSetAside(liveSetAside(standing), viewOf(smallest.index), standingOpts) || smallest
+  }
+  /** v20: the proven set-aside release that outranks a delivery seen as `view`, or null. */
+  const strongerSetAside = (/** @type {ReturnType<typeof healthView>} */ view) => {
+    const standing = setAsideStanding()
+    return standing ? outrankingSetAside(liveSetAside(standing), view, standingOpts) : null
+  }
+  /** A set-aside release as the walk's delivery, with `continuationReason` the reason it stands in. */
+  const setAsideDelivery = (/** @type {{ index: number }} */ proven, /** @type {string} */ continuationReason, /** @type {any} */ terminal) => {
     const attempt = attempts[proven.index]
     return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result: attempt.result, inspection: attempt.inspection,
       attempts, initialResult: firstResult ?? null, terminalResult: terminal ?? null, finalAttemptIndex: proven.index, continuationReason,
       sizeBandHold, privatelyAvailable }
+  }
+  /** The set-aside proven release as the walk's delivery, in place of the ending `continuationReason`; null when there is none. */
+  const provenDelivery = (/** @type {string} */ continuationReason, /** @type {any} */ terminal) => {
+    const proven = provenSetAside()
+    return proven ? setAsideDelivery(proven, continuationReason, terminal) : null
   }
   /** Releases refused as private_tracker_only: never delivered, but kept (hosts only, never the announce URL). */
   /** @type {any[]} */
@@ -849,14 +941,20 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     if (holdForStronger) heldBack = true
     // v18: nor is one weaker than a verified release nobody could count that stands.
     const holdForUncounted = sized.decision === 'accepted' && !holdForStronger && weakerThanUncounted(result)
-    const decision = holdForStronger || holdForUncounted ? 'unproven' : sized.decision
-    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : holdForUncounted ? STRONGER_RELEASE_UNCOUNTED : sized.reason
+    // v20: nor is one a proven set-aside release outranks; that release is delivered instead.
+    const outranked = healthOverSize && sized.decision === 'accepted' && !holdForStronger && !holdForUncounted
+      ? strongerSetAside(healthView(result, availability)) : null
+    const decision = holdForStronger || holdForUncounted || outranked ? 'unproven' : sized.decision
+    const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : holdForUncounted ? STRONGER_RELEASE_UNCOUNTED
+      : outranked ? STRONGER_SET_ASIDE : sized.reason
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
       ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
     if (attemptReason === 'private_tracker_only') {
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
       if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
     }
+    // The set-aside release that outranks this delivery is delivered in its place.
+    if (outranked) return setAsideDelivery(outranked, STRONGER_SET_ASIDE, null)
     if (holdForUncounted) {
       // Every later pick ranks below this one, so the walk stops and delivers the stronger uncounted release, as the end of the
       // walk would (a stronger proven set-aside release still comes first).
