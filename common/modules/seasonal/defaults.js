@@ -56,14 +56,14 @@ export const DEFAULT_SEASONAL = {
    * Download size to prefer when committing without the search modal, by per-episode band.
    *
    * Default `standard` steers away from huge remuxes / BD boxes while still taking a
-   * full-quality encode. Band ceilings are binary units calibrated for ~24-minute TV
-   * episodes (tiny 300 MiB, mini 500 MiB, standard 1.5 GiB; decimal 300 / 500 / 1500 MB until
-   * 2026-10-19) and scale with AniList `duration` (a 110-minute movie's "standard" is
-   * ~6.9 GiB, not 1.5 GiB) — otherwise every movie encode lands in `huge` and the preference
-   * finds nothing. The setting stores only the band's name, so the new ceilings reach every
-   * install with no migration: whoever kept the default (or chose `standard`) gets 1.5 GiB,
-   * and whoever chose another band, or no preference, keeps that choice, measured in the
-   * same binary units. A pack is judged by the bytes the streamed delivery downloads (the
+   * full-quality encode. Band ceilings are megabytes calibrated for ~24-minute TV episodes
+   * (tiny under 300 MB, mini under 500 MB, standard 1500 MB or below; `variety.js`
+   * `megabytes`, AutoGrab's units since 2026-10-31) and scale with AniList `duration` (a
+   * 110-minute movie's "standard" is ~6,900 MB, not 1500 MB) — otherwise every movie encode
+   * lands in `huge` and the preference finds nothing. The setting stores only the band's name,
+   * so the ceilings reach every install with no migration: whoever kept the default (or chose
+   * `standard`) gets 1500 MB, and whoever chose another band, or no preference, keeps that
+   * choice. A pack is judged by the bytes the streamed delivery downloads (the
    * episode's selected files plus every non-video file, which always downloads) when streamed
    * download is on; otherwise by its whole size per episode.
    * Applies to automatic AutoGrab *and* context-menu / library download actions
@@ -75,7 +75,8 @@ export const DEFAULT_SEASONAL = {
    * standing (SeaDex, the pinned group, a known group) and health, those at or under it are tried
    * first, then unknown sizes, then bigger ones, least overshoot first. A bigger release of higher
    * standing still comes before a smaller no-name one. Bands are in megabytes, standard inclusive
-   * (`variety.js`). NZB downloads above it are still never taken (the Usenet side is not yet changed). There is deliberately no
+   * (`variety.js`). An NZB is ordered the same way, by the files it would download (the selected
+   * episode files, read from the NZB, plus their PAR2 sets). There is deliberately no
    * separate on/off setting for that fallback: a new key here would change the canonical
    * benchmark settings and their digest. The picker's `oversizeFallback` call option covers
    * the places (discovery probes, historical replays) that need the strict refusal.

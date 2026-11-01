@@ -158,7 +158,7 @@ const REASONS = {
     label: 'No release could be proven',
     summary: 'Matching releases were found, but none of the ones AutoGrab could still take was proven to hold this episode before downloading, so nothing was downloaded.',
     steps: [
-      'AutoGrab only downloads a release once its listing or its files prove it is this exact episode. The releases left were ones it cannot check that way (Usenet downloads, which cannot skip unwanted files, or torrents without a usable hash).',
+      'AutoGrab only downloads a release once its listing or its files prove it is this exact episode. The releases left were ones it could not check that way (torrents without a usable hash, or Usenet posts whose file list could not be read).',
       'Open the search modal — the releases are all there, and you can start one yourself.'
     ]
   },
@@ -177,7 +177,7 @@ const REASONS = {
     label: 'Release cannot be checked',
     summary: 'A matching release is listed, but AutoGrab cannot check it before downloading, and every torrent it could check failed, so nothing was downloaded.',
     steps: [
-      'The release is a Usenet download or a torrent without a usable hash, so AutoGrab cannot confirm its files hold this exact episode before starting it. It tries again on the next check.',
+      'The release is a torrent without a usable hash, or a Usenet post whose file list could not be read, so AutoGrab cannot confirm its files hold this exact episode before starting it. It tries again on the next check.',
       'Open the search modal — the release is listed, and you can start it yourself.'
     ]
   },
@@ -186,7 +186,7 @@ const REASONS = {
     label: 'No usable release left',
     summary: 'The releases AutoGrab tried failed their delivery check, and the matches left could not be proven or checked, so nothing was downloaded.',
     steps: [
-      'A release fails when its torrent details could not be fetched, its swarm is measured dead, its files are not proven to be this exact episode, or it is unsafe. A raw or non-English release is not taken while English releases exist, and a Usenet download cannot skip unwanted files.',
+      'A release fails when its torrent details could not be fetched, its swarm is measured dead, its files are not proven to be this exact episode, or it is unsafe. A raw or non-English release is not taken while English releases exist.',
       'Open the search modal — every release is listed with its seeders, and you can start one yourself.'
     ]
   },
@@ -237,7 +237,7 @@ const REASONS = {
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   unread_delivery_unverified: {
     label: 'Usenet release not proven',
-    summary: 'The best release is a Usenet download, and its name does not prove it holds this exact episode. Nothing reads a Usenet download’s files before it starts, so AutoGrab did not take it.',
+    summary: 'The best release is a Usenet download, and neither its name nor the file list read from its NZB proves it holds this exact episode, so AutoGrab did not take it.',
     steps: [
       'AutoGrab keeps checking; a release whose name or files prove this episode is picked up on a later poll.',
       'Open the search modal — the Usenet release is listed there, and you can start it yourself if you know it is right.'
