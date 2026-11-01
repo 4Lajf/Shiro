@@ -11,6 +11,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { INDEXER_PRESETS, normalizeIndexerBase } from '@/modules/seasonal/grab/usenetIndexers.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
@@ -34,6 +35,26 @@
   let usenetHelpOpen = false
   let usenetSetupOpen = false
   let codecInfoOpen = false
+  /** The preset the next added indexer starts from ('' = a custom Newznab indexer). */
+  let newIndexerPreset = 'nzbfinder'
+
+  /** The user's Newznab indexers (`usenet.indexers`, usenetIndexers.js `userIndexers`): each a name, an https base, a key and caps. */
+  function setIndexers (/** @type {any[]} */ list) {
+    settings.seasonal.usenet = { ...settings.seasonal.usenet, indexers: list }
+    persist()
+  }
+  function addIndexer () {
+    const preset = INDEXER_PRESETS[newIndexerPreset]
+    setIndexers([...(settings.seasonal.usenet.indexers || []), preset
+      ? { preset: newIndexerPreset, name: preset.name, baseUrl: preset.base, apiKey: '', apiPerDay: preset.limits.api, nzbPerDay: preset.limits.nzb, enabled: true }
+      : { name: '', baseUrl: '', apiKey: '', apiPerDay: 100, nzbPerDay: 5, enabled: true }])
+  }
+  function updateIndexer (/** @type {number} */ index, /** @type {any} */ patch) {
+    setIndexers((settings.seasonal.usenet.indexers || []).map((entry, i) => i === index ? { ...entry, ...patch } : entry))
+  }
+  function removeIndexer (/** @type {number} */ index) {
+    setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
+  }
 
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
@@ -801,6 +822,43 @@
             <li>Also configure SABnzbd/NZBGet with your Usenet provider.</li>
           </ol>
         {/if}
+      </div>
+    </SettingCard>
+
+    <SettingCard title="Your Usenet indexers" description="Any Newznab indexer: its API base URL (https) and your own key. Each key is sent to its own indexer only. Shiru searches each by title in its anime category, counts its own use per UTC day and stops at 95% of the API requests and 90% of the NZB downloads you set (preset values are the free tier's published caps; raise them for a paid tier).">
+      <div class="d-flex flex-column gap-10 w-full">
+        {#each settings.seasonal.usenet.indexers || [] as entry, i (i)}
+          <div class="d-flex flex-wrap align-items-center gap-5">
+            <input type="text" class="form-control bg-dark w-150" placeholder="Name" value={entry.name || ''}
+              on:change={(e) => updateIndexer(i, { name: e.currentTarget.value.trim() })} />
+            <input type="url" class="form-control bg-dark w-250" placeholder="https://indexer.example" value={entry.baseUrl || ''}
+              on:change={(e) => updateIndexer(i, { baseUrl: e.currentTarget.value.trim() })} />
+            <input type="password" class="form-control bg-dark w-200" placeholder="API key" value={entry.apiKey || ''}
+              on:change={(e) => updateIndexer(i, { apiKey: e.currentTarget.value.trim() })} />
+            <input type="number" min="0" class="form-control bg-dark w-100" title="API requests per day" value={entry.apiPerDay ?? ''}
+              on:change={(e) => updateIndexer(i, { apiPerDay: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })} />
+            <input type="number" min="0" class="form-control bg-dark w-100" title="NZB downloads per day" value={entry.nzbPerDay ?? ''}
+              on:change={(e) => updateIndexer(i, { nzbPerDay: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })} />
+            <div class="custom-switch fit-content">
+              <input type="checkbox" id="seasonal-indexer-{i}" checked={entry.enabled !== false}
+                on:change={(e) => updateIndexer(i, { enabled: e.currentTarget.checked })} />
+              <label for="seasonal-indexer-{i}">{entry.enabled !== false ? 'On' : 'Off'}</label>
+            </div>
+            <button type="button" class="btn btn-sm fit-content" use:click={() => removeIndexer(i)}>Remove</button>
+            {#if !normalizeIndexerBase(entry.baseUrl)}
+              <span class="text-danger font-size-12">The base URL must be https.</span>
+            {/if}
+          </div>
+        {/each}
+        <div class="d-flex flex-wrap align-items-center gap-5">
+          <select class="form-control bg-dark w-200" bind:value={newIndexerPreset}>
+            {#each Object.entries(INDEXER_PRESETS) as [id, preset]}
+              <option value={id}>{preset.name}</option>
+            {/each}
+            <option value="">Other (Newznab)</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-primary fit-content" use:click={addIndexer}>Add indexer</button>
+        </div>
       </div>
     </SettingCard>
   {/if}
