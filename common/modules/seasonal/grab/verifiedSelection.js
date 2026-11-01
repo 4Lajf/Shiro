@@ -13,6 +13,7 @@ import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
 import { isUsenetIndexer } from './usenetIndexers.js'
+import { releaseIndexFacts } from './releaseIndexSearch.js'
 
 // v7: the picker it drives may now take a release above the size ceiling when nothing in band survives — the smallest live one, or one
 // within 1.25x of it for a named health reason (see oversizeHealthOverride in pick.js) — so attempts can carry sizeFallback. Each
@@ -586,9 +587,31 @@ export function privateTrackerOnlyOutcome (walk) {
     attempts.every(attempt => PRIVATE_ONLY_COMPANION_REASONS.includes(String(attempt?.reason)))
 }
 
-/** nyaa's answer on a candidate (`confirmExists`); a check that fails answers unknown. */
-async function existenceOf (confirmExists, item) {
-  try { return await confirmExists(item) } catch (error) { return { verdict: 'unknown', error: String(error?.message || error) } }
+/** How recent the release index's own nyaa check must be to stand in for one nyaa cannot answer now (its daily deletion checks). */
+export const RELEASE_INDEX_EXISTENCE_FRESH_MS = 24 * 3600 * 1000
+
+/**
+ * nyaa's answer on a candidate (`confirmExists`); a check that fails answers unknown. When nyaa cannot answer (down or slow), the
+ * release index's own check of the release stands in if it found it present within RELEASE_INDEX_EXISTENCE_FRESH_MS (owner
+ * 2026-11-01: the index's stored rows answer while nyaa is down; a release found deleted still fails closed, and the index never
+ * lists one). Its receipt says so (`vouchedBy`), and keeps nyaa's own failed answer.
+ */
+async function existenceOf (confirmExists, item, target = null) {
+  let receipt
+  try { receipt = await confirmExists(item) } catch (error) { receipt = { verdict: 'unknown', error: String(error?.message || error) } }
+  return target ? indexExistenceStandIn(receipt, releaseIndexFacts(target, candidateHash(item))?.existence) : receipt
+}
+
+/**
+ * The receipt the walk acts on: nyaa's own, unless nyaa could not answer (`unknown`) and the index's check (`{ status, checkedAt }`)
+ * found the release present within RELEASE_INDEX_EXISTENCE_FRESH_MS. Never turns a deleted or confirmed answer into anything else.
+ * @param {any} receipt @param {{ status?: string, checkedAt?: string } | null | undefined} indexCheck @param {number} [now]
+ */
+export function indexExistenceStandIn (receipt, indexCheck, now = Date.now()) {
+  if (receipt?.verdict !== 'unknown') return receipt
+  const at = Date.parse(indexCheck?.checkedAt || '')
+  if (indexCheck?.status !== 'present' || !Number.isFinite(at) || now - at > RELEASE_INDEX_EXISTENCE_FRESH_MS || at > now + 300000) return receipt
+  return { verdict: 'exists', vouchedBy: 'release-index', checkedAt: indexCheck.checkedAt, nyaa: receipt }
 }
 
 /**
@@ -736,7 +759,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     /** @type {any} */
     let existence = null
     if (confirmExists) {
-      existence = await existenceOf(confirmExists, result.item)
+      existence = await existenceOf(confirmExists, result.item, target)
       const gate = nyaaExistenceAttemptOutcome(existence)
       if (gate) {
         attempts.push({ result, inspection: null, decision: gate.decision, reason: gate.reason, availability: null, existence })
