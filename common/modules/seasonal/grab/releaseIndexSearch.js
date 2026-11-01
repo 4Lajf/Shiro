@@ -9,15 +9,44 @@
  * walk cannot prove is what the "Possibly inaccurate" section lists.
  *
  * The app connects the hosted index API here once it exists; until then nothing is connected and no row is added. The benchmark
- * connects a local snapshot of the same answers (`candidates` of SHIRU_RELEASE_INDEX_SNAPSHOT).
+ * connects a local snapshot of the same answers (`candidates` of SHIRU_RELEASE_INDEX_SNAPSHOT). The index's instant events
+ * (`releaseIndexEvents.js`) add their leads beside it (`addReleaseIndexCandidateSource`).
  */
 
 /** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, uploaded?: string | null }>) | null} */
 let source = null
 
+/** @type {Set<(target: any) => any[]>} */
+const extraSources = new Set()
+
 /** Connect (or, with null, disconnect) the source: `(target) => [{ btih, name, size, nyaa, uploaded }]`. */
 export function setReleaseIndexCandidateSource (fn) {
   source = typeof fn === 'function' ? fn : null
+}
+
+/**
+ * Add a source beside the main one (the index's instant events, `releaseIndexEvents.js`); its rows join the main source's and a
+ * failing one gives none. Returns the function that removes it.
+ * @param {(target: any) => any[]} fn
+ */
+export function addReleaseIndexCandidateSource (fn) {
+  if (typeof fn !== 'function') return () => {}
+  extraSources.add(fn)
+  return () => { extraSources.delete(fn) }
+}
+
+/** @param {any} target */
+function sourceRows (target) {
+  /** @type {any[]} */
+  const rows = []
+  for (const fn of [source, ...extraSources]) {
+    if (!fn) continue
+    try {
+      const got = fn(target)
+      if (Array.isArray(got)) rows.push(...got)
+    } catch {}
+  }
+  return rows
 }
 
 /**
@@ -28,13 +57,8 @@ export function setReleaseIndexCandidateSource (fn) {
  * @returns {import('./types.js').NyaaItem[]}
  */
 export function releaseIndexSearchRows (target) {
-  if (!source || !target) return []
-  let rows
-  try {
-    rows = source(target)
-  } catch {
-    return []
-  }
+  if ((!source && !extraSources.size) || !target) return []
+  const rows = sourceRows(target)
   /** @type {import('./types.js').NyaaItem[]} */
   const out = []
   for (const row of Array.isArray(rows) ? rows : []) {
