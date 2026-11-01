@@ -831,7 +831,7 @@ console.log('An oversized release whose delivery-time count is live but below th
       const uncheckedCopy = copyOf(unchecked.walk)
       assert.equal(uncheckedCopy.code, 'size_band_held_unchecked', name)
       assert.doesNotMatch(uncheckedCopy.info.summary, /was tried/, name)
-      assert.match(uncheckedCopy.text, /Usenet download or a torrent without a usable hash/, name)
+      assert.match(uncheckedCopy.text, /a torrent without a usable hash, or a Usenet post whose file list could not be read/, name)
     }
     // v13: the timed-out torrent's hold expires, but the in-band NZB still holds the band (the probe), so the
     // oversized torrent is never inspected and the copy is the unchecked one ("every torrent it could check failed").
