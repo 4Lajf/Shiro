@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import { hashProvenFileIndex, hashProvenRow, releaseIndexProofs, setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { episodeTitleProof, isDeliveryVideoPath, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { rowProof } from './pick.js'
+import { ADULT_TRACKER_UNPROVEN, rowProof } from './pick.js'
+import { judgeRelease } from './identity.js'
+import { parseReleaseTitle, applyIndexerMetadata } from '../../anime/anitomyParse.js'
 
 const hash = 'a'.repeat(40)
 const other = 'b'.repeat(40)
@@ -69,3 +71,37 @@ assert.equal(episodeTitleProof('[Grp] Example Saga - 07 - Example Saga Returns [
   { ...target, episodeTitles: { own: ['examplesagareturns'], other: [] } }), false, 'a title a work\'s name holds')
 assert.equal(rowProof({ title: '[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv', infoHash: other }, target), 'title')
 console.log('PASS episode-title proof: the episode\'s own title settles the episode once a name settled the work')
+
+// Only the hash proof lifts the adult-tracker refusal (owner spec audit item 2, Kokuhaku): the same title-proven row found on sukebei
+// for a work AniList marks neither adult nor Hentai is refused (`ADULT_TRACKER_UNPROVEN`); the release index proving its hash admits it
+// there. (The modal's own listing, the contradiction alone, is the separate modal-strictness item.)
+{
+  const plain = { ...target, mediaIsAdult: false, mediaGenres: ['Drama'] }
+  const line = '[Grp] Example Saga - 07 - A Message from the Unknown [480p].mkv'
+  const judge = async (item, t, opts) => judgeRelease(item, t, applyIndexerMetadata(await parseReleaseTitle(item.title), item), opts)
+  const onNyaa = await judge({ title: line, infoHash: other, host: 'nyaa' }, plain, { proof: true })
+  assert.equal(onNyaa.ok, true, 'on nyaa the title proof stands')
+  for (const where of [{ host: 'sukebei' }, { host: 'nyaa', guid: 'https://sukebei.nyaa.si/view/1' }]) {
+    const item = { title: line, infoHash: other, ...where }
+    assert.equal(rowProof(item, plain), 'title', 'the proof itself still reads')
+    const judged = await judge(item, plain, { proof: true })
+    assert.equal(judged.ok, false, JSON.stringify(where))
+    assert.equal(judged.reason, ADULT_TRACKER_UNPROVEN)
+    // A row the name refuses outright (another episode's number) is not admitted on sukebei by its title either.
+    const renumbered = await judge({ ...item, title: line.replace(' - 07 - ', ' - 05 - ') }, plain, { proof: true })
+    assert.equal(renumbered.ok, false)
+    // A work AniList marks adult (or Hentai) keeps the title proof there.
+    for (const adult of [{ mediaIsAdult: true }, { mediaGenres: ['Hentai'] }]) {
+      assert.equal((await judge(item, { ...plain, ...adult }, { proof: true })).ok, true, JSON.stringify(adult))
+    }
+  }
+  setReleaseIndexProofSource((t) => t === plain ? [{ btih: other, file: line, size: null }] : [])
+  try {
+    const judged = await judge({ title: line, infoHash: other, host: 'sukebei' }, plain, { proof: true })
+    assert.equal(judged.ok, true)
+    assert.equal(judged.proof, 'hash')
+  } finally {
+    setReleaseIndexProofSource(null)
+  }
+}
+console.log('PASS adult tracker: only the release index\'s hash proof lifts its refusal; a title proof never does')
