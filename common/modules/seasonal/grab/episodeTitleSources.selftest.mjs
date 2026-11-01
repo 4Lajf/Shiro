@@ -20,6 +20,10 @@ const mal = parseMalEpisodeList(malRow(1, 'Asteroid Blues', 'Asteroid Blues&nbsp
 assert.deepEqual(mal.episodes, { 1: ['Asteroid Blues'], 2: ['Stray Dog Strut', 'Nora Inu no Strut'] })
 assert.equal(mal.hasNext, true)
 assert.equal(parseMalEpisodeList('<html></html>', 100).hasNext, false)
+// A row with a badge before its title link (`Yuru Camp△ Season 2 Specials`: `Filler` beside `Mystery Camp`).
+const badged = '<td class="episode-number nowrap" data-raw="1">1</td><td class="episode-video nowrap"></td>' +
+  '<td class="episode-title fs12"><span class="fl-r di-ib pr4 icon-episode-type-bg">Filler</span><a href="https://myanimelist.net/anime/49026/x/episode/1" class="fl-l fw-b ">Mystery Camp</a>\n</td>'
+assert.deepEqual(parseMalEpisodeList(badged).episodes, { 1: ['Mystery Camp'] })
 
 // 2. robots.txt as MyAnimeList serves it (2026-11-01): the episode pages are open to every agent; a named AI crawler's group and a
 // disallowed path are not this agent's.

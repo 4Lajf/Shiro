@@ -44,7 +44,8 @@ const entity = (text) => String(text).replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|
 
 /**
  * A MyAnimeList episode list page (`/anime/<id>/_/episode`): each row's English title and its romanized one (the native title
- * in brackets after it is dropped). The page lists 100 episodes; another page follows when it links `episode?offset=<offset+100>`.
+ * in brackets after it is dropped); a row may carry a badge (`Filler`, `Recap`) before its title link. The page lists 100 episodes;
+ * another page follows when it links `episode?offset=<offset+100>`.
  * @param {string} html
  * @param {number} [offset]
  * @returns {{ episodes: Record<string, string[]>, hasNext: boolean }}
@@ -52,7 +53,7 @@ const entity = (text) => String(text).replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|
 export function parseMalEpisodeList (html, offset = 0) {
   /** @type {Record<string, string[]>} */
   const episodes = {}
-  const row = /<td class="episode-number[^"]*" data-raw="(\d+)">[\s\S]*?<td class="episode-title[^"]*">\s*<a [^>]*>([\s\S]*?)<\/a>(?:\s*<br>\s*<span class="di-ib">([\s\S]*?)<\/span>)?/g
+  const row = /<td class="episode-number[^"]*" data-raw="(\d+)">[\s\S]*?<td class="episode-title[^"]*">(?:\s*<span [^>]*>[^<]*<\/span>)*\s*<a [^>]*>([\s\S]*?)<\/a>(?:\s*<br>\s*<span class="di-ib">([\s\S]*?)<\/span>)?/g
   for (const [, number, english, alternate] of String(html || '').matchAll(row)) {
     const romanized = entity(alternate || '').replace(/\s+/g, ' ').replace(/\s*\([^()]*\)\s*$/, '').trim()
     const titles = [entity(english).trim(), romanized].filter(Boolean)
