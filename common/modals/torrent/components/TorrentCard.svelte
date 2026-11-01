@@ -45,7 +45,7 @@
   /**
    * The technical terms in one fixed order (resolution, source, service, video, audio, language), each once, with its colour.
    * @param {Array<{ key?: string, term: { text: string, color?: string } }> | null | undefined} termObjects
-   * @param {{ drop?: string }} [opts] a term another chip already says (the "Blu-ray pick" section drops "Blu-ray")
+   * @param {{ drop?: string }} [opts] a term another chip already says (the "Blu-ray" section drops the "Blu-ray" term)
    */
   export function orderedTerms (termObjects, opts = {}) {
     const seen = new Set()
@@ -807,8 +807,8 @@
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
                is placed here, warnings, then the release's technical terms (`orderedTerms`). A label that would repeat another
-               is left out: the SeaDex chip says what the ladder's "SeaDex" would, "Fansub pick" what "Fansub" would, "Blu-ray
-               pick" what the Blu-ray term would, and LAST USED / PINNED beside the group what "Recently selected" would.
+               is left out: the Curated chip says what the ladder's "SeaDex" would, the "Fansub" section what the Fansub chip
+               would, the "Blu-ray" section what the Blu-ray term would, and LAST USED / PINNED beside the group what "Recently selected" would.
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
                SeaDex chip never meet on one card. -->
           {#if reason?.badge}
@@ -824,7 +824,7 @@
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}' title='Why this release is placed here'>{sectionLabel}</div>
           {/if}
           {#if result.seadex}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge' class:seadex-badge-best={result.seadexBest} title={result.seadexBest ? 'SeaDex lists this as the best release' : 'SeaDex lists this as an alternative'}>{result.seadexBest ? 'SeaDex best' : 'SeaDex alt'}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge' class:seadex-badge-best={result.seadexBest} title={result.seadexBest ? 'SeaDex best' : 'SeaDex alt'}>{result.seadexBest ? 'Curated Best' : 'Curated Alt'}</div>
           {/if}
           {#if isFansub && result.ladderSection !== 'fansub'}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-fansub' title='{groupName} is on the fansub list (fansubdb archive)'>Fansub</div>

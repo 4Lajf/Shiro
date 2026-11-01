@@ -479,8 +479,9 @@ export function scrapeableHash (row) {
 export const LADDER_SECTION_LABELS = Object.freeze({
   recent: 'Recently selected',
   seadex: 'SeaDex',
-  fansub: 'Fansub pick',
-  disc: 'Blu-ray pick',
+  // Owner 2026-11-01: "make it only fansub, blu-ray".
+  fansub: 'Fansub',
+  disc: 'Blu-ray',
   ripper: 'Simulcast pick'
 })
 
