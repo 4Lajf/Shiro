@@ -13,7 +13,7 @@ import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { tryPriorEpisodeProbe } from './priorProbe.js'
 import { cascadeSearch, searchIndexerHash } from './cascadeSearch.js'
-import { hashIndexers, nzbApiKeyFor } from './usenetIndexers.js'
+import { hashIndexers, nzbFetchAuth } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
@@ -721,7 +721,7 @@ async function processTargetBody (target, settings, opts, stats) {
   const fetchNzbManifest = async (/** @type {any} */ item) => {
     const nzbUrl = item.nzbUrl || item.link
     // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.
-    const res = await SEASONAL.nzbManifest({ nzbUrl, apikey: nzbApiKeyFor(nzbUrl, settings.usenet) || undefined, name: item.title })
+    const res = await SEASONAL.nzbManifest({ nzbUrl, ...nzbFetchAuth(nzbUrl, settings.usenet), name: item.title })
     return res?.ok ? res.manifest : null
   }
   // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check

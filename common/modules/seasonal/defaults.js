@@ -144,6 +144,11 @@ export const DEFAULT_SEASONAL = {
     // aniNZB is retired (it no longer answers, 2026-10-31): never asked, whatever this says. Kept so saved settings still read.
     aninzb: false,
     /**
+     * The user's own Newznab indexers (grab/usenetIndexers.js `userIndexers`): `{ preset?, name, baseUrl, apiKey, apiPerDay,
+     * nzbPerDay, enabled }`. Each key goes to its own https base only; each indexer's daily use is counted and stopped below its caps.
+     */
+    indexers: [],
+    /**
      * NNTP account for the built-in downloader.
      *
      * Separate from the indexers above, and easy to conflate: ameNZB and aniNZB tell us

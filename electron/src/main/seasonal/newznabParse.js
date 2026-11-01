@@ -1,4 +1,4 @@
-import { stripApiKey } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
+import { stripApiKey, parseApiLimits } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
 /**
  * Pure Newznab response parsing (ameNZB).
@@ -96,14 +96,20 @@ export { AMENZB_BASE, ANINZB_BASE } from '../../../../common/modules/seasonal/gr
 
 /**
  * Build the Newznab search URL for a target. Shared so the harness cannot drift from
- * what the app actually requests.
- * @param {{ baseUrl: string, apikey?: string, q?: string, infoHash?: string, animeId?: number, cat?: string }} opts
+ * what the app actually requests. `t` picks the function (`search` by default; `caps`
+ * asks only for the indexer's capabilities).
+ * @param {{ baseUrl: string, apikey?: string, q?: string, infoHash?: string, animeId?: number, cat?: string, t?: string, limit?: number }} opts
  * @returns {string} empty when the options carry no searchable key
  */
 export function newznabSearchUrl (opts) {
   const base = String(opts.baseUrl || '').replace(/\/$/, '')
   if (!base) return ''
-  const params = new URLSearchParams({ t: 'search', o: 'xml' })
+  if (opts.t === 'caps') {
+    const params = new URLSearchParams({ t: 'caps', o: 'xml' })
+    if (opts.apikey) params.set('apikey', opts.apikey)
+    return `${base}/api?${params}`
+  }
+  const params = new URLSearchParams({ t: opts.t === 'tvsearch' || opts.t === 'movie' ? opts.t : 'search', o: 'xml' })
   if (opts.apikey) params.set('apikey', opts.apikey)
   if (opts.infoHash) {
     params.set('info_hash', opts.infoHash)
@@ -116,5 +122,45 @@ export function newznabSearchUrl (opts) {
     return ''
   }
   if (opts.cat) params.set('cat', opts.cat)
+  if (Number(opts.limit) > 0) params.set('limit', String(Math.floor(Number(opts.limit))))
   return `${base}/api?${params}`
+}
+
+/** @param {string} attrs @param {string} name */
+function attrOf (attrs, name) {
+  const m = new RegExp(`\\b${name}="([^"]*)"`, 'i').exec(attrs)
+  return m ? m[1] : null
+}
+
+/**
+ * An indexer's capabilities (`t=caps`): its result limits, which search functions it serves and with which parameters, its
+ * categories (and which one is anime), and the daily caps it states for the key, if any (`parseApiLimits`). null for an answer that
+ * is not caps (an error page, an error code).
+ * @param {string} xml
+ * @returns {null | { limits: { max: number | null, default: number | null }, searching: Record<string, { available: boolean, params: string[] }>,
+ *   categories: Array<{ id: string, name: string }>, animeCategory: string | null, apilimits: any }}
+ */
+export function parseNewznabCaps (xml) {
+  const text = String(xml || '')
+  if (!/<caps\b/i.test(text)) return null
+  const limitsTag = /<limits\b([^>]*)\/?>/i.exec(text)?.[1] || ''
+  const num = (/** @type {string} */ name) => {
+    const value = attrOf(limitsTag, name)
+    return value != null && /^\d+$/.test(value) ? Number(value) : null
+  }
+  /** @type {Record<string, { available: boolean, params: string[] }>} */
+  const searching = {}
+  const block = /<searching>([\s\S]*?)<\/searching>/i.exec(text)?.[1] || ''
+  for (const m of block.matchAll(/<([\w-]+)\b([^>]*?)\/?>/g)) {
+    searching[m[1]] = {
+      available: attrOf(m[2], 'available') === 'yes',
+      params: String(attrOf(m[2], 'supportedParams') || '').split(',').map((p) => p.trim()).filter(Boolean)
+    }
+  }
+  const listed = (/** @type {RegExp} */ re) => [...text.matchAll(re)]
+    .map((m) => ({ id: attrOf(m[1], 'id') || '', name: decodeXmlText(attrOf(m[1], 'name') || '') })).filter((c) => c.id)
+  const categories = [...listed(/<category\b([^>]*)>/gi), ...listed(/<subcat\b([^>]*?)\/?>/gi)]
+  const anime = categories.find((c) => /\banime\b/i.test(c.name) && /^\d{4}$/.test(c.id)) || categories.find((c) => /\banime\b/i.test(c.name))
+  return { limits: { max: num('max'), default: num('default') }, searching, categories, animeCategory: anime ? anime.id : null,
+    apilimits: parseApiLimits(text) }
 }

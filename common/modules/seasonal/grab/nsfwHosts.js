@@ -7,7 +7,7 @@
  */
 
 /**
- * @typedef {'seadex' | 'animetosho' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb'} HostId
+ * @typedef {'seadex' | 'animetosho' | 'nyaa' | 'sukebei' | 'amenzb' | 'aninzb' | 'newznab'} HostId
  */
 
 /**
@@ -39,7 +39,8 @@ export function classifyNsfwMode (media, settings) {
  *   anidbEid?: number | null,
  *   usenetOn?: boolean,
  *   amenzbKey?: string,
- *   aninzbOn?: boolean
+ *   aninzbOn?: boolean,
+ *   newznabIndexers?: number
  * }} opts
  * @returns {{ hosts: HostId[], skipped: Array<{ host: HostId, reason: string }> }}
  */
@@ -51,7 +52,8 @@ export function hostsFor (opts) {
     anidbEid,
     usenetOn = false,
     amenzbKey = '',
-    aninzbOn = true
+    aninzbOn = true,
+    newznabIndexers = 0
   } = opts
 
   /** @type {HostId[]} */
@@ -106,6 +108,9 @@ export function hostsFor (opts) {
     else skip('amenzb', 'missing_api_key')
     skip('aninzb', aninzbOn ? 'retired' : 'disabled')
   }
+  // The user's own Newznab indexers (usenetIndexers.js `userIndexers`): one host, asked only with Usenet on and one set up. Nothing is
+  // recorded without one, so a run with none lists exactly the hosts it always did.
+  if (usenetOn && newznabIndexers > 0) add('newznab')
 
   return { hosts, skipped }
 }
@@ -124,7 +129,8 @@ export const HOST_LABELS = {
   nyaa: 'Nyaa',
   sukebei: 'Sukebei',
   amenzb: 'ameNZB',
-  aninzb: 'aniNZB'
+  aninzb: 'aniNZB',
+  newznab: 'Usenet indexers'
 }
 
 /** @param {string} host */
@@ -140,7 +146,7 @@ export function hostsInWave (hosts, wave) {
   /** @type {Record<'A' | 'C', HostId[]>} */
   const map = {
     // Primary ID hosts.
-    A: ['seadex', 'animetosho', 'amenzb', 'aninzb'],
+    A: ['seadex', 'animetosho', 'amenzb', 'aninzb', 'newznab'],
     C: ['nyaa', 'sukebei']
   }
   const allow = new Set(map[wave])
