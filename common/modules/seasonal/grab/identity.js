@@ -11,13 +11,14 @@
  *
  * Seasons (`seasonEvidence`): the target's AniList season is the one its own catalog names declare, else its place after its
  * serial prequels (`targetInstallment` without a frozen hint); TVDB's season for the key (ani.zip, `mappedSeason`) is an accepted
- * alternate, never the season by itself. The gates still read the target's `seasonHint` (title, then ani.zip); where that and
- * the AniList season differ the stricter reading stands, and `globalThis.__shiruIdentityTrace` (an array, set by the replay
+ * alternate, never the season by itself. The gates read the target's `seasonHint` (`resolveSeasonHint`: the title, then ani.zip, except
+ * that an entry with no serial prequel in AniList's chain is season 1 whatever season TVDB files it under); where that and the AniList
+ * season still differ the stricter reading stands, and `globalThis.__shiruIdentityTrace` (an array, set by the replay
  * harness) records every row the two matchers or the two season sources read differently, so a looser rule is adopted only
  * on a measured replay.
  */
 import { resolveReleaseToTarget } from './resolve.js'
-import { listingContradiction, listingRefusal, rowProof } from './pick.js'
+import { ADULT_TRACKER_UNPROVEN, adultTrackerUnproven, listingContradiction, listingRefusal, rowProof } from './pick.js'
 import { targetInstallment, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { declaredSeasonFromMediaTitle, seasonTokenFromReleaseTitle } from './titleNormalize.js'
 
@@ -82,7 +83,8 @@ export function resolveOptionsFor (item) {
  * `listing`: which of the listing verifier's answers refuses a row the resolver admitted. `'refusal'` (unattended delivery: the
  * picker, the ladder's stop test, the foreign fallback) is the contradiction plus what an unread delivery or an adult-tracker row
  * must prove (`listingRefusal`); `'contradiction'` (the modal, where the user chooses) is the contradiction alone. `proof`: a row's
- * proof outside its name (`rowProof`) admits it whatever the name says, as the picker does.
+ * proof outside its name (`rowProof`) admits it whatever the name says, as the picker does, except an unproven adult-tracker row
+ * (`adultTrackerUnproven`), which only a hash proof admits.
  *
  * @param {any} item the search row
  * @param {any} target
@@ -103,6 +105,9 @@ export async function judgeRelease (item, target, parsed, opts = {}) {
   // The proof rides on every row that has one (the picker ranks by it); it admits only the rows the name refuses.
   const proof = opts.proof ? rowProof(item, target) : null
   if (!refusal) return { ok: true, episode: resolved.episode, reason: null, ...(proof ? { proof } : {}), resolved }
+  // Only the release index's hash lifts the adult-tracker refusal (`adultTrackerUnproven`): a SeaDex or episode-title proof never
+  // admits an unproven adult-tracker row, whichever reading refused it.
+  if (proof && proof !== 'hash' && adultTrackerUnproven(item, target)) return { ok: false, reason: ADULT_TRACKER_UNPROVEN, resolved }
   if (proof) return { ok: true, episode: Number(target?.nextEpisode) || 1, reason: null, proof, resolved: { ...resolved, ok: true, episode: Number(target?.nextEpisode) || 1, proof } }
   return { ok: false, reason: refusal, resolved }
 }

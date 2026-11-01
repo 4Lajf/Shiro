@@ -314,12 +314,18 @@ const manifestProof = (title, target, manifest) => verifyBenchmarkTorrentManifes
   const named = media({ title: { romaji: 'Example Saga (2014)', english: 'Example Saga Series 2' }, synonyms: ['Example Saga Season 2'] })
   assert.notEqual(resolveSeasonHint(named, mappings, 71), 2)
   assert.equal(resolveSeasonHint(named, mappings, 3), 1)
-  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Zero' }, synonyms: [] }), mappings, 71), 2,
-    'an unnumbered sequel does not contradict TVDB')
-  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Season 3' }, synonyms: [] }), mappings, 71), 2,
-    'a sequel numbered above the hint does not contradict it')
-  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Other Story Season 2' }, synonyms: [] }), mappings, 71), 2,
-    'another name does not contradict it')
+  // Owner spec E4: with no serial prequel the entry is AniList's first installment, so season 1 whatever its sequel is called; TVDB's
+  // split (season 2 for episode 71) stays the target's `mappedSeason`, an accepted alternate. Until 7fa8ddbd these read TVDB's 2.
+  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Zero' }, synonyms: [] }), mappings, 71), 1,
+    'an unnumbered sequel: AniList\'s first installment')
+  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Example Saga Season 3' }, synonyms: [] }), mappings, 71), 1,
+    'a sequel numbered above the hint: AniList\'s first installment')
+  assert.equal(resolveSeasonHint(media({ title: { romaji: 'Other Story Season 2' }, synonyms: [] }), mappings, 71), 1,
+    'another name: AniList\'s first installment')
+  // With a serial prequel AniList's chain names no season, and TVDB's split stands as before.
+  const followed = media({ title: { romaji: 'Example Saga Zero' }, synonyms: [] })
+  followed.relations.edges.push({ relationType: 'PREQUEL', node: { id: 9, type: 'ANIME', format: 'TV', title: { romaji: 'Example Saga Origins' } } })
+  assert.equal(resolveSeasonHint(followed, mappings, 71), 2, 'a serial prequel: TVDB\'s split stands')
 }
 
 // ---- review round 6 (strict-title-v29 / strict-file-v36 / audit-target-v21) ----------------------

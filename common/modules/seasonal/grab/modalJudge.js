@@ -14,6 +14,7 @@ import { sortEngineFromSettings, computeRankScore } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { normalizeTorrentId } from './torrentId.js'
 import { judgeRelease } from './identity.js'
+import { ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
@@ -42,9 +43,10 @@ const ALWAYS_SURFACED_REJECT = 'derivative_work'
  * share one judgement, and the modal hides a release only when that judgement says wrong show or wrong episode (owner,
  * 2026-10-31); these go to the "Possibly inaccurate" section, uncapped, like AutoGrab's own unproven refusals. Every other
  * refusal is a judgement: the resolver's `no_match` / `wrong_episode` / `wrong_season` / `wrong_sibling`, and every listing
- * conflict (`listingContradiction`, the verifier's contradicted verdict).
+ * conflict (`listingContradiction`, the verifier's contradicted verdict). Undecided: a name shared with a related work, an
+ * adult-tracker row a non-adult target cannot prove, and an NZB whose delivered files nothing can read (`listingRefusal`).
  */
-export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias'])
+export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias', ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED])
 
 
 
@@ -71,7 +73,7 @@ export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias'])
  * section whatever this judge makes of them, so they are never ranked or crowned. A refused
  * release the search did not return this time is listed from the record itself.
  *
- * @param {{ usenetOn?: boolean, lastPlayedGroup?: string, preferredGroup?: string, logContext?: { mediaId?: number, episode?: number }, unproven?: any[] }} [opts]
+ * @param {{ usenetOn?: boolean, lastPlayedGroup?: string, lastPlayedLine?: import('./releaseLine.js').ReleaseLine | null, preferredGroup?: string, logContext?: { mediaId?: number, episode?: number }, unproven?: any[] }} [opts]
  * @returns {Promise<import('../../../../extensions').TorrentResult[]>}
  */
 export async function judgeModalResults (sourceItems, target, settings, opts = {}) {
@@ -146,10 +148,11 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       return { item, reject: 'parse' }
     }
 
-    // The one identity judgement the picker asks (`judgeRelease`), with the listing's contradiction alone (the user chooses
-    // here), and the picker's proof outside the name (`rowProof`: the release index, SeaDex's listing of the target's own id, a
-    // file spelling the episode's title), which admits a row its name refuses as the target's episode.
-    const resolved = await judgeRelease(item, target, parsed, { listing: 'contradiction', gate: 'modal', proof: true })
+    // The one identity judgement the picker asks (`judgeRelease`), at the picker's strictness: the listing's whole refusal (an
+    // adult-tracker row a non-adult target cannot prove, an NZB whose delivery nothing can read), with the app's AutoGrab
+    // readings of what the NZB screen fetches before delivery (client.js), and the picker's proof outside the name (`rowProof`).
+    // A refusal that leaves identity undecided is shown, not hidden (`MODAL_IDENTITY_UNPROVEN`).
+    const resolved = await judgeRelease(item, target, parsed, { listing: 'refusal', filesPending: true, manifestPending: true, gate: 'modal', proof: true })
     if (!resolved.ok) {
       return { item, parsed, reject: resolved.reason || 'no_match' }
     }
@@ -211,7 +214,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   // The group affinity has to be applied here too, not only in the component that
   // re-sorts afterwards: `bestPref` below crowns the "Best Release" badge, and a badge
   // chosen by different rules than the list lands on a row that is not at the top.
-  const rankOpts = { trustedFirst, sortEngine: engine, settings, target, lastPlayedGroup: opts.lastPlayedGroup, preferredGroup: opts.preferredGroup }
+  const rankOpts = { trustedFirst, sortEngine: engine, settings, target, lastPlayedGroup: opts.lastPlayedGroup, lastPlayedLine: opts.lastPlayedLine || null, preferredGroup: opts.preferredGroup }
 
   /**
    * "Best Release" badge = the Sort Engine's winner *among the releases that are not

@@ -123,6 +123,9 @@
   function rankGroupsFor (mediaId) {
     return {
       lastPlayedGroup: lastGroupFor(mediaId)?.group || '',
+      // The rest of the line it was taken in (`releaseLine.js`): inside that group the order is AutoGrab's continuity, so the
+      // "Recently selected" row is the release AutoGrab would take next.
+      lastPlayedLine: lastLineFor(mediaId),
       preferredGroup: settings.value?.seasonal?.perShow?.[mediaId]?.preferredGroup || ''
     }
   }
@@ -350,12 +353,11 @@
      * two answer different questions: the badge says which is best, the order says what your
      * options are.
      *
-     * The crowned row is no longer force-pinned into the head. It was, because the release
-     * AutoGrab would take was frequently nowhere near the top — outside the visible ten on 8
-     * of 30 shows measured. The ladder retires that problem rather than patching it: AutoGrab
-     * runs this same arrangement and takes row 1, so its pick is the top row by construction.
-     * Keeping the pin would also have inserted a seventh, unnamed section into a list whose
-     * whole point is that every position has a stated reason.
+     * The crowned row is not force-pinned into the head: that would insert an unnamed section
+     * into a list whose whole point is that every position has a stated reason. AutoGrab ranks
+     * the same pool with its own picker; the release it would take next for a show already
+     * taken in a group heads section 1 ("Recently selected"), because both order that group by
+     * the line the show was taken in (`releaseLine.js`).
      *
      * Only in the score-ordered modes. "Smallest", "Newest" and friends are explicit
      * requests for one axis, and reordering those would ignore what the user asked for.
@@ -474,9 +476,11 @@
     rememberGroup,
     clearGroup,
     lastGroupFor,
+    lastLineFor,
     effectivePreferredGroup,
     groupAffinityVersion
   } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { releaseLineOf } from '@/modules/seasonal/grab/releaseLine.js'
 
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
   export let search
@@ -1150,7 +1154,7 @@
     }
     $currentMedia = search
     $currentMedia.accuracy = result.accuracy
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode)
+    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     add(result.link, { media: search?.media, episode: search?.episode }, result.hash)
@@ -1170,7 +1174,7 @@
       return
     }
     if (!result?.link) return
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode)
+    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     stage(result.link, { media: search?.media, episode: search?.episode }, result.hash)
@@ -1215,7 +1219,7 @@
         direct = { ok: false, reason: 'transport', detail: e?.message || String(e) }
       }
       if (direct?.ok) {
-        rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode)
+        rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
         toast.success('Downloaded', { description: 'Direct from Usenet — no seeders needed.' })
         close()
         return
@@ -1754,7 +1758,11 @@
       </button>
       {#if viewForeign}
         <p class='text-muted font-size-12 px-20 mb-10'>
-          No English release was found for this episode. These are <strong>not English</strong> &mdash; they are raw broadcasts or subtitled in another language, shown only so something is available. Check the badge before downloading.
+          {#if queryResults?.results?.length}
+            These releases show evidence of having no English subtitles (another language's code, or a raw broadcast), so they are kept apart from the list above. Check the badge before downloading.
+          {:else}
+            No English release was found for this episode. These are <strong>not English</strong> &mdash; they are raw broadcasts or subtitled in another language, shown only so something is available. Check the badge before downloading.
+          {/if}
         </p>
         {#each filterResults(lookupForeign, searchText) as result}
           <div class='foreign-row'>

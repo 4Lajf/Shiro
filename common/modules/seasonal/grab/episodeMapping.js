@@ -102,6 +102,20 @@ function broadcastSlots (numbers) {
 }
 
 /**
+ * True when AniList's chain makes the entry a first season: its relations are known and it follows no anime work at all, no prequel
+ * of any format and no parent. Only direct edges are known here, and a chain often runs through a film or an OVA (`Initial D FOURTH
+ * STAGE` after the `Third Stage` film, `Genshiken 2` after its OVA), so a non-serial prequel leaves the season to TVDB as before.
+ * Unknown relations decide nothing.
+ * @param {any} media
+ */
+function anilistFirstInstallment (media) {
+  const edges = media?.relations?.edges
+  if (!Array.isArray(edges)) return false
+  return !edges.some((edge) => ['PREQUEL', 'PARENT'].includes(edge?.relationType) &&
+    (edge.node?.type == null || String(edge.node.type).toUpperCase() === 'ANIME'))
+}
+
+/**
  * Resolve the scene-facing season number for either search entry point.
  *
  * Ani.zip can count intervening specials and films as seasons. Title-declared seasons
@@ -152,7 +166,14 @@ export function resolveSeasonHint (media, mappings, episode) {
       const season = declaredSeasonFromMediaTitle(title || '') || stripSeasonWords(title || '').season
       return season > 0 && season <= fromMap && heads.has(foldAlnum(stripSeasonWords(title).body))
     }))
-  if (fromMap && !mapContradicted) return fromMap
+  // AniList's season where TVDB's differs (owner spec E4): a run TVDB cuts into seasons (its first key TVDB's season 1, a later key
+  // season N) is season 1 throughout when the entry follows no anime work in AniList's chain. TVDB's number stays the target's
+  // `mappedSeason`. An entry TVDB files under a later season from its first key on (a spin-off or a sequel AniList links only as a
+  // side story: `Saint Beast` (2007), `Danganronpa 3`) keeps TVDB's season: groups number those by it, and the replay
+  // (season-ctl-7fa8ddbd vs season-dbfb5e7b) refused `[izu] Saint Beast ... Season 02` under AniList's 1.
+  if (fromMap && !mapContradicted) {
+    return fromMap > 1 && seasonHintFromMappings(mappings, 1) === 1 && anilistFirstInstallment(media) ? 1 : fromMap
+  }
   if (fromTitle) return fromTitle
   const trailing = seasonHintFromTrailingDigit(media)
   if (trailing) return trailing

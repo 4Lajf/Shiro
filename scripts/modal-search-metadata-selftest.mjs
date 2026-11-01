@@ -52,6 +52,7 @@ const context = {
   releaseIndexNameOnlyAnswers: () => [],
   addCatalogAliases: target => target,
   lastGroupFor: () => null,
+  lastLineFor: () => null,
   effectivePreferredGroup: () => '',
   judgeModalResults: rows => rows,
   cascadeSearch: async target => ({
