@@ -126,7 +126,8 @@ const {
   isUnansweredOutcome,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
-const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus, SERVED_RETRY_POLICY } = await import('../../scripts/strict-transport-v11.mjs')
+const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus, SERVED_RETRY_POLICY,
+  STRICT_TRACKER_ATTEMPT_MS: STRICT_TRACKER_ATTEMPT_CAP_MS } = await import('../../scripts/strict-transport-v11.mjs')
 const {
   STRICT_REEXECUTION_VERSION,
   announceScrapeStoreRequest,
@@ -581,7 +582,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // weaker delivery when it is clearly higher on standing or trust or clearly healthier (`healthOverSize`; owner 2026-11-01).
 // v69: v67 with no source outage holding the pick (owner 2026-11-01).
 // v73: v69 + v68 (walk v20, `healthOverSize`: every proven set-aside release competes with a weaker delivery).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v73'
+// v74 (seeder-checks): v73 where no tracker scrape is a wait: a wall-clock deadline per tracker check and a breaker that skips a
+// tracker that keeps missing it (scripts/strict-transport-v11.mjs `STRICT_TRACKER_DEADLINE_MS`; owner 2026-11-01).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v74'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -3055,10 +3058,11 @@ function useStrictAnswerStore (store, hostPacer = null) {
  */
 const STRICT_TRACKER_UNANSWERED_MS = STRICT_UNANSWERED_WINDOWS.announce_scrape
 /**
- * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for
- * the reply: 16x the slowest definitive answer recorded (608 ms), and two of them fit the wait.
+ * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for the reply (v74: the transport's
+ * own cap, scripts/strict-transport-v11.mjs `STRICT_TRACKER_ATTEMPT_MS`, from the final live run's measured latencies; the
+ * transport also ends the whole check at `STRICT_TRACKER_DEADLINE_MS`, waits included).
  */
-const STRICT_TRACKER_ATTEMPT_MS = 10_000
+const STRICT_TRACKER_ATTEMPT_MS = STRICT_TRACKER_ATTEMPT_CAP_MS
 
 /** A tracker row of a seeder-scrape-v4 receipt that is a definitive answer: counted, a definitive HTTP refusal, or a host that does not exist. */
 function definitiveAnnounceRow (row) {
@@ -5720,7 +5724,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v73')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v74')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v20')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

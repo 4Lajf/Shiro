@@ -2,6 +2,7 @@ import bencode from 'bencode'
 import { arr2hex, text2arr } from 'uint8-util'
 import parseTorrent from 'parse-torrent'
 import { trackerHostLabel } from './privateAvailability.js'
+import { TRACKER_OUTAGE_REASON, trackerMissed } from './trackerHealth.js'
 
 export const SEEDER_SCRAPE_VERSION = 'seeder-scrape-v1'
 export const SEEDER_SCRAPE_ENDPOINT = 'http://nyaa.tracker.wf:7777/scrape'
@@ -118,8 +119,10 @@ export const decodeScrapeCounts = (bytes, hashes) => decodedCounts(bytes, hashes
  * `pacing` (the strict report's offline re-execution only, scripts/strict-replay.mjs
  * `createReplayPacingClock`): the clock the gap between batches is kept on instead of the wall
  * clock. Every other caller waits the gap in real time, as before.
+ * `health` (trackerHealth.js, the app's torrent worker): a tracker whose breaker is open is not asked; each batch reads
+ * `tracker_outage` (unknown, never 0), and every answer or miss is noted.
  */
-export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch, signal, source = 'nyaa', pacing } = {}) {
+export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch, signal, source = 'nyaa', pacing, health = null } = {}) {
   const config = SOURCE_CONFIG[source]
   if (!config) throw new Error('Invalid seeder scrape source')
   const hashes = hashesFor(values)
@@ -147,6 +150,12 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
       }
       const request = { hashes: batch, url: urlFor(batch, config.endpoint), startedAt: stamp(), finishedAt: null,
         status: 'unavailable', httpStatus: null, bodyBase64: null, bodySha256: null, reason: null }
+      if (health?.skip(request.url)) {
+        request.reason = TRACKER_OUTAGE_REASON
+        request.finishedAt = stamp()
+        requests.push(request)
+        continue
+      }
       let reader
       try {
         controller.signal.throwIfAborted()
@@ -180,6 +189,9 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
       requests.push(request)
     }
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
+  // One check, one note: answered when any batch was answered; a miss when none was and one missed its deadline.
+  const asked = requests.filter(request => request.reason !== TRACKER_OUTAGE_REASON)
+  if (health && asked.length) health.note(config.endpoint, asked.some(request => !trackerMissed(request.reason)))
   return { version: config.version, hashes, endpoint: config.endpoint,
     budgetMs: SEEDER_SCRAPE_BUDGET_MS, startedAt, finishedAt: stamp(), requests }
 }
@@ -219,7 +231,7 @@ export async function validateSeederScrapeReceipt (receipt, expectedHashes, { to
       if (r.reason !== null || r.httpStatus !== 200 || !bytes) return fail('scrape_response_invalid')
       try { for (const [hash, count] of decodedCounts(bytes, batch)) counts.set(hash, count) } catch { return fail('scrape_response_invalid') }
     } else {
-      if (r.status !== 'unavailable' || !/^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3})$/.test(r.reason)) return fail('scrape_failure_invalid')
+      if (r.status !== 'unavailable' || !/^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|tracker_outage)$/.test(r.reason)) return fail('scrape_failure_invalid')
       if (r.httpStatus !== null && (!Number.isSafeInteger(r.httpStatus) || r.httpStatus < 100 || r.httpStatus > 599)) return fail('scrape_failure_status_invalid')
       if (/^http_/.test(r.reason) && (r.reason !== `http_${r.httpStatus}` || bytes)) return fail('scrape_failure_status_invalid')
       if (['body_unavailable', 'too_large', 'invalid_response'].includes(r.reason) && r.httpStatus !== 200) return fail('scrape_failure_status_invalid')
@@ -387,7 +399,8 @@ async function udpScrapeSeeders (packetsIn, hash, remoteAddress, remotePort, win
 const HTTP_TRACKER_KEYS = ['announce', 'protocol', 'url', 'startedAt', 'finishedAt', 'status', 'reason', 'httpStatus', 'bodyBase64', 'bodySha256']
 const UDP_TRACKER_KEYS = ['announce', 'protocol', 'startedAt', 'finishedAt', 'status', 'reason', 'remoteAddress', 'remotePort', 'packets']
 const ANNOUNCE_RECEIPT_KEYS = ['version', 'hashes', 'budgetMs', 'startedAt', 'finishedAt', 'torrentSha256', 'clientTrackers', 'trackers']
-export const ANNOUNCE_SCRAPE_FAILURES = /^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|dns_failed|udp_failed)$/
+/** A tracker row's failure reasons; `tracker_outage` (trackerHealth.js): its breaker was open and it was not asked. */
+export const ANNOUNCE_SCRAPE_FAILURES = /^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|dns_failed|udp_failed|tracker_outage)$/
 
 /**
  * Each answering tracker's count for one hash, re-derived from the raw HTTP bodies and UDP packets
