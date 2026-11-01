@@ -577,7 +577,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v66: v64 whose NZB fallback reads each post's own NZB, as AutoGrab does (`nzbManifestPending`); every NZB read is a receipt the
 // report rebuilds the post's manifest from (scripts/strict-usenet-fallback.mjs `nzbManifestFetches`, spec audit item 10).
 // v67: v66 + v65 (one screen that reads each post's own NZB and follows an unmeasured-swarm delivery).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'
+// v68 (assigned by the coordinator): v67 with verified-selection-v20: a proven release set aside for its size outranks a
+// weaker delivery when it is clearly higher on standing or trust or clearly healthier (`healthOverSize`; owner 2026-11-01).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v68'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5550,6 +5552,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     uncountedStands: true,
     // v48/v61: a transient failure holds back every weaker release (walk v19).
     holdEveryWeaker: true,
+    // v68: a proven set-aside release that clearly outranks a delivery is delivered instead (walk v20).
+    healthOverSize: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
   // v17: a walk that delivered nothing hands the pool's NZBs to the app's own fallback (scripts/strict-usenet-fallback.mjs), and so
@@ -5714,8 +5718,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v67')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v68')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v20')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
