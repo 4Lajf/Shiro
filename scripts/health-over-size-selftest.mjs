@@ -123,7 +123,8 @@ assert.equal(outrankingSetAside([], view(rel(2)), {}), null)
 {
   const nyaaRow = rel(1, { seeders: 7, bytes: 11.8 * GiB, trusted: true, group: 'Erai-raws' })
   const atRow = { ...nyaaRow, trusted: false, host: 'animetosho' }
-  const ember = rel(2, { seeders: 13, bytes: 1.2 * GiB, group: 'EMBER' })
+  // EMBER was admitted on its Anime Tosho listing and nyaa's word that it exists, which is no tracker trust.
+  const ember = { ...rel(2, { seeders: 13, bytes: 1.2 * GiB, group: 'EMBER' }), animetoshoListed: true, sourceNyaaUrl: 'https://nyaa.si/view/2' }
   const pool = trustedHashes([nyaaRow, atRow, ember])
   const asView = (/** @type {any} */ row) => healthView({ item: row, parsed: row.parsed }, { status: 'measured_live', seeders: row.seeders }, pool)
   assert.equal(asView(atRow).trusted, true)

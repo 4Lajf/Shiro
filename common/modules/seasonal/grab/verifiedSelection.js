@@ -9,7 +9,7 @@ import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
 import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
 import { detectResolution, resolutionLadder } from './releaseQuality.js'
 import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
-import { animetoshoListed, listingTrusted, mayBeTrusted } from './listedTrust.js'
+import { animetoshoListed, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
 import { isUsenetIndexer } from './usenetIndexers.js'
@@ -501,8 +501,9 @@ export function trustedHashes (items) {
 }
 
 /**
- * What v20 compares a release on: its standing row, its counted seeders (null when not counted), and whether it is trusted
- * (`mayBeTrusted`, or a trusted row of the pool lists its hash).
+ * What v20 compares a release on: its standing row, its counted seeders (null when not counted), and whether the tracker trusts
+ * it (its own trusted flag, or a trusted row of the pool lists its hash). An Anime Tosho listing that only admits a release
+ * (`mayBeTrusted`) is no trust here: Ooku's EMBER batch was admitted so, against nyaa's trusted Erai batch.
  * @param {any} result a pick result
  * @param {any} availability the attempt's availability reading
  * @param {Set<string> | null} [trusted] `trustedHashes` of the pool
@@ -510,7 +511,7 @@ export function trustedHashes (items) {
 export function healthView (result, availability, trusted = null) {
   const seeders = availability?.status === 'measured_live' && Number.isFinite(Number(availability?.seeders)) ? Number(availability.seeders) : null
   const hash = candidateHash(result?.item)
-  return { standing: standingRow(result), seeders, trusted: mayBeTrusted(result?.item) || (!!hash && !!trusted?.has(hash)) }
+  return { standing: standingRow(result), seeders, trusted: result?.item?.trusted === true || (!!hash && !!trusted?.has(hash)) }
 }
 
 /**
