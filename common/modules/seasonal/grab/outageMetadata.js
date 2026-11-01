@@ -24,8 +24,17 @@ const MAL_REUSE_MS = 6 * 60 * 60 * 1000
 const MAL_FORMAT = Object.freeze({ tv: 'TV', ova: 'OVA', movie: 'MOVIE', special: 'SPECIAL', tv_special: 'SPECIAL', ona: 'ONA', music: 'MUSIC', cm: 'SPECIAL', pv: 'SPECIAL' })
 const MAL_STATUS = Object.freeze({ finished_airing: 'FINISHED', currently_airing: 'RELEASING', not_yet_aired: 'NOT_YET_RELEASED' })
 const MAL_RELATION = Object.freeze({
-  prequel: 'PREQUEL', sequel: 'SEQUEL', parent_story: 'PARENT', side_story: 'SIDE_STORY', alternative_version: 'ALTERNATIVE',
-  alternative_setting: 'ALTERNATIVE', spin_off: 'SPIN_OFF', summary: 'SUMMARY', full_story: 'SOURCE', character: 'CHARACTER', other: 'OTHER'
+  prequel: 'PREQUEL',
+  sequel: 'SEQUEL',
+  parent_story: 'PARENT',
+  side_story: 'SIDE_STORY',
+  alternative_version: 'ALTERNATIVE',
+  alternative_setting: 'ALTERNATIVE',
+  spin_off: 'SPIN_OFF',
+  summary: 'SUMMARY',
+  full_story: 'SOURCE',
+  character: 'CHARACTER',
+  other: 'OTHER'
 })
 
 /** @param {string | undefined} value `2023-09-29`, `2023-09` or `2023` */
