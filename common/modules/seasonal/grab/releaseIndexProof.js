@@ -5,6 +5,13 @@
  * same answers (`.local/scripts/library-search-audit.mjs`, SHIRU_RELEASE_INDEX_SNAPSHOT).
  */
 
+/**
+ * Whether the app connects a release index at start (the hosted API, through `setReleaseIndexProofSource` and releaseIndexSearch.js
+ * `setReleaseIndexCandidateSource`). False: no app code connects one yet. Set it true in the change that connects the API in
+ * client.js / app start; the strict report connects its snapshot for certified numbers only then (scripts/benchmark-release-index.mjs).
+ */
+export const RELEASE_INDEX_APP_CONNECTED = false
+
 /** @type {((target: any) => Array<{ btih: string, file: string, size: number | null }>) | null} */
 let source = null
 

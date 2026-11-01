@@ -86,5 +86,19 @@ console.log('PASS delivery numbering: episode-only files under a season folder o
   assert.equal(seriesRunFileForFilm(triPack, 1, tri, '[Koten_Gars] Digimon Adventure Tri {Film 1-6 Batch} [JP.BD][1080p]'), false, 'a torrent calling itself films')
   assert.equal(seriesRunFileForFilm(triPack, 1, { ...tri, titles: ['Digimon Adventure tri. 4: Soshitsu'], rawSearchTitles: [] }), false, 'a file spelling the own subtitle')
   assert.equal(seriesRunFileForFilm(['[Grp] Film Title [BD].mkv'], 0, film), false, 'a lone video')
+  // A film AniList counts in parts keeps its own numbers (the gate's Byousoku 5 Centimeter rows, 3 parts); LWA's 1-episode film does not.
+  const fiveCm = { format: 'MOVIE', episodes: 3, titles: ['Byousoku 5 Centimeter'], rawSearchTitles: ['Byousoku 5 Centimeter'], relatedTitles: [] }
+  const akai = ['PlayAll', '03', '01', '02'].map((n) => `[Akai] Byousoku 5 centimeter - ${n} [BD 1080p Hi10p AAC].mkv`)
+  for (const index of [1, 2, 3]) assert.equal(seriesRunFileForFilm(akai, index, fiveCm), false, `5 Centimeter part ${akai[index]}`)
+  const exiled = [3, 1, 2].map((n) => `[Exiled-Destiny]_5_Centimeters_Per_Second_Ep0${n}_(00000000).mkv`)
+  for (const index of [0, 1, 2]) assert.equal(seriesRunFileForFilm(exiled, index, fiveCm), false, `5 Centimeters part ${exiled[index]}`)
+  assert.equal(seriesRunFileForFilm(lwa, 2, { ...film, episodes: 3 }), false, 'LWA [01] against a 3-part film: its own part')
+  assert.equal(seriesRunFileForFilm(['[Xrip][Show][BDrip][04].mkv', '[Xrip][Show][BDrip][05].mkv'], 0, { ...film, episodes: 3 }), true, 'a number past the parts')
+  // A number stated only as the film's part (`Hashire Melos (1992) - Part 1 (LD)`), not as an episode of a part (`JoJo Part 1 - 01`).
+  const melos = { format: 'MOVIE', episodes: 1, titles: ['Hashire Melos'], rawSearchTitles: ['Hashire Melos'], relatedTitles: [] }
+  const orphan = [2, 1].map((n) => `[Orphan] Hashire Melos (1992) - Part ${n} (LD) [00000000].mkv`)
+  for (const index of [0, 1]) assert.equal(seriesRunFileForFilm(orphan, index, melos), false, `Melos ${orphan[index]}`)
+  const jojo = ['JoJo Part 1 - 01 [1080p].mkv', 'JoJo Part 1 - 02 [1080p].mkv']
+  assert.equal(seriesRunFileForFilm(jojo, 0, film), true, 'an episode of a part')
 }
-console.log('PASS delivery numbering: a film target takes no episode of a series run (Little Witch Academia); film words, film-batch torrents and own subtitles kept')
+console.log('PASS delivery numbering: a film target takes no episode of a series run (Little Witch Academia); film words, film-batch torrents, own subtitles, the parts of a film counted in parts and part-named files kept')

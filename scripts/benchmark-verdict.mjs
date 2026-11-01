@@ -73,17 +73,28 @@ export const UNREACHABLE_REASONS = Object.freeze([
   'unmapped', 'unaired', 'cancelled', 'music', 'no_seeders', 'private_tracker_only', 'legacy_official', 'legacy_skipped'
 ])
 
+// Size is never a refusal (owner, 2026-10-31): there is no size group. `over_size_band` (recorded before the size work, or by an
+// older profile) means no release AutoGrab could still take was proven, as the app words it (reasons.js), so it is insufficient
+// evidence.
 export const NOT_PASS_GROUPS = Object.freeze([
-  'wrong_series', 'source_timeout', 'blocked_by_size', 'no_acceptable_release', 'insufficient_evidence'
+  'wrong_series', 'source_timeout', 'no_acceptable_release', 'insufficient_evidence'
 ])
 
 export const GROUP_LABEL = Object.freeze({
   wrong_series: 'wrong series',
   source_timeout: 'source timeout',
-  blocked_by_size: 'blocked by size',
   no_acceptable_release: 'no acceptable release',
   insufficient_evidence: 'insufficient evidence'
 })
+
+/** Groups stored by an earlier verdict build, read as the group they are now filed under. */
+const LEGACY_GROUPS = Object.freeze({ blocked_by_size: 'insufficient_evidence' })
+
+/** The current group of a stored one: itself, its legacy replacement, or null when it names no group. */
+function currentGroup (group) {
+  if (NOT_PASS_GROUPS.includes(group)) return group
+  return Object.hasOwn(LEGACY_GROUPS, group) ? LEGACY_GROUPS[group] : null
+}
 
 /** A receipt this old no longer describes the swarm the probe saw. */
 export const FRESH_SEEDER_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000
@@ -96,7 +107,7 @@ const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2',
  * needs a multi-tracker zero (`multiTrackerZeroCoverage`). Named per profile: other branches number theirs
  * in between.
  */
-const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64'])
+const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v66'])
 /** A v5 dead claim needs at least this many trackers counting the hash (seederScrape.js PUBLIC_SCRAPE_MIN_ANSWERS). */
 const PUBLIC_ZERO_MIN_ANSWERS = 2
 
@@ -121,7 +132,6 @@ const SOURCE_TIMEOUT = new Set([
   // source hole, with its own (app) label rather than the search-timeout one.
   'nyaa_existence_unconfirmed', 'nyaaExistenceUnconfirmedIds'
 ])
-const BLOCKED_BY_SIZE = new Set(['over_size_band'])
 const NO_ACCEPTABLE_RELEASE = new Set([
   'no_result', 'no_match', 'candidate_pool_exhausted', 'not_trusted', 'raw_disc', 'junk_extra',
   'invalid_candidate_hash', 'torrent_safety_dangerous_files'
@@ -193,12 +203,11 @@ export function isWrongSeriesCode (code) {
   return WRONG_SERIES_PREFIX.some(prefix => stem.startsWith(prefix))
 }
 
-/** @returns {'wrong_series'|'source_timeout'|'blocked_by_size'|'no_acceptable_release'|'insufficient_evidence'} */
+/** @returns {'wrong_series'|'source_timeout'|'no_acceptable_release'|'insufficient_evidence'} */
 export function notPassGroup (code) {
   const stem = normalizeReasonCode(code)
   if (isWrongSeriesCode(stem)) return 'wrong_series'
   if (SOURCE_TIMEOUT.has(stem)) return 'source_timeout'
-  if (BLOCKED_BY_SIZE.has(stem)) return 'blocked_by_size'
   if (NO_ACCEPTABLE_RELEASE.has(stem)) return 'no_acceptable_release'
   return 'insufficient_evidence'
 }
@@ -660,7 +669,7 @@ export function addVerdict (tally, verdict) {
   const reason = verdict.reason || 'unspecified'
   if (state === STATE.PASS && reason === USENET_PASS_REASON) tally.passViaUsenet = (tally.passViaUsenet || 0) + 1
   if (state === STATE.NOT_PASS && verdict.possiblyInaccurate) {
-    const group = NOT_PASS_GROUPS.includes(verdict.group) ? verdict.group : notPassGroup(reason)
+    const group = currentGroup(verdict.group) || notPassGroup(reason)
     tally.possiblyInaccurate = (tally.possiblyInaccurate || 0) + 1
     tally.possiblyInaccurateByGroup ||= {}
     tally.possiblyInaccurateByGroup[group] = (tally.possiblyInaccurateByGroup[group] || 0) + 1
@@ -668,7 +677,7 @@ export function addVerdict (tally, verdict) {
   if (state === STATE.UNREACHABLE) tally.unreachable[reason] = (tally.unreachable[reason] || 0) + 1
   else if (state === STATE.RETRYING) tally.retrying[reason] = (tally.retrying[reason] || 0) + 1
   else if (state === STATE.NOT_PASS) {
-    const group = NOT_PASS_GROUPS.includes(verdict.group) ? verdict.group : notPassGroup(reason)
+    const group = currentGroup(verdict.group) || notPassGroup(reason)
     tally.notPass[group].total++
     tally.notPass[group].reasons[reason] = (tally.notPass[group].reasons[reason] || 0) + 1
   }
@@ -682,13 +691,16 @@ export function mergeVerdictTallies (tallies) {
     for (const [state, n] of Object.entries(tally.states || {})) if (Object.hasOwn(out.states, state)) out.states[state] += n
     out.passViaUsenet += Number(tally.passViaUsenet) || 0
     out.possiblyInaccurate += Number(tally.possiblyInaccurate) || 0
-    for (const [group, n] of Object.entries(tally.possiblyInaccurateByGroup || {})) {
+    for (const [stored, n] of Object.entries(tally.possiblyInaccurateByGroup || {})) {
+      const group = currentGroup(stored) || stored
       out.possiblyInaccurateByGroup[group] = (out.possiblyInaccurateByGroup[group] || 0) + (Number(n) || 0)
     }
     for (const [reason, n] of Object.entries(tally.unreachable || {})) out.unreachable[reason] = (out.unreachable[reason] || 0) + n
     for (const [reason, n] of Object.entries(tally.retrying || {})) out.retrying[reason] = (out.retrying[reason] || 0) + n
-    for (const [group, bucket] of Object.entries(tally.notPass || {})) {
-      if (!out.notPass[group]) continue
+    for (const [stored, bucket] of Object.entries(tally.notPass || {})) {
+      // A tally stored before a group was retired still counts, under the group it is filed in now.
+      const group = currentGroup(stored)
+      if (!group) continue
       out.notPass[group].total += bucket.total || 0
       for (const [reason, n] of Object.entries(bucket.reasons || {})) out.notPass[group].reasons[reason] = (out.notPass[group].reasons[reason] || 0) + n
     }
