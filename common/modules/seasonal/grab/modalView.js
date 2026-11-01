@@ -238,6 +238,20 @@ export function saveSeederChecks (counts, now = Date.now()) {
 }
 
 /**
+ * The user's own hand checks with the counts other users shared through the release index (owner 2026-11-01: one user's Check
+ * seeders updates the count for everyone): per hash, the more recent check wins.
+ * @param {Record<string, { seeders: number, at: number }>} local
+ * @param {Record<string, { seeders: number, at: number }>} shared
+ */
+export function mergeSeederChecks (local, shared) {
+  const out = { ...(local || {}) }
+  for (const [hash, check] of Object.entries(shared || {})) {
+    if (!out[hash] || Number(out[hash].at) < Number(check.at)) out[hash] = check
+  }
+  return out
+}
+
+/**
  * Put a recent hand check on a row whose listing has no count or zero: its `seeders` and `seedersCheckedAt`. A count the listing
  * itself measured above zero is never replaced; a check older than `SEEDER_CHECK_TTL_MS` is ignored.
  * @param {any} row

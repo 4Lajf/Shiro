@@ -30,6 +30,7 @@ import { aliveRank } from './rankCandidates.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
+import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -1109,6 +1110,27 @@ export function startGrabClient () {
       grabMeta.value = { ...grabMeta.value, nextPollAt: null, running: false }
     }
   })
+  connectReleaseIndexEventStream()
+}
+
+/**
+ * The hosted release index (`releaseIndexClient.js`): its answers asked first by every search, its stored rows while nyaa is down,
+ * the shared seeder counts, and its instant events (each a lead of its episode; an event of a show on the list whose episode is not
+ * watched yet asks AutoGrab to look at that episode now). The base URL is `releaseIndexUrl` (default RELEASE_INDEX_DEFAULT_URL:
+ * empty until the index is hosted, so nothing connects).
+ */
+function connectReleaseIndexEventStream () {
+  if (releaseIndexClient()) return
+  connectReleaseIndex({ url: appSettings.value?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent })
+}
+
+/** @param {{ anilistId: number, episode: number }} lead */
+async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
+  const s = getSeasonalSettings()
+  if (!s.enabled || !s.autoGrab || !Helper.isAuthorized()) return
+  const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
+  if (!entry || Number(entry.progress || 0) >= episode) return
+  await checkNow({ manual: false, anilistId, episode })
 }
 
 /**

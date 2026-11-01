@@ -489,6 +489,48 @@ await ok('AutoGrab: after exhausted retries nyaa counts as no rows, Anime Tosho\
   }
 })
 
+await ok('AutoGrab: with nyaa down, the release index\'s stored answer joins the pool; an index that is down or slow is a noted outage of 0 rows, never a hold', async () => {
+  const clock = fakeRetryClock()
+  const search = await import('../common/modules/seasonal/grab/releaseIndexSearch.js')
+  const INDEX_HASH = 'e'.repeat(40)
+  try {
+    seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    globalThis.__atsearchNet = url => {
+      if (url.startsWith('https://nyaa.si/')) return { status: 503, body: '', headers: { 'retry-after': '2' } }
+      return url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
+    }
+    const run = async (status, rows) => {
+      nyaa.resetNyaaResponseCacheForTest()
+      resetHostBreakers()
+      search.setReleaseIndexCandidateSource(() => rows)
+      search.setReleaseIndexStatus(() => status)
+      return cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
+    }
+    const answered = await run('ok', [{ btih: INDEX_HASH, name: `[Idx] ${AUTOGRAB_TARGET.titles?.[0] || 'Show'} - 0${AUTOGRAB_TARGET.nextEpisode || 1}`, nyaa: 77, size: 1 }])
+    assert.equal(answered.ok, true, `the pick goes ahead (${answered.reason})`)
+    assert.equal(answered.item.infoHash, HASH_B, 'a listed row first; the index row is a lead')
+    assert.ok(answered.items.some(item => item.infoHash === INDEX_HASH && item.idLead), 'the index row is in the pool, as a lead')
+    assert.ok(!answered.sourceOutages.some(o => o.host === 'releaseindex'), 'an answering index is no outage')
+    assert.ok(answered.sourceOutages.some(o => o.host === 'nyaa'), 'nyaa\'s outage is noted')
+    // The index down or not answered yet: 0 rows, the outage noted, and the pick goes ahead on what the hosts answered.
+    for (const [status, error] of [['outage', 'release index unavailable'], ['pending', 'release index had not answered']]) {
+      const out = await run(status, [])
+      assert.equal(out.ok, true, `${status}: no hold (${out.reason})`)
+      assert.equal(out.item.infoHash, HASH_B)
+      assert.ok(out.sourceOutages.some(o => o.host === 'releaseindex' && o.error === error), `${status}: ${JSON.stringify(out.sourceOutages)}`)
+      assert.ok(!out.items.some(item => item.releaseIndex), `${status}: 0 index rows`)
+    }
+  } finally {
+    search.setReleaseIndexCandidateSource(null)
+    search.setReleaseIndexStatus(null)
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+    clock.sleeps.length = 0
+  }
+})
+
 await ok('AutoGrab: a nyaa search that recovers on retry behaves exactly like a first-try success', async () => {
   const clock = fakeRetryClock()
   try {

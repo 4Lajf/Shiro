@@ -23,7 +23,7 @@ import { usenetDownloadReady } from './usenetReady.js'
 import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT, userIndexers, NEWZNAB_HOST } from './usenetIndexers.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
-import { releaseIndexSearch } from './releaseIndexSearch.js'
+import { releaseIndexSearch, prefetchReleaseIndex } from './releaseIndexSearch.js'
 import Debug from 'debug'
 
 export { mergeByHash, mergeSeeders }
@@ -569,6 +569,8 @@ const NO_EXTENDED_WAVE = Object.freeze({ policy: 'english_primary_final_picker_v
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // The searches, and the ladder's stop, never read a catalog alias: the target without them (`searchTargetOf`).
   target = searchTargetOf(target)
+  // The release index is asked first and never waited on: its answer joins the pool if it arrives in time (releaseIndexClient.js).
+  if (!opts.extendedOnly) prefetchReleaseIndex(target)
   const globalSettings = appSettings.value || {}
   const usenet = seasonalSettings.usenet || globalSettings.usenet || {}
   const preferDelivery = usenet.preferDelivery || 'auto'
@@ -773,6 +775,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       const landed = tagForeignReleases(items)
       items = landed
       if (capped) console.log(`[cascade] phase 1 capped at ${PHASE_ONE_MAX_MS}ms — reporting ${items.length} row(s) so far`)
+      // The index's answer, if it is in hand, is shown with phase 1 (the pool itself takes it once every host has answered).
+      const shown = extendedOnly ? items : withReleaseIndexRows(items, target, [])
       try {
         await onPhase({
           phase: 1,
@@ -780,7 +784,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
           done: false,
           hosts: fastHosts,
           pending: slowHosts,
-          items: items.slice()
+          items: shown.slice()
         })
       } catch (e) { debug('onPhase(1) threw', e) }
     }
@@ -1046,7 +1050,7 @@ export async function searchIndexerHash (hash, indexer, usenet, pool = []) {
 function withReleaseIndexRows (items, target, waves) {
   const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
   const answer = releaseIndexSearch(target)
-  // A failed index is an outage the result notes (`sourceOutages`), its rows none.
+  // A failed, down or not-yet-answered index is an outage the result notes (`sourceOutages`), its rows none; nothing waits on it.
   if (answer.error) waves.push({ wave: 'I', host: 'releaseindex', ok: false, count: 0, error: answer.error })
   const indexRows = answer.rows.filter((row) => !listed.has(row.infoHash))
   if (!indexRows.length) return items
