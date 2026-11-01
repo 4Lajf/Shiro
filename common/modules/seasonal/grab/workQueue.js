@@ -88,12 +88,11 @@ export async function buildGrabWorkQueue (opts = {}) {
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
-    // Metadata from the outage fallback (Kitsu / Jikan) carries no relations and few synonyms, which the identity checks need
-    // to tell this entry from its sequels and siblings. The show waits for AniList's data rather than grab on less.
-    if (media[FALLBACK_SOURCE_KEY]) {
-      debug('skipping fallback-only metadata', media.id, media[FALLBACK_SOURCE_KEY])
-      continue
-    }
+    // An AniList outage (owner 2026-11-01, E7): the show still runs. A cached AniList record already stands in for AniList (the
+    // fallback only fills its gaps and loses its marker, `mergeMedia`); media from the fallback alone (Kitsu / Jikan) carries no
+    // relations and few synonyms, so its target records that (`metadataSource`) and `judgeRelease` admits only rows proven by
+    // the target's own ids. Fields the fallback lacks stay unknown.
+    if (media[FALLBACK_SOURCE_KEY]) debug('fallback-only metadata: id-bound proof only', media.id, media[FALLBACK_SOURCE_KEY])
     const windowState = airingWindowState(media)
     /**
      * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day.
