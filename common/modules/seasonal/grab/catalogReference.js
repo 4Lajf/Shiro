@@ -220,17 +220,22 @@ export function readCatalogReference (reference, candidate, target, manifest) {
 /**
  * The names a target holds only through an AniDB abbreviation: ani.zip can give a work's lower-case AniDB short title as its
  * title (`koihimemusou ova` for Shin Koihime†Musou: LIVE Revolution, `baki s1` for Grappler Baki), and no capitalised name of the
- * target folds to it. Returns the folds of the abbreviations and of every spelling they expand to that no other name reaches.
+ * target folds to it. A capitalised name's own head before its subtitle is no abbreviation (`puchimas` of `Puchimas!: Petit
+ * iDOLM@STER`). Returns the folds of the abbreviations and of every spelling they expand to that no other name reaches.
  */
 function abbreviationOnlyNames (target) {
   const named = [target?.title, target?.english, ...(target?.rawSearchTitles || []), ...(target?.mappingTitles || [])]
     .map(title => String(title || '').trim()).filter(Boolean)
   const proper = named.filter(title => title !== title.toLowerCase())
-  const properKeys = new Set(proper.map(foldAlnum))
+  const heads = proper.flatMap(title => {
+    const head = title.split(/\s*[:：]\s+|\s+[-–—]\s+/)[0]
+    return head !== title && foldAlnum(head).length >= 4 ? [head] : []
+  })
+  const properKeys = new Set([...proper, ...heads].map(foldAlnum))
   const abbreviations = [...new Set((target?.mappingTitles || []).map(title => String(title || '').trim())
     .filter(title => /[a-z]/.test(title) && title === title.toLowerCase() && !properKeys.has(foldAlnum(title))))]
   if (!abbreviations.length) return new Set()
-  const reached = new Set(expandTitleVariants(proper).titles.map(foldAlnum))
+  const reached = new Set(expandTitleVariants([...proper, ...heads]).titles.map(foldAlnum))
   return new Set([...abbreviations, ...expandTitleVariants(abbreviations).titles].map(foldAlnum).filter(key => key && !reached.has(key)))
 }
 
