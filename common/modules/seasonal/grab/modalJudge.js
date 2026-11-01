@@ -13,7 +13,7 @@ import { preferenceRank, compareReleaseCandidates, toRankCandidate, markSupersed
 import { sortEngineFromSettings, computeRankScore } from './sortEngine.js'
 import { parseEpisodeField } from './episodeField.js'
 import { normalizeTorrentId } from './torrentId.js'
-import { judgeRelease } from './identity.js'
+import { judgeRelease, FALLBACK_METADATA_UNPROVEN } from './identity.js'
 import { ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
@@ -46,7 +46,7 @@ const ALWAYS_SURFACED_REJECT = 'derivative_work'
  * conflict (`listingContradiction`, the verifier's contradicted verdict). Undecided: a name shared with a related work, an
  * adult-tracker row a non-adult target cannot prove, and an NZB whose delivered files nothing can read (`listingRefusal`).
  */
-export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias', ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED])
+export const MODAL_IDENTITY_UNPROVEN = new Set(['shared_relation_alias', ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED, FALLBACK_METADATA_UNPROVEN])
 
 
 

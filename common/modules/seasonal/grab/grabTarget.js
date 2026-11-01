@@ -20,6 +20,7 @@ import {
 import { oversizeIdentityFromMedia } from './pick.js'
 import { aliasOwnersFor } from './aliasOwnership.js'
 import { benchmarkRelatedTitleSnapshot } from './benchmarkVerifier.js'
+import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
 
 /**
  * Preserve only literal anime-relation identities on a grab target: the direct relations, and apart from them
@@ -197,6 +198,9 @@ export function buildGrabTarget (media, ctx) {
     rawSearchTitles: oversizeIdentity ? oversizeIdentity.rawSearchTitles.slice() : [],
     oversizeIdentity,
     mediaIsAdult: !!media.isAdult,
+    // Where the media came from when AniList could not answer and nothing cached stood in (`FALLBACK_SOURCE_KEY`: 'kitsu' or
+    // 'jikan'): no relations and few synonyms, so `judgeRelease` admits only rows proven by the target's own ids.
+    ...(media[FALLBACK_SOURCE_KEY] ? { metadataSource: media[FALLBACK_SOURCE_KEY] } : {}),
     mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
     listStatus: ctx.listStatus || undefined,
     ...epRules

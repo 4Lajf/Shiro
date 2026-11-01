@@ -10,6 +10,8 @@ import { addCatalogAliases } from './catalogAliases.js'
 import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
 import { buildGrabTarget } from './grabTarget.js'
 import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
+import { clientID as malClientId } from '@/modules/providers/myanimelist/myanimelist.js'
+import { outageMedia } from './outageMetadata.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -86,13 +88,22 @@ export async function buildGrabWorkQueue (opts = {}) {
   }
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
 
-  for (const { media, progress, status: entryStatus } of entries) {
-    if (!media?.id || media.format === 'MUSIC') continue
-    // Metadata from the outage fallback (Kitsu / Jikan) carries no relations and few synonyms, which the identity checks need
-    // to tell this entry from its sequels and siblings. The show waits for AniList's data rather than grab on less.
-    if (media[FALLBACK_SOURCE_KEY]) {
-      debug('skipping fallback-only metadata', media.id, media[FALLBACK_SOURCE_KEY])
-      continue
+  for (const { media: listMedia, progress, status: entryStatus } of entries) {
+    if (!listMedia?.id || listMedia.format === 'MUSIC') continue
+    // An AniList outage (owner 2026-11-01, E7): the show still runs. A cached AniList record stands in for AniList (the fallback
+    // only fills its gaps and loses its marker, `mergeMedia`); media from the fallback alone takes MAL's official record over it,
+    // with AniDB's offline data as every target has it (`outageMedia`). Its target records that it is not AniList's
+    // (`metadataSource`) and `judgeRelease` admits only rows proven by the target's own ids. Fields no source states stay unknown.
+    let media = listMedia
+    if (listMedia[FALLBACK_SOURCE_KEY]) {
+      let heldMappings = null
+      try {
+        heldMappings = await getAniMappings(listMedia.id)
+      } catch (e) {
+        debug('ani.zip mappings failed', listMedia.id, e)
+      }
+      media = await outageMedia(listMedia, { fetch: globalThis.fetch, malClientId, mappings: heldMappings, note: (message) => debug(message) })
+      debug('fallback-only metadata: id-bound proof only', media.id, media[FALLBACK_SOURCE_KEY])
     }
     const windowState = airingWindowState(media)
     /**

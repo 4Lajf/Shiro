@@ -102,6 +102,7 @@ export async function judgeRelease (item, target, parsed, opts = {}) {
       : listingRefusal(item, target, { filesPending: opts.filesPending === true, manifestPending: opts.manifestPending === true,
         matchedEpisode: Number(resolved.episode) })
   if (Array.isArray(globalThis.__shiruIdentityTrace)) traceDisagreement(item, target, resolved, refusal, opts.gate || listing)
+  if (target?.metadataSource) return judgeOnFallbackMetadata(item, target, resolved, refusal)
   // The proof rides on every row that has one (the picker ranks by it); it admits only the rows the name refuses.
   const proof = opts.proof ? rowProof(item, target) : null
   if (!refusal) return { ok: true, episode: resolved.episode, reason: null, ...(proof ? { proof } : {}), resolved }
@@ -110,6 +111,25 @@ export async function judgeRelease (item, target, parsed, opts = {}) {
   if (proof && proof !== 'hash' && adultTrackerUnproven(item, target)) return { ok: false, reason: ADULT_TRACKER_UNPROVEN, resolved }
   if (proof) return { ok: true, episode: Number(target?.nextEpisode) || 1, reason: null, proof, resolved: { ...resolved, ok: true, episode: Number(target?.nextEpisode) || 1, proof } }
   return { ok: false, reason: refusal, resolved }
+}
+
+/** The refusal of a row for a target built from the outage fallback alone that no proof bound to the target's ids admits. */
+export const FALLBACK_METADATA_UNPROVEN = 'fallback_metadata_unproven'
+
+/**
+ * A target built while AniList was out, from the fallback alone (`metadataSource`: Kitsu / Jikan; owner 2026-11-01, E7): it has no
+ * relations and few synonyms, so its name cannot tell it from its sequels and siblings. A row is taken only on a proof bound to the
+ * target's own ids, whatever its name says: the release index's hash for the AniList id's episode, or SeaDex's listing for the
+ * AniList id (`rowProof` 'hash' / 'seadex'; not the episode-title proof, which a name settles). The adult-tracker rule stands as
+ * everywhere (only the hash lifts it). Anything else waits for AniList: the name's own refusal, else `FALLBACK_METADATA_UNPROVEN`.
+ * @param {any} item @param {any} target @param {any} resolved @param {string | null} refusal
+ */
+function judgeOnFallbackMetadata (item, target, resolved, refusal) {
+  const proof = rowProof(item, target)
+  if (proof !== 'hash' && proof !== 'seadex') return { ok: false, reason: refusal || FALLBACK_METADATA_UNPROVEN, resolved }
+  if (proof !== 'hash' && adultTrackerUnproven(item, target)) return { ok: false, reason: ADULT_TRACKER_UNPROVEN, resolved }
+  const episode = resolved.ok && !refusal ? resolved.episode : Number(target?.nextEpisode) || 1
+  return { ok: true, episode, reason: null, proof, resolved: { ...resolved, ok: true, episode, proof } }
 }
 
 /**
