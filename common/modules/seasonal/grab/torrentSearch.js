@@ -7,15 +7,15 @@
  */
 import { SEASONAL } from '@/modules/bridge.js'
 import { getAniMappings } from '@/modules/anime/anime.js'
-import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
+import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getSeasonalSettings } from '../settings.js'
-import { collectMediaTitles } from './workQueue.js'
-import { expandTitleVariants, titlesFromAniMappings, localeTitleKeys, nativeTitlesFor } from './titleNormalize.js'
+import { latestAiredEpisode, listLedger } from './workQueue.js'
+import { buildGrabTarget } from './grabTarget.js'
 import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor } from './groupAffinity.js'
-import { extrasParentMedia, pickEpisodeRules, priorPartOffset, resolveExtrasParentSeasonHint, resolveTvSlotEpisodeForTarget, targetEpisodeFacts, aniListKeyedMappings, parentSpecialEpisodeTitles, extrasParentAnidbAid } from './episodeMapping.js'
+import { extrasParentMedia, pickEpisodeRules, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -107,9 +107,9 @@ function handlerEpisodeMappings (options, episode) {
 }
 
 /**
- * The torrent modal's target for one episode of one AniList entry: its titles and search stems, the episode facts AutoGrab
- * derives the same way (`targetEpisodeFacts`), and the per-show rules. The identity service (identityService.js) judges a
- * release against this same target.
+ * The torrent modal's target for one episode of one AniList entry: AutoGrab's own builder (`buildGrabTarget`), so the
+ * modal judges a release against the target AutoGrab would. Only the group preference, its scope and the resolution are
+ * the modal's.
  *
  * @param {any} media an AniList media
  * @param {number} episode
@@ -126,26 +126,10 @@ export async function buildModalTarget (media, episode, options = {}) {
   } catch (e) {
     debug('ani.zip mappings failed', media.id, e)
   }
-  const mappingTitles = titlesFromAniMappings(mappings)
-  const mediaTitles = [
-    media.title?.romaji,
-    media.title?.english,
-    media.title?.userPreferred,
-    ...(media.synonyms || [])
-  ].filter(Boolean)
-  // The modal and AutoGrab must resolve the same episode facts, so they share one derivation
-  // (`targetEpisodeFacts`): title-declared seasons outrank ani.zip's franchise counters, a
-  // contradicting sequel outranks the TVDB season, and a drifted ani.zip number inside the
-  // entry's own count is no evidence. The handler's `season` / `absoluteEpisode` are that
-  // same ani.zip row read raw; they stand in for the mappings only when those failed to load,
-  // and then go through the same derivation instead of past it.
-  const { priorPartEpisodes, priorChainComplete } = priorPartOffset(media, { titles: mediaTitles })
-  const facts = targetEpisodeFacts(media, mappings || handlerEpisodeMappings(options, episode), episode, {
-    titles: mediaTitles,
-    priorPartEpisodes,
-    priorChainComplete
-  })
-  const seasonHint = facts.seasonHint || undefined
+  // The handler's `season` / `absoluteEpisode` are the same ani.zip row read raw; they stand in for the mappings only when
+  // those failed to load, and then go through the episode-fact derivation (`targetEpisodeFacts`) instead of past it.
+  const factMappings = mappings || handlerEpisodeMappings(options, episode)
+  const seasonHint = resolveSeasonHint(media, factMappings, episode)
   const extrasParent = !seasonHint ? extrasParentMedia(media) : null
   let extrasParentMappings = null
   if (extrasParent?.id) {
@@ -155,84 +139,34 @@ export async function buildModalTarget (media, episode, options = {}) {
       debug('ani.zip parent mappings failed', extrasParent.id, e)
     }
   }
-  const extrasParentSeasonHint = resolveExtrasParentSeasonHint(media, extrasParentMappings) ?? undefined
-  // A modal result receives the current media's immediate PREQUEL edge (`priorPartOffset`
-  // above). That is enough for Part 2's continuous numbering; Part 3+ deliberately stays
-  // unknown unless a complete relation chain is available, exactly like the queue path.
-  const absoluteEpisode = facts.absoluteEpisode ?? undefined
-  const tvSlotEpisode = resolveTvSlotEpisodeForTarget({
-    titles: mediaTitles,
-    format: media.format,
-    episodes: media.episodes
-  }) ?? undefined
-  // Season-continuous number (Part 2 ep 1 ships as "S2 - 13"). Without it the
-  // parent-season query looks for the wrong episode and finds cour 1.
-  const mappedEpisode = facts.mappedEpisode ?? undefined
-  const absoluteEpisodePrior = facts.absoluteEpisodePrior ?? undefined
+  // The user's list, which AutoGrab's queue reads the relations and the alias owners against too. A search
+  // opened off the list still reads the media's own relation edges.
+  const ledger = await listLedger([media])
+  const ledgerById = new Map(ledger.media.filter((m) => m?.id).map((m) => [Number(m.id), m]))
 
-  const { searchPriority, matchTitles } = collectMediaTitles(media, perShow, {
-    mappingTitles,
-    localeTitleKeys: localeTitleKeys(mappings)
-  })
-  const { titles, searchQueries } = expandTitleVariants(matchTitles, {
-    forSearch: searchPriority,
-    seasonHint: seasonHint || undefined
-  })
-  const epRules = pickEpisodeRules(perShow)
-
-  /** @type {import('./types.js').GrabTarget} */
-  const target = {
-    anilistId: media.id,
-    idMal: media.idMal,
-    titles,
-    searchQueries,
+  const target = buildGrabTarget(media, {
+    episode,
+    mappings,
+    factMappings,
+    extrasParentMappings,
+    perShow,
+    settings,
     progress: Math.max(0, episode - 1),
-    nextEpisode: episode,
-    latestAired: episode,
-    behind: 0,
+    // The episode the user opened has aired whatever AniList's schedule says: a list or a schedule
+    // that lags does not make a series read as a single-installment work.
+    latestAired: Math.max(latestAiredEpisode(media), episode),
+    displayTitle: anilistClient.title(media),
+    listStatus: media.mediaListEntry?.status,
+    resolveMedia: (id) => ledgerById.get(Number(id)) || null,
+    seasonHint,
+    aliasOwnership: ledger.aliasOwnership,
     preferredGroup: perShow.preferredGroup,
     // Manual search reads the browsing preference; unattended runs read their own. Stated so
     // `acceptCandidate` and `groupLadder`, which serve both, know which one applies.
     groupScope: 'modal',
-    enabled: perShow.enabled !== false,
-    // The premiere year (release identity follows the premiere, not the seasonal bucket).
-    year: Number(media.startDate?.year) || Number(media.seasonYear) || undefined,
-    // Scales size bands / size-efficiency for movies and shorts.
-    duration: Number(media.duration) > 0 ? Number(media.duration) : undefined,
-    format: media.format || undefined,
-    // Keep modal target facts aligned with AutoGrab: a one-entry SPECIAL/OVA named
-    // "Episode 14" is searched and resolved as the parent-series slot, never ep 1.
-    episodes: Number(media.episodes) > 0 ? Number(media.episodes) : undefined,
-    resolution: options.resolution || settings.resolution,
-    cover: media.coverImage?.extraLarge || media.coverImage?.large || '',
-    displayTitle: media.title?.userPreferred || media.title?.romaji || String(media.id),
-    absoluteEpisode,
-    absoluteEpisodePrior,
-    chainEpisodes: facts.chainEpisodes ?? undefined,
-    mappedEpisode,
-    tvSlotEpisode,
-    seasonHint: seasonHint || undefined,
-    extrasParentSeasonHint,
-    kitsuId: mappings?.mappings?.kitsu_id ?? undefined,
-    imdbId: mappings?.mappings?.imdb_id || undefined,
-    anidbAid: mappings?.mappings?.anidb_id != null ? Number(mappings.mappings.anidb_id) : undefined,
-    anidbEid: anidbEidFromMappings(mappings, episode) ?? undefined,
-    extrasParentAnidbAid: extrasParentAnidbAid(media, mappings, extrasParentMappings) ?? undefined,
-    // The same calendar facts the queue carries (`targetEpisodeFacts`).
-    episodeAirDate: facts.episodeAirDate ?? undefined,
-    followingAirDate: facts.followingAirDate ?? undefined,
-    startAirDate: facts.startAirDate ?? undefined,
-    mappedSeason: facts.mappedSeason ?? undefined,
-    sceneNumbering: facts.sceneNumbering ?? undefined,
-    episodeTitles: facts.episodeTitles ?? parentSpecialEpisodeTitles(media, mappings, extrasParentMappings, episode) ?? undefined,
-    weeklyRelease: facts.weeklyRelease ?? undefined,
-    nativeTitles: nativeTitlesFor(media, mappings),
-    mediaIsAdult: !!media.isAdult,
-    mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
-    ...epRules
-  }
-
-  return { target, settings, perShow, epRules, mappings, mappingTitles, matchTitles, searchPriority, seasonHint, absoluteEpisode }
+    resolution: options.resolution || settings.resolution
+  })
+  return { target, settings, perShow, mappings }
 }
 
 /**
@@ -252,21 +186,20 @@ export async function searchNyaaTorrentResults (options) {
   // response must not publish metadata for a newer modal search.
   const token = ++searchToken
 
-  const { target, settings, perShow, epRules, mappingTitles, matchTitles, searchPriority, seasonHint, absoluteEpisode } =
-    await buildModalTarget(media, episode, options)
-  const { titles, searchQueries } = target
+  const { target, settings, perShow } = await buildModalTarget(media, episode, options)
+  const { titles, searchQueries, searchPriority, mappingTitles } = target
 
   nyaaLog(extendedOnly ? 'extended_start' : 'start', {
     mediaId: media.id,
     displayTitle: target.displayTitle,
     episode,
     extendedOnly,
-    season: seasonHint ?? null,
-    absoluteEpisode: absoluteEpisode ?? null,
+    season: target.seasonHint ?? null,
+    absoluteEpisode: target.absoluteEpisode ?? null,
     anidbAid: target.anidbAid ?? null,
     anidbEid: target.anidbEid ?? null,
     resolution: target.resolution || '(any)',
-    epRules,
+    epRules: pickEpisodeRules(perShow),
     mappingTitles,
     perShow: {
       preferredGroup: perShow.preferredGroup || null,
@@ -281,7 +214,6 @@ export async function searchNyaaTorrentResults (options) {
       groups: settings.groups || [],
       resolution: settings.resolution || ''
     },
-    matchTitles,
     searchPriority,
     titles,
     searchQueries
