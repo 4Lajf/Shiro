@@ -41,7 +41,9 @@ const settings = { ...DEFAULT_SEASONAL, enabled: true, autoGrab: true, allowUntr
   groupPriority: 'equivalent', usenet: { ...DEFAULT_SEASONAL.usenet, enabled: true, preferDelivery: 'auto', clientUrl: 'http://sab.invalid', clientApiKey: 'k' } }
 const v1 = { isSeenHash: () => false, isClaimed: () => false, packSizeBySelectedFiles: true, nzbFilesPending: true }
 const v2 = { ...v1, usenetFileProof: true, nzbManifestPending: true }
-const exists = createNyaaExistenceChecker({ request: async () => ({ status: 200 }) })
+// An Anime Tosho post naming no listing is deletion-checked through its torrent's hash (G1): the record names a live nyaa listing.
+const liveListing = async () => ({ status: 200, json: JSON.stringify({ id: 1, source: 'nyaa', nyaa_id: 1 }) })
+const exists = createNyaaExistenceChecker({ request: async () => ({ status: 200 }), lookupByHash: liveListing })
 
 const bebop = { anilistId: 1, displayTitle: 'Cowboy Bebop', title: 'Cowboy Bebop', titles: ['Cowboy Bebop'], rawSearchTitles: ['Cowboy Bebop'],
   nextEpisode: 1, episodes: 26, latestAired: 26, format: 'TV', seasonHint: 1, resolution: '1080', duration: 24 }
