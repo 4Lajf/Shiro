@@ -4479,7 +4479,10 @@ function buildTarget (entry, mappings, episode, {
   ].map((t) => String(t || '').trim()).filter((t) => t.length > 1))]
   const frozenRankingNow = Number.isFinite(Number(rankingNow)) ? Number(rankingNow) : strictRuntimeClock.rankingNow
   const frozenEvaluationYear = Number(dateInTimeZone(frozenRankingNow, airingTimeZone).slice(0, 4))
-  return {
+  // Other catalogs' names that name this work and no other, added as the app's targets add them (`addCatalogAliases`): matched and
+  // proven, never searched (`cascadeSearch` runs on `searchTargetOf`). Read through the `EPISODE_MAPPING` namespace, which the
+  // gate's lifted copy of this function imports too; a code root without it builds the target as before.
+  return (EPISODE_MAPPING.addCatalogAliases || ((target) => target))({
     anilistId: entry.id,
     idMal: Number.isSafeInteger(entry.idMal) && entry.idMal > 0 ? entry.idMal : null,
     // Other library works answering to this entry's names (the alias-ownership ledger).
@@ -4548,7 +4551,7 @@ function buildTarget (entry, mappings, episode, {
     mediaGenres: Array.isArray(entry.genres) ? entry.genres.slice() : undefined,
     // `relatedTitles` and `sequelChain`.
     ...relatedTitleSnapshot(entry, resolveMedia)
-  }
+  })
 }
 
 /**
@@ -7975,6 +7978,9 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/releaseIndexSearch.js',
   // Canonical names and the alias-ownership check decide identity verdicts.
   'common/modules/seasonal/grab/aliasOwnership.js',
+  // Other catalogs' names a target answers to (match and proof titles).
+  'common/modules/seasonal/grab/catalogAliases.js',
+  'common/modules/seasonal/grab/catalogAliases.json',
   'common/modules/seasonal/grab/catalogReference.js',
   // `verifyBenchmarkTorrentManifest` replays the worker's all-files executable/script veto.
   // A source change here changes whether a selected torrent can be certified.

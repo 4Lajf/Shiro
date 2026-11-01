@@ -50,6 +50,7 @@ const context = {
   resolveSeasonHint: episodeMapping.resolveSeasonHint,
   aniListKeyedMappings: episodeMapping.aniListKeyedMappings,
   releaseIndexNameOnlyAnswers: () => [],
+  addCatalogAliases: target => target,
   lastGroupFor: () => null,
   effectivePreferredGroup: () => '',
   judgeModalResults: rows => rows,
