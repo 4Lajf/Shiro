@@ -10,6 +10,32 @@
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
+ * The newest aired episode, as AutoGrab's queue reads it: AniList's next airing episode minus one, else the latest schedule
+ * node that has aired (the latest by air time, ties to the higher episode), else a finished show's episode count. The
+ * schedule node rule is `lastAired` of anime.js, read here so this module stays import-free.
+ * @param {{ status?: string, episodes?: number | null, nextAiringEpisode?: { episode?: number } | null, airingSchedule?: { nodes?: Array<{ episode?: number, airingAt?: number }> } } | null | undefined} media
+ * @param {number} [now]
+ * @returns {number}
+ */
+export function latestAiredEpisode (media, now = Date.now()) {
+  if (!media) return 0
+  // Prefer nextAiringEpisode — schedule nodes can over-report for unknown totals.
+  if (media.nextAiringEpisode?.episode != null) {
+    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
+  }
+  let last = null
+  for (const node of media.airingSchedule?.nodes || []) {
+    if (!(Number(node?.airingAt) * 1000 < now)) continue
+    if (!last || node.airingAt > last.airingAt || (node.airingAt === last.airingAt && (node.episode || 0) > (last.episode || 0))) last = node
+  }
+  let aired = last?.episode ?? 0
+  if (!aired && media.status === 'FINISHED' && media.episodes) {
+    aired = media.episodes
+  }
+  return aired || 0
+}
+
+/**
  * Local midnight before `ms`.
  *
  * Deliberately a local-time boundary, not UTC: "the day it aired" is the user's day. Mirrors
