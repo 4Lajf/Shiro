@@ -1130,8 +1130,8 @@ export const NZB_NOT_FILE_PROVEN_REASON = 'nzb_not_file_proven'
  * `ledger.unknownSwarmUsenet` (owner rule I3, 2026-10-31: a delivery whose seeders nobody measured is no pass, route it to Usenet):
  * a walk that delivers a verified torrent no tracker or peer could count (`verified_delivery_availability_unknown`) is screened too,
  * with that torrent's hash first among the Anime Tosho lookups. Only a post proven by its own files (`usenetFileProof`, the
- * accepted attempt's `files.verdict`) replaces the torrent; anything else ends `nzb_not_file_proven` (or the screen's own ending)
- * with `ok: false`, and the caller delivers the torrent as before.
+ * accepted attempt's `files.verdict`) and trusted (its tracker's mark, or nyaa confirming its listing) replaces the torrent; anything
+ * else ends `nzb_not_file_proven` (or the screen's own ending) with `ok: false`, and the caller delivers the torrent as before.
  *
  * @param {{ walk: any, items: any[], target: any, settings: any, ledger?: any, confirmExists: Function, fetchListedFiles?: Function | null,
  *   fullPoolResult?: any, picker?: Function, fetchNzbManifest?: Function | null }} opts
@@ -1179,11 +1179,17 @@ export async function screenNzbFallback ({ walk, items, target, settings, ledger
   return lookup.asked ? { ...kept, added } : kept
 }
 
-/** Whether a screen's delivery is a post its own files (or Anime Tosho's list of them) proved: the accepted last attempt. */
+/**
+ * Whether a screen's delivery may replace a verified torrent: a post its own files (or Anime Tosho's list of them) proved, in the
+ * accepted last attempt, and trusted as that torrent is: marked trusted by its tracker, or its nyaa listing confirmed to exist (the
+ * listing rule, listedTrust.js). An untrusted post nobody vouched for never replaces a delivery (Kamen no Maid Guy, 3616, replay
+ * 2026-11-01: an Anime Tosho post with no confirmed listing displaced a verified torrent).
+ */
 function nzbFileProven (screen) {
   const last = screen?.attempts?.at(-1)
-  return !!screen?.ok && screen.result?.item?.kind === 'nzb' && last?.decision === 'accepted' && last.files?.verdict === 'accepted' &&
-    !!screen.result.item.nzbSelection
+  const item = screen?.result?.item
+  return !!screen?.ok && item?.kind === 'nzb' && last?.decision === 'accepted' && last.files?.verdict === 'accepted' &&
+    !!item.nzbSelection && (item.trusted === true || last.existence?.verdict === 'exists')
 }
 
 /**

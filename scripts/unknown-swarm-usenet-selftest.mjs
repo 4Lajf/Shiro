@@ -69,6 +69,23 @@ await ok('guard: a post proven by its listing alone never replaces the torrent: 
   assert.equal(unconfirmed.reason, 'existence_unconfirmed')
 })
 
+await ok('guard: a file-proven post nobody vouched for (untrusted, no confirmed nyaa listing) never replaces the torrent', async () => {
+  // Kamen no Maid Guy (3616) in the 2026-11-01 replay: an Anime Tosho post of a torrent with no nyaa listing displaced a verified torrent.
+  const atTorrent = { ...torrent, host: 'animetosho', guid: 'at-5', link: `magnet:?xt=urn:btih:${torrent.infoHash}` }
+  const bare = { ...post, sourceNyaaUrl: undefined }
+  delete bare.sourceNyaaUrl
+  const walk = { ...unmeasured, result: { item: atTorrent }, attempts: [{ reason: AVAILABILITY_UNKNOWN_REASON, result: { item: atTorrent } }] }
+  const screen = await screenNzbFallback({ walk, items: [atTorrent, bare], target, settings, ledger, confirmExists: exists,
+    fetchNzbManifest: async () => manifest })
+  assert.equal(screen.ok, false)
+  assert.equal(screen.reason, NZB_NOT_FILE_PROVEN_REASON)
+  assert.deepEqual(screen.attempts.map((a) => [a.decision, a.files?.verdict]), [['accepted', 'accepted']], 'proven by its files, but not trusted')
+  // The same post marked trusted by its tracker does replace it.
+  const trusted = await screenNzbFallback({ walk, items: [atTorrent, { ...bare, trusted: true }], target, settings, ledger, confirmExists: exists,
+    fetchNzbManifest: async () => manifest })
+  assert.equal(trusted.ok, true)
+})
+
 await ok('guard: no flag, no files screen, or any other delivered walk: nothing runs', async () => {
   const run = (walk, l) => screenNzbFallback({ walk, items: [torrent, post], target, settings, ledger: l, confirmExists: exists,
     fetchNzbManifest: async () => manifest })
