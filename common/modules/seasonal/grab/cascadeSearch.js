@@ -20,7 +20,7 @@ import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
 import { parentSearchStems } from './titleNormalize.js'
 import { torrentSizeFromSeadexFiles } from './curatedSize.js'
 import { usenetDownloadReady } from './usenetReady.js'
-import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT } from './usenetIndexers.js'
+import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT, userIndexers, NEWZNAB_HOST } from './usenetIndexers.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
@@ -619,7 +619,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
     anidbEid: target.anidbEid,
     usenetOn,
     amenzbKey: usenet.amenzbApiKey || '',
-    aninzbOn: usenet.aninzb !== false
+    aninzbOn: usenet.aninzb !== false,
+    newznabIndexers: userIndexers(usenet).length
   })
 
   /** @type {import('./types.js').NyaaItem[]} */
@@ -1345,6 +1346,8 @@ async function fetchHost (host, target, ctx) {
     case 'amenzb':
     case 'aninzb':
       return fetchNewznab(host, target, ctx)
+    case NEWZNAB_HOST:
+      return fetchUserIndexers(target, ctx)
     default:
       return []
   }
@@ -1789,6 +1792,53 @@ async function fetchNewznab (indexer, target, ctx) {
     if (items.length) return items
   }
   return []
+}
+
+/**
+ * The user's own Newznab indexers (usenetIndexers.js `userIndexers`), one host for the cascade (`NEWZNAB_HOST`). Each is asked one
+ * after another, by title only: a general indexer states neither torrent hashes nor AniDB ids. Its caps (`t=caps`, read once a day
+ * in the main process) say whether it serves `t=search` and which category is anime; the search stays in that category when there
+ * is one. A title escalation as `fetchNewznab`'s: the next spelling only on an empty answer. Each request is counted against that
+ * indexer's own daily budget in the main process; an indexer whose day is spent is skipped, the others still answer. Every row names
+ * its indexer (`indexer`), so its NZB is fetched with that indexer's key only, and the NZB screen proves it by its own files.
+ *
+ * @param {import('./types.js').GrabTarget} target
+ * @param {any} ctx
+ */
+export async function fetchUserIndexers (target, ctx) {
+  const queries = titleQueries(target)
+  const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
+  /** @type {import('./types.js').NyaaItem[]} */
+  let rows = []
+  /** @type {any[]} */
+  const errors = []
+  let asked = 0
+  const specs = userIndexers(ctx.usenet)
+  for (const spec of specs) {
+    const indexer = { id: spec.id, baseUrl: spec.base, limits: spec.limits }
+    const pause = async () => { if (asked++ && gap) await pacingOf(ctx).sleep(gap) }
+    if (Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt) break
+    await pause()
+    const capsRes = await SEASONAL.newznabCaps({ indexer, apikey: spec.key }).catch((e) => ({ ok: false, error: String(e?.message || e) }))
+    if (capsRes?.code === INDEXER_DAILY_LIMIT) { errors.push(capsRes); continue }
+    const caps = capsRes?.caps || null
+    if (caps && caps.searching?.search && caps.searching.search.available === false) continue
+    const cat = caps?.animeCategory || undefined
+    for (let i = 0; i < Math.max(1, Math.min(queries.length, MAX_NEWZNAB_TITLES)); i++) {
+      if (Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt) break
+      if (i > 0) await pause()
+      const res = await SEASONAL.searchNewznab({ indexer, apikey: spec.key, q: queries[i] || '', cat, t: 'search' })
+      if (res?.ok === false) { errors.push(res); break }
+      const items = (res?.items || []).map((row) => ({ ...row, kind: 'nzb', host: NEWZNAB_HOST, indexer: spec.id }))
+      if (items.length) { rows = mergeByHash(rows, items); break }
+    }
+  }
+  // Every indexer failed (spent for the day, bad key, down): a failed host, not an empty answer.
+  if (!rows.length && specs.length && errors.length >= specs.length) {
+    const first = errors[0]
+    throw Object.assign(new Error(first?.error || 'newznab failed'), { code: first?.code })
+  }
+  return rows
 }
 
 /**

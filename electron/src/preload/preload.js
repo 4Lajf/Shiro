@@ -394,6 +394,7 @@ contextBridge.exposeInMainWorld('seasonal', {
   fetchNyaaRss: (opts) => ipcRenderer.invoke('seasonal:fetchNyaaRss', opts),
   searchAnimetosho: (opts) => ipcRenderer.invoke('seasonal:searchAnimetosho', opts),
   searchNewznab: (opts) => ipcRenderer.invoke('seasonal:searchNewznab', opts),
+  newznabCaps: (opts) => ipcRenderer.invoke('seasonal:newznabCaps', opts),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),
   downloadNzbDirect: (opts) => ipcRenderer.invoke('seasonal:downloadNzbDirect', opts),
   nzbManifest: (opts) => ipcRenderer.invoke('seasonal:nzbManifest', opts),

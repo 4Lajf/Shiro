@@ -47,7 +47,8 @@
  *   clientUsername?: string,
  *   category?: string,
  *   amenzbApiKey?: string,
- *   aninzb?: boolean
+ *   aninzb?: boolean,
+ *   indexers?: Array<{ preset?: string, name?: string, baseUrl?: string, apiKey?: string, apiPerDay?: number | null, nzbPerDay?: number | null, enabled?: boolean }>
  * }} [usenet]
  * @property {Record<number, {
  *   preferredGroup?: string,

@@ -86,6 +86,8 @@ try {
     'seasonal:searchAnimetosho': [{ q: 'Frieren' }],
     // Anime Tosho NEW's Torznab route by MAL id: a separate call below (object keys are unique).
     'seasonal:searchNewznab': [{ q: 'Frieren', apikey: 'selftest' }],
+    // The user's own indexer: an https base and its caps, through the same budgeted client.
+    'seasonal:newznabCaps': [{ indexer: { id: 'custom:example.org', baseUrl: 'https://example.org', limits: { api: 10, nzb: 1 } }, apikey: 'selftest' }],
     'seasonal:toshoMirrors': ['https://animetosho.org/view/selftest'],
     'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']],
     'seasonal:toshoHashRecord': ['https://feed.animetosho.net/json?show=torrent&hash=0123456789abcdef0123456789abcdef01234567'],
