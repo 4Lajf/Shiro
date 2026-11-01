@@ -116,6 +116,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
+import { addCatalogAliases } from '../common/modules/seasonal/grab/catalogAliases.js'
 import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 
 function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) {
@@ -5271,6 +5272,8 @@ function replayTargetEvidence (target, libraryEntry = null, {
     for (const issue of year.issues) add('identity', issue)
     expected.year = year.value
     expected.relationSnapshotSha256 = sha256(JSON.stringify(expected.relatedTitles))
+    // The search adds the catalog's proof-only aliases to every built target (torrentSearch / workQueue `addCatalogAliases`).
+    addCatalogAliases(expected)
 
     if (!sameNullableNumber(runtimeTarget.duration, expected.duration)) add('identity', 'runtime_target_duration_mismatch')
     if ((runtimeTarget.idMal ?? null) !== expected.idMal) add('identity', 'runtime_target_mal_id_mismatch')
