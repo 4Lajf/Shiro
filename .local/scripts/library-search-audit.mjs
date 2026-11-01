@@ -138,6 +138,7 @@ const {
   strictReexecutionSummary,
   strictRowReexecutable
 } = await import('../../scripts/strict-replay.mjs')
+const { prepareTransientRetry, readTransientRetryPlan, transientRetryLabel } = await import('../../scripts/strict-transient-retry.mjs')
 globalThis.window ??= globalThis
 // R6: the strict report re-executes rows in a separate process of this script
 // (`--strict-replay-probes`). That process never reaches the network: every request is served
@@ -878,6 +879,7 @@ function parseArgs (argv) {
     else if (a === '--strict-replay-probes') out.strictReplayOut = path.resolve(readValue(a, i++))
     else if (a === '--replay-ids') out.replayIds = readValue(a, i++)
     else if (a === '--replay-scratch') out.replayScratch = path.resolve(readValue(a, i++))
+    else if (a === '--transient-retry') out.transientRetry = true
     else throw new Error(`Unknown argument ${a}`)
   }
   if (out.probeIds && !fs.existsSync(out.probeIds)) {
@@ -930,6 +932,10 @@ function parseArgs (argv) {
     throw new Error('--strict-replay-probes re-executes saved rows only; it takes --progress, --library and optional --replay-ids / --replay-scratch')
   }
   if (out.allFormats && out.nonTv) throw new Error('Conflicting format scopes; choose --all-formats or --non-tv')
+  // A pinned rerun's answers are frozen (R7): asking a swarm again there would break the pin.
+  if (out.transientRetry && (!(out.probeAll || out.certifiedProbeIds) || out.reuseFrom || out.dry || out.export || out.exportYears || out.strictReplayOut)) {
+    throw new Error('--transient-retry needs a live complete scan (--probe-all or --certified-probe-ids) without --reuse-from, export or dry')
+  }
   return out
 }
 
@@ -5890,7 +5896,10 @@ async function probeEntryStrictAutograbInShow (entry, {
   resolveMedia = null,
   aliasOwnership = null,
   progressDir = null,
-  runManifestFingerprint = null
+  runManifestFingerprint = null,
+  // The end-of-run transient retry of this row (scripts/strict-transient-retry.mjs): a magnet
+  // swarm's silence stored before it is asked again; every other stored answer is served as recorded.
+  transientRetry = false
 } = {}) {
   // MUSIC is excluded by production before it needs a complete target snapshot. In
   // particular, do not turn an omitted mediaStatus into a reason to contact AniList.
@@ -5914,7 +5923,7 @@ async function probeEntryStrictAutograbInShow (entry, {
   // Transport v11: start this row's out-of-run log clean. It records the ani.zip lookups below
   // and every verification request after the cascade, and is saved with the row's trace. Answers
   // about the present (existence, scrapes) are stored for this row (`rowId`) and served to it only.
-  strictAutoGrabTransport.takeOutOfRunTrace({ rowStart: true, rowId: entry.id })
+  strictAutoGrabTransport.takeOutOfRunTrace({ rowStart: true, rowId: entry.id, retryUnanswered: !!transientRetry })
   const mappingFetch = dry
     ? { mappings: null, evidence: null }
     : await fetchAniMappings(entry.id)
@@ -7875,6 +7884,8 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'scripts/strict-response-store.mjs',
   'scripts/strict-host-pacing.mjs',
   'scripts/strict-replay.mjs',
+  // The end-of-run transient retry: which miss rows are probed again, and what a retried row records.
+  'scripts/strict-transient-retry.mjs',
   // C1: the per-show contexts (in-process concurrency) and the shared modules' scope seam.
   'scripts/strict-show-context.mjs',
   'common/modules/scopedState.js',
@@ -8668,6 +8679,20 @@ async function main () {
     ? { ...scopedLibrary, entries: scopedLibrary.entries.filter(entry => targetedIds.has(entry.id)) }
     : scopedLibrary
   if (targetedIds && workload.entries.length !== targetedIds.size) throw new Error('targeted_scope_id_outside_library')
+  // The end-of-run transient retry (scripts/strict-transient-retry.mjs): the one writer plans it once
+  // and sets each planned row's first probe aside, so the scan below probes those rows again.
+  if (args.transientRetry && !laneWorker && !processWorker) {
+    const { plan, pending } = prepareTransientRetry({
+      progress: args.progress,
+      ids: workload.entries.map(entry => Number(entry.id)),
+      readRow: id => readProbeCheckpoint(args.progress, id),
+      reexecutable: strictRowReexecutable
+    })
+    reconcileProbeCheckpoints(args.progress, lib, catalog, runManifest || readRunManifest(args.progress))
+    console.log(`[transient-retry] plan ${plan.createdAt}: ${plan.ids.length} miss row(s) whose magnet swarm did not answer; ${pending.length} to probe again`)
+  }
+  // Every process reads the plan: a planned row it probes is the retry (its stored silences asked again, its row labelled).
+  const transientRetryPlan = args.dry ? null : readTransientRetryPlan(args.progress)
   const mediaById = new Map(lib.entries.map((e) => [Number(e.id), e]))
   const resolveMedia = (id) => mediaById.get(Number(id)) || null
   // The one ledger definition (`listAliasOwnershipIndex`): AniList titles and synonyms of
@@ -8706,6 +8731,8 @@ async function main () {
    */
   async function probeAndSave (entry) {
     let result
+    // A planned row is probed only as its retry: its first probe was set aside by the plan.
+    const retryPlanned = transientRetryPlan?.rows?.[String(entry.id)] || null
     try {
       const checkpoint = readProbeCheckpoint(args.progress, entry.id)
       result = checkpoint?.status === RETRYABLE_METADATA_FAILURE_STATUS
@@ -8719,8 +8746,10 @@ async function main () {
             resolveMedia,
             aliasOwnership,
             progressDir: args.progress,
-            runManifestFingerprint: runManifest ? runManifest.fingerprint : null
+            runManifestFingerprint: runManifest ? runManifest.fingerprint : null,
+            transientRetry: !!retryPlanned
           })
+      if (retryPlanned) result.transientRetry = transientRetryLabel(retryPlanned)
     } catch (error) {
       if (error instanceof RetryableUpstreamError) {
         console.log(`RETRYABLE_PROBE id=${Number(entry.id)} status=${RETRYABLE_SOURCE_FAILURE_STATUS}`)
