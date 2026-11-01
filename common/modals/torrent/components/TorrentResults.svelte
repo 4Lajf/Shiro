@@ -12,7 +12,8 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
+  import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -246,7 +247,8 @@
       return result
     })
     // Seeder counts the user checked by hand (owner: "save the new seeders"), for rows whose listing has none or zero.
-    const seederChecks = readSeederChecks()
+    // With the counts other users shared through the release index: the most recent check of a release wins.
+    const seederChecks = mergeSeederChecks(readSeederChecks(), releaseIndexClient()?.sharedSeederChecks() || {})
     for (const row of parsedRows) applySeederCheck(row, seederChecks)
     /**
      * Resolution: AutoGrab's rule, not a hard filter (owner B4 / C7).
@@ -833,14 +835,19 @@
     try {
       const result = await TORRENT.scrape(`scrape-${Date.now()}`, hashes)
       const next = { ...scrapedSeeders }
+      /** @type {Record<string, number | null>} */
+      const leechers = {}
       for (const row of result || []) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
         if (h) next[h] = Number(row.complete ?? row.seeders ?? 0) || 0
+        if (h) leechers[h] = Number.isSafeInteger(Number(row.incomplete ?? row.leechers)) ? Number(row.incomplete ?? row.leechers) : null
       }
       scrapedSeeders = next
       // Saved, stamped (owner: "save the new seeders"): the next search of this episode starts from the hand check.
       const checkedAt = Date.now()
       saveSeederChecks(Object.fromEntries(hashes.filter((h) => next[h] != null).map((h) => [h, next[h]])), checkedAt)
+      // Shared with everyone through the release index (only for releases it listed; fire and forget).
+      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, checkedAt: new Date(checkedAt).toISOString() })
       // Write the measurement onto the rows themselves: aliveRank, the seeder tier and
       // the dead/alive bucketing all read `seeders`, so storing it beside them would
       // leave a measured-dead torrent sitting in the healthy list.

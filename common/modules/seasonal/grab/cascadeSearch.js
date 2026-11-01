@@ -23,7 +23,7 @@ import { usenetDownloadReady } from './usenetReady.js'
 import { hashIndexers, indexerApiKey, indexerHashRows, INDEXER_DAILY_LIMIT, userIndexers, NEWZNAB_HOST } from './usenetIndexers.js'
 import { mergeByHash, mergeSeeders } from './mergeByHash.js'
 import { animetoshoTorznabRequest } from './nyaaCache.js'
-import { releaseIndexSearchRows } from './releaseIndexSearch.js'
+import { releaseIndexSearchRows, prefetchReleaseIndex, releaseIndexStatus } from './releaseIndexSearch.js'
 import { NYAA_UNAVAILABLE_REASON } from './nyaaRetry.js'
 import Debug from 'debug'
 
@@ -570,6 +570,8 @@ const NO_EXTENDED_WAVE = Object.freeze({ policy: 'english_primary_final_picker_v
 export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // The searches, and the ladder's stop, never read a catalog alias: the target without them (`searchTargetOf`).
   target = searchTargetOf(target)
+  // The release index is asked first and never waited on: its answer joins the pool if it arrives in time (releaseIndexClient.js).
+  if (!opts.extendedOnly) prefetchReleaseIndex(target)
   const globalSettings = appSettings.value || {}
   const usenet = seasonalSettings.usenet || globalSettings.usenet || {}
   const preferDelivery = usenet.preferDelivery || 'auto'
@@ -763,6 +765,8 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
       const landed = tagForeignReleases(items)
       items = landed
       if (capped) console.log(`[cascade] phase 1 capped at ${PHASE_ONE_MAX_MS}ms — reporting ${items.length} row(s) so far`)
+      // The index's answer, if it is in hand, is shown with phase 1 (the pool itself takes it once every host has answered).
+      const shown = extendedOnly ? items : withReleaseIndexRows(items, target, [])
       try {
         await onPhase({
           phase: 1,
@@ -770,7 +774,7 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
           done: false,
           hosts: fastHosts,
           pending: slowHosts,
-          items: items.slice()
+          items: shown.slice()
         })
       } catch (e) { debug('onPhase(1) threw', e) }
     }
@@ -956,7 +960,10 @@ export async function cascadeSearch (target, seasonalSettings, opts = {}) {
   // the fresh window, Anime Tosho NEW / SeaDex are the primary source and their answer stands (F1); whatever is delivered
   // still passes nyaa's deletion check (nyaaExistence.js), which fails closed on its own.
   const olderMedia = pastNyaaFreshWindow(target, typeof opts.now === 'number' ? opts.now : Date.now())
-  const nyaaVetoes = () => nyaaHealth.failures.length > 0 && !(olderMedia && answeredPrimary.size > 0)
+  // The index's stored answer stands in when nyaa is down (owner 2026-11-01): a failed nyaa search does not hold the pick back
+  // when the index answered this episode; its releases still pass the deletion check (the index's own, when nyaa cannot answer).
+  const indexAnswered = () => releaseIndexStatus(target) === 'ok' && releaseIndexSearchRows(target).length > 0
+  const nyaaVetoes = () => nyaaHealth.failures.length > 0 && !(olderMedia && answeredPrimary.size > 0) && !indexAnswered()
   if (nyaaVetoes()) return nyaaDeferred()
 
   const ledgerOpts = {
@@ -1078,7 +1085,13 @@ export async function searchIndexerHash (hash, indexer, usenet, pool = []) {
 function withReleaseIndexRows (items, target, waves) {
   const listed = new Set(items.map((row) => String(row.infoHash || '').toLowerCase()).filter(Boolean))
   const indexRows = releaseIndexSearchRows(target).filter((row) => !listed.has(row.infoHash))
-  if (!indexRows.length) return items
+  if (!indexRows.length) {
+    // An index that is down or has not answered yet counts as 0 rows, and is recorded as such (nothing waits on it).
+    const status = releaseIndexStatus(target)
+    if (status === 'outage') waves.push({ wave: 'I', host: 'releaseindex', ok: false, count: 0, error: 'outage' })
+    else if (status === 'pending') waves.push({ wave: 'I', host: 'releaseindex', ok: false, timedOut: true, count: 0, skipped: 'not_answered_in_time' })
+    return items
+  }
   waves.push({ wave: 'I', host: 'releaseindex', ok: true, count: indexRows.length, added: indexRows.length })
   return [...items, ...indexRows]
 }

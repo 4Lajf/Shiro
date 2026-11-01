@@ -489,6 +489,44 @@ await ok('AutoGrab: after exhausted retries the show is deferred to the next pol
   }
 })
 
+await ok('AutoGrab: with nyaa down, the release index\'s stored answer stands in: no deferral when it answered the episode, deferral when it did not', async () => {
+  const clock = fakeRetryClock()
+  const search = await import('../common/modules/seasonal/grab/releaseIndexSearch.js')
+  const INDEX_HASH = 'e'.repeat(40)
+  try {
+    seasonal.searchAnimetosho = async opts => ({ ok: true, items: opts.eid ? [{ ...AT_ROW }] : [] })
+    seasonal.searchNyaa = electronSearch
+    seasonal.searchNyaaTop = electronTop
+    globalThis.__atsearchNet = url => url.startsWith('https://nyaa.si/') ? { status: 503, body: '', headers: { 'retry-after': '2' } }
+      : url.startsWith(CACHE_HOST) ? { status: 200, body: rss(CACHE_ROW) } : { status: 404, body: '' }
+    const run = async (status, rows) => {
+      nyaa.resetNyaaResponseCacheForTest()
+      resetHostBreakers()
+      search.setReleaseIndexCandidateSource(() => rows)
+      search.setReleaseIndexStatus(() => status)
+      return cascadeSearch({ ...AUTOGRAB_TARGET }, AUTOGRAB_SETTINGS, { serial: true, requestGapMs: 1 })
+    }
+    const answered = await run('ok', [{ btih: INDEX_HASH, name: `[Idx] ${AUTOGRAB_TARGET.titles?.[0] || 'Show'} - 0${AUTOGRAB_TARGET.nextEpisode || 1}`, nyaa: 77, size: 1 }])
+    assert.notEqual(answered.reason, retry.NYAA_UNAVAILABLE_REASON, 'the index answered: the pick runs')
+    assert.ok(answered.items.some(item => item.infoHash === INDEX_HASH && item.idLead), 'the index row is in the pool, as a lead')
+    assert.ok(answered.items.some(item => item.infoHash === HASH_B), 'the hosts that answered keep their rows')
+    // The index down or not answered yet: 0 rows, recorded, and the failed nyaa search defers exactly as before.
+    for (const status of ['outage', 'pending']) {
+      const out = await run(status, [])
+      assert.equal(out.reason, retry.NYAA_UNAVAILABLE_REASON, `${status}: deferred as without an index`)
+      assert.equal(out.item, null)
+    }
+    const empty = await run('ok', [])
+    assert.equal(empty.reason, retry.NYAA_UNAVAILABLE_REASON, 'an index answer with no rows does not stand in')
+  } finally {
+    search.setReleaseIndexCandidateSource(null)
+    search.setReleaseIndexStatus(null)
+    nyaa.setNyaaRetryDepsForTest()
+    resetHostBreakers()
+    clock.sleeps.length = 0
+  }
+})
+
 await ok('AutoGrab: a nyaa search that recovers on retry behaves exactly like a first-try success', async () => {
   const clock = fakeRetryClock()
   try {

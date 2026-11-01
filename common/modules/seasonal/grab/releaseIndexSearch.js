@@ -35,11 +35,49 @@ export function addReleaseIndexCandidateSource (fn) {
   return () => { extraSources.delete(fn) }
 }
 
-/** @param {any} target */
-function sourceRows (target) {
+/** @type {((target: any) => any) | null} */
+let prefetcher = null
+/** @type {((target: any) => string) | null} */
+let statusOf = null
+
+/** Connect (or, with null, disconnect) the prefetch: `(target) => void`, started when a search starts (`releaseIndexClient.js`). */
+export function setReleaseIndexPrefetch (fn) {
+  prefetcher = typeof fn === 'function' ? fn : null
+}
+
+/** Connect (or disconnect) the status: `(target) => 'ok' | 'pending' | 'outage' | 'idle'`. */
+export function setReleaseIndexStatus (fn) {
+  statusOf = typeof fn === 'function' ? fn : null
+}
+
+/** Ask the index for the target's episode now; nothing waits on it (its rows join the pool if they arrive in time). */
+export function prefetchReleaseIndex (target) {
+  if (!prefetcher || !target) return
+  try { Promise.resolve(prefetcher(target)).catch(() => {}) } catch {}
+}
+
+/** The connected index's state for the target: 'off' when none is connected. */
+export function releaseIndexStatus (target) {
+  if (!statusOf) return 'off'
+  try { return String(statusOf(target) || 'idle') } catch { return 'outage' }
+}
+
+/**
+ * What the index states about one of the target's releases: its last nyaa existence check (`{ status, checkedAt }`) and the latest
+ * shared seeder count (`{ seeders, leechers, checkedAt, source }`), each null when the index states none.
+ * @param {any} target @param {string} infoHash
+ */
+export function releaseIndexFacts (target, infoHash) {
+  const hash = String(infoHash || '').trim().toLowerCase()
+  const row = source && target && hash ? sourceRows(target, [source]).find((r) => String(r?.btih || '').toLowerCase() === hash) : null
+  return { existence: row?.existence ?? null, seedersShared: row?.seedersShared ?? null }
+}
+
+/** @param {any} target @param {Array<((target: any) => any[]) | null>} [fns] */
+function sourceRows (target, fns = [source, ...extraSources]) {
   /** @type {any[]} */
   const rows = []
-  for (const fn of [source, ...extraSources]) {
+  for (const fn of fns) {
     if (!fn) continue
     try {
       const got = fn(target)
