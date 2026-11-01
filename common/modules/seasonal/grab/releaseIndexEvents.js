@@ -122,7 +122,8 @@ export function subscribeReleaseIndexEvents ({ url, fetch: fetchImpl = globalThi
   let closed = false
   const loop = (async () => {
     let pause = retryMs
-    while (!closed) {
+    for (;;) {
+      if (closed) break
       try {
         onState('connecting')
         const res = await fetchImpl(url, { headers: { accept: 'text/event-stream', ...(last ? { 'last-event-id': String(last) } : {}) }, signal: controller.signal })

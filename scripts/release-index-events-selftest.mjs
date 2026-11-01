@@ -8,9 +8,20 @@ import { createSseParser, eventLead, createLeadStore, connectReleaseIndexEvents 
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 
 const hex = (c) => c.repeat(40)
-const ev = (id, anilistId, episode, btih, extra = {}) => ({ id, at: '2026-11-01T00:00:00Z', anilistId, episode, work: 'adb:1', key: String(episode),
+const ev = (id, anilistId, episode, btih, extra = {}) => ({
+  id,
+  at: '2026-11-01T00:00:00Z',
+  anilistId,
+  episode,
+  work: 'adb:1',
+  key: String(episode),
   release: { btih, name: `[Grp] Show - ${String(episode).padStart(2, '0')} (1080p)`, size: 1.4e9, nyaa: 2181000 + id, uploaded: '2026-11-01T00:00:00Z', file: 'x.mkv' },
-  proof: { by: 'name' }, via: 'instant', source: 'instant:nyaa', shiru: { commit: 'c', identity: 'v' }, ...extra })
+  proof: { by: 'name' },
+  via: 'instant',
+  source: 'instant:nyaa',
+  shiru: { commit: 'c', identity: 'v' },
+  ...extra
+})
 const frame = (e) => `id: ${e.id}\nevent: release\ndata: ${JSON.stringify(e)}\n\n`
 
 // 1. The parser: any chunking, CRLF, comments, multi-line data, retry.
@@ -66,7 +77,7 @@ setReleaseIndexCandidateSource((t) => (t.anilistId === 303 ? [{ btih: hex('e'), 
 const woken = []
 const conn = connectReleaseIndexEvents({ url, wake: (t) => woken.push(t), wakeGapMs: 60000, retryMs: 50 })
 assert.equal(conn.connected, true)
-const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)) } }
+const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 20)) } }
 await until(() => conn.store.size() === 3)
 await until(() => woken.length === 2)
 
