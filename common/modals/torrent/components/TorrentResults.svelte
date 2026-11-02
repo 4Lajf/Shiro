@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
@@ -393,16 +393,35 @@
     // keep the buckets disjoint are built from those arrays: dropping a row before they are
     // built would let its twin fall through into the main list instead of out of the modal.
     return {
-      results: diversified,
+      results: withUncountedCopies(diversified, copies.unconfirmed),
       usenetResults: dedupeByIdentity(usenetResults),
       deadResults: dedupeByIdentity(deadResults),
       unmeasuredResults: dedupeByIdentity(unmeasured.unmeasured),
       foreignResults: dedupeByIdentity(foreignResults),
       possibleResults: dedupeByIdentity(possibleResults),
-      unconfirmedResults: copies.unconfirmed,
+      unconfirmedResults: [],
       hiddenRevisions: revisions.hidden.length,
       resolution: { relaxed: resolution.relaxed, matched: resolution.matched, wanted: resolution.wanted }
     }
+  }
+
+  /**
+   * Put each uncounted copy back in the list, right under its release (owner 2026-11-02: "Unconfirmed seeders should be
+   * merged to recommended ... just with the badge of seeders unknown"). `splitUnconfirmedCopies` set it aside only because no
+   * index counted its seeders; its card says "Seeders unknown". A copy whose release is not listed goes last.
+   * @template T @param {T[]} rows @param {T[]} copies
+   */
+  function withUncountedCopies (rows, copies) {
+    if (!copies?.length) return rows
+    const out = rows.slice()
+    for (const copy of copies) {
+      const key = releaseCopyKey(copy)
+      let at = -1
+      for (let i = out.length - 1; i >= 0; i--) if (releaseCopyKey(out[i]) === key) { at = i; break }
+      if (at < 0) out.push(copy)
+      else out.splice(at + 1, 0, copy)
+    }
+    return out
   }
 
   /**
@@ -809,7 +828,6 @@
     { id: 'usenet', label: 'Usenet', rows: lookupUsenet },
     { id: 'foreign', label: 'Other language', rows: lookupForeign },
     { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, rows: lookupPossible },
-    { id: 'unconfirmed', label: 'Unconfirmed seeders', rows: lookupUnconfirmed },
     { id: 'dead', label: 'Unseeded', rows: lookupDead },
     { id: 'raw', label: 'Raw list', rows: rawRows }
   ].map((t) => ({ ...t, count: filterResults(t.rows || [], searchText)?.length || 0 }))
@@ -1966,13 +1984,6 @@
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-      {/each}
-    {:else if tab === 'unconfirmed'}
-      <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
-      </p>
-      {#each filterResults(lookupUnconfirmed, searchText) as result}
-        <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'dead'}
       {#each filterResults(lookupDead, searchText) as result}
