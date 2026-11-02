@@ -559,7 +559,12 @@ export function usenetFallbackRecord ({ walk, items, target, screen, listedFiles
 
 /** The record's outcome for the probe's status and the report's tally. */
 export const usenetFallbackCertified = record => record?.certification?.verdict === USENET_CERTIFIED
-export const usenetFallbackUnconfirmed = record => record?.screen?.reason === 'existence_unconfirmed'
+// v84: so is an ameNZB stage the day's count refused (a search, or an NZB answered 429 by the client) that certified nothing: the
+// row is retried after 00:00 UTC rather than scored on a request the budget never let out.
+export const usenetFallbackUnconfirmed = record => record?.screen?.reason === 'existence_unconfirmed' || indexerBudgetSpent(record?.indexer)
+const indexerBudgetSpent = (/** @type {any} */ stage) => isRecord(stage) && stage.certification?.verdict !== USENET_CERTIFIED &&
+  ((stage.searches || []).some((/** @type {any} */ search) => search?.reason === 'daily_budget') ||
+    (stage.screen?.nzbManifestFetches || []).some((/** @type {any} */ receipt) => receipt?.reason === 'http_429'))
 
 const RECORD_KEYS = 'certification,nzbRows,screen,screenVersion,version,walk'
 const DEAD_HASH_RECORD_KEYS = 'addedNzbRows,certification,nzbRows,screen,screenVersion,version,walk'

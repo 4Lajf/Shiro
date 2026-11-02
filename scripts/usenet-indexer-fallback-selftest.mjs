@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const { runUsenetFallback, replayUsenetFallback, usenetFallbackWalk, usenetFallbackAsksIndexer, usenetIndexerSearchReceiptIssues, USENET_FALLBACK_PROFILES,
-  NZB_FALLBACK_INDEXER_VERSION } = await import('./strict-usenet-fallback.mjs')
+  NZB_FALLBACK_INDEXER_VERSION, usenetFallbackUnconfirmed } = await import('./strict-usenet-fallback.mjs')
 const { createAmenzbIndexer, USENET_INDEXER_SEARCH_RECEIPT_VERSION } = await import('./strict-usenet-indexer.mjs')
 const { amenzbQueries, titleQueries } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 const { createNyaaExistenceChecker } = await import('../common/modules/seasonal/grab/nyaaExistence.js')
@@ -141,6 +141,21 @@ await ok('no client or no key: the stage records its unavailable search and deli
   const dry = await run(PROFILE, null)
   assert.equal(dry.indexer.searches[0].reason, 'no_client')
   assert.deepEqual((await replay(dry)).issues, [])
+})
+
+await ok('a stage the day\'s count refused leaves the row to retry after 00:00 UTC, never a scored miss', async () => {
+  // The id search spends the last request: the title search is refused, so nothing was asked that could have found the post.
+  const spent = await run(PROFILE, client({ apiStop: 1 }).indexer)
+  assert.deepEqual(spent.indexer.searches.map((s) => s.reason ?? s.status), ['fetched', 'daily_budget'])
+  assert.equal(usenetFallbackUnconfirmed(spent), true)
+  assert.deepEqual((await replay(spent)).issues, [])
+  // The NZB refused by the count (429) likewise.
+  const noNzb = await run(PROFILE, client({ nzbStop: 0 }).indexer)
+  assert.equal(noNzb.indexer.screen.nzbManifestFetches[0].reason, 'http_429')
+  assert.equal(usenetFallbackUnconfirmed(noNzb), true)
+  // A certified stage, or one that asked everything, is the row's answer.
+  assert.equal(usenetFallbackUnconfirmed(await run(PROFILE, client().indexer)), false)
+  assert.equal(usenetFallbackUnconfirmed(await run(PROFILE, client({ withKey: false }).indexer)), false)
 })
 
 await ok('the stage never runs after a delivered walk, nor after a screen that delivered', async () => {
