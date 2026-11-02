@@ -10,6 +10,7 @@
  * through the `@/` alias. They also polyfill `window`/`localStorage` for renderer modules.
  */
 import assert from 'node:assert/strict'
+import { setTrustLevel } from './listedTrust.js'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
@@ -2412,7 +2413,7 @@ ok('a title search is read for the anime id, not for its rows', () => {
 ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by itself', () => {
   // Under `untrustedDownloads: 'never'` AutoGrab refuses untrusted releases outright (by default it takes them last, below).
   // A mirror is no screening: Anime Tosho keeps mirroring torrents nyaa deleted, so a mirrored row is trusted only through its
-  // listing (nyaa still has it, its files are safe: listedTrust.js), never on its trust level.
+  // listing (level 2: nyaa still has it or it was never on nyaa, its files are safe: listedTrust.js), never on its trust level.
   const target = { anilistId: 1, enabled: true, nextEpisode: 5, latestAired: 12, titles: ['Show'] }
   const settings = { allowUntrustedDownloads: false, untrustedDownloads: 'never', allowRemake: true, resolution: '' }
   const parsed = { episodeNumber: 5, releaseGroup: 'Judas', videoResolution: '1080p' }
@@ -2421,36 +2422,44 @@ ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by
   const mirrored = row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }] })
   assert.equal(mirrored.trustLevel, 3)
   assert.equal(mirrored.trusted, false)
-  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).reason, 'not_trusted', 'mirrors + no nyaa listing + strict settings')
-  // With the nyaa listing it came from, the gate admits it for the delivery walk to prove.
+  // Level 2: the gate admits a listed row, with or without the nyaa listing it came from, for the delivery walk to prove.
+  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).ok, true, 'mirrors + no nyaa listing, level 2')
   assert.equal(acceptCandidate(row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }], source: 'nyaa', nyaa_id: 5 }),
     parsed, target, settings, {}).ok, true)
   assert.equal(acceptCandidate({ title: 'x', infoHash: 'DD', trusted: true }, parsed, target, settings, {}).ok, true)
+  // Level 1 counts the tracker's flag only: the listed row is untrusted, and the untrusted-download policy below decides.
+  setTrustLevel('nyaa')
+  try {
+    assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).reason, 'not_trusted', 'mirrors + no nyaa listing + strict settings')
+    assert.equal(acceptCandidate({ title: 'x', infoHash: 'DD', trusted: true }, parsed, target, settings, {}).ok, true)
 
-  // `status: complete` is not the same claim: matched by hash over 403 releases, mirrors
-  // are a strict subset of complete — 163 complete releases published nothing at all.
-  assert.equal(acceptCandidate(row({ status: 'complete' }), parsed, target, settings, {}).reason, 'not_trusted')
-  assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
+    // `status: complete` is not the same claim: matched by hash over 403 releases, mirrors
+    // are a strict subset of complete — 163 complete releases published nothing at all.
+    assert.equal(acceptCandidate(row({ status: 'complete' }), parsed, target, settings, {}).reason, 'not_trusted')
+    assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
 
-  // Both existing escape hatches still open the gate.
-  assert.equal(acceptCandidate(row({}), parsed, target, { ...settings, allowUntrustedDownloads: true }, {}).ok, true)
-  assert.equal(acceptCandidate(row({}), parsed, target, { ...settings, perShow: { 1: { allowUntrusted: true } } }, {}).ok, true)
+    // Both existing escape hatches still open the gate.
+    assert.equal(acceptCandidate(row({}), parsed, target, { ...settings, allowUntrustedDownloads: true }, {}).ok, true)
+    assert.equal(acceptCandidate(row({}), parsed, target, { ...settings, perShow: { 1: { allowUntrusted: true } } }, {}).ok, true)
 
-  // The requirement is about automatic AutoGrab of a live show. A finished one has no
-  // trusted release to prefer — Nyaa's badge goes with the uploader and AnimeTosho prunes
-  // its mirrors — so enforcing it there refuses everything instead of refusing the risky
-  // things. Bubble, a 2022 film, is 0/28 mirrored.
-  assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: false }, settings, {}).ok, true)
-  assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: true }, settings, {}).reason, 'not_trusted')
-  // Context-menu / library download: user asked by hand, so untrusted is allowed even on
-  // an airing show. Size preference still steers those picks; trust does not hard-gate them.
-  assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: true, userInitiated: true }, settings, {}).ok, true)
-  // Unclassified stays strict: every automatic AutoGrab target states airing, so a missing
-  // value means some other caller, and the safe reading for a gate is the refusing one.
-  assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
-  // By default (refusal audit N3) the mirrored row is still untrusted: taken only after every trusted release.
-  assert.deepEqual(acceptCandidate(row({}), parsed, { ...target, airing: true }, { ...settings, untrustedDownloads: undefined }, {}),
-    { ok: true, untrustedLast: true })
+    // The requirement is about automatic AutoGrab of a live show. A finished one has no
+    // trusted release to prefer — Nyaa's badge goes with the uploader and AnimeTosho prunes
+    // its mirrors — so enforcing it there refuses everything instead of refusing the risky
+    // things. Bubble, a 2022 film, is 0/28 mirrored.
+    assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: false }, settings, {}).ok, true)
+    assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: true }, settings, {}).reason, 'not_trusted')
+    // Context-menu / library download: user asked by hand, so untrusted is allowed even on
+    // an airing show. Size preference still steers those picks; trust does not hard-gate them.
+    assert.equal(acceptCandidate(row({}), parsed, { ...target, airing: true, userInitiated: true }, settings, {}).ok, true)
+    // Unclassified stays strict: every automatic AutoGrab target states airing, so a missing
+    // value means some other caller, and the safe reading for a gate is the refusing one.
+    assert.equal(acceptCandidate(row({}), parsed, target, settings, {}).reason, 'not_trusted')
+    // By default (refusal audit N3) the mirrored row is still untrusted: taken only after every trusted release.
+    assert.deepEqual(acceptCandidate(row({}), parsed, { ...target, airing: true }, { ...settings, untrustedDownloads: undefined }, {}),
+      { ok: true, untrustedLast: true })
+  } finally {
+    setTrustLevel('verified')
+  }
 })
 
 await okAsync('a finished show stays grabbable for the local day its finale aired', async () => {

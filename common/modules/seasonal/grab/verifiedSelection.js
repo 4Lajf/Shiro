@@ -9,7 +9,7 @@ import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
 import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
 import { detectResolution, resolutionLadder } from './releaseQuality.js'
 import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
-import { animetoshoListed, listingTrusted } from './listedTrust.js'
+import { animetoshoListed, listingStands, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
 import { isUsenetIndexer } from './usenetIndexers.js'
@@ -804,10 +804,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         continue
       }
     }
-    // Admitted on its Anime Tosho listing alone: without nyaa's word that the listing exists
-    // (no checker, or no receipt) it is not trusted, and nothing about it is fetched.
+    // Admitted on its Anime Tosho listing alone: without word that the listing stands (nyaa still has it, or Anime Tosho's
+    // record names another tracker: `listingStands`; no checker, or no receipt) it is not trusted, and nothing about it is fetched.
     const listedOnly = trustRequired && !result.item.trusted && animetoshoListed(result.item)
-    if (listedOnly && existence?.verdict !== 'exists') {
+    if (listedOnly && !listingStands(result.item, existence)) {
       attempts.push({ result, inspection: null, decision: 'rejected', reason: 'not_trusted', availability: null, existence })
       refusedBeforeFetch++
       result = null

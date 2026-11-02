@@ -1978,7 +1978,7 @@ await ok('feed breaker: three 200-but-malformed answers (maintenance page) open 
   assert.equal(trace.requests.at(-1).skipped, 'host_breaker_open')
 })
 
-// Trust: nyaa / nekoBT's own flag, or an Anime Tosho NEW listing that nyaa still has and whose
+// Trust: nyaa / nekoBT's own flag, or an Anime Tosho NEW listing that stands (nyaa still has it, or it was never on nyaa) and whose
 // files torrentSafety passes (listedTrust.js). AutoGrab's gate admits the listing; the walk proves it.
 const { listingTrusted, mayBeTrusted } = await import('../common/modules/seasonal/grab/listedTrust.js')
 const { acceptCandidate } = await import('../common/modules/seasonal/grab/filters.js')
@@ -2032,8 +2032,9 @@ await ok('trust: AT-listed + unknown existence -> not trusted (fail closed)', as
   const item = listedRow(3)
   assert.equal(listingTrusted(item, { verdict: 'unknown' }, ['Example - 01.mkv']), false)
   assert.equal(listingTrusted(item, null, ['Example - 01.mkv']), false)
-  // No nyaa listing to ask about: the gate refuses it outright.
-  assert.deepEqual(strictGate({ ...item, nyaaUrl: undefined, guid: '77' }), { ok: false, reason: 'not_trusted' })
+  // No nyaa listing to ask about (Anime Tosho only): the gate admits it at level 2 and the walk checks Anime Tosho's record of
+  // its hash (owner 2026-11-02; scripts/trust-levels-selftest.mjs).
+  assert.deepEqual(strictGate({ ...item, nyaaUrl: undefined, guid: '77' }), { ok: true })
   let inspected = 0
   const inspectCandidate = async () => { inspected++; return verifiedFiles(['Example - 01.mkv']) }
   const timedOut = await strictWalk(item, { confirmExists: existenceFrom({ 3: new Error('timeout') }), inspectCandidate })

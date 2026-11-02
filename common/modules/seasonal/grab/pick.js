@@ -530,7 +530,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   const requireSingle = !!opts.requireSingle && Number(target.latestAired) > 1
   /**
    * Stop only on a deliverable release (`ledger.stopOnDeliverable`, AutoGrab and the benchmark from profile v34): one that
-   * passes identity, is alive, is trusted (tracker-trusted, or an Anime Tosho listing nyaa can vouch for: `mayBeTrusted`),
+   * passes identity, is alive, is trusted (tracker-trusted, or at level 2 listed by Anime Tosho, its listing checked at delivery: `mayBeTrusted`),
    * is at the preferred resolution, and passes the user's own filters (`settings`, not the ranking relaxation, and never
    * the caller's trust waiver). A lower resolution, an untrusted copy or a filtered group is a lead that keeps the search
    * going, not a find.
@@ -1392,7 +1392,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   }
 
   if (sizeOrdersOnly) {
-    // B10: an Anime Tosho listing nyaa can vouch for counts as trusted in the order (`mayBeTrusted`), as it does at the walk.
+    // B10: an Anime Tosho listing counts as trusted in the order at level 2 (`mayBeTrusted`), as it does at the walk.
     for (const c of accepted) if (!c.trusted && mayBeTrusted(c.item)) c.trusted = true
     // B8: an earlier revision is hidden while its group's later one is still in the pool alive; the only live copy stays.
     const revisionKey = (/** @type {any} */ c) => {
