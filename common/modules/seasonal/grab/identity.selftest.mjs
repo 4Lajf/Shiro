@@ -9,6 +9,7 @@ import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomy
 import { judgeRelease, seasonEvidence, resolveOptionsFor } from './identity.js'
 import { identifyRelease, normalizeIdentityRequest } from './identityService.js'
 import { resolveReleaseToTarget } from './resolve.js'
+import { headlineBesideNativeAlias } from './titleNormalize.js'
 import { listingContradiction, listingRefusal, rowProof } from './pick.js'
 import { handleHttp } from '../../../../electron/src/main/seasonal/identityHttp.js'
 
@@ -132,5 +133,24 @@ const posted = await call('POST', '/identity', { body: JSON.stringify({ idKind: 
 assert.equal(posted.status, 200)
 assert.equal(posted.body.echo.idKind, 'anidb')
 assert.equal((await call('POST', '/identity', { body: '{not json' })).status, 400)
+
+// 5. A line's own name beside its original-script alias (`headlineBesideNativeAlias`: `Name [Engsub] / 初犬 Name`, `Name (好きで) 01-02`,
+// `Name - 家庭教師`), spelling one of the target's titles exactly, passes the title gate anitomy's title (alias and all) fails; not a
+// sequel's name before the alias, a line with no native alias, nor the name of a related work.
+const ova = { ...target, anilistId: 900001, title: 'Hatsu Inu the Animation', english: null, format: 'OVA', episodes: 2, nextEpisode: 1,
+  titles: ['Hatsu Inu the Animation', 'hatsu inu the animation'], rawSearchTitles: ['Hatsu Inu the Animation'], nativeTitles: [],
+  relatedTitles: [], seasonHint: null, absoluteEpisode: null, mappedEpisode: null, sceneNumbering: null, episodeTitles: null }
+const resolves = async (title, at = ova) => (await resolveReleaseToTarget(await parse(row(title)), at, resolveOptionsFor(row(title)))).ok
+assert.equal(headlineBesideNativeAlias('Hatsu Inu The Animation [Engsub] / 初犬 The Animation'), 'Hatsu Inu The Animation')
+assert.equal(headlineBesideNativeAlias('Suki de, Suki de The Animation (好きで好きで, すきで THE ANIMATION) 01-02'), 'Suki de, Suki de The Animation')
+assert.equal(headlineBesideNativeAlias('[Eng-Sub] [Grp] Kateikyoushi The Animation - 家庭教師 THE ANIMATION Ep.01-02'), 'Kateikyoushi The Animation')
+assert.equal(headlineBesideNativeAlias('Hatsu Inu The Animation [Engsub] / Strange Kind of Woman'), null)
+assert.equal(headlineBesideNativeAlias('初犬 The Animation / Hatsu Inu'), null)
+assert.equal(await resolves('Hatsu Inu The Animation [Engsub] / 初犬 The Animation'), true)
+assert.equal(await resolves('Hatsu Inu The Animation (初犬 THE ANIMATION) 01-02'), true)
+assert.equal(await resolves('Hatsu Inu 2 The Animation: Strange Kind of Woman - Again [Engsub] / 初犬 2 The Animation'), false)
+assert.equal(await resolves('Hatsu Inu The Animation [Engsub] / 初犬 The Animation',
+  { ...ova, relatedTitles: [{ relationType: 'SEQUEL', format: 'OVA', id: 900002, titles: ['Hatsu Inu the Animation'] }] }), false)
+console.log('PASS native alias headline: the name beside an original-script alias; not a sequel\'s, nor a related work\'s, nor without the alias')
 
 console.log('identity selftest: ok')

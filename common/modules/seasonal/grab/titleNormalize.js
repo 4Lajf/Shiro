@@ -4690,6 +4690,24 @@ export function releaseAliasNamesTarget (releaseTitle, targetTitles) {
 }
 
 /**
+ * The release's own name where an original-script alias follows it: the line before a ` / `, `／` or ` - ` the native name opens,
+ * or before a parenthetical in that script, its tags dropped (`Hatsu Inu The Animation [Engsub] / 初犬 The Animation`, `Suki de
+ * Suki de, Suki de The Animation (好きで好きで, すきで THE ANIMATION) 01-02`). Anitomy keeps the alias in the title, so the title gate
+ * never reads the name alone. Null when no native-script alias follows a latin name.
+ * @param {string} releaseTitle
+ * @returns {string | null}
+ */
+export function headlineBesideNativeAlias (releaseTitle) {
+  const body = decodeHtmlEntities(String(releaseTitle || '')).replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')
+  const at = [...body.matchAll(/\s[/\-–—]\s|／|\([^()]*\)|\[[^[\]]*\]/g)].find((m) => /^[([]/.test(m[0])
+    ? CJK_RE.test(m[0])
+    : CJK_RE.test(body.slice(m.index + m[0].length).split(/\s[/\-–—]\s|[[(]/)[0]))
+  if (!at) return null
+  const head = body.slice(0, at.index).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()
+  return head && !CJK_RE.test(head) ? head : null
+}
+
+/**
  * Scene and product vocabulary. A tail carries these for packaging reasons, so they are
  * never evidence about *which* work the row is — `Kasumin Season 1` beside a `Kasumin`
  * headline says nothing at all, and reading `Season` as a word of the tail's own made it

@@ -1,7 +1,7 @@
 /**
  * Resolve a parsed Nyaa release against a GrabTarget (title + episode + relations).
  */
-import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, seasonWordsOnlyInOwnName, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
+import { releaseMatchesTargetTitles, unaccountedDerivativeMarker, releaseSeasonFromTitle, releaseSeasonSpan, releaseEpisodeSpan, partSplitNumber, releaseStatedPartAnyForm, numberBelongsToTitle, explicitSeasonFromTitle, seasonTokenFromReleaseTitle, releaseHeadlineNamesTarget, romanSeasonIsTitleIdentity, arabicSeasonIsTitleIdentity, compoundBrandDigitIsTitleIdentity, movieInstallmentFromRelease, isFranchiseCompleteMoviePack, stripFranchisePackMarkers, stripFilmInstallmentMarkers, franchiseHeadTitles, anthologyListsTargetTitle, releaseAliasNamesTarget, releaseAliasNamesSibling, releaseAliasSegments, releaseNamesInstallmentFilm, releaseCarriesNativeTitle, releaseCarriesNativeInstallmentTitle, headlineBesideNativeAlias, seasonWordsOnlyInOwnName, extraInstallmentNumber, extraSeriesEpisode, namedInstallments, foldAlnum, latinMatchForm, stripSeasonWords, stripReleaseNoise, decodeHtmlEntities } from './titleNormalize.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
@@ -754,6 +754,13 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   const headlineNamesTarget = ownBodies.size > 0 && (ownBodies.has(bodyKey) || [...ownBodies].some((k) => bodyKey.length > k.length && bodyKey.startsWith(k)) ||
     new Set(String(body).split(/[()|\[\]]+/).map((seg) => foldAlnum(stripSeasonWords(seg).body)).filter((seg) => seg.length >= 6 && ownBodies.has(seg))).size >= 2)
   if (!titleOk && namedByAlias) titleOk = true
+  // The line's own name beside its original-script alias (`headlineBesideNativeAlias`) spelling one of the target's titles exactly, no
+  // related work's: anitomy read the alias into the title, so the gate above never saw the name alone.
+  if (!titleOk && !seadex && !titleVetoed) {
+    const head = foldAlnum(headlineBesideNativeAlias(release) || '')
+    titleOk = head.length >= 6 && titles.some((title) => foldAlnum(title) === head) &&
+      !relatedOf(target).flatMap((relation) => titlesOf(relation)).some((title) => foldAlnum(title) === head)
+  }
   // Waive a headline S0N only when the matching alias names this work and does not itself declare a season (Star Catch Tiniping in
   // parens, ToonsHub S02). An alias that *does* declare a season (`Jiu Cang Miao Wo Season 2.5`) still has to agree with the file's S03
   // / S02 tag.
