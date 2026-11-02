@@ -482,9 +482,6 @@
         >
           Fix the search
         </div>
-        <div class="text-muted font-size-12">
-          Search titles, group and episode numbering for one show.
-        </div>
       </div>
       {#if isModalShell || isSoftShell}
         <button
@@ -553,7 +550,7 @@
       {/if}
     {:else if view === 'wizard'}
       <div class="ov-wizard">
-        <button type="button" class="btn btn-link text-muted p-0 mb-10 d-inline-flex align-items-center" on:click={exitWizard}>
+        <button type="button" class="btn btn-link ov-link text-muted mb-10 d-inline-flex align-items-center" on:click={exitWizard}>
           <ArrowLeft size="1.3rem" class="mr-5" />
           Back
         </button>
@@ -585,7 +582,7 @@
         </div>
 
         {#if wizardPreview}
-          <div class="ov-preview bg-dark-light rounded mb-10">
+          <div class="ov-preview mb-10">
             <div class="font-weight-semi-bold mb-5">Inferred from selection</div>
             <div class="font-size-12 text-muted text-truncate mb-5">{wizardPreview.title}</div>
             <div class="font-size-13">
@@ -596,7 +593,7 @@
               → <strong>{numberingLabel(wizardPreview.episodeNumbering, wizardPreview.episodeOffset) || wizardPreview.episodeNumbering}</strong>
             </div>
             <div class="ov-actions" style="border-top: none; padding-top: 0.75rem; margin-top: 0.75rem;">
-              <button type="button" class="btn btn-secondary" on:click={() => { wizardPreview = null }}>Pick another</button>
+              <button type="button" class="btn ov-btn" on:click={() => { wizardPreview = null }}>Pick another</button>
               <button type="button" class="btn btn-primary" on:click={applyWizardPreview}>Use this</button>
             </div>
           </div>
@@ -625,27 +622,30 @@
         </div>
       </div>
     {:else}
-      <div class="ov-editor bg-dark-light rounded">
+      <div class="ov-editor">
         {#if editingId === -1}
           <div class="ov-editor-title font-weight-semi-bold">New search fix</div>
         {/if}
 
         <div class="ov-field">
           <label class="ov-field-label" for="ov-search-{editingId}">Nyaa search string</label>
-          <input
-            id="ov-search-{editingId}"
-            class="form-control bg-dark w-full"
-            type="text"
-            bind:value={draftSearchQuery}
-            placeholder="Title used when searching Nyaa"
-            on:keydown={(e) => { if (e.key === 'Enter') openWizard() }}
-          />
+          <div class="input-group">
+            <input
+              id="ov-search-{editingId}"
+              class="form-control bg-dark"
+              type="text"
+              bind:value={draftSearchQuery}
+              placeholder="Title used when searching Nyaa"
+              on:keydown={(e) => { if (e.key === 'Enter') openWizard() }}
+            />
+            <div class="input-group-append">
+              <button type="button" class="btn ov-btn d-flex align-items-center justify-content-center text-nowrap" on:click={openWizard}>
+                <Search size="1.4rem" class="mr-5" />
+                Find on Nyaa…
+              </button>
+            </div>
+          </div>
         </div>
-
-        <button type="button" class="btn btn-primary w-full mb-15 d-flex align-items-center justify-content-center" on:click={openWizard}>
-          <Search size="1.4rem" class="mr-5" />
-          Find on Nyaa…
-        </button>
 
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
@@ -669,7 +669,7 @@
         </div>
 
         {#if learnedGroup}
-          <div class="ov-learned rounded mb-10">
+          <div class="ov-learned">
             <div class="min-w-0">
               <div class="ov-field-label mb-0">Last used group</div>
               <div class="text-muted font-size-12">
@@ -681,19 +681,11 @@
               </div>
             </div>
             <div class="ov-learned-actions">
-              <button type="button" class="btn btn-secondary btn-sm text-nowrap" on:click={pinLearnedGroup}>Pin</button>
-              <button type="button" class="btn btn-secondary btn-sm text-nowrap" on:click={resetLearnedGroup}>Reset</button>
+              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={pinLearnedGroup}>Pin</button>
+              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={resetLearnedGroup}>Reset</button>
             </div>
           </div>
         {/if}
-
-        <button
-          type="button"
-          class="btn btn-link text-muted p-0 mb-10 font-size-12"
-          on:click={() => { showDetails = !showDetails }}
-        >
-          {showDetails ? 'Hide details' : 'Edit details'}
-        </button>
 
         {#if showDetails}
           <div class="ov-field">
@@ -770,9 +762,8 @@
               />
             </div>
           {/if}
-        {:else if draftGroup || draftAutoGrabGroup || draftNumbering || draftAllowUntrusted}
-          <div class="font-size-12 text-muted mb-10">
-            {#if draftAllowUntrusted}<div>Untrusted AutoGrab: on</div>{/if}
+        {:else if draftGroup || draftAutoGrabGroup || draftNumbering}
+          <div class="font-size-12 text-muted">
             {#if draftGroup}<div>Group (search): {draftGroup}</div>{/if}
             {#if draftAutoGrabGroup}<div>Group (AutoGrab): {draftAutoGrabGroup}</div>{/if}
             {#if draftNumbering}<div>Numbering: {numberingLabel(draftNumbering, Number(draftOffset)) || draftNumbering}</div>{/if}
@@ -780,7 +771,14 @@
         {/if}
 
         <div class="ov-actions">
-          <button type="button" class="btn btn-secondary" on:click={cancelEdit}>Cancel</button>
+          <button
+            type="button"
+            class="btn btn-link ov-link text-muted font-size-12 mr-auto"
+            on:click={() => { showDetails = !showDetails }}
+          >
+            {showDetails ? 'Hide details' : 'Edit details'}
+          </button>
+          <button type="button" class="btn ov-btn" on:click={cancelEdit}>Cancel</button>
           <button type="button" class="btn btn-primary" on:click={saveRow}>Save</button>
         </div>
       </div>
@@ -862,9 +860,40 @@
   .ov-toolbar {
     margin: 1rem 0 0.85rem;
   }
+  /* The editor and the wizard's preview wear the app's dropdown panel (--tip-*), like its menus and tooltips. */
+  .ov-editor,
+  .ov-preview {
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    border-radius: var(--tip-radius);
+  }
   .ov-editor {
     margin-top: 1rem;
     padding: 1rem 1.1rem 1.05rem;
+  }
+  /* Plain dark button: a faint fill, lighter on hover; no white slab, no outline. */
+  .ov-btn {
+    background-color: hsla(var(--white-color-hsl), 0.06);
+    border-color: transparent;
+    color: var(--dm-base-text-color);
+    box-shadow: none;
+  }
+  .ov-btn:hover,
+  .ov-btn:focus {
+    background-color: hsla(var(--white-color-hsl), 0.11);
+    border-color: transparent;
+    color: var(--white-color);
+    box-shadow: none;
+  }
+  .ov-link {
+    height: auto;
+    padding: 0;
+  }
+  .ov-link:hover,
+  .ov-link:focus {
+    text-decoration: none;
+    color: var(--white-color) !important;
+    box-shadow: none;
   }
   .ov-editor-title {
     font-size: 1.35rem;
@@ -899,11 +928,12 @@
   }
   .ov-actions {
     display: flex;
+    align-items: center;
     justify-content: flex-end;
     gap: 0.5rem;
-    margin-top: 1rem;
+    margin-top: 0.85rem;
     padding-top: 0.85rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid var(--tip-divider);
   }
   .ov-list {
     display: flex;
@@ -927,9 +957,11 @@
     display: flex;
     align-items: center;
     gap: 1rem;
+    margin: 0.85rem 0;
     padding: 0.7rem 0.85rem;
-    background: rgba(255, 255, 255, 0.04);
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+    background: hsla(var(--white-color-hsl), 0.03);
+    border: 1px solid var(--tip-divider);
+    border-radius: var(--tip-radius);
   }
   .ov-learned-actions {
     display: flex;
@@ -959,7 +991,6 @@
     min-height: 0;
   }
   .mb-10 { margin-bottom: 0.75rem; }
-  .mb-15 { margin-bottom: 1rem; }
   .mr-5 { margin-right: 0.5rem; }
   .min-w-0 { min-width: 0; }
   .flex-grow-1 { flex-grow: 1; }
