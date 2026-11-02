@@ -44,6 +44,7 @@ import {
   isSurroundAudioRelease
 } from './releaseQuality.js'
 import { isFansubGroup } from './fansubTier.js'
+import { isUncensoredRelease, isHardsubRelease, carriesViewerSubtitles, isDubOnlyRelease, releaseHasChapters } from './viewingFactors.js'
 
 /** @typedef {'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'} SortFactor */
 
@@ -92,6 +93,11 @@ export const EDITABLE_ADVANCED_WEIGHTS = /** @type {const} */ ([
   'audio',
   'fansub',
   'surround',
+  'uncensored',
+  'subtitleLanguage',
+  'chapters',
+  'hardsub',
+  'dubOnly',
   // Editable because the removed "High quality" preset did nothing else: it set this to 0.
   // Exposing the number keeps that capability without a second concept to explain — the
   // preset was its only route, so deleting the presets without this would have removed the
@@ -111,6 +117,11 @@ export const ADVANCED_WEIGHT_HELP = {
   audio: 'How strongly audio quality matters',
   fansub: 'Boost for a fansub release',
   surround: 'Boost for 5.1 or 7.1 audio',
+  uncensored: 'Boost for an uncensored release',
+  subtitleLanguage: 'Boost when your subtitle language is included',
+  chapters: 'Boost when the file has chapters',
+  hardsub: 'Penalty for burnt-in subtitles',
+  dubOnly: 'Penalty for a dub with no Japanese audio',
   deadPenalty: 'Penalty when a torrent has no seeders',
   supersededPenalty: 'Penalty when the same group released a newer revision (v2/v3) of this episode',
   sizeEfficiency: 'How much a smaller download matters, measured per episode. 0 ignores file size.'
@@ -147,6 +158,19 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
   fansub: 30,
   /** A 5.1 or 7.1 track (`isSurroundAudioRelease`): about one codec step. Owner 2026-11-02. */
   surround: 10,
+  /**
+   * Viewing factors (`viewingFactors.js`, owner 2026-11-02). Each picks between comparable releases: together with Fansub and
+   * Surround they are capped at `VIEWING_FACTOR_CAP` either way, so they never carry a WEB copy over a Blu-ray one, and they sit
+   * in the score, below the group standing.
+   */
+  uncensored: 20,
+  /** The viewer's subtitle language is among the release's (non-English viewers; multi-sub counts). */
+  subtitleLanguage: 20,
+  /** Chapters, so the opening and ending can be skipped; only where a file record says so. */
+  chapters: 8,
+  hardsub: -30,
+  /** An English dub with no Japanese track, for a viewer whose audio language is Japanese. */
+  dubOnly: -30,
   seeders: 12,
   deadPenalty: -150,
   /**
@@ -1373,6 +1397,37 @@ export function enrichResultScores (result, opts = {}) {
 }
 
 /**
+ * How far the viewing rows (Fansub, Surround, Uncensored, Subtitles, Chapters, Hardsub, Dub only) may move a score, either way.
+ * Blu-ray scores at least 100 more than any WEB release (the disc row's fixed +100), so two releases' viewing rows differ by
+ * at most 2 × 49 = 98 and never reverse Blu-ray over WEB.
+ */
+export const VIEWING_FACTOR_CAP = 49
+const VIEWING_LABELS = new Set(['Fansub', 'Surround', 'Uncensored', 'Subtitles', 'Chapters', 'Hardsub', 'Dub only'])
+
+/**
+ * The viewing-factor rows of one release (`viewingFactors.js`); a weight of 0 turns its row off. The subtitle and dub rows read
+ * the viewer's languages (`settings.subtitleLanguage`, `settings.audioLanguage`; English subtitles and Japanese audio when the
+ * caller passes none).
+ * @param {any} result
+ * @param {Record<string, number>} w
+ * @param {any} [settings]
+ * @returns {Array<{ label: string, points: number }>}
+ */
+function viewingFactorRows (result, w, settings = null) {
+  /** @type {Array<{ label: string, points: number }>} */
+  const rows = []
+  const weight = (key) => Number(w[key] ?? DEFAULT_ADVANCED_WEIGHTS[key]) || 0
+  const title = result.title
+  const add = (label, key, holds) => { const pts = weight(key); if (pts && holds()) rows.push({ label, points: pts }) }
+  add('Uncensored', 'uncensored', () => result.uncensoredSource === true || isUncensoredRelease(title))
+  add('Subtitles', 'subtitleLanguage', () => carriesViewerSubtitles(title, settings?.subtitleLanguage))
+  add('Chapters', 'chapters', () => releaseHasChapters(result))
+  add('Hardsub', 'hardsub', () => isHardsubRelease(title))
+  add('Dub only', 'dubOnly', () => String(settings?.audioLanguage || 'jpn') === 'jpn' && isDubOnlyRelease(title, result.parseObject))
+  return rows
+}
+
+/**
  * Structured score rows for CTRL+ALT hover (mirrors weighted ranking contributions).
  * @param {any} result
  * @param {{ sortEngine?: any, settings?: any, target?: any }} [opts]
@@ -1469,6 +1524,13 @@ export function formatScoreBreakdown (result, opts = {}) {
   if (result.legacyStanding !== true && isSurroundAudioRelease(result.title, result.parseObject)) {
     const pts = Number(w.surround ?? DEFAULT_ADVANCED_WEIGHTS.surround) || 0
     if (pts) rows.push({ label: 'Surround', points: pts })
+  }
+  const viewing = viewingFactorRows(result, w, opts.settings)
+  rows.push(...viewing)
+  // Fansub, Surround and the viewing rows together stay inside the cap, so no stack of them crosses a source step.
+  const viewingSum = rows.filter((r) => VIEWING_LABELS.has(r.label)).reduce((sum, r) => sum + r.points, 0)
+  if (Math.abs(viewingSum) > VIEWING_FACTOR_CAP) {
+    rows.push({ label: 'Viewing cap', points: Math.sign(viewingSum) * VIEWING_FACTOR_CAP - viewingSum })
   }
 
   // Its own group has published a higher revision of this exact episode, so this is the

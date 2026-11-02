@@ -11,6 +11,7 @@
   } from '@/modules/seasonal/grab/rankCandidates.js'
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
+  import { markUncensoredSources } from '@/modules/seasonal/grab/viewingFactors.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
   import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
@@ -147,7 +148,8 @@
       sortEngine: sortEngineFromSettings(seasonal),
       // The modal's own score rules; AutoGrab's score sets neither: `dualAudioBonus` (C8), and
       // `healthOverSize` (A4: size points stay below one seed-health step).
-      settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true, healthOverSize: true },
+      // The viewer's languages for the Subtitles and Dub only rows (`viewingFactors.js`).
+      settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true, healthOverSize: true, subtitleLanguage: settings.value?.subtitleLanguage || 'eng', audioLanguage: settings.value?.audioLanguage || 'jpn' },
       media,
       ...rankGroupsFor(media?.id)
     }
@@ -250,6 +252,8 @@
     // With the counts other users shared through the release index: the most recent check of a release wins.
     const seederChecks = mergeSeederChecks(readSeederChecks(), releaseIndexClient()?.sharedSeederChecks() || {})
     for (const row of parsedRows) applySeederCheck(row, seederChecks)
+    // The same pool mark AutoGrab sets: a disc release of a show this pool shows was censored on TV.
+    markUncensoredSources(parsedRows)
     /**
      * Resolution: AutoGrab's rule, not a hard filter (owner B4 / C7).
      *

@@ -6,7 +6,8 @@
  */
 import { acceptCandidate, groupLadder, configuredGroup, groupPreferencesFor, rankingSettings, rankingTarget, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
-import { getSeasonalSettings } from '../settings.js'
+import { getSeasonalSettings, viewerLanguages } from '../settings.js'
+import { markUncensoredSources } from './viewingFactors.js'
 import { judgeRelease } from './identity.js'
 import { parseEpisodeField } from './episodeField.js'
 import { preferenceRank, compareReleaseCandidates, aliveRank, toRankCandidate, markSupersededVersions } from './rankCandidates.js'
@@ -739,6 +740,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // A replay of v94 or v96 (`ledger.spanBySize`, the strict report): a pack's span and whole size ranked as they ran
   // (sortEngine.js `compareStandingOrder`).
   const spanBySize = ledger?.spanBySize === true
+  // The viewer's languages for the score's Subtitles and Dub only rows; a caller's own values win.
+  const rankSettings = { ...viewerLanguages(), ...settings }
 
   // Relaxed accept: no exclusive group×res hard slots. Blacklist / remake / trust still hard.
   const acceptSettings = rankingSettings(settings)
@@ -961,6 +964,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     markOwnRevisions(accepted)
     // Line coverage ranks above the group standing (owner rule "AutoGrab continuity first").
     markLineRuns(accepted, lineEpisodes, target)
+    // A disc release of a show the pool shows was censored on TV is the uncensored master (score row Uncensored).
+    markUncensoredSources(accepted)
 
     // A continued-numbering reading its own group's line has already contradicted: that
     // group restarted this season at 01, so its `S2 - 14` is not this entry's episode 1.
@@ -1478,7 +1483,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     const cmp = compareReleaseCandidates(a, b, {
       trustedFirst,
       sortEngine,
-      settings,
+      settings: rankSettings,
       target,
       /**
        * The two group signals, ranked at different heights either side of SeaDex.

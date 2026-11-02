@@ -18,6 +18,8 @@ import { ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
+import { markUncensoredSources } from './viewingFactors.js'
+import { viewerLanguages } from '../settings.js'
 import { releaseIndexNameOnlyAnswers, sanitizePossiblyInaccurate, SEEDERS_UNMEASURED } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
@@ -220,13 +222,14 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
 
   // Same pool-level pass AutoGrab runs, so both agree on which rows are obsolete.
   markSupersededVersions(accepted)
+  markUncensoredSources(accepted)
 
   const trustedFirst = settings.trustedFirst !== false
   const engine = sortEngineFromSettings(settings)
   // The group affinity has to be applied here too, not only in the component that
   // re-sorts afterwards: `bestPref` below crowns the "Best Release" badge, and a badge
   // chosen by different rules than the list lands on a row that is not at the top.
-  const rankOpts = { trustedFirst, sortEngine: engine, settings, target, lastPlayedGroup: opts.lastPlayedGroup, lastPlayedLine: opts.lastPlayedLine || null, preferredGroup: opts.preferredGroup }
+  const rankOpts = { trustedFirst, sortEngine: engine, settings: { ...viewerLanguages(), ...settings }, target, lastPlayedGroup: opts.lastPlayedGroup, lastPlayedLine: opts.lastPlayedLine || null, preferredGroup: opts.preferredGroup }
 
   /**
    * "Best Release" badge = the Sort Engine's winner *among the releases that are not
