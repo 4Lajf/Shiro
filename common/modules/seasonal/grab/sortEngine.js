@@ -39,8 +39,10 @@ import {
   detectReleaseVersion,
   buildQualityBreakdown,
   matchesPreferredResolution,
-  isDualAudioRelease
+  isDualAudioRelease,
+  isSurroundAudioRelease
 } from './releaseQuality.js'
+import { isFansubGroup } from './fansubTier.js'
 
 /** @typedef {'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'} SortFactor */
 
@@ -87,6 +89,8 @@ export const EDITABLE_ADVANCED_WEIGHTS = /** @type {const} */ ([
   'source',
   'codec',
   'audio',
+  'fansub',
+  'surround',
   // Editable because the removed "High quality" preset did nothing else: it set this to 0.
   // Exposing the number keeps that capability without a second concept to explain — the
   // preset was its only route, so deleting the presets without this would have removed the
@@ -104,6 +108,8 @@ export const ADVANCED_WEIGHT_HELP = {
   source: 'Within WEB: WEB-DL (untouched) above WEBRip. Blu-ray always ranks above WEB.',
   codec: 'How strongly preferred video codecs matter',
   audio: 'How strongly audio quality matters',
+  fansub: 'Boost for a fansub release',
+  surround: 'Boost for 5.1 or 7.1 audio',
   deadPenalty: 'Penalty when a torrent has no seeders',
   supersededPenalty: 'Penalty when the same group released a newer revision (v2/v3) of this episode',
   sizeEfficiency: 'How much a smaller download matters, measured per episode. 0 ignores file size.'
@@ -132,6 +138,14 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
    * only where the caller's settings carry `dualAudioBonus: true` (the search modal).
    */
   dualAudio: 8,
+  /**
+   * A fansub group's release (the Fansub tag, `isFansubGroup`). Owner 2026-11-02: a fansub is a
+   * viewing factor like a Blu-ray source. Below one source step and below Trusted, so it picks
+   * between comparable releases and never carries a WEB copy over a disc one.
+   */
+  fansub: 30,
+  /** A 5.1 or 7.1 track (`isSurroundAudioRelease`): about one codec step. Owner 2026-11-02. */
+  surround: 10,
   seeders: 12,
   deadPenalty: -150,
   /**
@@ -1290,6 +1304,16 @@ export function formatScoreBreakdown (result, opts = {}) {
   }
   if (b.bitDepth) {
     rows.push({ label: '10-bit', points: Number(b.bitDepth) || 0 })
+  }
+  // `??`, not `||`, for both: a weight set to 0 turns the row off.
+  const fansubGroup = result.parseObject?.release_group ?? result.releaseGroup ?? ''
+  if (fansubGroup && isFansubGroup(String(fansubGroup))) {
+    const pts = Number(w.fansub ?? DEFAULT_ADVANCED_WEIGHTS.fansub) || 0
+    if (pts) rows.push({ label: 'Fansub', points: pts })
+  }
+  if (isSurroundAudioRelease(result.title, result.parseObject)) {
+    const pts = Number(w.surround ?? DEFAULT_ADVANCED_WEIGHTS.surround) || 0
+    if (pts) rows.push({ label: 'Surround', points: pts })
   }
 
   // Its own group has published a higher revision of this exact episode, so this is the
