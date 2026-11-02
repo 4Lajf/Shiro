@@ -8,7 +8,7 @@
   /** @type {'show' | 'episode'} */
   export let previewMode = 'show'
   /** When false, cards zoom on hover instead of opening a preview. */
-  export let enablePreview = true
+  export let enablePreview = false
 
   let gallery
 

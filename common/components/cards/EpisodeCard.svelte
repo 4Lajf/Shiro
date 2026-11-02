@@ -47,18 +47,21 @@
   }
   function setClickState() {
     const episode = isValidNumber(data.episode) ? data.episode : (media?.episodes === 1 && media?.episodes)
-    if (!$prompt && !data.similarity && isValidNumber(episode) && !Array.isArray(episode) && (episode - 1) >= 1 && media?.mediaListEntry?.status !== 'COMPLETED' && (media?.mediaListEntry?.progress || -1) < (episode - 1)) prompt.set(true)
-    else isValidNumber(episode) ? (media ? playActive(data.hash, { media, episode: episode }, data.link, !data.link) : data.onclick()) : viewMedia()
+    if (!$prompt && !data.similarity && isValidNumber(episode) && !Array.isArray(episode) && (episode - 1) >= 1 && media?.mediaListEntry?.status !== 'COMPLETED' && (media?.mediaListEntry?.progress || -1) < (episode - 1)) {
+      // The "you have not watched the episodes before this one" prompt lives in the preview card: shown for it, on a click.
+      prompt.set(true)
+      preview = true
+      document.addEventListener('pointerup', handleOutsideClick)
+    } else isValidNumber(episode) ? (media ? playActive(data.hash, { media, episode: episode }, data.link, !data.link) : data.onclick()) : viewMedia()
     clicked.set(true)
     setTimeout(() => clicked.set(false)).unref?.()
   }
+  // No hover preview (owner 2026-11-02, "like in the home page"): a mouse hover only zooms the card (CSS); a tap or Enter acts
+  // as a click. Leaving the card closes a prompt a click opened.
   function setHoverState (state, tapped) {
-    const focused = document.activeElement
-    if (container && focused?.offsetParent != null && (container.contains(focused)) && (!previewCard || !previewCard.contains(focused))) ignoreFocus = true
-    const episode = isValidNumber(data.episode) ? data.episode : (media?.episodes === 1 && media?.episodes)
-    if (!$prompt && !data.similarity && isValidNumber(episode) && !Array.isArray(episode) && (episode - 1) >= 1 && media?.mediaListEntry?.status !== 'COMPLETED' && (media?.mediaListEntry?.progress || -1) < (episode - 1)) prompt.set(!!tapped)
-    if (!$prompt || !$clicked) {
-      preview = state
+    if (state && tapped) return setClickState()
+    if (!state && preview) {
+      preview = false
       setTimeout(() => {
         if (!preview) prompt.set(false)
       }).unref?.()
@@ -72,13 +75,7 @@
   function handleFocus() {
     if (ignoreFocus || preview) return
     clearTimeouts()
-    focusTimeout = setTimeout(() => {
-      if (settings.value.cardPreview) {
-        preview = true
-        ignoreFocus = true
-        document.addEventListener('pointerup', handleOutsideClick)
-      }
-    }, 800)
+    focusTimeout = setTimeout(() => {}, 800)
     focusTimeout.unref?.()
   }
   function handleBlur() {
@@ -129,7 +126,7 @@
   $: if (!preview) document.removeEventListener('pointerup', handleOutsideClick)
 </script>
 
-<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, viewMedia]} on:focus={handleFocus}>
+<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, viewMedia]} on:focus={handleFocus}>
   {#if preview}
     <EpisodePreviewCard {data} {zeroEpisode} bind:prompt={$prompt} bind:element={previewCard} />
   {/if}
@@ -225,6 +222,14 @@
 </div>
 
 <style>
+  /* Hover zooms the card, as on the seasonal home page (owner 2026-11-02: no hover preview anywhere in the app). */
+  .zoom-hover .item {
+    transition: transform 0.18s ease;
+    transform-origin: center center;
+  }
+  .zoom-hover:hover .item {
+    transform: scale(1.045);
+  }
   .episode-card:hover {
     z-index: 30 !important;
     /* fixes transform scaling on click causing z-index issues */

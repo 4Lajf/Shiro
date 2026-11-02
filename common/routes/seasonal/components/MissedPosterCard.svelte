@@ -38,7 +38,8 @@
   /** @type {'show' | 'episode'} */
   export let previewMode = 'show'
   /** When false, hover only zooms the card (no preview popup). */
-  export let enablePreview = true
+  // Off everywhere (owner 2026-11-02): hover zooms the card instead of opening a preview.
+  export let enablePreview = false
 
   let media
   $: media = fromCache($mediaCache, media ?? mediaCache.value[card?.media?.id] ?? card?.media)

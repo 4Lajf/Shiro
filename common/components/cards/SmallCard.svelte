@@ -31,11 +31,10 @@
 
   let preview = false
   let ignoreFocus = false
-  function setHoverState(state) {
-    const focused = document.activeElement
-    if (container && focused?.offsetParent != null && (container.contains(focused)) && (!previewCard || !previewCard.contains(focused))) ignoreFocus = true
-    if (settings.value.cardPreview) preview = state
-    else if (state) viewMedia()
+  // No hover preview (owner 2026-11-02, "like in the home page"): a mouse hover only zooms the card (CSS); a tap or Enter,
+  // which used to open the preview first, opens the details.
+  function setHoverState(state, tapped) {
+    if (state && tapped) viewMedia()
   }
 
   let container
@@ -45,13 +44,7 @@
   function handleFocus() {
     if (ignoreFocus || preview) return
     clearTimeouts()
-    focusTimeout = setTimeout(() => {
-      if (settings.value.cardPreview) {
-        preview = true
-        ignoreFocus = true
-        document.addEventListener('pointerup', handleOutsideClick)
-      }
-    }, 800)
+    focusTimeout = setTimeout(() => {}, 800)
     focusTimeout.unref?.()
   }
   function handleBlur() {
@@ -112,7 +105,7 @@
   })
 </script>
 
-<div bind:this={container} class='d-flex px-md-20 px-sm-10 px-5 py-20 position-relative small-card-ct' class:not-reactive={!$reactive} use:hoverClick={[viewMedia, setHoverState, viewMedia]} on:focus={handleFocus}>
+<div bind:this={container} class='d-flex px-md-20 px-sm-10 px-5 py-20 position-relative small-card-ct zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[viewMedia, setHoverState, viewMedia]} on:focus={handleFocus}>
   {#if preview}
     <PreviewCard {media} {type} {_variables} bind:element={previewCard}/>
   {/if}
@@ -186,6 +179,14 @@
     font-size: 1rem;
     padding: .35rem .9rem;
     box-shadow: 0 .2rem .5rem hsla(var(--black-color-hsl), 0.2);
+  }
+  /* Hover zooms the card, as on the seasonal home page (owner 2026-11-02: no hover preview anywhere in the app). */
+  .zoom-hover .item {
+    transition: transform 0.18s ease;
+    transform-origin: center center;
+  }
+  .zoom-hover:hover .item {
+    transform: scale(1.045);
   }
   .small-card-ct:hover {
     z-index: 30;
