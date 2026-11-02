@@ -2198,10 +2198,10 @@
     flex-shrink: 0;
     padding: 0 1.4rem;
   }
+  /* A plain lighter fill (owner 2026-11-02: no accent underlines, "prefer just plain highlights"). */
   .section-tab.active {
-    background: var(--dark-color-light, #2e2f34);
+    background: var(--gray-color-light);
     color: #fff;
-    box-shadow: inset 0 -0.2rem 0 var(--primary-color, #3b82f6);
   }
   .tab-count {
     font-size: 1.15rem;

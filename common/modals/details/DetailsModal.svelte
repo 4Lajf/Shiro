@@ -37,6 +37,20 @@
     else if (!media && staticMedia) staticMedia = null
   }
   $: episodeOrder = !!staticMedia
+  // A show the user-list query loaded has no tags: opening it crashed the window and froze the app until a reload. Read only lists
+  // that are there, and load the show whole once so its tags and genres still show.
+  let fullFor = null
+  $: if (staticMedia?.id && (!Array.isArray(staticMedia.tags) || !Array.isArray(staticMedia.genres)) && fullFor !== staticMedia.id) loadFull(staticMedia.id)
+  /** @param {number} id */
+  async function loadFull (id) {
+    fullFor = id
+    try {
+      const full = (await anilistClient.searchIDSingle({ id }))?.data?.Media
+      if (full && staticMedia?.id === id) staticMedia = { ...full, ...staticMedia, tags: full.tags ?? staticMedia.tags, genres: full.genres ?? staticMedia.genres }
+    } catch (e) {
+      console.warn('[details] could not load the whole show', e)
+    }
+  }
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
   $: userProgress =  ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media?.mediaListEntry?.status) && media?.mediaListEntry?.progress
@@ -252,7 +266,7 @@
             </div>
             <Details media={staticMedia} alt={recommendations} />
             <div use:resetScroll={staticMedia?.id} class='m-0 px-20 pb-0 pt-10 d-flex flex-row text-nowrap overflow-x-scroll text-capitalize align-items-start'>
-              {#each staticMedia.tags as tag}
+              {#each staticMedia.tags || [] as tag}
                 {#if !(hasSpoiler && ((tag.isGeneralSpoiler && ['strict', 'hermit'].includes($settings.spoilers)) || (tag.isMediaSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers))))}
                   <div class='bg-dark-light px-20 py-10 mr-10 rounded text-nowrap d-flex align-items-center'>
                     <Hash class='mr-5' size='1.8rem' /><span class='font-weight-bolder select-all'>{tag.name}</span><span class='font-weight-light'>: {tag.rank}%</span>
@@ -261,7 +275,7 @@
               {/each}
             </div>
             <div use:resetScroll={staticMedia?.id} class='m-0 px-20 pb-0 pt-10 d-flex flex-row text-nowrap overflow-x-scroll text-capitalize align-items-start'>
-              {#each staticMedia.genres as genre}
+              {#each staticMedia.genres || [] as genre}
                 <div class='bg-dark-light px-20 py-10 mr-10 rounded text-nowrap d-flex align-items-center select-all'><svelte:component this={genreIcons[genre]} class='mr-5' size='1.8rem' /> {genre}</div>
               {/each}
             </div>
