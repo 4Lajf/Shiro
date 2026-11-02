@@ -20,7 +20,9 @@ import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
 // The hosted index (owner 2026-11-02: "okay than do it", deployed on Cloudflare); the `releaseIndexUrl` setting overrides it, '' disconnects.
 export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkoziarz12.workers.dev'
-export const RELEASE_INDEX_TIMEOUT_MS = 1500
+// A search never waits on the index, so this only bounds a slow read: ONE PIECE's id file is 4.5 MB (0.55 MB compressed), and
+// NARUTO Shippuuden's 2.5 MB file took 850 ms on the index's own line (index-deploy session, 2026-11-02).
+export const RELEASE_INDEX_TIMEOUT_MS = 8000
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
 // An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
