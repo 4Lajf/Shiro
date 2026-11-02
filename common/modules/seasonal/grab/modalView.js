@@ -506,6 +506,38 @@ export function sameRelease (a, b) {
 }
 
 /**
+ * The rank context the Best release is crowned in: the modal's own, without the group last used. That group leads the
+ * comparator's order (continuity, as AutoGrab takes it), so crowning there made the last-used release the Best one on every
+ * show already watched (owner 2026-11-03: "last used isnt exactly best so best sshould still bve displayed below last played").
+ * @template {{ lastPlayedGroup?: string, lastPlayedLine?: any }} R
+ * @param {R} rank
+ * @returns {R}
+ */
+export function meritRankContext (rank) {
+  return { ...rank, lastPlayedGroup: '', lastPlayedLine: null }
+}
+
+/**
+ * The head of Recommended: SeaDex's Curated Best, then the release last used (the ladder's "recent" row), then the Best
+ * release, then the rest in order (owner 2026-11-02: "Curated Best first"; 2026-11-03: Best "below last played"). A row that
+ * is two of these takes the first place it fits. Returns a new array.
+ * @template T
+ * @param {T[]} rows the arranged ladder, or the list in a sort the ladder does not arrange
+ * @param {{ recent?: boolean }} [opts] `recent: false` when the ladder did not run: a row's `ladderSection` is then stale
+ * @returns {T[]}
+ */
+export function leadRecommended (rows, opts = {}) {
+  const rest = Array.isArray(rows) ? rows.slice() : []
+  const recent = opts.recent !== false
+  /** @type {T[]} */ const lead = []
+  for (const want of [(/** @type {any} */ r) => r?.seadex && r?.seadexBest, (/** @type {any} */ r) => recent && r?.ladderSection === 'recent', (/** @type {any} */ r) => r?.type === 'best']) {
+    const at = rest.findIndex(want)
+    if (at >= 0) lead.push(...rest.splice(at, 1))
+  }
+  return [...lead, ...rest]
+}
+
+/**
  * The card type a ranked row renders with (C1): the "Best Release" badge sits on the crowned
  * row in its place in the ladder, never on a separate first card. Crowned means
  * `crownBestRelease`'s pick, so a curated SeaDex row never wears it — it has its own
