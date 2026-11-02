@@ -111,7 +111,8 @@ assert.ok(!inspect('19603:2', (c) => ({ ...c, target: { ...c.target, sceneNumber
   '[Cerberus] UBW 1x00 without a scene slot')
 refused('19603:0', '[Tenrai-Sensei] UBW S00E01 - Prologue')
 refused('19603:10', '[Animedb.io] UBW EP01')
-refused('112033:1', 'Zenonzard The Animation - 00 beside its own Episode 0 entry')
+// Zenonzard's mapping keys that Episode 0 before the ONA's own nine (keys to 10, `prologueOutsideCount`): its `- 01` is key 1.
+verifies('112033:1', 'Zenonzard The Animation - 01.mkv', 'Zenonzard The Animation - 01 beside its own Episode 0 entry, not its - 00')
 console.log('PASS own numbering: a prologue key in its slot numbered 00')
 
 // Aa! Megami-sama! (2011), an OVA of 3: `[Tenrai-Sensei] Ah! My Goddess! S1+S2+Movie+OVAs` holds the franchise's twelve specials as

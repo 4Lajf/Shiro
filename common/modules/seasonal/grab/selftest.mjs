@@ -6092,6 +6092,12 @@ ok('a trailing franchise number is recognised as title text', () => {
   const titles = ['Break Blade 5', 'Break Blade 5: Shisen no Hate', 'Broken Blade 5']
   assert.equal(numberBelongsToTitle('[G] Break Blade 5: Shisen no Hate (BD 720p)', titles, 5), true)
   assert.equal(numberBelongsToTitle('[G] Broken Blade 5 [1080p]', titles, 5), true)
+  // A code the title writes zero-padded to three digits or more is its number too (`Code 044` read as episode 44, `0079` as 79);
+  // a two-digit pad is how an episode is written as well (`07-Ghost - 07`).
+  assert.equal(numberBelongsToTitle('Ultraviolet Code 044 [Eng Dub] [DVDrip]', ['Ultraviolet: Code 044'], 44), true)
+  assert.equal(numberBelongsToTitle('[A] Mobile Suit Gundam MS IGLOO: Apocalypse 0079 (DVD 480p)', ['Mobile Suit Gundam MS IGLOO: Apocalypse 0079'], 79), true)
+  assert.equal(numberBelongsToTitle('[G] 07-Ghost - 07 [720p]', ['07-Ghost'], 7), false)
+  assert.equal(numberBelongsToTitle('[G] Ultraviolet - 044 [720p]', ['Ultraviolet: Code 044'], 44), false)
 })
 ok('an ordinary episode number is left alone', () => {
   // The guard must not fire when the number really is an episode. For "Show 2 - 05" the

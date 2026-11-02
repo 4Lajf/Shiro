@@ -127,7 +127,9 @@ const shortCount = (target) => ({ ...target, episodes: Number(target.episodeTitl
 assert.equal(prologueFirstKey(shortCount(realTarget('20657:1'))), false, 'Saekano prologue outside a count one short of the keys')
 assert.ok(!inspectReal('20657:1', shortCount).leaves.includes('[FFF] Saenai Heroine no Sodatekata - 00 [BD][1080p-FLAC][77E75F7F].mkv'),
   'Saekano 00 outside a count one short of the keys')
-console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one AniList catalogues apart (Zenonzard Episode 0), nor one outside AniList\'s count')
+// …and that key 1's `- 01` carries no scene-numbering doubt (`prologueOutsideCount`): the prologue shifts no number of the entry's own.
+accepts('20657:1', '[FFF] Saenai Heroine no Sodatekata - 01 [BD][1080p-FLAC][C8B9C73C].mkv', shortCount)
+console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one AniList catalogues apart (Zenonzard Episode 0), nor one outside AniList\'s count, whose key 1 is the season\'s - 01')
 
 // A multi-episode extra numbered as a plain run (the 12-episode OVA `[UTW]_Carnival_Phantasm_-_01`, its specials beside it): when the
 // extra's reading proves nothing, the plain numbered file the oracle proves alone. A one-episode special keeps its kind's reading: in

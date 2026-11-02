@@ -1356,10 +1356,23 @@ export function seasonHintFromMappings (mappings, episode) {
  * @param {any} target
  */
 export function prologueFirstKey (target) {
-  return Number(target?.nextEpisode) === 1 && target?.sceneNumbering?.shift === 'special' && Number(target.sceneNumbering.season) === 0 &&
-    Number(target.sceneNumbering.sameNumberKey) === 2 &&
-    !(Number(target.episodes) > 0 && Number(target.episodeTitles?.through) > Number(target.episodes)) &&
+  return prologueShape(target) && !prologueOutsideCount(target) &&
     !relatedOf(target).some((relation) => relation?.relationType === 'PREQUEL' && Number(relation.episodes) === 1)
+}
+
+/** The mapping's reading of the target's first key as a prologue TVDB files as a special (`prologueFirstKey`). @param {any} target */
+function prologueShape (target) {
+  return Number(target?.nextEpisode) === 1 && target?.sceneNumbering?.shift === 'special' && Number(target.sceneNumbering.season) === 0 &&
+    Number(target.sceneNumbering.sameNumberKey) === 2
+}
+
+/**
+ * That reading where the mapping counts its keys past AniList's own count (`episodeTitles.through` over `episodes`): the prologue is
+ * a key ani.zip puts before the entry's own episodes, so AniList's key 1 is TVDB's first regular episode and no special shift of it.
+ * @param {any} target
+ */
+export function prologueOutsideCount (target) {
+  return prologueShape(target) && Number(target.episodes) > 0 && Number(target.episodeTitles?.through) > Number(target.episodes)
 }
 
 /**

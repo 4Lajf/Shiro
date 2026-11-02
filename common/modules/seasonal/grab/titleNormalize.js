@@ -1653,7 +1653,10 @@ export function numberBelongsToTitle (releaseTitle, targetTitles, episode) {
       .replace(new RegExp(`\\b${n}\\s*\\.\\s*5(?:st|nd|rd|th)?\\s*season\\b`, 'gi'), ' ')
       .replace(new RegExp(`(?:^|\\D)${n}\\s*\\.\\s*5(?=\\D|$)`, 'g'), ' ')
       .replace(new RegExp(`(?:^|\\D)${n}\\s+5(?=\\D|$)`, 'g'), ' ')
-    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(withoutHalf)) continue
+    // A code the title writes zero-padded to three or more digits (`Ultraviolet: Code 044`, `MS IGLOO: Mokushiroku 0079`) is the
+    // number too; not a two-digit pad (`07-Ghost`), which is how an episode is written as well.
+    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(withoutHalf) &&
+        !(n >= 10 && new RegExp(`(?:^|\\D)0+${n}(?:\\D|$)`).test(withoutHalf) && (withoutHalf.match(new RegExp(`(?:^|\\D)(0+${n})(?:\\D|$)`))?.[1].length ?? 0) >= 3)) continue
     // And the release has to actually carry that whole form, number included. This is
     // what keeps "Show 2 - 05" (title number *and* episode) working: there the parsed
     // episode is 5, which is not a word of the title at all.
@@ -4687,6 +4690,24 @@ export function releaseAliasNamesTarget (releaseTitle, targetTitles) {
     if (fa.length >= 6 && wanted.has(fa)) return true
   }
   return false
+}
+
+/**
+ * The release's own name where an original-script alias follows it: the line before a ` / `, `／` or ` - ` the native name opens,
+ * or before a parenthetical in that script, its tags dropped (`Hatsu Inu The Animation [Engsub] / 初犬 The Animation`, `Suki de
+ * Suki de, Suki de The Animation (好きで好きで, すきで THE ANIMATION) 01-02`). Anitomy keeps the alias in the title, so the title gate
+ * never reads the name alone. Null when no native-script alias follows a latin name.
+ * @param {string} releaseTitle
+ * @returns {string | null}
+ */
+export function headlineBesideNativeAlias (releaseTitle) {
+  const body = decodeHtmlEntities(String(releaseTitle || '')).replace(/^\s*(?:\[[^\]]*\]\s*)+/, '')
+  const at = [...body.matchAll(/\s[/\-–—]\s|／|\([^()]*\)|\[[^[\]]*\]/g)].find((m) => /^[([]/.test(m[0])
+    ? CJK_RE.test(m[0])
+    : CJK_RE.test(body.slice(m.index + m[0].length).split(/\s[/\-–—]\s|[[(]/)[0]))
+  if (!at) return null
+  const head = body.slice(0, at.index).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()
+  return head && !CJK_RE.test(head) ? head : null
 }
 
 /**

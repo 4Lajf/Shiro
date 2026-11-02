@@ -21,7 +21,7 @@ import {
   stripReleaseNoise,
   stripSeasonWords
 } from './titleNormalize.js'
-import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
+import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, prologueOutsideCount, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -4085,7 +4085,8 @@ function releaseCalendarConflict (published, target) {
  */
 function sceneNumberingReading (line, episode, target, published) {
   const scene = target?.sceneNumbering
-  if (!scene || !Number.isFinite(episode)) return null
+  // A prologue the mapping keys outside AniList's count (`prologueOutsideCount`) shifts no number of the entry's own.
+  if (!scene || !Number.isFinite(episode) || prologueOutsideCount(target)) return null
   // AniList's last number where TVDB's count of the entry runs one short of it (`beyond`: a key past the mapping; a special shift on
   // the last key, no later key of its own carrying the number: `Fate/stay night: Unlimited Blade Works - 13`) is the serial sequel's
   // first under TVDB's season-continuous count as much as the target's own, once the sequel premiered.
