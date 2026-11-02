@@ -171,7 +171,7 @@
         transform: scale(1.025);
     }
     .playing {
-        border: .2rem solid var(--tertiary-color);
+        border: .2rem solid var(--highlight-color);
     }
     .file-item {
         background-color: var(--dark-color-light);

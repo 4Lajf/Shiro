@@ -136,7 +136,7 @@
     max-width: 50rem;
   }
   .popover:focus-visible {
-    box-shadow: 0 0 0 .4rem var(--tertiary-color) !important;
+    box-shadow: 0 0 0 .1rem var(--highlight-color) !important;
   }
   .popover-card {
     box-shadow: 0 .8rem 3rem hsla(var(--dark-color-light-hsl), 0.7);

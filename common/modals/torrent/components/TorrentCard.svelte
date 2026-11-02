@@ -1034,8 +1034,9 @@
   .scale:hover {
     transform: scale(1.015);
   }
+  /* The Best chip says it; the outline only lifts the card, in white not an accent colour (owner 2026-11-02). */
   .border-best {
-    border: .1rem solid var(--tertiary-color);
+    border: .1rem solid hsla(var(--white-color-hsl), .3);
   }
   .border-magnet {
     border: .1rem solid var(--quaternary-color);

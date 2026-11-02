@@ -183,7 +183,8 @@
     color: #fff;
   }
   .episode-choice.current {
-    border-color: var(--quaternary-color, #5eb0ef);
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.3);
     color: #fff;
   }
 </style>

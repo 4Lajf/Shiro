@@ -865,7 +865,8 @@ img[src=''], img[src=' '] {
 *:focus-visible {
   outline: none;
   border-radius: .5rem;
-  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  /* Keyboard focus in the app's own white hover outline (.bd-highlight), not an accent colour (owner 2026-11-02). */
+  box-shadow: inset 0 0 0 .1rem var(--highlight-color) !important;
 }
 
 /* Dark-mode tooltips: match app surfaces (Quartermoon dm-* vars + slightly elevated fill). */

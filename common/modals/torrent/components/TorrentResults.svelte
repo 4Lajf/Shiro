@@ -1570,16 +1570,18 @@
       <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
       <div class='position-absolute top-0 left-0 w-full h-full z--1 pointer-events-none'>
         <div class='position-absolute w-full h-full overflow-hidden' >
+          <!-- Widest artwork first (owner 2026-11-02: "the image in the background is low quality"). The header is ~1440 device px wide:
+               AniList's banner is 1900 and TVDB fanart (via ani.zip) 1920, Kitsu's cover original 1400-3000 wide, while a trailer frame
+               is 1280, an episode still 640 and the poster 460, each stretched across it. -->
           <SmartImage class='img-cover w-full h-full' images={[
             search.media.bannerImage,
+            () => getAniMappings(search.media.id).then(mappings => mappings?.images?.find(image => image?.coverType === 'Fanart')?.url),
+            () => getKitsuMappings(search.media.id).then(metadata =>
+              [metadata?.included?.[0]?.attributes?.coverImage?.original,
+              metadata?.included?.[0]?.attributes?.coverImage?.large]),
             ...(search.media.trailer?.id ? [
               `https://i.ytimg.com/vi/${search.media.trailer.id}/maxresdefault.jpg`,
               `https://i.ytimg.com/vi/${search.media.trailer.id}/hqdefault.jpg`] : []),
-            () => getKitsuMappings(search.media.id).then(metadata =>
-              [metadata?.included?.[0]?.attributes?.coverImage?.original,
-              metadata?.included?.[0]?.attributes?.coverImage?.large,
-              metadata?.included?.[0]?.attributes?.coverImage?.small,
-              metadata?.included?.[0]?.attributes?.coverImage?.tiny]),
             () => getEpisodeMetadataForMedia(search.media).then(metadata => metadata?.[1]?.image),
             search.media.coverImage?.extraLarge]}
           />
@@ -2159,10 +2161,10 @@
     flex-shrink: 0;
     padding: 0 1.4rem;
   }
+  /* A plain lighter fill, no accent bar (owner 2026-11-02). */
   .section-tab.active {
-    background: var(--dark-color-light, #2e2f34);
+    background: var(--gray-color-light);
     color: #fff;
-    box-shadow: inset 0 -0.2rem 0 var(--primary-color, #3b82f6);
   }
   .tab-count {
     font-size: 1.15rem;

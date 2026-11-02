@@ -297,11 +297,6 @@
     pointer-events: none;
     inset: 0;
   }
-  .tooltip-inner div:first-child {
-    border-left: 2px solid var(--accent);
-    padding-left: 6px;
-    border-radius: 0 6px 6px 0;
-  }
   .thumbnail {
     border-radius: 8px;
     border-top: 1px solid hsla(var(--gray-color-hsl), .4);
