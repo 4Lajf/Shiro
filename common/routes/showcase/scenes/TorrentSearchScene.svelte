@@ -1,8 +1,7 @@
 <script>
-  import { Search, X, EllipsisVertical, ChevronUp, ChevronDown } from 'lucide-svelte'
+  import { Search, X, EllipsisVertical } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { add, stage } from '@/modules/torrent.js'
-  import { click } from '@/modules/lib/click.js'
   import ModalTorrentCard from '@/modals/torrent/components/TorrentCard.svelte'
   import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
@@ -14,8 +13,8 @@
 
   const STATES = [
     { id: 'results', label: 'Results' },
-    { id: 'usenet-hidden', label: 'Usenet hidden' },
-    { id: 'usenet-visible', label: 'Usenet visible' },
+    { id: 'usenet-hidden', label: 'Usenet tab' },
+    { id: 'usenet-visible', label: 'Usenet tab open' },
     { id: 'usenet-inline', label: 'Usenet configured' },
     { id: 'loading', label: 'Loading' },
     { id: 'empty', label: 'Empty' },
@@ -26,15 +25,15 @@
   let query = media.title.userPreferred
   let results = createTorrentResults()
   let usenetResults = createUsenetResults()
-  /** Mirrors TorrentResults `viewUsenet` — also toggled by clicking the bar. */
-  let viewUsenet = false
+  /** Mirrors TorrentResults' section tabs (owner 2026-11-02): the ladder, or the Usenet tab. */
+  let tab = 'main'
 
   $: if (state === 'results' || state === 'usenet-hidden' || state === 'usenet-visible' || state === 'usenet-inline') {
     results = createTorrentResults()
     usenetResults = state === 'usenet-inline' ? createConfiguredUsenetResults() : createUsenetResults()
   }
-  $: if (state === 'usenet-hidden') viewUsenet = false
-  $: if (state === 'usenet-visible') viewUsenet = true
+  $: if (state === 'usenet-hidden') tab = 'main'
+  $: if (state === 'usenet-visible') tab = 'usenet'
 
   $: showUsenetFold = state === 'usenet-hidden' || state === 'usenet-visible'
   $: showUsenetInline = state === 'usenet-inline'
@@ -83,7 +82,7 @@
 
 <SceneShell
   title='Torrent search'
-  hint='Torrent modal results. Usenet states mirror the fold when NZBs are found but Seasonal → Usenet is off.'
+  hint='Torrent modal results. Usenet states mirror the Usenet tab when NZBs are found but Usenet is not set up.'
   states={STATES}
   {state}
   onState={setState}
@@ -113,6 +112,17 @@
         </button>
       </div>
 
+      {#if showUsenetFold && usenetResults.length}
+        <div class='section-tabs d-flex mt-10 px-15 flex-shrink-0' role='tablist'>
+          <button type='button' role='tab' aria-selected={tab === 'main'} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== 'main'} class:active={tab === 'main'} on:click={() => { tab = 'main' }}>
+            Recommended<span class='tab-count'>{results.length}</span>
+          </button>
+          <button type='button' role='tab' aria-selected={tab === 'usenet'} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== 'usenet'} class:active={tab === 'usenet'} on:click={() => { tab = 'usenet' }}>
+            Usenet<span class='tab-count'>{usenetResults.length}</span>
+          </button>
+        </div>
+      {/if}
+
       <div class='list flex-grow-1 overflow-y-auto mt-10 px-10 pb-15 min-h-0'>
         {#if state === 'loading'}
           {#each { length: 4 } as _}
@@ -122,7 +132,7 @@
           <ErrorCard promise={emptyPromise} />
         {:else if state === 'error'}
           <ErrorCard promise={failPromise} />
-        {:else if showTorrentList}
+        {:else if showTorrentList && !(showUsenetFold && tab === 'usenet')}
           {#each results as result, i (result.hash)}
             <ModalTorrentCard
               {result}
@@ -147,36 +157,16 @@
             {/each}
           {/if}
 
-          {#if showUsenetFold && usenetResults.length}
-            <button
-              type='button'
-              class='long-button mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden'
-              class:bg-dark={!viewUsenet}
-              class:bg-primary={viewUsenet}
-              use:click={() => { viewUsenet = !viewUsenet }}
-              title='NZB results found, but Usenet download is not configured in Seasonal settings'
-            >
-              <span class='ml-20 text-left'>{usenetResults.length} Usenet / NZB result{usenetResults.length > 1 ? 's' : ''} — not configured for download</span>
-              <svelte:component this={viewUsenet ? ChevronUp : ChevronDown} class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
-            </button>
-            {#if viewUsenet}
-              <p class='text-muted font-size-12 px-20 mb-10'>
-                These NZB matches are available from indexers, but Shiru will not download them until you enable <strong>Seasonal → Usenet archives</strong> and set a SABnzbd or NZBGet client.
-              </p>
-              {#each usenetResults as result (result.hash)}
-                <div class='unavailable'>
-                  <ModalTorrentCard
-                    {result}
-                    media={media}
-                    episode={episode}
-                    type='default'
-                    play={play}
-                    queue={queue}
-                  />
-                </div>
-              {/each}
-            {/if}
-          {/if}
+        {:else if showUsenetFold && tab === 'usenet'}
+          <div class='d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
+            <span class='mr-10'>Usenet isn't set up yet, so these can't be downloaded.</span>
+            <button type='button' class='btn btn-sm'>Set up Usenet</button>
+          </div>
+          {#each usenetResults as result (result.hash)}
+            <div class='unavailable'>
+              <ModalTorrentCard {result} media={media} episode={episode} type='default' play={play} queue={queue} />
+            </div>
+          {/each}
         {:else}
           <ErrorCard promise={errorPromise} />
         {/if}
@@ -195,6 +185,25 @@
   }
   .unavailable {
     opacity: 0.6;
+  }
+  /* The modal's tab look (TorrentResults .section-tab): its controls, the chosen one a plain lighter fill. */
+  .section-tabs {
+    gap: 0.4rem;
+  }
+  .section-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: auto;
+    padding: 0 1.4rem;
+  }
+  .section-tab.active {
+    background: var(--gray-color-light);
+    color: #fff;
+  }
+  .tab-count {
+    font-size: 1.15rem;
+    opacity: 0.75;
   }
   .min-h-0 { min-height: 0; }
   .h-40 { height: 4rem; }
