@@ -592,7 +592,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v77 (picker-refusals; assigned by the coordinator): v76 where a latin name beside its original-script alias spelling an own
 // title passes the title gate, a prologue keyed outside AniList's count shifts no number of the entry's own, and a title code
 // zero-padded to three digits or more is the title's number (final-run picker refusals, 2026-11-02).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v77'
+// v81 (walk-impossible-rows; assigned by the coordinator): v77 where every walk re-pick takes last the rows whose listing states
+// an episode past a movie's, OVA's or special's own count (`walkPastCountLast`; pick.js `statedNumberPastCount`). 2026-11-02.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v81'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5568,6 +5570,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     holdEveryWeaker: true,
     // v68: a proven set-aside release that clearly outranks a delivery is delivered instead (walk v20).
     healthOverSize: true,
+    // v81: the walk's re-picks take rows stating an episode past a movie's, OVA's or special's own count last (pick.js `pastCountLast`).
+    walkPastCountLast: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
   // v17: a walk that delivered nothing hands the pool's NZBs to the app's own fallback (scripts/strict-usenet-fallback.mjs), and so
@@ -5732,7 +5736,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v77')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v81')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v20')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
