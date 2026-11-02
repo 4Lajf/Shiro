@@ -680,6 +680,9 @@ async function processTargetBody (target, settings, opts, stats) {
     // A proven release set aside for its size is delivered over a weaker one it clearly outranks: standing, trust or a clearly
     // healthier swarm (verifiedSelection.js v20; owner 2026-11-01, "Yes, health wins").
     healthOverSize: true,
+    // A walk that would end with nothing delivers the best proven release it held back for a stronger one that never settled
+    // (verifiedSelection.js v21; owner 2026-11-01: nothing waits on a source that does not answer).
+    heldReturn: true,
     nzbFilesPending: true,
     usenetFileProof: true,
     nzbManifestPending: true,
