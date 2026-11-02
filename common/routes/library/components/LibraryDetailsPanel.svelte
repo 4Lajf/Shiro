@@ -47,7 +47,8 @@
     || !!(card?.torrentEpisodes || []).length
     || !!(card?.torrentHashes || []).length
   $: knownTotal = card?.total || 0
-  $: totalLabel = knownTotal || '?'
+  // An unknown total is a dash, never a guess.
+  $: totalLabel = knownTotal || '—'
   // Slot count: known total, else assume 12 (still show ? in the episodes field)
   $: slotCount = Math.min(
     100,
@@ -67,10 +68,12 @@
     $seasonalSettings.perShow?.[media?.id]?.preferredGroup
   ))
   // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
+  // Said only when it names another group than the line it sits on (no tip repeats visible text).
   $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
     media?.id,
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
+  $: groupLineTip = groupTip && groupPref?.group && !groupTip.includes(groupPref.group) ? groupTip : ''
 
   function openFixTheSearch () {
     if (media?.id) openOverridesPanel({ anilistId: media.id })
@@ -97,13 +100,15 @@
     episodes
   )
 
+  // The id is captured: by the time the metadata arrives the selection may be gone (media undefined).
   $: if (media?.id && media.id !== metaForId) {
-    metaForId = media.id
+    const forId = media.id
+    metaForId = forId
     epMeta = null
     grabbingEps = new Set()
     getEpisodeMetadataForMedia(media)
-      .then(meta => { if (metaForId === media.id) epMeta = meta || null })
-      .catch(() => { if (metaForId === media.id) epMeta = null })
+      .then(meta => { if (metaForId === forId) epMeta = meta || null })
+      .catch(() => { if (metaForId === forId) epMeta = null })
   }
 
   function episodeTitle (ep) {
@@ -275,12 +280,12 @@
     animeInfo: 'anime info'
   }
 
-  $: epHint = [
-    `Click: ${ACTION_HINT[$settings.libraryEpClick] || 'torrent search'}`,
-    `Double-click: ${ACTION_HINT[$settings.libraryEpDblClick] || 'download latest'}`,
-    `Middle-click: ${ACTION_HINT[$settings.libraryEpMiddleClick] || 'play latest'}`,
-    `Right-click: ${ACTION_HINT[$settings.libraryEpRightClick] || 'anime info'}`
-  ].join(' · ')
+  $: epHints = [
+    { button: 'Click', action: ACTION_HINT[$settings.libraryEpClick] || 'torrent search' },
+    { button: 'Double-click', action: ACTION_HINT[$settings.libraryEpDblClick] || 'download latest' },
+    { button: 'Middle-click', action: ACTION_HINT[$settings.libraryEpMiddleClick] || 'play latest' },
+    { button: 'Right-click', action: ACTION_HINT[$settings.libraryEpRightClick] || 'anime info' }
+  ]
 
   function viewDetails () {
     if (media) modal.open(modal.ANIME_DETAILS, media)
@@ -304,7 +309,7 @@
 {:else}
   <div class='details' class:drawer>
     {#if drawer}
-      <button type='button' class='close-btn' aria-label='Close' on:click={onClose}>
+      <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center close-btn' aria-label='Close' on:click={onClose}>
         <X size='1.8rem' />
       </button>
     {/if}
@@ -320,7 +325,7 @@
 
     <div class='body flex-1 min-h-0 d-flex flex-column'>
       <div class='static'>
-        <div class='hero d-flex flex-column align-items-center text-center'>
+        <div class='hero d-flex align-items-end'>
           <div class='poster flex-shrink-0'>
             <SmartImage
               class='cover-img cover-ratio d-inline-block rounded w-full h-full'
@@ -328,10 +333,10 @@
               images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_cover.jpg']}
             />
           </div>
-          <div class='hero-meta mw-0 w-full'>
-            <h2 class='title text-white font-weight-very-bold m-0'>{title}</h2>
-            <div class='stats text-muted justify-content-center'>
-              <span>{formatMap[media?.format] || 'N/A'}</span>
+          <div class='hero-meta mw-0 flex-1'>
+            <h3 class='title m-0 text-white font-weight-semi-bold font-size-20'>{title}</h3>
+            <div class='stats text-muted'>
+              <span>{formatMap[media?.format] || '—'}</span>
               {#if media?.status}
                 <span>·</span>
                 <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
@@ -343,67 +348,71 @@
               <span>·</span>
               <span>{card.watched || 0} / {totalLabel}</span>
             </div>
-            <div class='actions'>
-              <button type='button' class='action-btn action-primary' on:click={() => onPlay(card)}>
-                <Play size='1.45rem' />
-                <span>Continue</span>
-              </button>
-              <button type='button' class='action-btn' on:click={() => onDownload(card)}>
-                <Download size='1.45rem' />
-                <span>Download</span>
-              </button>
-              <button type='button' class='action-btn' aria-label='View details' on:click={viewDetails}>
-                <Info size='1.45rem' />
-                <span>Info</span>
-              </button>
-              <button type='button' class='action-btn' aria-label='Fix the search for this show' on:click={openFixTheSearch}>
-                <Wrench size='1.45rem' />
-                <span>Fix search</span>
-              </button>
-              <button type='button' class='action-btn action-danger' disabled={!hasDeletableFiles} title='Delete all downloaded files for this show (does not remove it from your list)' aria-label='Delete all downloaded files' on:click={remove}>
-                <Trash2 size='1.45rem' />
-                <span>Delete files</span>
-              </button>
-            </div>
-            <!-- Stated plainly rather than hidden behind the tooltip: this is the reason
-                 every episode below came from the same group, and the user should not
-                 have to hunt for it to change their mind. -->
-            {#if groupPref}
-              <div class='group-pref' use:hoverTip={groupTip}>
-                <span class='group-pref-label'>Downloads from</span>
-                <strong class='group-pref-name'>{groupPref.group}</strong>
-                <span class='group-pref-src'>{groupPref.source === 'override' ? 'pinned' : 'remembered'}</span>
-                {#if groupPref.source === 'learned'}
-                  <button type='button' class='group-pref-reset' on:click={resetGroupPreference} aria-label='Reset remembered release group'>
-                    <RotateCcw size='1.2rem' />
-                    <span>Reset</span>
-                  </button>
-                {/if}
-              </div>
-            {/if}
           </div>
         </div>
 
+        <!-- The torrent modal's controls: text actions as form controls, the rest as square icon buttons. -->
+        <div class='actions d-flex align-items-center'>
+          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' on:click={() => onPlay(card)}>
+            <Play size='1.6rem' />
+            <span>Continue</span>
+          </button>
+          <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' on:click={() => onDownload(card)}>
+            <Download size='1.6rem' />
+            <span>Download</span>
+          </button>
+          <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>
+            <Info size='1.8rem' />
+          </button>
+          <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
+            <Wrench size='1.8rem' />
+          </button>
+          <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
+            <Trash2 size='1.8rem' />
+          </button>
+        </div>
+
+        <!-- Stated plainly rather than hidden behind the tooltip: this is the reason
+             every episode below came from the same group, and the user should not
+             have to hunt for it to change their mind. -->
+        {#if groupPref}
+          <div class='group-pref d-flex align-items-center flex-wrap' use:hoverTip={groupLineTip}>
+            <span class='text-muted'>Downloads from</span>
+            <strong class='group-pref-name'>{groupPref.group}</strong>
+            <span class='chip chip-neutral rounded'>{groupPref.source === 'override' ? 'Pinned' : 'Remembered'}</span>
+            {#if groupPref.source === 'learned'}
+              <button type='button' class='btn btn-sm bg-dark-very-light d-flex align-items-center group-pref-reset' on:click={resetGroupPreference} aria-label='Reset remembered release group'>
+                <RotateCcw size='1.3rem' />
+                <span>Reset</span>
+              </button>
+            {/if}
+          </div>
+        {/if}
+
         {#if media?.genres?.length}
-          <div class='tags d-flex flex-wrap justify-content-center'>
+          <div class='tags d-flex flex-wrap'>
             {#each media.genres as genre}
-              <span class='tag'>{genre}</span>
+              <span class='chip chip-neutral rounded'>{genre}</span>
             {/each}
           </div>
         {/if}
 
         {#if synopsis}
-          <div class='synopsis'>
-            <h3 class='section-label'>Synopsis</h3>
-            <p class='text-muted'>{synopsis}</p>
-          </div>
+          <p class='synopsis text-muted'>{synopsis}</p>
         {/if}
       </div>
 
       <div class='episodes flex-1 min-h-0 d-flex flex-column'>
         <div class='episodes-head flex-shrink-0'>
-          <h3 class='section-label'>Episodes <span class='ep-count'>{card.watched || 0} / {totalLabel}</span></h3>
-          <p class='ep-hint text-muted'>{epHint}</p>
+          <div class='d-flex align-items-baseline'>
+            <h4 class='m-0 font-weight-semi-bold font-size-16 text-white'>Episodes</h4>
+            <span class='ep-count text-muted'>{card.watched || 0} / {totalLabel} watched</span>
+          </div>
+          <div class='ep-hint text-muted'>
+            {#each epHints as hint, i}
+              {#if i}<span class='hint-sep'> · </span>{/if}<span class='text-nowrap'>{hint.button}: {hint.action}</span>{' '}
+            {/each}
+          </div>
         </div>
         <div class='ep-list d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
           {#each episodes as ep}
@@ -433,6 +442,7 @@
 {/if}
 
 <style>
+  /* Framed like the list beside it (LibraryPage .list-pane). */
   .details {
     position: relative;
     display: flex;
@@ -440,37 +450,28 @@
     height: 100%;
     min-height: 0;
     background: var(--dark-color, #17191c);
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    border-radius: 0.6rem;
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
     overflow: hidden;
   }
   .details.empty {
     min-height: 28rem;
-    border-style: dashed;
   }
   .details.drawer {
     border-radius: 0;
     border: 0;
-    border-left: 0.1rem solid rgba(255, 255, 255, 0.12);
+    border-left: 0.1rem solid hsla(0, 0%, 100%, 0.08);
   }
+  /* Below the window's menu bar (Menubar.svelte, --navbar-height 28px), which spans the top of the drawer and takes
+     its clicks. */
   .close-btn {
     position: absolute;
-    top: 1rem;
+    top: calc(28px + 0.8rem);
     right: 1rem;
     z-index: 5;
-    width: 3.2rem;
-    height: 3.2rem;
-    border: 0;
-    border-radius: 0.5rem;
-    background: rgba(0, 0, 0, 0.45);
-    color: #fff;
-    display: grid;
-    place-items: center;
-    scale: 1 !important;
   }
   .banner {
-    height: 14rem;
-    flex-shrink: 0;
+    height: 12rem;
   }
   .banner :global(img),
   .banner :global(.banner-img) {
@@ -480,12 +481,12 @@
   .banner-fade {
     position: absolute;
     inset: 0;
-    background: linear-gradient(to bottom, transparent 15%, rgba(23, 25, 28, 0.55) 55%, var(--dark-color, #17191c) 100%);
+    background: linear-gradient(to bottom, hsla(var(--dark-color-hsl), 0.2) 0%, hsla(var(--dark-color-hsl), 0.7) 55%, var(--dark-color) 100%);
     pointer-events: none;
   }
   .body {
-    padding: 0 1.4rem 1rem;
-    margin-top: -7.5rem;
+    padding: 0 1.5rem 1rem;
+    margin-top: -6rem;
     position: relative;
     z-index: 1;
     overflow: hidden;
@@ -493,29 +494,20 @@
   }
   .static {
     flex: 0 1 auto;
-    max-height: 52%;
+    max-height: 55%;
     overflow-y: auto;
     overscroll-behavior: contain;
     min-height: 0;
   }
-  .episodes {
-    flex: 1 1 48%;
-    min-height: 16rem;
-  }
-  .ep-list {
-    padding-bottom: 0.8rem;
-    overscroll-behavior: contain;
-  }
   .hero {
-    gap: 0.9rem;
-    margin-bottom: 1rem;
+    gap: 1.2rem;
+    margin-bottom: 1.2rem;
   }
   .poster {
-    width: 12rem;
-    max-width: 42%;
-    box-shadow: 0 1.2rem 3.2rem rgba(0, 0, 0, 0.55);
-    border-radius: 0.5rem;
+    width: 9rem;
+    border-radius: 0.4rem;
     overflow: hidden;
+    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.5);
   }
   .poster :global(img) {
     aspect-ratio: 152 / 220;
@@ -523,156 +515,58 @@
     display: block;
   }
   .title {
-    font-size: 2rem;
     line-height: 1.2;
-    margin: 0.15rem 0 0.5rem;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .stats {
     display: flex;
     flex-wrap: wrap;
     gap: 0.45rem;
-    font-size: 1.2rem;
-    margin-bottom: 0.9rem;
-    justify-content: center;
+    font-size: 1.25rem;
+    margin-top: 0.5rem;
   }
-  /* auto-fit rather than a fixed count: the same row renders in the wide pane and in the
-     narrow drawer, and five fixed columns squeeze the labels to ellipses in the drawer. */
   .actions {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     gap: 0.5rem;
-    width: 100%;
+    margin-bottom: 1rem;
   }
-  .group-pref {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-    font-size: 1.2rem;
-    color: rgba(255, 255, 255, 0.55);
-  }
-  .group-pref-name {
-    color: rgba(255, 255, 255, 0.9);
-  }
-  .group-pref-src {
-    padding: 0.1rem 0.45rem;
-    border-radius: 0.35rem;
-    background: rgba(255, 255, 255, 0.08);
-    font-size: 1.05rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .group-pref-reset {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    padding: 0.15rem 0.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.35rem;
-    background: transparent;
-    color: inherit;
-    font-size: 1.15rem;
-    cursor: pointer;
-  }
-  .group-pref-reset:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.9);
-  }
-  .action-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
+  .action-main {
+    flex: 1 1 0;
     min-width: 0;
-    height: 3.5rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.55rem;
-    background: rgba(255, 255, 255, 0.05);
-    color: rgba(232, 232, 234, 0.88);
-    padding: 0 0.45rem;
-    font-size: 1.2rem;
+    gap: 0.5rem;
     font-weight: 600;
-    line-height: 1.15;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    box-shadow: none !important;
-  }
-  .action-btn span {
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .action-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.18);
+  .action-main span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .action-danger:not(:disabled):hover {
+    color: #fca5a5;
+  }
+  .action-danger:disabled {
+    opacity: 0.4;
+  }
+  .group-pref {
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+    font-size: 1.25rem;
+  }
+  .group-pref-name {
     color: #fff;
-    scale: 1 !important;
-    transform: none !important;
+    font-weight: 600;
   }
-  .action-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-  .action-primary {
-    background: rgba(94, 144, 220, 0.16);
-    border-color: rgba(94, 144, 220, 0.35);
-    color: #c8daf5;
-  }
-  .action-primary:hover:not(:disabled) {
-    background: rgba(94, 144, 220, 0.24);
-    border-color: rgba(94, 144, 220, 0.48);
-    color: #e8f0fc;
-  }
-  .action-danger:hover:not(:disabled) {
-    background: rgba(200, 80, 80, 0.14);
-    border-color: rgba(200, 80, 80, 0.35);
-    color: #f0b4b4;
+  .group-pref-reset {
+    gap: 0.35rem;
+    font-size: 1.15rem;
   }
   .tags {
-    gap: 0.45rem;
-    margin-bottom: 0.9rem;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
   }
-  .tag {
-    font-size: 1.15rem;
-    padding: 0.3rem 0.8rem;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #ccc;
-  }
-  .section-label {
-    font-size: 1.2rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #888;
-    margin: 0 0 0.7rem;
-    font-weight: 700;
-    display: flex;
-    align-items: baseline;
-    gap: 0.75rem;
-  }
-  .ep-count {
-    font-size: 1.15rem;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.55);
-    text-transform: none;
-    letter-spacing: 0;
-  }
-  .episodes-head {
-    margin-bottom: 0.45rem;
-  }
-  .episodes-head .section-label {
-    margin-bottom: 0.2rem;
-  }
-  .ep-hint {
-    margin: 0;
-    font-size: 1.1rem;
-    line-height: 1.3;
-    color: rgba(255, 255, 255, 0.42);
-  }
-  .synopsis p {
+  .synopsis {
     font-size: 1.25rem;
     line-height: 1.5;
     margin: 0 0 1rem;
@@ -681,22 +575,54 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .ep-list {
-    gap: 0.7rem;
+  .episodes {
+    flex: 1 1 45%;
+    min-height: 16rem;
+    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    padding-top: 1rem;
   }
+  .episodes-head {
+    margin-bottom: 0.8rem;
+  }
+  .ep-count {
+    margin-left: 0.8rem;
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-hint {
+    margin-top: 0.3rem;
+    font-size: 1.1rem;
+    line-height: 1.4;
+    opacity: 0.8;
+  }
+  .hint-sep {
+    margin: 0 0.1rem;
+  }
+  .ep-list {
+    gap: 0.4rem;
+    padding-bottom: 0.4rem;
+    overscroll-behavior: contain;
+  }
+  /* The torrent modal's label chip (TorrentCard .chip). */
+  .chip {
+    padding: 0.35rem 0.65rem;
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+  }
+  .chip-neutral { --chip: #94a3b8; }
   @media (max-height: 820px), (max-width: 1200px) {
     .banner {
-      height: 10rem;
+      height: 9rem;
     }
     .body {
-      margin-top: -5.5rem;
+      margin-top: -4.5rem;
     }
     .poster {
-      width: 9.5rem;
-      max-width: 36%;
-    }
-    .title {
-      font-size: 1.75rem;
+      width: 7.5rem;
     }
     .static {
       max-height: none;
@@ -708,17 +634,6 @@
     .episodes {
       min-height: 18rem;
       flex-basis: 55%;
-    }
-    .tags {
-      margin-bottom: 0.6rem;
-    }
-  }
-  @media (max-width: 700px) {
-    .action-btn span {
-      display: none;
-    }
-    .action-btn {
-      padding: 0;
     }
   }
 </style>

@@ -31,7 +31,8 @@
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
   $: offline = !!$status.match(/offline/i)
-  $: episodeLabel = `${card?.watched || 0} / ${card?.total || '?'}`
+  // An unknown total is a dash, never a guess.
+  $: episodeLabel = `${card?.watched || 0} / ${card?.total || '—'}`
   $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, scoreFormat)
   $: seasonLabel = formatMediaSeason(media)
@@ -127,7 +128,7 @@
 
   <div class='col col-title'>
     <div class='title-cell d-flex align-items-center mw-0'>
-      <div class='poster-ct flex-shrink-0 mr-12'>
+      <div class='poster-ct flex-shrink-0'>
         <SmartImage
           class='cover-img cover-ratio d-inline-block rounded w-full h-full'
           color={media?.coverImage?.color || 'var(--tertiary-color)'}
@@ -135,15 +136,20 @@
         />
       </div>
       <div class='title-meta mw-0 flex-1'>
-        <div class='title font-weight-very-bold text-truncate' class:has-disk={hasDownloads} {title}>{title}</div>
+        <div class='title-line d-flex align-items-center mw-0'>
+          <div class='title font-weight-semi-bold text-truncate'>{title}</div>
+          {#if hasDownloads}
+            <span class='chip chip-good rounded flex-shrink-0'>{card.onDisk} on disk</span>
+          {/if}
+        </div>
         <div class='meta text-muted text-truncate'>
-          <span>{formatMap[media?.format] || 'N/A'}</span>
+          <span>{formatMap[media?.format] || '—'}</span>
           {#if seasonLabel}
-            <span class='mx-5'>·</span>
+            <span class='dot'>·</span>
             <span>{seasonLabel}</span>
           {/if}
           {#if media?.status}
-            <span class='mx-5'>·</span>
+            <span class='dot'>·</span>
             <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
           {/if}
         </div>
@@ -160,72 +166,98 @@
       onEpisodeDelta={bumpEpisode}
     />
   </div>
-  <div class='col col-episodes text-muted font-weight-semi-bold'>
+  <div class='col col-episodes text-muted'>
     {episodeLabel}
   </div>
-  <div class='col col-score text-muted font-weight-semi-bold'>
+  <div class='col col-score text-muted'>
     {userScoreLabel != null ? userScoreLabel : '—'}
   </div>
 </div>
 
 <style>
+  /* Columns shared with the header in LibraryPage (.library-head). */
   .library-row {
     display: grid;
-    grid-template-columns: minmax(0, 32%) minmax(0, 46%) minmax(0, 10%) minmax(0, 12%);
+    grid-template-columns: var(--library-cols);
     align-items: center;
     width: 100%;
     cursor: pointer;
-    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.06);
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
     background: transparent;
     outline: none;
+    transition: background 0.12s ease;
   }
   .library-row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: hsla(0, 0%, 100%, 0.04);
+  }
+  /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
+  .library-row:focus-visible {
+    background: hsla(0, 0%, 100%, 0.06);
   }
   .library-row.selected,
   .library-row.selected:hover {
-    background: rgba(59, 130, 246, 0.12);
-    box-shadow: inset 0.3rem 0 0 var(--primary-color, #3b82f6);
+    background: hsla(0, 0%, 100%, 0.09);
   }
   .col {
     min-width: 0;
-    padding: 0.7rem 1rem;
+    padding: 0.55rem 1rem;
   }
-  .col-episodes {
-    white-space: nowrap;
-    font-size: 1.3rem;
-    text-align: center;
-  }
+  .col-episodes,
   .col-score {
     white-space: nowrap;
     font-size: 1.3rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .col-episodes {
+    text-align: center;
+  }
+  .col-score {
     text-align: right;
   }
+  .title-cell {
+    gap: 1.1rem;
+  }
   .poster-ct {
-    width: 4.2rem;
+    width: 3.6rem;
+    border-radius: 0.3rem;
+    overflow: hidden;
   }
   .poster-ct :global(img) {
     aspect-ratio: 152 / 220;
     object-fit: cover;
     display: block;
     pointer-events: none;
+    transition: transform 0.18s ease;
+  }
+  /* The home page's hover: the poster zooms, nothing pops up. */
+  .library-row:hover .poster-ct :global(img) {
+    transform: scale(1.08);
+  }
+  .title-line {
+    gap: 0.6rem;
   }
   .title {
-    font-size: 1.45rem;
+    font-size: 1.4rem;
     line-height: 1.25;
-    color: rgba(255, 255, 255, 0.88);
-  }
-  .title.has-disk {
-    color: #6cb6ff;
-  }
-  .library-row.selected .title.has-disk {
-    color: #9accff;
+    color: #fff;
+    min-width: 0;
   }
   .meta {
     font-size: 1.15rem;
     margin-top: 0.2rem;
   }
-  .mr-12 {
-    margin-right: 1.2rem;
+  .dot {
+    margin: 0 0.4rem;
   }
+  /* The torrent modal's label chip (TorrentCard .chip): a soft fill of its colour, a light tint of it as text. */
+  .chip {
+    padding: 0.3rem 0.6rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+  }
+  .chip-good { --chip: #4ade80; }
 </style>
