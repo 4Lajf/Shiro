@@ -122,8 +122,9 @@ const httpImpl = async () => { throw new Error('ECONNREFUSED') }
 // "drop the 100% failure rate ones" (v78)) is no longer asked, and a receipt recorded before still names it and validates, so
 // recorded runs replay as they were.
 {
-  const { PUBLIC_SCRAPE_TRACKERS, DEFAULT_CLIENT_SCRAPE_TRACKERS, RETIRED_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS,
-    LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS, announceScrapeTrackers, announceScrapeUrl } = await import('../common/modules/seasonal/grab/seederScrape.js')
+  const scrape = await import('../common/modules/seasonal/grab/seederScrape.js')
+  const { PUBLIC_SCRAPE_TRACKERS, DEFAULT_CLIENT_SCRAPE_TRACKERS, RETIRED_SCRAPE_TRACKERS, announceScrapeTrackers, announceScrapeUrl } = scrape
+  const { LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS } = scrape
   const NEKOBT = 'https://tracker.nekobt.to:443/api/tracker/public/announce'
   const V78 = ['http://anidex.moe:6969/announce', 'http://open.acgnxtracker.com:80/announce', 'udp://exodus.desync.com:6969/announce']
   assert.deepEqual([...RETIRED_SCRAPE_TRACKERS].sort(), [NEKOBT, ...V78].sort())
@@ -154,9 +155,8 @@ const httpImpl = async () => { throw new Error('ECONNREFUSED') }
   for (const gone of V78.filter(url => url.startsWith('http'))) {
     const era = structuredClone(fresh)
     era.clientTrackers = [...era.clientTrackers, gone].sort()
-    era.trackers = [...era.trackers, { announce: gone, protocol: 'http', url: announceScrapeUrl(gone, [hash]), startedAt: fresh.startedAt,
-      finishedAt: fresh.startedAt, status: 'unavailable', reason: 'fetch_failed', httpStatus: null, bodyBase64: null, bodySha256: null }]
-      .sort((a, b) => a.announce < b.announce ? -1 : 1)
+    const failed = recorded.trackers.find(row => row.announce === retired)
+    era.trackers = [...era.trackers, { ...failed, announce: gone, url: announceScrapeUrl(gone, [hash]) }].sort((a, b) => a.announce < b.announce ? -1 : 1)
     const verdict = await validateAnnounceScrapeReceipt(era, [hash], payload)
     assert.equal(verdict.ok, true, `${gone}: ${verdict.reason}`)
   }
