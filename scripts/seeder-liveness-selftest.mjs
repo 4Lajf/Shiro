@@ -8,7 +8,7 @@ import parseTorrent from 'parse-torrent'
 import { ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRAPE_TRACKERS, PUBLIC_SCRAPE_TRACKERS, announceScrapeTrackers,
   announceScrapeUrl, fetchSeederScrape, normalizeAnnounceUrl, privateTrackerOnly, seederAvailability, torrentAnnounceFacts,
   validateAnnounceScrapeReceipt, validateSeederScrapeReceipt, PUBLIC_SCRAPE_MAX_HASHES, PUBLIC_SCRAPE_VERSION,
-  validatePublicScrapeReceipt } from '../common/modules/seasonal/grab/seederScrape.js'
+  validatePublicScrapeReceipt, ownTrackerMeasuredZero } from '../common/modules/seasonal/grab/seederScrape.js'
 import { fetchAnnounceScrape, fetchPublicScrape } from '../client/lib/announceScrape.js'
 import { hydrateSeeders } from '../common/modules/seasonal/grab/hydrateSeeders.js'
 import { pickAcceptableRelease } from '../common/modules/seasonal/grab/pick.js'
@@ -144,8 +144,10 @@ for (const [label, mutate] of [
 // hash it never saw, so client zeros are no evidence; a client seeder still is (the client reaches it).
 {
   const OWN = 'http://sukebei.tracker.wf:8888/announce'
+  const RETIRED = 'http://anidex.moe:6969/announce'
   const ANIRENA = 'http://tracker.anirena.com:80/announce'
-  const own = torrent([OWN, 'http://tracker.acgnx.se/announce'], { name: 'Mirror Only - 01.mkv' })
+  // The torrent also announces anidex.moe, retired in v78: never asked now, still read where an older receipt names it.
+  const own = torrent([OWN, RETIRED, 'http://tracker.acgnx.se/announce'], { name: 'Mirror Only - 01.mkv' })
   const ownHash = await hashOf(own)
   const clientFour = [OPENTRACKR, STEALTH, EU, ANIRENA].sort()
   const body = count => new Uint8Array(Buffer.concat([Buffer.from('d5:filesd20:'), Buffer.from(ownHash, 'hex'),
@@ -180,6 +182,18 @@ for (const [label, mutate] of [
   const oneOwn = await run(zeros, 0)
   assert.equal((await seederAvailability({ infoHash: ownHash }, oneOwn, own)).status, 'measurement_missing',
     'one own zero plus client zeros is not a dead swarm')
+  // An own tracker's zero counts only from a tracker the receipt names: one taken since anidex.moe retired has no own zero,
+  // and one recorded before (anidex answering 0, its own nyaa mirror unavailable) still reads the zero it read then.
+  assert.equal(await ownTrackerMeasuredZero({ infoHash: ownHash }, [clientOnly], own), false)
+  assert.equal(await ownTrackerMeasuredZero({ infoHash: ownHash }, [oneOwn], own), true)
+  const recorded = structuredClone(clientOnly)
+  const zeroRow = oneOwn.trackers.find(row => row.announce === OWN)
+  const retiredRow = { ...zeroRow, announce: RETIRED, url: announceScrapeUrl(RETIRED, [ownHash]), startedAt: recorded.startedAt, finishedAt: recorded.startedAt }
+  recorded.trackers = [...recorded.trackers, retiredRow].sort((a, b) => a.announce < b.announce ? -1 : 1)
+  recorded.torrentTrackers = [OWN, RETIRED].sort()
+  const recordedCheck = await validateAnnounceScrapeReceipt(recorded, [ownHash], own)
+  assert.equal(recordedCheck.ok, true, recordedCheck.reason)
+  assert.equal(await ownTrackerMeasuredZero({ infoHash: ownHash }, [recorded], own), true, 'a recorded own zero from a since-retired tracker')
   const clientLive = await run({ ...zeros, [STEALTH]: 2 })
   assert.equal((await seederAvailability({ infoHash: ownHash }, clientLive, own)).seeders, 2, 'a seeder on a client tracker is live')
   const selection = { ok: false, reason: 'no_seeders', skips: [], pick: null, deliverySelection: { attempts: [

@@ -575,7 +575,9 @@ export async function ownTrackerMeasuredZero (item, receipts, torrentPayload = n
   const hash = String(item?.infoHash || '').trim().toLowerCase()
   if (!/^[a-f0-9]{40}$/.test(hash) || item?.seeders === 0) return true
   const payload = torrentPayload instanceof Uint8Array && torrentPayload.byteLength ? torrentPayload : null
-  const own = new Set(payload ? torrentAnnounceFacts(payload)?.publicAnnounces || [] : [])
+  // The torrent's own trackers as the receipt recorded them: a retired one counts where the receipt names it (asRecorded).
+  const ownAnnounces = payload ? torrentAnnounceFacts(payload, { allowlist: RECEIPT_SCRAPE_TRACKERS })?.publicAnnounces || [] : []
+  const ownIn = (/** @type {any[]} */ rows) => new Set(asRecorded(ownAnnounces, new Set(rows.map(row => row?.announce))))
   for (const receipt of new Set((Array.isArray(receipts) ? receipts : []).filter(Boolean))) {
     if (!Array.isArray(receipt.hashes) || !receipt.hashes.includes(hash)) continue
     if (receipt.version === ANNOUNCE_SCRAPE_VERSION || receipt.version === OPENTRACKR_SCRAPE_VERSION) {
@@ -586,11 +588,12 @@ export async function ownTrackerMeasuredZero (item, receipts, torrentPayload = n
       if (!result.ok) return true
       const zero = receipt.version === OPENTRACKR_SCRAPE_VERSION
         ? result.counts.get(hash) === 0
-        : [...result.trackerCounts].some(([url, value]) => value === 0 && own.has(url))
+        : [...result.trackerCounts].some(([url, value]) => value === 0 && ownIn(receipt.trackers).has(url))
       if (zero) return true
     } else if (receipt.version === PUBLIC_SCRAPE_VERSION) {
       const result = await validatePublicScrapeReceipt(receipt, receipt.hashes)
       if (!result.ok) return true
+      const own = ownIn(receipt.entries.find(entry => entry.hash === hash)?.trackers || [])
       if ([...(result.trackerCounts.get(hash) || new Map())].some(([url, value]) => value === 0 && own.has(url))) return true
     } else {
       const result = await validateSeederScrapeReceipt(receipt, receipt.hashes)
