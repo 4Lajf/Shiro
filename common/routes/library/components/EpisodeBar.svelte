@@ -19,7 +19,8 @@
   $: maxEp = barTotal
   $: canDec = !disabled && watched > 0
   $: canInc = !disabled && watched < maxEp
-  $: diskLabel = diskRuns.length
+  // What the bar's colours stand for; the watched count is already in the Episodes column.
+  $: barTip = diskRuns.length
     ? `On disk: ${diskRuns.map(r => r.start === r.end ? `${r.start}` : `${r.start}–${r.end}`).join(', ')}`
     : 'Nothing on disk'
 
@@ -32,7 +33,7 @@
 <div class='episode-bar d-flex align-items-center w-full'>
   <button
     type='button'
-    class='ep-btn'
+    class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
     disabled={!canDec}
     aria-label='Decrease progress'
     on:click={(e) => bump(e, -1)}
@@ -41,28 +42,23 @@
   </button>
 
   <div class='bar-wrap flex-1 mw-0'>
-    <div
-      class='bar-track position-relative w-full overflow-hidden'
-      role='img'
-      aria-label='Episode progress'
-      title={`Watched ${watched} · Aired ${aired} / ${total || '?'} · ${diskLabel}`}
-    >
+    <!-- The seasonal poster's progress colours: watched blue, on disk amber; aired in a lighter track. -->
+    <div class='bar-track position-relative w-full overflow-hidden' role='img' aria-label='Episode progress' title={barTip}>
       <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
+      {#each diskRuns as run (`${run.start}-${run.end}`)}
+        <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
+      {/each}
       <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
-      <div class='disk-strip position-absolute left-0 right-0 bottom-0' aria-hidden='true'>
-        {#each diskRuns as run (`${run.start}-${run.end}`)}
-          <div
-            class='disk-run position-absolute bottom-0 h-full'
-            style='left: {run.left * 100}%; width: {run.width * 100}%'
-          ></div>
-        {/each}
-      </div>
+      <!-- Watched episodes still on disk: the amber shows through as an underline. -->
+      {#each diskRuns as run (`${run.start}-${run.end}`)}
+        <div class='bar-disk-line position-absolute bottom-0' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
+      {/each}
     </div>
   </div>
 
   <button
     type='button'
-    class='ep-btn'
+    class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 ep-btn'
     disabled={!canInc}
     aria-label='Increase progress'
     on:click={(e) => bump(e, 1)}
@@ -73,66 +69,46 @@
 
 <style>
   .episode-bar {
-    gap: 0.45rem;
-    min-height: 2.4rem;
-    width: 100%;
+    gap: 0.6rem;
+    min-height: 2.6rem;
   }
+  /* Hidden with visibility, not opacity: the theme's `.btn:disabled { opacity: 0.3 !important }` would show a disabled
+     button on every idle row. Shown on the hovered, selected or focused row (disabled ones at the theme's 0.3). */
   .ep-btn {
-    width: 2rem;
-    height: 2rem;
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    border: 0.1rem solid rgba(255, 255, 255, 0.14);
-    border-radius: 0.35rem;
-    background: rgba(0, 0, 0, 0.35);
-    color: #fff;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.12s ease;
+    width: 2.6rem;
+    height: 2.6rem;
+    min-height: 0;
     padding: 0;
-    scale: 1 !important;
-    transform: none !important;
+    visibility: hidden;
   }
   :global(.library-row:hover) .ep-btn,
-  :global(.library-row.selected) .ep-btn {
-    opacity: 1;
-    pointer-events: auto;
+  :global(.library-row.selected) .ep-btn,
+  :global(.library-row:focus-within) .ep-btn {
+    visibility: visible;
   }
-  :global(.library-row:hover) .ep-btn:disabled,
-  :global(.library-row.selected) .ep-btn:disabled {
-    opacity: 0.25;
-    cursor: not-allowed;
-  }
-  .ep-btn:hover:not(:disabled),
-  .ep-btn:focus-visible:not(:disabled) {
-    scale: 1 !important;
-    transform: none !important;
-  }
-  .bar-wrap {
-    min-width: 0;
+  .ep-btn:disabled {
+    cursor: default;
   }
   .bar-track {
-    height: 1.55rem;
-    border-radius: 0.25rem;
-    background: rgba(255, 255, 255, 0.08);
-    box-shadow: inset 0 0 0 0.1rem rgba(255, 255, 255, 0.06);
+    height: 0.8rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
   }
   .bar-fill {
     transition: width 0.2s ease;
   }
   .bar-aired {
-    background: #3d7a9e;
+    background: rgba(255, 255, 255, 0.18);
+  }
+  .bar-disk {
+    background: color-mix(in srgb, #e6b422 85%, transparent);
   }
   .bar-watched {
-    background: #2f6f4e;
+    background: color-mix(in srgb, var(--current-color, #3db4f2) 80%, transparent);
   }
-  .disk-strip {
-    height: 0.28rem;
+  .bar-disk-line {
+    height: 0.22rem;
+    background: #e6b422;
     pointer-events: none;
-  }
-  .disk-run {
-    background: #5eb0ef;
-    border-radius: 0 0 0.12rem 0.12rem;
   }
 </style>

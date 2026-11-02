@@ -25,6 +25,13 @@
   let searchText = ''
   let sortKey = 'title'
   let sortAsc = true
+
+  const SORT_COLUMNS = [
+    { key: 'title', label: 'Title', align: 'start' },
+    { key: 'progress', label: 'Progress', align: 'start' },
+    { key: 'episodes', label: 'Episodes', align: 'center' },
+    { key: 'score', label: 'Score', align: 'end' }
+  ]
   /** @type {number | null} */
   let selectedMediaId = null
 
@@ -149,127 +156,112 @@
   {state}
   onState={setState}
 >
-  <div class='root bg-dark d-flex flex-column h-full w-full overflow-hidden'>
-    <div class='header w-full position-relative pl-20 pr-20 flex-shrink-0 d-flex align-items-center justify-content-between pt-15'>
-      <h4 class='font-weight-bold m-0 flex-shrink-0'>Library</h4>
-      <div class='input-group filter-input flex-shrink-0'>
-        <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+  <div class='root library-page bg-dark d-flex flex-column h-full w-full overflow-hidden'>
+    <div class='toolbar w-full px-20 pt-15 pb-10 flex-shrink-0 d-flex align-items-center'>
+      <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
+      <div class='tabs-slot flex-1 mw-0'>
+        {#if state !== 'loading'}
+          <StatusTabs {buckets} active={activeStatus} onSelect={(s) => { activeStatus = s }} />
+        {/if}
+      </div>
+      <div class='input-group filter-input h-40 flex-shrink-0'>
+        <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
         <input
           type='search'
-          class='form-control bg-dark-very-light pl-40 rounded-1 filter-field text-truncate'
+          class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
           autocomplete='off'
           spellcheck='false'
-          placeholder='Filter your library by title'
+          placeholder='Filter by title'
           bind:value={searchText}
           disabled={state === 'loading' || state === 'empty'}
         />
       </div>
     </div>
 
-    <div class='content flex-1 overflow-hidden px-20 d-flex flex-column min-h-0'>
-      <div class='library-shell mx-auto w-full flex-1 min-h-0 d-flex flex-column'>
-        {#if state === 'loading'}
-          <div class='p-20 text-center text-muted font-scale-16'>Loading your library&hellip;</div>
-        {:else}
-          <div class='library-split flex-1 min-h-0 d-flex'>
-            <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
-              <div class='list-tabs flex-shrink-0'>
-                <StatusTabs {buckets} active={activeStatus} onSelect={(s) => { activeStatus = s }} />
+    <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
+      {#if state === 'loading'}
+        <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
+      {:else}
+        <div class='library-split flex-1 min-h-0 d-flex'>
+          <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
+            {#if !filteredCards.length}
+              <div class='text-muted py-40 text-center'>
+                {state === 'empty' ? 'Nothing here yet.' : (searchText?.length || state === 'search') ? 'No shows match your search.' : 'Nothing here yet.'}
               </div>
-              {#if !filteredCards.length}
-                <div class='p-20 text-center text-muted font-scale-16'>
-                  {state === 'empty' ? 'Nothing here yet.' : (searchText?.length || state === 'search') ? 'No shows match your search.' : 'Nothing here yet.'}
-                </div>
-              {:else}
-                <div class='list-scroll overflow-y-auto overflow-x-hidden flex-1 min-h-0'>
-                  <div class='library-list w-full'>
-                    <div class='library-head' role='row'>
-                      <div class='head-cell col-title' class:sorted={sortKey === 'title'}>
-                        <button type='button' class='sort-btn' on:click={() => setSort('title')}>
-                          <span>Title</span>
-                          {#if sortKey === 'title'}{#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}{/if}
+            {:else}
+              <div class='list-scroll overflow-y-auto overflow-x-hidden flex-1 min-h-0'>
+                <div class='library-list w-full'>
+                  <div class='library-head' role='row'>
+                    {#each SORT_COLUMNS as column (column.key)}
+                      <div class='head-cell' class:sorted={sortKey === column.key}>
+                        <button type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
+                          <span>{column.label}</span>
+                          {#if sortKey === column.key}{#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}{/if}
                         </button>
                       </div>
-                      <div class='head-cell col-progress' class:sorted={sortKey === 'progress'}>
-                        <button type='button' class='sort-btn' on:click={() => setSort('progress')}>
-                          <span>Progress</span>
-                          {#if sortKey === 'progress'}{#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}{/if}
-                        </button>
-                      </div>
-                      <div class='head-cell col-episodes' class:sorted={sortKey === 'episodes'}>
-                        <button type='button' class='sort-btn sort-btn-center' on:click={() => setSort('episodes')}>
-                          <span>Episodes</span>
-                          {#if sortKey === 'episodes'}{#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}{/if}
-                        </button>
-                      </div>
-                      <div class='head-cell col-score' class:sorted={sortKey === 'score'}>
-                        <button type='button' class='sort-btn sort-btn-end' on:click={() => setSort('score')}>
-                          <span>Score</span>
-                          {#if sortKey === 'score'}{#if sortAsc}<ChevronUp size='1.4rem' />{:else}<ChevronDown size='1.4rem' />{/if}{/if}
-                        </button>
-                      </div>
-                    </div>
-                    {#each filteredCards as card (card.media.id)}
-                      <LibraryShowCard
-                        {card}
-                        selected={card.media.id === selectedMediaId}
-                        onSelect={selectCard}
-                        onPlay={handlePlay}
-                        onRemove={handleRemove}
-                        onEpisodeChange={handleEpisodeChange}
-                      />
                     {/each}
                   </div>
+                  {#each filteredCards as card (card.media.id)}
+                    <LibraryShowCard
+                      {card}
+                      selected={card.media.id === selectedMediaId}
+                      onSelect={selectCard}
+                      onPlay={handlePlay}
+                      onRemove={handleRemove}
+                      onEpisodeChange={handleEpisodeChange}
+                    />
+                  {/each}
                 </div>
-              {/if}
-            </div>
-
-            <div class='details-pane flex-shrink-0 min-h-0 d-flex flex-column overflow-hidden'>
-              <LibraryDetailsPanel
-                card={selectedCard}
-                onPlay={handlePlay}
-                onDownload={handleDownload}
-                onRemove={handleRemove}
-                onRemoveEpisode={handleRemoveEpisode}
-              />
-            </div>
+              </div>
+            {/if}
           </div>
-        {/if}
-      </div>
+
+          <div class='details-pane flex-shrink-0 min-h-0 d-flex flex-column overflow-hidden'>
+            <LibraryDetailsPanel
+              card={selectedCard}
+              onPlay={handlePlay}
+              onDownload={handleDownload}
+              onRemove={handleRemove}
+              onRemoveEpisode={handleRemoveEpisode}
+            />
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 </SceneShell>
 
 <style>
-  .header { padding-bottom: 0.6rem; gap: 1.2rem; }
-  .filter-input { width: min(36rem, 48vw); max-width: 100%; }
-  .filter-field { height: 3.6rem; }
-  .content { padding-top: 0.6rem; }
-  .library-shell { max-width: 140rem; }
-  .library-split { gap: 1.2rem; min-height: 0; }
-  .list-pane { min-width: 0; }
-  .list-tabs { margin-bottom: 0.2rem; }
-  .details-pane { width: min(42%, 48rem); min-width: 28rem; height: 100%; }
-  .details-pane :global(.details) { flex: 1; min-height: 0; }
+  /* Mirrors LibraryPage.svelte. */
+  .library-page { --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 7rem; }
+  .toolbar { gap: 1.6rem; }
+  .filter-input { width: min(30rem, 30vw); }
   .min-h-0 { min-height: 0; }
-  .library-list { display: flex; flex-direction: column; }
+  .library-split { gap: 1.5rem; min-height: 0; }
+  .list-pane { min-width: 0; border: 0.1rem solid hsla(0, 0%, 100%, 0.08); border-radius: 0.4rem; }
+  .details-pane { width: min(40%, 46rem); min-width: 30rem; height: 100%; }
+  .details-pane :global(.details) { flex: 1; min-height: 0; }
+  .library-list { min-width: 0; }
   .library-head {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 14rem 8rem 6rem;
-    gap: 0.5rem;
-    padding: 0.4rem 0.8rem;
-    color: var(--text-color-muted, #aaa);
-    font-size: 1.2rem;
-    font-weight: 700;
+    grid-template-columns: var(--library-cols);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--dark-color-light);
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
   }
-  .sort-btn {
-    appearance: none; border: 0; background: transparent; color: inherit;
-    display: inline-flex; align-items: center; gap: 0.3rem; padding: 0; font: inherit; font-weight: 700; cursor: pointer;
-  }
-  .sort-btn-center { justify-content: center; width: 100%; }
-  .sort-btn-end { justify-content: flex-end; width: 100%; }
+  .head-cell { padding: 0 1rem; font-size: 1.25rem; font-weight: 600; color: rgba(255, 255, 255, 0.6); min-width: 0; }
   .head-cell.sorted { color: #fff; }
+  .sort-btn {
+    display: inline-flex; align-items: center; gap: 0.35rem; width: 100%;
+    background: none; border: 0; padding: 0.7rem 0; color: inherit; font: inherit; cursor: pointer; scale: 1 !important;
+  }
+  .sort-btn:hover { color: #fff; }
+  .sort-center { justify-content: center; }
+  .sort-end { justify-content: flex-end; }
   @media (max-width: 1100px) {
+    .library-page { --library-cols: minmax(0, 1.2fr) minmax(10rem, 1fr) 8rem 6rem; }
     .library-split { flex-direction: column; }
     .details-pane { width: 100%; min-width: 0; min-height: 28rem; }
   }

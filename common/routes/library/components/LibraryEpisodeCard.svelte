@@ -82,32 +82,34 @@
   }
 
   $: progressPct = Math.min(100, Math.max(0, (Number(progress) || 0) * 100))
-  // Watched wins over on-disk for the status line; still hint when a file exists.
-  $: metaLabel = blank || !aired
-    ? 'Not aired'
-    : statusText
-      || (downloading
-        ? (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Grabbing…')
-        : watched
-          ? (onDisk ? 'Watched · On disk' : 'Watched')
-          : onDisk
-            ? 'On disk'
-            : 'Missing')
+  $: notAired = blank || !aired
+  $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Grabbing…')
+  // The torrent modal's chip palette: green good (on disk), amber in progress, red missing; watched in the
+  // progress bar's blue.
+  /** @type {Array<{ text: string, kind: string }>} */
+  $: chips = notAired
+    ? [{ text: 'Not aired', kind: 'neutral' }]
+    : downloading
+      ? [{ text: downloadLabel, kind: 'warn' }]
+      : [
+          ...(watched ? [{ text: 'Watched', kind: 'watched' }] : []),
+          ...(onDisk ? [{ text: 'On disk', kind: 'good' }] : []),
+          ...(!watched && !onDisk ? [{ text: 'Missing', kind: 'bad' }] : [])
+        ]
 </script>
 
 <div
   class='ep-card'
-  class:watched
-  class:on-disk={onDisk && !downloading && !watched}
+  class:watched={watched && !notAired}
   class:downloading
   class:dim={!aired && !blank}
   class:blank
-  class:disabled={blank || !aired}
+  class:disabled={notAired}
 >
   <button
     type='button'
     class='ep-main'
-    disabled={blank || !aired}
+    disabled={notAired}
     on:click={handleClick}
     on:dblclick|preventDefault={handleDblClick}
     on:mousedown={handleMouseDown}
@@ -123,82 +125,67 @@
           {title || `Episode ${episode}`}
         {/if}
       </div>
-      <div class='ep-meta' class:meta-watched={watched && !blank}>{metaLabel}</div>
       {#if downloading}
         <div class='ep-progress' aria-hidden='true'>
           <div class='ep-progress-fill' style='width: {progressPct > 0 ? progressPct : 12}%'></div>
         </div>
       {/if}
     </div>
+    <div class='ep-chips d-flex align-items-center flex-shrink-0'>
+      {#each chips as chip (chip.text)}
+        <span class='chip chip-{chip.kind} rounded'>{chip.text}</span>
+      {/each}
+    </div>
   </button>
   {#if canDelete}
     <button
       type='button'
-      class='ep-delete'
-      title='Delete this episode file'
+      class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 ep-delete'
+      title='Delete file'
       aria-label='Delete episode {episode} file'
       on:click={handleDelete}
     >
-      <Trash2 size='1.35rem' />
+      <Trash2 size='1.4rem' />
     </button>
   {/if}
 </div>
 
 <style>
+  /* One dense line per episode, like a row of the torrent modal's Raw list. */
   .ep-card {
     display: flex;
-    align-items: stretch;
-    gap: 0.35rem;
+    align-items: center;
+    gap: 0.5rem;
     width: 100%;
-    border: 0.1rem solid rgba(255, 255, 255, 0.1);
-    border-radius: 0.65rem;
-    background: rgba(255, 255, 255, 0.04);
-    color: #e8e8ea;
-    min-height: 4.6rem;
-    overflow: hidden;
+    padding-right: 0.5rem;
+    border-radius: 0.4rem;
+    background: hsla(0, 0%, 100%, 0.03);
+    color: rgba(255, 255, 255, 0.9);
+    min-height: 3.8rem;
+    transition: background 0.12s ease;
   }
   .ep-card:hover:not(.disabled) {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.16);
+    background: hsla(0, 0%, 100%, 0.07);
   }
   .ep-card.blank {
-    background: rgba(255, 255, 255, 0.03);
-    border-color: rgba(255, 255, 255, 0.06);
-    border-style: dashed;
-    opacity: 0.55;
+    background: transparent;
+    opacity: 0.5;
   }
   .ep-card.dim {
-    opacity: 0.45;
-  }
-  .ep-card.on-disk {
-    border-color: rgba(94, 176, 239, 0.4);
-    background: rgba(94, 176, 239, 0.08);
-  }
-  /* Watched is dominant over on-disk, but keep the green as muted as on-disk blue */
-  .ep-card.watched {
-    border-color: rgba(76, 175, 122, 0.4);
-    background: rgba(47, 111, 78, 0.14);
-    box-shadow: none;
-  }
-  .ep-card.watched.on-disk {
-    border-color: rgba(76, 175, 122, 0.4);
-    background: rgba(47, 111, 78, 0.14);
-  }
-  .ep-card.downloading {
-    border-color: rgba(245, 180, 72, 0.55);
-    background: rgba(245, 180, 72, 0.1);
+    opacity: 0.5;
   }
   .ep-main {
     display: flex;
     align-items: center;
-    gap: 1.1rem;
+    gap: 1rem;
     flex: 1 1 auto;
     min-width: 0;
+    align-self: stretch;
     text-align: left;
     border: 0;
     background: transparent;
     color: inherit;
-    padding: 1rem 0.85rem 1rem 1.15rem;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
     cursor: pointer;
     scale: 1 !important;
     transform: none !important;
@@ -210,64 +197,58 @@
     scale: 1 !important;
     transform: none !important;
   }
-  .ep-delete {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 3.6rem;
-    border: 0;
-    border-left: 0.1rem solid rgba(255, 255, 255, 0.1);
-    background: rgba(229, 32, 76, 0.08);
-    color: rgba(255, 150, 160, 0.9);
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
-    padding: 0;
-  }
-  .ep-delete:hover {
-    color: #fff;
-    background: rgba(229, 32, 76, 0.28);
-    scale: 1 !important;
-    transform: none !important;
-  }
   .ep-num {
-    width: 3.2rem;
+    width: 2.8rem;
     flex-shrink: 0;
-    font-size: 1.65rem;
-    color: #fff;
-  }
-  .ep-card.blank .ep-num {
-    color: rgba(255, 255, 255, 0.35);
+    font-size: 1.4rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.6);
   }
   .ep-card.watched .ep-num {
-    color: rgba(180, 220, 195, 0.95);
+    color: color-mix(in srgb, var(--current-color, #3db4f2) 70%, #ffffff);
   }
   .ep-title {
-    font-size: 1.4rem;
-    font-weight: 700;
+    font-size: 1.3rem;
+    font-weight: 600;
     line-height: 1.25;
   }
-  .ep-meta {
-    font-size: 1.15rem;
-    margin-top: 0.2rem;
-    color: rgba(255, 255, 255, 0.45);
+  .ep-chips {
+    gap: 0.35rem;
   }
-  .ep-meta.meta-watched {
-    color: rgba(140, 200, 165, 0.75);
-    font-weight: 500;
+  .ep-delete {
+    width: 2.8rem;
+    height: 2.8rem;
+  }
+  .ep-delete:hover {
+    color: #fca5a5;
   }
   .ep-progress {
-    margin-top: 0.45rem;
-    height: 0.28rem;
+    margin-top: 0.35rem;
+    height: 0.3rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
+    background: hsla(0, 0%, 100%, 0.1);
     overflow: hidden;
   }
   .ep-progress-fill {
     height: 100%;
     border-radius: inherit;
-    background: rgba(245, 180, 72, 0.9);
+    background: #fbbf24;
     transition: width 0.25s ease;
   }
+  /* The torrent modal's label chip (TorrentCard .chip); each kind sets only `--chip`. */
+  .chip {
+    padding: 0.3rem 0.6rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+  }
+  .chip-good { --chip: #4ade80; }
+  .chip-warn { --chip: #fbbf24; }
+  .chip-bad { --chip: #f87171; }
+  .chip-neutral { --chip: #94a3b8; }
+  .chip-watched { --chip: var(--current-color, #3db4f2); }
 </style>
