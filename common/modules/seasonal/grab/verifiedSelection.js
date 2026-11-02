@@ -146,7 +146,8 @@ import { releaseIndexFacts } from './releaseIndexSearch.js'
 // v21 (`ledger.heldReturn`, benchmark profile v79; owner 2026-11-01: nothing waits on a source that does not answer): the mid-walk
 // hold of v19 stands, but a walk that would end delivering nothing (the attempt limit, the pool or the picker running out) while
 // it holds proven releases (files verified, swarm counted live) back for a stronger one that never settled delivers the best of
-// them instead (`bestHeldRelease`): first by the picker's own comparator (identity, standing, size order, MKV, score), then v20's
+// them instead (`bestHeldRelease`): the English pass's before the RAW / non-English pass's (the picker's pass order), then by the
+// picker's own comparator (identity, standing, size order, MKV, score), then v20's
 // clearly-outranks rule (standing, trust, a clearly healthier counted swarm). Size only orders them. The result is
 // `verified_delivery` with `continuationReason` the ending it replaced. An uncounted swarm is no proven release and still waits.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v21'
@@ -576,21 +577,25 @@ export function outrankingSetAside (candidates, other, opts) {
 
 /**
  * v21 (`heldReturn`): of the proven releases a walk held back (`{ index, bytes, view, row }`, `row` the `rankRow` of its pick), the
- * one it delivers when it would otherwise end with nothing, or null. The picker's comparator orders them (a tie keeps the earliest
- * attempt); one that clearly outranks that best on standing, trust or health (`outrankingSetAside`) is delivered instead. The one
- * definition the walk and the strict report's replay both call.
+ * one it delivers when it would otherwise end with nothing, or null. The picker's pass order comes first: a release of the RAW /
+ * non-English pass (`fallbackLanguage`) only when the English pass held none, since the comparator does not read the pass. Within
+ * the pass the picker's comparator orders them (a tie keeps the earliest attempt); one that clearly outranks that best on
+ * standing, trust or health (`outrankingSetAside`) is delivered instead. The one definition the walk and the strict report's
+ * replay both call.
  * @param {Array<{ index: number, bytes: number, view: ReturnType<typeof healthView>, row: any }>} candidates
  * @param {any} rankOpts `rankOptions` @param {any} standingOpts `standingOptions`
  */
 export function bestHeldRelease (candidates, rankOpts, standingOpts) {
+  const english = candidates.filter(candidate => !candidate.row?.item?.fallbackLanguage)
+  const pass = english.length ? english : candidates
   /** @type {any} */
   let best = null
-  for (const candidate of candidates) {
+  for (const candidate of pass) {
     const order = best ? compareReleaseCandidates(candidate.row, best.row, rankOpts) : -1
     if (order < 0 || (order === 0 && candidate.index < best.index)) best = candidate
   }
   if (!best) return null
-  return outrankingSetAside(candidates, best.view, standingOpts) || best
+  return outrankingSetAside(pass, best.view, standingOpts) || best
 }
 
 const candidateHash = item => {

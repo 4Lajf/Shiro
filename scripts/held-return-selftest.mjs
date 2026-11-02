@@ -88,6 +88,19 @@ const top = rel(1, '[Zxqvw] Show - 01 [1080p][BD]', { seeders: 30, group: 'Zxqvw
   assert.equal(on.finalAttemptIndex, 2)
   assert.equal((await walk([top, big], V20)).reason, STRONGER_RELEASE_PENDING)
 }
+// The picker's pass order stands: an English release held in the walk comes before a better-ranked one of the RAW / non-English
+// pass (the comparator does not read the pass). With only that pass's releases held, the comparator picks among them (Bakumatsu
+// Gijinden Roman: a French 720p pack and a raw BD box, every English row timed out or deleted).
+{
+  const english = rel(9, '[Qwzx] Show - 01 [720p]', { seeders: 4, group: 'Qwzx' })
+  const raw = { ...rel(10, '[Wxqz] Show - 01 [1080p]', { seeders: 10, group: 'Wxqz' }), fallbackLanguage: true }
+  const raw720 = { ...rel(11, '[Vxqz] Show - 01 [720p] VOSTFR', { seeders: 2, group: 'Vxqz' }), fallbackLanguage: true }
+  const on = await walk([top, english, raw])
+  assert.deepEqual(on.attempts.map(attempt => attempt.reason), ['delivery_unavailable', STRONGER_RELEASE_PENDING, STRONGER_RELEASE_PENDING])
+  assert.equal(on.result.item.infoHash, english.infoHash, 'the English pass first')
+  const fallbackOnly = await walk([top, raw720, raw])
+  assert.equal(fallbackOnly.result.item.infoHash, raw.infoHash, 'within the fallback pass, the comparator')
+}
 // An uncounted swarm is no proven release: nothing is delivered, the walk still waits (Ao Haru Ride: unwritten).
 {
   const uncounted = rel(8, '[Qwzx] Show - 01 [720p]', { seeders: null, group: 'Qwzx' })
