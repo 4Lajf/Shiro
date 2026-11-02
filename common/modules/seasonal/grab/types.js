@@ -132,6 +132,7 @@
  * @property {string} guid
  * @property {string} pubDate
  * @property {number} seeders
+ * @property {number | null} [downloads] the listing's completed count (Nyaa RSS); null when unknown
  * @property {boolean} trusted
  * @property {boolean} remake
  * @property {string} infoHash

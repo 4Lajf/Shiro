@@ -292,7 +292,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
       seeders: item.seeders == null ? null : (Number(item.seeders) || 0),
       leechers: 0,
-      downloads: 0,
+      // What the source listed (Nyaa's completed count); null when it lists none, never an invented 0.
+      downloads: item.downloads == null ? null : (Number(item.downloads) || 0),
       hash: item.infoHash || '',
       size: sizeToBytes(item.size),
       date: item.pubDate ? new Date(item.pubDate) : new Date(),

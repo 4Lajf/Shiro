@@ -616,6 +616,16 @@
     if (typeof queue === 'function') queue(result)
     else play(result)
   }
+  /** A raw row's date, as a Nyaa listing writes it: 2026-11-02 14:02 (local time). */
+  function rawDate (value) {
+    const d = new Date(value)
+    if (!Number.isFinite(d.getTime())) return ''
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+  /** @param {unknown} n */
+  const rawCount = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? '–' : String(n))
+
   function watchOnline () {
     toast.message('Watch online is coming soon', { description: 'It is not available yet. Right-click a release to download or play it.' })
   }
@@ -675,6 +685,18 @@
     </div>
   </div>
 {/if}
+{#if type === 'raw'}
+  <!-- One line of the "All releases" listing (TorrentResults' raw table): the release as its source lists it, no labels, so the
+       name is the raw name. Click and right-click do what the card's do. -->
+  <div class='raw-row' role='row' tabindex='0' class:raw-dead={result.seeders != null && Number(result.seeders) === 0} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu}>
+    <span class='raw-cell raw-source'>{result.source?.name || result.host || ''}</span>
+    <span class='raw-cell raw-name'>{result.title || ''}</span>
+    <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
+    <span class='raw-cell raw-num' title={result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{rawDate(result.date)}</span>
+    <span class='raw-cell raw-num raw-seed'>{rawCount(result.seeders)}</span>
+    <span class='raw-cell raw-num'>{rawCount(result.downloads)}</span>
+  </div>
+{:else}
 <div
   class='card bg-dark p-15 d-flex mx-0 mb-10 mt-0 position-relative rounded-3'
   class:pointer={type !== 'error'}
@@ -893,8 +915,50 @@
   </div>
   <div bind:this={card} class='position-absolute rounded-3 bd-highlight opacity-transition-hack' class:border-best={type === 'best'} class:border-magnet={type === 'magnet'} class:border-warning-dim={errorType === 'warning'} class:border-danger-dim={errorType === 'error'} />
 </div>
+{/if}
 
 <style>
+  /* The grid columns come from the table (`--raw-cols` on TorrentResults' .raw-table), so header and rows line up. */
+  .raw-row {
+    display: grid;
+    grid-template-columns: var(--raw-cols);
+    align-items: center;
+    min-height: 2.6rem;
+    cursor: pointer;
+    border-top: 1px solid hsla(0, 0%, 100%, 0.05);
+  }
+  .raw-row:nth-child(even) {
+    background: hsla(0, 0%, 100%, 0.025);
+  }
+  .raw-row:hover,
+  .raw-row:focus-visible {
+    background: hsla(210, 80%, 60%, 0.12);
+    outline: none;
+  }
+  .raw-cell {
+    padding: 0.35rem 0.8rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .raw-source {
+    color: var(--dm-muted-color, #aaa);
+  }
+  .raw-name {
+    color: #e8e8ea;
+  }
+  .raw-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--dm-muted-color, #bbb);
+  }
+  .raw-seed {
+    color: hsl(140, 55%, 60%);
+  }
+  .raw-dead .raw-name {
+    opacity: 0.6;
+  }
   /* Reads as a hint, not a recommendation — the ranking still decides order. */
   /* Blue, distinct from the green LAST USED badge — they can appear together. */
 

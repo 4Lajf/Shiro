@@ -511,21 +511,6 @@
   export let search
   export let close
 
-  /**
-   * Bring an opened section to the top of the list: its bar may be pinned at the bottom, far from its rows.
-   * @param {Event} e the bar's click
-   */
-  async function revealSection (e) {
-    const bar = /** @type {HTMLElement} */ (e?.currentTarget || e?.target)?.closest?.('.fold-bar')
-    await tick()
-    const first = /** @type {HTMLElement | null} */ (bar?.nextElementSibling)
-    if (!first) return
-    // Clear the sticky toolbar and the section's own bar, so the bar and its first rows are in view, not under them.
-    const toolbar = /** @type {HTMLElement | null} */ (bar.closest('.overflow-y-scroll')?.querySelector('.controls'))
-    first.style.scrollMarginTop = `${(toolbar?.offsetHeight || 0) + bar.offsetHeight + 16}px`
-    first.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
   /** Close the search and open Settings -> Seasonal, where Usenet is set up. */
   function openUsenetSettings () {
     requestedSettingsTab.set('Seasonal')
@@ -812,20 +797,108 @@
    * exactly while they are still needed.
    */
   $: usenetConfigured = usenetDownloadReady($settings.seasonal?.usenet)
-  let viewDead = false
-  /** The collapsible fold bars on screen, top to bottom: each pins above the ones after it. */
-  $: stickyBars = [
-    lookupUsenet?.length && filterResults(lookupUsenet, searchText)?.length && 'usenet',
-    lookupForeign?.length && filterResults(lookupForeign, searchText)?.length && 'foreign',
-    lookupPossible?.length && filterResults(lookupPossible, searchText)?.length && 'possible',
-    lookupUnconfirmed?.length && filterResults(lookupUnconfirmed, searchText)?.length && 'unconfirmed',
-    lookupDead?.length && filterResults(lookupDead, searchText)?.length && 'dead'
-  ].filter(Boolean)
-  /** @param {string[]} bars @param {string} id */
-  const foldBottom = (bars, id) => `calc(${Math.max(0, bars.length - 1 - bars.indexOf(id))} * (var(--fold-bar-height) + var(--fold-bar-gap)))`
-  let viewForeign = false
-  let viewPossible = false
-  let viewUnconfirmed = false
+  /**
+   * The list's tabs (owner 2026-11-02: "4 stacked headers just dont look good"): the ladder, each section beside it, and every
+   * release in one dense listing ("Raw list", like a Nyaa listing). Only tabs with rows show; a tab that empties falls back
+   * to the ladder. Sections still re-bucket only on a fresh render (`settleView`), so a row acted on stays in its tab.
+   */
+  let tab = 'main'
+  $: rawRows = uniqueRows([lookup, lookupUnmeasured, lookupUsenet, lookupForeign, lookupPossible, lookupUnconfirmed, lookupDead])
+  $: sectionTabs = [
+    { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
+    { id: 'usenet', label: 'Usenet', rows: lookupUsenet },
+    { id: 'foreign', label: 'Other language', rows: lookupForeign },
+    { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, rows: lookupPossible },
+    { id: 'unconfirmed', label: 'Unconfirmed seeders', rows: lookupUnconfirmed },
+    { id: 'dead', label: 'Unseeded', rows: lookupDead },
+    { id: 'raw', label: 'Raw list', rows: rawRows }
+  ].map((t) => ({ ...t, count: filterResults(t.rows || [], searchText)?.length || 0 }))
+    .filter((t) => t.id === 'main' || t.count)
+  $: if (!sectionTabs.some((t) => t.id === tab)) tab = 'main'
+
+  /** @param {string} id @param {Event} e */
+  function selectTab (id, e) {
+    tab = id
+    // A tab starts at its top, under the toolbar the tabs sit in.
+    const scroller = /** @type {HTMLElement | null} */ ((e?.currentTarget || e?.target)?.closest?.('.overflow-y-scroll'))
+    if (scroller) scroller.scrollTop = 0
+  }
+
+  /** Every row of every section once (a release can sit in more than one list). @param {any[][]} lists */
+  function uniqueRows (lists) {
+    const seen = new Set()
+    const out = []
+    for (const list of lists) {
+      for (const r of list || []) {
+        const key = String(r.infoHash || r.hash || r.link || r.title || '').toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push(r)
+      }
+    }
+    return out
+  }
+
+  /** Widths in rem; the name takes what is left (owner 2026-11-02: "sortable and resizable and also provide much space for title"). */
+  const RAW_COLUMNS = [
+    { key: 'source', label: 'Source', width: 5.5 },
+    { key: 'title', label: 'Name' },
+    { key: 'size', label: 'Size', num: true, width: 8 },
+    { key: 'date', label: 'Date', num: true, width: 12.5 },
+    { key: 'seeders', label: 'Seeders', num: true, width: 8 },
+    { key: 'downloads', label: 'Completed', num: true, width: 9 }
+  ]
+  const RAW_WIDTHS_KEY = 'shiru.rawListColumns'
+  /** @type {Record<string, number>} column widths the viewer dragged, remembered on this device */
+  let rawWidths = {}
+  try { rawWidths = JSON.parse(localStorage.getItem(RAW_WIDTHS_KEY) || '{}') || {} } catch { rawWidths = {} }
+  /** @param {{ key: string, width?: number }} col */
+  const rawWidth = (col) => rawWidths[col.key] ?? col.width
+  $: rawCols = RAW_COLUMNS.map((col) => col.width == null ? `minmax(${rawWidths.title ?? 20}rem, 1fr)` : `${rawWidth(col)}rem`).join(' ')
+
+  /**
+   * Drag a header's right edge to resize its column. The name column's drag sets its least width; the rest of the row is its.
+   * @param {PointerEvent} e @param {{ key: string, width?: number }} col
+   */
+  function startRawResize (e, col) {
+    e.preventDefault()
+    e.stopPropagation()
+    const cell = /** @type {HTMLElement} */ (e.currentTarget).parentElement
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+    const startX = e.clientX
+    const startW = cell.getBoundingClientRect().width / rem
+    const move = (/** @type {PointerEvent} */ ev) => {
+      const w = Math.max(col.key === 'title' ? 12 : 4, Math.min(60, startW + (ev.clientX - startX) / rem))
+      rawWidths = { ...rawWidths, [col.key]: Math.round(w * 10) / 10 }
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      try { localStorage.setItem(RAW_WIDTHS_KEY, JSON.stringify(rawWidths)) } catch {}
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  /** Newest first, like a Nyaa listing; a header click sorts by that column, again flips it. */
+  let rawSort = { key: 'date', desc: true }
+  /** @param {string} key */
+  function sortRaw (key) {
+    rawSort = rawSort.key === key ? { key, desc: !rawSort.desc } : { key, desc: key !== 'title' && key !== 'source' }
+  }
+  /** @param {any} r @param {string} key */
+  function rawValue (r, key) {
+    if (key === 'date') return new Date(r.date).getTime() || 0
+    if (key === 'source') return String(r.source?.name || r.host || '').toLowerCase()
+    if (key === 'title') return String(r.title || '').toLowerCase()
+    const n = Number(r[key])
+    return Number.isFinite(n) ? n : -1
+  }
+  $: sortedRaw = filterResults(rawRows, searchText).slice().sort((a, b) => {
+    const x = rawValue(a, rawSort.key)
+    const y = rawValue(b, rawSort.key)
+    const order = x < y ? -1 : x > y ? 1 : 0
+    return rawSort.desc ? -order : order
+  })
   let scraping = false
   /** Hashes measured this session: hash -> seeders. */
   let scrapedSeeders = {}
@@ -882,17 +955,21 @@
       const next = { ...scrapedSeeders }
       /** @type {Record<string, number | null>} */
       const leechers = {}
+      /** @type {Record<string, number | null>} the swarm's completed count, as the tracker states it */
+      const downloads = {}
+      const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
       for (const row of result || []) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
         if (h) next[h] = Number(row.complete ?? row.seeders ?? 0) || 0
-        if (h) leechers[h] = Number.isSafeInteger(Number(row.incomplete ?? row.leechers)) ? Number(row.incomplete ?? row.leechers) : null
+        if (h) leechers[h] = count(row.incomplete ?? row.leechers)
+        if (h) downloads[h] = count(row.downloaded ?? row.downloads)
       }
       scrapedSeeders = next
       // Saved, stamped (owner: "save the new seeders"): the next search of this episode starts from the hand check.
       const checkedAt = Date.now()
       saveSeederChecks(Object.fromEntries(hashes.filter((h) => next[h] != null).map((h) => [h, next[h]])), checkedAt)
       // Shared with everyone through the release index (only for releases it listed; fire and forget).
-      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, checkedAt: new Date(checkedAt).toISOString() })
+      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, downloads: downloads[h] ?? null, checkedAt: new Date(checkedAt).toISOString() })
       // Write the measurement onto the rows themselves: aliveRank, the seeder tier and
       // the dead/alive bucketing all read `seeders`, so storing it beside them would
       // leave a measured-dead torrent sitting in the healthy list.
@@ -900,6 +977,7 @@
         const h = String(row.hash || row.infoHash || '').toLowerCase()
         if (h && next[h] != null) {
           row.seeders = next[h]
+          if (downloads[h] != null) row.downloads = downloads[h]
           if (hashes.includes(h)) row.seedersCheckedAt = checkedAt
         }
       }
@@ -921,10 +999,6 @@
   ].filter((r) => (r.seeders == null || Number(r.seeders) === 0) &&
     scrapedSeeders[String(r.hash || r.infoHash || '').toLowerCase()] == null &&
     String(r.hash || r.infoHash || '').length === 40).length
-  // Configured Usenet means it is a real download source, so its section starts open
-  // (stacked under the torrents). Unconfigured, it stays folded away.
-  let viewUsenet = false
-
   $: if (!autoplayEnabled) clearTimeout(timeoutHandle)
   $: autoPlay(best, $results?.resolved, autoplayEnabled)
 
@@ -932,13 +1006,10 @@
   let searchText = ''
 
   $: searchFoldKey = `${search?.media?.id ?? ''}:${search?.episode ?? ''}`
+  // A new episode opens on the ladder.
   $: {
     searchFoldKey
-    viewUsenet = usenetConfigured
-    viewDead = false
-    viewForeign = false
-    viewPossible = false
-    viewUnconfirmed = false
+    tab = 'main'
   }
 
   $: extendedAvailable = $torrentSearchMeta?.extendedAvailable !== false
@@ -1465,11 +1536,6 @@
 
   onDestroy(() => {
     clearTimeout(timeoutHandle)
-    viewUsenet = false
-    viewDead = false
-    viewForeign = false
-    viewPossible = false
-    viewUnconfirmed = false
     $results = {}
     search = null
     best = null
@@ -1538,8 +1604,8 @@
         </NestedDropdown>
       </div>
     </div>
-    <div class='row mt-10'>
-      <div class='col-12 col-sm-6 d-flex align-items-center justify-content-center justify-content-sm-start'>
+    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10'>
+      <div class='d-flex align-items-center flex-shrink-0'>
         <div class='d-flex align-items-center mr-5' title='Toggle Autoplay'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
@@ -1557,7 +1623,17 @@
           <input type='number' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
       </div>
-      <div class='col-12 col-sm-6 d-flex align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end'>
+      <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"). -->
+      {#if sectionTabs.length > 1}
+        <div class='section-tabs d-flex flex-nowrap align-items-center mx-10' role='tablist'>
+          {#each sectionTabs as t (t.id)}
+            <button type='button' role='tab' aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} on:click={(e) => selectTab(t.id, e)}>
+              {t.label}<span class='tab-count'>{t.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class='d-flex align-items-center flex-shrink-0 ml-auto'>
         <!-- Only offered once something has actually been learned. A permanently visible
              reset for a preference that does not exist is noise, and the affordance is
              most legible at the moment it has an effect. -->
@@ -1791,6 +1867,7 @@
     {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
     {/if}
+    {#if tab === 'main'}
     <!-- Too few releases at the chosen resolution: every resolution is shown (owner C7),
          ranked with the chosen one first, and the list says so rather than going blank. -->
     {#if resolutionView?.relaxed && $results?.resolved && lookup?.length}
@@ -1816,12 +1893,13 @@
     {#each filterResults(lookup, searchText) as result}
       <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
     {/each}
+    {/if}
     {#if queries}
       {#await queries then queries}
         {#each queries as [key, extension] (key)}
           {@const extensionName = `${(extension.name).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
           {#await extension.promise}
-            <TorrentCardSk name={extensionName} icon={extension.icon || 'none'} />
+            {#if tab === 'main'}<TorrentCardSk name={extensionName} icon={extension.icon || 'none'} />{/if}
           {:then resolved}
             {#if !resolved?.errors?.length}
               {addResults(Array.isArray(resolved) ? resolved : (resolved?.results || []), { name: extensionName, icon: extension.icon })}
@@ -1830,80 +1908,12 @@
         {/each}
       {/await}
     {/if}
-    {#if !$results?.resolved}
+    {#if !$results?.resolved && tab === 'main'}
       {#each Array.from({ length: $results?.torrents?.length ? Math.max(15 - $results.torrents.length, 0) : 15 }) as _}
         <TorrentCardSk />
       {/each}
     {/if}
-    {#if lookupUsenet?.length && filterResults(lookupUsenet, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'usenet')} class='long-button fold-bar fold-usenet mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={(e) => { viewUsenet = !viewUsenet; if (viewUsenet) revealSection(e) }}>
-        <span class='ml-20 text-left text-truncate'>{lookupUsenet.length} Usenet / NZB result{lookupUsenet.length > 1 ? 's' : ''}</span>
-        <svelte:component this={ viewUsenet ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
-      </button>
-      {#if viewUsenet}
-        {#if !usenetConfigured}
-          <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
-          <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
-            <span class='mr-10'>Usenet isn't set up yet, so these can't be downloaded.</span>
-            <button type='button' class='btn btn-sm' use:click={openUsenetSettings}>Set up Usenet</button>
-          </div>
-        {/if}
-        {#each filterResults(lookupUsenet, searchText) as result}
-          {#if usenetConfigured}
-            <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-          {:else}
-            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
-          {/if}
-        {/each}
-      {/if}
-    {/if}
-    {#if lookupForeign?.length && filterResults(lookupForeign, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'foreign')} class='long-button fold-bar fold-foreign mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewForeign} class:bg-primary={viewForeign} use:click={(e) => { viewForeign = !viewForeign; if (viewForeign) revealSection(e) }}>
-        <span class='ml-20 text-left text-truncate'>{lookupForeign.length} Other language / RAW result{lookupForeign.length > 1 ? 's' : ''}</span>
-        <svelte:component this={ viewForeign ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
-      </button>
-      {#if viewForeign}
-        <p class='section-note text-muted font-size-12 px-20 mb-10'>
-          {#if queryResults?.results?.length}
-            These look like they have no English subtitles. Check the language before downloading.
-          {:else}
-            No English release was found for this episode. These are in another language or raw.
-          {/if}
-        </p>
-        {#each filterResults(lookupForeign, searchText) as result}
-          <TorrentCard {result} reason={{ badge: result.languageLabel || 'Not English' }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-        {/each}
-      {/if}
-    {/if}
-    {#if lookupPossible?.length && filterResults(lookupPossible, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'possible')} class='long-button fold-bar fold-possible mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={(e) => { viewPossible = !viewPossible; if (viewPossible) revealSection(e) }}>
-        <span class='ml-20 text-left text-truncate'>{POSSIBLY_INACCURATE_TITLE} ({lookupPossible.length})</span>
-        <svelte:component this={ viewPossible ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
-      </button>
-      {#if viewPossible}
-        <p class='section-note text-muted font-size-12 px-20 mb-10'>
-          These might not be this episode, and AutoGrab never downloads them. Check before downloading.
-        </p>
-        {#each filterResults(lookupPossible, searchText) as result}
-          <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-        {/each}
-      {/if}
-    {/if}
-    {#if lookupUnconfirmed?.length && filterResults(lookupUnconfirmed, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'unconfirmed')} class='long-button fold-bar fold-unconfirmed mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUnconfirmed} class:bg-primary={viewUnconfirmed} use:click={(e) => { viewUnconfirmed = !viewUnconfirmed; if (viewUnconfirmed) revealSection(e) }}>
-        <span class='ml-20 text-left text-truncate'>{lookupUnconfirmed.length} Unconfirmed seeders (other cop{lookupUnconfirmed.length > 1 ? 'ies' : 'y'})</span>
-        <svelte:component this={ viewUnconfirmed ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
-      </button>
-      {#if viewUnconfirmed}
-        <p class='section-note text-muted font-size-12 px-20 mb-10'>
-          Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
-        </p>
-        {#each filterResults(lookupUnconfirmed, searchText) as result}
-          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-        {/each}
-      {/if}
-    {/if}
-    {#if lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
+    {#if tab === 'main' && lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
       <div class='fold-bar fold-unmeasured mb-5 bd-highlight h-40 w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden bg-dark'>
         <span class='ml-20 text-left text-truncate'>{lookupUnmeasured.length} Seeders not confirmed &mdash; check manually</span>
       </div>
@@ -1924,16 +1934,68 @@
         </div>
       {/each}
     {/if}
-    {#if lookupDead?.length && filterResults(lookupDead, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'dead')} class='long-button fold-bar fold-dead mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={(e) => { viewDead = !viewDead; if (viewDead) revealSection(e) }}>
-        <span class='ml-20 text-left text-truncate'>{lookupDead.length} Unseeded result{lookupDead.length > 1 ? 's' : ''} (no peers)</span>
-        <svelte:component this={ viewDead ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
-      </button>
-      {#if viewDead}
-        {#each filterResults(lookupDead, searchText) as result}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
-        {/each}
+    {#if tab === 'usenet'}
+      {#if !usenetConfigured}
+        <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
+        <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
+          <span class='mr-10'>Usenet isn't set up yet, so these can't be downloaded.</span>
+          <button type='button' class='btn btn-sm' use:click={openUsenetSettings}>Set up Usenet</button>
+        </div>
       {/if}
+      {#each filterResults(lookupUsenet, searchText) as result}
+        {#if usenetConfigured}
+          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        {:else}
+          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
+        {/if}
+      {/each}
+    {:else if tab === 'foreign'}
+      <p class='section-note text-muted font-size-12 px-20 mb-10'>
+        {#if queryResults?.results?.length}
+          These look like they have no English subtitles. Check the language before downloading.
+        {:else}
+          No English release was found for this episode. These are in another language or raw.
+        {/if}
+      </p>
+      {#each filterResults(lookupForeign, searchText) as result}
+        <TorrentCard {result} reason={{ badge: result.languageLabel || 'Not English' }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      {/each}
+    {:else if tab === 'possible'}
+      <p class='section-note text-muted font-size-12 px-20 mb-10'>
+        These might not be this episode, and AutoGrab never downloads them. Check before downloading.
+      </p>
+      {#each filterResults(lookupPossible, searchText) as result}
+        <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      {/each}
+    {:else if tab === 'unconfirmed'}
+      <p class='section-note text-muted font-size-12 px-20 mb-10'>
+        Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
+      </p>
+      {#each filterResults(lookupUnconfirmed, searchText) as result}
+        <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      {/each}
+    {:else if tab === 'dead'}
+      {#each filterResults(lookupDead, searchText) as result}
+        <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
+      {/each}
+    {:else if tab === 'raw'}
+      <!-- Every release found for the episode, one line each (owner 2026-11-02: "sparse and fit as many releases on as small
+           area as possible"). The row's click and right-click are the card's. -->
+      <div class='raw-table' role='table' style='--raw-cols: {rawCols}'>
+        <div class='raw-head' role='row'>
+          {#each RAW_COLUMNS as col (col.key)}
+            <div class='raw-head-cell-wrap' role='columnheader' aria-sort={rawSort.key === col.key ? (rawSort.desc ? 'descending' : 'ascending') : 'none'}>
+              <button type='button' class='raw-head-cell' class:num={col.num} class:sorted={rawSort.key === col.key} on:click={() => sortRaw(col.key)}>
+                {col.label}{#if rawSort.key === col.key}<svelte:component this={rawSort.desc ? ChevronDown : ChevronUp} size='1.3rem' class='ml-5 flex-shrink-0' />{/if}
+              </button>
+              <span class='raw-resize' role='separator' aria-orientation='vertical' aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:click|stopPropagation />
+            </div>
+          {/each}
+        </div>
+        {#each sortedRaw as result}
+          <TorrentCard {result} type='raw' {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        {/each}
+      </div>
     {/if}
     {#if queries && !errorCardOnly}
       {#await queries then queries}
@@ -2064,22 +2126,93 @@
     opacity: 0.6;
   }
 
-  /*
-   * Fold bars stay reachable at the bottom edge while the main list scrolls past them.
-   * Each one's `bottom` is the bars rendered after it (`foldBottom`): a fixed slot per bar
-   * left a bar floating over the list whenever a bar below it was absent (2026-11-01).
-   */
-  .fold-bar {
-    /* Matches the h-40 height the bars are laid out with; pinned bars sit flush, so no list shows between them. */
-    --fold-bar-height: 4rem;
-    --fold-bar-gap: 0rem;
-    position: sticky;
-    z-index: 3;
-    /* Covers the rounded corners' gaps where two pinned bars meet. */
-    box-shadow: 0 0 0 0.2rem var(--dark-color-dim, #111);
+  .toolbar-row {
+    row-gap: 0.5rem;
+  }
+  /* Between the left and right controls; a narrow window scrolls the tabs sideways rather than adding a row. */
+  .section-tabs {
+    gap: 0.4rem;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .section-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .section-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: auto;
+    flex-shrink: 0;
+    padding: 0 1.4rem;
+  }
+  .section-tab.active {
+    background: var(--dark-color-light, #2e2f34);
+    color: #fff;
+    box-shadow: inset 0 -0.2rem 0 var(--primary-color, #3b82f6);
+  }
+  .tab-count {
+    font-size: 1.15rem;
+    opacity: 0.75;
+    font-variant-numeric: tabular-nums;
   }
 
-
+  /* Shared by the header here and each row (TorrentCard type='raw'): source, name, size, date, seeders, completed. */
+  .raw-table {
+    border: 1px solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
+    overflow: hidden;
+    font-size: 1.25rem;
+  }
+  .raw-head {
+    display: grid;
+    grid-template-columns: var(--raw-cols);
+    background: hsla(0, 0%, 100%, 0.06);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .raw-head-cell-wrap {
+    position: relative;
+    min-width: 0;
+  }
+  /* The drag handle on each header's right edge. */
+  .raw-resize {
+    position: absolute;
+    top: 0;
+    right: -0.3rem;
+    width: 0.6rem;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 1;
+  }
+  .raw-resize:hover {
+    background: hsla(210, 80%, 60%, 0.5);
+  }
+  .raw-head-cell {
+    width: 100%;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    padding: 0.45rem 0.8rem;
+    border: none;
+    background: transparent;
+    color: var(--dm-muted-color, #aaa);
+    font-weight: 700;
+    font-size: 1.2rem;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .raw-head-cell.num {
+    justify-content: flex-end;
+  }
+  .raw-head-cell.sorted,
+  .raw-head-cell:hover {
+    color: #fff;
+  }
 
   .section-note {
     white-space: normal;

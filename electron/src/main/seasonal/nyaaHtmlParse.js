@@ -136,6 +136,8 @@ export function parseNyaaRssXml (xml, meta = {}) {
       guid: attrTag('guid', 'isPermaLink') || tag('guid') || torrentLink || infoHash,
       pubDate: tag('pubDate'),
       seeders: measuredSeederCount(tag('nyaa:seeders')),
+      // The listing's completed count, shown in the modal's Raw list; unknown stays null.
+      downloads: measuredSeederCount(tag('nyaa:downloads')),
       trusted: /^yes$/i.test(tag('nyaa:trusted')),
       remake: /^yes$/i.test(tag('nyaa:remake')),
       infoHash,

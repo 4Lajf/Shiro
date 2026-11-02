@@ -120,9 +120,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     },
     /**
      * Post a measured seeder count (only for a release the index listed: the index refuses others). Fire and forget; never rejects.
-     * @param {string} btih @param {{ seeders: number, leechers?: number | null, checkedAt?: string }} count
+     * @param {string} btih @param {{ seeders: number, leechers?: number | null, downloads?: number | null, checkedAt?: string }} count
+     *   `downloads`: the swarm's completed count the tracker stated beside the seeders.
      */
-    async postSeeders (btih, { seeders, leechers = null, checkedAt = new Date(now()).toISOString() }) {
+    async postSeeders (btih, { seeders, leechers = null, downloads = null, checkedAt = new Date(now()).toISOString() }) {
       const hash = String(btih || '').toLowerCase()
       if (!/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(seeders) || seeders < 0) return false
       const listed = [...answers.values()].some((a) => a.releases.some((r) => r.btih === hash))
@@ -134,7 +135,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
           method: 'POST',
           signal: controller.signal,
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ seeders, leechers: Number.isSafeInteger(leechers) ? leechers : null, checkedAt })
+          body: JSON.stringify({ seeders, leechers: Number.isSafeInteger(leechers) ? leechers : null, downloads: Number.isSafeInteger(downloads) && downloads >= 0 ? downloads : null, checkedAt })
         })
         return res.ok
       } catch {
