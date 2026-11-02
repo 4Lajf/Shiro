@@ -12,8 +12,8 @@ import { TORRENT } from '@/modules/bridge.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { dedupeResults } from './resultDedupe.js'
 import { cache, caches } from '@/modules/cache.js'
-import { searchNyaaTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
-import { searchSeadexTorrentResults } from '@/modules/anime/seadex.js'
+import { searchShiruTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
+import { SHIRU_SOURCE_KEY, SHIRU_SOURCE_NAME, shiruSourceEnabled } from './shiruSource.js'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
 
@@ -94,73 +94,50 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
 }
 
 /**
+ * Every enabled installed extension's results for one query, flat, each with its extension's key: AutoGrab's share of the
+ * extension results (`candidatePool.js`), which asks the built-in Shiru source itself. Failed or empty sources give none.
+ * @param {Options} options
+ * @returns {Promise<Array<{ key: string, result: Result }>>}
+ */
+export async function installedExtensionResults (options) {
+  const sources = await queryExtensions('torrent', options, {}, async (results) => results, { builtin: false })
+  const out = []
+  for (const [key, { promise }] of sources) {
+    const answer = await promise
+    if (Array.isArray(answer)) for (const result of answer) out.push({ key, result })
+  }
+  return out
+}
+
+/**
  * @param {'torrent'} type
  * @param {object} options
  * @param {object} queryTypes
  * @param {function} processResults
+ * @param {{ builtin?: boolean }} [opts] `builtin: false` asks the installed extensions only
  */
-async function queryExtensions(type, options, queryTypes, processResults) {
+async function queryExtensions(type, options, queryTypes, processResults, { builtin = true } = {}) {
   await extensionManager.whenReady.promise
   const promises = new Map()
 
-  // Built-in Seasonal Nyaa + SeaDex: preferred groups / remakes / trusted-first sort from Settings → Seasonal
-  if (type === 'torrent') {
-    promises.set('shiru-nyaa', {
-      name: 'Nyaa',
+  // The built-in Shiru source (shiruSource.js): the release index, then its small fallback. On unless turned off in
+  // Settings → Extensions; its rows are judged like AutoGrab's (`searchShiruTorrentResults`).
+  if (type === 'torrent' && builtin && shiruSourceEnabled()) {
+    promises.set(SHIRU_SOURCE_KEY, {
+      name: SHIRU_SOURCE_NAME,
       promise: (async () => {
         try {
-          if (status.value === 'offline') {
-            return { results: [], errors: [{ message: 'Nyaa unavailable offline' }] }
-          }
-          console.log('[Nyaa] handler options', JSON.stringify({
-            mediaId: options.media?.id,
-            title: options.media?.title?.userPreferred || options.media?.title?.romaji,
-            episode: options.episode,
-            season: options.season,
-            absoluteEpisode: options.absoluteEpisode,
-            resolution: options.resolution,
-            anidbAid: options.anidbAid,
-            anidbEid: options.anidbEid
-          }, null, 2))
-          const results = await searchNyaaTorrentResults(options)
-          if (!results?.length) {
-            console.warn('[Nyaa] handler: 0 usable results — see prior [Nyaa] start/queries/rss/filter/empty logs')
-            return {
-              results: [],
-              errors: [{ message: 'found no results' }]
-            }
-          }
+          if (status.value === 'offline') return { results: [], errors: [{ message: 'Shiru is unavailable offline' }] }
+          const results = await searchShiruTorrentResults(options)
+          if (!results?.length) return { results: [], errors: [{ message: 'found no results' }] }
           const processed = await processResults(results)
-          if (!processed?.length) {
-            console.warn('[Nyaa] handler: raw results existed but processResults dropped all', JSON.stringify({ raw: results.length }))
-            return { results: [], errors: [{ message: 'found no results' }] }
-          }
-          console.log(`[Nyaa] handler: returning ${processed.length} results`)
-          debug(`Built-in Nyaa found ${processed.length} results`)
+          if (!processed?.length) return { results: [], errors: [{ message: 'found no results' }] }
+          debug(`Shiru found ${processed.length} results`)
           // Success shape matches other sources: a result array (see addResults in TorrentResults)
           return processed
         } catch (error) {
-          console.error('[Nyaa] handler failed', error)
-          debug(`Built-in Nyaa failed: ${error}`)
+          debug(`Shiru failed: ${error}`)
           return { results: [], errors: [{ message: error?.message || String(error) }] }
-        }
-      })()
-    })
-
-    // SeaDex curated releases (https://releases.moe) — silent when empty
-    promises.set('shiru-seadex', {
-      name: 'SeaDex',
-      promise: (async () => {
-        try {
-          if (status.value === 'offline') return []
-          const results = await searchSeadexTorrentResults(options)
-          if (!results?.length) return []
-          const processed = await processResults(results)
-          debug(`SeaDex found ${processed?.length || 0} results`)
-          return processed || []
-        } catch (error) {
-          debug(`SeaDex failed: ${error}`)
-          return []
         }
       })()
     })

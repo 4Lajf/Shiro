@@ -91,10 +91,15 @@ function sourceRows (target, fns = [source, ...extraSources]) {
  * The index's releases for the target's episode as Nyaa search rows. Only releases with a Nyaa id and a name: the id is what the
  * existence check and the `.torrent` link read, the name is what the name stage reads. None when nothing is connected, and none
  * when the source fails.
+ *
+ * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: no `idLead`,
+ * the index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (the
+ * walk still proves its nyaa listing and its files before anything is trusted, `listedTrust.js`).
  * @param {any} target
+ * @param {{ primary?: boolean }} [opts]
  * @returns {import('./types.js').NyaaItem[]}
  */
-export function releaseIndexSearchRows (target) {
+export function releaseIndexSearchRows (target, { primary = false } = {}) {
   if ((!source && !extraSources.size) || !target) return []
   const rows = sourceRows(target)
   /** @type {import('./types.js').NyaaItem[]} */
@@ -124,8 +129,13 @@ export function releaseIndexSearchRows (target) {
       size: Number.isFinite(size) && size > 0 ? size : '',
       pubDate: typeof row?.uploaded === 'string' ? row.uploaded : '',
       releaseIndex: true,
-      // Found by id only: taken after every row a host listed (`idLead` in pick.js).
-      idLead: true
+      ...(primary
+        ? {
+            seeders: Number.isSafeInteger(row?.seeders) ? row.seeders : null,
+            ...(Array.isArray(row?.source) && row.source.includes('animetosho') ? { animetoshoListed: true } : {})
+          }
+        // Found by id only: taken after every row a host listed (`idLead` in pick.js).
+        : { idLead: true })
     }))
   }
   return out

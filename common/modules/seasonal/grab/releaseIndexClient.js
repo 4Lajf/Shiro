@@ -146,6 +146,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       nyaa: r.nyaa ?? null,
       uploaded: r.uploaded ?? null,
       downloads: Number.isSafeInteger(r.downloads) ? r.downloads : null,
+      // The index's own scrape of nyaa's tracker; null when unknown, never 0.
+      seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
+      // Where the index found the release (`['nyaa', 'animetosho']`).
+      source: Array.isArray(r.source) ? r.source.map(String) : [],
       existence: r.existence ?? null,
       seedersShared: r.seedersShared ?? null
     })),

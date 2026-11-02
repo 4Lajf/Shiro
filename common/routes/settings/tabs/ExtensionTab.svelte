@@ -4,6 +4,7 @@
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import { stringToHex, capitalize, debounce } from '@/modules/util.js'
   import { getKey, normalizeUrl, VALID_SCHEMES, extensionManager } from '@/modules/extensions/manager.js'
+  import { SHIRU_SOURCE_KEY, SHIRU_SOURCE_NAME, shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { slide } from 'svelte/transition'
@@ -81,6 +82,11 @@
     if (!settings.extensionsNew[key].settings) settings.extensionsNew[key].settings = {}
     settings.extensionsNew[key].settings[setKey] = value
     updateExtensionSettings(key)
+  }
+
+  /** The built-in source has no worker: its switch is the setting alone. @param {boolean} enabled */
+  function setShiruSource(enabled) {
+    settings.extensionsNew = { ...settings.extensionsNew, [SHIRU_SOURCE_KEY]: { ...(settings.extensionsNew?.[SHIRU_SOURCE_KEY] || {}), enabled } }
   }
 
   function toggleSettings(key) {
@@ -185,17 +191,25 @@
 {#if mainTab}
   <div class='wm-1200 w-full'>
     <div class='w-full d-flex flex-column mb-10'>
-      {#if !Object.values(availableExtensions)?.length}
-        <div class='card m-0 p-15 mb-10 solid-border bg-error'>
-          <div class='d-flex'>
-            <TriangleAlert size='4.3rem' />
-            <div class='ml-10 mb-5 mb-md-0'>
-              <div class='font-size-18 font-weight-bold'>No Extensions Installed</div>
-              <div class='text-muted pre-wrap'>This is not a bug, extensions are not included by default. Visit the <u>Sources</u> tab to add an extension source.</div>
+      <!-- Built into the app and on by default (owner 2026-11-02); off, the installed extensions supply the results alone. -->
+      <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' class:extension-disabled={!shiruSourceEnabled(settings)}>
+        <div class='d-flex'>
+          <img class='w-43 h-43' src='./icon_filled.png' alt={SHIRU_SOURCE_NAME}>
+          <div class='ml-10 mb-5 mb-md-0 w-full'>
+            <div class='d-flex'>
+              <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word'>{SHIRU_SOURCE_NAME}</div>
+              <div class='d-flex ml-auto pl-10 align-items-center gap-10 h-20'>
+                <div class='custom-switch fit-content'>
+                  <input type='checkbox' id='extension-{SHIRU_SOURCE_KEY}' checked={shiruSourceEnabled(settings)} on:change={(event) => setShiruSource(event.target.checked)} />
+                  <label for='extension-{SHIRU_SOURCE_KEY}'><br/></label>
+                </div>
+              </div>
             </div>
+            <div class='text-muted pre-wrap text-break-word'>Releases Shiru has already matched to each episode. When it has none yet, Shiru looks on Anime Tosho and Nyaa itself. Turn it off to take results only from your other extensions.</div>
           </div>
         </div>
-      {:else}
+      </div>
+      {#if Object.values(availableExtensions)?.length}
         {#each Object.values(availableExtensions).sort((a, b) => (settings.extensionsNew[getKey(b)]?.enabled ? 1 : 0) - (settings.extensionsNew[getKey(a)]?.enabled ? 1 : 0)) as extension (getKey(extension))}
           {#if !extension?.nsfw || (settings.adult !== 'none')}
             {@const key = getKey(extension)}
