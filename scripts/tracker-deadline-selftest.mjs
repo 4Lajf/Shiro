@@ -124,7 +124,7 @@ const httpImpl = async () => { throw new Error('ECONNREFUSED') }
 {
   const scrape = await import('../common/modules/seasonal/grab/seederScrape.js')
   const { PUBLIC_SCRAPE_TRACKERS, DEFAULT_CLIENT_SCRAPE_TRACKERS, RETIRED_SCRAPE_TRACKERS, announceScrapeTrackers, announceScrapeUrl } = scrape
-  const { LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS } = scrape
+  const { LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS, SCRAPE_TRACKER_RETIREMENTS, scrapeTrackerAllowlistAt } = scrape
   const NEKOBT = 'https://tracker.nekobt.to:443/api/tracker/public/announce'
   const V78 = ['http://anidex.moe:6969/announce', 'http://open.acgnxtracker.com:80/announce', 'udp://exodus.desync.com:6969/announce']
   assert.deepEqual([...RETIRED_SCRAPE_TRACKERS].sort(), [NEKOBT, ...V78].sort())
@@ -160,6 +160,15 @@ const httpImpl = async () => { throw new Error('ECONNREFUSED') }
     const verdict = await validateAnnounceScrapeReceipt(era, [hash], payload)
     assert.equal(verdict.ok, true, `${gone}: ${verdict.reason}`)
   }
+  // A private torrent whose only public tracker is anidex.moe is private-only today, and was not to a walk that ran before v78
+  // (the report replays it under the allowlist of the record's profile, `scrapeTrackerRetirements`).
+  assert.equal(SCRAPE_TRACKER_RETIREMENTS, 2)
+  assert.deepEqual([...scrapeTrackerAllowlistAt(SCRAPE_TRACKER_RETIREMENTS)], [...PUBLIC_SCRAPE_TRACKERS].sort())
+  assert.deepEqual([...scrapeTrackerAllowlistAt(0)], [...PUBLIC_SCRAPE_TRACKERS, NEKOBT, ...V78].sort())
+  const anidexOnly = new Uint8Array(bencode.encode({ announce: V78[0], 'announce-list': [[V78[0]], ['http://tracker.publicbt.com/announce']],
+    info: { name: 'Anidex Only - 01.mkv', 'piece length': 16384, pieces: Buffer.alloc(20), length: 1, private: 1 } }))
+  assert.equal(scrape.privateTrackerOnly(anidexOnly), true)
+  assert.deepEqual([0, 1, 2].map(k => scrape.privateTrackerOnly(anidexOnly, { allowlist: scrapeTrackerAllowlistAt(k) })), [false, false, true])
   const freshPublic = await fetchPublicScrape([hash], { clientTrackers: [OPENTRACKR, STEALTH, retired], udpImpl: udpImpl(null), httpImpl, health: null })
   assert.ok(!freshPublic.clientTrackers.includes(retired))
   assert.equal((await validatePublicScrapeReceipt(freshPublic, [hash])).ok, true)

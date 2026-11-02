@@ -50,6 +50,11 @@ const RETIRED_SCRAPE_TRACKER_GENERATIONS = Object.freeze([
   Object.freeze(['http://anidex.moe:6969/announce', 'http://open.acgnxtracker.com:80/announce', 'udp://exodus.desync.com:6969/announce'])
 ])
 export const RETIRED_SCRAPE_TRACKERS = Object.freeze(RETIRED_SCRAPE_TRACKER_GENERATIONS.flat())
+/** How many retirements there have been: a profile's `scrapeTrackerRetirements` names how many were in force when it ran. */
+export const SCRAPE_TRACKER_RETIREMENTS = RETIRED_SCRAPE_TRACKER_GENERATIONS.length
+/** The allowlist in force after the first `retirements` retirements (0: before v74, 1: v74 to v77, all of them: today). */
+export const scrapeTrackerAllowlistAt = (/** @type {number} */ retirements) =>
+  Object.freeze([...PUBLIC_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKER_GENERATIONS.slice(retirements).flat()].sort())
 /** What a recorded receipt may name: the allowlist and the retired trackers. */
 const RECEIPT_SCRAPE_TRACKERS = Object.freeze([...PUBLIC_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
 /**
@@ -363,8 +368,8 @@ export function privateTrackerHosts (payload) {
 }
 
 /** True when the torrent is private and announces no public tracker: it cannot be downloaded here. */
-export function privateTrackerOnly (payload) {
-  const facts = torrentAnnounceFacts(payload)
+export function privateTrackerOnly (payload, { allowlist = PUBLIC_SCRAPE_TRACKERS } = {}) {
+  const facts = torrentAnnounceFacts(payload, { allowlist })
   return !!facts?.private && facts.publicAnnounces.length === 0
 }
 

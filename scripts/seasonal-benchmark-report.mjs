@@ -213,7 +213,7 @@ const { default: parseTorrent } = await import('parse-torrent')
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
-  DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS } = await import('../common/modules/seasonal/grab/seederScrape.js')
+  DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS, SCRAPE_TRACKER_RETIREMENTS, scrapeTrackerAllowlistAt } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { peerSeedAvailability } = await import('../common/modules/seasonal/grab/peerSeed.js')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
@@ -569,14 +569,14 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v74: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true },
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true, scrapeTrackerRetirements: 1 },
   // v75 (final-wrong-fixes; assigned by the coordinator): v74's walk where an AniDB id learned from AnimeTosho's title search
   // proves no filing under it (`anidbAidLearned`), a file marking its number the run's close is no extra after the run, and a
   // prologue key ani.zip counts past AniList's count is no key (the final live run's four wrong deliveries, 2026-11-02).
   all_content_verified_selection_v75: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true },
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true, scrapeTrackerRetirements: 1 },
   // v76 (assigned by the coordinator): v75 where the picker records both id-lead passes' tracker receipts (pick.js
   // `pickAcceptableRelease`), so a pick replays as one call on every receipt; earlier profiles replay pass by pass
   // (`pickWithLeadSplit`).
@@ -584,7 +584,7 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true },
+    leadPassesRecorded: true, scrapeTrackerRetirements: 1 },
   // v77 (picker-refusals; assigned by the coordinator): v76's walk where a latin name beside its original-script alias spelling
   // an own title passes the title gate, a prologue keyed outside AniList's count shifts no number of the entry's own, and a
   // title code zero-padded to three digits or more is the title's number (final-run picker refusals, 2026-11-02).
@@ -592,7 +592,7 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true },
+    leadPassesRecorded: true, scrapeTrackerRetirements: 1 },
   // v78 (owner 2026-11-02: "we shouldnt even consider anidex.moe", "drop the 100% failure rate ones"): v77 with
   // anidex.moe, open.acgnxtracker.com and exodus.desync.com retired from the scrape trackers (seederScrape.js); receipts
   // recorded before still name them and replay.
@@ -600,7 +600,7 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true }
+    leadPassesRecorded: true, scrapeTrackerRetirements: 2 }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -4306,7 +4306,7 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
     ? proof.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery'
     : proof.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
   return { issues, decision, reason, delivery, proof, evidence, ordinaryDelivery, ordinaryProof,
-    privateOnly: profile?.privateTracker === true && evidence.ok && evidence.privateTrackerOnly === true }
+    privateOnly: profile?.privateTracker === true && evidence.ok && evidence.privateTrackerOnlyAt?.[profile.scrapeTrackerRetirements ?? 0] === true }
 }
 
 /**
@@ -5759,8 +5759,13 @@ async function replayTorrentEvidence (progressDir, fileRecord) {
   // Re-read from the exact saved bytes: a private torrent announcing no public tracker (v12 walks refuse it).
   // A private-only torrent's bytes ride along (in memory only, never written to the report) so the
   // replay can rebuild the walk's privatelyAvailable record with the production function.
-  const privateOnly = privateTrackerOnly(bytes)
-  return { ok: true, privateTrackerOnly: privateOnly, ...(privateOnly ? { privatePayload: new Uint8Array(bytes) } : {}) }
+  // Read once per tracker retirement (`privateTrackerOnlyAt[k]`: under the allowlist after k of them): a torrent whose only
+  // public tracker retired later was not private-only to the walk that recorded it (the profile's `scrapeTrackerRetirements`).
+  const privateTrackerOnlyAt = Array.from({ length: SCRAPE_TRACKER_RETIREMENTS + 1 },
+    (_, retirements) => privateTrackerOnly(bytes, { allowlist: scrapeTrackerAllowlistAt(retirements) }))
+  const privateOnly = privateTrackerOnlyAt.at(-1)
+  return { ok: true, privateTrackerOnly: privateOnly, privateTrackerOnlyAt,
+    ...(privateTrackerOnlyAt.some(Boolean) ? { privatePayload: new Uint8Array(bytes) } : {}) }
 }
 
 function metadataUrlKey (value) {
