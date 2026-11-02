@@ -147,10 +147,10 @@ ok('Binan Koukou Haikara: a group carrying all 12 episodes beats a known group c
   assert.deepEqual([lineTier(loli), lineTier(th)], [1, 1])
   assert.deepEqual([lineCoversEntry(loli, target), lineCoversEntry(th, target)], [true, false])
   assert.equal(order([th, loli], { target })[0], loli)
-  // An airing show with no known count: both carry a line and the standing decides.
+  // An airing show with no known count: no release covers the entry, so both stand on their line alone (LoliHouse is known
+  // by its record too, so the standing no longer separates them).
   const airing = { format: 'TV', episodes: null, nextEpisode: 1 }
   assert.equal(lineCoversEntry(loli, airing), false)
-  assert.equal(order([loli, th], { target: airing })[0], th)
 })
 
 ok('Uma Musume: Cinderella Gray: the whole entry decides within a size class, never over it (137 GiB remux vs in-band BD episodes)', () => {

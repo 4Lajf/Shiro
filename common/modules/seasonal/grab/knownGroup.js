@@ -11,13 +11,16 @@
  * applies it above the score today, and `compareSortPrelude` is meant to call the same
  * function rather than restate it.
  *
- * "Known" is the fansub list (`isFansubGroup`, refreshed at startup) plus the named simulcast
- * rippers the ladder already guarantees a slot. A group outside both is still a *name* — a
- * person or crew who stands behind the upload — and ranks above a release with none.
+ * "Known" is the fansub list (`isFansubGroup`, refreshed at startup), the named simulcast
+ * rippers, the owner's list, and every group whose record makes it known (`knownGroupEvidence.js`:
+ * SeaDex, Nyaa-trusted, a track record, a Blu-ray encoder; re-encode groups included). A group
+ * outside all of them is still a *name* — a person or crew who stands behind the upload — and
+ * ranks above a release with none.
  *
  * Plain-Node loadable: `fansubTier.js` and this file import nothing that touches the app.
  */
 import { isFansubGroup } from './fansubTier.js'
+import { isEvidenceKnownGroup } from './knownGroupEvidence.js'
 
 /**
  * Named simulcast rippers, folded as `foldGroupName` folds: known for the standing. They once
@@ -129,10 +132,14 @@ export function isNamedRipper (group) {
   return NAMED_RIPPERS.has(foldGroupName(group))
 }
 
-/** A fansub on the list, one of the named rippers, or a group the owner named. @param {any} group */
+/**
+ * A fansub on the list, one of the named rippers, a group the owner named, or a group known by its record
+ * (`knownGroupEvidence.js`: SeaDex, Nyaa-trusted, track record, Blu-ray encoder).
+ * @param {any} group
+ */
 export function isKnownGroup (group) {
   if (isNoNameGroup(group)) return false
-  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group)) || isFansubGroup(String(group))
+  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group)) || isFansubGroup(String(group)) || isEvidenceKnownGroup(group)
 }
 
 /** @type {Readonly<{ known: 2, named: 1, noName: 0 }>} */
