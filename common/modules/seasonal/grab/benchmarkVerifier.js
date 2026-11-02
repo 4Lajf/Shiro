@@ -603,8 +603,6 @@ function packFileBase (path) {
     .split(/\s(?:-\s*)?(?:S\d{1,2}E|EP?|Episode\s*|#)?\d{1,3}(?=v\d|[\s[(_.-]|$)|[[(]/i)[0].replace(new RegExp(PACK_EXTRA_KIND.source, 'gi'), ' '))
 }
 
-// An episode number marked as the run's close: `13 END`, `13v2 (Final)`, `- 13 [FIN]`, `13話 最終回`.
-const RUN_CLOSE_MARK = /(?:^|[\s(-])\d{1,3}(?:v\d)?\s*(?:話\s*)?[[(]?\s*(?:END|FINAL|FIN|最終[話回])\s*[\])]?(?=$|[\s[(-])/i
 // The doubts a parent's pack settles for its lone extra's file (`parentPackLoneExtra`): whose name it bears and which extra it is.
 const PARENT_PACK_SETTLES = new Set(['unproven_alias_ownership', 'unproven_extra_identity', 'unproven_unqualified_head'])
 
@@ -645,9 +643,12 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
   const others = run.flatMap(pack.plainNumbers)
   const stated = episodesFromFileName(leafName(paths[index]), { allowContentExtras: true })
   const half = /(?:^|[\s_.(-])\d{1,3}\.5(?=$|[\s_.)\]v-])/.test(leafName(paths[index]))
-  // A number the file marks as the run's close (`Manabi Straight! 13 END`, `- 13 [Final]`, `第13話 最終回`) is the series' last
-  // episode, whatever count the catalogue gives the run: no extra after it.
-  if (!half && RUN_CLOSE_MARK.test(leafName(paths[index]).replace(/[_.]/g, ' '))) return null
+  // The extra's own titles placing it inside the parent's run (`Gakuen Utopia Manabi Straight! Episode 6.5`: `tvSlotEpisode` 6 of 12)
+  // say a disc order numbers it in sequence: a number counted on past the run is then the run's last episode (`Manabi Straight! 13
+  // END`), not the extra. One its titles place past the run is read as before (`Sekai Seifuku Bouryaku no Zvezda 13 [END]` for the
+  // special titled `Episode 13`).
+  const slot = Number(target?.tvSlotEpisode)
+  if (!half && slot > 0 && slot < Math.max(0, ...others) && stated.some((episode) => episode > Math.max(0, ...others))) return null
   if (!half && !stated.every((episode) => episode === 1 || (pack.tierKind !== 1 && episode > Math.max(0, ...others)))) return null
   const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
   const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || (doubt === 'unproven_extra_marker' && pack.tierKind === 0)

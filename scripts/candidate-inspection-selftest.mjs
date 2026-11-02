@@ -188,11 +188,11 @@ assert.notEqual(inspectReal('6793:4', undefined, twinned).cls, 'accepted', '6793
 // The parent's own plain numbers are never the extra's: with the extra's marked file gone, nothing is delivered.
 const unmarked = (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, files: attempt.manifest.files.filter((file) => !/S01e25-25/.test(file.path)) } })
 assert.deepEqual(inspectReal('6793:2', undefined, unmarked).leaves, [], '6793:2 without its counted-on file')
-// A counted-on number the file marks as the run's close is the series' last episode, whatever count AniList gives the run
-// (`Gakuen Utopia Manabi Straight! 13 END` for the Special, where AniList counts the TV series 12): no extra after it.
-const closing = (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, files: attempt.manifest.files.map((file) =>
-  /S01e25-25/.test(file.path) ? { ...file, path: file.path.replace('S01e25-25', 'S01e25-25 END') } : file) } })
-assert.notEqual(inspectReal('6793:2', undefined, closing).cls, 'accepted', '6793:2 with its counted-on file marked END')
+// An extra its own titles place inside the parent's run (`tvSlotEpisode` below the run's last number: `Gakuen Utopia Manabi Straight!
+// Episode 6.5`) is numbered in sequence on the discs: the number counted on past the run is the run's last episode, not the extra
+// (`Manabi Straight! 13 END`). Placed past the run (`Sekai Seifuku Bouryaku no Zvezda`'s `Episode 13` special) or nowhere (6793:2
+// above), it is read as before.
+assert.notEqual(inspectReal('6793:2', (target) => ({ ...target, tvSlotEpisode: 10 })).cls, 'accepted', '6793:2 with its extra placed at episode 10')
 // A run naming only a head of the parent (`[Kametsu] Sekirei - 01..12` + `Sekirei - OVA` for the special of `Sekirei: Pure Engagement`) is
 // another season's pack: its OVA is that season's.
 refuses('9355:3')
