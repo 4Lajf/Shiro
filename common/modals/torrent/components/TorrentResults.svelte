@@ -309,12 +309,12 @@
     const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
     const visible = unmeasured.rows.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
     const ranked = [...visible].sort((a, b) => {
-      if (sort === 'best' || sort === 'seeders' || !sort) return compareModal(a, b, rank)
+      if (sort !== 'batch') return compareModal(a, b, rank)
       // Dead last, then the group the show is being watched in, then SeaDex — the same
       // gates the comparator applies above its score, called rather than restated. The
       // copy that used to live here had already drifted: it ranked SeaDex without the
       // alive gate and knew nothing about the group affinity, so two rows could order one
-      // way under "Best" and the other way under "Newest".
+      // way under "Best" and the other way under "Batch".
       const prelude = compareSortPrelude(a, b, rank)
       if (prelude) return prelude
       // Trust stays here rather than moving into the prelude. The comparator scores it
@@ -325,14 +325,8 @@
         const trusted = (b.trusted ? 1 : 0) - (a.trusted ? 1 : 0)
         if (trusted) return trusted
       }
-      switch (sort) {
-        case 'smallest': return a.size - b.size
-        // Was `b.type === 'batch'`, which nothing assigned — the Batch sort did nothing at all.
-        case 'batch': return (b.batch ? 1 : 0) - (a.batch ? 1 : 0)
-        case 'new': return new Date(b.date) - new Date(a.date)
-        case 'old': return new Date(a.date) - new Date(b.date)
-        default: return compareModal(a, b, rank)
-      }
+      // Was `b.type === 'batch'`, which nothing assigned — the Batch sort did nothing at all.
+      return ((b.batch ? 1 : 0) - (a.batch ? 1 : 0)) || compareModal(a, b, rank)
     })
 
     /**
@@ -355,7 +349,7 @@
 
     // "Best Release" badge on the top sorted playable non-curated hit (matches CTRL+ALT Sum).
     // Shared with the audit probe so the two cannot disagree about which row is crowned.
-    if (sort === 'best' || sort === 'seeders' || !sort) crownBestRelease(sorted)
+    if (sort !== 'batch') crownBestRelease(sorted)
 
     /**
      * Arrange the head of the list as the section ladder.
@@ -371,10 +365,10 @@
      * taken in a group heads section 1 ("Recently selected"), because both order that group by
      * the line the show was taken in (`releaseLine.js`).
      *
-     * Only in the score-ordered modes. "Smallest", "Newest" and friends are explicit
-     * requests for one axis, and reordering those would ignore what the user asked for.
+     * Only under Best. "Batch" is an explicit request for packs first, and reordering it
+     * would ignore what the user asked for.
      */
-    const diversified = (sort === 'best' || !sort)
+    const diversified = sort !== 'batch'
       ? arrangeLadder(sorted, {
         // Scale the fansub section's size-band profile by this title's runtime.
         episodeMinutes: episodeMinutesForSize(media),
@@ -485,12 +479,13 @@
     return cleaned.replace(/\\n/g, ' ').trim() || 'Unknown error occurred'
   }
 
+  /**
+   * Seeders, Smallest, Newest and Oldest are gone (owner 2026-11-03: "are all of this options now making sense?"). Seeders ran
+   * the Best comparator without the ladder; Smallest put a no-name small release first (size only orders comparable releases);
+   * size, date and seeder order are the Raw list's columns. A stored old value reads as Best (`settings.js`).
+   */
   const SORT_OPTIONS = [
     { value: 'best', label: 'Best' },
-    { value: 'seeders', label: 'Seeders' },
-    { value: 'smallest', label: 'Smallest' },
-    { value: 'new', label: 'Newest' },
-    { value: 'old', label: 'Oldest' },
     { value: 'batch', label: 'Batch' }
   ]
   const QUALITY_OPTIONS = [
@@ -561,14 +556,14 @@
   $: sortMenuItems = SORT_OPTIONS.map((o) => ({
     label: o.label,
     value: $settings.torrentSort === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+    valueCSS: 'text-primary font-weight-very-bold',
     close: true,
     onSelect: () => { $settings.torrentSort = o.value }
   }))
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
     label: o.label,
     value: wantRes === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+    valueCSS: 'text-primary font-weight-very-bold',
     close: true,
     onSelect: () => chooseResolution(o.value)
   }))
@@ -1653,7 +1648,7 @@
         data-option='search'
         placeholder='Filter torrents by text, or manually specify one by pasting a magnet link or torrent file' bind:value={searchText} />
       <div class='position-absolute right-0 h-full d-flex'>
-        <NestedDropdown direction='left' panelHeightPadding={6.5} title='More Filters' alignStart={true} {containerEl} items={[
+        <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={[
             {
               icon: Paintbrush,
               label: 'Auto-Scrape Results',
@@ -1667,7 +1662,7 @@
               children: languages.map(language => ({
                 label: language.label,
                 value: language.value === $settings.audioLanguage ? '✓' : undefined,
-                valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                valueCSS: 'text-primary font-weight-very-bold',
                 onSelect: () => $settings.audioLanguage = language.value
               })),
             }
@@ -1748,7 +1743,7 @@
         </div>
         <div class='d-flex align-items-center pr-5 position-relative' title='Sorting Preference'>
           <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <NestedDropdown direction='left' panelHeightPadding={6.5} title='Sort' alignStart={true} {containerEl} items={sortMenuItems}>
+          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sortMenuItems}>
             <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
               {sortLabel}
             </button>
@@ -1756,7 +1751,7 @@
         </div>
         <div class='d-flex align-items-center position-relative' title='Video Quality'>
           <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <NestedDropdown direction='left' panelHeightPadding={6.5} title='Quality' alignStart={true} {containerEl} items={qualityMenuItems}>
+          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
             <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
               {qualityLabel}
             </button>
