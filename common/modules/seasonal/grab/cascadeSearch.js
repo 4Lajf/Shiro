@@ -1192,8 +1192,7 @@ export async function fetchAnimetoshoTitleRoute (target, ep, opts = {}) {
   // The title search reads the AniDB anime id off its own results and answers through
   // the id path. Recording it means the hosts that were skipped for want of an aid can
   // use it, rather than each rediscovering the mapping ani.zip did not have. It stays marked as learned: it is AnimeTosho's
-  // own filing of rows bearing the target's title, so AnimeTosho's filing of a torrent under it proves no identity
-  // (`readCatalogReference`).
+  // own filing of rows bearing the target's title, which for an extra may be its parent's work (`readCatalogReference`).
   if (byTitle?.anidbAid && !target.anidbAid) {
     target.anidbAid = byTitle.anidbAid
     target.anidbAidLearned = true

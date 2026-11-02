@@ -183,13 +183,12 @@ export function readCatalogReference (reference, candidate, target, manifest) {
     // response is valid evidence of missing corroboration, not a malformed receipt.
     if (row.anidb_aid === null) return { status: 'unavailable' }
     if (!positiveId(row.anidb_aid)) return invalid
-    // An AniDB id the target learned from AnimeTosho's own title search (`anidbAidLearned`) is AnimeTosho's filing of rows
-    // bearing the target's name: its filing of this torrent under the same id repeats that reading, and reads no row as
-    // anything. An extra AniDB keeps among its parent's specials shares the parent's id (`Koukaku Kidoutai ARISE Specials`
-    // learns 9658, the films' work, and the films' `[Commie] Ghost in the Shell Arise` is filed there too).
-    if (target.anidbAidLearned === true && row.anidb_aid === target.anidbAid) return null
     const status = row.anidb_aid === target.anidbAid ? 'matched' : 'mismatch'
     return { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, status,
+      // An id the target learned from AnimeTosho's own title search (`anidbAidLearned`), not ani.zip's mapping: an extra AniDB
+      // keeps among its parent's specials learns the parent's id, which files the parent's releases too (the verifier's
+      // `learnedFilingOfRelatedName`).
+      ...(target.anidbAidLearned === true ? { learned: true } : {}),
       anidbAid: row.anidb_aid, infoHash: hash(row.info_hash), url: reference.url,
       // AniDB's own record of the file (its ed2k hash): a filing that holds one is AniDB's, not a name match of Anime Tosho's.
       ...(positiveId(row.anidb_fid) ? { anidbFid: row.anidb_fid } : {}),

@@ -6538,6 +6538,32 @@ function countClosedPack (target, paths, path, published, readings, listing) {
 }
 
 /**
+ * Whether an exact-hash row filed under an AniDB id the target learned from AnimeTosho's own title search (`proof.learned`) is read
+ * as no row at all: a selected video bearing its PARENT's name (a head of its title) with no extra's mark. AniDB keeps an extra
+ * among its parent's specials under the parent's id, so the filing cannot say whether `Ghost in the Shell Arise - 01v2` is the border
+ * film or the short, nor `hensuki - 01` the TV episode or the AT-X short. A file marking the extra (`Thermae Romae - Special 01`,
+ * `OAD - 01`, `S00E02`) or bearing a name no parent's title starts with (`Youjo Shenki - 01`, `Sword Art Offline - 01` beside its own sequel) is read as
+ * before.
+ * @param {any} proof `readCatalogReference`'s reading
+ * @param {any} target
+ * @param {string[]} paths the torrent's file paths
+ * @param {number[]} indexes the selected files
+ */
+function learnedFilingOfRelatedName (proof, target, paths, indexes) {
+  if (proof?.status !== 'matched' || proof.learned !== true) return false
+  const related = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT').flatMap((relation) => titlesOf(relation))
+    .map((title) => foldAlnum(title)).filter(Boolean)
+  return indexes.some((index) => {
+    const path = paths[index]
+    if (!path || !isDeliveryVideoPath(path)) return false
+    const leaf = leafName(path).replace(/[_.]/g, ' ')
+    if (PACK_EXTRA_KIND.test(leaf) || /\bS0+E\d/i.test(leaf)) return false
+    const name = foldAlnum(nameBeforeEpisode(path))
+    return name.length >= 4 && related.some((title) => title.startsWith(name))
+  })
+}
+
+/**
  * Independently verify the actual files the torrent client will be asked to download.
  *
  * This is deliberately stricter than title verification. A tracker headline can be stale
@@ -6552,7 +6578,10 @@ function countClosedPack (target, paths, path, published, readings, listing) {
  */
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
   const originalTarget = target
-  const reference = catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
+  const reference = learnedFilingOfRelatedName(readCatalogReference(opts.catalogReference, candidate, target, manifest), target,
+    normalizedManifestFiles(manifest).map((file) => file.path), Array.isArray(opts?.selectedFileIndexes) ? opts.selectedFileIndexes : [])
+    ? { target, proof: null }
+    : catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
   // A name a namesake series still contests (`catalogContestedNamesakes`) is read as with no catalog row: AnimeTosho's filing binds
   // the line by that name and cannot say which of the two works it is.
   const animetoshoMatched = reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION

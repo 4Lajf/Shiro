@@ -29,7 +29,7 @@
  * @property {number} [episodeOffset]
  * @property {number} [anidbAid]
  * @property {boolean} [anidbAidLearned] `anidbAid` was read off AnimeTosho's title search (`fetchAnimetoshoTitleRoute`), not
- *   ani.zip's mapping: AnimeTosho's filing under it proves no identity (`readCatalogReference`)
+ *   ani.zip's mapping: for an extra it may be its parent's work (`readCatalogReference`)
  * @property {number} [anidbEid]
  * @property {number} [extrasParentAnidbAid] the AniDB id of an OVA/ONA/SPECIAL's one AniList parent, where ani.zip maps the
  *   extra to no AniDB work of its own (`extrasParentAnidbAid`): AnimeTosho files its releases under the parent
