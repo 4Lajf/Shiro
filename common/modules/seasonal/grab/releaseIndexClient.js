@@ -27,10 +27,10 @@ export const RELEASE_INDEX_TIMEOUT_MS = 8000
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
 // An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
 export const RELEASE_INDEX_REQUEST_GAP_MS = 10 * 60 * 1000
-// Automatic seeder counts (AutoGrab's scrapes, the Raw list's) go out at most this often, the freshest first (each post is one
-// of the Worker's 100,000 requests a day for every app).
-export const RELEASE_INDEX_SHARE_EVERY_MS = 60 * 60 * 1000
-export const RELEASE_INDEX_SHARE_MAX = 20
+// Every seeder count the app measures is sent (owner 2026-11-02: "always send the data if it has it already"; the index moves to
+// the owner's VPS, so no per-day request cap applies): gathered for a moment so one scrape's counts leave together.
+export const RELEASE_INDEX_SHARE_EVERY_MS = 2000
+export const RELEASE_INDEX_SHARE_MAX = Infinity
 
 /** The base URL of a setting, or '' (only http(s), no trailing slash). */
 export function releaseIndexBase (url) {
@@ -228,7 +228,7 @@ const shareQueue = new Map()
 let shareTimer = null
 let lastShareAt = -Infinity
 
-/** Send the queued counts, the freshest first, at most RELEASE_INDEX_SHARE_MAX of them; the rest wait for the next round. */
+/** Send the queued counts, the freshest first. */
 function flushSharedSeeders () {
   shareTimer = null
   lastShareAt = Date.now()
