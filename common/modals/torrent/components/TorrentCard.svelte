@@ -987,11 +987,11 @@
     max-height: none;
     height: auto;
     padding: 0.45rem 0.55rem;
-    border-radius: 0.35rem;
-    background: rgba(18, 20, 26, 0.97);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    color: rgba(255, 255, 255, 0.9);
+    border-radius: var(--tip-radius);
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    box-shadow: var(--tip-shadow);
+    color: var(--dm-base-text-color);
     font-size: 1.05rem;
     line-height: 1.2;
     pointer-events: none;
@@ -1018,12 +1018,11 @@
     padding: 0.05rem 0;
     text-align: right;
     font-variant-numeric: tabular-nums;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     white-space: nowrap;
     vertical-align: baseline;
   }
   .score-peek-total {
-    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    border-top: 1px solid var(--tip-divider);
     font-weight: 700;
   }
   .score-peek-total td {

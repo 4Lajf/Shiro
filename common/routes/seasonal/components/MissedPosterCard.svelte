@@ -855,10 +855,10 @@
     z-index: 6;
     width: 18.5rem;
     padding: 0.55rem 0.65rem;
-    border-radius: 0.4rem;
-    background: rgba(18, 20, 26, 0.97);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    border-radius: var(--tip-radius);
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    box-shadow: var(--tip-shadow);
     text-align: left;
     pointer-events: auto;
   }
@@ -982,25 +982,26 @@
     transform: translateX(-50%);
     z-index: 8;
     min-width: 11.5rem;
-    padding: 0.5rem 0.65rem;
-    border-radius: 0.4rem;
-    background: rgba(18, 20, 26, 0.97);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--tip-radius);
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    box-shadow: var(--tip-shadow);
+    color: var(--dm-base-text-color);
     pointer-events: none;
   }
   .progress-tip-row {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
-    font-size: 1.15rem;
-    line-height: 1.35;
+    gap: 0.55rem;
+    font-size: 1.2rem;
+    line-height: 1.4;
     padding: 0.1rem 0;
   }
   .progress-swatch {
-    width: 0.75rem;
-    height: 0.75rem;
-    border-radius: 0.15rem;
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
     flex-shrink: 0;
   }
   .progress-swatch.watched {
@@ -1015,16 +1016,18 @@
   .progress-tip-label {
     flex: 1 1 auto;
     min-width: 0;
+    color: var(--dm-muted-text-color);
   }
   .progress-tip-val {
     font-weight: 700;
+    color: var(--white-color, #fff);
     font-variant-numeric: tabular-nums;
   }
   .progress-tip-foot {
     margin-top: 0.3rem;
     padding-top: 0.3rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    font-size: 1.05rem;
+    border-top: 1px solid var(--tip-divider);
+    font-size: 1.1rem;
     line-height: 1.3;
   }
   .airing-line {

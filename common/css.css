@@ -136,6 +136,12 @@
   --preview-card-end-gradient: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 0%, hsla(var(--black-color-hsl), 0) 85%, hsla(var(--dark-color-light-hsl), 0.85) 95%, var(--dark-color-light) 98%);
   --preview-card-trailer-gradient: linear-gradient(180deg, hsla(var(--black-color-hsl), 0) 0%, hsla(var(--black-color-hsl), 0) 85%, hsla(var(--dark-color-light-hsl), 0.85) 95%, var(--dark-color-light) 98%, var(--dark-color-light) 100%);
   --section-end-gradient: linear-gradient(270deg, hsla(var(--dark-color-hsl), 1) 0%, hsla(var(--dark-color-light-hsl), 0) 100%);
+  /* Every tooltip and hover card wears the app's dropdown panel (owner 2026-11-03: tooltips in the app's style). */
+  --tip-bg: var(--dm-dropdown-menu-bg-color);
+  --tip-border: var(--dropdown-menu-border-width, 1px) solid var(--dm-dropdown-divider-bg-color);
+  --tip-radius: var(--dropdown-menu-border-radius, 0.4rem);
+  --tip-shadow: 0 0.5rem 1rem hsla(var(--black-color-hsl), 0.38), 0 1rem 3.5rem hsla(var(--black-color-hsl), 0.6);
+  --tip-divider: var(--dm-dropdown-divider-bg-color);
 
   --theme-color: var(--dark-color) !important;
   color-scheme: dark;
@@ -1225,11 +1231,11 @@ img[src=''], img[src=' '] {
   z-index: 100002;
   max-width: 32rem;
   padding: 0.6rem 0.85rem;
-  border-radius: 0.45rem;
-  background: rgba(18, 20, 26, 0.97);
-  border: 0.1rem solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.5);
-  color: rgba(255, 255, 255, 0.92);
+  border-radius: var(--tip-radius);
+  background: var(--tip-bg);
+  border: var(--tip-border);
+  box-shadow: var(--tip-shadow);
+  color: var(--dm-base-text-color);
   font-size: 1.25rem;
   line-height: 1.35;
   white-space: pre-line;
