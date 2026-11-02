@@ -19,8 +19,6 @@ export const RELEASE_INDEX_DEFAULT_URL = ''
 export const RELEASE_INDEX_TIMEOUT_MS = 1500
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
-// After an outage the index is not asked again for this long (a down index costs nothing per search).
-export const RELEASE_INDEX_OUTAGE_MS = 60 * 1000
 
 /** The base URL of a setting, or '' (only http(s), no trailing slash). */
 export function releaseIndexBase (url) {
@@ -35,14 +33,16 @@ const keyOf = (target) => {
 }
 
 /**
- * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, ttlMs?: number, outageMs?: number, now?: () => number }} o
+ * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, ttlMs?: number, now?: () => number }} o
  */
-export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, outageMs = RELEASE_INDEX_OUTAGE_MS, now = Date.now }) {
+export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
   /** @type {Map<string, Promise<void>>} */
   const inFlight = new Map()
-  let outageUntil = 0
+  // The episodes whose last ask failed. Nothing pauses after a failure (owner 2026-11-02): the next search asks again.
+  /** @type {Set<string>} */
+  const failed = new Set()
   const outages = { count: 0, lastError: /** @type {string | null} */ (null), lastAt: /** @type {number | null} */ (null) }
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
@@ -50,7 +50,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /** Ask the index for the target's episode, unless a fresh answer is in hand; never rejects. */
   function prefetch (target) {
     const key = keyOf(target)
-    if (!key || fresh(key) || now() < outageUntil) return Promise.resolve()
+    if (!key || fresh(key)) return Promise.resolve()
     if (inFlight.has(key)) return /** @type {Promise<void>} */ (inFlight.get(key))
     const [id, ep] = key.split(':')
     const controller = new AbortController()
@@ -59,15 +59,16 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       try {
         const res = await fetchImpl(`${base}/anime/anilist/${id}/episodes/${ep}`, { signal: controller.signal, headers: { accept: 'application/json' } })
         // 404: the index has no such work or episode, an answer of no rows (not an outage).
-        if (res.status === 404) { answers.set(key, { at: now(), releases: [] }); return }
+        if (res.status === 404) { answers.set(key, { at: now(), releases: [] }); failed.delete(key); return }
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const body = await res.json()
         answers.set(key, { at: now(), releases: Array.isArray(body?.releases) ? body.releases : [] })
+        failed.delete(key)
       } catch (e) {
         outages.count++
         outages.lastError = controller.signal.aborted ? `timeout ${timeoutMs}ms` : String(/** @type {any} */ (e)?.message || e)
         outages.lastAt = now()
-        outageUntil = now() + outageMs
+        failed.add(key)
       } finally {
         clearTimeout(timer)
         inFlight.delete(key)
@@ -101,7 +102,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       const key = keyOf(target)
       if (key && fresh(key)) return 'ok'
       if (key && inFlight.has(key)) return 'pending'
-      return outages.lastAt != null && now() < outageUntil ? 'outage' : 'idle'
+      return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),
     /** The shared seeder counts of every answer in hand, as the modal's hand checks: `{ hash: { seeders, at } }`. */
@@ -154,6 +155,15 @@ let events = null
 
 /** The connected client, or null. */
 export const releaseIndexClient = () => connected
+
+/**
+ * Share a seeder count the app measured, whatever measured it (owner 2026-11-02: "Can the app like always send the data if it has
+ * it already"): AutoGrab's tracker scrapes as well as the modal's Check seeders. Fire and forget; nothing when no index is connected.
+ * @param {string} btih @param {number} seeders @param {{ downloads?: number | null, checkedAt?: string }} [extra]
+ */
+export function shareMeasuredSeeders (btih, seeders, extra = {}) {
+  connected?.postSeeders(btih, { seeders, downloads: extra.downloads ?? null, checkedAt: extra.checkedAt }).catch?.(() => {})
+}
 
 /**
  * Connect the index at `url` to the search hooks and its events to AutoGrab (`wake`); an empty url disconnects. Returns the client.

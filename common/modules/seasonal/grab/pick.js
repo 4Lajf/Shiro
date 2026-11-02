@@ -24,6 +24,7 @@ import { allowedSearchEpisodes, isMultiEpisode } from './episodeMapping.js'
 import { detectReleaseLanguage } from '@/modules/anime/releaseLanguage.js'
 import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multiSeasonPackCoversTarget, onlySiblingConflicts, seadexProvenRow, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { hashProvenRow } from './releaseIndexProof.js'
+import { shareMeasuredSeeders } from './releaseIndexClient.js'
 import { listedFilesVerdict } from './candidateInspection.js'
 import { mayBeTrusted } from './listedTrust.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
@@ -1698,6 +1699,7 @@ async function applyScrapedSeeders (accepted, preferredRes, sortEngine, scrape, 
       const hash = String(c.item?.infoHash || '').toLowerCase().trim()
       if (!counts.has(hash)) continue
       c.seeders = counts.get(hash)
+      shareMeasuredSeeders(hash, c.seeders)
       // Ranking uses the measurement, while the discovery item retains its source count.
       if (c.item && counts.receipt) c.item = { ...c.item, seederScrape: counts.receipt }
       enrichResultScores(c, {
@@ -1728,6 +1730,7 @@ async function applyPublicScrapedSeeders (accepted, preferredRes, sortEngine, sc
       const hash = String(c.item.infoHash).toLowerCase().trim()
       if (!(counts.get(hash) > 0)) continue
       c.seeders = counts.get(hash)
+      shareMeasuredSeeders(hash, c.seeders)
       if (counts.receipt) c.item = { ...c.item, seederScrape: counts.receipt }
       enrichResultScores(c, { preferredResolution: preferredRes, preferredCodecs: sortEngine.preferredCodecs, seadex: !!c.seadex })
     }

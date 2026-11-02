@@ -70,7 +70,7 @@ function fakeIndex (routes) {
   assert.equal(idx.calls.length, 2)
 }
 
-// 2. An index that is down, failing or slow is an outage: 0 rows, recorded, and not asked again for a minute.
+// 2. An index that is down, failing or slow is an outage: 0 rows and recorded; nothing pauses, the next search asks again (owner 2026-11-02).
 for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   let now = Date.parse('2026-11-01T12:00:00Z')
   const idx = fakeIndex({ '/anime/anilist/70/episodes/5': route })
@@ -81,10 +81,10 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(client.outages().count, 1)
   if (route === 'hang') assert.match(client.outages().lastError, /timeout 20ms/)
   await client.prefetch({ anilistId: 71, nextEpisode: 1 })
-  assert.equal(idx.calls.length, 1, 'within the outage window nothing is asked')
-  now += 61 * 1000
+  assert.equal(idx.calls.length, 2, 'another episode is asked right after a failure')
+  now += 1000
   await client.prefetch(T)
-  assert.equal(idx.calls.length, 2, 'asked again after the window')
+  assert.equal(idx.calls.length, 3, 'the failed episode is asked again on its next search')
 }
 // A 404 is an answer of no rows, not an outage.
 {
