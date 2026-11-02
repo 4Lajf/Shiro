@@ -4798,9 +4798,10 @@ async function replayRowUsenetFallback (row, selection, target, cacheEvidence, i
     result = await replayUsenetFallback({
       record: selection.usenetFallback, profileVersion: selection.policy, items, walk, target,
       settings: canonicalStrictAutograbPolicy().settings,
-      // The walk's base ledger, as the probe hands it to the fallback (no scrape is ever asked of an NZB pool).
+      // The walk's base ledger, as the probe hands it to the fallback (no scrape is ever asked of an NZB pool): with the profile's
+      // whole size policy, which the screen and its re-picks read (`sizeOrdersOnly` from v34, `oversizeWalkProof` from v23).
       ledger: { isSeenHash: () => false, isClaimed: () => false, confirmListingZeros: profile.confirmListingZeros === true,
-        sizeBandUnits: profilePickerSize(selection.policy).sizeBandUnits, packSizeBySelectedFiles: profile.selectedFilesSize === true,
+        ...profilePickerSize(selection.policy),
         scrapeSeeders: async () => { throw new Error('usenet_fallback_scrape_unexpected') } },
       walkExistence: (ledger?.attempts || []).map(attempt => attempt?.nyaaExistence).filter(receipt => receipt != null),
       fullPoolResult: initialPicker?.result ?? null,
