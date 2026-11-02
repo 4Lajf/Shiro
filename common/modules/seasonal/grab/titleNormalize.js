@@ -1653,7 +1653,10 @@ export function numberBelongsToTitle (releaseTitle, targetTitles, episode) {
       .replace(new RegExp(`\\b${n}\\s*\\.\\s*5(?:st|nd|rd|th)?\\s*season\\b`, 'gi'), ' ')
       .replace(new RegExp(`(?:^|\\D)${n}\\s*\\.\\s*5(?=\\D|$)`, 'g'), ' ')
       .replace(new RegExp(`(?:^|\\D)${n}\\s+5(?=\\D|$)`, 'g'), ' ')
-    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(withoutHalf)) continue
+    // A code the title writes zero-padded to three or more digits (`Ultraviolet: Code 044`, `MS IGLOO: Mokushiroku 0079`) is the
+    // number too; not a two-digit pad (`07-Ghost`), which is how an episode is written as well.
+    if (!new RegExp(`(?:^|\\D)${n}(?:\\D|$)`).test(withoutHalf) &&
+        !(n >= 10 && new RegExp(`(?:^|\\D)0+${n}(?:\\D|$)`).test(withoutHalf) && (withoutHalf.match(new RegExp(`(?:^|\\D)(0+${n})(?:\\D|$)`))?.[1].length ?? 0) >= 3)) continue
     // And the release has to actually carry that whole form, number included. This is
     // what keeps "Show 2 - 05" (title number *and* episode) working: there the parsed
     // episode is 5, which is not a word of the title at all.
