@@ -31,7 +31,7 @@ import { aliveRank } from './rankCandidates.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
-import { connectReleaseIndex, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { setTrustLevel } from './listedTrust.js'
 import Debug from 'debug'
 
@@ -66,6 +66,16 @@ function deadHashLookup (usenet, pool) {
     return tosho
   }
 }
+
+/**
+ * AutoGrab's deletion check: the release index's recent check of the listing first (it checks nyaa once for every app), nyaa
+ * itself when the index has none fresh or cannot be reached, Anime Tosho's record for a torrent with no nyaa listing.
+ */
+const appNyaaExistenceChecker = () => createNyaaExistenceChecker({
+  request: url => SEASONAL.nyaaExists(url),
+  lookupByHash: url => SEASONAL.toshoHashRecord(url),
+  indexExistence: (hash, maxAge) => releaseIndexClient()?.existence(hash, maxAge) ?? Promise.resolve(null)
+})
 
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
@@ -600,7 +610,7 @@ async function processTargetBody (target, settings, opts, stats) {
   // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
   // listing deleted uploads, which can be malware). The gate is never skipped: a caller
   // without the sweep's shared checker gets one for this target.
-  const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url), lookupByHash: url => SEASONAL.toshoHashRecord(url) })
+  const confirmExists = opts.confirmNyaaExists || appNyaaExistenceChecker()
   const deliveryLedger = {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
     isClaimed: () => false,
@@ -916,7 +926,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
   // Deletion safety: one existence check per nyaa torrent per sweep, shared by every target.
-  const confirmNyaaExists = createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url), lookupByHash: url => SEASONAL.toshoHashRecord(url) })
+  const confirmNyaaExists = appNyaaExistenceChecker()
 
   try {
     await ensureRelations()

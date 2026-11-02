@@ -7,6 +7,7 @@ import { connectReleaseIndex } from '../common/modules/seasonal/grab/releaseInde
 import { fallbackNyaaQuery, sameEpisodeRows, shiruSourceEnabled, shiruSourceItems, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
 import { extensionPoolRow, searchCandidatePool, pastNyaaFreshWindow, NYAA_FRESH_WINDOW_MS } from '../common/modules/seasonal/grab/candidatePool.js'
 import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
+import { createNyaaExistenceChecker, INDEX_EXISTENCE_MAX_AGE_S } from '../common/modules/seasonal/grab/nyaaExistence.js'
 
 let passed = 0
 async function ok (name, fn) {
@@ -104,6 +105,32 @@ try {
       downloads: -1, size: 0, date: '2026-11-01T00:00:00Z', trusted: true, remake: true }, 'ext/one')
     assert.deepEqual([row.trusted, row.remake, row.seeders, row.leechers, row.downloads, row.size, row.host, row.infoHash], [false, false, 4, null, null, '', 'extension:ext/one', hex('9')])
     assert.equal(extensionPoolRow({ title: 'no hash', hash: 'nope' }, 'ext/one'), null)
+  })
+
+  await ok('the deletion check takes the index\'s fresh check of the same listing, and asks nyaa itself otherwise', async () => {
+    const now = Date.parse('2026-11-03T01:00:00Z')
+    const item = { infoHash: hex('a'), nyaaUrl: 'https://nyaa.si/view/11', guid: 'https://nyaa.si/view/11', link: 'https://nyaa.si/download/11.torrent', kind: 'torrent', host: 'nyaa' }
+    const run = async (answer) => {
+      const asked = []
+      const check = createNyaaExistenceChecker({ request: async (url) => { asked.push(url); return { status: 200 } }, now: () => now,
+        indexExistence: async () => answer })
+      return { receipt: await check(item), asked: asked.length }
+    }
+    const fresh = new Date(now - 60_000).toISOString()
+    const present = await run({ btih: hex('a'), nyaa: 11, status: 'present', checkedAt: fresh, rechecked: false })
+    assert.deepEqual([present.receipt.verdict, present.receipt.vouchedBy, present.asked], ['exists', 'release-index', 0])
+    const deleted = await run({ btih: hex('a'), nyaa: 11, status: 'deleted', checkedAt: fresh, rechecked: false })
+    assert.deepEqual([deleted.receipt.verdict, deleted.asked], ['deleted', 0])
+    for (const [why, answer] of [
+      ['stale', { btih: hex('a'), nyaa: 11, status: 'present', checkedAt: fresh, stale: true, queued: true }],
+      ['too old', { btih: hex('a'), nyaa: 11, status: 'present', checkedAt: new Date(now - (INDEX_EXISTENCE_MAX_AGE_S + 1) * 1000).toISOString() }],
+      ['never checked', { btih: hex('a'), nyaa: 11, status: null, checkedAt: null, stale: true, queued: true }],
+      ['another listing', { btih: hex('a'), nyaa: 12, status: 'present', checkedAt: fresh }],
+      ['not served / unreachable', null]
+    ]) {
+      const r = await run(answer)
+      assert.deepEqual([r.receipt.vouchedBy, r.asked, r.receipt.verdict], [undefined, 1, 'exists'], why)
+    }
   })
 
   await ok('AutoGrab: a fresh episode whose fallback could not ask nyaa waits for the next poll; an older one takes Anime Tosho\'s rows', async () => {

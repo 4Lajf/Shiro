@@ -165,6 +165,28 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),
+    /**
+     * The index's check of a release's nyaa listing (`GET /releases/{btih}/existence?maxAge=`): `{ nyaa, status: 'present' |
+     * 'deleted' | null, checkedAt, stale? }`; a stale answer queues a recheck at the index. Null when the index does not serve
+     * the release or cannot be reached. Never rejects.
+     * @param {string} btih @param {number} [maxAgeSeconds]
+     */
+    async existence (btih, maxAgeSeconds = 600) {
+      const hash = String(btih || '').toLowerCase()
+      if (!/^[a-f0-9]{40}$/.test(hash)) return null
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetchImpl(`${base}/releases/${hash}/existence?maxAge=${Math.max(60, Math.floor(maxAgeSeconds))}`,
+          { signal: controller.signal, headers: { accept: 'application/json' } })
+        if (!res.ok) return null
+        return await res.json()
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
+    },
     /** The shared seeder counts of every answer in hand, as the modal's hand checks: `{ hash: { seeders, at } }`. */
     sharedSeederChecks () {
       /** @type {Record<string, { seeders: number, at: number }>} */

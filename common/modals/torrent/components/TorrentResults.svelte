@@ -1093,7 +1093,8 @@
   const ENRICH_MAX = 12
 
   /** nyaa's answer per listing, asked once per modal session (as one AutoGrab sweep does). */
-  const confirmNyaaExists = createNyaaExistenceChecker({ request: (url) => SEASONAL.nyaaExists(url) })
+  const confirmNyaaExists = createNyaaExistenceChecker({ request: (url) => SEASONAL.nyaaExists(url),
+    indexExistence: (hash, maxAge) => releaseIndexClient()?.existence(hash, maxAge) ?? Promise.resolve(null) })
   /**
    * Whether an Anime Tosho row makes the release trusted: the AutoGrab rule (listedTrust.js).
    * Listed by Anime Tosho, still on nyaa (a deleted or unanswered listing is not trusted), and
