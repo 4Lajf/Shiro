@@ -691,7 +691,9 @@
     if (errorsArray.some(msg => msg?.includes('sources configured') || msg?.includes('Sources are inactive'))) return { errors: errorsArray.map((message) => ({ message })), errorCardOnly: true }
     const emptyResult = (msg) => /found no results|no matching releases|none were usable/i.test(String(msg || ''))
     if ($status !== 'offline' && errorsArray.some(emptyResult) && (search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode)) {
-      return { errors: [ { message: `${anilistClient.title(search.media)} ${search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : ``} hasn't released yet! ${search?.media?.nextAiringEpisode?.timeUntilAiring ? `\n${search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `This episode` : `This movie`} will be released on ${new Date(Date.now() + search.media.nextAiringEpisode?.timeUntilAiring * 1000).toDateString()}` : ''}` }], errorCardOnly: true }
+      const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : 'It'
+      const airs = search?.media?.nextAiringEpisode?.timeUntilAiring ? new Date(Date.now() + search.media.nextAiringEpisode.timeUntilAiring * 1000).toDateString() : null
+      return { errors: [ { message: airs ? `${what} airs ${airs}.` : `${what} hasn't aired yet.` }], errorCardOnly: true }
     }
     // Empty-source replies → readable ErrorCard, not striped extension error rows
     if (errorsArray.length && errorsArray.every(emptyResult)) {
@@ -955,7 +957,7 @@
   async function scrapeRow (row) {
     const hash = scrapeableHash(row)
     if (!hash) {
-      toast.message('Cannot check seeders', { description: 'This release has no info hash to ask the trackers about.' })
+      toast.message('Cannot check seeders')
       return
     }
     await scrapeHashes([hash], scrapePool())
@@ -1058,17 +1060,6 @@
     queries = queryExtensions({ ...search })
   }
 
-  /**
-   * "a 2-minute ona" when AniList filled duration, "this ona" when it did not.
-   * @param {{ format?: string, duration?: number } | null | undefined} media
-   */
-  function officialPieceLabel (media) {
-    const format = String(media?.format || '').toLowerCase().replace('_', ' ') || 'piece'
-    const minutes = Number(media?.duration)
-    if (Number.isFinite(minutes) && minutes > 0) return `a ${minutes}-minute ${format}`
-    return `this ${format}`
-  }
-
   // What the list is currently pinning to the top, and why. Recomputed on every write to
   // the affinity store so the button disappears the moment the preference is cleared.
   $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
@@ -1089,13 +1080,9 @@
     const had = clearGroup(search?.media?.id)
     if (!had) return
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
-    if (pinned) {
-      toast.message('Learned group cleared', {
-        description: `Fix the search still pins ${pinned} for this show — remove it there to rank on quality alone.`
-      })
-    } else {
-      toast.success('Group preference reset', { description: 'From the next search, ranking uses quality and seeders only.' })
-    }
+    // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
+    if (pinned) toast.message(`${pinned} is still pinned in Fix the search`)
+    else toast.success('Group reset')
   }
 
   /** Which search the last enrichment pass ran for, so it runs once per result set. */
@@ -1258,9 +1245,7 @@
   /** @param {import('../../../../extensions').TorrentResult} result */
   function play (result) {
     if (result?.usenetUnconfigured || (result?.kind === 'nzb' && !$settings.seasonal?.usenet?.enabled)) {
-      toast.warning('Usenet not configured', {
-        description: 'Enable Seasonal → Usenet archives and set a download client to use NZB results.'
-      })
+      usenetNotSetUp()
       return
     }
     if (result?.kind === 'nzb') {
@@ -1293,16 +1278,14 @@
   function queue (result, route = routeOf(result)) {
     if (route === 'nzb' && result?.kind !== 'nzb') {
       if (!usenetConfigured) {
-        toast.warning('Usenet not set up', { description: 'Set up Usenet under Settings → Seasonal → Usenet to download over NZB.' })
+        usenetNotSetUp()
         return
       }
       queueNzb(result)
       return
     }
     if (result?.usenetUnconfigured || (result?.kind === 'nzb' && !$settings.seasonal?.usenet?.enabled)) {
-      toast.warning('Usenet not configured', {
-        description: 'Enable Seasonal → Usenet archives and set a download client to use NZB results.'
-      })
+      usenetNotSetUp()
       return
     }
     if (result?.kind === 'nzb') {
@@ -1319,14 +1302,19 @@
     close()
   }
 
+  /** One toast for every NZB action without a Usenet setup. */
+  function usenetNotSetUp () {
+    toast.warning("Usenet isn't set up", { description: 'Settings → Seasonal → Usenet' })
+  }
+
   /** Why a direct download could not finish, in words a user can act on. */
   const DIRECT_FAILURE = {
-    no_provider: 'Shiru has no Usenet provider account to download from.',
-    needs_extraction: 'This release is packed in an archive, which has to be extracted.',
-    incomplete: 'Parts of this release are missing from the provider and need repairing.',
-    corrupt: 'A part of this release failed its checksum and needs repairing.',
-    bad_nzb: 'This NZB could not be read.',
-    transport: 'The connection to the Usenet provider failed.'
+    no_provider: 'No Usenet provider is set up.',
+    needs_extraction: 'This release is packed in an archive.',
+    incomplete: 'Part of this release is missing.',
+    corrupt: 'Part of this release is damaged.',
+    bad_nzb: "This NZB couldn't be read.",
+    transport: "Couldn't reach the Usenet provider."
   }
 
   /**
@@ -1345,7 +1333,7 @@
 
     let direct = { ok: false, reason: 'no_provider' }
     if (usenet.provider?.host) {
-      toast.message('Direct download started', { description: 'Fetching from your Usenet provider…' })
+      toast.message('Direct download started')
       try {
         direct = await SEASONAL.downloadNzbDirect({
           nzbUrl,
@@ -1358,7 +1346,7 @@
       }
       if (direct?.ok) {
         rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-        toast.success('Downloaded', { description: 'Direct from Usenet — no seeders needed.' })
+        toast.success('Downloaded')
         close()
         return
       }
@@ -1378,14 +1366,14 @@
           name: result.title
         })
         if (res?.ok) {
-          toast.success('NZB queued', { description: 'Sent to your Usenet download client' })
+          toast.success('NZB queued')
           close()
           return
         }
-        toast.error('Usenet enqueue failed', { description: res?.error || 'Check SABnzbd / NZBGet settings' })
+        toast.error("Download couldn't start", { description: res?.error || undefined })
         return
       } catch (e) {
-        toast.error('Usenet enqueue failed', { description: e?.message || String(e) })
+        toast.error("Download couldn't start", { description: e?.message || String(e) })
         return
       }
     }
@@ -1399,9 +1387,8 @@
     }
     const fallback = (lookup || []).find((r) => r.kind !== 'nzb' && aliveRank(r) > 0)
     if (fallback) {
-      toast.warning('Direct download unavailable', {
-        description: `${DIRECT_FAILURE[directFailure.reason] || 'It could not be downloaded.'} Falling back to a torrent.`
-      })
+      // The torrent closes the modal, so its notice is never seen: short feedback instead.
+      toast.message('Playing a torrent instead')
       play(fallback)
     }
   }
@@ -1532,9 +1519,9 @@
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder='Filter torrents by text, or manually specify one by pasting a magnet link or torrent file' bind:value={searchText} />
+        placeholder='Filter, or paste a magnet link' bind:value={searchText} />
       <div class='position-absolute right-0 h-full d-flex'>
-        <NestedDropdown direction='left' panelHeightPadding={6.5} title='More Filters' alignStart={true} {containerEl} items={[
+        <NestedDropdown direction='left' panelHeightPadding={6.5} title='Options' alignStart={true} {containerEl} items={[
             {
               icon: Paintbrush,
               label: 'Auto-Scrape Results',
@@ -1553,7 +1540,7 @@
               })),
             }
           ]}>
-          <button type='button' class='options h-full bg-transparent shadow-none border-0 pointer p-0 pr-10 muted d-flex align-items-center' title='More Options'>
+          <button type='button' class='options h-full bg-transparent shadow-none border-0 pointer p-0 pr-10 muted d-flex align-items-center' title='Options'>
             <EllipsisVertical size='2rem' />
           </button>
         </NestedDropdown>
@@ -1561,7 +1548,7 @@
     </div>
     <div class='toolbar-row d-flex flex-wrap align-items-center mt-10'>
       <div class='d-flex align-items-center flex-shrink-0'>
-        <div class='d-flex align-items-center mr-5' title='Toggle Autoplay'>
+        <div class='d-flex align-items-center mr-5'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
           <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
@@ -1595,13 +1582,13 @@
         {#if learnedGroup}
           <div
             class='d-flex align-items-center mr-5'
-            use:hoverTip={`${groupPref?.group} is listed first. Click to reset.`}
+            use:hoverTip={`Reset ${groupPref?.group}`}
           >
             <button
               type='button'
               class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0'
               use:click={resetGroupPreference}
-              aria-label='Reset remembered release group'
+              aria-label='Reset group'
             >
               <RotateCcw size='1.8rem' />
             </button>
@@ -1617,7 +1604,7 @@
         <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Refresh Search Results'>
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}><RefreshCw size='1.8rem' class={!$results?.resolved ? 'spinning' : ''} /></button>
         </div>
-        <div class='d-flex align-items-center pr-5 position-relative' title='Sorting Preference'>
+        <div class='d-flex align-items-center pr-5 position-relative'>
           <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <NestedDropdown direction='left' panelHeightPadding={6.5} title='Sort' alignStart={true} {containerEl} items={sortMenuItems}>
             <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
@@ -1625,7 +1612,7 @@
             </button>
           </NestedDropdown>
         </div>
-        <div class='d-flex align-items-center position-relative' title='Video Quality'>
+        <div class='d-flex align-items-center position-relative'>
           <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <NestedDropdown direction='left' panelHeightPadding={6.5} title='Quality' alignStart={true} {containerEl} items={qualityMenuItems}>
             <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
@@ -1647,9 +1634,8 @@
             Direct download unavailable
           </div>
           <div class='text-white-50'>
-            {DIRECT_FAILURE[directFailure.reason] || 'This release could not be downloaded directly.'}
-            A Usenet download client such as SABnzbd or NZBGet can repair and extract it &mdash;
-            set one up under <strong>Seasonal &rarr; Usenet</strong>.
+            {DIRECT_FAILURE[directFailure.reason] || "This release couldn't be downloaded directly."}
+            Set up a client in Settings &rarr; Seasonal.
           </div>
         </div>
         <a
@@ -1667,16 +1653,10 @@
       <div class='extended-cta mb-15 px-15 py-12 rounded-3'>
         <div class='d-flex flex-column flex-sm-row align-items-sm-center'>
           <div class='flex-grow-1 text-white font-size-14 mb-10 mb-sm-0 mr-sm-15'>
-            <div class='font-weight-bold mb-5'>Published officially, never released</div>
-            <div class='text-white-50'>
-              Nothing is indexed for this &mdash; {officialPieceLabel(search?.media)}
-              is usually put out on the studio's own {officialUploadIsLinkOut ? 'platform' : 'channel'} rather than ripped.
-              {#if officialUploadIsLinkOut}
-                AniList links an official {officialUpload.label} page. It opens in your browser &mdash; Shiru can't play it here.
-              {:else}
-                AniList links an official YouTube video for it.
-              {/if}
-            </div>
+            <div class='font-weight-bold' class:mb-5={officialUploadIsLinkOut}>Official upload only</div>
+            {#if officialUploadIsLinkOut}
+              <div class='text-white-50'>Opens in your browser.</div>
+            {/if}
           </div>
           {#if officialUploadIsLinkOut}
             <button
@@ -1734,7 +1714,7 @@
         <MonitorCog size='1.6rem' class='mr-10 flex-shrink-0' />
         <span>
           {resolutionView.matched ? `Only ${resolutionView.matched}` : 'No'} release{resolutionView.matched === 1 ? '' : 's'} at {resolutionView.wanted}p &mdash;
-          showing all resolutions, {resolutionView.wanted}p first.
+          showing all resolutions.
         </span>
       </div>
     {/if}
@@ -1742,7 +1722,7 @@
       <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' title={privateCopies.map((r) => r.name).filter(Boolean).join('\n')}>
         <Lock size='1.6rem' class='mr-10 flex-shrink-0' />
         <span class='text-truncate'>
-          {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}. Shiru never downloads from private trackers.
+          {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}.
         </span>
       </div>
     {/if}
@@ -1776,20 +1756,14 @@
       <div class='fold-bar fold-unmeasured mb-5 bd-highlight h-40 w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden bg-dark'>
         <span class='ml-20 text-left text-truncate'>{lookupUnmeasured.length} Seeders not confirmed &mdash; check manually</span>
       </div>
-      <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        Releases whose files AutoGrab verified, or that a source proves, but whose seeders no tracker could count. They may still have seeds: check each one before downloading.
-      </p>
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
           <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-          <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
-            <button type='button' class='btn btn-sm mr-10' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
-            {#if result.seedersCheckedAt}
-              <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? 0} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
-            {:else}
-              <span>Not checked yet</span>
-            {/if}
-          </div>
+          {#if result.seedersCheckedAt}
+            <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
+              <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
+            </div>
+          {/if}
         </div>
       {/each}
     {/if}
@@ -1797,7 +1771,7 @@
       {#if !usenetConfigured}
         <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
         <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
-          <span class='mr-10'>Usenet isn't set up yet, so these can't be downloaded.</span>
+          <span class='mr-10'>Usenet isn't set up.</span>
           <button type='button' class='btn btn-sm' use:click={openUsenetSettings}>Set up Usenet</button>
         </div>
       {/if}
@@ -1809,19 +1783,15 @@
         {/if}
       {/each}
     {:else if tab === 'foreign'}
-      <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        {#if queryResults?.results?.length}
-          These look like they have no English subtitles. Check the language before downloading.
-        {:else}
-          No English release was found for this episode. These are in another language or raw.
-        {/if}
-      </p>
+      {#if !queryResults?.results?.length}
+        <p class='section-note text-muted font-size-12 px-20 mb-10'>No English release found.</p>
+      {/if}
       {#each filterResults(lookupForeign, searchText) as result}
-        <TorrentCard {result} reason={{ badge: result.languageLabel || 'Not English' }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+        <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'possible'}
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        These might not be this episode, and AutoGrab never downloads them. Check before downloading.
+        AutoGrab skips these.
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
@@ -1882,14 +1852,12 @@
           <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
           These open in your browser
         </div>
-        <div class='text-white-50'>
-          They are hosted by third parties, not by Shiru. Expect adverts, and be wary of fake download buttons and anything asking you to install software or sign in. Shiru does not check these files and is not responsible for what you download from them.
-        </div>
+        <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
       {#if mirrorsLoading}
         <p class='text-white-50 font-size-13'>Looking for mirrors&hellip;</p>
       {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>No mirrors found for this release.</p>
+        <p class='text-white-50 font-size-13'>No mirrors found.</p>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}
