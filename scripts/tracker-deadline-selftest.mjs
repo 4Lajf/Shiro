@@ -165,8 +165,8 @@ const httpImpl = async () => { throw new Error('ECONNREFUSED') }
   assert.equal(SCRAPE_TRACKER_RETIREMENTS, 2)
   assert.deepEqual([...scrapeTrackerAllowlistAt(SCRAPE_TRACKER_RETIREMENTS)], [...PUBLIC_SCRAPE_TRACKERS].sort())
   assert.deepEqual([...scrapeTrackerAllowlistAt(0)], [...PUBLIC_SCRAPE_TRACKERS, NEKOBT, ...V78].sort())
-  const anidexOnly = new Uint8Array(bencode.encode({ announce: V78[0], 'announce-list': [[V78[0]], ['http://tracker.publicbt.com/announce']],
-    info: { name: 'Anidex Only - 01.mkv', 'piece length': 16384, pieces: Buffer.alloc(20), length: 1, private: 1 } }))
+  const info = { name: 'Anidex Only - 01.mkv', 'piece length': 16384, pieces: Buffer.alloc(20), length: 1, private: 1 }
+  const anidexOnly = new Uint8Array(bencode.encode({ announce: V78[0], 'announce-list': [[V78[0]], ['http://tracker.publicbt.com/announce']], info }))
   assert.equal(scrape.privateTrackerOnly(anidexOnly), true)
   assert.deepEqual([0, 1, 2].map(k => scrape.privateTrackerOnly(anidexOnly, { allowlist: scrapeTrackerAllowlistAt(k) })), [false, false, true])
   const freshPublic = await fetchPublicScrape([hash], { clientTrackers: [OPENTRACKR, STEALTH, retired], udpImpl: udpImpl(null), httpImpl, health: null })

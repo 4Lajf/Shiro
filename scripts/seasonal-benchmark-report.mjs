@@ -5763,9 +5763,8 @@ async function replayTorrentEvidence (progressDir, fileRecord) {
   // public tracker retired later was not private-only to the walk that recorded it (the profile's `scrapeTrackerRetirements`).
   const privateTrackerOnlyAt = Array.from({ length: SCRAPE_TRACKER_RETIREMENTS + 1 },
     (_, retirements) => privateTrackerOnly(bytes, { allowlist: scrapeTrackerAllowlistAt(retirements) }))
-  const privateOnly = privateTrackerOnlyAt.at(-1)
-  return { ok: true, privateTrackerOnly: privateOnly, privateTrackerOnlyAt,
-    ...(privateTrackerOnlyAt.some(Boolean) ? { privatePayload: new Uint8Array(bytes) } : {}) }
+  const evidence = { ok: true, privateTrackerOnly: privateTrackerOnlyAt.at(-1), privateTrackerOnlyAt }
+  return privateTrackerOnlyAt.some(Boolean) ? { ...evidence, privatePayload: new Uint8Array(bytes) } : evidence
 }
 
 function metadataUrlKey (value) {
