@@ -9,7 +9,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, isMultiEpisode, prologueFirstKey, serialFormat, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, filmTypography, targetInstallment, ownDeclaredSeason, ownSpelling, releaseTypeset, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, spacedLeaf } from './aliasOwnership.js'
+import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, spacedLeaf, seasonPartPriorEpisodes } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -577,7 +577,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Passing the wanted episodes lets the title gate discount "- 05" and judge a leftover digit as a sequel marker instead ("Steins;Gate
   // 0" for a Steins;Gate target). Without them it can only weigh word-shaped markers, since every episode number would otherwise look
   // like one.
-  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode].map(Number).filter((n) => n > 0)
+  // A later part's number within its season (`seasonPartPriorEpisodes`: `Beastars Final Season - 13 ~ 24` for Part 2's key 1) is one
+  // of them too: the part gate's span and continuous waivers read it.
+  const partPrior = seasonPartPriorEpisodes(target)
+  const wantedEpisodes = [target.nextEpisode, target.absoluteEpisode, target.tvSlotEpisode, target.episode, partPrior ? partPrior + seasonEp : null]
+    .map(Number).filter((n) => n > 0)
   // The related works' own titles, for a line named by one as written (`releaseNamesCourNativePart`); not a work of
   // another year than one the line states (`Hataraku Maou-sama!! (2023)`), nor a prequel whose count the line's number
   // runs past (`Bleach - Thousand-Year Blood War - 014` for the second part).
@@ -1283,6 +1287,9 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     const chain = Number(countsOn(target))
     if (chain > 0 && Number.isFinite(seasonEp) && ep - chain === seasonEp && ep > Number(target.episodes) && Number(target.mappedEpisode) > 0 &&
         !(abs > 0 && abs !== ep)) return { ok: true, episode: seasonEp }
+    // A later part's number within its season, the earlier part's count on (`seasonPartPriorEpisodes`: `Beastars Final Season - 13` for
+    // Part 2's key 1 after Part 1's twelve): no key of the earlier part is numbered so.
+    if (partPrior && Number.isFinite(seasonEp) && ep - partPrior === seasonEp) return { ok: true, episode: seasonEp }
     // Same argument as the season gate: a single-entry work has one thing in it, so `seasonEp` is a placeholder 1 and the number on the
     // release belongs to the franchise's numbering, not to this entry. `S13E00` is how a bonus film is filed next to its parent series,
     // not a claim to be episode 0 of something we wanted.
@@ -1313,6 +1320,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // Episode range (batch): accept if target ep falls inside For installment films, also accept when the range covers absoluteEpisode
   // (`Movie 1-6` for Quon 3) even though nextEpisode is always 1.
   if (episodeFieldCoversTarget(seasonEp, allowed, epField)) return accept(epField.lo || 0)
+  // A later part's run within its season (`Beastars Final Season - 13 ~ 24`, `seasonPartPriorEpisodes`).
+  if (partPrior && Number.isFinite(seasonEp) && fieldCovers(epField, partPrior + seasonEp)) return accept(epField.lo || 0)
   if (Number(target.latestAired) <= 1 && abs > 0 && fieldCovers(epField, abs)) return accept()
   return { ok: false, reason: 'wrong_episode' }
 }

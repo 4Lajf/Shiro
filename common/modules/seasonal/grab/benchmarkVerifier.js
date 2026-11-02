@@ -22,7 +22,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, prologueOutsideCount, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, ownTitleList, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, ownTitleList, seasonPartPriorEpisodes, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -1134,7 +1134,7 @@ function targetAliases (target) {
     const [r, c] = [canonicalTitle(title), canonicalTitle(name)]
     return r.base.startsWith(c.base) && (r.base !== c.base || (r.season === c.season && !r.formatted))
   }))
-  for (const title of [...ownMainTitles(target), ...titleOpenings(target), ...spelled]) {
+  for (const title of [...ownMainTitles(target), ...titleOpenings(target), ...spelled, ...ampersandSpellings(raw)]) {
     const key = foldAlnum(title)
     if (key.length < 4 || seen.has(key)) continue
     seen.add(key)
@@ -1142,6 +1142,21 @@ function targetAliases (target) {
     out.push({ title, key, body, bodyKey: foldAlnum(body), strong: true, bodyStrong: foldAlnum(body).length >= 4, derived: true })
   }
   return out
+}
+
+/**
+ * An own title with a word another own title glues with `&` (`XY&Z` of `Pocket Monsters XY&Z`) written joined (`Pokémon XYZ`),
+ * spelled with the glyph (`Pokémon XY&Z`): the same name, which folds apart because `&` reads `and`.
+ * @param {string[]} titles
+ */
+function ampersandSpellings (titles) {
+  const glued = new Map()
+  for (const title of titles) {
+    for (const m of String(title || '').matchAll(/(?<![\p{L}\p{N}])([\p{L}\p{N}]+)&([\p{L}\p{N}]+)(?![\p{L}\p{N}&])/gu)) glued.set(foldAlnum(m[1] + m[2]), m[0])
+  }
+  if (!glued.size) return []
+  return titles.map((title) => String(title || '').replace(/[\p{L}\p{N}]+/gu, (word) => glued.get(foldAlnum(word)) ?? word))
+    .filter((spelled, i) => spelled !== String(titles[i] || ''))
 }
 
 /**
@@ -3707,14 +3722,15 @@ function consecutiveRunOffset (target, numbers, paths) {
 }
 
 /**
- * The offsets under which `numbers` are the target's run (`packNumberingOffsets`). Where AniList counts a prologue TVDB
+ * The offsets under which `numbers` are the target's run (`packNumberingOffsets`), a later part's season numbering on from the
+ * earlier part (`seasonPartPriorEpisodes`) among them. Where AniList counts a prologue TVDB
  * files as a special (`prologueNumbered`), groups number from that prologue's `00`, one below AniList: a folder
  * holding a `00` file numbers so, and one that fits both counts is read so too.
  */
 function solvePackNumbers (target, numbers, wanted, zero = false) {
   const own = Number(target?.episodes) > 0 ? Number(target.episodes) : Infinity
   const prologue = prologueNumbered(target)
-  const offsets = new Set([...(prologue ? [-1] : []), 0, continuousPriorEpisodes(target),
+  const offsets = new Set([...(prologue ? [-1] : []), 0, continuousPriorEpisodes(target), seasonPartPriorEpisodes(target),
     ...[target?.absoluteEpisode, target?.mappedEpisode].map((value) => Number(value) - wanted)].filter((offset) => Number.isInteger(offset) && offset >= (prologue ? -1 : 0)))
   const fits = [...offsets].filter((offset) => !numbers.some((n) => n <= offset) && !(prologue && zero && offset >= 0)).map((offset) => {
     const above = numbers.filter((n) => n > offset + own).length

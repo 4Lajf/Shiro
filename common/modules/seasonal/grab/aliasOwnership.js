@@ -437,6 +437,26 @@ export function prequelNumberingContinues (target, relation, episode, statedSeas
   return !(count > 0 && stated > count)
 }
 
+/**
+ * The earlier part's episode count a later part of one season numbers on from, within that season (`Record.of.Ragnarok.S02E11`
+ * for `Shuumatsu no Valkyrie II Part 2`'s key 1 after the ten-episode `Shuumatsu no Valkyrie II`; `Beastars Final Season - 13 ~ 24`
+ * for `BEASTARS FINAL SEASON Part 2` after Part 1's twelve): the target is part P (its part hint, else its title's, English
+ * title's or first search title's part), its one serial prequel of known length is the same season of the same name with no part or part P-1 (an own name
+ * and a prequel name share base and season), it is no extra, and ani.zip maps the key to no number of its own. Null otherwise.
+ * @param {any} target
+ * @returns {number | null}
+ */
+export function seasonPartPriorEpisodes (target) {
+  const part = Number(target?.partHint) > 0 ? Number(target.partHint)
+    : [target?.title, target?.english, target?.rawSearchTitles?.[0]].map((title) => canonicalTitle(title || '').part).find((n) => n > 0) ?? null
+  const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+  const count = Number(prequels[0]?.episodes)
+  if (!(part > 1) || prequels.length !== 1 || !(count > 0) || !serialFormat(target) || Number(target?.mappedEpisode) > 0) return null
+  const own = [target?.title, target?.english, ...ownTitleList(target)].filter(Boolean).map(canonicalTitle).filter((c) => c.base && c.part === part)
+  const earlier = titlesOf(prequels[0]).map(canonicalTitle).filter((c) => c.base && (c.part == null || c.part === part - 1))
+  return own.some((o) => earlier.some((e) => e.base === o.base && e.season === o.season)) ? count : null
+}
+
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
 /** The target's own titles: its search titles, then its catalog titles. */
 export const ownTitleList = (target) => [...(target?.rawSearchTitles || []), ...titlesOf(target)]

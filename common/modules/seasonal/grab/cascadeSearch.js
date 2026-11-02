@@ -13,7 +13,8 @@ import { buildSearchQueries } from './searchQueries.js'
 import { pickAcceptableRelease, hasAcceptableRelease } from './pick.js'
 import { searchTargetOf } from './catalogAliases.js'
 import { groupLadder } from './filters.js'
-import { allowedSearchEpisodes, preferredSearchEpisode } from './episodeMapping.js'
+import { allowedSearchEpisodes, preferredSearchEpisode, relatedOf, serialFormat, serialPrequel } from './episodeMapping.js'
+import { canonicalTitle } from './aliasOwnership.js'
 import { collectDeadTorrentHashes } from './hashRematch.js'
 import { fansubGroupsForShow, isFansubGroup } from './fansubTier.js'
 import { buildLanguageFallbackQueries } from './baselineOrSearch.js'
@@ -1163,6 +1164,20 @@ export function markEpisodeAddressed (items, target, episode) {
 export { animetoshoTorznabRequest }
 
 /**
+ * Whether AnimeTosho's title vote for a series installment can land on an earlier one: the searched title's name, its season and
+ * part words aside, is a direct serial prequel's (`Shuumatsu no Valkyrie II Part 2` after `Shuumatsu no Valkyrie II`). The search
+ * matches that name in the earlier works' rows too, and the majority filing it reads off them is the first season's aid (15932 for
+ * Valkyrie), not this part's: learning it would refuse this part's own releases as another work's. The rows stay leads.
+ * @param {import('./types.js').GrabTarget} target
+ * @param {string} title
+ */
+export function titleVoteReachesPrequel (target, title) {
+  const base = canonicalTitle(title).base
+  return !!base && serialFormat(target) &&
+    relatedOf(target).some((relation) => serialPrequel(relation) && (relation.titles || []).some((name) => canonicalTitle(name).base === base))
+}
+
+/**
  * AnimeTosho's title route, asked once both id routes came back empty.
  *
  * The first request names the episode, the way it always has. When that finds nothing, one
@@ -1176,7 +1191,8 @@ export { animetoshoTorznabRequest }
  *
  * Only the episode-qualified answer may teach the target an AniDB id. A series-wide title
  * search is exactly where a related entry's id wins the vote, and writing that into the
- * target would send every id-addressed host after the wrong work.
+ * target would send every id-addressed host after the wrong work. So is a later installment's
+ * search by a name its prequel shares (`titleVoteReachesPrequel`), episode or not.
  *
  * @param {import('./types.js').GrabTarget} target
  * @param {number | undefined} ep
@@ -1193,7 +1209,7 @@ export async function fetchAnimetoshoTitleRoute (target, ep, opts = {}) {
   // the id path. Recording it means the hosts that were skipped for want of an aid can
   // use it, rather than each rediscovering the mapping ani.zip did not have. It stays marked as learned: it is AnimeTosho's
   // own filing of rows bearing the target's title, which for an extra may be its parent's work (`readCatalogReference`).
-  if (byTitle?.anidbAid && !target.anidbAid) {
+  if (byTitle?.anidbAid && !target.anidbAid && !titleVoteReachesPrequel(target, title)) {
     target.anidbAid = byTitle.anidbAid
     target.anidbAidLearned = true
   }
@@ -2205,6 +2221,36 @@ async function fetchTracker (target, ctx, trackerOpts) {
         break
       } catch (e) {
         debug('sukebei escalation failed', spec.role, e)
+      }
+    }
+  }
+
+  // Nyaa escalation, the mirror. A show AniList tags Hentai is routed to sukebei alone, and the same community tag sits on works nyaa
+  // carries and sukebei does not (a boys'-love or ecchi OVA: every sukebei search for `Yarichin☆Bitch-bu` returns nothing, while nyaa
+  // holds `[YS] Yarichin Bitchi-bu/Yarichin Bitch Club OVA 1+2`). The same questions, asked of nyaa's whole anime category once every
+  // sukebei query has come back with nothing acceptable: the titles-only one first (`or_bare`), since a work found this way is mostly
+  // a finished OVA whose releases are batches stating no episode.
+  if (!acceptable && trackerOpts.domain === 'sukebei.nyaa.si' && SUKEBEI_ESCALATION_FORMATS.has(String(target.format || '').toUpperCase())) {
+    const bareFirst = [specs.find((spec) => spec.role === 'or_bare' || spec.role === 'bare_stem'), ...specs]
+      .filter((spec, index, all) => spec && all.indexOf(spec) === index)
+    for (const spec of bareFirst.slice(0, SUKEBEI_ESCALATION_MAX_QUERIES)) {
+      if (gap) await pacingOf(ctx).sleep(gap)
+      if (halted()) break
+      try {
+        const rows = await ask('searchNyaa', spec.q, { ...rssOpts, domain: 'nyaa.si', category: '1_0' }, `nyaa_${spec.role}`)
+        if (!rows?.length) continue
+        const seen = new Set(merged.map((it) => it.infoHash || it.guid || it.title))
+        const fresh = rows
+          .filter((it) => !seen.has(it.infoHash || it.guid || it.title))
+          .map((it) => ({ ...it, host: 'nyaa' }))
+        if (!fresh.length) continue
+        console.log(`[cascade] nyaa escalation role=${spec.role} → ${fresh.length} row(s)`)
+        queryHits.push({ q: spec.q, role: `nyaa_${spec.role}`, count: fresh.length })
+        merged = mergeByHash(merged, fresh)
+        publishPartial()
+        break
+      } catch (e) {
+        debug('nyaa escalation failed', spec.role, e)
       }
     }
   }
