@@ -480,6 +480,12 @@ check('Finding: an alive over-size candidate plus an in-band copy measured dead 
   // Control: the same over-size row on its own is the same verdict.
   const alone = verdictOf(noPickProbe('over_size_band', { skips: [{ reason: 'over_size_band', hash: H('a') }] }))
   assert.deepEqual([alone.state, alone.group], [STATE.NOT_PASS, 'insufficient_evidence'])
+  // Where size only orders (v34 onward), the row above the ceiling was skipped for want of proof: never labelled a size refusal.
+  probe.productionSelection.policy = 'all_content_verified_selection_v76'
+  const ordered = verdictOf(probe)
+  assert.deepEqual([ordered.state, ordered.reason, ordered.group], [STATE.NOT_PASS, 'oversized_unproven', 'insufficient_evidence'])
+  assert.equal(verdictLabel('oversized_unproven'), 'Pack\'s files don\'t prove this episode')
+  assert.ok(!/size/i.test(verdictLabel('oversized_unproven')), 'size is never the reason')
 })
 
 check('Finding: a multi-season batch over the ceiling plus a dead single is never UNREACHABLE', () => {
