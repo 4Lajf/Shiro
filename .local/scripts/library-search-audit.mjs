@@ -233,8 +233,11 @@ function strictShowVariables () {
   if (!variables) ctx.state.set('probe', variables = { nextTorrentMetadataRequestAt: 0 })
   return variables
 }
-const { cascadeSearch, resetHostBreakers } = await import('../../common/modules/seasonal/grab/cascadeSearch.js')
-const { cascadeNyaaUnavailable } = await import('../../common/modules/seasonal/grab/nyaaRetry.js')
+// The app's own search (cascadeSearch.js) is gone (owner 2026-11-02: the built-in Shiru source, the release index first,
+// replaced it). A probe run that re-executes it fails at once; the harness's other parts and selftests still load.
+const cascadeSearch = async () => { throw new Error('cascadeSearch was removed from the app (owner 2026-11-02)') }
+const resetHostBreakers = () => {}
+const { nyaaUnavailable: cascadeNyaaUnavailable } = await import('../../common/modules/seasonal/grab/nyaaRetry.js')
 const { selectVerifiedRelease } = await import('../../common/modules/seasonal/grab/verifiedSelection.js')
 // The benchmark's release-index proof source (releaseIndexProof.js): a local snapshot of the index's tier 1-2 answers per
 // (AniList id, episode), named by SHIRU_RELEASE_INDEX_SNAPSHOT. The app connects the hosted index API there instead.
@@ -7954,12 +7957,9 @@ const BENCHMARK_COMMON_SOURCE_FILES = [
   'common/modules/seasonal/grab/verifiedSelection.js',
   'common/modules/seasonal/grab/candidateInspection.js',
   'common/modules/seasonal/grab/mergeByHash.js',
-  'common/modules/seasonal/grab/cascadeSearch.js',
   'common/modules/seasonal/grab/client.js',
   'common/modules/seasonal/grab/workQueue.js',
   'common/modules/seasonal/grab/relations.js',
-  'common/modules/seasonal/grab/searchQueries.js',
-  'common/modules/seasonal/grab/simpleSearchQueries.js',
   'common/modules/seasonal/grab/nsfwHosts.js',
   'common/modules/seasonal/grab/hashRematch.js',
   'common/modules/seasonal/grab/fansubTier.js',

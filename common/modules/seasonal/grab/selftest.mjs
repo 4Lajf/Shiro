@@ -154,8 +154,6 @@ import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode
 import {
   createBaselineTitles,
   pickTitlesForOr,
-  anchoredEpisodePhrases,
-  parentSeasonTitles,
   extrasParentTitles,
   extrasKindFromTitles,
   releaseMatchesExtrasKind,
@@ -3217,24 +3215,6 @@ ok('spellings that tokenise differently all reach the query', () => {
   assert.ok(!stacked.some((t) => /S2nd/i.test(t)), String(stacked))
 })
 
-ok('a three-letter title still produces a query', () => {
-  // The length gate dropped anything under four characters, so a show whose only title
-  // is three letters produced *no* Nyaa query at all and audited as `no_index_hits`
-  // while Erai-raws was carrying it. Bare they are hopeless — a one-word phrase is
-  // prefix-matched, and `"BEM"` returns 75 rows of ABEMA WEB-DLs — but the episode
-  // anchor makes them exact, and `"BEM - 01"` is the release.
-  for (const title of ['BEM', 'Gyo', 'pet']) {
-    assert.deepEqual(createBaselineTitles([title]), [title])
-    assert.deepEqual(pickTitlesForOr(createBaselineTitles([title]), 10), [title])
-  }
-  const anchored = anchoredEpisodePhrases(['BEM'], [1], 1)
-  assert.ok(anchored.includes('"BEM - 01"'), String(anchored))
-  // Two characters keep the old behaviour: still match-only, never a bare query.
-  assert.deepEqual(createBaselineTitles(['K']), ['K'])
-  // …and a real alternative still wins the slot over the short form.
-  assert.ok(!pickTitlesForOr(createBaselineTitles(['Gyo', 'GYO: Tokyo Fish Attack']), 10).includes('Gyo'))
-})
-
 ok("a franchise entry keeps its own name, not just the franchise's", () => {
   // ani.zip writes franchise members as `Franchise: Entry`, and both the compound-suffix
   // and word-fragment guards read the entry's name as a crumb carved out of the longer
@@ -4397,22 +4377,6 @@ ok('the title budget covers distinct names before spellings of one name', () => 
     picked.some((t) => /Isekai Ittara Honki Dasu/i.test(t)),
     `romaji crowded out: ${picked}`
   )
-})
-
-await okAsync('a split cour has its parent season spelling', async () => {
-  // Most groups never split the cour: AniList's "Part 2 episode 1" ships as
-  // "Mushoku Tensei S2 - 13" and "Mahoutsukai no Yome S2 - 24", counting straight
-  // through the season. No Part-2 spelling matches those, so whole groups
-  // (SubsPlease, ASW) were invisible on exactly the shows AniList splits.
-  const parents = parentSeasonTitles(
-    ['Mushoku Tensei: Jobless Reincarnation Season 2 Part 2', 'Mahoutsukai no Yome SEASON 2 Part 2'],
-    2
-  )
-  assert.ok(parents.includes('Mushoku Tensei S2'), String(parents))
-  assert.ok(parents.includes('Mahoutsukai no Yome S2'), String(parents))
-  // Season-marked, so the unmarked-sequel-head rule has nothing to drop.
-  assert.ok(parents.every((t) => /\bS\d|Season \d/i.test(t)), String(parents))
-  assert.deepEqual(parentSeasonTitles(['Some Show'], 1), [])
 })
 
 await okAsync('a Cour/Part ordinal is not an episode number', async () => {

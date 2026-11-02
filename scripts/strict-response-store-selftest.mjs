@@ -19,9 +19,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 import bencode from 'bencode'
 
 const realNow = Date.now.bind(Date)
@@ -39,13 +37,7 @@ const { servedRetryPolicy, servedRequestIssue, answerDrivenTraceIssues, outOfRun
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
 const { fetchSeederScrape } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
-const { SEASONAL } = await import('../common/modules/bridge.js')
-const { cascadeSearch, resetHostBreakers } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 
-const SELF = fileURLToPath(import.meta.url)
-const CHILD_ENV = 'STRICT_RESPONSE_STORE_SELFTEST_CHILD'
-
-const sha1 = text => createHash('sha1').update(String(text)).digest('hex')
 const rssItem = ({ title, id, hash, seeders = 10 }) => `<item>
 <title>${title}</title>
 <link>https://nyaa.si/download/${id}.torrent</link>
@@ -75,95 +67,6 @@ const hang = (signal) => new Promise((_resolve, reject) => {
 })
 
 // ---------------------------------------------------------------- the answer-driven cascade row
-
-/**
- * Fixed ANSWERS per URL, random TIMING per attempt (429, 503, hangs, latency), as in the R3
- * harness of strict-transport-v11-selftest. `onAnswer` sees every 2xx/4xx the network gives.
- */
-function flakyNetwork (seed, { onAnswer = () => {}, counter = null } = {}) {
-  let state = seed >>> 0
-  const rand = () => { state = (Math.imul(state ^ (state >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return state / 2 ** 32 }
-  const answers = (url) => {
-    const { hostname, searchParams } = new URL(url)
-    if (hostname === 'nyaa.si' && searchParams.get('page') === 'rss') {
-      const q = searchParams.get('q') || ''
-      const digest = sha1(q)
-      if (digest[0] < '4') return reply(200, rss())
-      const rows = [rssItem({ title: '[SubsPlease] Determinism Show - 01 (1080p) [ABCD1234]', id: 3000000 + parseInt(digest.slice(0, 5), 16) % 1000, hash: sha1(`a${q}`), seeders: 5 + parseInt(digest[1], 16) })]
-      if (digest[2] > '8') rows.push(rssItem({ title: '[Erai-raws] Determinism Show - 01 [720p]', id: 4000000 + parseInt(digest.slice(5, 10), 16) % 1000, hash: sha1(`b${q}`), seeders: 3 }))
-      return reply(200, rss(...rows))
-    }
-    if (hostname === 'feed.animetosho.net') return reply(200, '[]')
-    return reply(404, '')
-  }
-  return {
-    fetchImpl: async (input, init = {}) => {
-      const url = String(input?.url || input)
-      counter?.(url)
-      const roll = rand()
-      await new Promise(resolve => setTimeout(resolve, Math.floor(rand() * 3)))
-      if (roll < 0.15) return reply(429, '', { 'retry-after': '0' })
-      if (roll < 0.25) return reply(503, '')
-      if (roll < 0.3) return hang(init.signal)
-      const out = answers(url)
-      Object.defineProperty(out, 'url', { value: url })
-      onAnswer(url)
-      return out
-    }
-  }
-}
-
-const cascadeTarget = {
-  titles: ['Determinism Show', 'Determinism no Show'], displayTitle: 'Determinism Show', rawSearchTitles: ['Determinism Show'],
-  nextEpisode: 1, episodes: 12, latestAired: 12, format: 'TV', duration: 24, seasonHint: 1, anidbAid: 77, anidbEid: 88
-}
-const testPolicy = servedRetryPolicy({ attemptTimeoutMs: 40 })
-
-/** One answer-driven row over `fetchImpl`, with the run's store (and pacer). */
-async function cascadeRow ({ fetchImpl, store, hostPacer = null }) {
-  const transport = createStrictAutoGrabTransport({
-    deterministic: true, fetchImpl, rawFetchImpl: fetchImpl, now: realNow, servedRetryPolicy: testPolicy,
-    sleepImpl: async () => {}, responseStore: store, hostPacer
-  })
-  const restore = transport.install({})
-  const original = { ...SEASONAL }
-  Object.assign(SEASONAL, transport.seasonal)
-  resetHostBreakers()
-  try {
-    const run = transport.beginRun({ targetId: 1 })
-    const result = await cascadeSearch({ ...cascadeTarget }, { groups: [], usenet: { enabled: false } },
-      { modal: false, serial: true, requestGapMs: 1, answerDriven: true })
-    const trace = await transport.endRun(run)
-    return {
-      pool: result.items.map(item => item.infoHash),
-      pick: result.item?.infoHash || null,
-      reason: result.reason || null,
-      queries: result.debug.queryHits.map(hit => `${hit.role}:${hit.q}:${hit.count}`),
-      trace
-    }
-  } finally {
-    Object.assign(SEASONAL, original)
-    restore()
-  }
-}
-
-// A probe process killed mid-row: it answers `CRASH_AFTER` requests, then dies without closing
-// anything (the store's writes are synchronous and fsynced, so nothing is buffered).
-if (process.env[CHILD_ENV]) {
-  const { dir, seed, crashAfter } = JSON.parse(process.env[CHILD_ENV])
-  const store = openResponseStore({ dir, lane: 'main' })
-  let answered = 0
-  const net = flakyNetwork(seed, {
-    onAnswer: () => {
-      if (++answered > crashAfter) {
-        // Die between an answer and its store write: the request in flight is lost, as in a crash.
-        process.reallyExit ? process.reallyExit(137) : process.exit(137)
-      }
-    }
-  })
-  await cascadeRow({ fetchImpl: net.fetchImpl, store })
-  process.exit(3) // the row should never finish
-}
 
 let passed = 0
 async function ok (name, fn) {
@@ -441,50 +344,7 @@ try {
     resumed.close(); other.close()
   })
 
-  await ok('crash mid-row, then resume on the same store: nothing answered is asked again, and the pool is the same', async () => {
-    const seed = 7
-    const clean = await cascadeRow({ fetchImpl: flakyNetwork(seed).fetchImpl, store: openResponseStore({ dir: fresh('clean'), lane: 'main' }) })
-    assert.ok(clean.pool.length > 0)
-    const dir = fresh('crash')
-    const child = spawnSync(process.execPath, [...process.execArgv, SELF], {
-      env: { ...process.env, [CHILD_ENV]: JSON.stringify({ dir, seed, crashAfter: 6 }) }, encoding: 'utf8', timeout: 120_000
-    })
-    assert.equal(child.status, 137, `the probe process died mid-row (${child.status}): ${child.stderr}`)
-    const before = openResponseStoreReader(dir)
-    const answeredBefore = new Set(before.entries().map(entry => entry.url))
-    assert.ok(answeredBefore.size > 0 && answeredBefore.size <= 6, `answers made durable before the crash: ${answeredBefore.size}`)
-    // The crash may also have torn the next index line.
-    fs.appendFileSync(path.join(dir, 'index-main.jsonl'), '{"v":1,"key":"')
-    const asked = []
-    const resumed = await cascadeRow({ fetchImpl: flakyNetwork(seed, { counter: url => asked.push(url) }).fetchImpl, store: openResponseStore({ dir, lane: 'main' }) })
-    assert.ok(!asked.some(url => answeredBefore.has(url)), 'no request answered before the crash went to the network again')
-    assert.ok(resumed.trace.requests.filter(r => r.store?.from === 'run').length >= answeredBefore.size)
-    assert.ok(asked.length > 0, 'the requests not answered before the crash were asked')
-    assert.deepEqual([resumed.pool, resumed.pick, resumed.reason, resumed.queries], [clean.pool, clean.pick, clean.reason, clean.queries])
-    // A second resume of the finished row asks nothing at all.
-    const none = []
-    const again = await cascadeRow({ fetchImpl: flakyNetwork(seed, { counter: url => none.push(url) }).fetchImpl, store: openResponseStore({ dir, lane: 'main' }) })
-    assert.deepEqual(none, [])
-    assert.deepEqual(again.pool, clean.pool)
-  })
-
-  await ok('pinned mode (--reuse-from): identical answers with zero network requests; --max-response-age bounds what is reused', async () => {
-    const live = fresh('arm-1')
-    const first = await cascadeRow({ fetchImpl: flakyNetwork(11).fetchImpl, store: openResponseStore({ dir: live, lane: 'main' }) })
-    const offline = async (url) => { throw Object.assign(new Error(`network used in pinned mode: ${url}`), { servedRetryable: false }) }
-    const pinnedDir = fresh('arm-2')
-    const pinnedStore = openResponseStore({ dir: pinnedDir, lane: 'lane-0', reuseFrom: live })
-    const second = await cascadeRow({ fetchImpl: offline, store: pinnedStore })
-    assert.deepEqual([second.pool, second.pick, second.reason, second.queries], [first.pool, first.pick, first.reason, first.queries])
-    assert.ok(second.trace.requests.every(r => r.store?.from === 'reuse'), 'every answer came from the earlier run')
-    assert.deepEqual(second.trace.responseStore, { version: RESPONSE_STORE_VERSION, mode: 'pinned', maxResponseAgeMs: null })
-    const answers = trace => trace.requests.filter(r => r.ok).map(r => `${r.url} ${r.sha256}`).sort()
-    assert.deepEqual(answers(second.trace), answers(first.trace), 'the same answers, request for request')
-    assert.equal(second.trace.requests.length, first.trace.requests.filter(r => r.ok).length)
-    // The reused answers are now this run's own: a resume reads them from the run's store.
-    const resumed = await cascadeRow({ fetchImpl: offline, store: openResponseStore({ dir: pinnedDir, lane: 'lane-0', reuseFrom: live }) })
-    assert.ok(resumed.trace.requests.every(r => r.store?.from === 'run'))
-    assert.deepEqual(resumed.pool, first.pool)
+  await ok('--max-response-age bounds what a pinned run reuses', async () => {
     // The age bound is fixed when the run's store is created: older answers are not reused.
     const url = 'https://nyaa.si/view/9'
     const old = openResponseStore({ dir: fresh('old'), lane: 'main', now: () => Date.UTC(2026, 0, 1) })
