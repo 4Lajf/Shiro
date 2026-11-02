@@ -332,7 +332,7 @@ await ok('an indexer\'s own post (no torrent hash) is proven by its NZB\'s files
 // —— Any Newznab indexer (owner 2026-11-01): the user's own list, presets, caps, per-indexer budget, keys per host ——
 const generic = await import('../common/modules/seasonal/grab/usenetIndexers.js')
 const { parseNewznabCaps, newznabSearchUrl } = await import('../electron/src/main/seasonal/newznabParse.js')
-const { fetchUserIndexers, titleQueries: titleQueriesOf } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+const { fetchUserIndexers, fetchNewznab, amenzbQueries, AMENZB_ID_ROWS, titleQueries: titleQueriesOf } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
 const myIndexers = [
   { preset: 'nzbfinder', name: 'NZBFinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'FINDER-KEY', apiPerDay: 25, nzbPerDay: 5, enabled: true },
   { name: 'My indexer', baseUrl: 'https://api.example-nzb.net/api/', apiKey: 'MINE-KEY', apiPerDay: 200, nzbPerDay: 20 },
@@ -478,6 +478,31 @@ await ok('screen: a user indexer\'s post is proven by its own NZB\'s files, neve
   const unread = await screenWith(null)
   assert.equal(unread.ok, false)
   assert.equal(unread.attempts[0].reason, 'unread_delivery_unverified')
+})
+
+await ok('search: ameNZB by its AniDB id alone (100 rows), then each spelling without the id, the next only on an empty answer', async () => {
+  // ameNZB ignores `q` beside `anime_id` (measured 2026-11-02): the id is asked once, and a post filed under no id needs a title alone.
+  const target = { ...pipeline, anidbAid: 4242, rawSearchTitles: ['Pipeline Show', 'Pipeline Show TV'], titles: ['Pipeline Show', 'Pipeline Show TV'] }
+  assert.deepEqual(amenzbQueries(target), [{ animeId: 4242, limit: AMENZB_ID_ROWS }, ...titleQueriesOf(target).map((q) => ({ q }))])
+  assert.deepEqual(amenzbQueries({ ...target, anidbAid: null }), titleQueriesOf(target).map((q) => ({ q })))
+  const original = SEASONAL.searchNewznab
+  const seen = []
+  const answer = { title, link: `${AMENZB_BASE}/getnzb/7.nzb`, guid: `${AMENZB_BASE}/details/7`, kind: 'nzb', infoHash: '' }
+  let answers = (opts) => opts.animeId ? [] : opts.q === titleQueriesOf(target)[1] ? [answer] : []
+  SEASONAL.searchNewznab = async (opts) => { seen.push({ animeId: opts.animeId, q: opts.q, limit: opts.limit, apikey: opts.apikey }); return { ok: true, items: answers(opts) } }
+  try {
+    const rows = await fetchNewznab('amenzb', target, { usenet, requestGapMs: 0 })
+    assert.deepEqual(rows, [answer])
+    assert.deepEqual(seen.map(({ animeId, q, limit }) => [animeId ?? null, q ?? null, limit ?? null]),
+      [[4242, null, AMENZB_ID_ROWS], [null, titleQueriesOf(target)[0], null], [null, titleQueriesOf(target)[1], null]])
+    assert.ok(seen.every((call) => call.apikey === 'AME-KEY'))
+    seen.length = 0
+    answers = (opts) => opts.animeId ? [answer] : []
+    assert.deepEqual(await fetchNewznab('amenzb', target, { usenet, requestGapMs: 0 }), [answer])
+    assert.equal(seen.length, 1, 'the id answered: no title is asked')
+  } finally {
+    SEASONAL.searchNewznab = original
+  }
 })
 
 console.log(`usenet-indexers: ${checks} checks passed`)
