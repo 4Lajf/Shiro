@@ -96,9 +96,17 @@ const LONE_FILE_SETTLES = new Set([...scoped(LONE_FILE_NAME_DOUBTS), 'selected_f
  * it selected must keep no conflict and no doubt but the name's (`LONE_FILE_SETTLES`): another season's numbering (`Gintama S04E01` in a
  * Gintama° pack for `Gintama.`), a stated year or qualifier, a catalog row, an unsafe file or a whole-pack fallback stays. Never when
  * two videos read as the target. Returns `{ delivery, verification }`, else null.
+ *
+ * Anime Tosho's row naming another work is no reason to skip the search: it stands against a package before any file is selected, and
+ * a package of several videos filed under one work names none of its files (`multi_video_catalog_mismatch`), so the package proved
+ * again with the named file selected says whether the row still stands (`[Anime Time] Dragon Ball Z Complete Series (...+Movies...)`,
+ * filed under the TV series, for `Movies/... Movie 11 - Bio Broly.mkv`). A torrent of one video keeps its row.
  */
 function loneNamedFile (item, target, manifest, delivery, verification, catalogReference) {
-  if (verification?.verdict !== 'ambiguous' || verification.conflicts?.length || verification.torrentSafety?.verdict === 'rejected') return null
+  const catalogOnly = verification?.verdict === 'contradicted' && verification.conflicts?.length > 0 &&
+    verification.conflicts.every((conflict) => conflict === 'catalog_reference_wrong_work')
+  if (!(verification?.verdict === 'ambiguous' && !verification.conflicts?.length) && !catalogOnly) return null
+  if (verification.torrentSafety?.verdict === 'rejected') return null
   // Only a one-work target (a film, a single episode): the one video named as it among all of them is its file. In a package of an
   // episode run one file always reads as the wanted episode (`Mob Psycho 100 2/Mob Psycho 100 - 03` for the first season's 3), and
   // which extra a work of several means is the package name's to say (`Maidragon S Mini Dra OVA` for the Mini Dra shorts).
