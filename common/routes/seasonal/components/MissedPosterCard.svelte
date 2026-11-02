@@ -421,6 +421,7 @@
     }
     grabbing = true
     try {
+      toast.message('Debug run started')
       const res = await grabShow({
         anilistId: media.id,
         episode: grabEvent?.episode || grabTargetEp,

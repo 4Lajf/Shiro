@@ -145,6 +145,7 @@
     try {
       const res = await fn(debug)
       if (debug) {
+        toast.message('Debug run finished')
         console.info('[AutoGrab debug]', res?.debug || res)
         openGrabDebug({ anilistId: media?.id })
         return
@@ -193,6 +194,7 @@
     const perShow = { ...(cur.perShow || {}) }
     perShow[media.id] = { ...(perShow[media.id] || {}), enabled }
     updateSeasonalSettings({ perShow })
+    toast.message(enabled ? 'AutoGrab on for this show' : 'AutoGrab off for this show')
   }
 
   function resetGroupPreference () {

@@ -678,6 +678,7 @@
         use:click={() => {
           settings.seasonal.sortEngine = defaultSortEngine()
           persist()
+          toast.success('Defaults restored')
         }}
       >
         Restore to defaults

@@ -80,8 +80,7 @@
   }
 
   function resetGroupPreference () {
-    // The "Downloads from" line goes away, which says it was reset.
-    clearGroup(media?.id)
+    if (clearGroup(media?.id)) toast.success('Group reset')
   }
   $: airedCount = card?.aired || 0
   $: finished = media?.status === 'FINISHED'
@@ -197,8 +196,9 @@
         // user picks, in the search modal for that episode, rather than AutoGrab picking another.
         toast.message(reasonLabel(res.picker.reason))
         playAnime(media, res.picker.episode, true)
-      } else if (!res?.ok) {
-        // A queued grab shows on its own row ("Grabbing…"), so only a refusal needs a toast.
+      } else if (res?.ok) {
+        toast.success(`Episode ${ep} queued`)
+      } else {
         toast.message(reasonLabel(res?.reason || 'no_match'))
       }
     } catch (err) {

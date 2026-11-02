@@ -438,8 +438,7 @@
   }
 
   function resetLearnedGroup () {
-    // The "Last used group" box goes away, which says it was reset.
-    clearGroup(editingRealId)
+    if (clearGroup(editingRealId)) toast.success('Group reset')
   }
 
   $: wizardMediaId = editingId === -1 ? Number(addIdDraft) : editingId
