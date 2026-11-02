@@ -38,10 +38,10 @@ const REASONS = {
     ]
   },
   not_trusted: {
-    label: 'Not trusted on Nyaa',
-    summary: 'Only untrusted uploads matched — AutoGrab is set to prefer trusted releases.',
+    label: 'Not trusted',
+    summary: 'Only untrusted uploads matched, and AutoGrab takes trusted ones only (Settings → Seasonal → What counts as trusted).',
     steps: [
-      'Enable “Allow untrusted downloads” in Settings → Seasonal (with care), or',
+      'Set Untrusted Downloads to Last resort or Allowed in Settings → Seasonal (with care), or',
       'Open Fix the search for this show and turn on Enable untrusted, or',
       'Wait for a trusted release from a preferred group.'
     ]
@@ -267,7 +267,7 @@ const REASONS = {
       'Open the torrent search modal and expand “Possible matches (unverified)” if shown — soft title overlaps that failed strict matching.',
       'Open debug → Filter rejects to see the top reject reasons.',
       'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
-      'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or enable Allow untrusted downloads / per-show Enable untrusted.',
+      'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or set Untrusted Downloads / per-show Enable untrusted.',
       'If rejects are wrong_episode, check progress or teach absolute numbering via Find on Nyaa.'
     ]
   },

@@ -663,7 +663,7 @@
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
             <div class="ov-field-label">Enable untrusted</div>
-            <div class="text-muted font-size-12">Allow AutoGrab to download untrusted Nyaa uploads for this show</div>
+            <div class="text-muted font-size-12">Let AutoGrab download uploads that don't count as trusted, for this show</div>
           </div>
           <div class="custom-switch fit-content flex-shrink-0">
             <input type="checkbox" id="ov-untrusted-{editingId}" bind:checked={draftAllowUntrusted} />

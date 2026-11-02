@@ -761,7 +761,8 @@
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
-        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title='Trusted Release'>
+        <!-- Which kind of trust (Settings → Seasonal → What counts as trusted): Nyaa's own flag, or a verified Anime Tosho listing. -->
+        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title={result.trustedBy === 'listing' ? 'Trusted: on Anime Tosho, still on Nyaa, no dangerous files' : 'Trusted on Nyaa'}>
           <BadgeCheck size='2.5rem' />
         </div>
       {/if}

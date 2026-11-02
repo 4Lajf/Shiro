@@ -36,7 +36,12 @@ export const DEFAULT_SEASONAL = {
   groupLadderStepMins: 180,
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
   blacklistGroups: [],
-  /** Sort trusted Nyaa uploads ahead of untrusted (search + AutoGrab preference). Not a hard filter. */
+  /**
+   * What counts as trusted (listedTrust.js): 'nyaa' = only uploads Nyaa / nekoBT mark trusted (level 1); 'verified' = those, or
+   * an Anime Tosho listing still on Nyaa with no dangerous files (level 2, the default). SeaDex picks count at both levels.
+   */
+  trustLevel: 'verified',
+  /** Sort trusted uploads (trustLevel) ahead of untrusted (search + AutoGrab preference). Not a hard filter. */
   trustedFirst: true,
   /**
    * When true, automatic AutoGrab of airing shows ranks untrusted torrents with trusted ones

@@ -61,7 +61,7 @@ export const DEFAULT_SIMPLE_ORDER = /** @type {SortFactor[]} */ ([
 export const SORT_FACTOR_LABELS = {
   alive: 'Has seeders / playable',
   seadex: 'SeaDex curated',
-  trusted: 'Trusted uploader',
+  trusted: 'Trusted upload',
   group: 'Preferred fansub group',
   codec: 'Video codec',
   audio: 'Audio codec'
@@ -98,7 +98,7 @@ export const EDITABLE_ADVANCED_WEIGHTS = /** @type {const} */ ([
 export const ADVANCED_WEIGHT_HELP = {
   seadexBest: 'Boost for SeaDex “best” picks',
   seadex: 'Boost for any SeaDex-curated release',
-  trusted: 'Boost for Nyaa trusted uploaders',
+  trusted: 'Boost for trusted uploads (What counts as trusted)',
   groupHit: 'Boost when the fansub is in your preferred list',
   groupMiss: 'Score when the fansub is not preferred (usually 0)',
   source: 'Within WEB: WEB-DL (untouched) above WEBRip. Blu-ray always ranks above WEB.',

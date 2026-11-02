@@ -1233,7 +1233,8 @@
             ...r,
             toshoUrl: hit.toshoUrl || r.toshoUrl,
             nzbUrl: r.nzbUrl || hit.nzbUrl,
-            trusted: r.trusted || listed.get(String(r.hash || '').toLowerCase()) === true
+            trusted: r.trusted || listed.get(String(r.hash || '').toLowerCase()) === true,
+            ...(!r.trusted && listed.get(String(r.hash || '').toLowerCase()) === true ? { trustedBy: 'listing' } : {})
           }
         })
       }))
@@ -1310,7 +1311,8 @@
       torrents: (state.torrents || []).map((r) => (
         (r.hash && r.hash === result.hash) || r.title === result.title
           ? { ...r, toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors,
-              trusted: r.trusted || (listed && !!listedHash && String(r.hash || '').toLowerCase() === listedHash) }
+              trusted: r.trusted || (listed && !!listedHash && String(r.hash || '').toLowerCase() === listedHash),
+              ...(!r.trusted && listed && !!listedHash && String(r.hash || '').toLowerCase() === listedHash ? { trustedBy: 'listing' } : {}) }
           : r
       ))
     }))

@@ -438,7 +438,22 @@
     />
   </SettingCard>
 
-  <SettingCard title="Trusted First" description="Show trusted uploads ahead of untrusted ones in search results and AutoGrab ranking. An upload is trusted when Nyaa (or nekoBT) marks it trusted, or when AnimeTosho lists it, it has not been deleted from Nyaa, and it contains no dangerous files. Untrusted releases are still listed in manual search.">
+  <SettingCard title="What counts as trusted" description="Level 1: only uploads Nyaa (or nekoBT) marks trusted, the green rows on Nyaa. Level 2: those, plus uploads Anime Tosho lists that are still on Nyaa and contain no dangerous files. SeaDex picks count as trusted at both levels. This decides the green check in search results, Trusted First, Untrusted Downloads and each show's Enable untrusted.">
+    <select
+      class="form-control bg-dark w-200 mw-full text-truncate"
+      id="seasonal-trust-level"
+      value={settings.seasonal.trustLevel === 'nyaa' ? 'nyaa' : 'verified'}
+      on:change={(e) => {
+        settings.seasonal.trustLevel = e.currentTarget.value === 'nyaa' ? 'nyaa' : 'verified'
+        persist()
+      }}
+    >
+      <option value="nyaa">Level 1: Nyaa only</option>
+      <option value="verified">Level 2: Nyaa or verified</option>
+    </select>
+  </SettingCard>
+
+  <SettingCard title="Trusted First" description="Show trusted uploads ahead of the rest in search results and AutoGrab. Untrusted ones are still listed.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -455,7 +470,7 @@
 
   <SettingCard
     title="Untrusted Downloads"
-    description="Automatic AutoGrab of airing shows only. Trusted uploads are ones Nyaa (or nekoBT) marks trusted, or ones AnimeTosho lists that have not been deleted from Nyaa and contain no dangerous files. Last resort (default): an untrusted upload is taken only when no trusted release can be downloaded. Never: AutoGrab takes only trusted uploads. Allowed: untrusted uploads rank with the rest. Override per show in Fix the search. Context-menu / library downloads and the search modal may still take untrusted releases. Every identity check applies either way, and Shiru never downloads executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, or duplicates."
+    description="Automatic AutoGrab of airing shows only; what counts as trusted is set above. Last resort (default): an untrusted upload is taken only when no trusted release can be downloaded. Never: AutoGrab takes only trusted uploads. Allowed: untrusted uploads rank with the rest. Override per show in Fix the search. Context-menu / library downloads and the search modal may still take untrusted releases. Every identity check applies either way, and Shiru never downloads executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, or duplicates."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
