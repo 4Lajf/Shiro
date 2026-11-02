@@ -601,7 +601,7 @@
     background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
   }
   .nd-item:focus-visible {
-    box-shadow: inset .25rem 0 0 var(--dm-base-text-color) !important;
+    box-shadow: none !important;
     background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
   }
   .nd-item.disabled {

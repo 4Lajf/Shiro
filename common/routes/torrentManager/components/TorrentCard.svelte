@@ -671,7 +671,8 @@
     background: rgba(255, 255, 255, 0.06);
   }
   .torrent-card.current {
-    border-color: var(--quaternary-color, #5eb0ef);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.22);
   }
   .priority-badge {
     display: inline-flex;
