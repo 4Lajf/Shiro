@@ -68,8 +68,14 @@
   .page-shell {
     isolation: isolate;
   }
+  /* The layer spans the page so the player can be dragged anywhere; only the player itself takes clicks, the page under the rest
+     of the layer stays clickable (it swallowed every click while the mini player was open or shelved). */
   .miniplayer-layer {
     z-index: 2;
+    pointer-events: none;
+  }
+  .miniplayer-layer > :global(*) {
+    pointer-events: auto;
   }
   .page-view {
     position: absolute;
