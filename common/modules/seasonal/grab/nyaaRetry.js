@@ -62,9 +62,6 @@ export const NYAA_RETRY_POLICY = Object.freeze({
   defaultBudgetMs: 30_000
 })
 
-/** The seeder-sorted HTML listing is a rendered page (measured 4.6-7.2 s), not a feed. */
-export const NYAA_HTML_RETRY_POLICY = Object.freeze({ ...NYAA_RETRY_POLICY, attemptTimeoutMs: 12_000 })
-
 /**
  * Milliseconds a `Retry-After` header asks for, or null when absent or unreadable.
  * Accepts delta-seconds or an HTTP date.

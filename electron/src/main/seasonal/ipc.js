@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
-import { searchNyaa, searchNyaaTop, fetchNyaaAnimeRss, searchNyaaFirstHit, nyaaViewStatus } from './nyaa.js'
-import { searchAnimetoshoByEid, searchAnimetoshoByAid, searchAnimetoshoByTitle, searchAnimetoshoTorznab, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
-import { searchNewznab, fetchNzbContent, reportNzbDownload, newznabCaps, AMENZB_BASE } from './newznab.js'
+import { searchNyaa, nyaaViewStatus } from './nyaa.js'
+import { searchAnimetoshoByEid, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
+import { searchNewznab, fetchNzbContent, reportNzbDownload, AMENZB_BASE } from './newznab.js'
 import { normalizeIndexerBase, NEWZNAB_HOST } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
@@ -53,51 +53,11 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
-  ipcMain.handle('seasonal:searchNyaaTop', async (_e, query, opts = {}) => {
-    try {
-      return { ok: true, items: await searchNyaaTop(query, opts) }
-    } catch (error) {
-      debug('top search failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
-  ipcMain.handle('seasonal:searchNyaaFirstHit', async (_e, queries, opts = {}) => {
-    try {
-      const { items, query } = await searchNyaaFirstHit(queries, opts)
-      return { ok: true, items, query }
-    } catch (error) {
-      debug('firstHit failed', error)
-      return { ok: false, error: error?.message || String(error), items: [], query: '' }
-    }
-  })
-
-  ipcMain.handle('seasonal:fetchNyaaRss', async (_e, opts = {}) => {
-    try {
-      return { ok: true, items: await fetchNyaaAnimeRss(opts) }
-    } catch (error) {
-      debug('rss failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
   ipcMain.handle('seasonal:searchAnimetosho', async (_e, opts = {}) => {
     try {
-      // Anime Tosho NEW's Torznab API by MyAnimeList id: the cascade's first Anime Tosho
-      // question. Its rows are candidates (AT's AniDB tagging is imperfect), never proof.
-      if (opts.torznab) {
-        return { ok: true, items: await searchAnimetoshoTorznab({ malId: opts.malId, episode: opts.episode, movie: !!opts.movie, deadlineAt: opts.deadlineAt }) }
-      }
-      // Three addressing modes, picked by what the caller knows. eid and aid are separate
-      // requests rather than one merged call because the caller fans them out in parallel
-      // and merges by hash itself.
-      if (opts.eid) return { ok: true, items: await searchAnimetoshoByEid(opts.eid, { deadlineAt: opts.deadlineAt }) }
-      if (opts.aid) return { ok: true, items: await searchAnimetoshoByAid(opts.aid, { limit: opts.limit, deadlineAt: opts.deadlineAt }) }
-      // The title route also reports the AniDB anime id it read off the results, which is
-      // the id ani.zip failed to supply — the caller can reuse it for the other
-      // id-addressed hosts instead of discovering it twice.
-      const { items, anidbAid } = await searchAnimetoshoByTitle(opts)
-      return { ok: true, items, anidbAid }
+      // Anime Tosho NEW by AniDB episode id: the built-in Shiru source's fallback (shiruSource.js). Its rows are candidates
+      // (AT's AniDB tagging is imperfect), never proof.
+      return { ok: true, items: await searchAnimetoshoByEid(opts.eid, { deadlineAt: opts.deadlineAt }) }
     } catch (error) {
       debug('animetosho failed', error)
       return { ok: false, error: error?.message || String(error), items: [] }
@@ -144,15 +104,6 @@ export function registerSeasonalIpc (appCtx) {
         code: error?.code,
         items: []
       }
-    }
-  })
-
-  /** One of the user's indexers' caps (`t=caps`, read once a day): limits, search functions, the anime category. */
-  ipcMain.handle('seasonal:newznabCaps', async (_e, opts = {}) => {
-    try {
-      return { ok: true, caps: await newznabCaps({ indexer: opts.indexer, apikey: opts.apikey }) }
-    } catch (error) {
-      return { ok: false, error: error?.message || String(error), code: error?.code, caps: null }
     }
   })
 

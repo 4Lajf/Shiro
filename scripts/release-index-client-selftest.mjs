@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
-import { releaseIndexSearchRows, releaseIndexStatus, releaseIndexFacts, prefetchReleaseIndex } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
+import { releaseIndexSearchRows, releaseIndexFacts } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { releaseIndexProofs } from '../common/modules/seasonal/grab/releaseIndexProof.js'
 import { indexExistenceStandIn, RELEASE_INDEX_EXISTENCE_FRESH_MS } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { mergeSeederChecks, applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
@@ -22,6 +22,8 @@ const answer = {
       uploaded: '2026-11-01T00:00:00.000Z',
       file: '[G] Show - 05 (1080p).mkv',
       tier: 1,
+      seeders: 14,
+      source: ['nyaa', 'animetosho'],
       existence: { status: 'present', checkedAt: '2026-11-01T10:00:00.000Z' },
       seedersShared: { seeders: 9, leechers: 1, checkedAt: '2026-11-01T11:00:00.000Z', source: 'app' }
     },
@@ -144,27 +146,29 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(await client.postSeeders(hex('b'), { seeders: 1 }), false, 'the index refusing it (404) answers false')
 }
 
-// 4. Connected: the search hooks read the client's answer; the events stream is the same base; an empty url disconnects.
+// 4. Connected: the search rows read the client's answer; the events stream is the same base; an empty url disconnects.
 {
   assert.equal(RELEASE_INDEX_DEFAULT_URL, 'https://anime-release-index.szymonkoziarz12.workers.dev', 'the hosted index (owner 2026-11-02: "okay than do it")')
   assert.deepEqual(['', 'ftp://x', 'not a url', ' http://index.test/ '].map(releaseIndexBase), ['', '', '', 'http://index.test'])
   assert.equal(connectReleaseIndex({ url: '' }), null)
-  assert.equal(releaseIndexStatus(T), 'off')
+  assert.equal(releaseIndexClient(), null)
   const idx = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: idFile }, '/latest.json': { status: 503, body: {} } })
   const client = connectReleaseIndex({ url: 'http://index.test/', fetch: idx.fetch })
   assert.equal(releaseIndexClient(), client)
-  prefetchReleaseIndex(T)
-  assert.equal(releaseIndexStatus(T), 'pending')
+  const job = client.prefetch(T)
+  assert.equal(client.status(T), 'pending')
   assert.deepEqual(releaseIndexSearchRows(T), [])
-  await settle(); await settle(); await settle()
-  assert.equal(releaseIndexStatus(T), 'ok')
+  await job
+  assert.equal(client.status(T), 'ok')
   assert.deepEqual(releaseIndexSearchRows(T).map((r) => [r.infoHash[0], r.idLead, r.seeders]), [['a', true, null], ['b', true, null]], 'leads; the swarm is the walk\'s to measure')
+  // The built-in Shiru source reads them as the listing itself: no lead, the index's tracker count, Anime Tosho's listing.
+  assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => [r.infoHash[0], r.idLead, r.seeders, r.animetoshoListed]),
+    [['a', undefined, 14, true], ['b', undefined, null, undefined]])
   assert.deepEqual(releaseIndexProofs(T).map((r) => r.btih[0]), ['a'])
   assert.deepEqual(releaseIndexFacts(T, hex('a').toUpperCase()), { existence: answer.releases[0].existence, seedersShared: answer.releases[0].seedersShared })
   assert.deepEqual(releaseIndexFacts(T, hex('b')), { existence: null, seedersShared: null })
   assert.ok(idx.calls.some((c) => c.url === 'http://index.test/latest.json'), 'the events file is read from the same base')
   connectReleaseIndex({ url: '' })
-  assert.equal(releaseIndexStatus(T), 'off')
   assert.deepEqual(releaseIndexSearchRows(T), [])
   assert.equal(releaseIndexClient(), null)
 }
@@ -202,13 +206,13 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
 }
 
-// 7. App start connects it from the setting; the cascade asks it first and reads it without waiting.
+// 7. App start connects it from the setting; the built-in Shiru source waits for its answer and falls back only without rows.
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
   assert.match(client, /connectReleaseIndex\(\{ url: appSettings\.value\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent \}\)/)
-  const cascade = readFileSync(new URL('../common/modules/seasonal/grab/cascadeSearch.js', import.meta.url), 'utf8')
-  assert.ok(cascade.indexOf('prefetchReleaseIndex(target)') < cascade.indexOf('const nsfwMode = classifyNsfwMode'), 'asked before any host')
-  assert.ok(!/await\s+prefetchReleaseIndex/.test(cascade), 'never awaited')
+  const source = readFileSync(new URL('../common/modules/extensions/shiruSource.js', import.meta.url), 'utf8')
+  assert.ok(source.indexOf('await client.prefetch(target)') < source.indexOf('await fallbackItems(target)'), 'the index is asked before the fallback')
+  assert.match(source, /if \(rows\.length\) \{/, 'rows from the index end the search')
 }
 
 console.log('release-index-client selftest: ok')

@@ -4305,54 +4305,6 @@ export function franchiseHeadTitles (titles) {
 }
 
 /**
- * Reduced stems for the last-resort query, when the full titles matched nothing anywhere.
- *
- * A long AniList title is frequently longer than anything the scene ever typed. Nobody
- * uploads `Soukyuu no Fafner: Dead Aggressor - THE BEYOND` or `Douluo Dalu: Ayin Fuhuo` —
- * they upload `Soukyuu no Fafner` and `Douluo Dalu`, with the entry buried inside a
- * franchise pack. Probing a sample of 36 entries that had audited as "nothing exists on
- * any index", ten of them answered a stem like this with live rows.
- *
- * These are leads, not hits: `Douluo Dalu` returns the main series, which may or may not
- * contain the special the target actually wants. That is the resolver's problem, and
- * deliberately so — the alternative is not finding out at all. The floor of 8 folded
- * characters is what keeps a reduction from collapsing into a one-word prefix search.
- *
- * @param {string[]} titles
- * @returns {string[]} stems that differ from every input title, most specific first
- */
-export function parentSearchStems (titles) {
-  /** @type {string[]} */
-  const out = []
-  const seen = new Set((titles || []).map((t) => foldAlnum(t)).filter(Boolean))
-  for (const title of titles || []) {
-    const s = String(title || '').trim()
-    if (!s) continue
-    const reduced = [
-      // Subtitle after a colon, or after a spaced dash — the two ways AniList joins an
-      // arc name onto its franchise.
-      s.replace(/\s*[:：].*$/u, ''),
-      s.replace(/\s+[-–—]\s+.*$/u, ''),
-      // `KING OF PRISM -Your Endless Call-`: the whole subtitle sits inside dashes.
-      s.replace(/\s*[-–—][^-–—]+[-–—].*$/u, ''),
-      // Trailing form markers and installment digits, which the scene folds into the
-      // franchise release rather than naming separately.
-      s.replace(/\s+(?:OVAs?|ONAs?|Specials?|Movie|Film|Picture\s+Drama|Recap|Mini\s*Anime)\b.*$/iu, ''),
-      stripSeasonWords(s).body.replace(/\s+\d{1,2}$/u, '')
-    ]
-    for (const raw of reduced) {
-      const head = String(raw || '').replace(/\s{2,}/g, ' ').trim()
-      if (!head || head === s) continue
-      const key = foldAlnum(head)
-      if (!key || key.length < 8 || seen.has(key)) continue
-      seen.add(key)
-      out.push(head)
-    }
-  }
-  return out
-}
-
-/**
  * Drop `Movie N` / `Chapter N` (and a leftover bare `Chapter` after anitomy eats the
  * digit) so installment releases still title-match the franchise head.
  * @param {string} title

@@ -31,7 +31,7 @@ import { aliveRank } from './rankCandidates.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
-import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { connectReleaseIndex, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { setTrustLevel } from './listedTrust.js'
 import Debug from 'debug'
 

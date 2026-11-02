@@ -8,9 +8,10 @@
  * any Nyaa row (and a tier 1-2 file is proven by its hash only through `releaseIndexProof.js`'s own source). A name-only answer the
  * walk cannot prove is what the "Possibly inaccurate" section lists.
  *
- * The app connects the hosted index API here once it exists; until then nothing is connected and no row is added. The benchmark
- * connects a local snapshot of the same answers (`candidates` of SHIRU_RELEASE_INDEX_SNAPSHOT). The index's instant events
- * (`releaseIndexEvents.js`) add their leads beside it (`addReleaseIndexCandidateSource`).
+ * The app connects the hosted index (`releaseIndexClient.js`); the built-in Shiru source (`shiruSource.js`) reads its rows as the
+ * listing itself (`primary`). The benchmark connects a local snapshot of the same answers (`candidates` of
+ * SHIRU_RELEASE_INDEX_SNAPSHOT). The index's instant events (`releaseIndexEvents.js`) add their leads beside it
+ * (`addReleaseIndexCandidateSource`).
  */
 
 /** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, uploaded?: string | null }>) | null} */
@@ -33,33 +34,6 @@ export function addReleaseIndexCandidateSource (fn) {
   if (typeof fn !== 'function') return () => {}
   extraSources.add(fn)
   return () => { extraSources.delete(fn) }
-}
-
-/** @type {((target: any) => any) | null} */
-let prefetcher = null
-/** @type {((target: any) => string) | null} */
-let statusOf = null
-
-/** Connect (or, with null, disconnect) the prefetch: `(target) => void`, started when a search starts (`releaseIndexClient.js`). */
-export function setReleaseIndexPrefetch (fn) {
-  prefetcher = typeof fn === 'function' ? fn : null
-}
-
-/** Connect (or disconnect) the status: `(target) => 'ok' | 'pending' | 'outage' | 'idle'`. */
-export function setReleaseIndexStatus (fn) {
-  statusOf = typeof fn === 'function' ? fn : null
-}
-
-/** Ask the index for the target's episode now; nothing waits on it (its rows join the pool if they arrive in time). */
-export function prefetchReleaseIndex (target) {
-  if (!prefetcher || !target) return
-  try { Promise.resolve(prefetcher(target)).catch(() => {}) } catch {}
-}
-
-/** The connected index's state for the target: 'off' when none is connected. */
-export function releaseIndexStatus (target) {
-  if (!statusOf) return 'off'
-  try { return String(statusOf(target) || 'idle') } catch { return 'outage' }
 }
 
 /**

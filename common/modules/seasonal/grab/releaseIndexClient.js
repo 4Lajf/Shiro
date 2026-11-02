@@ -1,9 +1,8 @@
 /**
- * The hosted release index's client (owner 2026-11-01, "yeah we would like to build that"): the index's answer for a target's
- * (AniList id, episode) asked first, the moment a search starts, and handed to the search hooks (`releaseIndexSearch.js` rows and
- * status, `releaseIndexProof.js` proofs) from memory. Nothing ever waits on it: a search reads what has arrived, and an answer that
- * has not arrived counts as none (`pending`); a failed or slow index is an outage and counts as 0 rows (`outage`). The app's own
- * search still runs as the ground truth and fills the gaps, in the same pool, judged by the same identity rules.
+ * The hosted release index's client (owner 2026-11-01, "yeah we would like to build that"; 2026-11-02, "The app should relay only
+ * on our api"): the index's answer for a target's (AniList id, episode), read by the built-in Shiru source (`shiruSource.js`), which
+ * waits for it (bounded by `RELEASE_INDEX_TIMEOUT_MS`) and runs its small fallback only when the index is down or has no rows. The
+ * answer also feeds the identity hooks (`releaseIndexSearch.js` rows, `releaseIndexProof.js` proofs) from memory.
  *
  * Reads are the index's static files (worker/README.md in the index repo: free and unlimited on Cloudflare): one per AniList id,
  * `/anime/anilist/{id}.json`, every judged episode inside. An episode the file does not list was never judged: the app asks for it
@@ -14,13 +13,13 @@
  *
  * The base URL comes from the seasonal settings (`releaseIndex.url`); empty: nothing is connected.
  */
-import { setReleaseIndexCandidateSource, setReleaseIndexPrefetch, setReleaseIndexStatus } from './releaseIndexSearch.js'
+import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
 // The hosted index (owner 2026-11-02: "okay than do it", deployed on Cloudflare); the `releaseIndexUrl` setting overrides it, '' disconnects.
 export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkoziarz12.workers.dev'
-// A search never waits on the index, so this only bounds a slow read: ONE PIECE's id file is 4.5 MB (0.55 MB compressed), and
+// The built-in source waits at most this long before its fallback runs: ONE PIECE's id file is 4.5 MB (0.55 MB compressed), and
 // NARUTO Shippuuden's 2.5 MB file took 850 ms on the index's own line (index-deploy session, 2026-11-02).
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
 // An answer is reused this long (a new episode's answers arrive as events in between).
@@ -258,15 +257,11 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   if (!base) {
     setReleaseIndexCandidateSource(null)
     setReleaseIndexProofSource(null)
-    setReleaseIndexPrefetch(null)
-    setReleaseIndexStatus(null)
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
   setReleaseIndexProofSource(client.proofs)
-  setReleaseIndexPrefetch(client.prefetch)
-  setReleaseIndexStatus(client.status)
   // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client
