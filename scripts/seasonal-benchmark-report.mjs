@@ -3922,6 +3922,42 @@ function stablePickerEvidence (value) {
 }
 
 /**
+ * `pickAcceptableRelease` (pick.js) over a pool holding both listed rows and rows only an id lead found (`idLead`): it picks the
+ * listed rows first, and the leads alone only when that gives nothing, returning the lead pass's pick, or the listed pass's when
+ * neither picks. Each pass records its own tracker receipts (`pick.seederScrapes`), so a row records only the receipts of the pass
+ * it returned: the other pass's were taken and are not in the record. Replayed here pass by pass, every recorded receipt is served
+ * to the pass that returned, and the unrecorded pass runs with no scrape answered. That pass picked nothing live, and a tracker's
+ * answer can only revive a row (a listing zero stays dead unanswered, an unmeasured row stays a candidate), so it must pick nothing
+ * unanswered too; if it would, the row cannot be replayed (`picker_lead_split_unrecorded_pick`).
+ * @param {any[]} pool the recorded candidate pool
+ * @param {any[] | null} receipts
+ * @param {(rows: any[], receipts: any[] | null) => Promise<any>} pickOver
+ */
+async function pickWithLeadSplit (pool, receipts, pickOver) {
+  const leads = pool.filter((row) => row?.idLead === true)
+  if (receipts === null || !leads.length || leads.length === pool.length) return pickOver(pool, receipts)
+  const listedRows = pool.filter((row) => row?.idLead !== true)
+  const listed = await pickOver(listedRows, receipts).catch(() => null)
+  if (listed?.ok) return listed
+  if (listed) {
+    // The listed pass used every receipt and picked nothing: the record is its own, and the lead pass's receipts were dropped.
+    // With no receipt at all, the lead pass may still be the one returned (it scraped nothing either): replayed on none.
+    const unanswered = await pickOver(leads, null)
+    if (!unanswered.ok) return { ...listed, skips: [...(listed.skips || []), ...(unanswered.skips || [])] }
+    if (receipts.length) throw new Error('picker_lead_split_unrecorded_pick')
+    const led = await pickOver(leads, receipts)
+    return { ...led, skips: [...(listed.skips || []), ...(led.skips || [])] }
+  }
+  // The receipts are the lead pass's: the listed pass's were dropped.
+  const unanswered = await pickOver(listedRows, null)
+  if (unanswered.ok) throw new Error('picker_lead_split_unrecorded_pick')
+  const led = await pickOver(leads, receipts)
+  // A lead pass that picked nothing returns the listed pass's pick, whose receipts would be the recorded ones.
+  if (!led.ok) throw new Error('picker_lead_split_receipts_unbound')
+  return { ...led, skips: [...(unanswered.skips || []), ...(led.skips || [])] }
+}
+
+/**
  * Re-run the actual production picker without permitting the report process to enrich a
  * candidate from the network or inherit a developer's remembered group. A missing ability
  * to establish either isolation boundary is evidence we cannot certify, not permission to
@@ -4036,10 +4072,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       affinityPrepared = true
     }
     const canonical = canonicalStrictAutograbPolicy()
-    let scrapeIndex = 0
-    let scrapeError = null
     if (seederReceipts !== null && !Array.isArray(seederReceipts)) throw new Error('picker_scrape_receipts_malformed')
-    result = await pickAcceptableRelease(candidates, target, canonical.settings, {
+    const ledger = {
       isSeenHash: () => false,
       isClaimed: () => false,
       // The profile, not the current code default, decides: historical profiles were
@@ -4059,21 +4093,32 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
       ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),
-      ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {}),
-      ...(seederReceipts === null ? {} : { scrapeSeeders: async hashes => {
-        try {
-          if (scrapeIndex >= seederReceipts.length) throw new Error('picker_scrape_receipt_missing')
-          const receipt = seederReceipts[scrapeIndex++]
-          await replaySeederScrapeReceipt(receipt, hashes)
-          return receipt
-        } catch (error) {
-          scrapeError = error
-          throw error
-        }
-      } })
-    })
-    if (scrapeError) throw scrapeError
-    if (seederReceipts !== null && scrapeIndex !== seederReceipts.length) throw new Error('picker_scrape_receipt_unused')
+      ...(deliveryAttemptedFamilies && Object.keys(deliveryAttemptedFamilies).length ? { deliveryAttemptedFamilies } : {})
+    }
+    // One pick over a fresh copy of `rows`, its tracker scrapes served from `receipts` in order, every one of them used; with
+    // `receipts` null no scrape is answered (`scrapeSeederCounts` without a scraper counts nothing).
+    const pickOver = async (/** @type {any[]} */ rows, /** @type {any[] | null} */ receipts) => {
+      let scrapeIndex = 0
+      let scrapeError = null
+      const picked = await pickAcceptableRelease(rows.map(pickerCandidateFromPool), target, canonical.settings, {
+        ...ledger,
+        ...(receipts === null ? {} : { scrapeSeeders: async (/** @type {string[]} */ hashes) => {
+          try {
+            if (scrapeIndex >= receipts.length) throw new Error('picker_scrape_receipt_missing')
+            const receipt = receipts[scrapeIndex++]
+            await replaySeederScrapeReceipt(receipt, hashes)
+            return receipt
+          } catch (error) {
+            scrapeError = error
+            throw error
+          }
+        } })
+      })
+      if (scrapeError) throw scrapeError
+      if (receipts !== null && scrapeIndex !== receipts.length) throw new Error('picker_scrape_receipt_unused')
+      return picked
+    }
+    result = await pickWithLeadSplit(candidatePool, seederReceipts, pickOver)
   } catch (error) {
     replayError = String(error?.message || error)
   } finally {
