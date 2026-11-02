@@ -185,6 +185,10 @@ export function readCatalogReference (reference, candidate, target, manifest) {
     if (!positiveId(row.anidb_aid)) return invalid
     const status = row.anidb_aid === target.anidbAid ? 'matched' : 'mismatch'
     return { version: ANIMETOSHO_CATALOG_REFERENCE_VERSION, status,
+      // An id the target learned from AnimeTosho's own title search (`anidbAidLearned`), not ani.zip's mapping: an extra AniDB
+      // keeps among its parent's specials learns the parent's id, which files the parent's releases too (the verifier's
+      // `learnedFilingOfRelatedName`).
+      ...(target.anidbAidLearned === true ? { learned: true } : {}),
       anidbAid: row.anidb_aid, infoHash: hash(row.info_hash), url: reference.url,
       // AniDB's own record of the file (its ed2k hash): a filing that holds one is AniDB's, not a name match of Anime Tosho's.
       ...(positiveId(row.anidb_fid) ? { anidbFid: row.anidb_fid } : {}),

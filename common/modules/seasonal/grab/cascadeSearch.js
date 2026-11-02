@@ -1191,8 +1191,12 @@ export async function fetchAnimetoshoTitleRoute (target, ep, opts = {}) {
   const byTitle = await SEASONAL.searchAnimetosho({ title, episode: ep, deadlineAt: opts.deadlineAt }).then(settle)
   // The title search reads the AniDB anime id off its own results and answers through
   // the id path. Recording it means the hosts that were skipped for want of an aid can
-  // use it, rather than each rediscovering the mapping ani.zip did not have.
-  if (byTitle?.anidbAid && !target.anidbAid) target.anidbAid = byTitle.anidbAid
+  // use it, rather than each rediscovering the mapping ani.zip did not have. It stays marked as learned: it is AnimeTosho's
+  // own filing of rows bearing the target's title, which for an extra may be its parent's work (`readCatalogReference`).
+  if (byTitle?.anidbAid && !target.anidbAid) {
+    target.anidbAid = byTitle.anidbAid
+    target.anidbAidLearned = true
+  }
   if (byTitle?.items?.length) return byTitle.items
   if (ep == null || deadlineExpired()) return []
   const seriesWide = await SEASONAL.searchAnimetosho({ title, deadlineAt: opts.deadlineAt }).then(settle)

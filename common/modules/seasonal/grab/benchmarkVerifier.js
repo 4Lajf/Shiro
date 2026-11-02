@@ -643,6 +643,12 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
   const others = run.flatMap(pack.plainNumbers)
   const stated = episodesFromFileName(leafName(paths[index]), { allowContentExtras: true })
   const half = /(?:^|[\s_.(-])\d{1,3}\.5(?=$|[\s_.)\]v-])/.test(leafName(paths[index]))
+  // The extra's own titles placing it inside the parent's run (`Gakuen Utopia Manabi Straight! Episode 6.5`: `tvSlotEpisode` 6 of 12)
+  // say a disc order numbers it in sequence: a number counted on past the run is then the run's last episode (`Manabi Straight! 13
+  // END`), not the extra. One its titles place past the run is read as before (`Sekai Seifuku Bouryaku no Zvezda 13 [END]` for the
+  // special titled `Episode 13`).
+  const slot = Number(target?.tvSlotEpisode)
+  if (!half && slot > 0 && slot < Math.max(0, ...others) && stated.some((episode) => episode > Math.max(0, ...others))) return null
   if (!half && !stated.every((episode) => episode === 1 || (pack.tierKind !== 1 && episode > Math.max(0, ...others)))) return null
   const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
   const settles = (doubt) => PARENT_PACK_SETTLES.has(doubt) || (doubt === 'unproven_extra_marker' && pack.tierKind === 0)
@@ -6533,6 +6539,32 @@ function countClosedPack (target, paths, path, published, readings, listing) {
 }
 
 /**
+ * Whether an exact-hash row filed under an AniDB id the target learned from AnimeTosho's own title search (`proof.learned`) is read
+ * as no row at all: a selected video bearing its PARENT's name (a head of its title) with no extra's mark. AniDB keeps an extra
+ * among its parent's specials under the parent's id, so the filing cannot say whether `Ghost in the Shell Arise - 01v2` is the border
+ * film or the short, nor `hensuki - 01` the TV episode or the AT-X short. A file marking the extra (`Thermae Romae - Special 01`,
+ * `OAD - 01`, `S00E02`) or bearing a name no parent's title starts with (`Youjo Shenki - 01`, `Sword Art Offline - 01` beside its own sequel) is read as
+ * before.
+ * @param {any} proof `readCatalogReference`'s reading
+ * @param {any} target
+ * @param {string[]} paths the torrent's file paths
+ * @param {number[]} indexes the selected files
+ */
+function learnedFilingOfRelatedName (proof, target, paths, indexes) {
+  if (proof?.status !== 'matched' || proof.learned !== true) return false
+  const related = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT').flatMap((relation) => titlesOf(relation))
+    .map((title) => foldAlnum(title)).filter(Boolean)
+  return indexes.some((index) => {
+    const path = paths[index]
+    if (!path || !isDeliveryVideoPath(path)) return false
+    const leaf = leafName(path).replace(/[_.]/g, ' ')
+    if (PACK_EXTRA_KIND.test(leaf) || /\bS0+E\d/i.test(leaf)) return false
+    const name = foldAlnum(nameBeforeEpisode(path))
+    return name.length >= 4 && related.some((title) => title.startsWith(name))
+  })
+}
+
+/**
  * Independently verify the actual files the torrent client will be asked to download.
  *
  * This is deliberately stricter than title verification. A tracker headline can be stale
@@ -6547,7 +6579,10 @@ function countClosedPack (target, paths, path, published, readings, listing) {
  */
 export function verifyBenchmarkTorrentManifest (candidate, target, manifest, opts = {}) {
   const originalTarget = target
-  const reference = catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
+  const reference = learnedFilingOfRelatedName(readCatalogReference(opts.catalogReference, candidate, target, manifest), target,
+    normalizedManifestFiles(manifest).map((file) => file.path), Array.isArray(opts?.selectedFileIndexes) ? opts.selectedFileIndexes : [])
+    ? { target, proof: null }
+    : catalogReferenceTarget(opts.catalogReference, candidate, target, manifest)
   // A name a namesake series still contests (`catalogContestedNamesakes`) is read as with no catalog row: AnimeTosho's filing binds
   // the line by that name and cannot say which of the two works it is.
   const animetoshoMatched = reference.proof?.status === 'matched' && reference.proof.version === ANIMETOSHO_CATALOG_REFERENCE_VERSION

@@ -118,6 +118,7 @@ async function main () {
         const request = probe.strictReplay.transport.requests.find(row => row.id === mutation.sourceRequestId)
         if (mutation.field !== 'anidbAid' || request?.responseFacts?.anidbAid !== mutation.after) throw new Error('unbound_target_mutation')
         target.anidbAid = mutation.after
+        target.anidbAidLearned = true
       }
       if (stage === 'release') {
         settings.value = structuredClone(probe.benchmarkPolicy.globalSettings)

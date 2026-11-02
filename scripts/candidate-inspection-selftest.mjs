@@ -121,7 +121,13 @@ assert.equal(prologueFirstKey(realTarget('20657:1')), true, 'Saekano prologue')
 assert.equal(prologueFirstKey(realTarget('112033:2')), false, 'Zenonzard prologue catalogued apart')
 accepts('20657:1', '[FFF] Saenai Heroine no Sodatekata - 00 [BD][1080p-FLAC][77E75F7F].mkv')
 refuses('112033:2')
-console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one AniList catalogues apart (Zenonzard Episode 0)')
+// Nor where the mapping counts its keys past AniList's count (`episodeTitles.through` 13 over 12 episodes: `One Room: Second Season`,
+// whose `- 00` prologue sits outside MAL's and AniList's 12): the `00` is no key, and AniList's key 1 is the season's `- 01`.
+const shortCount = (target) => ({ ...target, episodes: Number(target.episodeTitles.through) - 1 })
+assert.equal(prologueFirstKey(shortCount(realTarget('20657:1'))), false, 'Saekano prologue outside a count one short of the keys')
+assert.ok(!inspectReal('20657:1', shortCount).leaves.includes('[FFF] Saenai Heroine no Sodatekata - 00 [BD][1080p-FLAC][77E75F7F].mkv'),
+  'Saekano 00 outside a count one short of the keys')
+console.log('PASS real attempts: a prologue key numbered 00 (Saekano); not one AniList catalogues apart (Zenonzard Episode 0), nor one outside AniList\'s count')
 
 // A multi-episode extra numbered as a plain run (the 12-episode OVA `[UTW]_Carnival_Phantasm_-_01`, its specials beside it): when the
 // extra's reading proves nothing, the plain numbered file the oracle proves alone. A one-episode special keeps its kind's reading: in
@@ -182,6 +188,11 @@ assert.notEqual(inspectReal('6793:4', undefined, twinned).cls, 'accepted', '6793
 // The parent's own plain numbers are never the extra's: with the extra's marked file gone, nothing is delivered.
 const unmarked = (attempt) => ({ ...attempt, manifest: { ...attempt.manifest, files: attempt.manifest.files.filter((file) => !/S01e25-25/.test(file.path)) } })
 assert.deepEqual(inspectReal('6793:2', undefined, unmarked).leaves, [], '6793:2 without its counted-on file')
+// An extra its own titles place inside the parent's run (`tvSlotEpisode` below the run's last number: `Gakuen Utopia Manabi Straight!
+// Episode 6.5`) is numbered in sequence on the discs: the number counted on past the run is the run's last episode, not the extra
+// (`Manabi Straight! 13 END`). Placed past the run (`Sekai Seifuku Bouryaku no Zvezda`'s `Episode 13` special) or nowhere (6793:2
+// above), it is read as before.
+assert.notEqual(inspectReal('6793:2', (target) => ({ ...target, tvSlotEpisode: 10 })).cls, 'accepted', '6793:2 with its extra placed at episode 10')
 // A run naming only a head of the parent (`[Kametsu] Sekirei - 01..12` + `Sekirei - OVA` for the special of `Sekirei: Pure Engagement`) is
 // another season's pack: its OVA is that season's.
 refuses('9355:3')

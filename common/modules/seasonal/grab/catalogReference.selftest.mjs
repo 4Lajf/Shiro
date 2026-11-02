@@ -173,6 +173,24 @@ for (const format of ['ONA', 'OVA']) {
   const wrongWork = { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 240 }) }
   assert.equal(readCatalogReference(wrongWork, candidate, episodicTarget, manifest).status, 'mismatch')
   assert.equal(catalogReferenceTarget(wrongWork, candidate, episodicTarget, manifest).target, episodicTarget)
+  // An AniDB id the target learned from AnimeTosho's own title search (`anidbAidLearned`) reads as before, marked `learned`. An extra
+  // AniDB keeps among its parent's specials learns the parent's id, which files the parent's releases too: the verifier reads such a
+  // row as none for a selected video bearing its PARENT's name with no extra's mark (`[Commie] Ghost in the Shell Arise - 01v2` for
+  // the ARISE shorts), and as before for a file marking the extra, a name no parent's title starts with, or an id ani.zip mapped.
+  const learned = { ...episodicTarget, anidbAidLearned: true }
+  assert.equal(readCatalogReference(sourceReceipt, candidate, learned, manifest).status, 'matched')
+  assert.equal(readCatalogReference(sourceReceipt, candidate, learned, manifest).learned, true)
+  assert.equal(readCatalogReference(sourceReceipt, candidate, episodicTarget, manifest).learned, undefined)
+  assert.equal(readCatalogReference(wrongWork, candidate, learned, manifest).status, 'mismatch')
+  const parented = (extra) => ({ ...extra, relatedTitles: [{ id: 5, relationType: 'PARENT', format: 'MOVIE', titles: ['Kimi no Na wa. (Film)'] }] })
+  const proofOf = (extra, path = manifest.files[0].path) => verifyBenchmarkTorrentManifest(candidate, extra,
+    { ...manifest, files: [{ ...manifest.files[0], path }] }, { selectedFileIndexes: [0], catalogReference: sourceReceipt }).catalogReference
+  assert.equal(proofOf(parented(learned)), undefined, `${format}: a learned id's row for a file bearing the parent's name`)
+  assert.equal(proofOf(parented(learned), '[MTBB] Kimi no Na wa. - OVA [97681524].mkv')?.status, 'matched', `${format}: a marked extra`)
+  assert.equal(proofOf(learned)?.status, 'matched', `${format}: no parent`)
+  assert.equal(proofOf(parented(episodicTarget))?.status, 'matched', `${format}: an id ani.zip mapped`)
+  assert.equal(proofOf({ ...parented(learned), relatedTitles: [{ ...parented(learned).relatedTitles[0], relationType: 'SEQUEL' }] })?.status,
+    'matched', `${format}: a sequel's name`)
   assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, { ...manifest, infoHash: 'b'.repeat(40) }), false)
   const fetchedSource = await fetchCatalogReference(candidate, { target: episodicTarget, fetchImpl: async (url, init) => {
     assert.equal(url, sourceReceipt.url)
