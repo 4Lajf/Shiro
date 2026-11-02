@@ -95,6 +95,6 @@ assert.equal((await pick([tv, tv2], { pastCountLast: true })).item.infoHash, tv.
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
   assert.deepEqual(profiles.filter(([, , body]) => body.includes('pastCountLast: true')).map(([, name]) => name), ['all_content_verified_selection_v81'])
-  assert.ok(report.includes("const pastCount = narrowed && profile?.pastCountLast === true ? { pastCountLast: true } : {}"))
+  assert.ok(report.includes('const pastCount = narrowed && profile?.pastCountLast === true ? { pastCountLast: true } : {}'))
 }
 console.log('past-count-last selftest: ok')
