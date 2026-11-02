@@ -67,6 +67,17 @@ try {
     assert.deepEqual([calls.at.length, calls.nyaa.length], [0, 0])
   })
 
+  await ok('an index file row only Anime Tosho lists is a candidate: an Anime Tosho row, untrusted, no nyaa listing', async () => {
+    const tosho = { btih: hex('7'), name: '[AT] Show - 05 (1080p)', size: 200, nyaa: null, atId: 712345, seeders: null, source: ['animetosho'] }
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [...answerFile.episodes[5].releases, tosho] } } } } })
+    const got = await shiruSourceItems(T)
+    const row = got.items.find((r) => r.infoHash === hex('7'))
+    assert.deepEqual([row.host, row.link, row.animetoshoListed, row.trusted, row.nyaaUrl, row.seeders, row.idLead],
+      ['animetosho', `magnet:?xt=urn:btih:${hex('7')}`, true, false, undefined, null, undefined])
+    const pool = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => got, installed: async () => [], ownEnabled: () => true } })
+    assert.ok(pool.items.some((r) => r.infoHash === hex('7') && r.trusted === false), 'it reaches the pool AutoGrab ranks')
+  })
+
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
     const got = await shiruSourceItems(T)

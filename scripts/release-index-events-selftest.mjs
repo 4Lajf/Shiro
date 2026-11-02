@@ -41,6 +41,12 @@ assert.equal(eventLead(ev(1, 101, 5, hex('a'))).row.btih, hex('a'))
 for (const bad of [ev(1, 0, 5, hex('a')), ev(1, 101, 0, hex('a')), ev(1, 101, 5, 'nothex'), { ...ev(1, 101, 5, hex('a')), release: { btih: hex('a'), name: 'x', nyaa: null } },
   { ...ev(1, 101, 5, hex('a')), release: { btih: hex('a'), name: ' ', nyaa: 3 } }, null]) assert.equal(eventLead(bad), null)
 assert.equal(eventLead(ev(1, 101, 5, hex('A'))).row.btih, hex('a'), 'hashes fold to lower case')
+// A release only Anime Tosho NEW lists (no nyaa id, its Anime Tosho id instead) is a lead too.
+{
+  const tosho = { ...ev(1, 101, 5, hex('b')), release: { btih: hex('b'), name: '[Grp] Show - 05 (1080p)', size: 1e9, nyaa: null, atId: 712345 } }
+  assert.deepEqual(eventLead(tosho).row, { btih: hex('b'), name: '[Grp] Show - 05 (1080p)', size: 1e9, nyaa: null, atId: 712345, uploaded: null })
+  assert.equal(eventLead({ ...tosho, release: { ...tosho.release, atId: 0 } }), null, 'neither id: no lead')
+}
 
 // 3. The lead store: by (id, episode), a repeat is not new, old leads expire.
 {
@@ -104,6 +110,18 @@ assert.equal(releaseIndexSearchRows({ anilistId: 303, nextEpisode: 2 }).length, 
 setReleaseIndexCandidateSource(null)
 server.closeAllConnections?.()
 server.close()
+
+// 5b. An Anime Tosho-only lead becomes the row Anime Tosho's own parser makes: a magnet, its listing page, Anime Tosho listed,
+// no nyaa listing, untrusted.
+{
+  const store = createLeadStore()
+  store.add(eventLead({ id: 9, anilistId: 404, episode: 3, release: { btih: hex('f'), name: '[AT] Tosho Show - 03', atId: 712345 } }))
+  setReleaseIndexCandidateSource((t) => store.rowsFor(t))
+  const [r] = releaseIndexSearchRows({ anilistId: 404, nextEpisode: 3 })
+  assert.deepEqual([r.host, r.link, r.toshoUrl, r.animetoshoListed, r.trusted, r.nyaaUrl, r.kind, r.idLead],
+    ['animetosho', `magnet:?xt=urn:btih:${hex('f')}`, 'https://animetosho.net/view/712345', true, false, undefined, 'torrent', true])
+  setReleaseIndexCandidateSource(null)
+}
 
 // 6. No URL: nothing connects.
 assert.equal(connectReleaseIndexEvents({}).connected, false)

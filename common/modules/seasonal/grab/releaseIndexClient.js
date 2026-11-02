@@ -143,6 +143,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       name: r.name,
       size: r.size ?? null,
       nyaa: r.nyaa ?? null,
+      // Anime Tosho NEW's release id: what names a release only Anime Tosho lists (no nyaa id).
+      atId: Number.isSafeInteger(r.atId) ? r.atId : null,
       uploaded: r.uploaded ?? null,
       downloads: Number.isSafeInteger(r.downloads) ? r.downloads : null,
       // The index's own scrape of nyaa's tracker; null when unknown, never 0.

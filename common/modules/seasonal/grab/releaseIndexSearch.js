@@ -1,5 +1,5 @@
 /**
- * Release-index search rows: the Nyaa torrents the index attributes to a target's (AniList id, episode), by the file's hash (tiers
+ * Release-index search rows: the torrents (Nyaa, or Anime Tosho NEW alone) the index attributes to a target's (AniList id, episode), by the file's hash (tiers
  * 1-2) or by its name (tier 5), asked by id rather than by title. They reach what no title search spells: `Wakaba*Girl: Onsen
  * Tsukaritai` <- `[SallySubs] Wakaba Girl - Vol.07 [BD 1080p FLAC]`, `Kinnikuman: Kinnikusei Oui Soudatsu-hen` <- `Kinnikuman Scramble
  * for The Throne 01`.
@@ -14,7 +14,9 @@
  * (`addReleaseIndexCandidateSource`).
  */
 
-/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, uploaded?: string | null }>) | null} */
+import { ANIMETOSHO_SITE } from './animetoshoHosts.js'
+
+/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, atId?: number | null, uploaded?: string | null }>) | null} */
 let source = null
 
 /** @type {Set<(target: any) => any[]>} */
@@ -62,9 +64,9 @@ function sourceRows (target, fns = [source, ...extraSources]) {
 }
 
 /**
- * The index's releases for the target's episode as Nyaa search rows. Only releases with a Nyaa id and a name: the id is what the
- * existence check and the `.torrent` link read, the name is what the name stage reads. None when nothing is connected, and none
- * when the source fails.
+ * The index's releases for the target's episode as search rows. Only releases with a name and a Nyaa id or, listed on Anime Tosho
+ * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the name stage
+ * reads. None when nothing is connected, and none when the source fails.
  *
  * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: no `idLead`,
  * the index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (the
@@ -81,17 +83,34 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
   for (const row of Array.isArray(rows) ? rows : []) {
     const infoHash = String(row?.btih || '').trim().toLowerCase()
     const nyaa = Number(row?.nyaa)
+    const atId = Number(row?.atId)
+    const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
-    if (!/^[a-f0-9]{40}$/.test(infoHash) || !Number.isSafeInteger(nyaa) || nyaa <= 0 || !title) continue
+    if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
+    // A release only Anime Tosho NEW lists (no nyaa id): the row Anime Tosho's own parser makes (animetoshoParse.js
+    // `mapAnimetoshoRow`) - a magnet, its listing page, Anime Tosho listed, no nyaa listing of its own. The rules after it are
+    // the ones every Anime Tosho row meets: the deletion check reads Anime Tosho's record of the hash (`nyaaHashLookupApplies`),
+    // and the trust module decides whether such a listing counts as trusted (`listedTrust.js`).
+    if (!onNyaa && !(Number.isSafeInteger(atId) && atId > 0)) continue
     if (out.some((prior) => prior.infoHash === infoHash)) continue
     const size = Number(row?.size)
     out.push(/** @type {any} */ ({
       title,
-      link: `https://nyaa.si/download/${nyaa}.torrent`,
-      guid: `https://nyaa.si/view/${nyaa}`,
-      nyaaUrl: `https://nyaa.si/view/${nyaa}`,
+      ...(onNyaa
+        ? {
+            link: `https://nyaa.si/download/${nyaa}.torrent`,
+            guid: `https://nyaa.si/view/${nyaa}`,
+            nyaaUrl: `https://nyaa.si/view/${nyaa}`,
+            host: 'nyaa'
+          }
+        : {
+            link: `magnet:?xt=urn:btih:${infoHash}`,
+            guid: String(atId),
+            toshoUrl: `${ANIMETOSHO_SITE}/view/${atId}`,
+            host: 'animetosho',
+            animetoshoListed: true
+          }),
       infoHash,
-      host: 'nyaa',
       kind: 'torrent',
       // Nyaa's own flags and the swarm are not part of the answer: untrusted and unmeasured until the walk's checks say otherwise.
       trusted: false,
