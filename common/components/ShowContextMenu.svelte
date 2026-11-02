@@ -231,7 +231,7 @@
       </button>
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || !hasAiredActions}>
         <Play size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Stream best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class='menu-item-text'>Play best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
         {#if hints.streamBest}<MouseHint button={hints.streamBest} />{/if}
       </button>
       <button type='button' class='card-menu-item' disabled title='Coming soon'>
