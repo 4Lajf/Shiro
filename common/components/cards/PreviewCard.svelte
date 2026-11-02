@@ -152,9 +152,6 @@
           {#if (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers))}
             <span class='badge pl-5 pr-5 font-scale-14'>{media.averageScore + '%'} Rating</span>
           {/if}
-          {#if media.stats?.scoreDistribution && (!type && type !== 0) && (!hasSpoiler || !['moderate', 'strict', 'hermit'].includes($settings.spoilers))}
-            <span class='badge pl-5 pr-5 font-scale-14'>{anilistClient.reviews(media)} Reviews</span>
-          {/if}
         {/if}
       </div>
     </div>
