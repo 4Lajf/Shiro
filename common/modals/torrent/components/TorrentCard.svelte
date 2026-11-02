@@ -619,7 +619,7 @@
   /** A raw row's date, as a Nyaa listing writes it: 2026-11-02 14:02 (local time). */
   function rawDate (value) {
     const d = new Date(value)
-    if (!Number.isFinite(d.getTime())) return ''
+    if (!value || !Number.isFinite(d.getTime())) return ''
     const pad = (n) => String(n).padStart(2, '0')
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
@@ -872,7 +872,7 @@
             </svelte:element>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-          <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
+          <div class='text-light d-flex align-items-center text-nowrap' title={rawDate(result.date) || undefined}>{since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
