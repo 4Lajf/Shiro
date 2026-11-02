@@ -621,7 +621,8 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
    * target's own routes and hosts listed give nothing: not in the same pool, where they would change what the listed rows are
    * judged against (an English lead ends the fallback-language pass that took a listed RAW, a lead `v2` supersedes a listed
    * `v1`). A show its own search serves keeps that search's pick; once the walk has refused or exhausted every listed row, the
-   * leads are picked from alone. The skips of both passes are reported.
+   * leads are picked from alone. The skips of both passes are reported, and so are both passes' tracker receipts
+   * (`pick.seederScrapes`, in the order they were taken: profile v76), so a replay can serve every scrape the two passes made.
    */
   const pool = Array.isArray(items) ? items : []
   const leads = pool.filter((item) => item?.idLead === true)
@@ -630,7 +631,9 @@ export async function pickAcceptableRelease (items, target, settings = getSeason
   if (listed.ok) return listed
   const led = await pickFromPool(leads, target, settings, ledger)
   const skips = [...(listed.skips || []), ...(led.skips || [])]
-  return led.ok ? { ...led, skips } : { ...listed, skips }
+  const chosen = led.ok ? led : listed
+  const seederScrapes = [...(listed.pick?.seederScrapes || []), ...(led.pick?.seederScrapes || [])]
+  return { ...chosen, skips, ...(seederScrapes.length ? { pick: { ...chosen.pick, seederScrapes } } : {}) }
 }
 
 /**

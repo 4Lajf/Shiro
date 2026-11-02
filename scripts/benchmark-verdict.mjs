@@ -41,7 +41,7 @@
  * headline. Labels for app-level codes come from the shipped `reasons.js`.
  */
 import { reasonLabel as appReasonLabel } from '../common/modules/seasonal/grab/reasons.js'
-import { walkUnprovenReason, pickAboveCeiling, uncertaintyCodes } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
+import { walkUnprovenReason, pickAboveCeiling, uncertaintyCodes, POSSIBLY_INACCURATE_BADGE } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 export const VERDICT_VERSION = 'binary-pass-reachable-v1'
 
@@ -107,7 +107,7 @@ const SEEDER_RECEIPT_VERSIONS = new Set(['seeder-scrape-v1', 'seeder-scrape-v2',
  * needs a multi-tracker zero (`multiTrackerZeroCoverage`). Named per profile: other branches number theirs
  * in between.
  */
-const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75'])
+const PUBLIC_ZERO_PROOF_POLICIES = new Set(['all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76'])
 /** A v5 dead claim needs at least this many trackers counting the hash (seederScrape.js PUBLIC_SCRAPE_MIN_ANSWERS). */
 const PUBLIC_ZERO_MIN_ANSWERS = 2
 
@@ -149,6 +149,8 @@ const LOCAL_LABELS = Object.freeze({
   legacy_official: 'Legacy official-upload outcome',
   legacy_skipped: 'Legacy skipped outcome',
   no_seeders_unconfirmed: 'Dead torrents, not freshly measured',
+  // A pick above the ceiling whose files did not prove the episode (`noSeedersVerdict`): worded as the app words it, never as size.
+  oversized_unproven: POSSIBLY_INACCURATE_BADGE.oversized_unproven,
   source_timeout: 'Source timed out after retries',
   unproven_source_failure: 'Source timed out after retries',
   source_failure_retryable: 'Source timed out after retries',
@@ -333,6 +335,14 @@ function multiTrackerZeroCoverage (receipts, probedAtMs, maxAgeMs) {
  */
 const POST_ACCEPTANCE_REFUSALS = new Set(['over_size_band', 'raw_disc', 'wrong_group'])
 
+/**
+ * Profiles whose picker and walk use size only to order releases (`sizeOrdersOnly`, v34 onward; owner 2026-10-31: size is never a
+ * refusal). There a candidate above the ceiling that was not delivered was skipped for want of proof (pick.js: an oversized row
+ * no proof admits is skipped `delivery_unproven`), so its stop reads as the pack's files not proving the episode
+ * (`oversized_unproven`, as possiblyInaccurate.js words it), never as a size refusal.
+ */
+const SIZE_ORDERS_ONLY_POLICIES = new Set(['all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v69', 'all_content_verified_selection_v67', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76'])
+
 function selectionSkips (selection) {
   const delivery = selection?.deliverySelection || null
   const attempts = Array.isArray(delivery?.attempts) ? delivery.attempts : []
@@ -485,7 +495,8 @@ export function noSeedersVerdict (selection, probedAt, otherCodes = [], { candid
       noSeedersFreshlyMeasuredDead(selection, probedAt, { candidatePool })) {
     return unreachableVerdict('no_seeders')
   }
-  return notPassVerdict(sizeRefusedAcceptedCandidate(selection) ? 'over_size_band' : 'no_seeders_unconfirmed', otherCodes)
+  const oversized = SIZE_ORDERS_ONLY_POLICIES.has(String(selection?.policy || '')) ? 'oversized_unproven' : 'over_size_band'
+  return notPassVerdict(sizeRefusedAcceptedCandidate(selection) ? oversized : 'no_seeders_unconfirmed', otherCodes)
 }
 
 /** The strict replay's recorded candidate pool, or null when the probe carries none. */

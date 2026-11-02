@@ -8,6 +8,8 @@
 // Detective Conan's recap special.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import bencode from 'bencode'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { resolveReleaseToTarget } from '../common/modules/seasonal/grab/resolve.js'
 import { manifestInspection, classifyDeliveryInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
@@ -100,5 +102,41 @@ const hostCopy = { title: '[Grp] Show - 01', infoHash: 'e'.repeat(40), link: 'ht
 assert.deepEqual(mergeByHash([hostCopy], [lead]), [hostCopy], 'a host lists it: no longer a lead')
 assert.deepEqual(mergeByHash([lead], [hostCopy]), [hostCopy])
 assert.equal(mergeByHash([lead], [{ ...lead, title: 'Lead - 01 v2' }])[0].idLead, true, 'two leads stay a lead')
+
+// 5. Both passes' tracker receipts are recorded (profile v76): a listed pass that scraped and picked nothing keeps its receipts
+// in the returned pick, before the lead pass's, so a replay can serve every scrape the two passes made.
+const scrapeReceipt = (hashes, count) => {
+  const at = new Date().toISOString()
+  const endpoint = 'http://nyaa.tracker.wf:7777/scrape'
+  const urlFor = (batch) => `${endpoint}?${batch.map((hash) => `info_hash=${hash.match(/../g).map((byte) => `%${byte.toUpperCase()}`).join('')}`).join('&')}`
+  // One request per batch, cut as seederScrape.js `batchesFor` cuts them (a URL of at most 1300 characters).
+  const batches = []
+  for (const hash of hashes) {
+    if (batches.length && urlFor([...batches.at(-1), hash]).length <= 1300) batches.at(-1).push(hash)
+    else batches.push([hash])
+  }
+  const request = (batch) => {
+    const body = bencode.encode({ files: Object.fromEntries(batch.map((hash) => [hash, { complete: count(hash) }])) })
+    return { hashes: batch, url: urlFor(batch), startedAt: at, finishedAt: at, status: 'fetched', httpStatus: 200,
+      bodyBase64: Buffer.from(body).toString('base64'), bodySha256: createHash('sha256').update(body).digest('hex'), reason: null }
+  }
+  return { version: 'seeder-scrape-v1', hashes, endpoint, budgetMs: 8000, startedAt: at, finishedAt: at, requests: batches.map(request) }
+}
+let bothPasses = 0
+for (const { audit, target, pool } of pools) {
+  const plain = await pickFrom(pool, target)
+  if (!plain.ok || !/^[a-f0-9]{40}$/.test(String(plain.item.infoHash))) continue
+  const lead = String(plain.item.infoHash).toLowerCase()
+  // Every row unmeasured: the tracker finds the listed rows dead and the lead alive.
+  const unmeasured = pool.map((row) => ({ ...row, seeders: null, ...(String(row.infoHash).toLowerCase() === lead ? { idLead: true } : {}) }))
+  const asked = []
+  const scrapeSeeders = async (hashes) => { asked.push(hashes); return scrapeReceipt(hashes, (hash) => hash === lead ? 5 : 0) }
+  const picked = await pickAcceptableRelease(structuredClone(unmeasured), target, settings, { packSizeBySelectedFiles: true, scrapeSeeders })
+  if (!picked.ok || String(picked.item.infoHash).toLowerCase() !== lead || asked.length < 2) continue
+  bothPasses++
+  assert.deepEqual(picked.pick.seederScrapes.map((receipt) => receipt.hashes), asked, `${audit}: every scrape of both passes, in order`)
+  assert.ok(!asked[0].includes(lead) && asked.at(-1).includes(lead), `${audit}: the listed pass's receipts come first`)
+}
+assert.ok(bothPasses >= 1, 'a real pool whose listed pass scraped before the lead was taken')
 
 console.log('release-index-search selftest: ok')
