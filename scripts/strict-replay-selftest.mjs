@@ -520,7 +520,8 @@ try {
     const { fetchAnnounceScrape } = await import('../client/lib/announceScrape.js')
     const { seederAvailability } = await import('../common/modules/seasonal/grab/seederScrape.js')
     const { outOfRunTransportIssues } = await import('./strict-transport-v11.mjs')
-    // Two local UDP trackers in the client's default list (unprivileged ports), the torrent's own.
+    // Two local UDP trackers on unprivileged ports, the torrent's own: opentrackr is in the client's default list;
+    // exodus.desync.com was retired in v78 (owner 2026-11-02) and must never be asked.
     const trackers = { 'tracker.opentrackr.org': { port: 1337, seeders: 4, delayMs: 10, asked: 0 }, 'exodus.desync.com': { port: 6969, seeders: 2, delayMs: 10, asked: 0 } }
     const sockets = []
     for (const [host, tracker] of Object.entries(trackers)) {
@@ -569,6 +570,7 @@ try {
         const availability = await seederAvailability({ infoHash: hash }, receipt, payload, { asOfMs: Date.parse(receipt.finishedAt) })
         assert.deepEqual([availability.status, availability.seeders], ['measured_live', 4])
       }
+      assert.equal(trackers['exodus.desync.com'].asked, 0, 'a retired tracker is never asked, even when the torrent names it')
       assert.deepEqual(outOfRunTransportIssues(slow.log, { requireStore: true }), [])
       assert.ok(slow.log.requests.some(r => r.method === 'UDP' && r.store?.from === 'network'))
       // The definitive receipt is stored and served again within the row; the next row measures again.

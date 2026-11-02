@@ -143,9 +143,9 @@ for (const [label, mutate] of [
 // --- A dead swarm rests on the torrent's OWN trackers. A client-default tracker answers 0 for any
 // hash it never saw, so client zeros are no evidence; a client seeder still is (the client reaches it).
 {
-  const ANIDEX = 'http://anidex.moe:6969/announce'
+  const OWN = 'http://sukebei.tracker.wf:8888/announce'
   const ANIRENA = 'http://tracker.anirena.com:80/announce'
-  const own = torrent([ANIDEX, 'http://tracker.acgnx.se/announce'], { name: 'Mirror Only - 01.mkv' })
+  const own = torrent([OWN, 'http://tracker.acgnx.se/announce'], { name: 'Mirror Only - 01.mkv' })
   const ownHash = await hashOf(own)
   const clientFour = [OPENTRACKR, STEALTH, EU, ANIRENA].sort()
   const body = count => new Uint8Array(Buffer.concat([Buffer.from('d5:filesd20:'), Buffer.from(ownHash, 'hex'),
@@ -153,7 +153,7 @@ for (const [label, mutate] of [
   const run = (counts, ownAnswer = 'fail') => fetchAnnounceScrape(own, ownHash, {
     clientTrackers: clientFour,
     httpImpl: async url => {
-      const count = url === announceScrapeUrl(ANIDEX, [ownHash]) ? ownAnswer : counts[ANIRENA]
+      const count = url === announceScrapeUrl(OWN, [ownHash]) ? ownAnswer : counts[ANIRENA]
       if (count === 'fail') throw new Error('ECONNREFUSED')
       return { status: 200, bytes: body(count) }
     },
@@ -169,9 +169,9 @@ for (const [label, mutate] of [
   })
   const zeros = Object.fromEntries(clientFour.map(url => [url, 0]))
   const clientOnly = await run(zeros)
-  assert.deepEqual(clientOnly.torrentTrackers, [ANIDEX])
+  assert.deepEqual(clientOnly.torrentTrackers, [OWN])
   assert.deepEqual(clientOnly.trackers.map(row => [row.announce, row.status]),
-    [ANIDEX, ...clientFour].sort().map(url => [url, url === ANIDEX ? 'unavailable' : 'fetched']))
+    [OWN, ...clientFour].sort().map(url => [url, url === OWN ? 'unavailable' : 'fetched']))
   const result = await validateAnnounceScrapeReceipt(clientOnly, [ownHash], own)
   assert.equal(result.ok, true, result.reason)
   assert.equal(result.trackerCounts.size, 4, 'four client trackers answered 0')

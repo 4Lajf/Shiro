@@ -26,12 +26,9 @@ export const ANNOUNCE_SCRAPE_MIN_ZERO_TRACKERS = 2
  * tracker (a passkey URL, BakaBT's announce.php) is never on this list.
  */
 export const PUBLIC_SCRAPE_TRACKERS = Object.freeze([
-  'http://anidex.moe:6969/announce',
   'http://nyaa.tracker.wf:7777/announce',
-  'http://open.acgnxtracker.com:80/announce',
   'http://sukebei.tracker.wf:8888/announce',
   'http://tracker.anirena.com:80/announce',
-  'udp://exodus.desync.com:6969/announce',
   'udp://open.stealth.si:80/announce',
   'udp://tracker.opentrackr.org:1337/announce',
   'udp://tracker.torrent.eu.org:451/announce'
@@ -39,17 +36,30 @@ export const PUBLIC_SCRAPE_TRACKERS = Object.freeze([
 /** The allowlisted trackers the client announces every torrent to under default settings. */
 export const DEFAULT_CLIENT_SCRAPE_TRACKERS = Object.freeze(PUBLIC_SCRAPE_TRACKERS.filter(url => url !== 'http://sukebei.tracker.wf:8888/announce'))
 /**
- * Trackers no longer asked (owner 2026-11-02: "tbh can you just drop the nekobt tracker that was so slow"; in the final live
- * run its requests took up to 872 s of wall time, 183,042 s over 600 probes). A receipt taken before may still name one: the
+ * Trackers no longer asked, by the profile that retired them, oldest first. A receipt taken before may still name one: the
  * validators accept it there, so recorded receipts replay as they were, and a receipt taken since leaves it out.
+ * - v74 (owner 2026-11-02: "tbh can you just drop the nekobt tracker that was so slow"): in the final live run its requests took
+ *   up to 872 s of wall time, 183,042 s over 600 probes.
+ * - v78 (owner 2026-11-02: "check if those trackets are providing anything of value if not drop them … and drop the 100% failure
+ *   rate ones"): over the final live run's 8,387 hashes re-checked on the client trackers, anidex.moe answered 0 % and
+ *   open.acgnxtracker.com 0 % (HTTP 404 on every scrape); exodus.desync.com answered 45 % in part A and 6.8 % in part B and was the
+ *   only tracker counting a seeder for 3 hashes, none of them delivered.
  */
-export const RETIRED_SCRAPE_TRACKERS = Object.freeze([
-  'https://tracker.nekobt.to:443/api/tracker/public/announce'
+const RETIRED_SCRAPE_TRACKER_GENERATIONS = Object.freeze([
+  Object.freeze(['https://tracker.nekobt.to:443/api/tracker/public/announce']),
+  Object.freeze(['http://anidex.moe:6969/announce', 'http://open.acgnxtracker.com:80/announce', 'udp://exodus.desync.com:6969/announce'])
 ])
+export const RETIRED_SCRAPE_TRACKERS = Object.freeze(RETIRED_SCRAPE_TRACKER_GENERATIONS.flat())
 /** What a recorded receipt may name: the allowlist and the retired trackers. */
 const RECEIPT_SCRAPE_TRACKERS = Object.freeze([...PUBLIC_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
-/** The client trackers a receipt taken before a tracker retired names (the strict harness asks exactly these). */
-export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS = Object.freeze([...DEFAULT_CLIENT_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
+/**
+ * The client tracker sets the strict harness asked before each retirement, newest first: a receipt taken before generation k
+ * retired names every tracker retired at k or later (before v74 all of them; from v74 to v77 the v78 ones).
+ */
+export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS = Object.freeze(RETIRED_SCRAPE_TRACKER_GENERATIONS
+  .map((_, k) => Object.freeze([...DEFAULT_CLIENT_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKER_GENERATIONS.slice(k).flat()].sort())).reverse())
+/** The client trackers a receipt taken before every retirement names. */
+export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS = LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS.at(-1)
 /** A receipt's own tracker set without the retired trackers it does not name (one taken since they retired). */
 const asRecorded = (/** @type {string[]} */ urls, /** @type {Set<string>} */ named) =>
   urls.filter(url => !RETIRED_SCRAPE_TRACKERS.includes(url) || named.has(url))
