@@ -48,6 +48,11 @@ assert.notEqual(inspect('tooiSekaiOtherWorlds').verdict, 'accepted')
 const baka = inspect('bakaTestMission')
 assert.notEqual(baka.verdict, 'accepted')
 assert.ok(!baka.files.some((file) => /Mission Impossible Baka 01/.test(file)))
+// The 1988 Ginga Eiyuu Densetsu OVA's 1 is `In the Eternal Night`, and so is the 2018 remake's (an ALTERNATIVE relation): Sav1or's
+// `Die Neue These - S01E01 - In the Eternal Night` is the remake's (the replay of the first cut delivered it).
+const logh = inspect('loghDieNeueThese')
+assert.notEqual(logh.verdict, 'accepted')
+assert.notEqual(logh.inspection.verification.episodeTitledFile, true)
 // Fullmetal Alchemist: Reflections bears the series' episode 47 title: `Fullmetal Alchemist - 047 - Sealing the Homunculus` is that episode.
 assert.notEqual(inspect('fmaReflectionsEp47').verdict, 'accepted')
 // `Picture Drama 10` names no one work: Girls und Panzer's drama is not Itsuka Tenma no Kuro Usagi's.

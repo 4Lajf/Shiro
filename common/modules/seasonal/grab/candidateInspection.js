@@ -234,6 +234,15 @@ function episodeTitledFile (item, target, manifest, delivery, verification, cata
     .map(foldAlnum).filter((name) => name && name.length >= 6 && !own.some((title) => title.includes(name) || name.includes(title)))
   const rest = own.reduce((text, title) => text.split(title).join(' '), foldAlnum([manifest?.name, item?.title, path].filter(Boolean).join(' ')))
   if (!heads.some((name) => rest.includes(name))) return null
+  // Another version of the story bears the same episode titles (`Die Neue These - S01E01 - In the Eternal Night`, the 2018 remake's, for
+  // the 1988 Ginga Eiyuu Densetsu OVA's `In the Eternal Night`): a file whose path states two words of an alternative version's name
+  // the target's own names lack is that version's.
+  const words = (text) => String(text || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []
+  const ownWords = new Set([target?.title, target?.english, ...(target?.titles || [])].flatMap(words))
+  const pathWords = new Set(words(path))
+  const alternatives = (Array.isArray(target?.relatedTitles) ? target.relatedTitles : []).filter((related) => related?.relationType === 'ALTERNATIVE')
+  if (alternatives.some((related) => (related?.titles || []).some((title) =>
+    [...new Set(words(title))].filter((word) => !ownWords.has(word) && pathWords.has(word)).length >= 2))) return null
   const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
   const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
   if (proof.verdict === 'verified') return { delivery: { ...selection, episodeTitledFile: true }, verification: proof }
