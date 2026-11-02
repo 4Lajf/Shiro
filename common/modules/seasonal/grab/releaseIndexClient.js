@@ -5,8 +5,12 @@
  * has not arrived counts as none (`pending`); a failed or slow index is an outage and counts as 0 rows (`outage`). The app's own
  * search still runs as the ground truth and fills the gaps, in the same pool, judged by the same identity rules.
  *
- * Also: the index's instant events (`releaseIndexEvents.js`), and the shared seeder counts: a count the app measured (the modal's
- * Check seeders) is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
+ * Reads are the index's static files (worker/README.md in the index repo: free and unlimited on Cloudflare): one per AniList id,
+ * `/anime/anilist/{id}.json`, every judged episode inside. An episode the file does not list was never judged: the app asks for it
+ * (`POST /requests`) and reads the file again after the index's `retryAfterSeconds`.
+ *
+ * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and the shared seeder counts: a count the app measured
+ * is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
  *
  * The base URL comes from the seasonal settings (`releaseIndex.url`); empty: nothing is connected.
  */
@@ -19,6 +23,12 @@ export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkozi
 export const RELEASE_INDEX_TIMEOUT_MS = 1500
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
+// An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
+export const RELEASE_INDEX_REQUEST_GAP_MS = 10 * 60 * 1000
+// Automatic seeder counts (AutoGrab's scrapes, the Raw list's) go out at most this often, the freshest first (each post is one
+// of the Worker's 100,000 requests a day for every app).
+export const RELEASE_INDEX_SHARE_EVERY_MS = 60 * 60 * 1000
+export const RELEASE_INDEX_SHARE_MAX = 20
 
 /** The base URL of a setting, or '' (only http(s), no trailing slash). */
 export function releaseIndexBase (url) {
@@ -33,13 +43,16 @@ const keyOf = (target) => {
 }
 
 /**
- * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, ttlMs?: number, now?: () => number }} o
+ * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, ttlMs?: number, now?: () => number,
+ *   schedule?: (fn: () => void, ms: number) => any }} o `schedule`: the timer of the re-read after a request (tests run it at once)
  */
-export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now }) {
+export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms) }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
-  /** @type {Map<string, Promise<void>>} */
+  /** @type {Map<string, Promise<void>>} by AniList id: the id file being read */
   const inFlight = new Map()
+  /** @type {Map<string, number>} `${id}:${ep}` -> when the episode was asked for */
+  const requested = new Map()
   // The episodes whose last ask failed. Nothing pauses after a failure (owner 2026-11-02): the next search asks again.
   /** @type {Set<string>} */
   const failed = new Set()
@@ -47,23 +60,62 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
 
-  /** Ask the index for the target's episode, unless a fresh answer is in hand; never rejects. */
+  /**
+   * Ask the index to judge an episode its file does not list, then read the file again once (after its `retryAfterSeconds`).
+   * @param {any} target @param {string} id @param {string} ep
+   */
+  async function requestEpisode (target, id, ep) {
+    const key = `${id}:${ep}`
+    if (now() - (requested.get(key) ?? -Infinity) < RELEASE_INDEX_REQUEST_GAP_MS) return
+    requested.set(key, now())
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const res = await fetchImpl(`${base}/requests`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ anilistId: Number(id), episode: Number(ep) })
+      })
+      if (!res.ok) return
+      const body = await res.json().catch(() => null)
+      const wait = Math.min(15 * 60, Math.max(5, Number(body?.retryAfterSeconds) || 90))
+      schedule(() => { answers.delete(key); prefetch(target) }, wait * 1000)
+    } catch {
+      // The next search asks again after the gap.
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** Read the target's id file, unless a fresh answer is in hand; never rejects. */
   function prefetch (target) {
     const key = keyOf(target)
     if (!key || fresh(key)) return Promise.resolve()
-    if (inFlight.has(key)) return /** @type {Promise<void>} */ (inFlight.get(key))
     const [id, ep] = key.split(':')
+    if (inFlight.has(id)) return /** @type {Promise<void>} */ (inFlight.get(id))
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     const job = (async () => {
       try {
-        const res = await fetchImpl(`${base}/anime/anilist/${id}/episodes/${ep}`, { signal: controller.signal, headers: { accept: 'application/json' } })
-        // 404: the index has no such work or episode, an answer of no rows (not an outage).
-        if (res.status === 404) { answers.set(key, { at: now(), releases: [] }); failed.delete(key); return }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const body = await res.json()
-        answers.set(key, { at: now(), releases: Array.isArray(body?.releases) ? body.releases : [] })
-        failed.delete(key)
+        const res = await fetchImpl(`${base}/anime/anilist/${id}.json`, { signal: controller.signal, headers: { accept: 'application/json' } })
+        // 404: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
+        let listed = false
+        if (res.status !== 404) {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const body = await res.json()
+          const at = now()
+          for (const [n, e] of Object.entries(body?.episodes || {})) {
+            answers.set(`${id}:${n}`, { at, releases: Array.isArray(e?.releases) ? e.releases : [] })
+            failed.delete(`${id}:${n}`)
+            if (n === ep) listed = true
+          }
+        }
+        if (!listed) {
+          answers.set(key, { at: now(), releases: [] })
+          failed.delete(key)
+          requestEpisode(target, id, ep)
+        }
       } catch (e) {
         outages.count++
         outages.lastError = controller.signal.aborted ? `timeout ${timeoutMs}ms` : String(/** @type {any} */ (e)?.message || e)
@@ -71,10 +123,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         failed.add(key)
       } finally {
         clearTimeout(timer)
-        inFlight.delete(key)
+        inFlight.delete(id)
       }
     })()
-    inFlight.set(key, job)
+    inFlight.set(id, job)
     return job
   }
 
@@ -91,6 +143,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       size: r.size ?? null,
       nyaa: r.nyaa ?? null,
       uploaded: r.uploaded ?? null,
+      downloads: Number.isSafeInteger(r.downloads) ? r.downloads : null,
       existence: r.existence ?? null,
       seedersShared: r.seedersShared ?? null
     })),
@@ -101,7 +154,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     status (target) {
       const key = keyOf(target)
       if (key && fresh(key)) return 'ok'
-      if (key && inFlight.has(key)) return 'pending'
+      if (key && inFlight.has(key.split(':')[0])) return 'pending'
       return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),
@@ -162,7 +215,29 @@ export const releaseIndexClient = () => connected
  * @param {string} btih @param {number} seeders @param {{ downloads?: number | null, checkedAt?: string }} [extra]
  */
 export function shareMeasuredSeeders (btih, seeders, extra = {}) {
-  connected?.postSeeders(btih, { seeders, downloads: extra.downloads ?? null, checkedAt: extra.checkedAt }).catch?.(() => {})
+  const hash = String(btih || '').toLowerCase()
+  if (!connected || !/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(seeders) || seeders < 0) return
+  shareQueue.set(hash, { seeders, downloads: extra.downloads ?? null, checkedAt: extra.checkedAt ?? new Date().toISOString() })
+  if (!shareTimer) shareTimer = setTimeout(flushSharedSeeders, Math.max(0, lastShareAt + RELEASE_INDEX_SHARE_EVERY_MS - Date.now()))
+}
+
+/** @type {Map<string, { seeders: number, downloads: number | null, checkedAt: string }>} the latest count per hash, not sent yet */
+const shareQueue = new Map()
+let shareTimer = null
+let lastShareAt = -Infinity
+
+/** Send the queued counts, the freshest first, at most RELEASE_INDEX_SHARE_MAX of them; the rest wait for the next round. */
+function flushSharedSeeders () {
+  shareTimer = null
+  lastShareAt = Date.now()
+  const client = connected
+  if (!client) { shareQueue.clear(); return }
+  const batch = [...shareQueue.entries()].sort((a, b) => Date.parse(b[1].checkedAt) - Date.parse(a[1].checkedAt)).slice(0, RELEASE_INDEX_SHARE_MAX)
+  for (const [hash, count] of batch) {
+    shareQueue.delete(hash)
+    client.postSeeders(hash, count).catch?.(() => {})
+  }
+  if (shareQueue.size) shareTimer = setTimeout(flushSharedSeeders, RELEASE_INDEX_SHARE_EVERY_MS)
 }
 
 /**
@@ -186,7 +261,8 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   setReleaseIndexProofSource(client.proofs)
   setReleaseIndexPrefetch(client.prefetch)
   setReleaseIndexStatus(client.status)
-  events = connectReleaseIndexEvents({ url: `${base}/events`, fetch: fetchImpl, wake })
+  // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
+  events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client
   return client
 }

@@ -28,6 +28,7 @@ const answer = {
     { btih: hex('b'), name: '[H] Show - 05', size: 200, nyaa: 12, uploaded: null, file: '[H] Show - 05.mkv', tier: 5 }
   ]
 }
+const idFile = { work: { title: 'Show' }, episodes: { 5: { count: 2, releases: answer.releases }, 4: { count: 0, releases: [] } } }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** A scripted index: `routes[path]` -> { status, body } | 'hang' | 'throw'. */
@@ -49,7 +50,7 @@ function fakeIndex (routes) {
 // 1. Asked first, never waited on: nothing in hand while the answer is on its way, then the answer, reused within the TTL.
 {
   let now = Date.parse('2026-11-01T12:00:00Z')
-  const idx = fakeIndex({ '/anime/anilist/70/episodes/5': { status: 200, body: answer } })
+  const idx = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: idFile } })
   const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, now: () => now })
   const job = client.prefetch(T)
   assert.equal(client.status(T), 'pending')
@@ -68,35 +69,69 @@ function fakeIndex (routes) {
   // A target without an id or episode is never asked.
   await client.prefetch({ anilistId: 70 })
   assert.equal(idx.calls.length, 2)
+  // One file answers every episode of the id: episode 4 (judged, nothing matched) needs no second read.
+  await client.prefetch({ anilistId: 70, nextEpisode: 4 })
+  assert.equal(idx.calls.length, 2, 'the id file already answered episode 4')
+  assert.equal(client.status({ anilistId: 70, nextEpisode: 4 }), 'ok')
 }
 
 // 2. An index that is down, failing or slow is an outage: 0 rows and recorded; nothing pauses, the next search asks again (owner 2026-11-02).
 for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   let now = Date.parse('2026-11-01T12:00:00Z')
-  const idx = fakeIndex({ '/anime/anilist/70/episodes/5': route })
-  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, timeoutMs: 20, now: () => now })
+  const idx = fakeIndex({ '/anime/anilist/70.json': route })
+  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, timeoutMs: 20, now: () => now, schedule: () => {} })
+  const reads = () => idx.calls.filter((c) => c.method === 'GET').length
   await client.prefetch(T)
   assert.equal(client.status(T), 'outage', JSON.stringify(route))
   assert.deepEqual(client.rows(T), [])
   assert.equal(client.outages().count, 1)
   if (route === 'hang') assert.match(client.outages().lastError, /timeout 20ms/)
   await client.prefetch({ anilistId: 71, nextEpisode: 1 })
-  assert.equal(idx.calls.length, 2, 'another episode is asked right after a failure')
+  assert.equal(reads(), 2, 'another episode is asked right after a failure')
   now += 1000
   await client.prefetch(T)
-  assert.equal(idx.calls.length, 3, 'the failed episode is asked again on its next search')
+  assert.equal(reads(), 3, 'the failed episode is asked again on its next search')
 }
 // A 404 is an answer of no rows, not an outage.
 {
-  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: fakeIndex({}).fetch })
+  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: fakeIndex({}).fetch, schedule: () => {} })
   await client.prefetch(T)
   assert.equal(client.status(T), 'ok')
   assert.deepEqual(client.rows(T), [])
 }
 
+// 2b. On demand (owner 2026-11-02: the app relies on the index): an episode the file does not list is asked for, once per gap, and
+// the file is read again after the index's retryAfterSeconds.
+{
+  let now = Date.parse('2026-11-01T12:00:00Z')
+  const routes = { '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 0, releases: [] } } } }, '/requests': { status: 202, body: { queued: true, retryAfterSeconds: 90 } } }
+  const idx = fakeIndex(routes)
+  const timers = []
+  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, now: () => now, schedule: (fn, ms) => timers.push({ fn, ms }) })
+  await client.prefetch(T)
+  await settle()
+  const posted = idx.calls.filter((c) => c.method === 'POST')
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].url, 'http://index.test/requests')
+  assert.deepEqual(JSON.parse(posted[0].body), { anilistId: 70, episode: 5 })
+  assert.deepEqual(client.rows(T), [], 'no rows while the index judges it')
+  assert.deepEqual(timers.map((t) => t.ms), [90000], 're-read after the index\'s retryAfterSeconds')
+  await client.prefetch({ anilistId: 70, nextEpisode: 6 })
+  await settle()
+  // The index answered meanwhile: the re-read finds the episode.
+  routes['/anime/anilist/70.json'] = { status: 200, body: idFile }
+  timers[0].fn()
+  await settle(); await settle()
+  assert.deepEqual(client.rows(T).map((r) => r.btih[0]), ['a', 'b'])
+  now += 60000
+  client.prefetch({ anilistId: 70, nextEpisode: 9 })
+  await settle(); await settle()
+  assert.equal(idx.calls.filter((c) => c.method === 'POST' && JSON.parse(c.body).episode === 5).length, 1, 'never asked twice within the gap')
+}
+
 // 3. Seeder counts: posted only for a release the index listed, as JSON; a failure answers false and never throws.
 {
-  const idx = fakeIndex({ '/anime/anilist/70/episodes/5': { status: 200, body: answer }, [`/releases/${hex('a')}/seeders`]: { status: 200, body: { accepted: true } } })
+  const idx = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: idFile }, [`/releases/${hex('a')}/seeders`]: { status: 200, body: { accepted: true } } })
   const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch })
   assert.equal(await client.postSeeders(hex('a'), { seeders: 4 }), false, 'nothing listed yet')
   await client.prefetch(T)
@@ -115,7 +150,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual(['', 'ftp://x', 'not a url', ' http://index.test/ '].map(releaseIndexBase), ['', '', '', 'http://index.test'])
   assert.equal(connectReleaseIndex({ url: '' }), null)
   assert.equal(releaseIndexStatus(T), 'off')
-  const idx = fakeIndex({ '/anime/anilist/70/episodes/5': { status: 200, body: answer }, '/events': { status: 503, body: {} } })
+  const idx = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: idFile }, '/latest.json': { status: 503, body: {} } })
   const client = connectReleaseIndex({ url: 'http://index.test/', fetch: idx.fetch })
   assert.equal(releaseIndexClient(), client)
   prefetchReleaseIndex(T)
@@ -127,7 +162,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual(releaseIndexProofs(T).map((r) => r.btih[0]), ['a'])
   assert.deepEqual(releaseIndexFacts(T, hex('a').toUpperCase()), { existence: answer.releases[0].existence, seedersShared: answer.releases[0].seedersShared })
   assert.deepEqual(releaseIndexFacts(T, hex('b')), { existence: null, seedersShared: null })
-  assert.ok(idx.calls.some((c) => c.url === 'http://index.test/events'), 'the events stream connects to the same base')
+  assert.ok(idx.calls.some((c) => c.url === 'http://index.test/latest.json'), 'the events file is read from the same base')
   connectReleaseIndex({ url: '' })
   assert.equal(releaseIndexStatus(T), 'off')
   assert.deepEqual(releaseIndexSearchRows(T), [])
@@ -164,6 +199,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   const modal = readFileSync(new URL('../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
   assert.match(modal, /mergeSeederChecks\(readSeederChecks\(\), releaseIndexClient\(\)\?\.sharedSeederChecks\(\) \|\| \{\}\)/, 'shared counts reach the modal')
   assert.match(modal, /releaseIndexClient\(\)\?\.postSeeders\(h, /, 'a hand check is shared')
+  assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
 }
 
 // 7. App start connects it from the setting; the cascade asks it first and reads it without waiting.

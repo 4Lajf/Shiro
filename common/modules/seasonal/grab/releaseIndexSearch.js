@@ -119,6 +119,8 @@ export function releaseIndexSearchRows (target) {
       remake: false,
       seeders: null,
       leechers: null,
+      // The index's own scrape of nyaa's tracker (the Raw list's Completed); null when unknown.
+      downloads: Number.isSafeInteger(row?.downloads) ? row.downloads : null,
       size: Number.isFinite(size) && size > 0 ? size : '',
       pubDate: typeof row?.uploaded === 'string' ? row.uploaded : '',
       releaseIndex: true,

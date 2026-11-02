@@ -1,5 +1,6 @@
 /**
- * The release index's instant events: its stream (`GET /events`, Server-Sent Events) of releases the index's precomputed Shiru
+ * The release index's instant events: its `latest.json` (the newest 200, re-read every few minutes; the older `GET /events` SSE
+ * stream still works) of releases the index's precomputed Shiru
  * judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for its (AniList id,
  * episode): the same row `releaseIndexSearch.js` makes of the index's answers (a Nyaa row with `idLead`), so the name stage and the
  * walk's file proof decide it as any other row. Nothing the index decided travels with it: the event's proof and file are not read.
@@ -163,29 +164,63 @@ export function subscribeReleaseIndexEvents ({ url, fetch: fetchImpl = globalThi
 }
 
 /**
+ * Re-read the index's `latest.json` (`{ lastId, events: [{ id, ... }] }`, ids rising by one) every `intervalMs` and hand each event
+ * newer than the last one seen to `onEvent`, oldest first. The first read hands over the whole backlog, as the stream did.
+ * @param {{ url: string, fetch?: typeof fetch, onEvent: (e: any) => void, intervalMs?: number, lastId?: number | null }} o
+ */
+export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fetch, onEvent, intervalMs = 3 * 60000, lastId = null }) {
+  const controller = new AbortController()
+  let last = lastId
+  let closed = false
+  const loop = (async () => {
+    for (;;) {
+      if (closed) break
+      try {
+        const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal })
+        if (res.ok) {
+          const body = await res.json()
+          const events = (Array.isArray(body?.events) ? body.events : [])
+            .filter((e) => Number.isSafeInteger(e?.id) && (last == null || e.id > last))
+            .sort((a, b) => a.id - b.id)
+          for (const e of events) {
+            last = e.id
+            try { onEvent(e) } catch { /* a consumer's failure never ends the polling */ }
+          }
+          if (Number.isSafeInteger(body?.lastId) && (last == null || body.lastId > last)) last = body.lastId
+        }
+      } catch {
+        if (closed) break
+      }
+      await sleep(intervalMs, controller.signal)
+    }
+  })()
+  return { lastEventId: () => last, done: loop, close () { closed = true; controller.abort() } }
+}
+
+/**
  * Connect the index's events to AutoGrab: every event's lead joins the release-index search rows of its (AniList id, episode), and
  * `wake({ anilistId, episode })` is called once per new lead, at most once per `wakeGapMs` per show and episode (the caller checks
  * whether the show is on the list and asks AutoGrab to look at that episode now). Returns `{ close, store }`; without a URL nothing
  * is connected.
  * @param {{ url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any, store?: ReturnType<typeof createLeadStore>,
- *   wakeGapMs?: number, now?: () => number, retryMs?: number }} o
+ *   wakeGapMs?: number, now?: () => number, retryMs?: number, intervalMs?: number }} o a `.json` url is polled (`latest.json`), any
+ *   other is the SSE stream
  */
-export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, retryMs } = {}) {
+export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, retryMs, intervalMs } = {}) {
   if (!url) return { close () {}, store, connected: false }
   const removeSource = addReleaseIndexCandidateSource((target) => store.rowsFor(target))
   const woke = new Map()
-  const sub = subscribeReleaseIndexEvents({
-    url,
-    fetch: fetchImpl,
-    retryMs,
-    onEvent (event) {
-      const lead = eventLead(event)
-      if (!store.add(lead)) return
-      const key = `${lead.anilistId}:${lead.episode}`
-      if (now() - (woke.get(key) || -Infinity) < wakeGapMs) return
-      woke.set(key, now())
-      Promise.resolve().then(() => wake({ anilistId: lead.anilistId, episode: lead.episode })).catch(() => {})
-    }
-  })
+  /** @param {any} event */
+  const onEvent = (event) => {
+    const lead = eventLead(event)
+    if (!store.add(lead)) return
+    const key = `${lead.anilistId}:${lead.episode}`
+    if (now() - (woke.get(key) || -Infinity) < wakeGapMs) return
+    woke.set(key, now())
+    Promise.resolve().then(() => wake({ anilistId: lead.anilistId, episode: lead.episode })).catch(() => {})
+  }
+  const sub = /\.json(?:\?|$)/.test(url)
+    ? pollReleaseIndexLatest({ url, fetch: fetchImpl, onEvent, intervalMs })
+    : subscribeReleaseIndexEvents({ url, fetch: fetchImpl, retryMs, onEvent })
   return { close () { sub.close(); removeSource() }, store, connected: true, subscription: sub }
 }

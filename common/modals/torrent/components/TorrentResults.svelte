@@ -13,7 +13,7 @@
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
   import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
-  import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
+  import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -873,7 +873,7 @@
         if (hit) { r.downloads = hit.downloads; filled++ }
       }
       for (const [h, hit] of Object.entries(byHash)) {
-        if (hit.seeders != null) releaseIndexClient()?.postSeeders(h, { seeders: hit.seeders, downloads: hit.downloads })
+        if (hit.seeders != null) shareMeasuredSeeders(h, hit.seeders, { downloads: hit.downloads })
       }
       if (filled) rawRows = rawRows
     } catch (e) {
