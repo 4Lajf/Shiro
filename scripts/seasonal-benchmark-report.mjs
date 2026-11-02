@@ -116,7 +116,7 @@ import {
   selectedTorrentV1InfoHash
 } from '../common/modules/seasonal/grab/torrentId.js'
 import { isVideoFilePath } from '../common/modules/anime/videoFiles.js'
-import { addCatalogAliases } from '../common/modules/seasonal/grab/catalogAliases.js'
+import { addCatalogAliases, searchTargetOf } from '../common/modules/seasonal/grab/catalogAliases.js'
 import { CATALOG_REFERENCE_VERSION, ANIMETOSHO_CATALOG_REFERENCE_VERSION, CATALOG_REFERENCE_MAX_BYTES, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES, needsCatalogReference, needsRuntimeOwnershipCatalogReference, readCatalogReference, readPrequelBaseMapping } from '../common/modules/seasonal/grab/catalogReference.js'
 
 function validBaseSeriesMappingReceipt (reference, candidate, target, manifest) {
@@ -3801,6 +3801,19 @@ function strictCandidatePoolTraceIssues (replay, targetId) {
 }
 
 /**
+ * The target the cascade's own pick ran on: `cascadeSearch` runs on `searchTargetOf(target)`, the target with the catalog's
+ * proof-only aliases (`addCatalogAliases`) taken back out, while the delivery walk and the NZB fallback run on the whole target.
+ * The snapshot keeps the whole lists and not which strings the aliases added; the target rebuilt from its evidence (which the
+ * report checks equal to it) names them. A snapshot rebuilt without aliases is its own search view.
+ * @param {any} target
+ * @param {any} expected `replayTargetEvidence(...).expected`
+ */
+function cascadeSearchTarget (target, expected) {
+  const added = expected?.catalogAliasTitles
+  return isRecord(target) && isRecord(added) ? searchTargetOf({ ...target, catalogAliasTitles: added }) : target
+}
+
+/**
  * A target snapshot is deliberately pre-cascade. The only permitted change to its oracle
  * inputs is the explicit AniTosho title-route enrichment below. Reconstructing that one
  * scalar here keeps the stored snapshot immutable while making every later verifier replay
@@ -4219,10 +4232,12 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
  * verdict; nothing here re-states either rule.
  */
 async function replayVerifiedDeliverySelection (selection, replay, target, cacheEvidence, progressDir, validatedInitialPicker = null, finalInspection = null,
-  privateOut = null) {
+  privateOut = null, searchTarget = target) {
   const ledger = selection.deliverySelection
   const profile = VERIFIED_DELIVERY_PROFILES[selection.policy]
-  const attemptedFamilies = ['verified-selection-v4', 'verified-selection-v5', 'verified-selection-v6', 'verified-selection-v7', 'verified-selection-v8', 'verified-selection-v9', 'verified-selection-v10', 'verified-selection-v11', 'verified-selection-v12', 'verified-selection-v13', 'verified-selection-v14', 'verified-selection-v15', 'verified-selection-v16'].includes(profile?.version) ? Object.create(null) : null
+  // Every walk from v4 counts the families of the releases its files refused (verifiedSelection.js `attemptedFamilies`); walk
+  // v17 onward kept counting, so its re-picks rank a refused release's family down as v4-v16's did.
+  const attemptedFamilies = Number(/^verified-selection-v(\d+)$/.exec(String(profile?.version))?.[1]) >= 4 ? Object.create(null) : null
   const pickerSize = profilePickerSize(selection.policy)
   // verified-selection-v11: releases the replayed walk refused for their selected files' size. They stay in
   // the pool, and every later re-pick names them, so only the oversized fallback can take them, on the
@@ -4383,7 +4398,7 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     return []
   }
   if (ledger.attempts.length === 0 && selection.selected != null) {
-    const initial = await replayStrictPicker(pool, target, null, cacheEvidence,
+    const initial = await replayStrictPicker(pool, searchTarget, null, cacheEvidence,
       profile.seederScrapes ? replay.cascade.pick?.seederScrapes || [] : null, null, validatedInitialPicker, oversizeFallback, true, !!profile.confirmListingZeros,
       pickerSize)
     if (initial.kind !== 'ok') return initial.issues
@@ -4413,7 +4428,8 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
     }
     // Attempt 0 is the full-pool pick; every later one is a narrowed re-pick.
     const ledgerNow = repick(index > 0)
-    const picker = await replayStrictPicker(remaining, target, null, cacheEvidence,
+    // Attempt 0 is the cascade's own pick, made on the search view (`cascadeSearchTarget`); the walk re-picks on the whole target.
+    const picker = await replayStrictPicker(remaining, index === 0 ? searchTarget : target, null, cacheEvidence,
       profile.seederScrapes ? attempt.pick?.seederScrapes || [] : null, ledgerNow.families, index === 0 ? validatedInitialPicker : null, ledgerNow.oversize,
       ledgerNow.language, !!profile.confirmListingZeros, ledgerNow.size)
     if (picker.kind !== 'ok') return picker.issues
@@ -7074,6 +7090,8 @@ for (const entry of rowEntries) {
   const verifiedDeliveryProfile = Object.hasOwn(VERIFIED_DELIVERY_PROFILES, row.benchmarkPolicy?.profileVersion)
   const initialSelection = verifiedDeliveryProfile ? initialDeliverySelection(selection, row.strictReplay) : selection
   let effectiveTarget = target
+  // The target the cascade picked on (`cascadeSearchTarget`); the walk and the NZB fallback run on `effectiveTarget`.
+  let searchTarget = target
   const targetEvidenceReplay = target ? replayStepSync('target_evidence', () => replayTargetEvidence(target, entry, {
     shortTitleYearsSource: args.requireCurrentSource
       ? currentSourceProvenance.manifest?.sources?.shortTitleYears || null
@@ -7154,6 +7172,7 @@ for (const entry of rowEntries) {
     }
     const targetMutationReplay = strictTargetMutationReplay(row.strictReplay, target)
     effectiveTarget = targetMutationReplay.effectiveTarget
+    searchTarget = cascadeSearchTarget(effectiveTarget, targetEvidenceReplay?.expected)
     if (targetMutationReplay.issues.length) {
       summary.integrity.strictReplayTargetMutationMismatchIds.push(id)
       const existing = summary.integrity.strictReplayIssues[String(id)] || []
@@ -7206,7 +7225,7 @@ for (const entry of rowEntries) {
   const initialSeederReceipts = VERIFIED_DELIVERY_PROFILES[selection.policy]?.seederScrapes
     ? row.strictReplay.cascade.pick?.seederScrapes || []
     : null
-  const pickerReplay = await replayStep('picker', () => replayStrictPicker(pool, effectiveTarget, initialSelection, {
+  const pickerReplay = await replayStep('picker', () => replayStrictPicker(pool, searchTarget, initialSelection, {
     relationsArtifact: strictRelationsArtifact.artifact,
     curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
   }, initialSeederReceipts, null, null, profileOversizeFallback(selection.policy), true, profileConfirmsListingZeros(selection.policy),
@@ -7261,7 +7280,7 @@ for (const entry of rowEntries) {
       const issues = await replayVerifiedDeliverySelection(selection, row.strictReplay, effectiveTarget, {
         relationsArtifact: strictRelationsArtifact.artifact,
         curatedSizeSnapshot: row.strictReplay.runtimeCache.curatedSize.snapshot
-      }, args.dir, pickerReplay, finalInspection, privateOut)
+      }, args.dir, pickerReplay, finalInspection, privateOut, searchTarget)
       return { issues, finalInspection: Object.hasOwn(finalInspection, 'value') ? [finalInspection.value] : [],
         privateRecords: privateOut.records, held: privateOut.held(), holdReason: privateOut.holdReason?.() ?? null }
     })
