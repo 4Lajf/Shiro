@@ -2,6 +2,7 @@
   import { click } from '@/modules/lib/click.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
+  import Spinner from '@/components/Spinner.svelte'
   import { stringToHex, capitalize, debounce } from '@/modules/util.js'
   import { getKey, normalizeUrl, VALID_SCHEMES, extensionManager } from '@/modules/extensions/manager.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -210,7 +211,7 @@
                 </button>
               {:else if enabled && !isActive}
                 <div class='position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 rounded-circle bg-transparent icon-container' class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Extension is loading...'>
-                  <div class='d-flex align-items-center justify-content-center loadingIcon'/>
+                  <div class='d-flex align-items-center justify-content-center loadingIcon'><Spinner size='30px' /></div>
                 </div>
               {/if}
               <div class='d-flex'>
@@ -479,16 +480,9 @@
   .loadingIcon {
     width: 25px;
     height: 25px;
-    border: 3px solid transparent;
-    border-top-color: var(--white-color);
+    color: var(--white-color);
     background: var(--dark-color-light) !important;
     border-radius: 50%;
-    animation: spin 1s linear infinite;
-    transform-origin: 50% 50%;
-  }
-  @keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
   }
   .extension-disabled {
     opacity: .4;

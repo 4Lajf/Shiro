@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { RefreshCw, ChevronLeft, ChevronRight, Download } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from './components/MissedPosterGrid.svelte'
   import GrabDebugPanel from './components/GrabDebugPanel.svelte'
@@ -115,7 +116,11 @@
         disabled={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
         title="Refresh"
       >
-        <RefreshCw size="1.8rem" class={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading' ? 'spin' : ''} />
+        {#if refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
+          <Spinner size="1.8rem" />
+        {:else}
+          <RefreshCw size="1.8rem" />
+        {/if}
       </button>
     </div>
   </div>
@@ -185,7 +190,11 @@
               on:click={runGrabCheck}
               disabled={grabBusy}
             >
-              <Download size="1.5rem" class="mr-5 {grabBusy ? 'spin' : ''}" />
+              {#if grabBusy}
+                <Spinner size="1.5rem" class="mr-5" />
+              {:else}
+                <Download size="1.5rem" class="mr-5" />
+              {/if}
               <span class="font-size-12">Download missing</span>
             </button>
           </div>
@@ -285,11 +294,5 @@
   .status-chip.active {
     background: color-mix(in srgb, var(--primary-color, #3db4f2) 25%, transparent);
     color: var(--primary-color, #3db4f2);
-  }
-  :global(.spin) {
-    animation: seasonal-spin 1s linear infinite;
-  }
-  @keyframes seasonal-spin {
-    to { transform: rotate(360deg); }
   }
 </style>

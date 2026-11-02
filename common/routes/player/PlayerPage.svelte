@@ -19,6 +19,7 @@
   import { click } from '@/modules/lib/click.js'
   import VideoDeband from 'video-deband'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
 
   import { syncplayEmitter as w2gEmitter, syncplayState as state, reportLocalPlayer, reportFile, isLoadedTorrentComplete } from '@/modules/syncplay/session.js'
@@ -1804,7 +1805,7 @@
         {/if}
       </div>
       <span aria-hidden='true' class='icon ctrl align-items-center w-150 mw-full ml-auto' class:hidden={externalPlayback} class:mb-50={!miniplayer} on:click={forward}><FastForward size='3rem' /></span>
-      <div class='position-absolute bufferingDisplay' class:bufferingPos={SUPPORTS.isAndroid && !miniplayer}/>
+      <div class='position-absolute bufferingDisplay' class:bufferingPos={SUPPORTS.isAndroid && !miniplayer}><Spinner size='48px' /></div>
       {#if currentSkippable}
         <button class='skip btn text-dark position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30 d-flex align-items-center justify-content-center' use:click={skip}>
           <FastForward size='1.8rem' fill='currentColor' /><span class='ml-5'>Skip {currentSkippable}</span>
@@ -2351,13 +2352,8 @@
   }
 
   .middle .bufferingDisplay {
-    border: 4px solid hsla(var(--white-color-hsl), 0);
-    border-top: 4px solid var(--white-color);
-    border-radius: 50%;
-    width: 40px;
-    height: 40px;
-    animation: spin 1s linear infinite;
-    will-change: transform;
+    display: flex;
+    color: var(--white-color);
     opacity: 0;
     visibility: hidden;
     transition: 0.2s opacity ease 0s;
@@ -2374,16 +2370,6 @@
   }
   .pip .bufferingDisplay {
     display: none;
-  }
-
-  @keyframes spin {
-    0% {
-      transform: rotate(0deg);
-    }
-
-    100% {
-      transform: rotate(360deg);
-    }
   }
 
   .middle .ctrl {

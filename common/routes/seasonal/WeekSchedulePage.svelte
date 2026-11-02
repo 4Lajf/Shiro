@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { ChevronLeft, ChevronRight, RefreshCw, Eye, EyeOff, Hourglass } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
   import {
@@ -85,7 +86,11 @@
         use:click={refresh}
         disabled={refreshing || $weekStatus === 'loading'}
       >
-        <RefreshCw size="1.8rem" class={refreshing || $weekStatus === 'loading' ? 'spin' : ''} />
+        {#if refreshing || $weekStatus === 'loading'}
+          <Spinner size="1.8rem" />
+        {:else}
+          <RefreshCw size="1.8rem" />
+        {/if}
       </button>
     </div>
   </div>
@@ -149,11 +154,5 @@
     .week-grid :global(.week-col) {
       flex: 0 0 18.5rem;
     }
-  }
-  :global(.spin) {
-    animation: week-spin 1s linear infinite;
-  }
-  @keyframes week-spin {
-    to { transform: rotate(360deg); }
   }
 </style>
