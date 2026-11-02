@@ -43,7 +43,7 @@ function matchDelayInList (lists, mediaId, episode, source) {
         episode: Number.isFinite(epStart) ? epStart : Number(episode) || 0,
         until: null,
         source,
-        label: 'Delayed · suspended'
+        label: 'Delayed indefinitely'
       }
     }
 
@@ -83,7 +83,7 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null) {
       episode: Number(episode) || 0,
       until: null,
       source: 'dub',
-      label: 'Delayed · suspended'
+      label: 'Delayed indefinitely'
     }
   }
   if (mediaId == null) return null

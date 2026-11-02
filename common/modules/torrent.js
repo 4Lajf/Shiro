@@ -158,8 +158,8 @@ async function connectTorrentPort (attempts = 8) {
   }
   torrentPortReady.value = false
   console.error('WebTorrent port failed to connect:', lastError)
-  toast.error('WebTorrent unavailable', {
-    description: 'Background torrent window failed to start. Restart the app after webpack finishes loading.',
+  toast.error('Torrent engine unavailable', {
+    description: 'It failed to start. Restart the app.',
     duration: 12000
   })
   throw lastError || new Error('WebTorrent port failed')
@@ -180,8 +180,7 @@ connectTorrentPort().then(() => {
   TORRENT.onCrash(() => {
     console.error('Ooops! WebTorrent Crashed! A crash has been detected... The process has automatically been restarted.')
     toast.dismiss()
-    toast.error('Ooops! WebTorrent Crashed!', {
-      description: 'A crash has been detected... The process has automatically been restarted.',
+    toast.error('The torrent engine crashed and was restarted', {
       duration: 15000
     })
     torrentPortReady.value = false

@@ -144,7 +144,7 @@
     if ('audioTracks' in HTMLVideoElement.prototype) {
       if (!video.audioTracks.length) {
         toast.error('Audio Codec Unsupported', {
-          description: "This torrent's audio codec is not supported, try a different release by disabling Autoplay Torrents in RSS settings."
+          description: "This release's audio codec is not supported. Try another release, or turn off Auto-Select Torrents in Settings → Extensions."
         })
       } else if (video.audioTracks.length > 1) {
         const preferredTrack = [...video.audioTracks].find(({ language }) => language === $settings.audioLanguage)
@@ -1487,7 +1487,7 @@
           debug('The video could not be loaded, either because the server or network failed or because the format is not supported.', target.error)
           saveAnimeProgress(true)
           toast.error('Video Codec Unsupported', {
-            description: 'The video could not be loaded, either because the server or network failed or because the format is not supported. Try a different release by disabling Autoplay Torrents in RSS settings.',
+            description: 'The video could not be loaded, either because the server or network failed or because the format is not supported. Try another release, or turn off Auto-Select Torrents in Settings → Extensions.',
             duration: 30_000
           })
         }
@@ -1694,7 +1694,7 @@
         <div class='overflow-auto ml-10 mt-5' style='max-height: 200px;'>
           {#each playableFiles as file}
             <div class='ctrl rounded-10 pl-5 pr-5 pbf' title={file.name} use:click={() => playFile(file)}>
-              {file.name || 'UNK'}
+              {file.name || '—'}
             </div>
           {/each}
         </div>

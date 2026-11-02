@@ -12,7 +12,7 @@
   import { click } from '@/modules/lib/click.js'
   import { modal } from '@/modules/navigation.js'
   import { mediaCache } from '@/modules/cache.js'
-  import { reasonLabel, reasonInfo } from '@/modules/seasonal/grab/reasons.js'
+  import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { decisionQueue, dismissDecision, startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
 
   let open = false
@@ -58,7 +58,6 @@
             <button
               type='button'
               class='decision-open'
-              title={reasonInfo(decision.reason).summary}
               use:click={() => openSearch(decision)}
             >
               <span class='decision-title text-truncate'>{label(decision)}</span>

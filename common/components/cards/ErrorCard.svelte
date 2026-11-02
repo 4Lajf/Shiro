@@ -7,30 +7,28 @@
     {@const errors = res?.errors}
     <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
       <div>
-        <h1 class='mb-5 text-white font-weight-bold text-center'>
-          Ooops!
-        </h1>
         {#if errors}
           <div class='font-size-22 text-center text-muted'>
-            {#if JSON.stringify(errors)?.match(/found no results/i) || JSON.stringify(errors)?.match(/will be released on|hasn't released yet/i)}
+            {#if JSON.stringify(errors)?.match(/found no results/i)}
               No results found.
+            {:else if JSON.stringify(errors)?.match(/will be released on|hasn't released yet/i)}
+              <!-- The message below says when it airs. -->
             {:else if (JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length) || JSON.stringify(errors)?.match(/sources configured/i)}
               No Extensions Installed
             {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
               {errors[0].message[0]}
             {:else if errors}
-              Looks like something went wrong!
+              Something went wrong.
             {/if}
           </div>
         {/if}
         <div class='font-size-20 text-center text-muted'>
           {#if !res?.errors}
-            Looks like there's nothing here.
+            Nothing here.
           {:else if JSON.stringify(errors)?.match(/extension is not enabled/i) && !errors?.filter(error => !error?.message.match(/extension is not enabled/i))?.length}
-            It looks like you haven't added any extension sources, manage your extensions in the settings.
+            Add an extension source in Settings → Extensions.
           {:else if JSON.stringify(errors)?.match(/found no results/i)}
-            No torrents were found for this episode.
-            You can paste a magnet link or torrent file in the search box above.
+            <!-- "No results found." above says it all. -->
           {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
            {#each errors[0].message.slice(1) as message}
              <div>{message}</div>
@@ -47,11 +45,8 @@
 {:catch error}
   <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
     <div>
-      <h1 class='mb-5 text-white font-weight-bold text-center'>
-        Ooops!
-      </h1>
       <div class='font-size-20 text-center text-muted'>
-        Looks like something went wrong!
+        Something went wrong.
       </div>
       <div class='font-size-20 text-center text-muted'>
         {error.message}

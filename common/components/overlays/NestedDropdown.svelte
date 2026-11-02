@@ -412,7 +412,6 @@
       style:--panel-color={panelColor}
       role='dialog'
       aria-modal='true'
-      title={stack[depth]?.label ?? title}
       aria-label={stack[depth]?.label ?? title}
       in:fadeIn={{ startScale: .95, duration: 150 }}
       out:fadeOut={{ endScale: 1, duration: 120 }}
@@ -446,7 +445,7 @@
                   {#if item.type === 'separator'}
                     <li class='nd-separator my-5 mx-0' role='separator' />
                   {:else if item.type === 'input'}
-                    <li class='nd-item nd-item-input d-flex align-items-center justify-content-between pointer gap-10 mw-0 px-20 my-5' title={item.label} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0}>
+                    <li class='nd-item nd-item-input d-flex align-items-center justify-content-between pointer gap-10 mw-0 px-20 my-5' aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0}>
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
                           <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 w-20 h-20' aria-hidden='true'>
@@ -487,7 +486,7 @@
                     />
                     </li>
                   {:else}
-                    <li class='nd-item d-flex align-items-center justify-content-between pointer gap-10 mw-0 px-20 my-5 ' class:disabled={item.disabled} title={item.label} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0} use:click={() => pick(item)} on:keydown={(/** @type {KeyboardEvent} */ event) => onKey(event, item)}>
+                    <li class='nd-item d-flex align-items-center justify-content-between pointer gap-10 mw-0 px-20 my-5 ' class:disabled={item.disabled} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0} use:click={() => pick(item)} on:keydown={(/** @type {KeyboardEvent} */ event) => onKey(event, item)}>
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
                           <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 w-20 h-20' aria-hidden='true'>

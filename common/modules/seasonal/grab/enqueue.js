@@ -243,7 +243,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
         cover: target.cover,
         updatedAt: Date.now()
       })
-      toast.error('AutoGrab enqueue failed', { description: detail.message })
+      toast.error('Download could not start', { description: detail.message })
       return { ok: false, reason: 'enqueue_failed', detail }
     }
 
@@ -289,7 +289,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
         cover: target.cover,
         updatedAt: Date.now()
       })
-      toast.error('AutoGrab enqueue rejected', { description: detail.message })
+      toast.error('Download could not start', { description: detail.message })
       return { ok: false, reason: 'enqueue_failed', detail }
     }
     const stageLink = typeof stageId === 'string' ? stageId : torrentID
@@ -351,7 +351,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
           cover: target.cover,
           updatedAt: Date.now()
         })
-        toast.error('AutoGrab enqueue failed', { description: detail.message })
+        toast.error('Download could not start', { description: detail.message })
         return { ok: false, reason: 'enqueue_failed', detail }
       }
     }
@@ -393,7 +393,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
       cover: target.cover,
       updatedAt: Date.now()
     })
-    toast.error('AutoGrab enqueue failed', { description: detail.message })
+    toast.error('Download could not start', { description: detail.message })
     return { ok: false, reason: 'enqueue_failed', detail, error: detail.message }
   }
 }
@@ -457,7 +457,7 @@ async function enqueueNzbCandidate ({ item, target, event }) {
       cover: target.cover,
       updatedAt: Date.now()
     })
-    toast.error('Usenet enqueue failed', { description: detail.message })
+    toast.error('Could not send to the Usenet client', { description: detail.message })
     return { ok: false, reason: 'enqueue_failed', detail }
   }
 

@@ -131,7 +131,7 @@
       <div class="list-error py-40 text-center px-10">
         <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load your anime list</div>
         <div class="text-muted font-size-14 mb-15">
-          {listErrorMessage || 'The request failed or returned no list data.'}
+          {listErrorMessage || ''}
         </div>
         <button
           type="button"
@@ -158,7 +158,7 @@
               type="button"
               class="btn btn-link p-0 mx-5"
               use:click={goToToday}
-              title={isToday ? 'Today' : 'Jump to today'}
+              title={isToday ? undefined : 'Jump to today'}
             >
               <h3 class="m-0 font-weight-semi-bold font-size-20" class:text-muted={!isToday}>{dayLabel}</h3>
             </button>
@@ -175,19 +175,18 @@
             {#if !autoOn}
               <span class="status-chip muted" title="Enable AutoGrab in Settings → Seasonal">AutoGrab off</span>
             {:else if $grabMeta.quiet}
-              <span class="status-chip muted" title="Quiet hours: AutoGrab is paused">Quiet</span>
+              <span class="status-chip muted">Quiet hours</span>
             {:else if grabBusy}
-              <span class="status-chip active">Searching Nyaa…</span>
+              <span class="status-chip active">Searching…</span>
             {/if}
             <button
               type="button"
               class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
               on:click={runGrabCheck}
               disabled={grabBusy}
-              title="Download missing episodes for this day"
             >
               <Download size="1.5rem" class="mr-5 {grabBusy ? 'spin' : ''}" />
-              <span class="font-size-12">{grabBusy ? 'Grabbing…' : 'Grab'}</span>
+              <span class="font-size-12">Download missing</span>
             </button>
           </div>
         </div>
@@ -222,7 +221,7 @@
                 class="form-control bg-dark catchup-sort"
                 value={catchUpSort}
                 on:change={(e) => setCatchUpSort(/** @type {'recent' | 'behind' | 'title' | 'watched'} */ (e.currentTarget.value))}
-                title="Sort Continue Watching"
+                aria-label="Sort"
               >
                 <option value="recent">On disk · recent</option>
                 <option value="behind">Most behind</option>
@@ -233,7 +232,6 @@
           {/if}
         </div>
         {#if $catchUpCards.length}
-          <p class="text-muted font-size-13 mb-10">Shows you’re behind on that aren’t airing anymore. Default order: downloaded next episode first, then last watched.</p>
           <MissedPosterGrid cards={sortedCatchUp} enablePreview={false} />
         {:else}
           <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>

@@ -80,10 +80,8 @@
   }
 
   function resetGroupPreference () {
-    if (!clearGroup(media?.id)) return
-    toast.success('Group preference reset', {
-      description: 'The next download picks on quality alone.'
-    })
+    // The "Downloads from" line goes away, which says it was reset.
+    clearGroup(media?.id)
   }
   $: airedCount = card?.aired || 0
   $: finished = media?.status === 'FINISHED'
@@ -197,15 +195,11 @@
       if (res?.picker) {
         // Nothing was taken (the group it waits for is absent, or no release would do): the
         // user picks, in the search modal for that episode, rather than AutoGrab picking another.
-        toast.message(`Grab: ${reasonLabel(res.picker.reason)}`, { description: `Pick a release for episode ${res.picker.episode}` })
+        toast.message(reasonLabel(res.picker.reason))
         playAnime(media, res.picker.episode, true)
-      } else if (res?.ok) {
-        toast.success(`Grabbing episode ${ep}`, {
-          description: title,
-          duration: 4000
-        })
-      } else {
-        toast.message(`Grab: ${reasonLabel(res?.reason || 'no_match')}`)
+      } else if (!res?.ok) {
+        // A queued grab shows on its own row ("Grabbing…"), so only a refusal needs a toast.
+        toast.message(reasonLabel(res?.reason || 'no_match'))
       }
     } catch (err) {
       toast.error(err?.message || 'Grab failed')
@@ -345,8 +339,6 @@
                 <span>·</span>
                 <span>{userScoreLabel}</span>
               {/if}
-              <span>·</span>
-              <span>{card.watched || 0} / {totalLabel}</span>
             </div>
           </div>
         </div>
@@ -380,7 +372,7 @@
             <span class='text-muted'>Downloads from</span>
             <strong class='group-pref-name'>{groupPref.group}</strong>
             {#if groupPref.source === 'learned'}
-              <button type='button' class='btn btn-sm bg-dark-very-light d-flex align-items-center group-pref-reset' on:click={resetGroupPreference} aria-label='Reset remembered release group'>
+              <button type='button' class='btn btn-sm bg-dark-very-light d-flex align-items-center group-pref-reset' on:click={resetGroupPreference}>
                 <RotateCcw size='1.3rem' />
                 <span>Reset</span>
               </button>

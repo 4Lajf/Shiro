@@ -243,7 +243,7 @@
     { type: 'separator' },
     ...(resolvedId && $mediaCache[resolvedId] ? [{ label: 'View Media', close: true, onSelect: () => viewMedia() }] : []),
     ...(!completed && infoHash ? [{ label: 'Reannounce', close: true, onSelect: () => reannounce(infoHash) }] : []),
-    ...(data.magnetURI ? [{ label: 'Copy Magnet', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'magnet URL') }] : [])
+    ...(data.magnetURI ? [{ label: 'Copy Magnet', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'magnet link') }] : [])
   ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
 
   $: activeMenuItems = menuStack[menuStack.length - 1]?.items || menuItems
@@ -429,7 +429,7 @@
   <div class='card-top'>
     <div class='name-block mw-0 flex-1'>
       {#if resolvedId && $mediaCache[resolvedId]}
-        <div class='title-line font-weight-bold' title={`${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ''}`}>
+        <div class='title-line font-weight-bold'>
           {#if episodeRange || episode || episode === 0}
             <span class='ep-badge'><Clapperboard size='1.5rem' /><span>{episodeRange || episode}</span></span>
           {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
@@ -488,18 +488,15 @@
       {#if wholePackFallback}
         <p class='episode-warning'>
           {#if completed}
-            The episode this was staged for could not be matched to a file, so the whole pack was
-            downloaded.
+            No file matched the episode, so the whole pack was downloaded.
           {:else}
-            The episode this was staged for could not be matched to a file, so the whole pack is
-            downloading.
+            No file matched the episode, so the whole pack is downloading.
           {/if}
         </p>
       {/if}
       {#if !completed && data.selectionVetoed}
         <p class='episode-warning'>
-          No file in this pack could be matched to the episode it was queued for, so nothing is
-          downloading from it yet. Pick which file it is and that file is fetched.
+          No file in this pack matched the episode, so nothing is downloading yet.
           {#if resolvedId}
             <button type='button' class='episode-choose ml-5' use:click={chooseVetoedEpisode}>Choose episode</button>
           {/if}
@@ -537,7 +534,7 @@
                 <button
                   type='button'
                   class='episode-fix'
-                  title='Wrong episode? Pick the right one'
+                  title='Change episode'
                   aria-label={`Change which episode ${epLabel(row)} is`}
                   use:click={() => fixEpisode(row)}
                 >

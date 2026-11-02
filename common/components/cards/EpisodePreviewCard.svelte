@@ -154,7 +154,7 @@
       <div class='d-flex flex-row pt-15 font-weight-medium justify-content-between w-full text-muted'>
         <div class='d-flex align-items-center' style='margin-left: -2px'>
           <CalendarDays class='pr-5' size='2.6rem' />
-          <span class='line-height-1'>{media.seasonYear || 'N/A'}</span>
+          <span class='line-height-1'>{media.seasonYear || '—'}</span>
         </div>
         <div class='d-flex align-items-center'>
           <span class='line-height-1'>{formatMap[media.format]}</span>

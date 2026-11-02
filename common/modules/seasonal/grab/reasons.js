@@ -21,10 +21,10 @@ const REASONS = {
     // `detail.message` names the groups being waited for and, on a ladder, the one that
     // joins next. A day after airing it joins the pending-decisions banner.
     label: 'Waiting for your group',
-    summary: 'Releases exist, but not from the group you watch this show in (or one high enough on your ladder).',
+    summary: 'Releases exist, but not from your group for this show (or one high enough on your ladder).',
     steps: [
-      'Nothing to do — the next sweep re-checks, and a day after airing the episode is listed for you to decide.',
-      'To take one of the releases now, open the search modal and pick it by hand.',
+      'Nothing to do: AutoGrab checks again, and a day after airing the episode is listed for you to decide.',
+      'To take a release now, pick it in the search modal.',
       'To follow another group from now on, pick it in the search modal or pin it in Fix the search.',
       'On a ladder, shorten the step or reorder Settings → Seasonal → Group priority to wait less.'
     ]
@@ -66,89 +66,89 @@ const REASONS = {
   },
   wrong_season: {
     label: 'Wrong season',
-    summary: 'Releases named a season other than the one AutoGrab asked for.',
+    summary: 'Releases name a different season.',
     steps: [
-      'Check the season this entry maps to — a franchise whose seasons share a name is the usual cause.',
-      'If a release really is this season under a different numbering, open Fix the search → Find on Nyaa and pick it so AutoGrab learns the mapping.',
-      'Open debug to see which season each Nyaa title declared.'
+      'Seasons that share a name are the usual cause.',
+      'If a release really is this season, pick it in Fix the search → Find on Nyaa so AutoGrab learns the numbering.',
+      'Open debug to see the season each release names.'
     ]
   },
   wrong_sibling: {
     label: 'Related movie / side story',
-    summary: 'The release explicitly named a separately catalogued related work, not this entry.',
+    summary: 'The release names a related movie or side story, not this show.',
     steps: [
-      'Open the torrent search modal to inspect the relation name and choose it manually only if that is what you want.',
-      'If the release is a collection that really contains this episode, choose a file with the correct series and episode name.',
-      'Open debug to see the sibling identity AutoGrab refused.'
+      'Open the search modal and pick it yourself if it is what you want.',
+      'If it is a collection that holds this episode, pick the file with this show and episode in its name.',
+      'Open debug to see which work it named.'
     ]
   },
   wrong_episode: {
     label: 'Wrong episode number',
-    summary: 'Parsed episode numbers did not match the episode AutoGrab wanted.',
+    summary: 'Release names point to other episode numbers.',
     steps: [
-      'Confirm AniList progress is correct for this show.',
-      'If the release uses absolute numbering, open Fix the search → Find on Nyaa and pick a release so AutoGrab learns the mapping.',
-      'Open debug to see which episode numbers were parsed from Nyaa titles.'
+      'Check that your progress on this show is right.',
+      'If releases count episodes across seasons, pick one in Fix the search → Find on Nyaa so AutoGrab learns the numbering.',
+      'Open debug to see the episode number each release names.'
     ]
   },
   junk_extra: {
     label: 'Creditless OP/ED / promo',
-    summary: 'Matching titles were creditless openings/endings, PVs, or other disc extras — not the episode.',
+    summary: 'The matches were openings, endings, trailers or other extras, not the episode.',
     steps: [
-      'AutoGrab skipped NCED/NCOP/creditless singles so they cannot satisfy a normal TV episode.',
-      'If the only uploads are extras, wait for a real episode release or open the search modal to pick a pack that includes the episode.'
+      'Wait for an episode release.',
+      'Or pick a pack that includes the episode in the search modal.'
     ]
   },
   duplicate: {
     label: 'Already grabbed',
-    summary: 'This episode (or infohash) was already claimed earlier.',
+    summary: 'This episode was already downloaded or queued.',
     steps: [
-      'Check Continue Watching / your download folder — it may already be on disk.',
-      'If it failed mid-download, use Retry or dismiss the old grab event and grab again.'
+      'Check Continue Watching or your download folder.',
+      'If the download failed, use Retry.'
     ]
   },
   disabled: {
     label: 'AutoGrab disabled',
     summary: 'AutoGrab is turned off for this show.',
     steps: [
-      'Right-click the poster → Enable AutoGrab for show.',
+      'Right-click the poster → Enable AutoGrab for this show.',
       'Or open Fix the search and turn the show back on.'
     ]
   },
   quiet_hours: {
     label: 'Quiet hours',
-    summary: 'Automatic polls are paused during quiet hours (manual grab still works).',
+    summary: 'Automatic checks are paused during quiet hours.',
     steps: [
-      'Use Grab next from the poster menu (manual grabs ignore quiet hours).',
+      'Download best from the poster menu ignores quiet hours.',
       'Or adjust Quiet hours in Settings → Seasonal.'
     ]
   },
   no_result: {
     label: 'Nothing on Nyaa',
-    summary: 'Nyaa returned no torrents for the search titles AutoGrab used.',
+    summary: 'Nyaa returned nothing for this show’s titles.',
     steps: [
-      'Open Fix the search → Find on Nyaa and pick a real release so AutoGrab learns the title stem.',
-      'Try Grab next with Shift held to capture a fresh debug sweep.',
-      'Confirm the episode has actually been released by your preferred groups.'
+      'Pick a release in Fix the search → Find on Nyaa so AutoGrab learns the title.',
+      'Hold Shift and choose Download best to see what the search found.',
+      'Check that the episode is out from your groups.'
     ]
   },
   no_seeders: {
     label: 'Only dead torrents',
-    summary: 'Matching releases were found, but every one has zero seeders and cannot be downloaded.',
+    summary: 'Releases were found, but none has seeders.',
     steps: [
-      'Open the search modal and expand "Unseeded results" to see them — you can still start one manually if you want to wait for a peer.',
-      'Try Extended search: slower mirrors sometimes carry a seeded copy of the same release.',
-      'Older shows often only seed after a request on the tracker, or via Usenet — enable Seasonal → Usenet archives if you have an indexer.'
+      'The search modal lists them in its Unseeded tab; you can still start one and wait for a peer.',
+      'Extended search in the search modal can find a seeded copy.',
+      'Older shows are often on Usenet: set it up in Settings → Seasonal.'
     ]
   },
   // The walk held back a weaker release while a stronger one could not be checked yet (verifiedSelection.js v17,
   // `stronger_release_pending`): nothing was downloaded, and the next poll tries the stronger release again.
   stronger_release_pending: {
     label: 'Waiting on a better release',
-    summary: 'A stronger release (a better resolution, SeaDex, your group or a known group) could not be checked yet, so AutoGrab did not settle for a weaker one this time.',
+    summary: 'A better release could not be checked yet, so AutoGrab did not take a weaker one.',
     steps: [
-      'Its torrent details timed out or its inspection failed. AutoGrab tries it again on the next check, and takes a weaker release only once the stronger one is settled.',
-      'Open the search modal — every release is listed, and you can start one yourself.'
+      'AutoGrab tries it again on the next check.',
+      'Or start a release yourself from the search modal.'
     ]
   },
   // Size never refuses a release (pick.js / verifiedSelection.js `sizeOrdersOnly`, 2026-10-31): it only orders them, so no walk
@@ -156,38 +156,38 @@ const REASONS = {
   // stopped the grab, which was never the size itself: the releases left could not be proven, or one was still being checked.
   over_size_band: {
     label: 'No release could be proven',
-    summary: 'Matching releases were found, but none of the ones AutoGrab could still take was proven to hold this episode before downloading, so nothing was downloaded.',
+    summary: 'No release left could be proven to be this episode, so nothing was downloaded.',
     steps: [
-      'AutoGrab only downloads a release once its listing or its files prove it is this exact episode. The releases left were ones it could not check that way (torrents without a usable hash, or Usenet posts whose file list could not be read).',
-      'Open the search modal — the releases are all there, and you can start one yourself.'
+      'AutoGrab downloads a release only once its listing or files prove the episode, and the ones left could not be checked.',
+      'Start one yourself from the search modal.'
     ]
   },
   // Through verified-selection-v12, a release that was tried and not proven unusable (its metadata timed out, or its files
   // were not yet proven) made the walk wait for the next poll.
   size_band_held: {
     label: 'Waiting on a release to confirm',
-    summary: 'A release was tried but could not be confirmed yet (its torrent details timed out, or its files were not yet proven to hold this episode), so nothing was downloaded this time.',
+    summary: 'A release was tried but could not be confirmed yet, so nothing was downloaded.',
     steps: [
       'AutoGrab tries again on the next check.',
-      'Open the search modal — every release is listed, and you can start one yourself.'
+      'Or start a release yourself from the search modal.'
     ]
   },
   // A release the walk can never attempt (an NZB, or a torrent without a usable hash) kept the walk waiting.
   size_band_held_unchecked: {
     label: 'Release cannot be checked',
-    summary: 'A matching release is listed, but AutoGrab cannot check it before downloading, and every torrent it could check failed, so nothing was downloaded.',
+    summary: 'The matching release can’t be checked before downloading and the others failed, so nothing was downloaded.',
     steps: [
-      'The release is a torrent without a usable hash, or a Usenet post whose file list could not be read, so AutoGrab cannot confirm its files hold this exact episode before starting it. It tries again on the next check.',
-      'Open the search modal — the release is listed, and you can start it yourself.'
+      'It is a torrent without a usable hash, or a Usenet post whose file list could not be read. AutoGrab tries again on the next check.',
+      'Or start it yourself from the search modal.'
     ]
   },
   // The walk's releases all failed their delivery check, and the ones left could not stand in.
   size_band_exhausted: {
     label: 'No usable release left',
-    summary: 'The releases AutoGrab tried failed their delivery check, and the matches left could not be proven or checked, so nothing was downloaded.',
+    summary: 'Every release AutoGrab tried failed its checks and the rest could not be proven, so nothing was downloaded.',
     steps: [
-      'A release fails when its torrent details could not be fetched, its swarm is measured dead, its files are not proven to be this exact episode, or it is unsafe. A raw or non-English release is not taken while English releases exist.',
-      'Open the search modal — every release is listed with its seeders, and you can start one yourself.'
+      'A release fails when it can’t be fetched, has no seeders, isn’t proven to be this episode, or is unsafe. A raw or non-English release is not taken while English releases exist.',
+      'Start one yourself from the search modal.'
     ]
   },
   // The walk's only acceptable releases are private-tracker torrents (privateTrackerOnlyOutcome
@@ -195,7 +195,7 @@ const REASONS = {
   // and the hover names the tracker.
   private_tracker_only: {
     label: 'Only on a private tracker',
-    summary: 'The only release of this episode is a private-tracker torrent, which needs an account on that tracker, so AutoGrab does not download it.',
+    summary: 'The only release is on a private tracker, which AutoGrab never downloads from.',
     steps: [
       'AutoGrab keeps checking; a public release is taken as soon as one appears.',
       'If you are a member of that tracker, you can download it there yourself.'
@@ -205,9 +205,9 @@ const REASONS = {
   // (see nyaaExistence.js). Nothing was downloaded; the next poll retries.
   nyaa_existence_unconfirmed: {
     label: 'Waiting to confirm the release on Nyaa',
-    summary: 'The best release is a Nyaa torrent, and Nyaa could not be reached to confirm it has not been deleted, so nothing was downloaded yet.',
+    summary: 'Nyaa could not be reached to confirm the best release still exists, so nothing was downloaded yet.',
     steps: [
-      'Torrents Nyaa deleted can still be listed by mirrors, and deleted uploads can be harmful, so AutoGrab only takes a Nyaa torrent once Nyaa confirms it still exists. It tries again on the next check.',
+      'Deleted uploads can be harmful, so AutoGrab waits for Nyaa. It tries again on the next check.',
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
@@ -216,9 +216,9 @@ const REASONS = {
   // Transient: the next poll searches again.
   nyaa_unavailable: {
     label: 'Nyaa unavailable, retrying next check',
-    summary: 'Nyaa did not answer the search (it timed out, errored or was rate-limited, even after a few retries), so AutoGrab picked nothing rather than choose from an incomplete list.',
+    summary: 'Nyaa did not answer, so AutoGrab picked nothing rather than choose from an incomplete list.',
     steps: [
-      'Nyaa is the only source for its listings: AutoGrab does not answer a failed Nyaa search from a mirror, because mirrors keep torrents Nyaa deleted. It searches again on the next check.',
+      'AutoGrab searches again on the next check.',
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
@@ -226,10 +226,10 @@ const REASONS = {
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   nyaa_deleted: {
     label: 'Release was deleted on Nyaa',
-    summary: 'The best release was posted from a Nyaa torrent that Nyaa has since deleted, and no other release could replace it, so nothing was downloaded.',
+    summary: 'Nyaa deleted the best release and nothing else could replace it, so nothing was downloaded.',
     steps: [
-      'Nyaa deletes uploads for a reason (some are harmful), and mirrors keep listing them, so AutoGrab never takes one — not even as a Usenet post of the same files.',
-      'AutoGrab keeps checking; a new upload of this episode is picked up on a later poll.',
+      'Deleted uploads can be harmful, so AutoGrab never takes one, not even from Usenet.',
+      'A new upload of this episode is picked up on a later check.',
       'Open the search modal to look for another release yourself.'
     ]
   },
@@ -237,92 +237,92 @@ const REASONS = {
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   unread_delivery_unverified: {
     label: 'Usenet release not proven',
-    summary: 'The best release is a Usenet download, and neither its name nor the file list read from its NZB proves it holds this exact episode, so AutoGrab did not take it.',
+    summary: 'The best release is on Usenet, and neither its name nor its file list proves it is this episode.',
     steps: [
-      'AutoGrab keeps checking; a release whose name or files prove this episode is picked up on a later poll.',
-      'Open the search modal — the Usenet release is listed there, and you can start it yourself if you know it is right.'
+      'AutoGrab keeps checking for a release that proves the episode.',
+      'If you know it is right, start it from the Usenet tab in the search modal.'
     ]
   },
   raw_disc: {
     label: 'Only raw disc dumps',
-    summary: 'Matching releases were whole-disc images (BDMV / ISO / BD50), not playable episode encodes.',
+    summary: 'The matches were whole-disc images, not playable episodes.',
     steps: [
-      'Open the search modal — those dumps are listed further down, and you can start one yourself if you really want the disc image.',
-      'Wait for an encode of the same show; AutoGrab will not start a raw disc dump unattended.'
+      'The search modal lists them if you want the disc image.',
+      'Otherwise wait for an episode release; AutoGrab never takes a disc image.'
     ]
   },
   missing_anidb_eid: {
-    label: 'Missing AniDB episode ID',
-    summary: 'AnimeTosho (ID search) was skipped because this episode has no AniDB eid mapping.',
+    label: 'Episode not mapped',
+    summary: 'Anime Tosho could not be searched because this episode has no ID there yet.',
     steps: [
-      'AutoGrab fell back to title search on Nyaa — less reliable than AnimeTosho.',
-      'Wait for ani.zip / AniDB mappings to update, or retry later.',
+      'AutoGrab searched Nyaa by title instead.',
+      'Retry later, once the episode is listed.',
       'If Nyaa also failed, use Fix the search → Find on Nyaa to teach the release title.'
     ]
   },
   no_match: {
     label: 'No matching release',
-    summary: 'Nyaa returned torrents, but every one was rejected by filters or title matching.',
+    summary: 'Releases were found, but none matched this show and episode.',
     steps: [
-      'Open the torrent search modal and expand “Possible matches (unverified)” if shown — soft title overlaps that failed strict matching.',
-      'Open debug → Filter rejects to see the top reject reasons.',
-      'If titles look unrelated, use Fix the search → Find on Nyaa to teach the Nyaa spelling.',
-      'If rejects are mostly wrong_group / not_trusted, loosen Preferred Groups or set Untrusted Downloads / per-show Enable untrusted.',
-      'If rejects are wrong_episode, check progress or teach absolute numbering via Find on Nyaa.'
+      'Check the Possibly inaccurate tab in the search modal.',
+      'Open debug to see why releases were turned down.',
+      'If names look unrelated, teach the right title in Fix the search → Find on Nyaa.',
+      'If most were the wrong group or untrusted, loosen Preferred Groups or Untrusted Downloads.',
+      'If most were the wrong episode, check your progress or teach the numbering via Find on Nyaa.'
     ]
   },
   foreign_only: {
     label: 'Only non-English / RAW',
-    summary: 'Matching releases exist, but every one is raw or subtitled in another language, and none of them passed AutoGrab\'s checks. AutoGrab takes a non-English release only when no English one exists and it passes the same checks.',
+    summary: 'Every release is raw or in another language, and none passed AutoGrab’s checks.',
     steps: [
-      'Open the torrent search modal and expand “Other language / RAW results” to review them.',
-      'If that fold is empty, expand “Possible matches (unverified)” for soft title overlaps that failed strict matching.',
-      'Download manually from that fold if you are fine with a non-English release.',
-      'Wait for an English-translated release, or teach a better title via Fix the search if one already exists under another spelling.'
+      'They are in the Other language tab of the search modal.',
+      'If that tab is empty, check Possibly inaccurate.',
+      'Start one yourself if a non-English release is fine.',
+      'Or wait for an English release, or teach another title in Fix the search.'
     ]
   },
   derivative_work: {
     label: 'Only fan re-dubs',
-    summary: 'Releases exist under this name, but every one is an abridged series or fandub — a different, fan-made work. AutoGrab never downloads those unattended.',
+    summary: 'Every release under this name is a fan re-dub or abridged series, which AutoGrab never downloads.',
     steps: [
-      'Open the torrent search modal and expand “Possible matches (unverified)” — the re-dubs are listed there, and can be downloaded by hand if that is what you wanted.',
-      'A bundle that ships the re-dub alongside the genuine episodes lands in the same fold; pick it there if you want the whole set.',
-      'If the show you are tracking *is* the abridged series, make sure its AniList entry carries the word in its title — a show is never vetoed by a word it owns.'
+      'They are in the Possibly inaccurate tab if you want one.',
+      'A bundle with the real episodes and a re-dub is there too.',
+      'If this show is the abridged series, its AniList title must say so.'
     ]
   },
   parse_failed: {
-    label: 'Could not parse title',
-    summary: 'Anitomy could not read group/episode from the torrent filename.',
+    label: 'Release names unreadable',
+    summary: 'The group or episode could not be read from the release names.',
     steps: [
-      'Open debug and inspect the raw Nyaa titles.',
-      'Use Fix the search → Find on Nyaa so search is more specific, then retry.',
-      'Unusual batch or movie naming may need a manual torrent pick from the torrent modal.'
+      'Open debug to see the release names.',
+      'Pick a release in Fix the search → Find on Nyaa, then retry.',
+      'Unusual pack or movie names may need a pick from the search modal.'
     ]
   },
   already_local: {
     label: 'Already on disk',
-    summary: 'This episode is already present locally — nothing to download.',
+    summary: 'This episode is already on disk.',
     steps: [
       'Play it from Continue Watching or the poster.',
-      'If the file is wrong, delete it and Retry grab.'
+      'If the file is wrong, delete it and retry.'
     ]
   },
   enqueue_failed: {
     label: 'Download failed to start',
-    summary: 'A release was matched, but Shiru could not stage it into the torrent client.',
+    summary: 'A release was found, but its download did not start.',
     steps: [
-      'Open debug → Enqueue failure for the exact cause.',
-      'If WebTorrent is unavailable, wait for the app to finish loading or restart after webpack is ready.',
-      'Retry the grab; if it keeps failing, try opening the torrent modal and picking the release manually.'
+      'Open debug for the cause.',
+      'If the app just started, wait a moment or restart it.',
+      'Retry; if it keeps failing, pick the release in the search modal.'
     ]
   },
   delivery_unverified: {
     label: 'Downloaded file could not be verified',
-    summary: 'The torrent completed, but Shiru could not prove that any completed file is this exact season and episode.',
+    summary: 'The download finished, but no file could be proven to be this episode.',
     steps: [
-      'The files were kept, but this episode was not marked ready because the identity evidence was ambiguous.',
-      'Open the torrent or episode picker to identify the correct file manually if you can verify it.',
-      'Retry grab to try a release with an explicit season and episode filename.'
+      'The files were kept, but the episode was not marked ready.',
+      'Pick the right file in the episode picker if you can tell.',
+      'Or retry to try another release.'
     ]
   },
   // Verified delivery read the file lists of the best releases before downloading anything and
@@ -330,10 +330,10 @@ const REASONS = {
   // as delivery_attempt_limit, is in detail.cause). Nothing was downloaded; the next poll retries.
   delivery_unproven: {
     label: 'No release proven to be this episode',
-    summary: 'Matching releases were found, but none of the ones checked had a file Shiru could prove is this exact season and episode, so nothing was downloaded.',
+    summary: 'No release checked had a file proven to be this episode, so nothing was downloaded.',
     steps: [
-      'AutoGrab reads each release\'s file list before downloading and checks at most 7 releases per poll; it tries again on the next check.',
-      'Open the search modal to pick a release yourself if you can tell which one is right.'
+      'AutoGrab tries again on the next check.',
+      'Or pick a release yourself in the search modal.'
     ]
   },
   paused: {
@@ -348,8 +348,8 @@ const REASONS = {
     label: 'Grab issue',
     summary: 'AutoGrab could not finish this episode.',
     steps: [
-      'Open the debug window for this show to see queries, rejects, and matches.',
-      'Retry the grab, or use Fix the search / Preferred Groups based on what debug shows.'
+      'Open debug to see what the search found.',
+      'Retry, or adjust Fix the search or Preferred Groups.'
     ]
   }
 }
@@ -363,7 +363,7 @@ const OUTCOMES = {
   already_local: REASONS.already_local,
   enqueued: {
     label: 'Queued',
-    summary: 'Matched a release and staged it for download.',
+    summary: 'Found a release and queued it.',
     steps: []
   },
   matched: {
@@ -376,42 +376,42 @@ const OUTCOMES = {
 /** @type {Record<string, ReasonInfo>} */
 const ENQUEUE_CAUSES = {
   missing_candidate: {
-    label: 'Missing candidate',
-    summary: 'Enqueue ran without a Nyaa item or show target.',
-    steps: ['Retry Grab next. If it keeps happening, open debug and report the sweep.']
+    label: 'Nothing to download',
+    summary: 'The download started without a release.',
+    steps: ['Retry. If it keeps happening, open debug and report it.']
   },
   missing_torrent_id: {
     label: 'No magnet / torrent link',
-    summary: 'The Nyaa item had no infohash or download link.',
+    summary: 'The release had no download link.',
     steps: [
       'Retry later — the listing may be incomplete.',
-      'Open the torrent modal and pick a release manually.'
+      'Or pick a release in the search modal.'
     ]
   },
   webtorrent_unavailable: {
     label: 'Torrent engine not ready',
-    summary: 'WebTorrent background window is not connected yet.',
+    summary: 'The torrent engine has not started yet.',
     steps: [
-      'Wait a few seconds after startup (especially in dev) and Retry.',
-      'Restart the app once webpack / the main window is fully ready.'
+      'Wait a few seconds after startup and retry.',
+      'Or restart the app.'
     ]
   },
   stage_timeout: {
     label: 'Torrent did not appear',
-    summary: 'The client never listed the infohash after staging.',
+    summary: 'The torrent never showed up in Downloads.',
     steps: [
       'Retry the grab.',
-      'Check network / tracker reachability.',
-      'Try the same magnet from the torrent modal.'
+      'Check your connection.',
+      'Or start the same release from the search modal.'
     ]
   },
   stage_exception: {
-    label: 'Staging error',
-    summary: 'An exception was thrown while adding the torrent.',
+    label: 'Download error',
+    summary: 'Adding the torrent failed.',
     steps: [
-      'Read the error text in debug.',
+      'Open debug for the error.',
       'Restart the app and Retry.',
-      'Fall back to the torrent modal if it keeps failing.'
+      'If it keeps failing, use the search modal.'
     ]
   }
 }
@@ -424,7 +424,7 @@ export function reasonInfo (code) {
   if (!code) return REASONS.unknown
   return REASONS[code] || {
     label: String(code).replace(/_/g, ' '),
-    summary: `AutoGrab stopped with code “${code}”.`,
+    summary: 'AutoGrab could not finish this episode.',
     steps: REASONS.unknown.steps
   }
 }
@@ -458,7 +458,7 @@ export function enqueueCauseInfo (cause) {
   if (!cause) return REASONS.enqueue_failed
   return ENQUEUE_CAUSES[cause] || {
     label: String(cause).replace(/_/g, ' '),
-    summary: `Enqueue failed (${cause}).`,
+    summary: 'The download could not start.',
     steps: REASONS.enqueue_failed.steps
   }
 }

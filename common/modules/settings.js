@@ -144,7 +144,7 @@ async function handleToken (token) {
   const { anilistClient } = await import('./providers/anilist/anilist.js')
   const viewer = await anilistClient.viewer({ token })
   if (!viewer.data?.Viewer) {
-    toast.error('Failed to sign in with AniList. Please try again.', { description: JSON.stringify(viewer) })
+    toast.error('Failed to sign in with AniList. Please try again.')
     debug('Failed to sign in with AniList:', JSON.stringify(viewer))
     return
   }
@@ -216,14 +216,14 @@ async function handleMalToken (code, state) {
     })
   })
   if (!response.ok) {
-    toast.error('Failed to sign in with MyAnimeList. Please try again.', { description: JSON.stringify(response.status) })
+    toast.error('Failed to sign in with MyAnimeList. Please try again.')
     debug('Failed to get MyAnimeList User Token:', JSON.stringify(response))
     return
   }
   const oauth = await response.json()
   const viewer = await malClient.viewer(oauth.access_token)
   if (!viewer?.data?.Viewer?.id) {
-    toast.error('Failed to sign in with MyAnimeList. Please try again.', { description: JSON.stringify(viewer) })
+    toast.error('Failed to sign in with MyAnimeList. Please try again.')
     debug('Failed to sign in with MyAnimeList:', JSON.stringify(viewer))
     return
   }

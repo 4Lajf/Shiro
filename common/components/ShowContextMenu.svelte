@@ -134,7 +134,7 @@
    */
   function openGrabPicker (picker) {
     if (!media?.id) return
-    toast.message(`Grab: ${reasonLabel(picker.reason)}`, { description: `Pick a release for episode ${picker.episode}` })
+    toast.message(reasonLabel(picker.reason))
     modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
 
@@ -145,14 +145,13 @@
     try {
       const res = await fn(debug)
       if (debug) {
-        toast.message('Debug grab finished')
         console.info('[AutoGrab debug]', res?.debug || res)
         openGrabDebug({ anilistId: media?.id })
         return
       }
       if (res?.picker) openGrabPicker(res.picker)
       else if (res?.ok) toast.success(okMsg)
-      else toast.message(`Grab: ${reasonLabel(res?.reason || 'no_match')}`)
+      else toast.message(reasonLabel(res?.reason || 'no_match'))
     } catch (err) {
       toast.error(err?.message || 'Grab failed')
     } finally {
@@ -168,7 +167,7 @@
       // A click, not a poll: ask every host and wait, and fall through to the extended
       // mirrors rather than reporting nothing found.
       (dbg) => grabShow({ anilistId: media.id, episode: ep, debug: dbg, thorough: true }),
-      `Downloaded ep ${ep}`,
+      `Episode ${ep} queued`,
       !!e?.shiftKey
     )
   }
@@ -194,15 +193,12 @@
     const perShow = { ...(cur.perShow || {}) }
     perShow[media.id] = { ...(perShow[media.id] || {}), enabled }
     updateSeasonalSettings({ perShow })
-    toast.message(enabled ? 'AutoGrab enabled for show' : 'AutoGrab disabled for show')
   }
 
   function resetGroupPreference () {
     close()
     if (!clearGroup(media?.id)) return
-    toast.success('Group preference reset', {
-      description: 'The next download picks on quality alone.'
-    })
+    toast.success('Group reset')
   }
 
   function openFixTheSearch () {
@@ -251,7 +247,7 @@
            open a panel to find out what they are about to clear. -->
       {#if hasLearnedGroup}
         <button type='button' class='card-menu-item' on:click={resetGroupPreference}>
-          Reset remembered group ({groupPref.group})
+          Reset group ({groupPref.group})
         </button>
       {/if}
       <button type='button' class='card-menu-item' on:click={openFixTheSearch}>Fix the search…</button>

@@ -3,10 +3,7 @@ import { toast } from 'svelte-sonner'
 export function copyToClipboard(text, detail) {
   if (!text) return
   navigator.clipboard.writeText(text)
-  toast('Copied to clipboard', {
-    description: `Copied${detail ? ` ${detail}` : ''} to clipboard`,
-    duration: 5_000
-  })
+  toast(detail ? `Copied ${detail}` : 'Copied', { duration: 5_000 })
 }
 
 export default new class extends EventTarget {

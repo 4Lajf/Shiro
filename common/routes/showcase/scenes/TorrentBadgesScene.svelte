@@ -87,8 +87,8 @@
     { group: 'flags', heading: 'Re-encode (nyaa remake flag)', chips: 're-encode', result: row('[Anime Time] Showcase Anime - 03 [1080p][HEVC 10bit x265][AAC][Multi Sub]', 'Anime Time', { remake: true, seeders: 30, nyaaUrl }) },
     { group: 'flags', heading: 'Whole-disc image', chips: 'raw disc', result: row('[BDMV] Showcase Anime Vol.1 BD50', 'BDMV', { rawDisc: true, batch: true, episodesCovered: 6, size: 45_000_000_000, seeders: 4, nyaaUrl }) },
     { group: 'flags', heading: 'Foreign release', chips: 'resolution, no extra badge', result: row('[Tsundere-Raws] Showcase Anime - 03 VOSTFR [CR 1080p]', 'Tsundere-Raws', { fromExtended: true, seeders: 6, nyaaUrl }) },
-    { group: 'flags', heading: 'No group', chips: 'No Group, nothing else', result: row('Showcase Anime 03 1080p', '', { seeders: 3 }) },
-    // Possibly inaccurate (reason chip; hover it for the long reason)
+    { group: 'flags', heading: 'No group', chips: 'A dash for the group, nothing else', result: row('Showcase Anime 03 1080p', '', { seeders: 3 }) },
+    // Possibly inaccurate (reason chip; only "Episode not confirmed" and the adult-site row carry a tooltip)
     { group: 'possible', heading: 'Wrong episode', chips: 'Other episode? + Mirrors', reason: reasonOf('wrong_episode'), result: row('[Erai-raws] Showcase Anime - 18 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl, nzbUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Wrong season', chips: 'Other season?', reason: reasonOf('wrong_season'), result: row('[SubsPlease] Showcase Anime S2 - 03 (1080p) [AB12CD34].mkv', 'SubsPlease', { seeders: 140, nyaaUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Files did not prove it', chips: 'Episode not confirmed', reason: reasonOf('files_unproven'), result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 22, nyaaUrl, possibleMatch: true }) },

@@ -17,9 +17,7 @@
   $: outageLabel = $status === 'offline'
     ? 'Offline'
     : offerAniLogin
-      ? ($fallbackSource
-        ? `AniList limited — via ${$fallbackSource} (incomplete). Log in for full data`
-        : 'AniList limited — log in for full metadata')
+      ? 'AniList limited'
       : $fallbackSource ? `AniList Outage — via ${$fallbackSource}` : 'AniList Outage'
   $: {
     const root = document.documentElement

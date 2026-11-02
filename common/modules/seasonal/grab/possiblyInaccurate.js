@@ -125,20 +125,16 @@ export function uncertaintyCodes (list) {
 }
 
 /**
- * Why a row sits in the section: one plain sentence, the badge's tooltip. What the file check left open stays in the record
+ * Why a row sits in the section: one plain sentence for the badge's tooltip, or '' when the badge already says it. What the file check left open stays in the record
  * (`uncertainties`) and out of the words (owner 2026-11-02: no internals).
  * @param {string | undefined} reason the row's `rejectReason`
  * @param {string[] | undefined} [_uncertainties] the record's `uncertainties`, not worded
  */
 export function possiblyInaccurateWhy (reason, _uncertainties = []) {
   if (reason === 'files_unproven' || reason === 'oversized_unproven' || reason === 'unread_delivery_unverified') return 'Its files don\'t show which episode it is.'
-  if (reason === 'index_name_only') return 'Only the name matches.'
-  if (reason === 'shared_relation_alias') return 'A related show uses the same name.'
+  // Every other badge says it all (owner 2026-11-02: no tooltip repeats its label), so it carries no sentence.
   if (reason === 'adult_tracker_unproven') return 'From an adult site, and nothing confirms the show.'
-  if (reason === 'wrong_episode') return 'The name points to another episode.'
-  if (reason === 'wrong_season') return 'The name points to another season.'
-  if (reason === 'derivative_work') return 'A fan re-dub, or a bundle with one.'
-  return 'The name only partly matches.'
+  return ''
 }
 
 /**

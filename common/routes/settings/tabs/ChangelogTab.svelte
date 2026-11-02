@@ -43,8 +43,7 @@
         <div class='col-sm-9 pre-wrap text-muted'>
           <h2 class='mt-0 font-weight-bold text-white font-scale-34'>{version}</h2>
           <div class='ml-10'>
-            Failed to load the changelog.<br>
-            Possible causes include network connectivity problems, missing or inaccessible changelog files, or issues communicating with the update repository.
+            Failed to load the changelog.
           </div>
         </div>
       </div>

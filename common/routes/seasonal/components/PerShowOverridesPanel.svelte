@@ -438,8 +438,8 @@
   }
 
   function resetLearnedGroup () {
-    if (!clearGroup(editingRealId)) return
-    toast.success('Remembered group cleared', { description: 'The next download picks on quality alone.' })
+    // The "Last used group" box goes away, which says it was reset.
+    clearGroup(editingRealId)
   }
 
   $: wizardMediaId = editingId === -1 ? Number(addIdDraft) : editingId
@@ -484,7 +484,7 @@
           Fix the search
         </div>
         <div class="text-muted font-size-12">
-          Teach AutoGrab the Nyaa title, fansub group, and episode numbering for a show.
+          Search titles, group and episode numbering for one show.
         </div>
       </div>
       {#if isModalShell || isSoftShell}
@@ -562,8 +562,7 @@
           Find on Nyaa
         </div>
         <div class="text-muted font-size-12 mb-10">
-          Search for any released episode, pick the right torrent, and we’ll infer the title stem, group, and episode mapping
-          (season ep {wizardSeasonEp}).
+          Pick a release of any episode; its title, group and numbering fill in (season ep {wizardSeasonEp}).
         </div>
         <div class="ov-toolbar input-group">
           <input
@@ -593,7 +592,7 @@
             <div class="font-size-13">
               Title: <strong>{wizardPreview.stem}</strong><br />
               Group: <strong>{wizardPreview.group || '—'}</strong><br />
-              Parsed ep: <strong>{wizardPreview.parsedEp}</strong>
+              Episode: <strong>{wizardPreview.parsedEp}</strong>
               (season {wizardSeasonEp})
               → <strong>{numberingLabel(wizardPreview.episodeNumbering, wizardPreview.episodeOffset) || wizardPreview.episodeNumbering}</strong>
             </div>
@@ -618,7 +617,7 @@
                 {result}
                 media={wizardMedia}
                 episode={wizardSeasonEp}
-                type={item.trusted ? 'best' : 'default'}
+                type='default'
                 play={() => selectWizardItem(item)}
                 queue={() => selectWizardItem(item)}
               />
@@ -652,7 +651,7 @@
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
             <div class="ov-field-label">AutoGrab</div>
-            <div class="text-muted font-size-12">Include this show in automatic sweeps</div>
+            <div class="text-muted font-size-12">Include this show in automatic downloads</div>
           </div>
           <div class="custom-switch fit-content flex-shrink-0">
             <input type="checkbox" id="ov-enabled-{editingId}" bind:checked={draftEnabled} />
@@ -663,7 +662,6 @@
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
             <div class="ov-field-label">Enable untrusted</div>
-            <div class="text-muted font-size-12">Let AutoGrab download uploads that don't count as trusted, for this show</div>
           </div>
           <div class="custom-switch fit-content flex-shrink-0">
             <input type="checkbox" id="ov-untrusted-{editingId}" bind:checked={draftAllowUntrusted} />
@@ -674,14 +672,12 @@
         {#if learnedGroup}
           <div class="ov-learned rounded mb-10">
             <div class="min-w-0">
-              <div class="ov-field-label mb-0">Remembered group</div>
+              <div class="ov-field-label mb-0">Last used group</div>
               <div class="text-muted font-size-12">
                 AutoGrab is keeping this show on <strong>{learnedGroup.group}</strong>
                 {#if learnedGroup.episode}(from episode {learnedGroup.episode}){/if}.
                 {#if draftGroup.trim()}
                   The preferred group below wins over it.
-                {:else}
-                  Pin it below to make it permanent, or reset to rank on quality alone.
                 {/if}
               </div>
             </div>
@@ -729,7 +725,7 @@
           </div>
 
           <div class="ov-field">
-            <label class="ov-field-label" for="ov-titles-{editingId}">Nyaa title stems</label>
+            <label class="ov-field-label" for="ov-titles-{editingId}">Search titles</label>
             <textarea
               id="ov-titles-{editingId}"
               class="form-control bg-dark w-full ov-textarea"
@@ -757,7 +753,7 @@
                 class="form-control bg-dark w-full"
                 type="number"
                 bind:value={draftOffset}
-                placeholder="e.g. 25 for Hyakkano - 26 when season ep is 1"
+                placeholder="e.g. 25 if season episode 1 is named 26"
               />
             </div>
           {/if}

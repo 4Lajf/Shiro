@@ -44,7 +44,7 @@
    */
   function getClick(item) {
     if (item === 'DONATE') return () => { closeDrawer(); COMMON.openURI('https://github.com/sponsors/RockinChaos/') }
-    else if (item === 'UPDATE_DOWNLOADING') return () => { closeDrawer(); toast('Update is downloading...', { description: 'This may take a moment, the update will be ready shortly.' }) }
+    else if (item === 'UPDATE_DOWNLOADING') return () => { closeDrawer(); toast('The update will be ready shortly.') }
     else if (item === 'UPDATE_READY') {
       return () => {
         closeDrawer()

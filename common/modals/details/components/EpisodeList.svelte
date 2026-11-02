@@ -376,7 +376,7 @@
                           {:else if media.status === 'FINISHED'}
                             Released
                           {:else}
-                            Unknown
+                            —
                           {/if}
                         </div>
                       </div>
@@ -392,7 +392,7 @@
                       {:else if media.status === 'FINISHED'}
                         Released
                       {:else}
-                        Unknown
+                        —
                       {/if}
                     {/if}
                     {#if airdate && dubAiring && (new Date(airdate).getTime() > new Date().getTime())}

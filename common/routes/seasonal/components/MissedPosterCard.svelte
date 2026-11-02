@@ -286,14 +286,10 @@
     if (ev.reason === 'paused') return `Paused · Ep ${ev.episode}`
     if (ev.status === 'downloading') return `Downloading · Ep ${ev.episode}`
     if (ev.status === 'queued' || ev.status === 'matched') return `Queued · Ep ${ev.episode}`
-    if (ev.status === 'failed') return `Failed · ${reasonLabel(ev.reason || 'enqueue_failed')}`
-    if (ev.status === 'skipped') return `Skip · ${reasonLabel(ev.reason)}`
+    // The reason is the hover's own red line, so the title says only what happened to which episode.
+    if (ev.status === 'failed') return `Failed · Ep ${ev.episode}`
+    if (ev.status === 'skipped') return `Skipped · Ep ${ev.episode}`
     return ev.status
-  }
-
-  function grabStatusText (ev) {
-    if (ev?.reason === 'paused') return 'paused'
-    return ev?.status || ''
   }
 
   function mergeDiskWithGrab (c, map, events) {
@@ -425,7 +421,6 @@
     }
     grabbing = true
     try {
-      toast.message('Capturing debug sweep…')
       const res = await grabShow({
         anilistId: media.id,
         episode: grabEvent?.episode || grabTargetEp,
@@ -484,7 +479,7 @@
    */
   function openGrabPicker (picker) {
     if (!media?.id) return
-    toast.message(`Grab: ${reasonLabel(picker.reason)}`, { description: `Pick a release for episode ${picker.episode}` })
+    toast.message(reasonLabel(picker.reason))
     modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
 
@@ -558,7 +553,7 @@
       <AudioLabel {media} style="transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;" />
 
       {#if delayNotice}
-        <div class="delay-banner" title={delayNotice.label}>
+        <div class="delay-banner">
           {delayNotice.label}
         </div>
       {/if}
@@ -597,15 +592,15 @@
                 <div class="grab-hover-summary">{grabReason.summary}</div>
                 {#if grabReason.steps?.length}
                   <ol class="grab-hover-steps">
-                    {#each grabReason.steps.slice(0, 2) as step}
+                    {#each grabReason.steps.slice(0, 1) as step}
                       <li>{step}</li>
                     {/each}
                   </ol>
                 {/if}
               {:else}
-                <div class="grab-hover-meta text-muted">
-                  {#if grabEvent.group}{grabEvent.group} · {/if}{grabStatusText(grabEvent)}
-                </div>
+                {#if grabEvent.group}
+                  <div class="grab-hover-meta text-muted">{grabEvent.group}</div>
+                {/if}
               {/if}
               {#if grabEvent.title}
                 <div class="grab-hover-file text-muted" title={grabEvent.title}>{grabEvent.title}</div>
@@ -614,21 +609,21 @@
                 <div class="grab-hover-meta text-muted" title={grabReason.detailMessage}>{grabReason.detailMessage}</div>
               {/if}
               {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
-                <div class="grab-hover-meta text-muted d-flex align-items-center" title="Shiru never downloads from private trackers">
+                <div class="grab-hover-meta text-muted d-flex align-items-center">
                   <Lock size="1.1rem" class="mr-5 flex-shrink-0" />{privateNote}
                 </div>
               {/if}
               {#if showFailActions}
                 <div class="grab-hover-actions">
-                  <button type="button" class="grab-hover-btn primary" title="What AutoGrab tried" on:click|stopPropagation={openFailDebug}>
-                    <Bug size="1.2rem" /> Why? Open debug
+                  <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={openFailDebug}>
+                    <Bug size="1.2rem" /> Debug
                   </button>
                   {#if showFixSearchHint(grabReason?.code)}
-                    <button type="button" class="grab-hover-btn" title="Fix the search for this show" on:click|stopPropagation={openFailFixSearch}>
+                    <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
                       Fix the search…
                     </button>
                   {/if}
-                  <button type="button" class="grab-hover-btn" title="Retry" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
+                  <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
                     <RotateCcw size="1.2rem" /> Retry
                   </button>
                 </div>
@@ -640,7 +635,7 @@
 
       <!-- A grab with no transient badge still says it has private copies, as a tooltip. -->
       {#if privateNote && !showGrabBadge}
-        <div class="private-mark" title="{privateNote}. Shiru never downloads from private trackers.">
+        <div class="private-mark" title={privateNote}>
           <Lock size="1.2rem" />
         </div>
       {/if}
@@ -687,7 +682,7 @@
               <span class="progress-tip-val">{diskBehind.missing}</span>
             </div>
             <div class="progress-tip-foot text-muted">
-              {airedCount} aired · {behindCount} behind
+              {airedCount} aired
             </div>
           </div>
         {/if}
@@ -708,7 +703,7 @@
     <div class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
       <div class="d-flex align-items-center pr-5">
         <CalendarDays class="pr-5" size="2.6rem" />
-        <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || 'N/A'}</span>
+        <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '—'}</span>
       </div>
       <div class="d-flex align-items-center text-nowrap text-right">
         {#if airingClock}

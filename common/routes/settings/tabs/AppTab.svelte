@@ -117,7 +117,7 @@
 <SettingCard title='About This App' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>
   <div class='d-flex flex-column'>
     <span class='text-nowrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || 'dev'} {COMMON.getPlatformInfo().arch || 'dev'} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
-    <button type='button' use:click={() => { toast('Update is downloading...', { description: 'This may take a moment, the update will be ready shortly.' }) }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center' style='background-color: var(--tertiary-color-light);' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
+    <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center' style='background-color: var(--tertiary-color-light);' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
     <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center bg-success-light' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
   </div>
 </SettingCard>
@@ -146,7 +146,7 @@
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Backup Metadata' description='When AniList is unreachable without a login (or for everyone during a full outage), load anime details from Kitsu, MyAnimeList (Jikan) and ani.zip instead of showing only cached titles. That backup data can be incomplete — missing synonyms, relations, and some titles. Log in with AniList to prefer the authenticated API when public access is limited. Your list, progress and scores still come from AniList and stay untouched until it returns.'>
+<SettingCard title='Backup Metadata' description='When AniList cannot be reached, load anime details from other sites instead of only cached titles; that data can miss some titles, synonyms and relations. Log in to AniList for full data while public access is limited; your list, progress and scores stay on AniList.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='fallback-metadata' bind:checked={settings.fallbackMetadata} />
     <label for='fallback-metadata'>{settings.fallbackMetadata ? 'On' : 'Off'}</label>
@@ -207,7 +207,7 @@
     <option value='ui:*,torrent:*,net:*'>Full Stack</option>
   </select>
 </SettingCard>
-<SettingCard title='Release Picker Bench' description='Opens the search modal against twenty hand-picked shows, one at a time, each standing for a different way the matcher can go wrong — franchise heads, alias tails, OVA packs, entity-encoded rows, extras against their parent. A bar at the bottom switches between them without closing the modal (Alt+← / Alt+→) and states what a correct pick looks like for each. Several are supposed to come back empty.'>
+<SettingCard title='Release Picker Bench' description='Opens the search modal for twenty test shows, one at a time; Alt+← / Alt+→ switch between them and the bar shows the expected pick (some should come back empty).'>
   <div class='d-flex align-items-center' style='gap: 10px'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='debug-picker-bench' bind:checked={settings.debugPickerBench} />

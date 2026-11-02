@@ -204,10 +204,7 @@
     if (!card?.media) return
     const episode = nextDownloadEpisode(card)
     if (!episode) {
-      toast.info('Nothing to Download', {
-        description: `${anilistClient.title(card.media)} has no missing aired episodes.`,
-        duration: 5000
-      })
+      toast.info('No missing episodes', { duration: 5000 })
       return
     }
     playAnime(card.media, episode, true)
@@ -266,17 +263,13 @@
       const allowlistFailure = failed.some(f => /registered library root/i.test(f.message || ''))
       toast.error('Failed to Delete Some Files', {
         description: allowlistFailure
-          ? `${failed.length} file${failed.length === 1 ? '' : 's'} couldn't be deleted because ${failed.length === 1 ? "it isn't" : "they aren't"} under a folder picked via the folder picker this session. Re-pick your library folder in Settings and try again.`
+          ? `${failed.length} file${failed.length === 1 ? '' : 's'} couldn't be deleted. Re-pick your library folder in Settings, then try again.`
           : failed.map(f => f.message).join('; '),
         duration: 9000
       })
     } else if (deleted?.length || hashesToDrop.size) {
       toast.success('Deleted', {
-        description: label
-          || [
-            deleted?.length ? `${deleted.length} file${deleted.length === 1 ? '' : 's'}` : null,
-            hashesToDrop.size ? `${hashesToDrop.size} download${hashesToDrop.size === 1 ? '' : 's'}` : null
-          ].filter(Boolean).join(' · ') + ` removed for ${anilistClient.title(card.media)}.`,
+        description: label || (deleted?.length ? `${deleted.length} file${deleted.length === 1 ? '' : 's'}` : undefined),
         duration: 5000
       })
     }
@@ -288,10 +281,7 @@
     const paths = diskPathsForCard(card)
     const torrentEps = card.torrentEpisodes || []
     if (!paths.length && !torrentEps.length && !(card.torrentHashes || []).length) {
-      toast.warning('Nothing to Delete', {
-        description: `No downloaded episodes were found for ${anilistClient.title(card.media)}.`,
-        duration: 6000
-      })
+      toast.warning('Nothing to delete', { duration: 6000 })
       return
     }
     if (typeof window !== 'undefined' && !window.confirm(`Delete all downloaded files for "${anilistClient.title(card.media)}"?\n\nThis does not remove the anime from your list.`)) return
@@ -311,10 +301,7 @@
     const paths = diskPathsForEpisode(card, episode)
     const hashes = torrentHashesForEpisode(card.media.id, episode)
     if (!paths.length && !hashes.length) {
-      toast.warning('Nothing to Delete', {
-        description: `No download found for episode ${episode}.`,
-        duration: 5000
-      })
+      toast.warning('Nothing to delete', { duration: 5000 })
       return
     }
 

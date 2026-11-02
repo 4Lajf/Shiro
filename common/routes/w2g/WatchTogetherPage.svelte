@@ -388,7 +388,6 @@
               type="password"
               bind:value={password}
               autocomplete="off"
-              placeholder="Remembered per custom server"
               on:blur={() => {
                 const parsed = parseServerAddress(server)
                 if (parsed) {

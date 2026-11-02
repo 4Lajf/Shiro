@@ -214,7 +214,7 @@
                     <div class='d-flex flex-row mt-10'>
                       <Clapperboard class='mx-10' size='2.2rem' />
                       <span class='mr-20'>
-                      Episodes: {maxEp && maxEp !== 0 ? maxEp : '?'}
+                      Episodes: {maxEp && maxEp !== 0 ? maxEp : '—'}
                       </span>
                     </div>
                   {:else if staticMedia.duration}
@@ -228,7 +228,7 @@
                   {#if staticMedia.averageScore && staticMedia.stats?.scoreDistribution && (!hasSpoiler || !['moderate', 'strict', 'hermit'].includes($settings.spoilers))}
                     <div class='d-flex flex-row mt-10'>
                       <Users class='mx-10' size='2.2rem' />
-                      <span class='mr-20' title='{staticMedia.averageScore / 10} by {anilistClient.reviews(staticMedia)} reviews'>
+                      <span class='mr-20'>
                         Reviews: {anilistClient.reviews(staticMedia)}
                       </span>
                     </div>

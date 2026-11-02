@@ -97,7 +97,7 @@
       <div class="list-error py-40 text-center px-10">
         <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load schedule</div>
         <div class="text-muted font-size-14 mb-15">
-          {$weekError || 'The request failed or your anime list could not be loaded.'}
+          {$weekError || ''}
         </div>
         <button
           type="button"

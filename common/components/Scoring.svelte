@@ -28,7 +28,7 @@
   let score = 0
   let status = 'NOT IN LIST'
   let episode = 0
-  let totalEpisodes = '?'
+  let totalEpisodes = '—'
 
   const scoreName = {
     10: '(Masterpiece)',
@@ -56,7 +56,7 @@
       score = (media.mediaListEntry?.score ? media.mediaListEntry?.score : 0)
       status = (media.mediaListEntry?.status ? media.mediaListEntry?.status : 'NOT IN LIST')
       episode = (media.mediaListEntry?.progress ? media.mediaListEntry?.progress : 0)
-      totalEpisodes = (getMediaMaxEp(media) ? `${getMediaMaxEp(media)}` : '?')
+      totalEpisodes = (getMediaMaxEp(media) ? `${getMediaMaxEp(media)}` : '—')
       showModal.set(!$showModal)
     }
   }

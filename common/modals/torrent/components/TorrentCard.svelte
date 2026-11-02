@@ -627,7 +627,7 @@
   const rawCount = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? '–' : String(n))
 
   function watchOnline () {
-    toast.message('Watch online is coming soon', { description: 'It is not available yet. Right-click a release to download or play it.' })
+    toast.message('Watch online is coming soon', { description: 'Right-click a release to download or play it.' })
   }
 
   let card
@@ -680,7 +680,7 @@
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Mirrors…</button>
       {/if}
       {#if hasTorrent}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'magnet URL'))}>Copy magnet link</button>
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'magnet link'))}>Copy magnet link</button>
       {/if}
     </div>
   </div>
@@ -712,7 +712,7 @@
   on:pointermove={onCardPointerMove}
   on:pointerleave={onCardPointerLeave}
   class:score-peeking={scorePeek}
-  title={type === 'error' ? `${result.source?.name || 'Unknown Source'}: ${result.title}` : undefined}
+  title={type === 'error' ? result.title : undefined}
 >
   {#if scorePeek && scoreTable.rows.length}
     <div class='score-peek' role='tooltip'>
@@ -753,33 +753,33 @@
   <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
     <div class='d-flex w-full align-items-center'>
       {#if type === 'error'}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'} title='Extension Error'>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={result.seadexBest ? 'Curated Best' : 'Curated Alt'}>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark'>
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
-        <!-- Which kind of trust (Settings → Seasonal → What counts as trusted): Nyaa's own flag, or a verified Anime Tosho listing. -->
-        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title={result.trustedBy === 'listing' ? 'Trusted: on Anime Tosho, still on Nyaa, no dangerous files' : 'Trusted on Nyaa'}>
+        <!-- One word for both kinds of trust (owner 2026-11-02: the check looks the same either way, so the kind is not worth a sentence). -->
+        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title='Trusted'>
           <BadgeCheck size='2.5rem' />
         </div>
       {/if}
       <div class='font-size-22 font-weight-bold text-nowrap d-flex align-items-center' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
         {#if type === 'error'}
-          {result.source?.name || 'Unknown Source'}
+          {result.source?.name || '—'}
         {:else}
-          {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? 'No Group' : result.parseObject.release_group}
+          {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '—' : result.parseObject.release_group}
         {/if}
         <!-- The group taken last time for this show. The list is ranked by quality and
              seeders, so last week's group can land anywhere in it; without a marker the
              user has to read release names every episode to stay consistent. -->
         {#if preferredHit}
           {#if groupPref.source === 'override'}
-            <span class='last-used-badge ml-10' title='Pinned group for this show'>PINNED</span>
+            <span class='last-used-badge ml-10'>PINNED</span>
           {:else}
-            <span class='last-used-badge ml-10' title='You used this group for episode {groupPref.episode ?? "?"}'>LAST USED</span>
+            <span class='last-used-badge ml-10' title={groupPref.episode != null ? `Used for episode ${groupPref.episode}` : undefined}>LAST USED</span>
           {/if}
         {/if}
         {#if countdown > -1}
@@ -859,7 +859,7 @@
               class:seed-ok={seedInfo.tier === 'ok'}
               class:seed-good={seedInfo.tier === 'good'}
               class:seed-button={canScrape}
-              title={canScrape ? 'Check seeders' : (seedInfo.label || (seeds == null ? 'Seeders unknown' : `${seeds} seeders`))}
+              title={canScrape ? 'Check seeders' : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
               on:click|stopPropagation={onSeederBadge}
             >
               {#if checkingSeeders}
@@ -882,7 +882,7 @@
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
                SeaDex chip never meet on one card. -->
           {#if reason?.badge}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title={reason.why || reason.badge}>{reason.badge}</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title={reason.why || undefined}>{reason.badge}</div>
           {/if}
           {#if type === 'best'}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good'>Best</div>

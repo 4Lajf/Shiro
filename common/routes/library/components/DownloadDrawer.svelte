@@ -164,13 +164,13 @@
                 autocomplete='off'
                 spellcheck='false'
                 data-option='search'
-                placeholder='Filter torrents by text, or paste a magnet / torrent file'
+                placeholder='Filter, or paste a magnet link'
                 disabled={$loadingSession}
                 bind:value={searchText}
               />
             </div>
             <div class='toolbar-actions d-flex align-items-center flex-shrink-0 ml-15'>
-              <label class='toolbar-btn advanced-toggle' class:on={showAdvanced} title='Show size, ratio, seeders, and upload speed'>
+              <label class='toolbar-btn advanced-toggle' class:on={showAdvanced}>
                 <input type='checkbox' bind:checked={showAdvanced} />
                 <span class='toggle-track' aria-hidden='true'><span class='toggle-thumb'></span></span>
                 <span class='toggle-label'>Advanced</span>
@@ -179,7 +179,6 @@
                 type='button'
                 use:click={rescan}
                 disabled={scanning || $loadingSession}
-                title={scanning || $loadingSession ? 'Scanning...' : 'Rescan library'}
                 class='toolbar-btn muted-btn d-flex align-items-center justify-content-center'
                 class:cursor-wait={scanning || $loadingSession}
               >
@@ -191,7 +190,7 @@
           <div class='d-none' class:d-inline-block={disableRescan}>
             <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
               <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10'>You've reached your pre-download limit. To pre-download more torrents, stop seeding some, increase your seeding limit, or enable Persist Files in Client Settings.</span>
+              <span class='ml-10'>Seeding limit reached. Stop seeding some torrents, raise the limit, or turn on Persist Files in Settings → Client.</span>
             </div>
           </div>
           {#if scanErrors?.length}

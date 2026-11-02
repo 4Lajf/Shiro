@@ -119,11 +119,8 @@
     <div class='ep-num font-weight-bold'>{episode}</div>
     <div class='ep-body mw-0 flex-1'>
       <div class='ep-title text-truncate'>
-        {#if blank}
-          —
-        {:else}
-          {title || `Episode ${episode}`}
-        {/if}
+        <!-- The number column already names the episode: a row without a title shows only its number. -->
+        {#if !blank}{title || ''}{/if}
       </div>
       {#if downloading}
         <div class='ep-progress' aria-hidden='true'>

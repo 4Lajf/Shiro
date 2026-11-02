@@ -138,10 +138,10 @@
 <h4 class="mb-10 font-weight-bold">Seasonal</h4>
 <p class="text-muted mb-20">
   Seasonal mode turns the home page into a catch-up wall for shows on your list.
-  AutoGrab searches Nyaa for your next unwatched episode and stages matches into Shiru’s torrent queue.
+  AutoGrab downloads your next unwatched episode.
 </p>
 
-<SettingCard title="Enable Seasonal Mode" description="When on, Home uses the seasonal Airing wall instead of the default discovery home. Turn off anytime to restore stock Shiru.">
+<SettingCard title="Enable Seasonal Mode" description="Home shows the seasonal wall instead of the discovery home.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -174,7 +174,7 @@
 {/if}
 
 {#if settings.seasonal.enabled}
-  <SettingCard title="Home Mode" description="Seasonal shows the missed-episodes poster wall. Stock keeps the normal home sections.">
+  <SettingCard title="Home Mode" description="Seasonal shows your airing and unwatched shows as posters. Stock keeps the normal home sections.">
     <select
       class="form-control bg-dark w-160 mw-full text-truncate"
       value={settings.seasonal.homeMode}
@@ -188,7 +188,7 @@
     </select>
   </SettingCard>
 
-  <SettingCard title="Schedule View" description="Week shows a Livechart-style Mon–Sun timetable of episodes from your list. Stock keeps Shiru’s default schedule list.">
+  <SettingCard title="Schedule View" description="Week shows a Mon–Sun timetable of episodes from your list. Stock keeps the default schedule list.">
     <select
       class="form-control bg-dark w-160 mw-full text-truncate"
       value={settings.seasonal.scheduleView}
@@ -202,7 +202,7 @@
     </select>
   </SettingCard>
 
-  <SettingCard title="List Statuses" description="Which list statuses feed the Airing / missed wall.">
+  <SettingCard title="List Statuses" description="Which list statuses appear on the Seasonal home.">
     <div class="d-flex flex-column gap-2">
       {#each [['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']] as [value, label]}
         <div class="custom-checkbox">
@@ -227,11 +227,10 @@
 
   <h5 class="mt-30 mb-10 font-weight-bold">AutoGrab</h5>
   <p class="text-muted mb-15 font-size-13">
-    Searches Nyaa for <code>progress+1</code> on your list and stages matches into Shiru’s torrent queue.
-    Polls and Manual Check only cover shows airing today. Per-show Grab still targets that show.
+    Downloads the next unwatched episode of shows on your list that air today.
   </p>
 
-  <SettingCard title="Enable AutoGrab" description="Periodically search Nyaa for the next episode you need among shows airing today. Manual Check always works when Seasonal is on.">
+  <SettingCard title="Enable AutoGrab" description="Checks on a timer. Download missing on the Seasonal home works either way.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -261,7 +260,7 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Poll Interval" description="Seconds between automatic sweeps (minimum 60). Quiet hours skip auto polls.">
+  <SettingCard title="Check Interval" description="Seconds between automatic checks (minimum 60). None run during quiet hours.">
     <input
       class="form-control bg-dark w-120"
       type="number"
@@ -276,7 +275,7 @@
     />
   </SettingCard>
 
-  <SettingCard title="Quiet Hours" description="Skip automatic polls in this local time window. Manual Check now on Seasonal still runs.">
+  <SettingCard title="Quiet Hours" description="No automatic checks in this local time window. Download missing on the Seasonal home still works.">
     <div class="d-flex flex-column gap-2">
       <div class="custom-switch fit-content mb-5">
         <input
@@ -323,7 +322,7 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Backfill Per Sweep" description="How many missing aired episodes to queue per show (1 = only progress+1). Higher values use more Nyaa searches.">
+  <SettingCard title="Episodes Per Check" description="How many missing aired episodes to queue per show at a time (1 = only the next one). Higher values search more.">
     <input
       class="form-control bg-dark w-120"
       type="number"
@@ -342,8 +341,8 @@
   <SettingCard
     title="Preferred Groups"
     description={settings.seasonal.groupPriority === 'ladder'
-      ? 'Comma-separated fansub groups, best first — the order is the ladder. Blacklist still hard-rejects.'
-      : 'Comma-separated fansub groups (e.g. SubsPlease, Erai-raws). Order does not matter. Non-listed groups are demoted, not rejected. Blacklist still hard-rejects.'}
+      ? 'Comma-separated fansub groups, best first — the order is the ladder. Blacklisted groups are never taken.'
+      : 'Comma-separated fansub groups (e.g. SubsPlease, Erai-raws). Order does not matter. Groups not listed rank lower but are still taken. Blacklisted groups are never taken.'}
   >
     <input
       class="form-control bg-dark w-md-400 w-full"
@@ -361,7 +360,7 @@
 
   <SettingCard
     title="Group Priority"
-    description="How Preferred Groups is read. Either way, the group you last played a show in comes first, and AutoGrab never silently takes another group instead: while it is absent the episode waits. A download you started opens the search modal for that episode so you can pick; an automatic one joins the “episodes need your decision” banner 24 hours after the episode aired. All groups equivalent (default) treats the list as a set for shows with no last-played group — a non-listed group is ranked lower, never refused. Ladder reads it top-down and holds an episode for the highest-priority group, letting the next one join only after the step below has passed; the group you last played or pinned for a show leads its ladder. Applies to everything unattended — automatic sweeps, context-menu downloads and backfill. The search modal is unaffected: you are there to choose."
+    description="How Preferred Groups is read. Either way your last-played or pinned group for a show comes first, and while it is missing the episode waits: a download you start opens the search modal, and an automatic one joins “episodes need your decision” 24 hours after airing. All groups equivalent (default) treats the list as a set, unlisted groups ranked lower; Ladder holds each episode for the highest group and lets the next join after each step. Automatic and menu downloads follow this, the search modal does not."
   >
     <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
       <div class="d-flex align-items-center" style="gap: 1rem;">
@@ -415,8 +414,7 @@
           {/if}
         </div>
         <div class="font-size-13 text-muted">
-          An episode no listed group ever releases waits indefinitely. It is shown on the poster as
-          “Waiting for your group”, and you can always take a release by hand from the search modal.
+          An episode no listed group releases waits until you pick a release in the search modal.
         </div>
       {/if}
     </div>
@@ -438,7 +436,7 @@
     />
   </SettingCard>
 
-  <SettingCard title="What counts as trusted" description="Level 1: only uploads Nyaa (or nekoBT) marks trusted, the green rows on Nyaa. Level 2: those, plus uploads Anime Tosho lists that are still on Nyaa and contain no dangerous files. SeaDex picks count as trusted at both levels. This decides the green check in search results, Trusted First, Untrusted Downloads and each show's Enable untrusted.">
+  <SettingCard title="What counts as trusted" description="Level 1: uploads Nyaa (or nekoBT) marks trusted. Level 2: also uploads Anime Tosho lists that are still on Nyaa and have no dangerous files. SeaDex picks count at both levels; this sets the green check, Trusted First and Untrusted Downloads.">
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
       id="seasonal-trust-level"
@@ -470,7 +468,7 @@
 
   <SettingCard
     title="Untrusted Downloads"
-    description="Automatic AutoGrab of airing shows only; what counts as trusted is set above. Last resort (default): an untrusted upload is taken only when no trusted release can be downloaded. Never: AutoGrab takes only trusted uploads. Allowed: untrusted uploads rank with the rest. Override per show in Fix the search. Context-menu / library downloads and the search modal may still take untrusted releases. Every identity check applies either way, and Shiru never downloads executables/scripts (.exe, .bat, .ps1, …), blacklisted groups, wrong episode/resolution, or duplicates."
+    description="For automatic downloads of airing shows. Last resort (default): untrusted only when no trusted release can be downloaded; Never: trusted only; Allowed: ranked with the rest. Override per show in Fix the search; menu, Library and search downloads may still take untrusted releases, and executables, scripts and blacklisted groups are never downloaded."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -525,7 +523,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Applies whenever a download commits without the search modal — automatic AutoGrab (airing shows) and context-menu / library download actions. It decides only the order releases are tried in, never whether one is: among releases of the same standing (SeaDex, your pinned group, a known group, a counted swarm), those at or under your size are tried first, then those of unknown size, then bigger ones, the least oversized first. A bigger release from a stronger source still comes before a smaller no-name one, and nothing is skipped for being big. In the search modal you can see the sizes and choose for yourself, so this leaves it alone. Measured per episode in megabytes (1 MB = 1,000,000 bytes). A season pack is judged by the files actually downloaded: with streamed download on (the default), once its file list is known, by the selected files for the episode plus any non-video files (fonts, subtitles, extra audio, music), which always download; otherwise by the whole pack per episode. The labels below are for a typical 24-minute TV episode — thresholds scale with each title's runtime, so a movie encode is not forced into Huge."
+    description="Orders downloads that start without the search modal (AutoGrab, menu and Library): among releases of the same standing, those at or under your size come first, then unknown sizes, then bigger ones, and nothing is skipped for size. Sizes are per episode in MB for a 24-minute episode (scaled by runtime); a pack counts its selected files plus fonts and subtitles, or the whole pack when Streamed Download is off."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -545,7 +543,7 @@
 
   <SettingCard
     title="Torrent Sort Engine"
-    description="Controls how search results, AutoGrab, and the Best Release badge rank releases. Simple and Advanced edit the same weighted score — Simple reorders priorities, Advanced edits the numbers. Hold Ctrl+Alt and hover any result card to see the score."
+    description="How search results and AutoGrab rank releases. Simple reorders priorities, Advanced edits the weights; hold Ctrl+Alt over a result to see its score."
   >
     <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
       <div class="d-flex align-items-center" style="gap: 1rem;">
@@ -589,7 +587,7 @@
           }}
         />
         <div class="d-flex align-items-center mt-5" style="gap: 0.5rem;">
-          <div class="text-muted font-size-12">Codecs affect release weight on disk.</div>
+          <div class="text-muted font-size-12">Newer codecs make smaller files.</div>
           <button
             type="button"
             class="btn btn-sm btn-square bg-dark-very-light d-inline-flex align-items-center justify-content-center"
@@ -602,7 +600,7 @@
         </div>
         {#if codecInfoOpen}
           <div class="text-muted font-size-12 mt-5 bg-dark rounded px-10 py-10">
-            Default is <strong>AV1 → HEVC → AVC</strong>. Newer codecs are more efficient, so the same episode is usually much smaller (e.g. ~400&nbsp;MB HEVC vs ~1.4&nbsp;GB AVC at 1080p). Missing tags (e.g. SubsPlease) default to AVC/AAC. SeaDex filenames keep exact parsed tags.
+            Default is <strong>AV1 → HEVC → AVC</strong>. Newer codecs are more efficient, so the same episode is usually much smaller (e.g. ~400&nbsp;MB HEVC vs ~1.4&nbsp;GB AVC at 1080p). Missing tags (e.g. SubsPlease) default to AVC/AAC.
           </div>
         {/if}
       </div>
@@ -650,7 +648,7 @@
         <div class="d-flex flex-column" style="gap: 0.55rem;">
           <div class="font-size-13 text-muted">Advanced weights (higher = stronger boost)</div>
           <div class="text-muted font-size-12 mb-5">
-            Preferred resolution, Blu-ray-over-WEB, and seeder tiebreaks are applied automatically.
+            Resolution, Blu-ray over web and seeders always count too.
           </div>
           {#each EDITABLE_ADVANCED_WEIGHTS as key}
             <div class="d-flex align-items-center" style="gap: 0.75rem;">
@@ -680,7 +678,6 @@
         use:click={() => {
           settings.seasonal.sortEngine = defaultSortEngine()
           persist()
-          toast.success('Sort engine restored to defaults')
         }}
       >
         Restore to defaults
@@ -688,10 +685,10 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="AutoGrab Download Location" description="Where AutoGrab stages files. Leave empty to use the global Client → Download Location. Persist Files is enabled automatically when AutoGrab enqueues.">
+  <SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves files; empty uses Client → Download Location. Persist Files turns on when AutoGrab downloads.">
     <div class="input-group mw-100 w-400 mw-full">
       <div class="input-group-prepend">
-        <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center" title="Select AutoGrab download folder">
+        <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
           <span>Select Folder</span>
         </button>
       </div>
@@ -710,7 +707,7 @@
 
   <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
   <p class="text-muted mb-15 font-size-13">
-    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. With a Usenet provider account, Shiru downloads an NZB itself over its built-in downloader; releases that need repair or extraction go to SABnzbd or NZBGet if you set one up.
+    Optional. Lets AutoGrab use NZB releases alongside torrents. With a Usenet provider account Shiru downloads them itself; releases that need repair or extraction go to SABnzbd or NZBGet.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}
@@ -719,13 +716,13 @@
       class="long-button mb-15 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden bg-dark"
       use:click={() => { usenetSetupOpen = !usenetSetupOpen }}
     >
-      <span class="ml-20 text-left text-truncate">Usenet / NZB available</span>
+      <span class="ml-20 text-left text-truncate">Set up Usenet</span>
       <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto mr-10 flex-shrink-0" size="2.2rem" />
     </button>
   {/if}
 
   {#if settings.seasonal.usenet?.enabled || usenetSetupOpen}
-    <SettingCard title="Enable Usenet" description="Schedule ameNZB in Wave A alongside SeaDex and mirrors. Requires a download client + Usenet provider.">
+    <SettingCard title="Enable Usenet" description="Search ameNZB for NZB releases too. Needs a download client and a Usenet provider.">
       <div class="custom-switch fit-content">
         <input
           type="checkbox"
@@ -743,11 +740,11 @@
 
     {#if !settings.seasonal.usenet?.enabled}
       <p class="text-muted font-size-12 mb-15">
-        Turn on Enable Usenet below after you have a Usenet provider, SABnzbd or NZBGet, and (recommended) an ameNZB API key. Until then, torrent search can still show NZB matches under a collapsed section.
+        Turn on Enable Usenet once you have a Usenet provider, SABnzbd or NZBGet, and (recommended) an ameNZB API key. Until then the search lists NZB releases in its Usenet tab.
       </p>
     {/if}
 
-    <SettingCard title="Default download route" description="For a release that exists as both a torrent and an NZB: what a click in the torrent search downloads, and AutoGrab's tie-break when both rank equally (ladder and quality still win first). Right-click a release in the torrent search to take the other route.">
+    <SettingCard title="Default download route" description="For a release offered as both torrent and NZB: what a click in the search downloads, and AutoGrab's pick when both rank equally. Right-click a release for the other route.">
       <select
         class="form-control bg-dark w-200 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
@@ -814,7 +811,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="ameNZB API key" description="Required for ameNZB, and sent to ameNZB only. ameNZB allows 10,000 API requests and 100 NZB downloads a day (reset 00:00 UTC); Shiru counts its own use and stops at 9,500 and 90. Pin your API IP in ameNZB Account Settings → IP Security or searches fail with error 100.">
+    <SettingCard title="ameNZB API key" description="Sent to ameNZB only. ameNZB allows 10,000 API requests and 100 NZB downloads a day (reset 00:00 UTC) and Shiru stops at 9,500 and 90; pin your IP in ameNZB Account Settings → IP Security or searches fail with error 100.">
       <div class="d-flex flex-column gap-10 w-full">
         <input
           type="password"
@@ -879,11 +876,8 @@
   {/if}
 
   <h5 class="mt-30 mb-10 font-weight-bold">Continue Watching</h5>
-  <p class="text-muted mb-15 font-size-13">
-    Default sorting for the Continue Watching wall on Seasonal home. You can also change this from the section header.
-  </p>
 
-  <SettingCard title="Continue Watching Sort" description="On disk · recent (default) pins downloaded next episodes, then sorts by last watch / list update. Other modes: most behind, A–Z, or episodes watched.">
+  <SettingCard title="Continue Watching Sort" description="Default order on the Seasonal home. On disk · recent puts downloaded next episodes first, then the most recently watched.">
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
       value={settings.seasonal.catchUpSort || 'recent'}
@@ -899,7 +893,7 @@
     </select>
   </SettingCard>
 
-  <SettingCard title="Import / Export Grab Rules" description="Clipboard JSON of preferred groups, trusted/remake/resolution, and per-show search fixes. Does not include ledger or download history.">
+  <SettingCard title="Import / Export Grab Rules" description="Copies preferred groups, trust, re-encode and resolution settings and per-show search fixes as text. Download history is not included.">
     <div class="d-flex flex-column">
       <button type="button" use:click={exportRules} class="btn btn-primary d-flex align-items-center justify-content-center">
         <span class="text-truncate">Export to Clipboard</span>
@@ -912,7 +906,7 @@
 
   <SettingCard
     title="Fix the search"
-    description="Teach AutoGrab per-show Nyaa titles, preferred groups, and episode numbering — or use Find on Nyaa to infer them. You can also open this from a poster."
+    description="Per-show search titles, groups and episode numbering; Find on Nyaa fills them in from a release. Also opens from a poster."
     stacked={true}
   >
     <div class="w-full" style="max-width: 52rem;">

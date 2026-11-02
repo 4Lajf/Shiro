@@ -92,9 +92,7 @@
     if (restage && chosenMedia) {
       stage(target.infoHash, { media: chosenMedia, episode }, target.infoHash, undefined, restage.episodes, restage.opts)
     }
-    toast.success(restage && chosenMedia ? 'Downloading the chosen episode' : 'Episode updated', {
-      description: title ? `${target.name} is ${title} episode ${episode}.` : `${target.name} is episode ${episode}.`
-    })
+    toast.success(restage && chosenMedia ? 'Downloading the chosen episode' : 'Episode updated')
     close()
   }
 </script>
