@@ -1146,7 +1146,7 @@ export function prologueNumberedZero (mappings, media) {
 /** How many regular keys either side of the target's an episode-title check reads. */
 const EPISODE_TITLE_WINDOW = 26
 // A placeholder title (`Episode S37`, `Special 72`, `OVA 2`) names nothing but a number.
-const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:ume)?)\s*[a-z]?\d+$/i
+export const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:ume)?)\s*[a-z]?\d+$/i
 
 /** A credits sequence's title (`Episode 6 Ending`, `Creditless Opening`, `NCOP 2`). */
 const CREDITS_TITLE = /\b(?:opening|ending|creditless|non-?credit|NC\s*(?:OP|ED)\d*|OP|ED)\b/i

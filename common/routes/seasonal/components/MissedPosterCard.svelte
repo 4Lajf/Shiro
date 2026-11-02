@@ -5,7 +5,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
-  import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
+  import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
@@ -179,19 +179,6 @@
     }
   }
 
-  function resolveEpisodeTitle (meta, mediaRef, ep) {
-    const fromMeta = meta?.title?.en || meta?.title?.['x-jat'] || meta?.title?.ja || meta?.title?.jp
-    if (fromMeta) return fromMeta
-    const nodes = mediaRef?.streamingEpisodes || []
-    const match = nodes.find((item) => {
-      const m = (/Episode (\d+(\.\d+)?)/i).exec(item.title || '')
-      return m && Number(m[1]) === Number(ep)
-    })
-    if (!match) return null
-    const titleMatch = (/Episode \d+(\.\d+)?\s*[-–:]\s*(.+)$/i).exec(match.title || '')
-    return titleMatch?.[2]?.trim() || null
-  }
-
   let titleKey = ''
   async function loadEpisodeTitle (mediaRef, ep) {
     if (previewMode !== 'episode' || !mediaRef?.id || ep == null) {
@@ -201,14 +188,8 @@
     const key = `${mediaRef.id}:${ep}`
     if (key === titleKey && episodeTitle != null) return
     titleKey = key
-    try {
-      const all = await getEpisodeMetadataForMedia(mediaRef)
-      if (titleKey !== key) return
-      episodeTitle = resolveEpisodeTitle(all?.[ep], mediaRef, ep)
-    } catch {
-      if (titleKey !== key) return
-      episodeTitle = resolveEpisodeTitle(null, mediaRef, ep)
-    }
+    const title = await getEpisodeTitle(mediaRef, ep)
+    if (titleKey === key) episodeTitle = title
   }
 
   onMount(() => {

@@ -11,7 +11,8 @@
   init(true)
 </script>
 <script>
-  import { statusColorMap } from '@/modules/anime/anime.js'
+  import { statusColorMap, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { episodesList } from '@/modules/episodes.js'
   import { hoverClick } from '@/modules/lib/click.js'
   import { liveAnimeEpisodeProgress } from '@/modules/anime/animeprogress.js'
@@ -43,6 +44,7 @@
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
+  $: epTitle = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
 
   function viewMedia () {
     modal.open(modal.ANIME_DETAILS, media)
@@ -181,8 +183,8 @@
           {anilistClient.title(media) || data.parseObject?.anime_title}
         </div>
         <div class='font-size-12 title overflow-hidden' class:text-muted={!isSpoiler || !['strict', 'hermit'].includes($settings.spoilers)} class:text-spoiler={isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
-          {#if data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp}
-            {data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp}
+          {#if epTitle}
+            {epTitle}
           {/if}
         </div>
       </div>

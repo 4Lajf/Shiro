@@ -5,7 +5,8 @@
   import { CalendarDays, Play, Tv, RefreshCwOff } from 'lucide-svelte'
 </script>
 <script>
-  import { statusColorMap, formatMap } from '@/modules/anime/anime.js'
+  import { statusColorMap, formatMap, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { episodesList } from '@/modules/episodes.js'
   import { click } from '@/modules/lib/click.js'
   import { getHash } from '@/modules/anime/animehash.js'
@@ -30,6 +31,7 @@
   const watched = media?.mediaListEntry?.status === 'COMPLETED'
   const completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   const progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
+  const ep_title = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
   let hide = true
   let animating = true
 
@@ -92,8 +94,7 @@
           {/if}
           {anilistClient.title(media) || data.parseObject.anime_title}
         </div>
-        {#if data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp}
-          {@const ep_title = data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp}
+        {#if ep_title}
           <div class='font-size-12 title overflow-hidden' title={ep_title} class:text-muted={!isSpoiler || !['strict', 'hermit'].includes($settings.spoilers)} class:text-spoiler={isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
             {ep_title}
           </div>

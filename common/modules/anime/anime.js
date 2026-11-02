@@ -10,6 +10,7 @@ import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { episodesList } from '@/modules/episodes.js'
+import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { COMMON, ELECTRON } from '@/modules/bridge.js'
@@ -769,6 +770,37 @@ export async function getEpisodeMetadataForMedia (media) {
   })()
   episodeMetadataMap.set(`${media?.id}`, promiseData)
   return promiseData
+}
+
+/**
+ * The episode's MyAnimeList row where the cache already holds its page (no request), or null.
+ * @param {number} idMal
+ * @param {number | string} episode
+ */
+export function cachedMalEpisode (idMal, episode) {
+  const ep = Number(episode)
+  if (!idMal || !Number.isInteger(ep) || ep < 1) return null
+  try {
+    return cache.cachedEntry(caches.QUERY_EPISODES, `${idMal}:${Math.ceil(ep / 100)}:undefined`, true)?.data?.find?.((row) => row?.mal_id === ep) || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The episode's display title (`episodeTitle`): ani.zip's row as AniList numbers the entry, AniList's streaming episodes,
+ * then MyAnimeList's row where it is cached. Null when none names it.
+ * @param {any} media
+ * @param {number | string} episode
+ * @returns {Promise<string | null>}
+ */
+export async function getEpisodeTitle (media, episode) {
+  if (!media?.id || episode == null) return null
+  let rows = null
+  try {
+    rows = aniListEpisodeRows(media, await getEpisodeMetadataForMedia(media))
+  } catch {}
+  return episodeTitle({ row: rows?.[episode], media, episode, mal: cachedMalEpisode(media.idMal, episode) })
 }
 
 // function kitsuToAniEpisodes(data) {
