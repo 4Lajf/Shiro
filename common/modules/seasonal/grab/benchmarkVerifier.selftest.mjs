@@ -1413,6 +1413,14 @@ console.log('selected extra versus related-series regressions passed')
     relatedTitles: [{ relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['BEASTARS FINAL SEASON Part 1', 'BEASTARS Final Season Part 1'] }] }
   assert.equal(seasonPartPriorEpisodes(beastars), 12)
   assert.equal(seasonPartPriorEpisodes({ ...beastars, title: 'BEASTARS FINAL SEASON Part 3', english: null, rawSearchTitles: ['BEASTARS FINAL SEASON Part 3'], titles: [] }), null)
+  // The listing verifier reads a later part's run within its season too: `S01E14-E25` is BAKI-DOU Part 2's whole run after Part 1's 13
+  // (final live run, 210032: refused as wrong_episode_span); a run past it covers no key.
+  const bakidou = { anilistId: 210032, title: 'BAKI-DOU Part 2', english: 'BAKI-DOU: The Invincible Samurai Part 2',
+    rawSearchTitles: ['BAKI-DOU Part 2', 'BAKI-DOU: The Invincible Samurai Part 2', 'BAKI-DOU: The Invincible Samurai Season 2'],
+    titles: ['BAKI-DOU Part 2', 'BAKI-DOU: The Invincible Samurai Part 2'], format: 'ONA', episodes: 12, nextEpisode: 1, absoluteEpisode: 140,
+    allowedEpisodes: [1, 140], year: 2026, relatedTitles: [{ id: 178789, relationType: 'PREQUEL', format: 'ONA', episodes: 13, year: 2026, titles: ['BAKI-DOU', 'BAKI-DOU: The Invincible Samurai'] }] }
+  assert.ok(!verifyBenchmarkCandidate({ title: '[ToonsHub] BAKI-DOU The Invincible Samurai S01E14-E25 1080p NF WEB-DL DUAL DDP5.1 H.264 (BAKI-DOU Part 2, Dual-Audio, Multi-Subs) [BATCH]' }, bakidou).conflicts.includes('wrong_episode_span'))
+  assert.ok(verifyBenchmarkCandidate({ title: '[ToonsHub] BAKI-DOU The Invincible Samurai S01E26-E30 1080p NF WEB-DL [BATCH]' }, bakidou).conflicts.includes('wrong_episode_span'))
   console.log('season part numbering regressions passed')
 }
 

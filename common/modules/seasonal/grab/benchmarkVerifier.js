@@ -5163,15 +5163,18 @@ export function verifyBenchmarkCandidate (candidate, target, opts = {}) {
   // holds several keys, the slot alone inside the run (`S01E01-E02` for key 3, TVDB's S01E02) is no key of it either: the run pairs
   // AniList's halves as often.
   const seasonRun = fileEpisodes || (span && /(?:^|[^A-Za-z0-9])S\d{1,2}E\d{1,3}(?:E\d{1,3}|\s*[-~–]\s*(?:S\d{1,2})?E?\d{1,3})(?!\d)/i.test(leafName(spaced)) ? span : null)
+  // A run may also state a later part's numbers within its season (`seasonPartPriorEpisodes`: `S01E14-E25` for BAKI-DOU Part 2).
+  const partPrior = seasonPartPriorEpisodes(target)
+  const runAllowed = partPrior && Number.isFinite(wanted) ? new Set([...allowed, partPrior + wanted]) : allowed
   if (seasonRun) {
     const holds = (n) => fileEpisodes ? fileEpisodes.includes(n) : n >= span.lo && n <= span.hi
     const slot = !Number.isFinite(statedSeason) || statedSeason === tvdbSeason ? mappedNo : NaN
-    if (allowed.size && ![...allowed].some((n) => holds(n) && (n === wanted || n === slot || (n !== absNo && n !== mappedNo)))) {
+    if (runAllowed.size && ![...runAllowed].some((n) => holds(n) && (n === wanted || n === slot || (n !== absNo && n !== mappedNo)))) {
       conflicts.push(fileEpisodes ? 'wrong_episode' : 'wrong_episode_span')
     } else if (!holds(wanted) && holds(slot) && slot < wanted) uncertainties.push('unproven_scene_numbering')
     else episodeEvidence = fileEpisodes ? 'stated_episode_set' : 'span_covers_target'
   } else if (span) {
-    const covers = [...allowed].some((want) => want >= span.lo && want <= span.hi)
+    const covers = [...runAllowed].some((want) => want >= span.lo && want <= span.hi)
     if (!covers) conflicts.push('wrong_episode_span')
     else episodeEvidence = 'span_covers_target'
   } else if (episode === 0 && prologueFirstKey(target)) {
