@@ -1301,6 +1301,22 @@ export const AVAILABILITY_UNKNOWN_REASON = 'verified_delivery_availability_unkno
 export const NZB_NOT_FILE_PROVEN_REASON = 'nzb_not_file_proven'
 
 /**
+ * Whether a walk's ending lets Usenet answer at all (`screenNzbFallback`'s gate, whatever the pool holds): it ran out of deliverable
+ * torrents, or (`unknownSwarmUsenet`) delivered one nobody could count.
+ * @param {any} walk
+ * @param {any} [ledger]
+ */
+export function nzbFallbackApplies (walk, ledger = {}) {
+  const unknownSwarm = ledger?.unknownSwarmUsenet === true && ledger?.usenetFileProof === true && walk?.ok === true &&
+    walk.reason === AVAILABILITY_UNKNOWN_REASON
+  if (!walk || (!unknownSwarm && (walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))))) return false
+  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it. Through v1 a walk the
+  // size preference ended without any hold stayed out too; under `usenetFileProof` no torrent worked there, and a post is sized and
+  // ranked by its own files, so only the attempt's hold keeps Usenet out.
+  return !(walk.reason === 'over_size_band' && (ledger?.usenetFileProof === true ? walk.sizeBandHold === 'attempt' : walk.sizeBandHold !== 'undeliverable'))
+}
+
+/**
  * After a torrent walk that delivered nothing, screen the pool's NZB rows as the first pick's screen would (`screenNzbDelivery`):
  * a dead or unproven swarm says nothing about the Usenet post of the same files, which Anime Tosho's file list must prove. Only a walk
  * that ran out of deliverable torrents falls back (never one waiting on nyaa or on an in-band torrent still pending), and an NZB
@@ -1317,13 +1333,9 @@ export const NZB_NOT_FILE_PROVEN_REASON = 'nzb_not_file_proven'
  */
 export async function screenNzbFallback ({ walk, items, target, settings, ledger = {}, confirmExists, fetchListedFiles = null, fullPoolResult = null,
   picker = pickAcceptableRelease, deadHashes = [], lookupHash = null, fetchNzbManifest = null }) {
+  if (!nzbFallbackApplies(walk, ledger)) return null
   const unknownSwarm = ledger?.unknownSwarmUsenet === true && ledger?.usenetFileProof === true && walk?.ok === true &&
     walk.reason === AVAILABILITY_UNKNOWN_REASON
-  if (!walk || (!unknownSwarm && (walk.ok !== false || !NZB_FALLBACK_ENDINGS.includes(String(walk.reason))))) return null
-  // Held by an in-band torrent the walk tried and could not rule out: the next poll may still deliver it. Through v1 a walk the
-  // size preference ended without any hold stayed out too; under `usenetFileProof` no torrent worked there, and a post is sized and
-  // ranked by its own files, so only the attempt's hold keeps Usenet out.
-  if (walk.reason === 'over_size_band' && (ledger?.usenetFileProof === true ? walk.sizeBandHold === 'attempt' : walk.sizeBandHold !== 'undeliverable')) return null
   const disqualified = new Set((walk.attempts || []).filter((attempt) => NZB_FALLBACK_DISQUALIFYING.includes(String(attempt?.reason)))
     .map((attempt) => String(attempt.result?.item?.infoHash || '').toLowerCase()).filter(Boolean))
   // v2: the NZBs Anime Tosho posted of the dead torrents the pool holds none of (`deadHashNzbRows`), screened like the pool's own. A

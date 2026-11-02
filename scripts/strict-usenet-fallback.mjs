@@ -18,6 +18,11 @@
  *
  * v67 combines them: the screen reads each post's own NZB and also runs after an unmeasured-swarm delivery.
  *
+ * From v84 (owner's ameNZB key, caps 2026-10-31) a walk that delivered nothing and whose screen delivered nothing asks ameNZB, as
+ * the app with Usenet on does (`amenzbQueries`: the AniDB id, then each spelling alone), and screens its posts with the same screen,
+ * each proven by its own NZB's files (`USENET_INDEXER_STAGE`, scripts/strict-usenet-indexer.mjs). Its searches and NZBs are receipts
+ * in the record's `indexer` stage; the row's `certification` is that stage's when it certified a post, else the screen's.
+ *
  * The fallback's decision is recorded on the row (`productionSelection.usenetFallback`, `usenetFallbackRecord`) and replayed by the
  * strict report from that record alone (`replayUsenetFallback`): the production screen runs again over the recorded candidate pool,
  * with Anime Tosho's file lists and nyaa's existence answers served from the receipts the probe took.
@@ -34,7 +39,7 @@
  * An NZB of a torrent the walk proved wrong, unsafe, untrusted or deleted never reaches the screen (`NZB_FALLBACK_DISQUALIFYING`).
  */
 import { createHash } from 'node:crypto'
-import { screenNzbFallback, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION, NZB_FALLBACK_DEAD_HASH_VERSION, NZB_FALLBACK_FILES_VERSION,
+import { screenNzbFallback, nzbFallbackApplies, nzbSourceListed, nzbSourceListings, NZB_FALLBACK_VERSION, NZB_FALLBACK_DEAD_HASH_VERSION, NZB_FALLBACK_FILES_VERSION,
   NZB_FALLBACK_DEAD_HASH_FILES_VERSION, NZB_FALLBACK_UNKNOWN_SWARM_VERSION, AVAILABILITY_UNKNOWN_REASON } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { listedFilesVerdict } from '../common/modules/seasonal/grab/candidateInspection.js'
 import { animetoshoCatalogReferenceUrl, ANIMETOSHO_CATALOG_REFERENCE_MAX_BYTES } from '../common/modules/seasonal/grab/catalogReference.js'
@@ -42,6 +47,9 @@ import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues, nyaaHashLookupApplie
 import { nyaaIdentity } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { parseNzb, nzbTitle, nzbManifest } from '../common/modules/seasonal/grab/nzbManifest.js'
+import { amenzbQueries } from '../common/modules/seasonal/grab/cascadeSearch.js'
+import { mapNewznabItem } from '../electron/src/main/seasonal/newznabParse.js'
+import { USENET_INDEXER_SEARCH_RECEIPT_VERSION, indexerQueryOf } from './strict-usenet-indexer.mjs'
 
 export const STRICT_USENET_FALLBACK_VERSION = 'strict-usenet-fallback-v1'
 /**
@@ -63,6 +71,8 @@ export const NZB_FALLBACK_NZB_READ_VERSION = 'nzb-fallback-v2-files-nzb-v1'
 /** v67: that screen also after a verified delivery nobody could count (`NZB_FALLBACK_UNKNOWN_SWARM_VERSION`, v65), one screen doing both. */
 export const NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION = 'nzb-fallback-v2-files-nzb-unknown-swarm-v1'
 export const USENET_NZB_MANIFEST_RECEIPT_VERSION = 'usenet-nzb-manifest-v1'
+/** v84: v67's screen, then ameNZB's posts after a walk and a screen that delivered nothing (the record's `indexer` stage). */
+export const NZB_FALLBACK_INDEXER_VERSION = 'nzb-fallback-v2-files-nzb-unknown-swarm-amenzb-v1'
 /** The largest NZB the benchmark reads (a season pack's NZB is a few MB). */
 export const USENET_NZB_MAX_BYTES = 32 * 1024 * 1024
 /** Profiles whose rows carry the fallback (and the screen version each was recorded under). */
@@ -116,22 +126,31 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v75: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v76: v75's screen; the picker records both id-lead passes' receipts.
   all_content_verified_selection_v76: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
-  all_content_verified_selection_v77: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
+  all_content_verified_selection_v77: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
+  // v84: v77's screen, then ameNZB.
+  all_content_verified_selection_v84: NZB_FALLBACK_INDEXER_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
-  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION ||
+  version === NZB_FALLBACK_INDEXER_VERSION
 const filesScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_FILES_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
-  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+  version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION ||
+  version === NZB_FALLBACK_INDEXER_VERSION
 /** Screens that also run after a verified delivery of an unmeasured swarm (`unknownSwarmUsenet`: v65, v67). */
 const unknownSwarmScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION ||
-  version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+  version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_INDEXER_VERSION
 /** Profiles whose fallback also follows an unmeasured-swarm delivery (v65, v67), which a Usenet post its files prove replaces. */
 export const usenetFallbackAfterUnknownSwarm = profileVersion => unknownSwarmScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 /** Whether a walk is one such delivery, which the profile's fallback screens. */
 export const unknownSwarmDelivery = (walk, profileVersion) => usenetFallbackAfterUnknownSwarm(profileVersion) && walk?.ok === true &&
   walk.reason === AVAILABILITY_UNKNOWN_REASON
 /** Screens that read each post's own NZB (v66, v67), from the ordered `nzbManifestFetches` receipts. */
-const nzbReadScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
+const nzbReadScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION ||
+  version === NZB_FALLBACK_INDEXER_VERSION
+/** Screens followed by the ameNZB stage (v84). */
+const indexerScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_INDEXER_VERSION
+/** Profiles whose fallback asks ameNZB after a screen that delivered nothing (v84). */
+export const usenetFallbackAsksIndexer = profileVersion => indexerScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 /** Profiles whose fallback reads each post's own NZB (v66, v67). */
 export const usenetFallbackReadsNzb = profileVersion => nzbReadScreen(USENET_FALLBACK_PROFILES[String(profileVersion)])
 export const usenetFallbackProfile = profileVersion => Object.hasOwn(USENET_FALLBACK_PROFILES, String(profileVersion))
@@ -402,7 +421,7 @@ export function nzbManifestFromReceipt (receipt, item) {
  *   when no walk ran; `screenVersion`: the profile's (`USENET_FALLBACK_PROFILES`)
  */
 export async function runUsenetFallback ({ walk: ran, items, target, settings, ledger, confirmExists, fetchImpl, fullPoolResult,
-  deadHashes = null, screenVersion = Array.isArray(deadHashes) ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION }) {
+  deadHashes = null, screenVersion = Array.isArray(deadHashes) ? NZB_FALLBACK_DEAD_HASH_VERSION : NZB_FALLBACK_VERSION, indexer = null }) {
   // A delivered torrent is never followed, let alone replaced, by an NZB; from v65 one whose swarm nobody could count is, by a post
   // its own files prove.
   const unknownSwarm = ran?.ok === true && unknownSwarmScreen(screenVersion) && ran.reason === AVAILABILITY_UNKNOWN_REASON
@@ -432,7 +451,84 @@ export async function runUsenetFallback ({ walk: ran, items, target, settings, l
   const screen = await screenNzbFallback({ walk, items, target, settings: strictUsenetFallbackSettings(settings),
     ledger: strictUsenetFallbackLedger(ledger, screenVersion), confirmExists, fetchListedFiles, fullPoolResult, deadHashes: deadHashes || [],
     lookupHash, fetchNzbManifest })
-  return usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, deadHashLookups: !!lookupHash, screenVersion, nzbManifestFetches })
+  const record = usenetFallbackRecord({ walk, items, target, screen, listedFilesFetches, deadHashLookups: !!lookupHash, screenVersion, nzbManifestFetches })
+  if (!indexerScreen(screenVersion)) return record
+  // v84: ameNZB, when the walk and the screen delivered nothing. Without a client (a dry harness) every search is unavailable.
+  const search = indexer ? (/** @type {any} */ query) => indexer.search(query)
+    : async (/** @type {any} */ query) => ({ version: USENET_INDEXER_SEARCH_RECEIPT_VERSION, indexer: 'amenzb', query: indexerQueryOf(query), url: '',
+      status: 'unavailable', reason: 'no_client' })
+  const nzbFetch = indexer ? (/** @type {string} */ url) => indexer.fetchNzb(url)
+    : async (/** @type {string} */ url) => ({ status: 404, url, body: null, arrayBuffer: async () => new ArrayBuffer(0) })
+  const stage = await runIndexerStage({ walk, screen, target, settings, ledger, screenVersion, confirmExists, fullPoolResult, search,
+    fetchNzbReceipt: (/** @type {any} */ item) => fetchUsenetNzbManifestReceipt(item, nzbFetch) })
+  return withIndexerStage(record, stage, target)
+}
+
+/**
+ * The v84 ameNZB stage, after a walk that delivered nothing (`walk.ok === false`, a fallback ending) and a screen that delivered
+ * nothing: each of `amenzbQueries(target)` in order until one answers rows (a failed or refused search ends it with none, as a failed
+ * host is no rows in the app), then the same screen over those posts alone, each proven by its own NZB (`fetchNzbReceipt`). null
+ * when the stage does not apply. The probe and the replay both run it; they differ only in where the receipts come from.
+ * @param {{ walk: any, screen: any, target: any, settings: any, ledger: any, screenVersion: string, confirmExists: Function,
+ *   fullPoolResult: any, search: (query: any) => Promise<any>, fetchNzbReceipt: (item: any) => Promise<any> }} opts
+ */
+async function runIndexerStage ({ walk, screen, target, settings, ledger, screenVersion, confirmExists, fullPoolResult, search, fetchNzbReceipt }) {
+  const strictLedger = strictUsenetFallbackLedger(ledger, screenVersion)
+  if (walk?.ok !== false || !nzbFallbackApplies(walk, strictLedger) || screen?.ok === true) return null
+  const searches = []
+  let rows = []
+  for (const query of amenzbQueries(target)) {
+    const receipt = await search(query)
+    searches.push(receipt)
+    if (receipt?.status !== 'fetched') break
+    rows = indexerRowsOf(receipt)
+    if (rows.length) break
+  }
+  const nzbManifestFetches = []
+  const fetchNzbManifest = async (/** @type {any} */ item) => {
+    const receipt = await fetchNzbReceipt(item)
+    nzbManifestFetches.push(receipt)
+    return nzbManifestFromReceipt(receipt, item)
+  }
+  const indexerScreenResult = rows.length
+    ? await screenNzbFallback({ walk, items: rows, target, settings: strictUsenetFallbackSettings(settings), ledger: strictLedger, confirmExists,
+      fetchListedFiles: null, fullPoolResult, deadHashes: [], lookupHash: null, fetchNzbManifest })
+    : null
+  return { searches, rows, screen: indexerScreenResult, nzbManifestFetches }
+}
+
+/** The NZB rows of a fetched search receipt, as the app maps an ameNZB answer (`mapNewznabItem`). */
+export function indexerRowsOf (receipt) {
+  if (receipt?.status !== 'fetched' || !Array.isArray(receipt.items)) return []
+  return receipt.items.map((/** @type {any} */ row) => mapNewznabItem({ title: row.title, guid: row.guid, link: row.link, nzbUrl: row.link, size: row.size,
+    pubDate: row.pubDate }, 'amenzb'))
+}
+
+/** The record with its v84 stage (`indexer`; null when it did not apply) and the row's certification. */
+function withIndexerStage (record, stage, target) {
+  const indexer = stage
+    ? { searches: jsonCopy(stage.searches), screen: usenetScreenRecord(stage.screen, stage.rows, [], stage.nzbManifestFetches),
+        certification: usenetDeliveryCertification(stage.screen, target, new Map()) }
+    : null
+  const certification = indexer?.certification?.verdict === USENET_CERTIFIED ? indexer.certification : record.certification
+  return { ...record, indexer, certification }
+}
+
+/** Issues of one search receipt for the query the stage asked. */
+export function usenetIndexerSearchReceiptIssues (receipt, query) {
+  if (!isRecord(receipt) || receipt.version !== USENET_INDEXER_SEARCH_RECEIPT_VERSION || receipt.indexer !== 'amenzb' ||
+      !sameJson(receipt.query, indexerQueryOf(query)) || typeof receipt.url !== 'string' || /apikey=/i.test(receipt.url)) {
+    return ['usenet_indexer_search_receipt_unbound']
+  }
+  const keys = Object.keys(receipt).sort().join(',')
+  if (receipt.status === 'fetched') {
+    return keys === 'indexer,items,query,sha256,status,url,version' && /^[a-f\d]{64}$/.test(String(receipt.sha256)) && Array.isArray(receipt.items) &&
+      receipt.items.every((/** @type {any} */ row) => isRecord(row) && Object.keys(row).sort().join(',') === 'guid,link,pubDate,size,title' &&
+        typeof row.title === 'string' && typeof row.link === 'string' && !/apikey=/i.test(row.link + row.guid) && Number.isFinite(row.size))
+      ? [] : ['usenet_indexer_search_receipt_invalid']
+  }
+  return receipt.status === 'unavailable' && keys === 'indexer,query,reason,status,url,version' && typeof receipt.reason === 'string'
+    ? [] : ['usenet_indexer_search_receipt_invalid']
 }
 
 /** The mapped Anime Tosho row a receipt proves for one dead torrent's hash (its NZB, file list and listing), or null. */
@@ -467,6 +563,7 @@ export const usenetFallbackUnconfirmed = record => record?.screen?.reason === 'e
 
 const RECORD_KEYS = 'certification,nzbRows,screen,screenVersion,version,walk'
 const DEAD_HASH_RECORD_KEYS = 'addedNzbRows,certification,nzbRows,screen,screenVersion,version,walk'
+const INDEXER_RECORD_KEYS = 'addedNzbRows,certification,indexer,nzbRows,screen,screenVersion,version,walk'
 const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value)
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -483,7 +580,8 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
   const fail = (/** @type {string} */ issue) => ({ issues: [issue], certification: null })
   // The profile names the screen; a v2 screen's record is the v2 shape and nothing else.
   const deadHashLookups = deadHashScreen(USENET_FALLBACK_PROFILES[profileVersion])
-  if (!isRecord(record) || Object.keys(record).sort().join(',') !== (deadHashLookups ? DEAD_HASH_RECORD_KEYS : RECORD_KEYS) ||
+  const asksIndexer = indexerScreen(USENET_FALLBACK_PROFILES[profileVersion])
+  if (!isRecord(record) || Object.keys(record).sort().join(',') !== (asksIndexer ? INDEXER_RECORD_KEYS : deadHashLookups ? DEAD_HASH_RECORD_KEYS : RECORD_KEYS) ||
       record.version !== (deadHashLookups ? STRICT_USENET_FALLBACK_DEAD_HASH_VERSION : STRICT_USENET_FALLBACK_VERSION) ||
       record.screenVersion !== USENET_FALLBACK_PROFILES[profileVersion] || (deadHashLookups && !Array.isArray(record.addedNzbRows))) {
     return fail('usenet_fallback_record_invalid')
@@ -605,6 +703,46 @@ export async function replayUsenetFallback ({ record, profileVersion, items, wal
     screenVersion: record.screenVersion, nzbManifestFetches: readsNzb ? nzbFetches.slice(0, nzbServed) : null })
   if (deadHashLookups && !sameJson(replayed.addedNzbRows, record.addedNzbRows)) issues.push('usenet_added_nzb_rows_mismatch')
   if (!sameJson(replayed.screen, screenRecord)) issues.push('usenet_screen_mismatch')
-  if (!sameJson(replayed.certification, record.certification)) issues.push('usenet_certification_mismatch')
-  return { issues: [...new Set(issues)], certification: issues.length ? null : replayed.certification }
+  let final = replayed
+  if (asksIndexer) {
+    // v84: the ameNZB stage from its own receipts, in the order it asked.
+    const stageRecord = record.indexer
+    if (stageRecord != null && (!isRecord(stageRecord) || Object.keys(stageRecord).sort().join(',') !== 'certification,screen,searches' ||
+        !Array.isArray(stageRecord.searches) || (stageRecord.screen != null && (!isRecord(stageRecord.screen) ||
+        !Array.isArray(stageRecord.screen.nzbManifestFetches))))) {
+      return fail('usenet_fallback_record_invalid')
+    }
+    const searches = stageRecord?.searches || []
+    let searched = 0
+    const search = async (/** @type {any} */ query) => {
+      const receipt = searches[searched++]
+      if (!receipt) { issues.push('usenet_indexer_search_receipt_missing'); throw new Error('usenet_indexer_search_receipt_missing') }
+      const receiptIssues = usenetIndexerSearchReceiptIssues(receipt, query)
+      if (receiptIssues.length) { issues.push(...receiptIssues); throw new Error(receiptIssues[0]) }
+      return receipt
+    }
+    const stageNzbs = stageRecord?.screen?.nzbManifestFetches || []
+    let stageNzbServed = 0
+    const fetchNzbReceipt = async (/** @type {any} */ item) => {
+      const receipt = stageNzbs[stageNzbServed++]
+      if (!receipt) { issues.push('usenet_nzb_manifest_receipt_missing'); throw new Error('usenet_nzb_manifest_receipt_missing') }
+      const receiptIssues = usenetNzbManifestReceiptIssues(receipt, item)
+      if (receiptIssues.length) { issues.push(...receiptIssues); throw new Error(receiptIssues[0]) }
+      return receipt
+    }
+    let stage
+    try {
+      stage = await runIndexerStage({ walk, screen, target, settings, ledger, screenVersion: record.screenVersion, confirmExists, fullPoolResult, search,
+        fetchNzbReceipt })
+    } catch {
+      return { issues: [...new Set(issues.length ? issues : ['usenet_fallback_replay_failed'])], certification: null }
+    }
+    if ((stage == null) !== (stageRecord == null)) issues.push(stage == null ? 'usenet_indexer_stage_unexpected' : 'usenet_indexer_stage_missing')
+    if (searched < searches.length) issues.push('usenet_indexer_search_receipt_unused')
+    if (stageNzbServed < stageNzbs.length) issues.push('usenet_nzb_manifest_receipt_unused')
+    final = withIndexerStage(replayed, stage, target)
+    if (!sameJson(final.indexer, stageRecord)) issues.push('usenet_indexer_mismatch')
+  }
+  if (!sameJson(final.certification, record.certification)) issues.push('usenet_certification_mismatch')
+  return { issues: [...new Set(issues)], certification: issues.length ? null : final.certification }
 }
