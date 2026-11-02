@@ -2,6 +2,7 @@ import bencode from 'bencode'
 import { arr2hex, text2arr } from 'uint8-util'
 import parseTorrent from 'parse-torrent'
 import { trackerHostLabel } from './privateAvailability.js'
+import { TRACKER_OUTAGE_REASON, trackerMissed } from './trackerHealth.js'
 
 export const SEEDER_SCRAPE_VERSION = 'seeder-scrape-v1'
 export const SEEDER_SCRAPE_ENDPOINT = 'http://nyaa.tracker.wf:7777/scrape'
@@ -30,7 +31,6 @@ export const PUBLIC_SCRAPE_TRACKERS = Object.freeze([
   'http://open.acgnxtracker.com:80/announce',
   'http://sukebei.tracker.wf:8888/announce',
   'http://tracker.anirena.com:80/announce',
-  'https://tracker.nekobt.to:443/api/tracker/public/announce',
   'udp://exodus.desync.com:6969/announce',
   'udp://open.stealth.si:80/announce',
   'udp://tracker.opentrackr.org:1337/announce',
@@ -38,6 +38,21 @@ export const PUBLIC_SCRAPE_TRACKERS = Object.freeze([
 ])
 /** The allowlisted trackers the client announces every torrent to under default settings. */
 export const DEFAULT_CLIENT_SCRAPE_TRACKERS = Object.freeze(PUBLIC_SCRAPE_TRACKERS.filter(url => url !== 'http://sukebei.tracker.wf:8888/announce'))
+/**
+ * Trackers no longer asked (owner 2026-11-02: "tbh can you just drop the nekobt tracker that was so slow"; in the final live
+ * run its requests took up to 872 s of wall time, 183,042 s over 600 probes). A receipt taken before may still name one: the
+ * validators accept it there, so recorded receipts replay as they were, and a receipt taken since leaves it out.
+ */
+export const RETIRED_SCRAPE_TRACKERS = Object.freeze([
+  'https://tracker.nekobt.to:443/api/tracker/public/announce'
+])
+/** What a recorded receipt may name: the allowlist and the retired trackers. */
+const RECEIPT_SCRAPE_TRACKERS = Object.freeze([...PUBLIC_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
+/** The client trackers a receipt taken before a tracker retired names (the strict harness asks exactly these). */
+export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS = Object.freeze([...DEFAULT_CLIENT_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
+/** A receipt's own tracker set without the retired trackers it does not name (one taken since they retired). */
+const asRecorded = (/** @type {string[]} */ urls, /** @type {Set<string>} */ named) =>
+  urls.filter(url => !RETIRED_SCRAPE_TRACKERS.includes(url) || named.has(url))
 /**
  * v5: the picker's second look at listing zeros its own tracker could not revive, asked by info
  * hash alone (no torrent yet) on the client's trackers. Measured on the 547 no-seeders shows of
@@ -118,8 +133,10 @@ export const decodeScrapeCounts = (bytes, hashes) => decodedCounts(bytes, hashes
  * `pacing` (the strict report's offline re-execution only, scripts/strict-replay.mjs
  * `createReplayPacingClock`): the clock the gap between batches is kept on instead of the wall
  * clock. Every other caller waits the gap in real time, as before.
+ * `health` (trackerHealth.js, the app's torrent worker): a tracker whose breaker is open is not asked; each batch reads
+ * `tracker_outage` (unknown, never 0), and every answer or miss is noted.
  */
-export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch, signal, source = 'nyaa', pacing } = {}) {
+export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch, signal, source = 'nyaa', pacing, health = null } = {}) {
   const config = SOURCE_CONFIG[source]
   if (!config) throw new Error('Invalid seeder scrape source')
   const hashes = hashesFor(values)
@@ -147,6 +164,12 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
       }
       const request = { hashes: batch, url: urlFor(batch, config.endpoint), startedAt: stamp(), finishedAt: null,
         status: 'unavailable', httpStatus: null, bodyBase64: null, bodySha256: null, reason: null }
+      if (health?.skip(request.url)) {
+        request.reason = TRACKER_OUTAGE_REASON
+        request.finishedAt = stamp()
+        requests.push(request)
+        continue
+      }
       let reader
       try {
         controller.signal.throwIfAborted()
@@ -180,6 +203,9 @@ export async function fetchSeederScrape (values, { fetchImpl = globalThis.fetch,
       requests.push(request)
     }
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
+  // One check, one note: answered when any batch was answered; a miss when none was and one missed its deadline.
+  const asked = requests.filter(request => request.reason !== TRACKER_OUTAGE_REASON)
+  if (health && asked.length) health.note(config.endpoint, asked.some(request => !trackerMissed(request.reason)))
   return { version: config.version, hashes, endpoint: config.endpoint,
     budgetMs: SEEDER_SCRAPE_BUDGET_MS, startedAt, finishedAt: stamp(), requests }
 }
@@ -219,7 +245,7 @@ export async function validateSeederScrapeReceipt (receipt, expectedHashes, { to
       if (r.reason !== null || r.httpStatus !== 200 || !bytes) return fail('scrape_response_invalid')
       try { for (const [hash, count] of decodedCounts(bytes, batch)) counts.set(hash, count) } catch { return fail('scrape_response_invalid') }
     } else {
-      if (r.status !== 'unavailable' || !/^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3})$/.test(r.reason)) return fail('scrape_failure_invalid')
+      if (r.status !== 'unavailable' || !/^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|tracker_outage)$/.test(r.reason)) return fail('scrape_failure_invalid')
       if (r.httpStatus !== null && (!Number.isSafeInteger(r.httpStatus) || r.httpStatus < 100 || r.httpStatus > 599)) return fail('scrape_failure_status_invalid')
       if (/^http_/.test(r.reason) && (r.reason !== `http_${r.httpStatus}` || bytes)) return fail('scrape_failure_status_invalid')
       if (['body_unavailable', 'too_large', 'invalid_response'].includes(r.reason) && r.httpStatus !== 200) return fail('scrape_failure_status_invalid')
@@ -296,7 +322,7 @@ const decodeText = value => {
  * The raw announce URLs never leave this function: a private tracker's carries the uploader's
  * passkey in its path or query, so only allowlisted public URLs and bare hosts are returned.
  */
-export function torrentAnnounceFacts (payload) {
+export function torrentAnnounceFacts (payload, { allowlist = PUBLIC_SCRAPE_TRACKERS } = {}) {
   if (!(payload instanceof Uint8Array) || !payload.byteLength || payload.byteLength > 12 * 1024 * 1024) return null
   let decoded
   try { decoded = bencode.decode(payload) } catch { return null }
@@ -306,7 +332,7 @@ export function torrentAnnounceFacts (payload) {
   const announces = [...new Set(raw)]
   const publicOf = (/** @type {string} */ url) => {
     const normalized = normalizeAnnounceUrl(url)
-    return normalized && PUBLIC_SCRAPE_TRACKERS.includes(normalized) ? normalized : null
+    return normalized && allowlist.includes(normalized) ? normalized : null
   }
   const publicAnnounces = [...new Set(announces.map(publicOf).filter(Boolean))].sort()
   const otherTrackerHosts = [...new Set(announces.filter(url => !publicOf(url)).map(trackerHostLabel).filter(Boolean))].sort()
@@ -333,11 +359,11 @@ export function privateTrackerOnly (payload) {
 }
 
 /** The exact tracker set a v4 receipt for this torrent must cover. */
-export function announceScrapeTrackers (payload, clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS) {
-  const facts = torrentAnnounceFacts(payload)
+export function announceScrapeTrackers (payload, clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, { allowlist = PUBLIC_SCRAPE_TRACKERS } = {}) {
+  const facts = torrentAnnounceFacts(payload, { allowlist })
   if (!facts) return []
   const client = (Array.isArray(clientTrackers) ? clientTrackers : []).map(normalizeAnnounceUrl)
-    .filter(url => url && PUBLIC_SCRAPE_TRACKERS.includes(url))
+    .filter(url => url && allowlist.includes(url))
   return [...new Set([...facts.publicAnnounces, ...client])].sort()
 }
 
@@ -387,7 +413,8 @@ async function udpScrapeSeeders (packetsIn, hash, remoteAddress, remotePort, win
 const HTTP_TRACKER_KEYS = ['announce', 'protocol', 'url', 'startedAt', 'finishedAt', 'status', 'reason', 'httpStatus', 'bodyBase64', 'bodySha256']
 const UDP_TRACKER_KEYS = ['announce', 'protocol', 'startedAt', 'finishedAt', 'status', 'reason', 'remoteAddress', 'remotePort', 'packets']
 const ANNOUNCE_RECEIPT_KEYS = ['version', 'hashes', 'budgetMs', 'startedAt', 'finishedAt', 'torrentSha256', 'clientTrackers', 'trackers']
-export const ANNOUNCE_SCRAPE_FAILURES = /^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|dns_failed|udp_failed)$/
+/** A tracker row's failure reasons; `tracker_outage` (trackerHealth.js): its breaker was open and it was not asked. */
+export const ANNOUNCE_SCRAPE_FAILURES = /^(?:deadline|fetch_failed|body_unavailable|too_large|invalid_response|http_\d{3}|dns_failed|udp_failed|tracker_outage)$/
 
 /**
  * Each answering tracker's count for one hash, re-derived from the raw HTTP bodies and UDP packets
@@ -431,9 +458,9 @@ async function trackerRowCounts (rows, hash, start, end, budgetMs) {
 const PUBLIC_RECEIPT_KEYS = ['version', 'hashes', 'budgetMs', 'startedAt', 'finishedAt', 'clientTrackers', 'entries']
 
 /** The client trackers a v5 receipt may name: allowlisted, normalized, sorted, once each. */
-export function publicScrapeClientTrackers (clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS) {
+export function publicScrapeClientTrackers (clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, { allowlist = PUBLIC_SCRAPE_TRACKERS } = {}) {
   return [...new Set((Array.isArray(clientTrackers) ? clientTrackers : []).map(normalizeAnnounceUrl)
-    .filter(url => url && PUBLIC_SCRAPE_TRACKERS.includes(url)))].sort()
+    .filter(url => url && allowlist.includes(url)))].sort()
 }
 
 /**
@@ -456,7 +483,8 @@ export async function validatePublicScrapeReceipt (receipt, expectedHashes) {
     !hashes.length || hashes.length > PUBLIC_SCRAPE_MAX_HASHES || !same(receipt.hashes, hashes) ||
     !Array.isArray(receipt.entries) || !Array.isArray(receipt.clientTrackers)) return fail('public_receipt_invalid')
   const client = receipt.clientTrackers
-  if (!client.length || !same(client, publicScrapeClientTrackers(client)) || client.some(url => typeof url !== 'string')) return fail('public_client_trackers_invalid')
+  if (!client.length || !same(client, publicScrapeClientTrackers(client, { allowlist: RECEIPT_SCRAPE_TRACKERS })) ||
+    client.some(url => typeof url !== 'string')) return fail('public_client_trackers_invalid')
   const start = Date.parse(receipt.startedAt); const end = Date.parse(receipt.finishedAt)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > PUBLIC_SCRAPE_BUDGET_MS + 1000) return fail('public_timing_invalid')
   if (receipt.entries.length !== hashes.length) return fail('public_entries_invalid')
@@ -506,10 +534,12 @@ export async function validateAnnounceScrapeReceipt (receipt, expectedHashes, to
   try { torrent = await parseTorrent(torrentPayload) } catch { return fail('announce_torrent_invalid') }
   if (String(torrent.infoHash || '').toLowerCase() !== hashes[0]) return fail('announce_torrent_hash_mismatch')
   const client = receipt.clientTrackers
-  if (!client.every(url => typeof url === 'string' && PUBLIC_SCRAPE_TRACKERS.includes(url)) || !same(client, [...new Set(client)].sort())) return fail('announce_client_trackers_invalid')
-  const expected = announceScrapeTrackers(torrentPayload, client)
+  if (!client.every(url => typeof url === 'string' && RECEIPT_SCRAPE_TRACKERS.includes(url)) || !same(client, [...new Set(client)].sort())) return fail('announce_client_trackers_invalid')
+  // A receipt from before a tracker retired names it; one taken since does not (RETIRED_SCRAPE_TRACKERS).
+  const named = new Set(receipt.trackers.map(row => row?.announce))
+  const expected = asRecorded(announceScrapeTrackers(torrentPayload, client, { allowlist: RECEIPT_SCRAPE_TRACKERS }), named)
   if (!same(receipt.trackers.map(row => row?.announce), expected)) return fail('announce_tracker_set_invalid')
-  const own = new Set(torrentAnnounceFacts(torrentPayload)?.publicAnnounces || [])
+  const own = new Set(asRecorded(torrentAnnounceFacts(torrentPayload, { allowlist: RECEIPT_SCRAPE_TRACKERS })?.publicAnnounces || [], named))
   if (Object.hasOwn(receipt, 'torrentTrackers') && !same(receipt.torrentTrackers, [...own].sort())) return fail('announce_torrent_trackers_invalid')
   const rows = await trackerRowCounts(receipt.trackers, hashes[0], start, end, ANNOUNCE_SCRAPE_BUDGET_MS)
   if (rows.reason) return fail(rows.reason)

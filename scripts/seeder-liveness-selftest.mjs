@@ -39,8 +39,8 @@ const hashOf = async payload => (await parseTorrent(payload)).infoHash
   assert.equal(normalizeAnnounceUrl('http://tracker.anirena.com/announce'), 'http://tracker.anirena.com:80/announce')
   assert.equal(normalizeAnnounceUrl('http://tracker.bakabt.me:2710/0123/announce.php?passkey=x'), null)
   assert.equal(normalizeAnnounceUrl('wss://tracker.openwebtorrent.com'), null)
-  assert.equal(announceScrapeUrl('https://tracker.nekobt.to:443/api/tracker/public/announce', ['11'.repeat(20)]),
-    `https://tracker.nekobt.to/api/tracker/public/scrape?info_hash=${'%11'.repeat(20)}`)
+  assert.equal(announceScrapeUrl('https://tracker.example.org:443/api/tracker/public/announce', ['11'.repeat(20)]),
+    `https://tracker.example.org/api/tracker/public/scrape?info_hash=${'%11'.repeat(20)}`)
   assert.equal(announceScrapeUrl(OPENTRACKR, ['11'.repeat(20)]), null)
 }
 

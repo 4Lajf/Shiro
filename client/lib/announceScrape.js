@@ -8,6 +8,7 @@ import { ANNOUNCE_SCRAPE_BUDGET_MS, ANNOUNCE_SCRAPE_VERSION, DEFAULT_CLIENT_SCRA
   PUBLIC_SCRAPE_MAX_HASHES, PUBLIC_SCRAPE_TRACKERS, PUBLIC_SCRAPE_VERSION, announceScrapeTrackers, announceScrapeUrl,
   decodeScrapeCounts, normalizeAnnounceUrl, privateTrackerOnly, publicScrapeClientTrackers, torrentAnnounceFacts,
   validateAnnounceScrapeReceipt, validatePublicScrapeReceipt } from '../../common/modules/seasonal/grab/seederScrape.js'
+import { TRACKER_OUTAGE_REASON, trackerHealth, trackerMissed } from '../../common/modules/seasonal/grab/trackerHealth.js'
 
 const MAX_BYTES = 1024 * 1024
 const DNS_TIMEOUT_MS = 2000
@@ -142,6 +143,42 @@ async function udpTracker (announce, hash, { signal, udpImpl }) {
   return row
 }
 
+/** A tracker skipped because its breaker is open (trackerHealth.js): not asked, its count unknown. */
+function outageRow (announce, hash) {
+  const at = iso()
+  return announce.startsWith('udp:')
+    ? { announce, protocol: 'udp', startedAt: at, finishedAt: at, status: 'unavailable', reason: TRACKER_OUTAGE_REASON,
+        remoteAddress: null, remotePort: Number(new URL(announce).port), packets: [] }
+    : { announce, protocol: 'http', url: announceScrapeUrl(announce, [hash]), startedAt: at, finishedAt: at, status: 'unavailable',
+        reason: TRACKER_OUTAGE_REASON, httpStatus: null, bodyBase64: null, bodySha256: null }
+}
+
+/** One tracker's row of a check: skipped while its breaker is open, else asked under the check's own budget. */
+function askTracker (announce, hash, { signal, httpImpl, udpImpl, health }) {
+  if (health?.skip(announce)) return Promise.resolve(outageRow(announce, hash))
+  return announce.startsWith('udp:') ? udpTracker(announce, hash, { signal, udpImpl }) : httpTracker(announce, hash, { signal, httpImpl })
+}
+
+/** One note per tracker per check: answered when any of its rows answered, a miss when none did and one missed. */
+function noteTrackers (health, rows) {
+  if (!health) return
+  const byTracker = new Map()
+  for (const row of rows) {
+    if (row.reason === TRACKER_OUTAGE_REASON) continue
+    byTracker.set(row.announce, (byTracker.get(row.announce) || false) || !trackerMissed(row.reason))
+  }
+  for (const [announce, answered] of byTracker) health.note(announce, answered)
+}
+
+/**
+ * The breaker a check uses: the caller's, else the process's when the check asks the network itself; a caller that injects
+ * its own transport (the strict benchmark replays stored answers through it) gets none, so a stored answer is never skipped.
+ */
+function healthFor (health, httpImpl, udpImpl) {
+  if (health !== undefined) return health
+  return httpImpl === nativeScrapeGet && udpImpl === udpExchange ? trackerHealth : null
+}
+
 /**
  * Scrape a verified torrent on every allowlisted public tracker it, or the client, announces
  * to (seeder-scrape-v4), in parallel under one 6 s budget. Returns null when there is nothing
@@ -150,8 +187,9 @@ async function udpTracker (announce, hash, { signal, udpImpl }) {
  * allowlisted tracker at all. The receipt is replayed before it is returned.
  */
 export async function fetchAnnounceScrape (payload, expectedHash, {
-  clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, signal, httpImpl = nativeScrapeGet, udpImpl = udpExchange
+  clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, signal, httpImpl = nativeScrapeGet, udpImpl = udpExchange, health = undefined
 } = {}) {
+  const breaker = healthFor(health, httpImpl, udpImpl)
   const hash = String(expectedHash || '').toLowerCase()
   if (!/^[a-f0-9]{40}$/.test(hash) || !(payload instanceof Uint8Array) ||
       !payload.byteLength || payload.byteLength > 12 * 1024 * 1024) return null
@@ -171,10 +209,9 @@ export async function fetchAnnounceScrape (payload, expectedHash, {
   const startedAt = iso()
   let rows
   try {
-    rows = await Promise.all(trackers.map(announce => announce.startsWith('udp:')
-      ? udpTracker(announce, hash, { signal: controller.signal, udpImpl })
-      : httpTracker(announce, hash, { signal: controller.signal, httpImpl })))
+    rows = await Promise.all(trackers.map(announce => askTracker(announce, hash, { signal: controller.signal, httpImpl, udpImpl, health: breaker })))
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
+  noteTrackers(breaker, rows)
   signal?.throwIfAborted()
   const receipt = { version: ANNOUNCE_SCRAPE_VERSION, hashes: [hash], budgetMs: ANNOUNCE_SCRAPE_BUDGET_MS,
     startedAt, finishedAt: iso(), torrentSha256: hashOf(payload), clientTrackers: client,
@@ -192,8 +229,9 @@ export async function fetchAnnounceScrape (payload, expectedHash, {
  * @param {string[]} values
  */
 export async function fetchPublicScrape (values, {
-  clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, signal, httpImpl = nativeScrapeGet, udpImpl = udpExchange
+  clientTrackers = DEFAULT_CLIENT_SCRAPE_TRACKERS, signal, httpImpl = nativeScrapeGet, udpImpl = udpExchange, health = undefined
 } = {}) {
+  const breaker = healthFor(health, httpImpl, udpImpl)
   const hashes = [...new Set((Array.isArray(values) ? values : []).map(value => String(value).toLowerCase().trim())
     .filter(value => /^[a-f0-9]{40}$/.test(value)))].sort()
   if (!hashes.length || hashes.length > PUBLIC_SCRAPE_MAX_HASHES) return null
@@ -208,10 +246,9 @@ export async function fetchPublicScrape (values, {
   let entries
   try {
     entries = await Promise.all(hashes.map(async hash => ({ hash,
-      trackers: await Promise.all(client.map(announce => announce.startsWith('udp:')
-        ? udpTracker(announce, hash, { signal: controller.signal, udpImpl })
-        : httpTracker(announce, hash, { signal: controller.signal, httpImpl }))) })))
+      trackers: await Promise.all(client.map(announce => askTracker(announce, hash, { signal: controller.signal, httpImpl, udpImpl, health: breaker }))) })))
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort() }
+  noteTrackers(breaker, entries.flatMap(entry => entry.trackers))
   signal?.throwIfAborted()
   const receipt = { version: PUBLIC_SCRAPE_VERSION, hashes, budgetMs: PUBLIC_SCRAPE_BUDGET_MS, startedAt, finishedAt: iso(),
     clientTrackers: client, entries }

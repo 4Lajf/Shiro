@@ -169,7 +169,9 @@ export function responseStoreEntryIssue (entry) {
       Object.keys(entry.headers).some(name => !STORED_RESPONSE_HEADERS.includes(name) || typeof entry.headers[name] !== 'string')) return 'entry_headers_invalid'
   if (entry.finalUrl != null && typeof entry.finalUrl !== 'string') return 'entry_request_invalid'
   if (!['network', 'reuse'].includes(entry.origin)) return 'entry_origin_invalid'
-  if (!Number.isSafeInteger(entry.attempts) || entry.attempts < 1) return 'entry_attempts_invalid'
+  // v74: a stored non-answer (HTTP 410, `unansweredBody`) may have asked nothing: a tracker skipped as an outage, or one whose
+  // deadline passed before its first attempt could start.
+  if (!Number.isSafeInteger(entry.attempts) || entry.attempts < (entry.status === 410 ? 0 : 1)) return 'entry_attempts_invalid'
   if (entry.scope !== undefined && !RESPONSE_STORE_SCOPE.test(String(entry.scope))) return 'entry_scope_invalid'
   return null
 }

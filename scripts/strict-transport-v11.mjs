@@ -20,6 +20,7 @@ import { animetoshoTorznabUrl } from '../electron/src/main/seasonal/torznabParse
 import { classifyNyaaSearchUrl, isAnimetoshoSearchUrl } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
 import { RESPONSE_STORE_RECORD_ORIGINS, RESPONSE_STORE_VERSION, responseStoreKey, storableAnswerStatus, nyaaBackendErrorAnswer } from './strict-response-store.mjs'
+import { TRACKER_ATTEMPT_MS, TRACKER_CHECK_DEADLINE_MS, TRACKER_OUTAGE_COOLDOWN_MS, TRACKER_OUTAGE_MISSES, TRACKER_OUTAGE_REASON } from '../common/modules/seasonal/grab/trackerHealth.js'
 
 /** A nyaa 400 that is its search backend failing (`nyaaBackendErrorAnswer`) is not an answer: retried, never stored. */
 export { nyaaBackendErrorAnswer }
@@ -86,6 +87,27 @@ export const STRICT_UNANSWERED_MIN_ATTEMPTS = 2
  */
 export const STRICT_REFUSED_REASON = 'tracker_refused'
 export const STRICT_REFUSAL_KINDS = Object.freeze(['announce_scrape'])
+/**
+ * Profile v74 (owner 2026-11-01: "dont wait, dont wait on any source just note the outage and return 0"): a tracker scrape is
+ * never a wait. Every tracker request (a v4 / v5 operation, `announce_scrape`; nyaa's own scrape, `seeder_scrape`, in the run
+ * or prefetched) gets a wall-clock deadline for the whole check, pacer and back-off waits included, and each attempt its own
+ * cap. A tracker that misses it is recorded as unanswered (`tracker_deadline`): its count is unknown, never 0. A tracker
+ * that missed `STRICT_TRACKER_OUTAGE_MISSES` checks in a row is skipped for `STRICT_TRACKER_OUTAGE_COOLDOWN_MS`, each skip
+ * recorded as `tracker_outage` with no attempt, and noted in the run log. No host is named anywhere.
+ *
+ * Measured on the final live run full-3828646d (last 600 probes, `.local/seeder-liveness/tracker_latency.py` in the
+ * seeder-checks worktree): 3,768 network-answered tracker attempts, p50 76 ms, p90 329 ms, p99 3,006 ms, p99.9 8,648 ms, max
+ * 17,874 ms (the slowest host's p99 7,554 ms); while one host's requests took up to 872,453 ms of wall time (p99 696,884 ms,
+ * 183,042 s in all), its 429s growing a back-off every row waited behind and the served-time window never counted.
+ */
+export const STRICT_TRACKER_ATTEMPT_MS = TRACKER_ATTEMPT_MS
+export const STRICT_TRACKER_DEADLINE_MS = TRACKER_CHECK_DEADLINE_MS
+export const STRICT_TRACKER_OUTAGE_MISSES = TRACKER_OUTAGE_MISSES
+export const STRICT_TRACKER_OUTAGE_COOLDOWN_MS = TRACKER_OUTAGE_COOLDOWN_MS
+export const STRICT_TRACKER_DEADLINE_REASON = 'tracker_deadline'
+export const STRICT_TRACKER_OUTAGE_REASON = TRACKER_OUTAGE_REASON
+/** The request kinds the tracker deadline and breaker govern. */
+export const STRICT_TRACKER_KINDS = Object.freeze(['announce_scrape', 'seeder_scrape'])
 const CONNECTION_REFUSAL_CODES = /\b(?:ECONNREFUSED|ENOTFOUND|EAI_NONAME|EPROTO|CERT_[A-Z_]+|ERR_TLS_[A-Z_]+|ERR_SSL_[A-Z_]+|UNABLE_TO_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)\b/
 /**
  * Whether one recorded attempt error is a connection-level, definitive refusal (see
@@ -247,6 +269,43 @@ const exactKeys = (value, keys) => isRecord(value) && Object.keys(value).length 
 const samePolicy = (value, policy) => exactKeys(value, Object.keys(policy)) && Object.keys(policy).every(key => value[key] === policy[key])
 
 /**
+ * v74: a tracker request recorded as unanswered by its wall-clock deadline (`tracker_deadline`) or skipped by the breaker
+ * (`tracker_outage`, no attempt). Its kind is a tracker kind; a deadline ran its wall time (at least its served time) to the
+ * deadline, every attempt a retryable failure on the policy's delays; an outage asked nothing.
+ * @param {any} request @param {any} policy
+ */
+function trackerUnansweredIssue (request, policy) {
+  const window = request.unanswered
+  const attempts = request.attempts
+  const kind = String(request?.runtimeInput?.kind || request?.request?.payload?.kind || '')
+  if (!STRICT_TRACKER_KINDS.includes(kind) || request.deferred != null || request.ok || !exactKeys(window, REQUEST_DEFERRAL_KEYS) ||
+      window.patienceMs !== STRICT_TRACKER_DEADLINE_MS || !nonNegInt(window.elapsedMs) || !nonNegInt(window.nextDelayMs)) {
+    return 'transport_request_unanswered_invalid'
+  }
+  if (window.reason === STRICT_TRACKER_OUTAGE_REASON) {
+    const askedNothing = attempts.length === 0 && window.elapsedMs === 0 && window.nextDelayMs === 0 && request.status == null &&
+      request.error === STRICT_TRACKER_OUTAGE_REASON
+    return askedNothing ? null : 'transport_request_unanswered_invalid'
+  }
+  if (attempts.length > MAX_SERVED_ATTEMPTS || window.elapsedMs + window.nextDelayMs < window.patienceMs ||
+      window.elapsedMs < servedChainMs(attempts)) return 'transport_request_unanswered_invalid'
+  for (const [index, attempt] of attempts.entries()) {
+    if (!exactKeys(attempt, SERVED_ATTEMPT_KEYS) || attempt.attempt !== index + 1 || attempt.maxAttempts !== null) return 'transport_attempt_malformed'
+    if (!isIso(attempt.startedAt) || !isIso(attempt.finishedAt) || !nonNegInt(attempt.durationMs) ||
+        Date.parse(attempt.finishedAt) < Date.parse(attempt.startedAt)) return 'transport_attempt_timing_invalid'
+    if (attempt.ok || !attempt.retryable || (attempt.error != null && typeof attempt.error !== 'string')) return 'transport_request_unanswered_invalid'
+    if (attempt.retryDelayMs != null && !servedRetryDelayValid(policy, attempt.attempt, {
+      backoffMs: attempt.backoffMs, retryAfterMs: attempt.retryAfterMs, delayMs: attempt.retryDelayMs
+    })) return 'transport_retry_chain_invalid'
+  }
+  const final = attempts.at(-1)
+  if (final ? (request.status !== final.status || request.error !== final.error) : (request.status != null || request.error !== STRICT_TRACKER_DEADLINE_REASON)) {
+    return 'transport_final_attempt_mismatch'
+  }
+  return null
+}
+
+/**
  * The first defect in one recorded request's attempt chain under the served policy, or null.
  * Checks the policy, every attempt's shape, that every non-final attempt was a retryable
  * failure followed by a delay the policy can produce, that a deferral really ran out of
@@ -261,6 +320,8 @@ export function servedRequestIssue (request, { policy = SERVED_RETRY_POLICY, una
   if (request.skipped) {
     return attempts.length === 0 && request.deferred == null ? null : 'transport_skipped_attempts_invalid'
   }
+  const trackerReason = request.unanswered?.reason
+  if (trackerReason === STRICT_TRACKER_DEADLINE_REASON || trackerReason === STRICT_TRACKER_OUTAGE_REASON) return trackerUnansweredIssue(request, policy)
   if (!attempts.length || attempts.length > MAX_SERVED_ATTEMPTS + 1) return 'transport_attempts_missing_or_excessive'
   const last = attempts.at(-1)
   const terminal = isRecord(last) && last.terminal != null

@@ -27,7 +27,8 @@ const {
   SERVED_RETRY_POLICY, STRICT_AUTOGRAB_TRANSPORT_V11, STRICT_SOURCE_HEALTH_V3, REQUEST_DEFERRED_REASON, RUN_DEFERRED_SKIP_REASON,
   servedRetryPolicy, servedRetryDelay, servedRetryDelayValid, parseRetryAfterMs, isServedRetryableStatus, isServedRetryableError,
   servedRequestIssue, answerDrivenTraceIssues, answerDrivenSearchRouteIssue, answerDrivenSearchFailureReason, nyaaSearchQueryRefused,
-  servedChainMs, STRICT_UNANSWERED_MIN_ATTEMPTS, STRICT_UNANSWERED_WINDOWS,
+  servedChainMs, STRICT_UNANSWERED_MIN_ATTEMPTS, STRICT_UNANSWERED_WINDOWS, STRICT_TRACKER_DEADLINE_MS, STRICT_TRACKER_DEADLINE_REASON,
+  STRICT_TRACKER_OUTAGE_REASON, STRICT_TRACKER_OUTAGE_COOLDOWN_MS,
   answerDrivenUndecidedRowIssues, answerDrivenCascadeNyaaUnavailable, ANSWER_DRIVEN_UNDECIDED_STATUS,
   outOfRunTransportIssues, answerDrivenRowDeferred, answerDrivenSeadexLookupIssue
 } = v11
@@ -106,7 +107,9 @@ function servedHarness ({ answer, policy = {}, random = () => 0, realClock = fal
     now: realClock ? realNow : () => clock,
     random,
     servedRetryPolicy: testPolicy,
-    sleepImpl: async (ms) => { sleeps.push(ms); clock += ms }
+    sleepImpl: async (ms) => { sleeps.push(ms); clock += ms },
+    // v74: each harness its own tracker breaker (production shares one per process).
+    trackerOutages: new Map()
   })
   return { transport, sleeps, seen, policy: testPolicy, tick: ms => { clock += ms } }
 }
@@ -499,10 +502,11 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
     const forged = structuredClone(log)
     forged.requests[0].url = 'magnet:?xt=urn:btih:abc&tr=http://tracker.example/announce?passkey=1'
     assert.deepEqual(outOfRunTransportIssues(forged, { policy: h.policy }), ['out_of_run_transport_request_identity_invalid'])
-    // A UDP tracker that never answers: retried until patience runs out, then the row is deferred.
+    // A UDP operation that never answers (no tracker kind: v74's deadline is for trackers): retried until patience runs out,
+    // then the row is deferred.
     h.transport.takeOutOfRunTrace({ rowStart: true })
-    const silent = h.transport.servedOperation({ method: 'UDP', url: `udp://tracker.example.org:1337/scrape?info_hash=${'cd'.repeat(20)}`,
-      kind: 'announce_scrape', freshness: true, operate: async () => { throw new Error('network: udp timeout') } })
+    const silent = h.transport.servedOperation({ method: 'UDP', url: `udp://probe.example.org:1337/scrape?info_hash=${'cd'.repeat(20)}`,
+      kind: 'udp_probe', freshness: true, operate: async () => { throw new Error('network: udp timeout') } })
     await assert.rejects(silent, /request_deferred:patience_exhausted/)
     await assert.rejects(h.transport.servedOperation({ method: 'MAGNET', url: magnet, kind: 'magnet_metadata', operate }), /run_deferred/)
     const deferred = h.transport.takeOutOfRunTrace()
@@ -510,35 +514,60 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
     assert.ok(deferred.requests[0].attempts.length > 3)
     assert.deepEqual(outOfRunTransportIssues(deferred, { policy: h.policy }), [])
     assert.ok(answerDrivenRowDeferred({ deferred: null, outOfRun: deferred }))
-    // An opted-in operation (a v4 tracker) whose silence is its outcome: recorded and stored, never a deferral.
+    // v74: a tracker check is never a wait. A tracker that never answers ends at the wall-clock deadline
+    // (STRICT_TRACKER_DEADLINE_MS, waits included), recorded and stored as `tracker_deadline`: its count unknown, never a deferral.
     const { isUnansweredOutcome } = await import('../.local/scripts/strict-autograb-transport.mjs')
     h.transport.takeOutOfRunTrace({ rowStart: true })
-    const deadTracker = () => h.transport.servedOperation({ method: 'UDP', url: `udp://dead.example.org:6969/scrape?info_hash=${'aa'.repeat(20)}`,
-      kind: 'announce_scrape', freshness: true, unansweredAfterMs: 120_000, operate: async () => { throw new Error('network: udp deadline') } })
+    let deadAsked = 0
+    const deadTracker = (n = 0) => h.transport.servedOperation({ method: 'UDP', url: `udp://dead.example.org:6969/scrape?info_hash=${String(n).padStart(2, '0').repeat(20)}`,
+      kind: 'announce_scrape', freshness: true, unansweredAfterMs: 120_000, operate: async () => { deadAsked++; throw new Error('network: udp deadline') } })
     const silence = await deadTracker()
     assert.ok(isUnansweredOutcome(silence.status, new Uint8Array(await silence.arrayBuffer())), 'the silence is the recorded outcome')
     const again2 = await deadTracker()
     assert.ok(isUnansweredOutcome(again2.status, new Uint8Array(await again2.arrayBuffer())), 'and it is served again from the store')
     const silentLog = h.transport.takeOutOfRunTrace()
     assert.equal(silentLog.deferred, null, 'a dead tracker never defers the row')
-    assert.ok(silentLog.requests[0].unanswered && silentLog.requests[0].attempts.length > 2)
+    assert.equal(silentLog.requests[0].unanswered.reason, STRICT_TRACKER_DEADLINE_REASON)
+    assert.equal(silentLog.requests[0].unanswered.patienceMs, STRICT_TRACKER_DEADLINE_MS)
+    assert.ok(silentLog.requests[0].unanswered.elapsedMs + silentLog.requests[0].unanswered.nextDelayMs >= STRICT_TRACKER_DEADLINE_MS)
+    assert.ok(silentLog.requests[0].attempts.length >= 1)
     assert.equal(silentLog.requests[1].store.from, 'run')
-    // The report checks each kind's own window (STRICT_UNANSWERED_WINDOWS); this test runs a longer one.
-    const testWindows = { announce_scrape: 120_000 }
-    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy, requireStore: true, unansweredWindows: testWindows }), [])
-    assert.equal(silentLog.requests[0].unanswered.elapsedMs, servedChainMs(silentLog.requests[0].attempts), 'the window is served time')
+    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy, requireStore: true }), [])
     const forgedSilence = structuredClone(silentLog)
     forgedSilence.requests[0].unanswered.patienceMs = 10 * h.policy.patienceMs
-    assert.deepEqual(outOfRunTransportIssues(forgedSilence, { policy: h.policy, unansweredWindows: testWindows }), ['out_of_run_transport_request_unanswered_invalid'])
-    // A silence recorded after a window shorter than its kind's (here the production 20 s), or for a
-    // kind that never opts in, or with a served time its attempts do not add up to, is refused.
-    assert.deepEqual(outOfRunTransportIssues(silentLog, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'])
+    assert.deepEqual(outOfRunTransportIssues(forgedSilence, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'])
     const otherKind = structuredClone(silentLog)
     otherKind.requests[0].request.payload.kind = 'existence'
-    assert.deepEqual(outOfRunTransportIssues(otherKind, { policy: h.policy, unansweredWindows: testWindows }), ['out_of_run_transport_request_unanswered_invalid'])
-    const padded = structuredClone(silentLog)
-    padded.requests[0].unanswered.elapsedMs += 1
-    assert.deepEqual(outOfRunTransportIssues(padded, { policy: h.policy, unansweredWindows: testWindows }), ['out_of_run_transport_request_unanswered_invalid'])
+    assert.deepEqual(outOfRunTransportIssues(otherKind, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'])
+    const early = structuredClone(silentLog)
+    early.requests[0].unanswered.elapsedMs = 1
+    early.requests[0].unanswered.nextDelayMs = 0
+    assert.deepEqual(outOfRunTransportIssues(early, { policy: h.policy }), ['out_of_run_transport_request_unanswered_invalid'],
+      'a deadline recorded before the deadline is refused')
+    // Three checks in a row past the deadline open the breaker: the next check asks nothing (`tracker_outage`, no attempt).
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    await deadTracker(1)
+    await deadTracker(2)
+    const askedBefore = deadAsked
+    const skipped = await deadTracker(3)
+    assert.ok(isUnansweredOutcome(skipped.status, new Uint8Array(await skipped.arrayBuffer())))
+    assert.equal(deadAsked, askedBefore, 'an open breaker asks nothing')
+    const outageLog = h.transport.takeOutOfRunTrace()
+    const outage = outageLog.requests.at(-1)
+    assert.equal(outage.unanswered.reason, STRICT_TRACKER_OUTAGE_REASON)
+    assert.equal(outage.attempts.length, 0)
+    assert.deepEqual(outOfRunTransportIssues(outageLog, { policy: h.policy, requireStore: true }), [])
+    const forgedOutage = structuredClone(outageLog)
+    forgedOutage.requests.at(-1).attempts = structuredClone(outageLog.requests[0].attempts)
+    forgedOutage.requests.at(-1).attemptCount = forgedOutage.requests.at(-1).attempts.length
+    assert.notDeepEqual(outOfRunTransportIssues(forgedOutage, { policy: h.policy }), [], 'an outage that asked is refused')
+    // The cool-down ends: the tracker is asked again.
+    h.tick(STRICT_TRACKER_OUTAGE_COOLDOWN_MS + 1)
+    h.transport.takeOutOfRunTrace({ rowStart: true })
+    const askedAtEnd = deadAsked
+    await deadTracker(4)
+    assert.ok(deadAsked > askedAtEnd, 'asked again after the cool-down')
+    h.transport.takeOutOfRunTrace()
     // One join with a 1 ms window: the transport asks at least twice, and a forged one-attempt silence is refused.
     h.transport.takeOutOfRunTrace({ rowStart: true })
     let oneJoin = 0
@@ -577,7 +606,7 @@ await ok('R2/R7: served operations (magnet metadata, UDP scrapes) are retried un
   }
 })
 
-await ok('R4: a v4 tracker that answers its second attempt is served whatever the host back-off earlier rows grew', async () => {
+await ok('R4 / v74: a v4 tracker that answers its second attempt is served; a host back-off pushing it past the deadline of its check leaves its count unknown', async () => {
   const fs = await import('node:fs')
   const os = await import('node:os')
   const path = await import('node:path')
@@ -599,7 +628,7 @@ await ok('R4: a v4 tracker that answers its second attempt is served whatever th
         pacer.noteOutcome(host, { failed: true })
       }
       const transport = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
-        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms }, trackerOutages: new Map() })
       const store = openResponseStore({ dir })
       transport.useAnswerStore({ store, hostPacer: pacer })
       transport.takeOutOfRunTrace({ rowStart: true, rowId: 1 })
@@ -626,7 +655,9 @@ await ok('R4: a v4 tracker that answers its second attempt is served whatever th
   const fresh = await outcome(0)
   const backedOff = await outcome(6)
   assert.deepEqual(fresh, { attempts: 2, outcome: 'answer 200' })
-  assert.deepEqual(backedOff, fresh, 'the back-off changed when attempt 2 was sent, never whether its answer is used')
+  // v74 (owner 2026-11-01, "dont wait on any source"): the tracker's check ends at its wall-clock deadline, waits included, so a
+  // back-off past it leaves the count unknown (`tracker_deadline`) instead of holding the row.
+  assert.deepEqual(backedOff, { attempts: 1, outcome: 'silence' }, 'a back-off past the deadline is no longer waited out')
 })
 
 await ok('F1: a refused tracker is labelled so only after the same 20 s window as a silence; only a refusal or a timeout is neutral for the host back-off; search hosts unchanged', async () => {
@@ -671,7 +702,7 @@ await ok('F1: a refused tracker is labelled so only after the same 20 s window a
       }
       const before = pacer.stats()[`host:${host}`]?.backoffMs ?? 0
       const transport = createStrictAutoGrabTransport({ deterministic: true, fetchImpl: async () => { throw new Error('no fetch') },
-        now, random: () => 0, sleepImpl: async (ms) => { clock += ms } })
+        now, random: () => 0, sleepImpl: async (ms) => { clock += ms }, trackerOutages: new Map() })
       const store = openResponseStore({ dir })
       transport.useAnswerStore({ store, hostPacer: pacer })
       transport.takeOutOfRunTrace({ rowStart: true, rowId: 1 })
@@ -704,7 +735,9 @@ await ok('F1: a refused tracker is labelled so only after the same 20 s window a
   assert.deepEqual(refused, { attempts: 5, silence: true, reason: STRICT_REFUSED_REASON, backoffBefore: 0, backoffAfter: 0 })
   const refusedAfterBackoff = await run({ errors: ['network: http ECONNREFUSED'], priorFailures: 4 })
   assert.equal(refusedAfterBackoff.backoffAfter, refusedAfterBackoff.backoffBefore, 'a refusal neither grows nor resets the back-off')
-  assert.equal(refusedAfterBackoff.reason, STRICT_REFUSED_REASON)
+  // v74: the back-off grown by earlier rows pushes the next ask past the check's wall-clock deadline: the count reads unknown.
+  assert.deepEqual({ attempts: refusedAfterBackoff.attempts, silence: refusedAfterBackoff.silence, reason: refusedAfterBackoff.reason },
+    { attempts: 2, silence: true, reason: STRICT_TRACKER_DEADLINE_REASON })
   // A tracker that refuses for about a second (a restart) and then answers: its answer is used.
   const restart = await run({ errors: ['network: http ECONNREFUSED', 'network: http ECONNREFUSED', 200] })
   assert.deepEqual({ attempts: restart.attempts, silence: restart.silence, reason: restart.reason }, { attempts: 3, silence: false, reason: undefined })
