@@ -158,10 +158,13 @@ export function detectStreamingService (title) {
  * @param {string} [text]
  */
 export function stripStreamingServiceTokens (text) {
-  return String(text || '').replace(/(^|[\s[\](){}._+-])(?:CRUNCHYROLL|NETFLIX|AMZN|DSNP|HIDIVE|HULU|ABEMA|B-?GLOBAL|BILIBILI(?:[\s._-]+INTERNATIONAL)?|BSTATION|BAHA|U-?NEXT|CR|NF|AMZ|DSNY|ADN|HMAX)(?=$|[\s[\](){}._+-])/gi, '$1')
+  return String(text || '').replace(/(^|[\s[\](){}._+-])(?:CRUNCHYROLL|NETFLIX|AMZN|DSNP|HIDIVE|HULU|ABEMA|B-?GLOBAL|BILIBILI(?:[\s._-]+INTERNATIONAL)?|BSTATION|BAHA|U-?NEXT|FUNIMATION|IQIYI|TVER|WETV|TENCENT|VIKI|SHAHID|ATVP|VRV|MGTV|KKTV|ANIMAX|ANI-?ONE|ANIMELAB|WAKANIM|LINETV|ANIMEONEGAI|CR|NF|AMZ|DSNY|ADN|HMAX|FUNI|IQ|DMM|HAMI|WAKA|BILI)(?=$|[\s[\](){}._+-])/gi, '$1')
 }
 
-/** Service names unambiguous on their own (the haystack is upper-case, separators as spaces). */
+/**
+ * Service names unambiguous on their own (the haystack is upper-case, separators as spaces). Every service the benchmark
+ * corpora name beside a WEB tag (34,081 such release names, 2026-11-02), so each gets its own chip and colour.
+ */
 const STREAMING_SERVICE_NAMES = Object.freeze([
   ['Crunchyroll', / CRUNCHYROLL /],
   ['Netflix', / NETFLIX /],
@@ -172,7 +175,23 @@ const STREAMING_SERVICE_NAMES = Object.freeze([
   ['ABEMA', / ABEMA /],
   ['Bilibili', / (?:B GLOBAL|BILIBILI|BSTATION) /],
   ['Bahamut', / BAHA /],
-  ['U-NEXT', / U NEXT /]
+  ['U-NEXT', / U NEXT /],
+  ['Funimation', / FUNIMATION /],
+  ['iQIYI', / IQIYI /],
+  ['TVer', / TVER /],
+  ['WeTV', / (?:WETV|TENCENT) /],
+  ['Viki', / VIKI /],
+  ['Shahid', / SHAHID /],
+  ['Apple TV+', / ATVP /],
+  ['VRV', / VRV /],
+  ['MGTV', / MGTV /],
+  ['KKTV', / KKTV /],
+  ['Animax', / ANIMAX /],
+  ['Ani-One', / ANI ONE /],
+  ['AnimeLab', / ANIMELAB /],
+  ['Wakanim', / WAKANIM /],
+  ['LINE TV', / LINETV /],
+  ['AnimeOnegai', / ANIMEONEGAI /]
 ])
 /** Short codes that are a service only beside a WEB tag. */
 const STREAMING_SERVICE_CODES = Object.freeze([
@@ -181,7 +200,13 @@ const STREAMING_SERVICE_CODES = Object.freeze([
   ['Amazon', / AMZ /],
   ['Disney+', / DSNY /],
   ['ADN', / ADN /],
-  ['Max', / HMAX /]
+  ['Max', / HMAX /],
+  ['Funimation', / FUNI /],
+  ['iQIYI', / IQ /],
+  ['DMM', / DMM /],
+  ['Hami Video', / HAMI /],
+  ['Wakanim', / WAKA /],
+  ['Bilibili', / BILI /]
 ])
 
 /**

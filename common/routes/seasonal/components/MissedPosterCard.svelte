@@ -720,7 +720,7 @@
 
 <div
   bind:this={container}
-  class="d-flex px-md-10 px-sm-5 px-5 py-15 position-relative small-card-ct seasonal-card-ct"
+  class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"
   class:zoom-hover={!enablePreview && !menuOpen}
   class:not-reactive={!$reactive}
 >

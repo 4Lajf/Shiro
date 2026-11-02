@@ -26,7 +26,38 @@
   export const CHIP_COLORS = Object.freeze({ good: '#4ade80', warn: '#fbbf24', bad: '#f87171', neutral: '#94a3b8' })
   // The service last, in its own colour (owner 2026-11-02: "color the services ... put it ... at the end").
   const TERM_ORDER = ['resolution', 'source', 'video', 'audio', 'language', 'service']
-  const SERVICE_COLORS = Object.freeze({ Crunchyroll: '#f47521', Netflix: '#e50914', Amazon: '#00a8e1', 'Disney+': '#3b6cf6', HIDIVE: '#00aeef', Hulu: '#1ce783', ABEMA: '#33c27a', Bilibili: '#fb7299', Bahamut: '#2aa7d8', 'U-NEXT': '#9ca3af', ADN: '#0096ff', Max: '#5b3dff' })
+  const SERVICE_COLORS = Object.freeze({
+    Crunchyroll: '#f47521', // orange
+    Netflix: '#e50914', // red
+    Amazon: '#00a8e1', // Prime Video blue
+    'Disney+': '#4f7cff', // Disney+ royal blue, lightened
+    HIDIVE: '#00aeef', // cyan
+    Hulu: '#1ce783', // green
+    ABEMA: '#33c27a', // ABEMA green
+    Bilibili: '#fb7299', // bilibili pink
+    Bahamut: '#00b4d8', // Bahamut Anime Crazy cyan
+    'U-NEXT': '#e0e0e0', // black-and-white brand: light grey
+    ADN: '#1e90ff', // ADN blue
+    Max: '#5b3dff', // Max indigo
+    Funimation: '#a34ff2', // Funimation purple
+    iQIYI: '#00cc36', // iQIYI green
+    TVer: '#22b8e5', // TVer light blue
+    WeTV: '#ff6a00', // WeTV orange
+    Viki: '#2e9cff', // Viki blue
+    Shahid: '#10c296', // Shahid teal
+    'Apple TV+': '#d1d5db', // monochrome brand: silver
+    VRV: '#ffd800', // VRV yellow
+    MGTV: '#ff5f00', // Mango TV orange
+    KKTV: '#e8e317', // KKTV yellow
+    DMM: '#ff4d4d', // DMM red
+    'Hami Video': '#00a5e3', // Hami blue
+    Animax: '#e4007f', // Animax magenta
+    'Ani-One': '#ff7a00', // Ani-One orange
+    AnimeLab: '#ff3b30', // AnimeLab red
+    Wakanim: '#e63946', // Wakanim red
+    'LINE TV': '#06c755', // LINE green
+    AnimeOnegai: '#ff4f8b' // AnimeOnegai pink
+  })
   const SOURCE_TERMS = new Set(['Blu-ray', 'Raw', 'WEB-DL', 'WEBRip'])
   const LANGUAGE_TERMS = new Set(['Multi Sub', 'Dual Audio', 'English Audio', 'Chinese Audio', 'Uncensored'])
   /** @param {{ key?: string, term: { text: string, color?: string } }} t */

@@ -482,7 +482,8 @@
   import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import { page, requestedSettingsTab } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridge.js'
   import { listingTrusted } from '@/modules/seasonal/grab/listedTrust.js'
@@ -509,6 +510,29 @@
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
   export let search
   export let close
+
+  /**
+   * Bring an opened section to the top of the list: its bar may be pinned at the bottom, far from its rows.
+   * @param {Event} e the bar's click
+   */
+  async function revealSection (e) {
+    const bar = /** @type {HTMLElement} */ (e?.currentTarget || e?.target)?.closest?.('.fold-bar')
+    await tick()
+    const first = /** @type {HTMLElement | null} */ (bar?.nextElementSibling)
+    if (!first) return
+    // Clear the sticky toolbar and the section's own bar, so the bar and its first rows are in view, not under them.
+    const toolbar = /** @type {HTMLElement | null} */ (bar.closest('.overflow-y-scroll')?.querySelector('.controls'))
+    first.style.scrollMarginTop = `${(toolbar?.offsetHeight || 0) + bar.offsetHeight + 16}px`
+    first.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  /** Close the search and open Settings -> Seasonal, where Usenet is set up. */
+  function openUsenetSettings () {
+    requestedSettingsTab.set('Seasonal')
+    close()
+    page.navigateTo(page.SETTINGS)
+  }
+
 
   let containerEl
   let countdown = 5
@@ -1752,7 +1776,7 @@
         <div class='d-flex align-items-center'>
           <div class='spinner-border spinner-border-sm mr-10' role='status' aria-hidden='true'></div>
           <span class='font-size-12 flex-grow-1'>
-            Showing first results &mdash; still searching <strong>{phasePending.map(hostLabel).join(', ')}</strong>&hellip;
+            Searching&hellip;
           </span>
           <span class='font-size-12 text-white-50 ml-10'>{(phaseElapsed / 1000).toFixed(0)}s</span>
         </div>
@@ -1812,23 +1836,17 @@
       {/each}
     {/if}
     {#if lookupUsenet?.length && filterResults(lookupUsenet, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'usenet')} class='long-button fold-bar fold-usenet mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={() => { viewUsenet = !viewUsenet }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'usenet')} class='long-button fold-bar fold-usenet mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUsenet} class:bg-primary={viewUsenet} use:click={(e) => { viewUsenet = !viewUsenet; if (viewUsenet) revealSection(e) }}>
         <span class='ml-20 text-left text-truncate'>{lookupUsenet.length} Usenet / NZB result{lookupUsenet.length > 1 ? 's' : ''}</span>
         <svelte:component this={ viewUsenet ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewUsenet}
         {#if !usenetConfigured}
-          <!-- The setup steps live in the section header rather than a settings screen the
-               user would have to go looking for: an empty-looking fold explains nothing, and
-               this is the moment they have a reason to care. -->
-          <p class='section-note text-muted font-size-12 px-20 mb-10'>
-            These NZB matches exist, but Shiru cannot download them yet. Two things are needed:
-            turn on <strong>Seasonal → Usenet archives</strong> and add your indexer API key
-            (AnimeNZB), then point Shiru at the program that does the downloading — a running
-            <strong>SABnzbd</strong> or <strong>NZBGet</strong>, with its URL and API key. The downloader also needs a
-            <strong>news provider</strong>: a paid Usenet server account the files are actually downloaded from. The indexer
-            only says where a release is; the provider's servers hold it. Shiru does not supply one.
-          </p>
+          <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
+          <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
+            <span class='mr-10'>Usenet isn't set up yet, so these can't be downloaded.</span>
+            <button type='button' class='btn btn-sm' use:click={openUsenetSettings}>Set up Usenet</button>
+          </div>
         {/if}
         {#each filterResults(lookupUsenet, searchText) as result}
           {#if usenetConfigured}
@@ -1840,28 +1858,25 @@
       {/if}
     {/if}
     {#if lookupForeign?.length && filterResults(lookupForeign, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'foreign')} class='long-button fold-bar fold-foreign mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewForeign} class:bg-primary={viewForeign} use:click={() => { viewForeign = !viewForeign }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'foreign')} class='long-button fold-bar fold-foreign mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewForeign} class:bg-primary={viewForeign} use:click={(e) => { viewForeign = !viewForeign; if (viewForeign) revealSection(e) }}>
         <span class='ml-20 text-left text-truncate'>{lookupForeign.length} Other language / RAW result{lookupForeign.length > 1 ? 's' : ''}</span>
         <svelte:component this={ viewForeign ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
       {#if viewForeign}
         <p class='section-note text-muted font-size-12 px-20 mb-10'>
           {#if queryResults?.results?.length}
-            These releases show evidence of having no English subtitles (another language's code, or a raw broadcast), so they are kept apart from the list above. Check the badge before downloading.
+            These look like they have no English subtitles. Check the language before downloading.
           {:else}
-            No English release was found for this episode. These are <strong>not English</strong> &mdash; they are raw broadcasts or subtitled in another language, shown only so something is available. Check the badge before downloading.
+            No English release was found for this episode. These are in another language or raw.
           {/if}
         </p>
         {#each filterResults(lookupForeign, searchText) as result}
-          <div class='foreign-row'>
-            <span class='lang-badge'>{result.languageLabel || 'Non-English'}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-          </div>
+          <TorrentCard {result} reason={{ badge: result.languageLabel || 'Not English' }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
     {#if lookupPossible?.length && filterResults(lookupPossible, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'possible')} class='long-button fold-bar fold-possible mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={() => { viewPossible = !viewPossible }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'possible')} class='long-button fold-bar fold-possible mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewPossible} class:bg-primary={viewPossible} use:click={(e) => { viewPossible = !viewPossible; if (viewPossible) revealSection(e) }}>
         <span class='ml-20 text-left text-truncate'>{POSSIBLY_INACCURATE_TITLE} ({lookupPossible.length})</span>
         <svelte:component this={ viewPossible ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
@@ -1875,7 +1890,7 @@
       {/if}
     {/if}
     {#if lookupUnconfirmed?.length && filterResults(lookupUnconfirmed, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'unconfirmed')} class='long-button fold-bar fold-unconfirmed mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUnconfirmed} class:bg-primary={viewUnconfirmed} use:click={() => { viewUnconfirmed = !viewUnconfirmed }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'unconfirmed')} class='long-button fold-bar fold-unconfirmed mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewUnconfirmed} class:bg-primary={viewUnconfirmed} use:click={(e) => { viewUnconfirmed = !viewUnconfirmed; if (viewUnconfirmed) revealSection(e) }}>
         <span class='ml-20 text-left text-truncate'>{lookupUnconfirmed.length} Unconfirmed seeders (other cop{lookupUnconfirmed.length > 1 ? 'ies' : 'y'})</span>
         <svelte:component this={ viewUnconfirmed ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
@@ -1889,7 +1904,7 @@
       {/if}
     {/if}
     {#if lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
-      <div class='fold-bar fold-unmeasured mb-10 bd-highlight h-50 w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden bg-dark'>
+      <div class='fold-bar fold-unmeasured mb-5 bd-highlight h-40 w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden bg-dark'>
         <span class='ml-20 text-left text-truncate'>{lookupUnmeasured.length} Seeders not confirmed &mdash; check manually</span>
       </div>
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
@@ -1910,7 +1925,7 @@
       {/each}
     {/if}
     {#if lookupDead?.length && filterResults(lookupDead, searchText)?.length}
-      <button type='button' style:bottom={foldBottom(stickyBars, 'dead')} class='long-button fold-bar fold-dead mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={() => { viewDead = !viewDead }}>
+      <button type='button' style:bottom={foldBottom(stickyBars, 'dead')} class='long-button fold-bar fold-dead mb-5 control bd-highlight h-40 btn w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewDead} class:bg-primary={viewDead} use:click={(e) => { viewDead = !viewDead; if (viewDead) revealSection(e) }}>
         <span class='ml-20 text-left text-truncate'>{lookupDead.length} Unseeded result{lookupDead.length > 1 ? 's' : ''} (no peers)</span>
         <svelte:component this={ viewDead ? ChevronUp : ChevronDown } class='ml-auto mr-10 flex-shrink-0' size='2.2rem' />
       </button>
@@ -2055,17 +2070,16 @@
    * left a bar floating over the list whenever a bar below it was absent (2026-11-01).
    */
   .fold-bar {
-    /* Matches the h-50 height and mb-10 margin the bars are laid out with. */
-    --fold-bar-height: 5rem;
-    --fold-bar-gap: 1rem;
+    /* Matches the h-40 height the bars are laid out with; pinned bars sit flush, so no list shows between them. */
+    --fold-bar-height: 4rem;
+    --fold-bar-gap: 0rem;
     position: sticky;
     z-index: 3;
+    /* Covers the rounded corners' gaps where two pinned bars meet. */
+    box-shadow: 0 0 0 0.2rem var(--dark-color-dim, #111);
   }
 
 
-  .foreign-row {
-    position: relative;
-  }
 
   .section-note {
     white-space: normal;
@@ -2094,20 +2108,6 @@
     color: var(--dm-heavy-color, #cfcfcf);
   }
 
-  .lang-badge {
-    position: absolute;
-    top: 0.6rem;
-    right: 0.6rem;
-    z-index: 2;
-    padding: 0.15rem 0.6rem;
-    border-radius: 0.4rem;
-    background: hsla(35, 90%, 45%, 0.92);
-    color: #1a1a1a;
-    font-size: 1.1rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    pointer-events: none;
-  }
 
   /* Amber, not red: an incomplete list is a caveat, not a failure — the results shown
      are still valid. Red would read as "this search broke". */

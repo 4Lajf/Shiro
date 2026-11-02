@@ -51,7 +51,6 @@
   class:past
   use:click={onPlay}
   on:contextmenu={onDetails}
-  title="{entry.title} — Ep {entry.episode}"
 >
   {#if !compact}
     {#if entry.cover}

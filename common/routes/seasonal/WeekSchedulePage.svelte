@@ -67,17 +67,16 @@
           class:btn-link={$weekListMode !== 'show'}
           class:text-muted={$weekListMode === 'all'}
           use:click={cycleWeekListMode}
-          title="Change filter"
         >
           <svelte:component this={ModeIcon} size="1.5rem" class="mr-5" />
           {modeLabel}
         </button>
       {/if}
-      <button type="button" class="btn btn-square btn-link text-muted p-5" use:click={() => shiftWeek(-1)} title="Previous week">
+      <button type="button" class="btn btn-square btn-link text-muted p-5" use:click={() => shiftWeek(-1)}>
         <ChevronLeft size="2rem" />
       </button>
       <button type="button" class="btn btn-sm btn-link text-muted px-5" use:click={goToThisWeek}>Today</button>
-      <button type="button" class="btn btn-square btn-link text-muted p-5" use:click={() => shiftWeek(1)} title="Next week">
+      <button type="button" class="btn btn-square btn-link text-muted p-5" use:click={() => shiftWeek(1)}>
         <ChevronRight size="2rem" />
       </button>
       <button
@@ -85,7 +84,6 @@
         class="btn btn-square btn-link text-muted p-5 ml-5"
         use:click={refresh}
         disabled={refreshing || $weekStatus === 'loading'}
-        title="Refresh"
       >
         <RefreshCw size="1.8rem" class={refreshing || $weekStatus === 'loading' ? 'spin' : ''} />
       </button>

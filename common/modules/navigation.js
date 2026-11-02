@@ -8,6 +8,9 @@ const debug = Debug('ui:history')
 /** @type {import('simple-store-svelte').Writable<Array<object>>} */
 export const files = writable([])
 
+/** The settings tab to open next (its name, e.g. 'Seasonal'); the settings page selects it and clears this. */
+export const requestedSettingsTab = writable('')
+
 /**
  * @typedef {Object} PageStore
  * @property {function(function): function} subscribe Subscribe to page changes

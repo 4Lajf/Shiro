@@ -4,7 +4,7 @@
   export let variables = null
   let _variables = variables
 </script>
-<div class='d-flex px-md-20 px-sm-10 px-5 py-20 p-15 wrapper content-visibility-auto'>
+<div class='d-flex px-md-10 px-sm-5 px-5 py-10 wrapper content-visibility-auto'>
   <div class='item load-in d-flex flex-column h-full small-card'>
     {#if _variables?.scheduleList}
       <div class='d-flex flex-column align-items-center w-full pb-13'>

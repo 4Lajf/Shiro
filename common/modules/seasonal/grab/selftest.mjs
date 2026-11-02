@@ -1374,7 +1374,16 @@ ok('a web release names its streaming service; a bare short code beside no WEB t
     ['[Tsundere-Raws] Show - 01 VOSTFR [ADN WEBRip 1080p]', 'ADN'],
     ['[SubsPlease] Show - 01 (1080p) [ABCD1234].mkv', ''],
     ['[Judas] Scream of the CR Club - 01 [1080p][HEVC]', ''],
-    ['[Anime Time] NF Show (01-12) [Dual Audio][1080p]', '']
+    ['[Anime Time] NF Show (01-12) [Dual Audio][1080p]', ''],
+    // Every service the benchmark corpora name (2026-11-02), each its own chip.
+    ['[Yameii] Show - 07 [English Dub] [Funi WEB-DL 1080p] [20F6C14C]', 'Funimation'],
+    ['[Doomdos] - Show - 6 [1080p IQ WEB-DL]', 'iQIYI'],
+    ['[Gecko] Show - S01E01 [TVER.WEB-DL 1080P AVC AAC][419BC4F9]', 'TVer'],
+    ['[ToonsHub] Show S01E01 1080p HMAX WEB-DL DUAL DDP5.1 H.264', 'Max'],
+    ['Show S00E01-05 SUBFRENCH 1080p VIKI WEB-DL AAC2.0 x264-Tsundere-Raws', 'Viki'],
+    ['[ToonsHub] Show S01E01 1080p KKTV WEB-DL AAC2.0 H.264', 'KKTV'],
+    ['Show S02E01 2026 1080p LINETV WEB-DL H 264 AAC-ADWeb', 'LINE TV'],
+    ['Paprika.2006.2160p.ATVP.WEB-DL.H.265.HDR.DD5.1-PandaQT', 'Apple TV+']
   ]) assert.equal(detectStreamingService(title), service, title)
 })
 
