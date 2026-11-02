@@ -436,7 +436,7 @@
     />
   </SettingCard>
 
-  <SettingCard title="What counts as trusted" description="Level 1: uploads Nyaa (or nekoBT) marks trusted. Level 2: also uploads Anime Tosho lists that are still on Nyaa and have no dangerous files. SeaDex picks count at both levels; this sets the green check, Trusted First and Untrusted Downloads.">
+  <SettingCard title="What counts as trusted" description="Level 1: uploads Nyaa or nekoBT marks trusted. Level 2: also uploads Anime Tosho lists, unless Nyaa removed them or they hold dangerous files. SeaDex picks count at both. Sets the green check, Trusted First and Untrusted Downloads.">
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
       id="seasonal-trust-level"
@@ -447,7 +447,7 @@
       }}
     >
       <option value="nyaa">Level 1: Nyaa only</option>
-      <option value="verified">Level 2: Nyaa or verified</option>
+      <option value="verified">Level 2: Nyaa or Anime Tosho</option>
     </select>
   </SettingCard>
 

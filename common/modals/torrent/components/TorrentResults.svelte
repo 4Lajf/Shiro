@@ -1172,12 +1172,16 @@
   /** Hard ceiling once SeaDex rows are added on top of the ranked ones. */
   const ENRICH_MAX = 12
 
-  /** nyaa's answer per listing, asked once per modal session (as one AutoGrab sweep does). */
-  const confirmNyaaExists = createNyaaExistenceChecker({ request: (url) => SEASONAL.nyaaExists(url) })
+  /**
+   * nyaa's answer per listing, asked once per modal session (as one AutoGrab sweep does). A row with no nyaa listing is
+   * read through Anime Tosho's record of its hash, as AutoGrab reads it.
+   */
+  const confirmNyaaExists = createNyaaExistenceChecker({ request: (url) => SEASONAL.nyaaExists(url), lookupByHash: (url) => SEASONAL.toshoHashRecord(url) })
   /**
    * Whether an Anime Tosho row makes the release trusted: the AutoGrab rule (listedTrust.js).
-   * Listed by Anime Tosho, still on nyaa (a deleted or unanswered listing is not trusted), and
-   * no dangerous file in its file list (a list the lookup did not return is unknown: not trusted).
+   * Listed by Anime Tosho, its listing standing (still on nyaa, or never on nyaa by Anime Tosho's record; a deleted or
+   * unanswered listing is not trusted), and no dangerous file in its file list (a list the lookup did not return is unknown:
+   * not trusted).
    * @param {any} row
    */
   async function trustedByListing (row) {

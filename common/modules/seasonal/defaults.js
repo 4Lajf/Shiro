@@ -38,7 +38,8 @@ export const DEFAULT_SEASONAL = {
   blacklistGroups: [],
   /**
    * What counts as trusted (listedTrust.js): 'nyaa' = only uploads Nyaa / nekoBT mark trusted (level 1); 'verified' = those, or
-   * an Anime Tosho listing still on Nyaa with no dangerous files (level 2, the default). SeaDex picks count at both levels.
+   * an Anime Tosho listing Nyaa has not deleted (still on Nyaa, or never on it) with no dangerous files (level 2, the default).
+   * SeaDex picks count at both levels.
    */
   trustLevel: 'verified',
   /** Sort trusted uploads (trustLevel) ahead of untrusted (search + AutoGrab preference). Not a hard filter. */
