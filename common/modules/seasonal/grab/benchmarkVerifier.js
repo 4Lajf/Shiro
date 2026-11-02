@@ -5747,7 +5747,21 @@ function sameSeasonEpisodeSlot (listing, path) {
  * no single file of it. */
 function soleOwnSubtitleVideo (paths, target) {
   const named = paths.filter((path) => isDeliveryVideoPath(path) && ownSubtitleNamed(path, target, { anyNumber: true }))
-  return named.length === 1 && ownSubtitleNamed(named[0], target) ? named[0] : null
+  return named.length === 1 && (ownSubtitleNamed(named[0], target) || ownSubtitleNamed(filmPlaceDropped(named[0], target), target)) ? named[0] : null
+}
+
+/**
+ * A film's place among its franchise's films, its kind word before it (`Attack on Titan Movie 02 - Jiyuu no Tsubasa` among `Movie 01..04`
+ * of a series box): no episode of the film's.
+ */
+export const FILM_PLACE = /(?:^|[^\p{L}\d])(?:movie|film|gekijouban)[\s.-]*0*\d{1,2}(?!\d)/iu
+
+/** A film target's file path with its leaf's film place (`FILM_PLACE`) cut out, else the path as it is. */
+export function filmPlaceDropped (path, target) {
+  if (formatOf(target) !== 'MOVIE') return path
+  const parts = String(path).split('/')
+  const leaf = parts.at(-1).replace(/_/g, ' ')
+  return FILM_PLACE.test(leaf) ? [...parts.slice(0, -1), leaf.replace(FILM_PLACE, ' ')].join('/') : path
 }
 
 /**

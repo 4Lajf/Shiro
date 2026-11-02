@@ -592,7 +592,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v77 (picker-refusals; assigned by the coordinator): v76 where a latin name beside its original-script alias spelling an own
 // title passes the title gate, a prologue keyed outside AniList's count shifts no number of the entry's own, and a title code
 // zero-padded to three digits or more is the title's number (final-run picker refusals, 2026-11-02).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v77'
+// v80 (extras-in-packs; assigned by the coordinator): v77 where an extra's file inside its franchise's package that states
+// the wanted key's own AniDB/TVDB episode title, as the one video doing so, is selected and settles the doubts of whose name the
+// package bears and which extra it is (candidateInspection.js `episodeTitledFile`, 2026-11-02).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v80'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5732,7 +5735,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v77')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v80')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v20')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
