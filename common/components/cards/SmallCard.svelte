@@ -10,6 +10,8 @@
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
+  import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { CalendarDays, Tv, Clock, ThumbsUp, ThumbsDown } from 'lucide-svelte'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
@@ -23,6 +25,16 @@
   function viewMedia() {
     if (_variables?.fileEdit) _variables.fileEdit(media)
     else modal.open(modal.ANIME_DETAILS, media)
+  }
+
+  // Right-click: the show's menu, the same as everywhere a show is shown (owner 2026-11-02). Linking a file to a show
+  // keeps right-click as its pick.
+  /** @type {ShowContextMenu} */
+  let showMenu
+  $: menuCard = media ? showCardFromMedia(media) : null
+  function openMenu (e) {
+    if (_variables?.fileEdit || !menuCard) return viewMedia()
+    showMenu?.open(e)
   }
 
   const { reactive, init } = createListener(['btn', 'scoring', 'mute', 'preview-safe-area'])
@@ -105,7 +117,8 @@
   })
 </script>
 
-<div bind:this={container} class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[viewMedia, setHoverState, viewMedia]} on:focus={handleFocus}>
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} hints={{ details: 'left' }} />{/if}
+<div bind:this={container} class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[viewMedia, setHoverState, openMenu]} on:focus={handleFocus}>
   {#if preview}
     <PreviewCard {media} {type} {_variables} bind:element={previewCard}/>
   {/if}

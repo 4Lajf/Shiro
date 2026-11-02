@@ -1,9 +1,10 @@
 <script>
-  import { onMount, onDestroy, tick } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
   import PreviewCard from '@/components/cards/PreviewCard.svelte'
   import EpisodeHoverPreview from './EpisodeHoverPreview.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
+  import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -12,22 +13,21 @@
   import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug, Search, Pause, Play, MonitorPlay, Lock } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug, Pause, Lock } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
   import {
     grabShow,
-    grabMissing,
     grabQueue,
     grabDebugLog,
     openGrabDebug,
     retryGrab
   } from '@/modules/seasonal/grab/client.js'
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
-  import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
+  import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
-  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
@@ -326,77 +326,15 @@
   }
 
   let menuOpen = false
-  let menuX = 0
-  let menuY = 0
-  let lastMenuX = 0
-  let lastMenuY = 0
-  let menuEl = null
-  let menuLayerEl = null
+  /** @type {ShowContextMenu} */
+  let showMenu
+  // The menu acts on the cached media, like the rest of the card.
+  $: menuCard = { ...card, media }
   let grabbing = false
   let grabHover = false
   let grabHoverTimer = null
   let progressHover = false
   let progressHoverTimer = null
-
-  /** Keep overlays on document.body — card scale/filter break position:fixed. */
-  function ensureBody (node) {
-    if (node && node.parentNode !== document.body) document.body.appendChild(node)
-  }
-
-  function portal (node) {
-    ensureBody(node)
-    return {
-      update () { ensureBody(node) },
-      destroy () {
-        if (node.parentNode) node.parentNode.removeChild(node)
-      }
-    }
-  }
-
-  /**
-   * Place a fixed menu at viewport (clientX, clientY), then correct if a
-   * transformed/filtered ancestor still skews getBoundingClientRect.
-   */
-  function clampMenu (clientX, clientY) {
-    if (!menuEl) return
-    const pad = 8
-    const w = menuEl.offsetWidth || 220
-    const h = menuEl.offsetHeight || 200
-    let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
-    let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
-
-    menuEl.style.position = 'fixed'
-    menuEl.style.left = `${x}px`
-    menuEl.style.top = `${y}px`
-
-    const rect = menuEl.getBoundingClientRect()
-    const dx = x - rect.left
-    const dy = y - rect.top
-    if (dx || dy) {
-      x += dx
-      y += dy
-      menuEl.style.left = `${x}px`
-      menuEl.style.top = `${y}px`
-    }
-
-    menuX = x
-    menuY = y
-  }
-
-  async function placeMenu (clientX = lastMenuX, clientY = lastMenuY) {
-    lastMenuX = clientX
-    lastMenuY = clientY
-    menuX = clientX
-    menuY = clientY
-    menuOpen = true
-    await tick()
-    ensureBody(menuLayerEl)
-    clampMenu(clientX, clientY)
-    requestAnimationFrame(() => {
-      ensureBody(menuLayerEl)
-      clampMenu(clientX, clientY)
-    })
-  }
 
   /** Episode to search / grab / watch for this card. */
   function targetEpisode () {
@@ -454,78 +392,19 @@
     streamBest()
   }
 
-  function searchNext () {
-    closeMenu()
-    openTorrentSearch()
-  }
-
   function streamBest () {
-    closeMenu()
-    openTorrentSearch({ autoplayBest: true })
+    showMenu?.streamBest()
   }
 
   function onContextMenu (e) {
-    e.preventDefault()
-    e.stopPropagation()
-    placeMenu(e.clientX, e.clientY)
+    showMenu?.open(e)
   }
 
-  function closeMenu () {
-    menuOpen = false
-  }
-
-  function openDetails () {
-    closeMenu()
-    openAnimeDetails(media)
-  }
-
-  function openFixTheSearch () {
-    closeMenu()
-    openOverridesPanel({ anilistId: media?.id })
-  }
-
-  // Read through the version store so a reset from this menu — or from the search modal
-  // while this card is still on screen — updates the tooltip without a reload.
-  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
-    media?.id,
-    $seasonalSettings.perShow?.[media?.id]?.preferredGroup
-  ))
   // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
   $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
     media?.id,
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
-  $: hasLearnedGroup = ($groupAffinityVersion, !!groupPref && groupPref.source === 'learned')
-
-  function resetGroupPreference () {
-    closeMenu()
-    if (!clearGroup(media?.id)) return
-    toast.success('Group preference reset', {
-      description: 'The next download picks on quality alone.'
-    })
-  }
-
-  async function runGrab (fn, okMsg, debug = false) {
-    closeMenu()
-    if (!media?.id || grabbing) return
-    grabbing = true
-    try {
-      const res = await fn(debug)
-      if (debug) {
-        toast.message('Debug grab finished')
-        console.info('[AutoGrab debug]', res?.debug || res)
-        openGrabDebug({ anilistId: media?.id })
-        return
-      }
-      if (res?.picker) openGrabPicker(res.picker)
-      else if (res?.ok) toast.success(okMsg)
-      else toast.message(`Grab: ${reasonLabel(res?.reason || 'no_match')}`)
-    } catch (err) {
-      toast.error(err?.message || 'Grab failed')
-    } finally {
-      grabbing = false
-    }
-  }
 
   async function openFailDebug () {
     grabHover = false
@@ -567,38 +446,9 @@
     openOverridesPanel({ anilistId: media?.id })
   }
 
+  /** Double-click: the menu's Download best (Shift: a debug grab). */
   function grabNext (e) {
-    if (grabTargetEp == null) return
-    const debug = !!e?.shiftKey
-    return runGrab(
-      // A click, not a poll: ask every host and wait, and fall through to the extended
-      // mirrors rather than reporting nothing found.
-      (dbg) => grabShow({ anilistId: media.id, episode: grabTargetEp, debug: dbg, thorough: true }),
-      `Downloaded ep ${grabTargetEp}`,
-      debug
-    )
-  }
-
-  function grabAllMissing () {
-    if (!airedCount || behindCount < 1) return
-    return runGrab(
-      () => grabMissing({
-        anilistId: media.id,
-        progress: card.progress,
-        latestAired: card.latestAired
-      }),
-      `Downloading ${behindCount || 1} missing episode${behindCount === 1 ? '' : 's'}`
-    )
-  }
-
-  function toggleAutoGrabForShow (enabled) {
-    closeMenu()
-    if (!media?.id) return
-    const cur = $seasonalSettings
-    const perShow = { ...(cur.perShow || {}) }
-    perShow[media.id] = { ...(perShow[media.id] || {}), enabled }
-    updateSeasonalSettings({ perShow })
-    toast.message(enabled ? 'AutoGrab enabled for show' : 'AutoGrab disabled for show')
+    return showMenu?.downloadBest(e)
   }
 
   function onGrabBadgeEnter () {
@@ -638,85 +488,13 @@
     modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
 
-  $: showEnabled = $seasonalSettings.perShow?.[media?.id]?.enabled !== false
-
   /** Reasons where Fix the search is the most useful next step. */
   function showFixSearchHint (code) {
     return ['wrong_group', 'no_result', 'no_match', 'wrong_episode', 'wrong_season', 'parse_failed', 'disabled'].includes(code)
   }
 </script>
 
-{#if menuOpen}
-  <div class="menu-layer" bind:this={menuLayerEl} use:portal>
-    <button type="button" class="menu-backdrop" aria-label="Close menu" on:click={closeMenu} on:contextmenu|preventDefault={closeMenu}></button>
-    <div
-      bind:this={menuEl}
-      class="card-menu"
-      style="position: fixed; left: {menuX}px; top: {menuY}px; z-index: 100001;"
-      role="menu"
-    >
-      <button type="button" class="card-menu-item" on:click={searchNext} disabled={grabbing || !hasAiredActions}>
-        <Search size="1.4rem" class="menu-icon" />
-        <span class="menu-item-text">Search{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
-        <span class="mouse-hint" data-btn="left" title="Left click" aria-hidden="true">
-          <svg viewBox="0 0 14 22" width="12" height="18">
-            <rect x="1" y="1" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
-            <line x1="7" y1="1" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/>
-            <line x1="1" y1="9" x2="13" y2="9" stroke="currentColor" stroke-width="1.2"/>
-            <rect x="2.2" y="2.2" width="4.3" height="6.2" rx="1.2" fill="currentColor"/>
-          </svg>
-        </span>
-      </button>
-      <button type="button" class="card-menu-item" on:click={grabNext} disabled={grabbing || !hasAiredActions}>
-        <Download size="1.4rem" class="menu-icon" />
-        <span class="menu-item-text">Download best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
-        <span class="mouse-hint" data-btn="dbl" title="Double-click" aria-hidden="true">
-          <svg viewBox="0 0 14 22" width="12" height="18">
-            <rect x="1" y="1" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
-            <line x1="7" y1="1" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/>
-            <line x1="1" y1="9" x2="13" y2="9" stroke="currentColor" stroke-width="1.2"/>
-            <rect x="2.2" y="2.2" width="4.3" height="6.2" rx="1.2" fill="currentColor"/>
-          </svg>
-          <span class="mouse-dbl">2×</span>
-        </span>
-      </button>
-      <button type="button" class="card-menu-item" on:click={grabAllMissing} disabled={grabbing || behindCount < 1}>
-        <Download size="1.4rem" class="menu-icon" />
-        <span class="menu-item-text">Download missing</span>
-      </button>
-      <button type="button" class="card-menu-item" on:click={streamBest} disabled={grabbing || !hasAiredActions}>
-        <Play size="1.4rem" class="menu-icon" />
-        <span class="menu-item-text">Stream best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
-        <span class="mouse-hint" data-btn="middle" title="Middle-click" aria-hidden="true">
-          <svg viewBox="0 0 14 22" width="12" height="18">
-            <rect x="1" y="1" width="12" height="20" rx="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
-            <line x1="7" y1="1" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/>
-            <line x1="1" y1="9" x2="13" y2="9" stroke="currentColor" stroke-width="1.2"/>
-            <rect x="5.7" y="3.2" width="2.6" height="4.4" rx="1" fill="currentColor"/>
-          </svg>
-        </span>
-      </button>
-      <button type="button" class="card-menu-item" disabled title="Coming soon">
-        <MonitorPlay size="1.4rem" class="menu-icon" />
-        <span class="menu-item-text">Watch online</span>
-      </button>
-      <div class="menu-sep"></div>
-      <button type="button" class="card-menu-item" on:click={openDetails}>Open details</button>
-      <button type="button" class="card-menu-item" on:click={() => toggleAutoGrabForShow(!showEnabled)}>
-        {showEnabled ? 'Disable AutoGrab for this show' : 'Enable AutoGrab for this show'}
-      </button>
-      <!-- Sits next to Fix the search because it answers the same question ("why did it
-           pick that?"), and naming the group in the label means the user does not have to
-           open a panel to find out what they are about to clear. -->
-      {#if hasLearnedGroup}
-        <button type="button" class="card-menu-item" on:click={resetGroupPreference}>
-          Reset remembered group ({groupPref.group})
-        </button>
-      {/if}
-      <button type="button" class="card-menu-item" on:click={openFixTheSearch}>Fix the search…</button>
-    </div>
-  </div>
-{/if}
+<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} hints={{ search: 'left', downloadBest: 'dbl', streamBest: 'middle' }} />
 
 <div
   bind:this={container}
@@ -1265,84 +1043,5 @@
   }
   .airing-line-empty {
     visibility: hidden;
-  }
-  /* Portaled to body — keep layer out of any transformed/filtered ancestors. */
-  .menu-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 100000;
-    pointer-events: none;
-  }
-  .menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    background: transparent;
-    border: none;
-    padding: 0;
-    pointer-events: auto;
-  }
-  .card-menu {
-    z-index: 1;
-    min-width: 22rem;
-    max-width: 28rem;
-    padding: 0.4rem 0;
-    background: var(--dm-card-bg, #1e1e24);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.4rem;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    pointer-events: auto;
-  }
-  .card-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    width: 100%;
-    border: none;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    padding: 0.55rem 1rem;
-    font-size: 1.3rem;
-    cursor: pointer;
-  }
-  .card-menu-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .card-menu-item:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .menu-icon {
-    flex-shrink: 0;
-    opacity: 0.9;
-  }
-  .menu-item-text {
-    flex: 1;
-    min-width: 0;
-  }
-  .mouse-hint {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    margin-left: 0.35rem;
-    color: rgba(255, 255, 255, 0.55);
-    line-height: 0;
-  }
-  .mouse-dbl {
-    position: absolute;
-    right: -0.55rem;
-    top: -0.35rem;
-    font-size: 0.85rem;
-    font-weight: 700;
-    line-height: 1;
-    color: rgba(255, 255, 255, 0.7);
-  }
-  .menu-sep {
-    height: 1px;
-    margin: 0.35rem 0;
-    background: rgba(255, 255, 255, 0.08);
   }
 </style>

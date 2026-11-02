@@ -20,6 +20,8 @@
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { checkForZero } from '@/components/MediaHandler.svelte'
   import { modal } from '@/modules/navigation.js'
+  import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   export let data
   export let section = false
 
@@ -44,6 +46,15 @@
 
   function viewMedia () {
     modal.open(modal.ANIME_DETAILS, media)
+  }
+
+  // Right-click: the show's menu, the same as everywhere a show is shown (owner 2026-11-02), aimed at this episode.
+  /** @type {ShowContextMenu} */
+  let showMenu
+  $: menuCard = media ? showCardFromMedia(media, { episode: isValidNumber(data?.episode) ? Number(data.episode) : null }) : null
+  function openMenu (e) {
+    if (!menuCard) return viewMedia()
+    showMenu?.open(e)
   }
   function setClickState() {
     const episode = isValidNumber(data.episode) ? data.episode : (media?.episodes === 1 && media?.episodes)
@@ -126,7 +137,8 @@
   $: if (!preview) document.removeEventListener('pointerup', handleOutsideClick)
 </script>
 
-<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, viewMedia]} on:focus={handleFocus}>
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
+<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, openMenu]} on:focus={handleFocus}>
   {#if preview}
     <EpisodePreviewCard {data} {zeroEpisode} bind:prompt={$prompt} bind:element={previewCard} />
   {/if}

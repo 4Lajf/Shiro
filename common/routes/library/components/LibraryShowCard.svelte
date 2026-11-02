@@ -1,9 +1,9 @@
 <script>
-  import { Play, Download, Trash2, Info, FolderOpen, Pencil, Wrench, RotateCcw } from 'lucide-svelte'
-  import { toast } from 'svelte-sonner'
-  import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
+  import { Play, Trash2, FolderOpen } from 'lucide-svelte'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
-  import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -11,7 +11,6 @@
   import { formatMap } from '@/modules/anime/anime.js'
   import { formatMediaSeason, availableEpisodes } from '@/modules/library/index.js'
   import { status } from '@/modules/networking.js'
-  import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
@@ -21,7 +20,6 @@
   export let selected = false
 
   export let onPlay = () => {}
-  export let onDownload = () => {}
   export let onRemove = () => {}
   /** @type {(card: any) => void} */
   export let onSelect = () => {}
@@ -29,10 +27,6 @@
   export let onEpisodeChange = () => {}
   /** @type {(e: MouseEvent) => void} */
   export let onContextMenu = () => {}
-
-  let menuOpen = false
-  let menuX = 0
-  let menuY = 0
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
@@ -44,31 +38,21 @@
   $: hasDownloads = (card?.onDisk || 0) > 0
   $: episodeAvailability = [...availableEpisodes(card)]
 
-  function portal (node) {
-    document.body.appendChild(node)
-    return {
-      destroy () {
-        if (node.parentNode) node.parentNode.removeChild(node)
-      }
-    }
-  }
+  // Right-click: the show's menu, the same as everywhere a show is shown (owner 2026-11-02), with the row's own file
+  // actions below it.
+  /** @type {ShowContextMenu} */
+  let showMenu
+  $: menuCard = media ? showCardFromMedia(media, { progress: card?.watched, aired: card?.aired || null }) : null
+  $: hasFiles = (card?.files || []).some(f => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
 
   function openMenu (e) {
-    e.preventDefault()
-    e.stopPropagation()
-    menuX = Math.min(e.clientX, window.innerWidth - 240)
-    menuY = Math.min(e.clientY, window.innerHeight - 260)
-    menuOpen = true
+    if (!menuCard) return
+    showMenu?.open(e)
     onContextMenu(e)
   }
 
   function closeMenu () {
-    menuOpen = false
-  }
-
-  function viewDetails () {
-    closeMenu()
-    if (media) modal.open(modal.ANIME_DETAILS, media)
+    showMenu?.close()
   }
 
   function revealInFolder () {
@@ -82,14 +66,9 @@
     onPlay(card)
   }
 
-  function runDownload () {
-    closeMenu()
-    onDownload(card)
-  }
-
   function runRemove () {
     closeMenu()
-    if (!(card?.files || []).some(f => f?.path) && !(card?.torrentEpisodes || []).length && !(card?.torrentHashes || []).length) return
+    if (!hasFiles) return
     onRemove(card)
   }
 
@@ -108,32 +87,11 @@
     }
   }
 
-  // Same panel the seasonal poster opens — a library row is where a user notices that a
-  // show has been downloading from the wrong group, so it needs the full fix, not a
-  // reduced version of it.
-  function openFixTheSearch () {
-    closeMenu()
-    if (media?.id) openOverridesPanel({ anilistId: media.id })
-  }
-
-  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
-    media?.id,
-    $seasonalSettings.perShow?.[media?.id]?.preferredGroup
-  ))
   // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
   $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
     media?.id,
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
-  $: hasLearnedGroup = ($groupAffinityVersion, !!groupPref && groupPref.source === 'learned')
-
-  function resetGroupPreference () {
-    closeMenu()
-    if (!clearGroup(media?.id)) return
-    toast.success('Group preference reset', {
-      description: 'The next download picks on quality alone.'
-    })
-  }
 </script>
 
 <!-- Div grid row (not <table>): table+component boundaries broke whole-row hitboxes. -->
@@ -147,42 +105,24 @@
   on:keydown={onKeydown}
   use:hoverTip={groupTip}
 >
-  {#if menuOpen}
-    <div class='menu-layer' use:portal>
-      <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeMenu} on:contextmenu|preventDefault={closeMenu}></button>
-      <div class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
-        <button type='button' class='card-menu-item' on:click={runPlay}>
-          <Play size='1.4rem' class='mr-5' /> Play
-        </button>
-        <button type='button' class='card-menu-item' on:click={runDownload}>
-          <Download size='1.4rem' class='mr-5' /> Download
-        </button>
-        <button type='button' class='card-menu-item' disabled={!(card?.files || []).some(f => f?.path) && !(card?.torrentEpisodes || []).length && !(card?.torrentHashes || []).length} on:click={runRemove}>
-          <Trash2 size='1.4rem' class='mr-5' /> Delete all files
-        </button>
-        <div class='menu-sep'></div>
-        <button type='button' class='card-menu-item' on:click={viewDetails}>
-          <Info size='1.4rem' class='mr-5' /> View details
-        </button>
-        <button type='button' class='card-menu-item' on:click={viewDetails}>
-          <Pencil size='1.4rem' class='mr-5' /> Edit list entry
-        </button>
+  {#if menuCard}
+    <ShowContextMenu bind:this={showMenu} card={menuCard}>
+      <svelte:fragment slot='extra'>
+        {#if hasDownloads}
+          <button type='button' class='card-menu-item' on:click={runPlay}>
+            <Play size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Play from disk</span>
+          </button>
+        {/if}
         {#if card?.files?.length}
           <button type='button' class='card-menu-item' on:click={revealInFolder}>
-            <FolderOpen size='1.4rem' class='mr-5' /> Reveal in folder
+            <FolderOpen size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Reveal in folder</span>
           </button>
         {/if}
-        <div class='menu-sep'></div>
-        {#if hasLearnedGroup}
-          <button type='button' class='card-menu-item' on:click={resetGroupPreference}>
-            <RotateCcw size='1.4rem' class='mr-5' /> Reset remembered group ({groupPref.group})
-          </button>
-        {/if}
-        <button type='button' class='card-menu-item' on:click={openFixTheSearch}>
-          <Wrench size='1.4rem' class='mr-5' /> Fix the search…
+        <button type='button' class='card-menu-item' disabled={!hasFiles} on:click={runRemove}>
+          <Trash2 size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Delete all files</span>
         </button>
-      </div>
-    </div>
+      </svelte:fragment>
+    </ShowContextMenu>
   {/if}
 
   <div class='col col-title'>
@@ -287,56 +227,5 @@
   }
   .mr-12 {
     margin-right: 1.2rem;
-  }
-  .menu-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 100000;
-  }
-  .menu-backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: transparent;
-    padding: 0;
-  }
-  .card-menu {
-    position: fixed;
-    z-index: 100001;
-    min-width: 20rem;
-    padding: 0.4rem 0;
-    border-radius: 0.5rem;
-    background: #222327;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.45);
-  }
-  .card-menu-item {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    border: 0;
-    background: transparent;
-    color: #e8e8ea;
-    padding: 0.75rem 1.2rem;
-    font-size: 1.3rem;
-    text-align: left;
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .card-menu-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-    scale: 1 !important;
-  }
-  .card-menu-item:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-  .menu-sep {
-    height: 0.1rem;
-    margin: 0.35rem 0;
-    background: rgba(255, 255, 255, 0.1);
-  }
-  :global(.card-menu-item .mr-5) {
-    margin-right: 0.5rem;
   }
 </style>

@@ -3,6 +3,8 @@
   import { openAnimeDetails, playMissedEpisode } from '@/modules/seasonal/hooks.js'
   import { getAiringInfo } from '@/modules/anime/anime.js'
   import { onMount, onDestroy } from 'svelte'
+  import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
 
   /** @type {import('@/modules/seasonal/types.js').ScheduleEntry} */
   export let entry
@@ -36,14 +38,25 @@
     })
   }
 
+  // Right-click: the show's menu, the same as everywhere a show is shown (owner 2026-11-02). A slot still to come
+  // aims it at the next aired episode instead.
+  /** @type {ShowContextMenu} */
+  let showMenu
+  $: menuCard = entry?.media ? showCardFromMedia(entry.media, {
+    episode: entry.episode,
+    progress: entry.progress,
+    aired: entry.airsAtMs > Date.now() ? Math.max(0, entry.episode - 1) : null
+  }) : null
   function onDetails (e) {
     e.preventDefault()
-    openAnimeDetails(entry.media)
+    if (menuCard) showMenu?.open(e)
+    else openAnimeDetails(entry.media)
   }
 
   $: past = entry.airsAtMs < Date.now()
 </script>
 
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
 <button
   type="button"
   class="week-entry w-full text-left pointer"

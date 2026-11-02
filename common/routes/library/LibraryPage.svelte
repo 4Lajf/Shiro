@@ -454,7 +454,6 @@
                       selected={card.media.id === selectedMediaId}
                       onSelect={selectCard}
                       onPlay={handlePlay}
-                      onDownload={handleDownload}
                       onRemove={handleRemove}
                       onEpisodeChange={handleEpisodeChange}
                     />
