@@ -584,7 +584,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v73: v69 + v68 (walk v20, `healthOverSize`: every proven set-aside release competes with a weaker delivery).
 // v74 (seeder-checks): v73 where no tracker scrape is a wait: a wall-clock deadline per tracker check and a breaker that skips a
 // tracker that keeps missing it (scripts/strict-transport-v11.mjs `STRICT_TRACKER_DEADLINE_MS`; owner 2026-11-01).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v74'
+// v75 (final-wrong-fixes; assigned by the coordinator): v74 where an AniDB id learned from AnimeTosho's title search proves no
+// filing under it, a file marking its number the run's close is no extra after the run, and a prologue key ani.zip counts past
+// AniList's count is no key (the four wrong deliveries of the final live run, 2026-11-02).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v75'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5724,7 +5727,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v74')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v75')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v20')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

@@ -173,6 +173,13 @@ for (const format of ['ONA', 'OVA']) {
   const wrongWork = { ...sourceReceipt, json: JSON.stringify({ info_hash: hash, anidb_aid: 240 }) }
   assert.equal(readCatalogReference(wrongWork, candidate, episodicTarget, manifest).status, 'mismatch')
   assert.equal(catalogReferenceTarget(wrongWork, candidate, episodicTarget, manifest).target, episodicTarget)
+  // An AniDB id the target learned from AnimeTosho's own title search (`anidbAidLearned`): a row filed under it is no reading at all
+  // (an extra AniDB keeps among its parent's specials learns the parent's id, which files the parent's releases too); a row filed
+  // under another id still reads as it did.
+  const learned = { ...episodicTarget, anidbAidLearned: true }
+  assert.equal(readCatalogReference(sourceReceipt, candidate, learned, manifest), null)
+  assert.equal(catalogReferenceTarget(sourceReceipt, candidate, learned, manifest).target, learned)
+  assert.equal(readCatalogReference(wrongWork, candidate, learned, manifest).status, 'mismatch')
   assert.equal(sourceCatalogReferenceEligible(candidate, episodicTarget, { ...manifest, infoHash: 'b'.repeat(40) }), false)
   const fetchedSource = await fetchCatalogReference(candidate, { target: episodicTarget, fetchImpl: async (url, init) => {
     assert.equal(url, sourceReceipt.url)
