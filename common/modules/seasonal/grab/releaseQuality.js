@@ -401,6 +401,20 @@ export function isDualAudioRelease (title, parsed = null) {
 }
 
 /**
+ * A 5.1 or 7.1 audio track, as the name states it: a channel layout next to an audio codec
+ * (`DDP5.1`, `AAC 5.1`, `FLAC 7.1`) or spelled out (`5.1ch`, `6ch`). A bare `5.1` is not
+ * enough, since a title can carry it as a season or a volume.
+ * @param {string} [title]
+ * @param {any} [parsed]
+ */
+export function isSurroundAudioRelease (title, parsed = null) {
+  const terms = [parsed?.audio_term, parsed?.audioTerm].flat().filter(Boolean).map(String)
+  const hay = [String(title || ''), ...terms].join(' ')
+  if (/(?:^|[\s[(_.+,-])(?:DDP?\+?|DD|E-?AC-?3|AC-?3|AAC(?:-?LC)?|DTS(?:-?HD(?:[\s.-]?MA)?|-?X)?|TrueHD|Atmos|FLAC|Opus|L?PCM)[\s_.-]?[57]\.1(?![\d.])/i.test(hay)) return true
+  return /(?:^|[\s[(_.+,-])(?:[57]\.1[\s_.-]?(?:ch|channels?|surround)|[68]ch)(?:$|[\s\])_.+,-])/i.test(hay)
+}
+
+/**
  * Exact resolution gate for modal display / AutoGrab hard filter.
  * Empty wantRes ("Any") matches everything. Unknown resolution does not match a specific tier.
  * @param {string} [title]

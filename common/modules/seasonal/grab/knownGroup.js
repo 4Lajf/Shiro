@@ -37,10 +37,21 @@ export const RIPPER_ALTERNATES = Object.freeze([
 const NAMED_RIPPERS = new Set([...GUARANTEED_RIPPERS, ...RIPPER_ALTERNATES.flat()])
 
 /**
+ * Groups the owner named as known (2026-11-02, from the archive review in .local/ranking-explained-2026-11-02.md): rippers,
+ * encoders and Blu-ray remuxers with a strong record. Known for standing only: they are not fansubs, so they get no Fansub
+ * label or Fansub section slot. An explicit owner list, so it overrides the no-group-names rule for these names.
+ */
+export const OWNER_KNOWN_GROUPS = Object.freeze([
+  'VARYG', 'DKB', 'Yameii', 'SubsPlus+', 'Kametsu', 'TTGA', 'Arid', 'KH', 'Orphan', 'Moxie', 'CRUCiBLE', 'Headpatter',
+  'Judas', 'Anime Time', 'Trix', 'ToonsHub', 'NanDesuKa', 'Exiled-Destiny', 'DragsterPS', 'Beatrice-Raws', 'New-raws'
+])
+const OWNER_KNOWN = new Set(OWNER_KNOWN_GROUPS.map((g) => String(g).toLowerCase().replace(/[^a-z0-9]/g, '')))
+
+/**
  * Labels that say nobody: what the parser falls back to, and what an uploader types to stay
  * anonymous. The fansub archive lists some of these because somebody once released under them.
  */
-const NO_NAME = new Set(['', 'nogroup', 'unknown', 'anonymous', 'anon', 'none', 'na'])
+const NO_NAME = new Set(['', 'nogroup', 'nogrp', 'unknown', 'anonymous', 'anon', 'none', 'na'])
 
 /** @param {any} name */
 export function foldGroupName (name) {
@@ -73,10 +84,10 @@ export function isNamedRipper (group) {
   return NAMED_RIPPERS.has(foldGroupName(group))
 }
 
-/** A fansub on the list, or one of the named rippers. @param {any} group */
+/** A fansub on the list, one of the named rippers, or a group the owner named. @param {any} group */
 export function isKnownGroup (group) {
   if (isNoNameGroup(group)) return false
-  return isNamedRipper(group) || isFansubGroup(String(group))
+  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group)) || isFansubGroup(String(group))
 }
 
 /** @type {Readonly<{ known: 2, named: 1, noName: 0 }>} */
