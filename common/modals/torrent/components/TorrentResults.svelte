@@ -1998,7 +1998,7 @@
         <div class='unmeasured-row'>
           <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
-            <button type='button' class='btn btn-sm mr-10' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
+            <button type='button' class='btn btn-sm mr-10 flex-shrink-0 d-flex align-items-center' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
             {#if result.seedersCheckedAt}
               <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? 0} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
             {:else}
@@ -2012,8 +2012,8 @@
       {#if !usenetConfigured}
         <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
         <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
-          <span class='mr-10'>Usenet isn't set up yet, so these can't be downloaded.</span>
-          <button type='button' class='btn btn-sm' use:click={openUsenetSettings}>Set up Usenet</button>
+          <span class='mr-10'>Usenet isn't set up.</span>
+          <button type='button' class='btn btn-sm flex-shrink-0 d-flex align-items-center' use:click={openUsenetSettings}>Set up Usenet</button>
         </div>
       {/if}
       {#each filterResults(lookupUsenet, searchText) as result}
