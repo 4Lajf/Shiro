@@ -274,7 +274,7 @@ export async function updatePeerCounts(entries, cacheOnly = false) {
     if (!scrapedHashes.has(entry.hash)) {
       // Do not invent 0 for unmeasured rows — that would poison later cache-only reads.
       peerCache.set(entry.hash, {
-        downloads: entry.downloads ?? 0,
+        downloads: entry.downloads ?? null,
         leechers: entry.leechers ?? null,
         seeders: entry.seeders ?? null,
         timestamp: Date.now()

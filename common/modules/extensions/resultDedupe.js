@@ -108,7 +108,8 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
       entry.title = cleanTitle(entry.title)
       entry.seeders = normalizePeerCount(entry.seeders)
       entry.leechers = normalizePeerCount(entry.leechers)
-      entry.downloads ||= 0
+      // Completed is what a source or tracker stated; unknown stays null, never an invented 0 (owner 2026-11-02).
+      entry.downloads = entry.downloads == null || entry.downloads === '' || !Number.isSafeInteger(Number(entry.downloads)) || Number(entry.downloads) < 0 ? null : Number(entry.downloads)
       entry.date ||= new Date(Date.now() - 1_000).toUTCString()
       deduped[key] = entry
     }

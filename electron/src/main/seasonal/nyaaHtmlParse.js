@@ -197,6 +197,8 @@ export function parseNyaaHtml (html, meta = {}) {
     const sizeCell = cells.at(-5)
     const seederText = String(seedersCell || '').trim()
     const seeders = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(seederText) ? Number(seederText.replace(/,/g, '')) : null
+    const completedText = String(cells.at(-1) || '').trim()
+    const completed = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(completedText) ? Number(completedText.replace(/,/g, '')) : null
 
     const timestamp = Number((/data-timestamp="(\d+)"/i.exec(block) || [])[1] || 0)
     // The first cell links the row's own category (`/?c=1_2`), the same id RSS states.
@@ -211,6 +213,8 @@ export function parseNyaaHtml (html, meta = {}) {
       guid: viewId,
       pubDate: timestamp ? new Date(timestamp * 1000).toUTCString() : '',
       seeders: measuredSeederCount(seeders),
+      // The listing's completed count, shown in the modal's Raw list; unknown stays null.
+      downloads: measuredSeederCount(completed),
       trusted: rowClass === 'success',
       remake: rowClass === 'danger',
       infoHash,

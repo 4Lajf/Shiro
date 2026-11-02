@@ -842,6 +842,45 @@
     if (scroller) scroller.scrollTop = 0
   }
 
+  /**
+   * Fill the Raw list's Completed column once per episode (owner 2026-11-02: "get the data on downloads"): one ask of the Nyaa
+   * tracker for every torrent row without a count. Its `downloaded` is the number Nyaa lists (29 of 30 hashes equal, measured
+   * 2026-11-02); a hash it does not know stays a dash. Only `downloads` is written: seeders and sections never move from this.
+   */
+  let completedAskedFor = ''
+  $: if ($results?.resolved && rawRows?.length) fillCompleted(`${search?.media?.id}:${search?.episode}`)
+  /** @param {string} key */
+  async function fillCompleted (key) {
+    if (completedAskedFor === key) return
+    completedAskedFor = key
+    const rows = rawRows.filter((r) => r.kind !== 'nzb' && !Number.isSafeInteger(r.downloads))
+    const hashes = [...new Set(rows.map(scrapeableHash).filter(Boolean))]
+    if (!hashes.length) return
+    try {
+      const result = await TORRENT.scrape(`completed-${Date.now()}`, hashes)
+      const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
+      /** @type {Record<string, { downloads: number, seeders: number | null }>} */
+      const byHash = {}
+      for (const row of result || []) {
+        const h = String(row.hash || row.infoHash || '').toLowerCase()
+        const downloads = count(row.downloaded)
+        if (h && downloads != null) byHash[h] = { downloads, seeders: count(row.complete) }
+      }
+      if (completedAskedFor !== key) return
+      let filled = 0
+      for (const r of rows) {
+        const hit = byHash[String(scrapeableHash(r) || '').toLowerCase()]
+        if (hit) { r.downloads = hit.downloads; filled++ }
+      }
+      for (const [h, hit] of Object.entries(byHash)) {
+        if (hit.seeders != null) releaseIndexClient()?.postSeeders(h, { seeders: hit.seeders, downloads: hit.downloads })
+      }
+      if (filled) rawRows = rawRows
+    } catch (e) {
+      console.warn('[completed] scrape failed', e)
+    }
+  }
+
   /** Every row of every section once (a release can sit in more than one list). @param {any[][]} lists */
   function uniqueRows (lists) {
     const seen = new Set()

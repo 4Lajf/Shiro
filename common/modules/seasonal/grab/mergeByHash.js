@@ -228,6 +228,8 @@ export function mergeByHash (a, b) {
       seadexBest: !!(prev.seadexBest || it.seadexBest),
       // SeaDex's id-pinned lookup is the only route that states these; a copy from another host never erases them.
       ...(prev.sourceAnilistId != null || it.sourceAnilistId != null ? { sourceAnilistId: it.sourceAnilistId ?? prev.sourceAnilistId } : {}),
+      // Nyaa's completed count (the Raw list): a copy that states none never erases its twin's.
+      ...(Number.isSafeInteger(prev.downloads) || Number.isSafeInteger(it.downloads) ? { downloads: Number.isSafeInteger(it.downloads) ? it.downloads : prev.downloads } : {}),
       ...(it.sourceFiles?.length || prev.sourceFiles?.length ? { sourceFiles: it.sourceFiles?.length ? it.sourceFiles : prev.sourceFiles } : {}),
       /**
        * One route tying the torrent to the wanted episode is enough. An Anime Tosho

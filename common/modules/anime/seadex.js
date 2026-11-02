@@ -283,7 +283,7 @@ export async function searchSeadexTorrentResults (options) {
       // modal scrape button fills them.
       seeders: null,
       leechers: null,
-      downloads: 0,
+      downloads: null,
       hash: tr.infoHash,
       size,
       date: tr.created ? new Date(tr.created) : new Date(),
