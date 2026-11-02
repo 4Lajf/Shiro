@@ -379,21 +379,12 @@
           <div class='group-pref d-flex align-items-center flex-wrap' use:hoverTip={groupLineTip}>
             <span class='text-muted'>Downloads from</span>
             <strong class='group-pref-name'>{groupPref.group}</strong>
-            <span class='chip chip-neutral rounded'>{groupPref.source === 'override' ? 'Pinned' : 'Remembered'}</span>
             {#if groupPref.source === 'learned'}
               <button type='button' class='btn btn-sm bg-dark-very-light d-flex align-items-center group-pref-reset' on:click={resetGroupPreference} aria-label='Reset remembered release group'>
                 <RotateCcw size='1.3rem' />
                 <span>Reset</span>
               </button>
             {/if}
-          </div>
-        {/if}
-
-        {#if media?.genres?.length}
-          <div class='tags d-flex flex-wrap'>
-            {#each media.genres as genre}
-              <span class='chip chip-neutral rounded'>{genre}</span>
-            {/each}
           </div>
         {/if}
 
@@ -532,6 +523,17 @@
     gap: 0.5rem;
     margin-bottom: 1rem;
   }
+  /* One height for every action (owner 2026-11-02: "the buttons are not uniform size"); the icon buttons are square. */
+  .actions > button {
+    height: 3.6rem;
+    min-height: 3.6rem;
+    margin: 0;
+  }
+  .actions > button.btn-square {
+    width: 3.6rem;
+    min-width: 3.6rem;
+    padding: 0;
+  }
   .action-main {
     flex: 1 1 0;
     min-width: 0;
@@ -561,10 +563,6 @@
   .group-pref-reset {
     gap: 0.35rem;
     font-size: 1.15rem;
-  }
-  .tags {
-    gap: 0.4rem;
-    margin-bottom: 1rem;
   }
   .synopsis {
     font-size: 1.25rem;

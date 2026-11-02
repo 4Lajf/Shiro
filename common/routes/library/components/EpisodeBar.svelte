@@ -42,17 +42,19 @@
   </button>
 
   <div class='bar-wrap flex-1 mw-0'>
-    <!-- The seasonal poster's progress colours: watched blue, on disk amber; aired in a lighter track. -->
-    <div class='bar-track position-relative w-full overflow-hidden' role='img' aria-label='Episode progress' title={barTip}>
-      <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
-      {#each diskRuns as run (`${run.start}-${run.end}`)}
-        <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
-      {/each}
-      <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
-      <!-- Watched episodes still on disk: the amber shows through as an underline. -->
-      {#each diskRuns as run (`${run.start}-${run.end}`)}
-        <div class='bar-disk-line position-absolute bottom-0' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
-      {/each}
+    <!-- Two lanes in one package (owner 2026-11-02: "track what was watched and what is on disk"): watched above, on disk below,
+         each over the aired span, so an episode that is both shows in both. -->
+    <div class='bar-track w-full' role='img' aria-label='Episode progress' title={barTip}>
+      <div class='lane position-relative w-full overflow-hidden'>
+        <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
+        <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
+      </div>
+      <div class='lane position-relative w-full overflow-hidden'>
+        <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
+        {#each diskRuns as run (`${run.start}-${run.end}`)}
+          <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
+        {/each}
+      </div>
     </div>
   </div>
 
@@ -89,26 +91,27 @@
   .ep-btn:disabled {
     cursor: default;
   }
+  /* Solid colours on a visible track, so the bar stands off the dark row (owner 2026-11-02: it was "blending in to the background"). */
   .bar-track {
-    height: 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .lane {
+    height: 0.6rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.1);
   }
   .bar-fill {
     transition: width 0.2s ease;
   }
   .bar-aired {
-    background: rgba(255, 255, 255, 0.18);
-  }
-  .bar-disk {
-    background: color-mix(in srgb, #e6b422 85%, transparent);
+    background: rgba(255, 255, 255, 0.24);
   }
   .bar-watched {
-    background: color-mix(in srgb, var(--current-color, #3db4f2) 80%, transparent);
+    background: #3db4f2;
   }
-  .bar-disk-line {
-    height: 0.22rem;
-    background: #e6b422;
-    pointer-events: none;
+  .bar-disk {
+    background: #f2c12e;
   }
 </style>

@@ -392,6 +392,9 @@
     // list. Deferred to here rather than done at the filter above, because the key sets that
     // keep the buckets disjoint are built from those arrays: dropping a row before they are
     // built would let its twin fall through into the main list instead of out of the modal.
+    // The Best release leads the list (owner 2026-11-02: "why best release is like way down there"); the ladder's sections follow.
+    const bestAt = diversified.findIndex((r) => r?.type === 'best')
+    if (bestAt > 0) diversified.unshift(...diversified.splice(bestAt, 1))
     return {
       results: withUncountedCopies(diversified, copies.unconfirmed),
       usenetResults: dedupeByIdentity(usenetResults),
@@ -1410,6 +1413,8 @@
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     stage(result.link, { media: search?.media, episode: search?.episode }, result.hash)
     toast.success('Queued for download')
+    // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
+    close()
   }
 
   /** Why a direct download could not finish, in words a user can act on. */
@@ -1472,6 +1477,7 @@
         })
         if (res?.ok) {
           toast.success('NZB queued', { description: 'Sent to your Usenet download client' })
+          close()
           return
         }
         toast.error('Usenet enqueue failed', { description: res?.error || 'Check SABnzbd / NZBGet settings' })
