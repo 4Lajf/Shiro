@@ -111,7 +111,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 
 // 4. Connected: the search hooks read the client's answer; the events stream is the same base; an empty url disconnects.
 {
-  assert.equal(RELEASE_INDEX_DEFAULT_URL, '', 'nothing connects until the index is hosted (deploy waits for the owner)')
+  assert.equal(RELEASE_INDEX_DEFAULT_URL, 'https://anime-release-index.szymonkoziarz12.workers.dev', 'the hosted index (owner 2026-11-02: "okay than do it")')
   assert.deepEqual(['', 'ftp://x', 'not a url', ' http://index.test/ '].map(releaseIndexBase), ['', '', '', 'http://index.test'])
   assert.equal(connectReleaseIndex({ url: '' }), null)
   assert.equal(releaseIndexStatus(T), 'off')

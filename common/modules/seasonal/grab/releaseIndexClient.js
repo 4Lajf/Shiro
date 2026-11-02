@@ -14,8 +14,8 @@ import { setReleaseIndexCandidateSource, setReleaseIndexPrefetch, setReleaseInde
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
-// The hosted index's base URL once it is deployed (the owner's go); empty: nothing connects unless `releaseIndexUrl` is set.
-export const RELEASE_INDEX_DEFAULT_URL = ''
+// The hosted index (owner 2026-11-02: "okay than do it", deployed on Cloudflare); the `releaseIndexUrl` setting overrides it, '' disconnects.
+export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkoziarz12.workers.dev'
 export const RELEASE_INDEX_TIMEOUT_MS = 1500
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
