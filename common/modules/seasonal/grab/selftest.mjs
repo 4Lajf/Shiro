@@ -11838,7 +11838,7 @@ console.log('possibly inaccurate')
     const without = await judgeModalResults(pool().slice(1), target, settings(), { usenetOn: false })
     assert.equal(best[0].hash, without.find((r) => r.type === 'best')?.hash, 'the strongest row the walk did not refuse')
     assert.deepEqual(rows.filter((r) => !r.possibleMatch).map((r) => r.hash), without.map((r) => r.hash), 'the ranked list is the rest, in order')
-    assert.equal(possiblyInaccurateBadge(refused.rejectReason), 'Files don\'t prove this episode')
+    assert.equal(possiblyInaccurateBadge(refused.rejectReason), 'Episode not confirmed')
   })
 
   await okAsync('a refused release the search did not return is listed from the walk\'s record', async () => {
@@ -11847,7 +11847,7 @@ console.log('possibly inaccurate')
     const pack = rows.find((r) => r.hash === hex('d'))
     assert.equal(pack?.possibleMatch, true)
     assert.equal(pack?.rejectReason, 'oversized_unproven')
-    assert.equal(possiblyInaccurateBadge(pack.rejectReason), "Pack's files don't prove this episode")
+    assert.equal(possiblyInaccurateBadge(pack.rejectReason), 'Episode not confirmed')
     assert.match(pack.link, /^magnet:\?xt=urn:btih:d{40}/, 'downloadable by hand from its hash')
     // Parsed like a search row: the component's resolution filter and the card read the parse.
     assert.equal(pack.parseObject?.raw?.file_name, 'Some Show S1 BD Box')
@@ -11869,7 +11869,7 @@ console.log('possibly inaccurate')
       const named = rows.find((r) => r.hash === hex('a'))
       assert.equal(named?.rejectReason, 'index_name_only')
       assert.equal(named?.type, 'alt')
-      assert.equal(possiblyInaccurateBadge('index_name_only'), 'Matched by name only')
+      assert.equal(possiblyInaccurateBadge('index_name_only'), 'Name match only')
     } finally {
       setReleaseIndexNameOnlySource(null)
     }
@@ -11895,8 +11895,7 @@ console.log('possibly inaccurate')
     assert.deepEqual(rows.map((r) => [r.hash, r.possibleMatch, r.rejectReason, r.type]), [[hex('d'), true, 'files_unproven', 'alt']])
     // The row carries what the file check left open, for the section's why line.
     assert.deepEqual(rows[0].uncertainties, ['manifest_unproven_season_numbering'])
-    assert.equal(possiblyInaccurateWhy(rows[0].rejectReason, rows[0].uncertainties),
-      'AutoGrab opened its file list and could not prove it holds this episode (unclear: season numbering).')
+    assert.equal(possiblyInaccurateWhy(rows[0].rejectReason, rows[0].uncertainties), 'Its files don\'t show which episode it is.', 'plain words, no internals')
     assert.deepEqual(await judgeModalResults([], target, settings(), { usenetOn: false }), [], 'nothing recorded: nothing listed')
     // The built-in search builds that section on an empty pool instead of returning nothing.
     const { readFileSync } = await import('node:fs')

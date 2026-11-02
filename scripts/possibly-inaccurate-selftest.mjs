@@ -45,9 +45,8 @@ const inspections = new Map([
     app.map(r => [r.infoHash, r.reason, r.uncertainties]), 'the bucket counts exactly what the app lists')
   // What the ledger stores (re-sanitized) still carries the open questions, and the modal words them once each.
   assert.deepEqual(sanitizePossiblyInaccurate(app), app)
-  assert.equal(possiblyInaccurateWhy('files_unproven', app[0].uncertainties),
-    'AutoGrab opened its file list and could not prove it holds this episode (unclear: season numbering, identity or episode).')
-  assert.equal(possiblyInaccurateWhy('oversized_unproven', []), "AutoGrab opened this pack's file list and could not prove it holds this episode.")
+  assert.equal(possiblyInaccurateWhy('files_unproven', app[0].uncertainties), 'Its files don\'t show which episode it is.', 'plain words, no internals')
+  assert.equal(possiblyInaccurateWhy('oversized_unproven', []), 'Its files don\'t show which episode it is.')
   assert.ok(!/size/i.test(possiblyInaccurateWhy('oversized_unproven', [])), 'size is never the reason')
   assert.deepEqual(sanitizePossiblyInaccurate([{ ...app[0], uncertainties: ['ok_code', 'Bad Code', 7, 'ok_code'] }])[0].uncertainties, ['ok_code', '7'])
 }

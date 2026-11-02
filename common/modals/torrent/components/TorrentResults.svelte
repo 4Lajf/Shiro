@@ -1130,6 +1130,12 @@
    * that episode including the mirrors the flat search omits.
    * @param {any} result
    */
+  /**
+   * Ask AnimeTosho about this one release: its listing and mirrors, written onto the row. The list's enrichment pass is
+   * bounded and AnimeTosho's search caps at 75 rows, so a release it holds can be absent from both. Returns the row found,
+   * or null. Quiet: the Mirrors dialog says what it found.
+   * @param {any} result
+   */
   async function findLinks (result) {
     const eid = await resolveAnidbEid()
     let res
@@ -1139,12 +1145,7 @@
       debug('toshoFind failed', e)
       res = null
     }
-    if (!res?.ok || !res.row) {
-      toast.message('No direct links found', {
-        description: 'AnimeTosho has no archived copy of this release.'
-      })
-      return
-    }
+    if (!res?.ok || !res.row) return null
     const row = res.row
     const listed = await trustedByListing(row)
     // The listing vouches for its own torrent only: a row sharing the title but not the hash is another upload.
@@ -1158,10 +1159,7 @@
           : r
       ))
     }))
-    const count = row.mirrors?.length || 0
-    toast.success(count ? `Found ${count} download link${count === 1 ? '' : 's'}` : 'Found on AnimeTosho', {
-      description: row.nzbUrl ? 'Direct download is now available for this release.' : undefined
-    })
+    return row
   }
 
   /**
@@ -1371,15 +1369,23 @@
       return
     }
     mirrors = []
-    // No AnimeTosho listing to read mirrors from: the dialog still offers the release page.
-    if (!result.toshoUrl) {
-      mirrorsLoading = false
-      return
-    }
     mirrorsLoading = true
     try {
-      const res = await SEASONAL.toshoMirrors(result.toshoUrl)
-      mirrors = res?.mirrors || []
+      // Nothing known about this release yet: look it up first (what FIND LINKS used to do as a separate step).
+      let toshoUrl = result.toshoUrl
+      if (!toshoUrl) {
+        const row = await findLinks(result)
+        if (mirrorFor !== result) return
+        if (row?.mirrors?.length) {
+          mirrors = row.mirrors
+          return
+        }
+        toshoUrl = row?.toshoUrl
+        if (row?.toshoUrl) mirrorFor = { ...result, toshoUrl: row.toshoUrl }
+      }
+      if (!toshoUrl) return
+      const res = await SEASONAL.toshoMirrors(toshoUrl)
+      if (mirrorFor?.hash === result.hash || mirrorFor === result) mirrors = res?.mirrors || []
     } catch (e) {
       debug('mirror fetch failed', e)
       mirrors = []
@@ -1784,7 +1790,7 @@
          pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
          autoplay would take, in its place, never as a separate first card. -->
     {#each filterResults(lookup, searchText) as result}
-      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      <TorrentCard {result} type={displayCardType(result)} countdown={isAutoplayRow(result, best) && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
     {/each}
     {#if queries}
       {#await queries then queries}
@@ -1826,9 +1832,9 @@
         {/if}
         {#each filterResults(lookupUsenet, searchText) as result}
           {#if usenetConfigured}
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           {:else}
-            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
+            <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
           {/if}
         {/each}
       {/if}
@@ -1849,7 +1855,7 @@
         {#each filterResults(lookupForeign, searchText) as result}
           <div class='foreign-row'>
             <span class='lang-badge'>{result.languageLabel || 'Non-English'}</span>
-            <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+            <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           </div>
         {/each}
       {/if}
@@ -1861,10 +1867,10 @@
       </button>
       {#if viewPossible}
         <p class='section-note text-muted font-size-12 px-20 mb-10'>
-          Shiru <strong>could not prove</strong> these are this episode, and AutoGrab never downloads them. Some look right by their title but their files did not prove the episode; others only share title words (wrong season or episode, naming drift). The badge says why. Check carefully before downloading.
+          These might not be this episode, and AutoGrab never downloads them. Check before downloading.
         </p>
         {#each filterResults(lookupPossible, searchText) as result}
-          <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
@@ -1878,7 +1884,7 @@
           Other copies of releases already listed above, from indexes that report no seeder count. Click a copy's seeder badge to ask the trackers.
         </p>
         {#each filterResults(lookupUnconfirmed, searchText) as result}
-          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
       {/if}
     {/if}
@@ -1891,7 +1897,7 @@
       </p>
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
-          <TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
             <button type='button' class='btn btn-sm mr-10' disabled={scraping || !scrapeableHash(result)} use:click={() => scrapeRow(result)}>Check seeders</button>
             {#if result.seedersCheckedAt}
@@ -1910,7 +1916,7 @@
       </button>
       {#if viewDead}
         {#each filterResults(lookupDead, searchText) as result}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {findLinks} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
+          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
         {/each}
       {/if}
     {/if}
@@ -1937,10 +1943,10 @@
 {#if mirrorFor}
   <!-- On <body> (owner 2026-11-01: it scrolled with the list and its text broke at source line ends): the modal's scroller is
        transformed, which pins a fixed layer to it, and it inherits the app's pre-line. Esc closes it. -->
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Other download links' use:onBody={() => { mirrorFor = null }}>
+  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Mirrors' use:onBody={() => { mirrorFor = null }}>
     <button type='button' class='mirror-scrim' aria-label='Close' on:click={() => { mirrorFor = null }}></button>
     <div class='mirror-box bg-very-dark rounded-3 p-20'>
-      <h4 class='font-weight-bold mb-5'>Other download links</h4>
+      <h4 class='font-weight-bold mb-5'>Mirrors</h4>
       <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title}>{mirrorFor.title}</p>
       <div class='mirror-warn rounded-2 px-15 py-10 mb-15 font-size-13'>
         <div class='font-weight-bold mb-5 d-flex align-items-center'>
@@ -1952,9 +1958,9 @@
         </div>
       </div>
       {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Loading links&hellip;</p>
+        <p class='text-white-50 font-size-13'>Looking for mirrors&hellip;</p>
       {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>No other links were published for this release.</p>
+        <p class='text-white-50 font-size-13'>No mirrors found for this release.</p>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}

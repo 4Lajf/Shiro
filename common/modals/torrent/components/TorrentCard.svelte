@@ -14,7 +14,7 @@
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
-  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, pendingSectionNote } from '@/modules/seasonal/grab/modalView.js'
+  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
 
@@ -24,7 +24,9 @@
    * service, codec, audio, language) share one quiet tone; resolution is graded: 1080p and up good, 720p caution, below bad.
    */
   export const CHIP_COLORS = Object.freeze({ good: '#4ade80', warn: '#fbbf24', bad: '#f87171', neutral: '#94a3b8' })
-  const TERM_ORDER = ['resolution', 'source', 'service', 'video', 'audio', 'language']
+  // The service last, in its own colour (owner 2026-11-02: "color the services ... put it ... at the end").
+  const TERM_ORDER = ['resolution', 'source', 'video', 'audio', 'language', 'service']
+  const SERVICE_COLORS = Object.freeze({ Crunchyroll: '#f47521', Netflix: '#e50914', Amazon: '#00a8e1', 'Disney+': '#3b6cf6', HIDIVE: '#00aeef', Hulu: '#1ce783', ABEMA: '#33c27a', Bilibili: '#fb7299', Bahamut: '#2aa7d8', 'U-NEXT': '#9ca3af', ADN: '#0096ff', Max: '#5b3dff' })
   const SOURCE_TERMS = new Set(['Blu-ray', 'Raw', 'WEB-DL', 'WEBRip'])
   const LANGUAGE_TERMS = new Set(['Multi Sub', 'Dual Audio', 'English Audio', 'Chinese Audio', 'Uncensored'])
   /** @param {{ key?: string, term: { text: string, color?: string } }} t */
@@ -58,7 +60,7 @@
       out.push({ text, kind: termKind(t) })
     }
     out.sort((a, b) => TERM_ORDER.indexOf(a.kind) - TERM_ORDER.indexOf(b.kind))
-    return out.map(({ text, kind }) => ({ text, chip: kind === 'resolution' ? resolutionChipColor(text) : CHIP_COLORS.neutral }))
+    return out.map(({ text, kind }) => ({ text, chip: kind === 'resolution' ? resolutionChipColor(text) : kind === 'service' ? (SERVICE_COLORS[text] || CHIP_COLORS.neutral) : CHIP_COLORS.neutral }))
   }
   init(true)
 
@@ -449,13 +451,11 @@
   /** @type {((r: any) => void) | null} Show this release's third-party mirror links. */
   export let openMirrors = null
   /** @type {((r: any) => Promise<void>) | null} Ask AnimeTosho about this one release. */
-  export let findLinks = null
 
   /** @type {((r: any) => Promise<void>) | null} Scrape this one release's seeders (badge click). */
   export let scrapeRow = null
 
-  /** Per-card, so one row's lookup does not disable every other row's button. */
-  let finding = false
+  /** Per-card, so one row's seeder check does not disable every other row's badge. */
   let checkingSeeders = false
   $: canScrape = typeof scrapeRow === 'function' && !!scrapeableHash(result)
   async function onSeederBadge () {
@@ -635,8 +635,8 @@
         </button>
       {/if}
       <div class='route-menu-sep' />
-      {#if result.toshoUrl || result.mirrors?.length || pageUrl}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Other links…</button>
+      {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Mirrors…</button>
       {/if}
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'magnet URL'))}>Copy magnet link</button>
@@ -721,9 +721,6 @@
         <!-- The group taken last time for this show. The list is ranked by quality and
              seeders, so last week's group can land anywhere in it; without a marker the
              user has to read release names every episode to stay consistent. -->
-        {#if result.fromExtended}
-          <span class='new-badge ml-10' title='Found by the extended search'>NEW</span>
-        {/if}
         {#if preferredHit}
           {#if groupPref.source === 'override'}
             <span class='last-used-badge ml-10' title='Pinned group for this show'>PINNED</span>
@@ -747,27 +744,15 @@
           {:else if result.source?.managed}
             <div class='d-flex mr-10' title={result.source.name}><HardDrive size='2.5rem'/></div>
           {/if}
-          {#if result.toshoUrl || result.mirrors?.length || pageUrl}
+          <!-- One button for the release's other download places (owner 2026-11-01: "LINKS" / "FIND LINKS" read as two
+               features). It always opens the dialog; the dialog looks the release up when nothing is known yet. -->
+          {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
-              title='Other download links'
-              on:click|stopPropagation={() => openMirrors?.(result)}
+              on:click|stopPropagation={() => openMirrors(result)}
             >
-              LINKS
-            </button>
-          {:else if findLinks}
-            <!-- Nothing was found for this row automatically — the enrichment pass is
-                 bounded, and AnimeTosho's search caps at 75 rows, so a release it holds
-                 can easily be absent from both. This asks about this one release directly. -->
-            <button
-              type='button'
-              class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn find-btn'
-              title='Look for download links'
-              disabled={finding}
-              on:click|stopPropagation={async () => { finding = true; try { await findLinks(result) } finally { finding = false } }}
-            >
-              {finding ? 'CHECKING…' : 'FIND LINKS'}
+              Mirrors
             </button>
           {/if}
         </div>
@@ -799,16 +784,12 @@
       <!-- z-1: above the card's border overlay, so the seeder badge takes its click and the chips show their tooltips. -->
       <div class='metadata-container d-flex w-full align-items-start text-dark font-size-14 position-relative z-1' style='line-height: 1;'>
         <div class='primary-metadata py-5 d-flex flex-row align-items-center flex-wrap gap-5'>
-          <div class='text-light d-flex align-items-center text-nowrap'>{fastPrettyBytes(result.size)}</div>
-          <!-- A pack's cost is what the wanted episode's files weigh, not the whole torrent
-               (owner C9). `~` marks the estimate: total over the episodes it covers. -->
-          {#if packSize}
-            {#if packSize.perEpisode}
-              <div class='text-light d-flex align-items-center text-nowrap pack-size' title='Size per episode'>&nbsp;({packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}/ep)</div>
-            {/if}
-            {#if packSize.onlyEpisode != null}
-              <div class='only-episode d-flex align-items-center text-nowrap ml-5'>downloads only ep {packSize.onlyEpisode}</div>
-            {/if}
+          <!-- A pack shows what the wanted episode weighs (owner 2026-11-02: "just the weight of an episode from a pack"); the
+               whole pack is its tooltip. `~` marks the estimate: the pack over the episodes it covers. -->
+          {#if packSize?.perEpisode}
+            <div class='text-light d-flex align-items-center text-nowrap' title='Whole pack: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
+          {:else}
+            <div class='text-light d-flex align-items-center text-nowrap'>{fastPrettyBytes(result.size)}</div>
           {/if}
           {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
@@ -841,7 +822,7 @@
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
-               is placed here, warnings, then the release's technical terms (`orderedTerms`). A label that would repeat another
+               is placed here, warnings, then the release's technical terms with the streaming service last (`orderedTerms`). A label that would repeat another
                is left out: the Curated chip says what the ladder's "SeaDex" would, the "Fansub" section what the Fansub chip
                would, the "Blu-ray" section what the Blu-ray term would, and LAST USED / PINNED beside the group what "Recently selected" would.
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
@@ -849,11 +830,8 @@
           {#if reason?.badge}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title={reason.why || reason.badge}>{reason.badge}</div>
           {/if}
-          {#if pendingSectionNote(result)}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral'>{pendingSectionNote(result)}</div>
-          {/if}
           {#if type === 'best'}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good'>Best Release</div>
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good'>Best</div>
           {/if}
           {#if showSection}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}'>{sectionLabel}</div>
@@ -888,16 +866,6 @@
 <style>
   /* Reads as a hint, not a recommendation — the ranking still decides order. */
   /* Blue, distinct from the green LAST USED badge — they can appear together. */
-  .new-badge {
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    padding: 0.15rem 0.5rem;
-    border-radius: 0.35rem;
-    background: color-mix(in srgb, #60a5fa 22%, transparent);
-    color: color-mix(in srgb, #60a5fa 55%, #ffffff);
-    white-space: nowrap;
-  }
 
   .last-used-badge {
     font-size: 1.05rem;
@@ -996,14 +964,6 @@
   }
   .seed-button:hover {
     filter: brightness(1.25);
-  }
-  .only-episode {
-    font-size: 1.1rem;
-    font-weight: 700;
-    padding: 0.1rem 0.45rem;
-    border-radius: 0.35rem;
-    color: #93c5fd;
-    background: rgba(96, 165, 250, 0.16);
   }
   /* Every label chip: a soft fill of its colour and a light tint of it as text, no outline, the size of the LINKS button
      (owner 2026-11-01). Each chip sets only `--chip`. */

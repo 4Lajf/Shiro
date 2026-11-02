@@ -248,7 +248,8 @@ ok('a batch shows ~size per episode and the one episode it downloads', () => {
 
 console.log('cards (C10, C12, B5)')
 ok('section chips, release page, scrapeable rows', () => {
-  assert.equal(ladderSectionLabel('recent'), 'Recently selected')
+  assert.equal(ladderSectionLabel('recent'), 'Recent')
+  assert.equal(ladderSectionLabel('ripper'), '', 'the simulcast section carries no chip')
   assert.equal(ladderSectionLabel('fansub'), 'Fansub')
   assert.equal(ladderSectionLabel(null), '')
   assert.equal(releasePageUrl({ toshoUrl: 'https://animetosho.org/view/x', guid: 'https://nyaa.si/view/1' }), 'https://animetosho.org/view/x')

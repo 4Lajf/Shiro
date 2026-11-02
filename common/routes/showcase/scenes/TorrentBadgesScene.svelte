@@ -59,23 +59,23 @@
   /** @type {Array<{ group: string, heading: string, chips: string, result: any, type?: string, reason?: any, findLinks?: boolean, defaultRoute?: string }>} */
   const CASES = [
     // Download route
-    { group: 'route', heading: 'Plain torrent, nothing extra', chips: 'resolution only; no LINKS (no release page)', result: row('[Doomdos] Showcase Anime - 03 [1080p]', 'Doomdos') },
-    { group: 'route', heading: 'Torrent with its release page', chips: 'LINKS', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [D0EE360D].mkv', 'SubsPlease', { trusted: true, seeders: 286, nyaaUrl }) },
-    { group: 'route', heading: 'Torrent that also has a Usenet copy', chips: 'LINKS; right-click: torrent (click) or Usenet', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 85, nyaaUrl, nzbUrl }) },
+    { group: 'route', heading: 'Plain torrent, nothing extra', chips: 'resolution only, Mirrors', result: row('[Doomdos] Showcase Anime - 03 [1080p]', 'Doomdos') },
+    { group: 'route', heading: 'Torrent with its release page', chips: 'Mirrors', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [D0EE360D].mkv', 'SubsPlease', { trusted: true, seeders: 286, nyaaUrl }) },
+    { group: 'route', heading: 'Torrent that also has a Usenet copy', chips: 'Mirrors; right-click: torrent (default) or Usenet', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 85, nyaaUrl, nzbUrl }) },
     { group: 'route', heading: 'Usenet preferred (delivery setting)', chips: 'right-click: Usenet is the click route', defaultRoute: 'nzb', result: row('[SubsPlease] Showcase Anime - 03 (720p) [7E57AB12].mkv', 'SubsPlease', { trusted: true, seeders: 64, nyaaUrl, nzbUrl }) },
-    { group: 'route', heading: 'Nothing found yet, can look it up', chips: 'FIND LINKS', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 97 }), findLinks: true },
+    { group: 'route', heading: 'Nothing known yet', chips: 'Mirrors (the dialog looks the release up)', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 97 }), findLinks: true },
     { group: 'route', heading: 'NZB, Usenet ready', chips: 'no seeders; click downloads over Usenet', result: row('[Erai-raws] Showcase Anime - 03 [1080p].nzb', 'Erai-raws', { kind: 'nzb', nzbUrl, seeders: null }) },
     { group: 'route', heading: 'NZB, Usenet not set up', chips: 'no route chip, no seeders (the Usenet section notice explains it)', result: row('[Erai-raws] Showcase Anime - 03 [720p].nzb', 'Erai-raws', { kind: 'nzb', nzbUrl, usenetUnconfigured: true, seeders: null }) },
     // Section chips
-    { group: 'sections', heading: 'Best Release', chips: 'Best Release first, then the terms', type: 'best', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [D0EE360D].mkv', 'SubsPlease', { trusted: true, seeders: 286, nyaaUrl }) },
-    { group: 'sections', heading: 'Recently selected', chips: 'Recently selected', result: row('[SubsPlease] Showcase Anime - 03 (720p) [11AA22BB].mkv', 'SubsPlease', { trusted: true, seeders: 120, nyaaUrl, ladderSection: 'recent' }) },
+    { group: 'sections', heading: 'Best', chips: 'Best first, then the terms', type: 'best', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [D0EE360D].mkv', 'SubsPlease', { trusted: true, seeders: 286, nyaaUrl }) },
+    { group: 'sections', heading: 'Recent', chips: 'Recent', result: row('[SubsPlease] Showcase Anime - 03 (720p) [11AA22BB].mkv', 'SubsPlease', { trusted: true, seeders: 120, nyaaUrl, ladderSection: 'recent' }) },
     { group: 'sections', heading: 'SeaDex, curated best', chips: 'Curated Best (tooltip: SeaDex best)', result: row('[Okay-Subs] Showcase Anime - 03 (BD 1080p) [ABCD1234]', 'Okay-Subs', { seadex: true, seadexBest: true, seeders: 33, nyaaUrl, ladderSection: 'seadex' }) },
     { group: 'sections', heading: 'SeaDex, curated alt', chips: 'Curated Alt (tooltip: SeaDex alt) + Fansub', result: row('[Chihiro] Showcase Anime - 03 [BD 1080p Hi10 FLAC]', 'Chihiro', { seadex: true, seeders: 12, nyaaUrl }) },
     { group: 'sections', heading: 'Fansub section', chips: 'Fansub (one chip)', result: row('[Kaleido-subs] Showcase Anime - 03 [WEB 1080p] [5A2F9E01]', 'Kaleido-subs', { seeders: 44, nyaaUrl, ladderSection: 'fansub' }) },
     { group: 'sections', heading: 'Fansub, no section', chips: 'Fansub', result: row('[Commie] Showcase Anime - 03 [1080p] [C0FFEE00].mkv', 'Commie', { seeders: 21, nyaaUrl }) },
     { group: 'sections', heading: 'Blu-ray pick', chips: 'Blu-ray (one chip, no separate term)', result: row('[Beatrice-Raws] Showcase Anime 03 [BDRip 1920x1080 HEVC TrueHD]', 'Beatrice-Raws', { seeders: 9, nyaaUrl, ladderSection: 'disc' }) },
-    { group: 'sections', heading: 'Simulcast pick', chips: 'Simulcast pick', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 99, nyaaUrl, ladderSection: 'ripper' }) },
-    { group: 'sections', heading: 'Held after Check seeders', chips: 'pending note (moves on the next search)', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 14, nyaaUrl, pendingSection: 'results' }) },
+    { group: 'sections', heading: 'Simulcast section', chips: 'no section chip; Crunchyroll last, in its colour', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 99, nyaaUrl, ladderSection: 'ripper' }) },
+    { group: 'sections', heading: 'Held after Check seeders', chips: 'no note; it moves on the next search', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 14, nyaaUrl, pendingSection: 'results' }) },
     // Seeders
     { group: 'seeders', heading: 'Seeders unknown', chips: 'Seeders unknown', result: row('[Doomdos] Showcase Anime - 03 [1080p IQ WEB-DL]', 'Doomdos', { seeders: null, nyaaUrl }) },
     { group: 'seeders', heading: 'Dead', chips: '0 Seeders', result: row('[Yameii] Showcase Anime - S01E03 [English Dub] [CR WEB-DL 720p H264 AAC]', 'Yameii', { seeders: 0, nyaaUrl }) },
@@ -83,16 +83,16 @@
     { group: 'seeders', heading: 'OK', chips: '15 Seeders', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 15, nyaaUrl }) },
     { group: 'seeders', heading: 'Good', chips: '261 Seeders', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl }) },
     // Packs & flags
-    { group: 'flags', heading: 'Season pack', chips: 'batch icon, ~size/ep, downloads only ep 3', result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit][Multi-Subs] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 58, nyaaUrl }) },
+    { group: 'flags', heading: 'Season pack', chips: 'batch icon, size of one episode (whole pack on hover)', result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit][Multi-Subs] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 58, nyaaUrl }) },
     { group: 'flags', heading: 'Re-encode (nyaa remake flag)', chips: 're-encode', result: row('[Anime Time] Showcase Anime - 03 [1080p][HEVC 10bit x265][AAC][Multi Sub]', 'Anime Time', { remake: true, seeders: 30, nyaaUrl }) },
     { group: 'flags', heading: 'Whole-disc image', chips: 'raw disc', result: row('[BDMV] Showcase Anime Vol.1 BD50', 'BDMV', { rawDisc: true, batch: true, episodesCovered: 6, size: 45_000_000_000, seeders: 4, nyaaUrl }) },
-    { group: 'flags', heading: 'Found by extended search', chips: 'NEW', result: row('[Tsundere-Raws] Showcase Anime - 03 VOSTFR [CR 1080p]', 'Tsundere-Raws', { fromExtended: true, seeders: 6, nyaaUrl }) },
+    { group: 'flags', heading: 'Foreign release', chips: 'resolution, no extra badge', result: row('[Tsundere-Raws] Showcase Anime - 03 VOSTFR [CR 1080p]', 'Tsundere-Raws', { fromExtended: true, seeders: 6, nyaaUrl }) },
     { group: 'flags', heading: 'No group', chips: 'No Group, nothing else', result: row('Showcase Anime 03 1080p', '', { seeders: 3 }) },
     // Possibly inaccurate (reason chip; hover it for the long reason)
-    { group: 'possible', heading: 'Wrong episode', chips: 'Wrong episode? + LINKS', reason: reasonOf('wrong_episode'), result: row('[Erai-raws] Showcase Anime - 18 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl, nzbUrl, possibleMatch: true }) },
-    { group: 'possible', heading: 'Wrong season', chips: 'Wrong season?', reason: reasonOf('wrong_season'), result: row('[SubsPlease] Showcase Anime S2 - 03 (1080p) [AB12CD34].mkv', 'SubsPlease', { seeders: 140, nyaaUrl, possibleMatch: true }) },
-    { group: 'possible', heading: 'Files did not prove it', chips: "Files don't prove this episode", reason: reasonOf('files_unproven'), result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 22, nyaaUrl, possibleMatch: true }) },
-    { group: 'possible', heading: 'Index name match only', chips: 'Matched by name only, unknown seeders', reason: reasonOf('index_name_only'), result: row('[Doomdos] Showcase Anime - 03 [1080p IQ WEB-DL]', 'Doomdos', { seeders: null, possibleMatch: true }) },
+    { group: 'possible', heading: 'Wrong episode', chips: 'Other episode? + Mirrors', reason: reasonOf('wrong_episode'), result: row('[Erai-raws] Showcase Anime - 18 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl, nzbUrl, possibleMatch: true }) },
+    { group: 'possible', heading: 'Wrong season', chips: 'Other season?', reason: reasonOf('wrong_season'), result: row('[SubsPlease] Showcase Anime S2 - 03 (1080p) [AB12CD34].mkv', 'SubsPlease', { seeders: 140, nyaaUrl, possibleMatch: true }) },
+    { group: 'possible', heading: 'Files did not prove it', chips: 'Episode not confirmed', reason: reasonOf('files_unproven'), result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 22, nyaaUrl, possibleMatch: true }) },
+    { group: 'possible', heading: 'Index name match only', chips: 'Name match only, unknown seeders', reason: reasonOf('index_name_only'), result: row('[Doomdos] Showcase Anime - 03 [1080p IQ WEB-DL]', 'Doomdos', { seeders: null, possibleMatch: true }) },
     // Quality terms
     { group: 'terms', heading: 'Web release', chips: 'resolution, source, service, codec, audio, language — in that order', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Erai-raws', { seeders: 99, nyaaUrl }) },
     { group: 'terms', heading: 'Blu-ray encode', chips: 'BD, 10bit, HEVC, FLAC, dual audio', result: row('[Okay-Subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC) [Dual Audio]', 'Okay-Subs', { seeders: 33, nyaaUrl }) },
@@ -101,8 +101,8 @@
     { group: 'terms', heading: '720p', chips: '720p in amber', result: row('[SubsPlease] Showcase Anime - 03 (720p) [49ABCDEF].mkv', 'SubsPlease', { seeders: 119, nyaaUrl }) },
     { group: 'terms', heading: '480p', chips: '480p in red', result: row('[SubsPlease] Showcase Anime - 03 (480p) [A0BCDEF1].mkv', 'SubsPlease', { seeders: 40, nyaaUrl }) },
     // Worst case
-    { group: 'worst', heading: 'Every chip at once', chips: 'pending, Fansub, Curated Best, re-encode, raw disc, terms in order', type: 'best', result: row('[Kaleido-subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC TrueHD 5.1) [Dual Audio][Multi Sub]', 'Kaleido-subs', { trusted: true, seadex: true, seadexBest: true, remake: true, rawDisc: true, seeders: 0, nyaaUrl, nzbUrl, ladderSection: 'fansub', pendingSection: 'deadResults', fromExtended: true }) },
-    { group: 'worst', heading: 'Pack with every chip', chips: 'batch + per-ep size + only ep + LINKS + Simulcast pick + terms', result: row('[Erai-raws] Showcase Anime (01-12) [1080p CR WEB-DL AVC AAC][MultiSub] (Batch)', 'Erai-raws', { trusted: true, batch: true, episodesCovered: 12, size: 8_400_000_000, seeders: 140, nyaaUrl, nzbUrl, ladderSection: 'ripper' }) }
+    { group: 'worst', heading: 'Every chip at once', chips: 'Fansub, Curated Best, re-encode, raw disc, terms in order', type: 'best', result: row('[Kaleido-subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC TrueHD 5.1) [Dual Audio][Multi Sub]', 'Kaleido-subs', { trusted: true, seadex: true, seadexBest: true, remake: true, rawDisc: true, seeders: 0, nyaaUrl, nzbUrl, ladderSection: 'fansub', pendingSection: 'deadResults', fromExtended: true }) },
+    { group: 'worst', heading: 'Pack with every chip', chips: 'batch + size of one episode + Mirrors + terms, Crunchyroll last', result: row('[Erai-raws] Showcase Anime (01-12) [1080p CR WEB-DL AVC AAC][MultiSub] (Batch)', 'Erai-raws', { trusted: true, batch: true, episodesCovered: 12, size: 8_400_000_000, seeders: 140, nyaaUrl, nzbUrl, ladderSection: 'ripper' }) }
   ]
 
   $: shown = state === 'all' ? CASES : CASES.filter((c) => c.group === state)
@@ -111,7 +111,6 @@
   function noop (what) {
     return (/** @type {any} */ result) => toast.message(`${what} (showcase)`, { description: result?.title, duration: 2500 })
   }
-  const findLinks = noop('FIND LINKS')
   const scrapeRow = noop('Check seeders')
 </script>
 
@@ -140,8 +139,7 @@
             play={noop('Play')}
             queue={(result, route) => noop(route === 'nzb' ? 'Usenet download' : route === 'torrent' ? 'Torrent download' : 'Click (default route)')(result)}
             defaultRoute={c.defaultRoute || 'torrent'}
-            openMirrors={noop('LINKS')}
-            findLinks={c.findLinks ? findLinks : undefined}
+            openMirrors={noop('Mirrors')}
             {scrapeRow}
             usenetReady={!c.result.usenetUnconfigured}
           />

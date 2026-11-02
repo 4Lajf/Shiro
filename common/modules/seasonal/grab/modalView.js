@@ -477,12 +477,13 @@ export function scrapeableHash (row) {
 
 /** Chip text per ladder section (owner C10); section 6 carries none. */
 export const LADDER_SECTION_LABELS = Object.freeze({
-  recent: 'Recently selected',
+  recent: 'Recent',
   seadex: 'SeaDex',
   // Owner 2026-11-01: "make it only fansub, blu-ray".
   fansub: 'Fansub',
   disc: 'Blu-ray',
-  ripper: 'Simulcast pick'
+  // The simulcast rippers' section carries no chip (owner 2026-11-02: "remove label simulcast pick").
+  ripper: ''
 })
 
 /** @param {string | null | undefined} section */

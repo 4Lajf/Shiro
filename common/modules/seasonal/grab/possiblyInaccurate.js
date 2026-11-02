@@ -23,24 +23,25 @@
 
 export const POSSIBLY_INACCURATE_TITLE = 'Possibly inaccurate'
 
-/** Section badges, by the reason a row is in the section. */
+/** Section badges, by the reason a row is in the section, in plain words (owner 2026-11-02: no internals). */
 export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
-  files_unproven: 'Files don\'t prove this episode',
-  // A large pack whose files were read and did not prove the episode: its size is no part of the reason.
-  oversized_unproven: 'Pack\'s files don\'t prove this episode',
-  index_name_only: 'Matched by name only',
+  // The files were read and did not show the episode; a big pack reads the same (its size is no part of the reason).
+  files_unproven: 'Episode not confirmed',
+  oversized_unproven: 'Episode not confirmed',
+  index_name_only: 'Name match only',
   // The name matches, but it is also a related work's name and nothing else on the line tells them apart (`resolve.js`).
-  shared_relation_alias: 'Name shared with a related work',
+  shared_relation_alias: 'Maybe a related show',
   // `listingRefusal` (pick.js): an adult tracker's row for a non-adult show that nothing proves, and an NZB nothing can read.
-  adult_tracker_unproven: 'Adult tracker, not proven this show',
-  unread_delivery_unverified: 'NZB files can\'t be checked',
-  wrong_episode: 'Wrong episode?',
-  wrong_season: 'Wrong season?'
+  adult_tracker_unproven: 'Show not confirmed',
+  unread_delivery_unverified: 'Episode not confirmed',
+  wrong_episode: 'Other episode?',
+  wrong_season: 'Other season?',
+  derivative_work: 'Fan re-dub'
 })
 
-/** The badge for a row of the section; any other title near-miss reads "Title unsure". */
+/** The badge for a row of the section; any other title near-miss reads "Name differs". */
 export function possiblyInaccurateBadge (reason) {
-  return Object.hasOwn(POSSIBLY_INACCURATE_BADGE, String(reason)) ? POSSIBLY_INACCURATE_BADGE[reason] : 'Title unsure'
+  return Object.hasOwn(POSSIBLY_INACCURATE_BADGE, String(reason)) ? POSSIBLY_INACCURATE_BADGE[reason] : 'Name differs'
 }
 
 /** The walk's refusals the section shows (`walkUnprovenReason`). */
@@ -124,29 +125,20 @@ export function uncertaintyCodes (list) {
 }
 
 /**
- * An inspection code as words: where it was read (`candidate_`, `manifest_`, `selected_file_`) and
- * the word "unproven" are dropped, so `manifest_unproven_season_numbering` reads `season numbering`.
- */
-const uncertaintyText = (/** @type {string} */ code) => code.replace(/:.*$/, '')
-  .replace(/^(candidate|manifest|selected_file)_/, '').split('_').filter((word) => word && word !== 'unproven').join(' ')
-
-/**
- * Why a row sits in the section, one line under its badge: for a walk refusal, what the file
- * check left open (each question once).
+ * Why a row sits in the section: one plain sentence, the badge's tooltip. What the file check left open stays in the record
+ * (`uncertainties`) and out of the words (owner 2026-11-02: no internals).
  * @param {string | undefined} reason the row's `rejectReason`
- * @param {string[] | undefined} [uncertainties] the record's `uncertainties`
+ * @param {string[] | undefined} [_uncertainties] the record's `uncertainties`, not worded
  */
-export function possiblyInaccurateWhy (reason, uncertainties = []) {
-  const open = [...new Set(uncertaintyCodes(uncertainties).map(uncertaintyText).filter(Boolean))]
-  const unclear = open.length ? ` (unclear: ${open.join(', ')})` : ''
-  if (reason === 'files_unproven') return `AutoGrab opened its file list and could not prove it holds this episode${unclear}.`
-  // A large pack, opened like any other: its size is no part of the reason (size only orders releases).
-  if (reason === 'oversized_unproven') return `AutoGrab opened this pack's file list and could not prove it holds this episode${unclear}.`
-  if (reason === 'index_name_only') return 'The release index matched it by name only.'
-  if (reason === 'wrong_episode') return 'Title names another episode.'
-  if (reason === 'wrong_season') return 'Title names another season.'
-  if (reason === 'derivative_work') return 'Fan re-dub, or a bundle that includes one.'
-  return 'Title only partly matches.'
+export function possiblyInaccurateWhy (reason, _uncertainties = []) {
+  if (reason === 'files_unproven' || reason === 'oversized_unproven' || reason === 'unread_delivery_unverified') return 'Its files don\'t show which episode it is.'
+  if (reason === 'index_name_only') return 'Only the name matches.'
+  if (reason === 'shared_relation_alias') return 'A related show uses the same name.'
+  if (reason === 'adult_tracker_unproven') return 'From an adult site, and nothing confirms the show.'
+  if (reason === 'wrong_episode') return 'The name points to another episode.'
+  if (reason === 'wrong_season') return 'The name points to another season.'
+  if (reason === 'derivative_work') return 'A fan re-dub, or a bundle with one.'
+  return 'The name only partly matches.'
 }
 
 /**

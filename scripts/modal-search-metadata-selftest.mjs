@@ -230,6 +230,6 @@ console.log('modal search metadata: the modal target is AutoGrab\'s, but for the
   assert.ok(row, `${item.title} is shown`)
   assert.equal(row.possibleMatch, true, 'in the possibly inaccurate section, not the ranked list')
   assert.equal(row.rejectReason, 'shared_relation_alias')
-  assert.equal(possiblyInaccurateBadge(row.rejectReason), 'Name shared with a related work')
+  assert.equal(possiblyInaccurateBadge(row.rejectReason), 'Maybe a related show')
   console.log('modal search metadata: an undecided identity is shown as possibly inaccurate, not hidden')
 }
