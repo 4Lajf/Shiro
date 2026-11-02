@@ -213,7 +213,7 @@ const { default: parseTorrent } = await import('parse-torrent')
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
-  DEFAULT_CLIENT_SCRAPE_TRACKERS } = await import('../common/modules/seasonal/grab/seederScrape.js')
+  DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { peerSeedAvailability } = await import('../common/modules/seasonal/grab/peerSeed.js')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
@@ -4158,7 +4158,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
         (receipt.version === ANNOUNCE_SCRAPE_VERSION && (profile?.announceScrape !== true ||
           // The harness scrapes the client's default trackers (a receipt naming fewer would drop
           // live answers), and only after this run's search ended: never an older receipt.
-          !sameJson(receipt.clientTrackers, [...DEFAULT_CLIENT_SCRAPE_TRACKERS]) ||
+          // (or, recorded before a tracker retired, the defaults it was asked with then)
+          !(sameJson(receipt.clientTrackers, [...DEFAULT_CLIENT_SCRAPE_TRACKERS]) || sameJson(receipt.clientTrackers, [...LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS])) ||
           !(Date.parse(receipt.startedAt) >= Date.parse(replay?.transport?.endedAt) && Date.parse(receipt.finishedAt) <= Date.now()))) ||
         (reused && !alternate && !sameJson(receipt, reused))) return { issues: ['delivery_scrape_receipt_invalid'] }
     if (alternate && reused && !['unmeasured', 'measurement_missing', 'scrape_failed'].includes(

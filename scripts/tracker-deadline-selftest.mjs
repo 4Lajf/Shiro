@@ -118,4 +118,31 @@ const httpImpl = async () => { throw new Error('ECONNREFUSED') }
   assert.ok(injected.trackers.every(each => each.reason !== TRACKER_OUTAGE_REASON))
 }
 
+// --- A retired tracker (owner 2026-11-02: "drop the nekobt tracker that was so slow") is no longer asked, and a receipt recorded
+// before still names it and validates, so recorded runs replay as they were.
+{
+  const { PUBLIC_SCRAPE_TRACKERS, DEFAULT_CLIENT_SCRAPE_TRACKERS, RETIRED_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS, announceScrapeTrackers } =
+    await import('../common/modules/seasonal/grab/seederScrape.js')
+  const [retired] = RETIRED_SCRAPE_TRACKERS
+  assert.ok(!PUBLIC_SCRAPE_TRACKERS.includes(retired) && !DEFAULT_CLIENT_SCRAPE_TRACKERS.includes(retired))
+  assert.ok(LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS.includes(retired))
+  assert.ok(!announceScrapeTrackers(payload, [...DEFAULT_CLIENT_SCRAPE_TRACKERS, retired]).includes(retired), 'not asked even if the client announces to it')
+  const fresh = await fetchAnnounceScrape(payload, hash, { clientTrackers: [OPENTRACKR, STEALTH, retired], udpImpl: udpImpl(null), httpImpl, health: null })
+  assert.ok(fresh.trackers.every(row => row.announce !== retired) && !fresh.clientTrackers.includes(retired))
+  assert.equal((await validateAnnounceScrapeReceipt(fresh, [hash], payload)).ok, true)
+  const recorded = structuredClone(fresh)
+  recorded.clientTrackers = [...recorded.clientTrackers, retired].sort()
+  recorded.trackers = [...recorded.trackers, { announce: retired, protocol: 'http', url: `https://tracker.nekobt.to/api/tracker/public/scrape?info_hash=${hash.match(/../g).map(b => `%${b.toUpperCase()}`).join('')}`,
+    startedAt: fresh.startedAt, finishedAt: fresh.startedAt, status: 'unavailable', reason: 'fetch_failed', httpStatus: null, bodyBase64: null, bodySha256: null }]
+    .sort((a, b) => a.announce < b.announce ? -1 : 1)
+  const replayed = await validateAnnounceScrapeReceipt(recorded, [hash], payload)
+  assert.equal(replayed.ok, true, replayed.reason)
+  const forged = structuredClone(recorded)
+  forged.clientTrackers = [...forged.clientTrackers, 'udp://evil.example.invalid:1/announce'].sort()
+  assert.equal((await validateAnnounceScrapeReceipt(forged, [hash], payload)).ok, false, 'only a retired tracker may be named beyond the allowlist')
+  const freshPublic = await fetchPublicScrape([hash], { clientTrackers: [OPENTRACKR, STEALTH, retired], udpImpl: udpImpl(null), httpImpl, health: null })
+  assert.ok(!freshPublic.clientTrackers.includes(retired))
+  assert.equal((await validatePublicScrapeReceipt(freshPublic, [hash])).ok, true)
+}
+
 console.log('PASS tracker deadline: a tracker that keeps missing its deadline is skipped as an outage, its count unknown (v74)')
