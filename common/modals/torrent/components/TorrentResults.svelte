@@ -392,9 +392,12 @@
     // list. Deferred to here rather than done at the filter above, because the key sets that
     // keep the buckets disjoint are built from those arrays: dropping a row before they are
     // built would let its twin fall through into the main list instead of out of the modal.
-    // The Best release leads the list (owner 2026-11-02: "why best release is like way down there"); the ladder's sections follow.
+    // The list opens with SeaDex's Curated Best, then the Best release (owner 2026-11-02: "why best release is like way down
+    // there", then "Curated Best first"); the ladder's sections follow.
     const bestAt = diversified.findIndex((r) => r?.type === 'best')
     if (bestAt > 0) diversified.unshift(...diversified.splice(bestAt, 1))
+    const curatedAt = diversified.findIndex((r) => r?.seadex && r?.seadexBest)
+    if (curatedAt > 0) diversified.unshift(...diversified.splice(curatedAt, 1))
     return {
       results: withUncountedCopies(diversified, copies.unconfirmed),
       usenetResults: dedupeByIdentity(usenetResults),
