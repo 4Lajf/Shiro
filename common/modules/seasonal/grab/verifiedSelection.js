@@ -143,6 +143,9 @@ import { releaseIndexFacts } from './releaseIndexSearch.js'
 // Owner 2026-11-01, "so you should use the proven entries more": every proven release the walk set aside competes so, whatever set
 // it aside: its size, or a stronger release still unsettled (`stronger_release_pending`, held proven releases included). The hold
 // itself stands: a walk that delivers nothing still ends `stronger_release_pending`; only a weaker delivery yields to them.
+// Benchmark profile v81 (`ledger.walkPastCountLast`, same walk version): every re-pick of the walk takes last the rows whose listing
+// states an episode past a movie's, OVA's or special's own count (pick.js `pastCountLast`), so the inspections reach the target's own
+// names and packs first. Nothing is refused; the first pick (the caller's) is unchanged.
 export const VERIFIED_SELECTION_VERSION = 'verified-selection-v20'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
@@ -881,7 +884,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         if (holdSizeBand) sizeBandHold = 'undeliverable'
       }
       const narrowed = attempts.length > 0 || undeliverable.length > 0
-      const pickLedger = repickLedger(ledger, { ...learnt, holdSizeBand, narrowed, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
+      const repicked = repickLedger(ledger, { ...learnt, holdSizeBand, narrowed, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
+      // v81: rows stating an episode past the target's own count go to the back of this re-pick (pick.js `pastCountLast`).
+      const pickLedger = ledger.walkPastCountLast === true ? { ...repicked, pastCountLast: true } : repicked
       try {
         result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
