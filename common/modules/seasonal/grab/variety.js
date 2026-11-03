@@ -707,7 +707,8 @@ export function arrangeLadder (ranked, opts = {}) {
    * just english (multi-sub), subsplease for predictability and everything in between like VARYG for releases that are no
    * where else". A ripper row is a release of a named group that is not a disc source and holds a playable episode; each
    * role takes the best-ranked row that fits it from a group the section has not shown yet:
-   * - simulcast: the known group with the most rows here, preferring the untouched stream's size band (the standard one);
+   * - simulcast: the known group with the most rows here, preferring the untouched stream's size band (the standard one); a
+   *   fansub is not a known group (`groupCategory`, owner 2026-11-03): it has its own section;
    * - languages: the most subtitle languages, at least three or a stated multi-sub;
    * - small: a known group's re-encode in the lowest size band below standard;
    * - only here: a streaming source, or a single stated episode, that no other ripper row has.

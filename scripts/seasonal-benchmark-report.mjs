@@ -750,7 +750,9 @@ const profilePickerSize = profileVersion => {
     // v85: the walk's and the NZB screen's size set-aside mark (the Usenet replay's ledger is built from this policy).
     ...(profile?.sizeSetAsideMark === true ? { sizeSetAsideMark: true } : {}),
     // Every profile before v94 (`continuityOrder`) ranks and holds by the standing and group rules it ran (pick.js `legacyStanding`).
-    ...(profile?.continuityOrder === true ? {} : { legacyStanding: true }) }
+    ...(profile?.continuityOrder === true ? {} : { legacyStanding: true }),
+    // Every profile before `knownByEvidence` ranks without the groups known only by their record (pick.js `withoutKnownEvidence`).
+    ...(profile?.knownByEvidence === true ? {} : { withoutKnownEvidence: true }) }
 }
 /** Tracker receipts bound to the raw torrent they were taken for (v3: one opentrackr exchange; v4: every announced public tracker). */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
@@ -4169,6 +4171,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   const pastCountLast = sizePolicy?.pastCountLast === true
   // Before v94: the standing and group rules that profile ran (pick.js `legacyStanding`).
   const legacyStanding = sizePolicy?.legacyStanding === true
+  // Before `knownByEvidence`: the groups known only by their record stand as named (pick.js `withoutKnownEvidence`).
+  const withoutKnownEvidence = sizePolicy?.withoutKnownEvidence === true
   const confirmListingZerosPublic = confirmListingZeros && sizePolicy?.confirmListingZerosPublic === true
   const selectedFilesOverBand = packSizeBySelectedFiles && Array.isArray(sizePolicy?.selectedFilesOverBand) && sizePolicy.selectedFilesOverBand.length
     ? [...sizePolicy.selectedFilesOverBand] : null
@@ -4193,6 +4197,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(sizeOrdersOnly ? ['sizeOrdersOnly'] : []),
     ...(pastCountLast ? ['pastCountLast'] : []),
     ...(legacyStanding ? ['legacyStanding'] : []),
+    ...(withoutKnownEvidence ? ['withoutKnownEvidence'] : []),
     ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
@@ -4291,6 +4296,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(sizeOrdersOnly ? { sizeOrdersOnly: true } : {}),
       ...(pastCountLast ? { pastCountLast: true } : {}),
       ...(legacyStanding ? { legacyStanding: true } : {}),
+      ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
       ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),

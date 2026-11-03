@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import evidence from './knownGroupEvidence.json' with { type: 'json' }
 import { knownGroupSignals, isEvidenceKnownGroup, EVIDENCE_KNOWN_GROUP_COUNT, KNOWN_GROUP_THRESHOLDS } from './knownGroupEvidence.js'
-import { isKnownGroup, groupStandingRank, foldGroupName, isNoNameGroup } from './knownGroup.js'
+import { isKnownGroup, groupStandingRank, groupCategory, GROUP_STANDING, foldGroupName, isNoNameGroup } from './knownGroup.js'
 import { isFansubGroup } from './fansubTier.js'
 
 let passed = 0
@@ -53,6 +53,54 @@ ok('one-off uploaders and groups with many deletions stay named', () => {
   // The owner's list overrides the record: Judas loses 21% of its Nyaa uploads to deletion.
   assert.equal(knownGroupSignals('Judas'), '')
   assert.ok(isKnownGroup('Judas'))
+})
+
+ok('a fansub is its own category, not known, and stands level with known (owner 2026-11-03)', () => {
+  for (const g of ['Commie', 'Doki', 'Tsuki', 'GJM', 'Kaleido-subs', 'MTBB', 'MiniMTBB']) {
+    assert.equal(groupCategory(g), 'fansub', g)
+    assert.ok(!isKnownGroup(g), `${g} is a fansub, not a known group`)
+    assert.equal(groupStandingRank({ releaseGroup: g }), GROUP_STANDING.known, g)
+  }
+  // Not on the fansub list: the rippers and the owner's list stay known.
+  for (const g of ['HorribleSubs', 'SubsPlease', 'Erai-raws', 'Judas', 'VARYG']) assert.equal(groupCategory(g), 'known', g)
+  assert.equal(GROUP_STANDING.fansub, GROUP_STANDING.known)
+})
+
+ok('a v94 replay (`withoutKnownEvidence`) ranks as v94 did: record-only groups named, fansubs and lists unchanged', () => {
+  const v94 = (g) => ({ releaseGroup: g, withoutKnownEvidence: true })
+  for (const g of ['NRN', 'Kawatare', 'QM']) assert.equal(groupStandingRank(v94(g)), GROUP_STANDING.named, g)
+  // Rippers and the owner's list were known in v94 already.
+  for (const g of ['ASW', 'EMBER', 'Orphan', 'Judas']) assert.equal(groupStandingRank(v94(g)), GROUP_STANDING.known, g)
+  assert.equal(groupStandingRank(v94('Commie')), GROUP_STANDING.known)
+  assert.equal(groupStandingRank(v94('Quillrip')), GROUP_STANDING.named)
+  assert.equal(groupStandingRank(v94('Anonymous')), GROUP_STANDING.noName)
+  // Every record-based group: known now, named under the v94 replay.
+  for (const [, [name]] of Object.entries(evidence.groups)) {
+    if (groupCategory(name, { withoutKnownEvidence: true }) === 'known') continue
+    assert.equal(groupStandingRank({ releaseGroup: name }), GROUP_STANDING.known, name)
+    assert.equal(groupStandingRank(v94(name)), GROUP_STANDING.named, name)
+  }
+})
+
+// The picker end to end: the ledger's flag reaches every candidate, the result and the walk's re-rank rows.
+globalThis.fetch = async () => { throw new Error('Offline fixture') }
+const { pickAcceptableRelease } = await import('./pick.js')
+const { rankRow, standingRow } = await import('./verifiedSelection.js')
+const target = { anilistId: 1, nextEpisode: 1, enabled: true, titles: ['Example Saga'], rawSearchTitles: ['Example Saga'], searchQueries: [], progress: 0,
+  latestAired: 12, episodes: 12, behind: 0, format: 'TV', duration: 24 }
+const settings = { enabled: true, groups: [], trustedFirst: true, allowRemake: false, resolution: '1080', autoGrab: true, perShow: {}, autoGrabSize: 'standard' }
+const recordOnly = { title: '[NRN] Example Saga - 01 (1080p)', seeders: 20, trusted: true, size: 1.2e9, infoHash: 'c1'.repeat(20) }
+const named = { title: '[Quillrip] Example Saga - 01 (1080p)', seeders: 90, trusted: true, size: 1.2e9, infoHash: 'c2'.repeat(20) }
+const pickOf = (ledger) => pickAcceptableRelease([recordOnly, named].map((r) => ({ ...r })), target, settings, { sizeOrdersOnly: true, ...ledger })
+const now = await pickOf({})
+const replay = await pickOf({ withoutKnownEvidence: true })
+ok('the picker: a record-known group stands above a named one; a v94 replay ranks them as v94 did', () => {
+  assert.equal(now.item?.title, recordOnly.title)
+  assert.equal(now.withoutKnownEvidence, undefined)
+  assert.equal(replay.item?.title, named.title)
+  assert.equal(replay.withoutKnownEvidence, true)
+  assert.equal(rankRow(replay, target).withoutKnownEvidence, true)
+  assert.equal(standingRow(replay, target).withoutKnownEvidence, true)
 })
 
 console.log(`known group evidence selftest: ${passed} passed`)

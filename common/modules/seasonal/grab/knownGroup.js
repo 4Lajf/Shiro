@@ -11,11 +11,13 @@
  * applies it above the score today, and `compareSortPrelude` is meant to call the same
  * function rather than restate it.
  *
- * "Known" is the fansub list (`isFansubGroup`, refreshed at startup), the named simulcast
- * rippers, the owner's list, and every group whose record makes it known (`knownGroupEvidence.js`:
- * SeaDex, Nyaa-trusted, a track record, a Blu-ray encoder; re-encode groups included). A group
- * outside all of them is still a *name* — a person or crew who stands behind the upload — and
- * ranks above a release with none.
+ * "Known" is the named simulcast rippers, the owner's list, and every group whose record makes it
+ * known (`knownGroupEvidence.js`: SeaDex, Nyaa-trusted, a track record, a Blu-ray encoder; re-encode
+ * groups included). A fansub (`isFansubGroup`, refreshed at startup) is not "known": owner
+ * 2026-11-03, "treat fansubs as not known groups but just that fansubs they have their own category
+ * anyway". Its category is Fansub (the Fansub label, section slots and score row), whatever list
+ * also names it, and it stands level with known. A group outside all of them is still a *name* — a
+ * person or crew who stands behind the upload — and ranks above a release with none.
  *
  * Plain-Node loadable: `fansubTier.js` and this file import nothing that touches the app.
  */
@@ -133,29 +135,46 @@ export function isNamedRipper (group) {
 }
 
 /**
- * A fansub on the list, one of the named rippers, a group the owner named, or a group known by its record
- * (`knownGroupEvidence.js`: SeaDex, Nyaa-trusted, track record, Blu-ray encoder).
+ * The group's category: `'noName'`, `'fansub'` (on the fansub list, whatever other list names it), `'known'` (a named ripper, a
+ * group the owner named, or a group known by its record), or `'named'`.
+ * @param {any} group
+ * @param {{ withoutKnownEvidence?: boolean }} [opts] `withoutKnownEvidence`: the record-based groups are not known (a replay of a
+ *   profile before `knownByEvidence`, v94)
+ * @returns {'noName' | 'fansub' | 'known' | 'named'}
+ */
+export function groupCategory (group, opts = {}) {
+  if (isNoNameGroup(group)) return 'noName'
+  if (isFansubGroup(String(group))) return 'fansub'
+  if (isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group))) return 'known'
+  if (opts.withoutKnownEvidence !== true && isEvidenceKnownGroup(group)) return 'known'
+  return 'named'
+}
+
+/**
+ * One of the named rippers, a group the owner named, or a group known by its record (`knownGroupEvidence.js`: SeaDex,
+ * Nyaa-trusted, track record, Blu-ray encoder). Never a fansub: that is its own category (`groupCategory`).
  * @param {any} group
  */
 export function isKnownGroup (group) {
-  if (isNoNameGroup(group)) return false
-  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group)) || isFansubGroup(String(group)) || isEvidenceKnownGroup(group)
+  return groupCategory(group) === 'known'
 }
 
-/** @type {Readonly<{ known: 2, named: 1, noName: 0 }>} */
-export const GROUP_STANDING = Object.freeze({ known: 2, named: 1, noName: 0 })
+/**
+ * Standing per category. A fansub stands level with a known group (as it did when the fansub list counted as known) without
+ * being one.
+ * @type {Readonly<{ known: 2, fansub: 2, named: 1, noName: 0 }>}
+ */
+export const GROUP_STANDING = Object.freeze({ known: 2, fansub: 2, named: 1, noName: 0 })
 
 /**
- * 2 known group, 1 any other named group, 0 no name. Per row, so a comparator that sorts by
- * it stays transitive.
+ * 2 known group or fansub, 1 any other named group, 0 no name. Per row, so a comparator that sorts by it stays transitive.
+ * A row of a v94 replay (`withoutKnownEvidence`, pick.js) stands as v94 ranked it, without the record-based groups.
  * @param {any} row
  * @returns {0 | 1 | 2}
  */
 export function groupStandingRank (row) {
   if (row?.legacyStanding === true) return legacyGroupStandingRank(row)
-  const group = rowReleaseGroup(row)
-  if (isNoNameGroup(group)) return GROUP_STANDING.noName
-  return isKnownGroup(group) ? GROUP_STANDING.known : GROUP_STANDING.named
+  return GROUP_STANDING[groupCategory(rowReleaseGroup(row), { withoutKnownEvidence: row?.withoutKnownEvidence === true })]
 }
 
 /** The no-name labels before benchmark profile v94. */

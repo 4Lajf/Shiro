@@ -733,6 +733,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // A replay of a profile before v94 (`ledger.legacyStanding`, set only by the strict report): the standing and group rules
   // that profile ran (sortEngine.js `compareSortPrelude`, knownGroup.js `groupStandingRank`), so its recorded picks replay.
   const legacyStanding = ledger?.legacyStanding === true
+  // A replay of v94 (`ledger.withoutKnownEvidence`, the strict report): the groups known only by their record
+  // (knownGroupEvidence.js) stand as named, as v94 ranked them.
+  const withoutKnownEvidence = ledger?.withoutKnownEvidence === true
 
   // Relaxed accept: no exclusive group×res hard slots. Blacklist / remake / trust still hard.
   const acceptSettings = rankingSettings(settings)
@@ -892,6 +895,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         extra: {
           resolved,
           ...(legacyStanding ? { legacyStanding: true } : {}),
+          ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
           // An untrusted row the trust policy takes only after every trusted one (`untrustedPolicy`: 'last').
           ...(verdict.untrustedLast ? { untrustedLast: true } : {}),
           // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
@@ -1663,6 +1667,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     ...(Number.isFinite(best.lineRun) ? { lineRun: best.lineRun } : {}),
     // A pre-v94 replay: a re-rank of this result (`rankRow`, `standingRow`) reads the same legacy rules.
     ...(legacyStanding ? { legacyStanding: true } : {}),
+    ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
     event: /** @type {import('./types.js').GrabEvent} */ ({
       anilistId: target.anilistId,
       episode: target.nextEpisode,
