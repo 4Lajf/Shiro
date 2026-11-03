@@ -138,4 +138,22 @@ ok('the hold agrees with the picker: no in-band or line-carrying release waits o
   assert.equal(standingBelowPending([lone], pack, opts), false)
 })
 
+// The walk's set-aside rules (v20 `setAsideOutranks`, v21's held return) weigh standing with line coverage below SeaDex and the pin.
+const { setAsideOutranks, healthView } = await import('./verifiedSelection.js')
+ok('a set-aside lone single never outranks a delivery that carries the show on group standing; SeaDex still does', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1, anilistId: 1 }
+  const opts = { ...standingOptions(target, { autoGrabSize: 'standard' }), target }
+  const live = (seeders) => ({ status: 'measured_live', seeders })
+  const pick = (group, title, size, lineRun, item = {}) => ({ item: { title, size, seeders: 20, releaseGroup: group, ...item }, parsed: { releaseGroup: group }, lineRun })
+  const knownLone = healthView(pick('Erai-raws', '[Erai-raws] Show - 01 [1080p]', 1.4 * GIB, 1), live(20))
+  const namedLine = healthView(pick('Quillrip', '[Quillrip] Show - 01 [1080p]', 1.2 * GIB, 12), live(20))
+  assert.equal(setAsideOutranks(knownLone, namedLine, opts), null)
+  assert.equal(setAsideOutranks(namedLine, knownLone, opts), 'standing')
+  const seadexLone = healthView(pick('Quillrip', '[Quillrip] Show - 01 [BD 1080p]', 1.4 * GIB, 1, { seadex: true }), live(20))
+  assert.equal(setAsideOutranks(seadexLone, namedLine, opts), 'standing')
+  // A 24-episode span for a 12-episode entry holds another work: no line of this one.
+  const otherWork = healthView(pick('Quillrip', '[Quillrip] Show - 01 ~ 24 [1080p]', 30 * GIB, 24), live(20))
+  assert.equal(setAsideOutranks(otherWork, knownLone, opts), null)
+})
+
 console.log(`line coverage selftest: ${passed} passed`)

@@ -623,7 +623,7 @@ export function knownGroupRank (r) {
  *
  * @param {any} a
  * @param {any} b
- * @param {{ preferredGroup?: string }} [opts]
+ * @param {{ preferredGroup?: string, lineFit?: boolean, target?: any }} [opts]
  */
 export function compareStanding (a, b, opts = {}) {
   const seadexDelta = (aliveRank(b) > 0 ? seadexRank(b) : 0) - (aliveRank(a) > 0 ? seadexRank(a) : 0)
@@ -633,6 +633,11 @@ export function compareStanding (a, b, opts = {}) {
     const pa = foldGroupFamily(releaseGroupKey(a)) === preferKey ? 1 : 0
     const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
     if (pa !== pb) return pb - pa
+  }
+  // `lineFit` (the walk's set-aside rules): line coverage below the pin, as AutoGrab's order reads it (`compareStandingOrder`).
+  if (opts.lineFit) {
+    const line = compareLineFit(a, b, opts.target)
+    if (line) return line
   }
   return knownGroupRank(b) - knownGroupRank(a)
 }
@@ -656,6 +661,17 @@ export function spanExceedsTarget (r, target) {
   if (isFilmTarget(target) && filmsCoveredFromTitle(title) > 1) return true
   if (releaseSeasonFromTitle(title) != null) return true
   return /complete\s+series|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bS\d+\s*[-+~]\s*S?\d+\b/i.test(title)
+}
+
+/**
+ * Line coverage as the standing order reads it (`compareStandingOrder` step 2), for every rule that weighs standing: a release
+ * whose group carries the show first; a span holding another work counts as a lone release. 0 unless both rows are marked.
+ * @param {any} a @param {any} b @param {any} [target]
+ */
+export function compareLineFit (a, b, target) {
+  // A release holding another work too carries that work's line, not this one's.
+  const exceeds = (/** @type {any} */ r) => !!target && spanExceedsTarget(r, target)
+  return compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b)
 }
 
 /**
@@ -683,9 +699,7 @@ export function compareStandingOrder (a, b, opts = {}) {
     const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
     if (pa !== pb) return pb - pa
   }
-  // A release holding another work too carries that work's line, not this one's.
-  const exceeds = (/** @type {any} */ r) => !!opts.target && spanExceedsTarget(r, opts.target)
-  const line = compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b)
+  const line = compareLineFit(a, b, opts.target)
   if (line) return line
   const named = (knownGroupRank(b) > 0 ? 1 : 0) - (knownGroupRank(a) > 0 ? 1 : 0)
   if (named) return named

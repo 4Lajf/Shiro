@@ -554,8 +554,8 @@ export function healthView (result, availability, trusted = null) {
 
 /**
  * v20: why the set-aside release `aside` clearly outranks `other` (both `healthView`s), or null. Identity and standing first
- * (`compareIdentityPrelude`, then the stated resolutions on the preferred one's ladder, then `compareStanding`: alive, season, resolution,
- * last-played group, SeaDex, pinned group, group standing); one ranked below never outranks. Then trust; then health (`HEALTH_OVER_SIZE`) over two counted swarms.
+ * (`compareIdentityPrelude`, then the stated resolutions on the preferred one's ladder, then
+ * `compareStanding` with `lineFit`: SeaDex, pinned group, line coverage, group standing); one ranked below never outranks. Then trust; then health (`HEALTH_OVER_SIZE`) over two counted swarms.
  * The one definition the walk and the strict report's replay both call.
  * @param {ReturnType<typeof healthView>} aside @param {ReturnType<typeof healthView>} other @param {any} opts `standingOptions`
  * @returns {'standing' | 'resolution' | 'trusted' | 'healthier' | null}
@@ -574,7 +574,9 @@ export function setAsideOutranks (aside, other, opts) {
   if (heightA && heightB && resolutionRank(heightA, opts) !== resolutionRank(heightB, opts)) {
     return resolutionRank(heightA, opts) < resolutionRank(heightB, opts) ? 'resolution' : null
   }
-  const order = compareStanding(a, b, opts)
+  // Continuity first (owner 2026-11-01), as the picker orders (`compareStandingOrder`): below SeaDex and the pin, a release that
+  // carries the show's line outranks a lone one, and a lone one never outranks one that carries it, whatever their group standing.
+  const order = compareStanding(a, b, { ...opts, lineFit: true })
   if (order > 0) return null
   if (order < 0) return 'standing'
   if (aside.trusted !== other.trusted) return aside.trusted ? 'trusted' : null
