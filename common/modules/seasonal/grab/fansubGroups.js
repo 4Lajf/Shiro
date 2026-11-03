@@ -16,7 +16,7 @@
  * targeted follow-up query. Written by the same run from the same rows as FANSUB_GROUPS, so
  * the two cannot disagree.
  *
- * 789 groups and 1573 shows across 65 season pages.
+ * 788 groups and 1572 shows across 65 season pages.
  */
 
 import data from './fansubGroups.json' with { type: 'json' }

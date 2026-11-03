@@ -20,15 +20,13 @@
 import { isFansubGroup } from './fansubTier.js'
 
 /**
- * Rippers guaranteed a slot when present, folded as `foldGroupName` folds. Erai alone is a
- * hard guarantee; SubsPlease shares a slot with HorribleSubs (its predecessor until Oct 2020).
+ * Named simulcast rippers, folded as `foldGroupName` folds: known for the standing. They once
+ * held named slots in the modal's ripper section; that section now picks by role from the pool
+ * (`arrangeLadder`, variety.js, owner 2026-11-02), so these names decide only the standing.
  */
 export const GUARANTEED_RIPPERS = Object.freeze(['erairaws'])
 
-/**
- * Ripper preference ladders: the first name present claims the slot, the rest do not.
- * SubsPlease / HorribleSubs and ASW / EMBER each occupy one viewer position.
- */
+/** The rippers' successor pairs (SubsPlease after HorribleSubs, ASW beside EMBER), known like the above. */
 export const RIPPER_ALTERNATES = Object.freeze([
   Object.freeze(['subsplease', 'horriblesubs']),
   Object.freeze(['asw', 'ember'])
@@ -37,10 +35,37 @@ export const RIPPER_ALTERNATES = Object.freeze([
 const NAMED_RIPPERS = new Set([...GUARANTEED_RIPPERS, ...RIPPER_ALTERNATES.flat()])
 
 /**
+ * Groups the owner named as known (2026-11-02, from the archive review in .local/ranking-explained-2026-11-02.md): rippers,
+ * encoders and Blu-ray remuxers with a strong record. Known for standing only: they are not fansubs, so they get no Fansub
+ * label or Fansub section slot. An explicit owner list, so it overrides the no-group-names rule for these names.
+ */
+export const OWNER_KNOWN_GROUPS = Object.freeze([
+  'VARYG', 'DKB', 'Yameii', 'SubsPlus+', 'Kametsu', 'TTGA', 'Arid', 'KH', 'Orphan', 'Moxie', 'CRUCiBLE', 'Headpatter',
+  'Judas', 'Anime Time', 'Trix', 'ToonsHub', 'NanDesuKa', 'Exiled-Destiny', 'DragsterPS', 'Beatrice-Raws', 'New-raws'
+])
+const OWNER_KNOWN = new Set(OWNER_KNOWN_GROUPS.map((g) => String(g).toLowerCase().replace(/[^a-z0-9]/g, '')))
+
+/**
  * Labels that say nobody: what the parser falls back to, and what an uploader types to stay
  * anonymous. The fansub archive lists some of these because somebody once released under them.
  */
-const NO_NAME = new Set(['', 'nogroup', 'unknown', 'anonymous', 'anon', 'none', 'na'])
+const NO_NAME = new Set(['', 'nogroup', 'nogrp', 'unknown', 'anonymous', 'anon', 'none', 'na'])
+
+/**
+ * Release tags the title parser returns as the group when a name carries none (measured 2026-11-03 over 11,982 release-index
+ * names with no leading [Group]: `Dual-Audio`, `Multi-Subs`, `Multiple Subtitles`, `EngSub`, `Multi-Audio`, `High Quality`,
+ * `WEB-DL`, `HDrip`, `BDMV`, `MP4`, `AV1`, and the services `CR`, `AMZN`, `DSNP`, `HiDive`, `Hulu`, `YT`, `Amazon`). A tag
+ * names nobody: `Digimon Adventure tri. 1 Saikai (2015) [BDRip][1080p 10bit][Eng-Sub][Dual-Audio] FLAC` read as group
+ * `Eng-Sub` stood level with Judas (pick-change replay of c3f419c5). Matched against the whole folded name.
+ */
+const RELEASE_TAG = new RegExp('^(?:' + [
+  '(?:eng(?:lish)?|multi(?:ple)?|dual|jap|jpn)?(?:sub(?:s|bed|title|titles)?|dub(?:s|bed)?|audio|lang(?:uage)?s?)',
+  'eng(?:lish)?', 'dual', 'multi(?:ple)?', 'highquality', 'hq', 'uncensored', 'uncut', 'complete', 'batch',
+  'web', 'webdl', 'webrip', 'hdrip', 'hdtv', 'bdrip', 'bluray', 'bdmv', 'bdremux', 'remux', 'dvdrip', 'dvdremux',
+  'mp4', 'mkv', 'avi', 'av1', 'hevc', 'x264', 'x265', 'h264', 'h265', '10bit', '\\d{3,4}p',
+  'cr', 'crunchyroll', 'amzn', 'amazon', 'dsnp', 'netflix', 'hidive', 'hulu', 'yt', 'youtube', 'funidl', 'funimation',
+  'bglobal', 'bilibili', 'iqiyi'
+].join('|') + ')$')
 
 /** @param {any} name */
 export function foldGroupName (name) {
@@ -54,18 +79,49 @@ export function foldGroupName (name) {
  * @returns {string}
  */
 export function rowReleaseGroup (row) {
-  return String(
+  return statedGroup(String(
     row?.parseObject?.release_group ??
     row?.parsed?.releaseGroup ??
     row?.releaseGroup ??
     row?.group ??
     ''
-  )
+  ), row?.title || row?.item?.title)
+}
+
+/** Words that make a bracketed token a release tag, not a name: resolutions, codecs, sources, audio. */
+const TAG_WORD = /^(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|x26[45]|h\.?26[45]|hevc|avc|av1|xvid|hi10p?|\d+bit|aac\d*|ac3|e?ac-?3|eac3|flac|opus|dts|truehd|ddp?\d*|bd|bdrip|bluray|web|webrip|webdl|dvd|dvdrip|remux|raw|mkv|mp4|avi|ddl|cc|hd|sd|us|uk|r\dj?|r\dus|vostfr|vf|french|fixed|incomplete|scrcap|dub|dubbed|sub|subbed|subs)$/i
+
+/**
+ * The group a row states, when the title parser took a release tag for it (`isNoNameGroup`'s tag words): the bracketed token
+ * right after that tag, when it is a name and not another tag (`Texhnolyze - 01-22 [480p Hi10p AAC AC3 R2JRip][dual-audio]
+ * [kuchikirukia]` is kuchikirukia's). Only a square bracket: a parenthesis after a tag is mostly the show's alias
+ * (`(DSNP) (Tengoku Daimakyou)`, `(Multi-Subs) (Umamusume: Cinderella Gray)`). Not a list (`[EN, ES]`, `[S1 & S2]`), a number
+ * or range (`[01-10]`, `[5.1]`), a CRC, a colon, more than three words, or the words of the name outside its brackets. Measured
+ * 2026-11-03 on a fifth of the release index: 583 names with a tag as group. Otherwise the parser's group as it is (a tag
+ * still reads as no name).
+ * @param {string} group the parser's group
+ * @param {string} [title]
+ */
+export function statedGroup (group, title) {
+  const key = foldGroupName(group)
+  if (!key || !RELEASE_TAG.test(key) || !title) return group
+  const tokens = [...String(title).matchAll(/\[([^[\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}/g)].map((m) => ({ text: (m[1] ?? m[2] ?? m[3]).trim(), square: m[1] != null }))
+  const at = tokens.findIndex((t) => foldGroupName(t.text) === key)
+  const after = at >= 0 ? tokens[at + 1] : undefined
+  if (!after?.square) return group
+  const next = after.text
+  if (!next || next.length > 30 || /[:,&]/.test(next) || /^[\d\s.~+-]+$/.test(next) || /^[0-9a-f]{8}$/i.test(next)) return group
+  const words = next.split(/[\s,._+/-]+/).filter(Boolean)
+  if (!words.length || words.length > 3 || isNoNameGroup(next) || words.some((w) => TAG_WORD.test(w) || RELEASE_TAG.test(foldGroupName(w)))) return group
+  const outside = foldGroupName(String(title).replace(/\[[^[\]]*\]|\([^()]*\)|\{[^{}]*\}/g, ' '))
+  if (outside.includes(foldGroupName(next))) return group
+  return next
 }
 
 /** @param {any} group */
 export function isNoNameGroup (group) {
-  return NO_NAME.has(foldGroupName(group))
+  const key = foldGroupName(group)
+  return NO_NAME.has(key) || RELEASE_TAG.test(key)
 }
 
 /** @param {any} group */
@@ -73,10 +129,10 @@ export function isNamedRipper (group) {
   return NAMED_RIPPERS.has(foldGroupName(group))
 }
 
-/** A fansub on the list, or one of the named rippers. @param {any} group */
+/** A fansub on the list, one of the named rippers, or a group the owner named. @param {any} group */
 export function isKnownGroup (group) {
   if (isNoNameGroup(group)) return false
-  return isNamedRipper(group) || isFansubGroup(String(group))
+  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group)) || isFansubGroup(String(group))
 }
 
 /** @type {Readonly<{ known: 2, named: 1, noName: 0 }>} */

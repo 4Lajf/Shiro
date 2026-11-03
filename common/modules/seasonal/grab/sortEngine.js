@@ -29,8 +29,9 @@ import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpa
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
-import { groupStandingRank } from './knownGroup.js'
+import { groupStandingRank, statedGroup } from './knownGroup.js'
 import { lineContinuityRank } from './releaseLine.js'
+import { compareLineCoverage, lineCoversEntry } from './lineCoverage.js'
 import {
   scoreSeedHealth,
   detectCodec,
@@ -39,8 +40,10 @@ import {
   detectReleaseVersion,
   buildQualityBreakdown,
   matchesPreferredResolution,
-  isDualAudioRelease
+  isDualAudioRelease,
+  isSurroundAudioRelease
 } from './releaseQuality.js'
+import { isFansubGroup } from './fansubTier.js'
 
 /** @typedef {'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'} SortFactor */
 
@@ -87,6 +90,8 @@ export const EDITABLE_ADVANCED_WEIGHTS = /** @type {const} */ ([
   'source',
   'codec',
   'audio',
+  'fansub',
+  'surround',
   // Editable because the removed "High quality" preset did nothing else: it set this to 0.
   // Exposing the number keeps that capability without a second concept to explain — the
   // preset was its only route, so deleting the presets without this would have removed the
@@ -104,6 +109,8 @@ export const ADVANCED_WEIGHT_HELP = {
   source: 'Within WEB: WEB-DL (untouched) above WEBRip. Blu-ray always ranks above WEB.',
   codec: 'How strongly preferred video codecs matter',
   audio: 'How strongly audio quality matters',
+  fansub: 'Boost for a fansub release',
+  surround: 'Boost for 5.1 or 7.1 audio',
   deadPenalty: 'Penalty when a torrent has no seeders',
   supersededPenalty: 'Penalty when the same group released a newer revision (v2/v3) of this episode',
   sizeEfficiency: 'How much a smaller download matters, measured per episode. 0 ignores file size.'
@@ -132,6 +139,14 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
    * only where the caller's settings carry `dualAudioBonus: true` (the search modal).
    */
   dualAudio: 8,
+  /**
+   * A fansub group's release (the Fansub tag, `isFansubGroup`). Owner 2026-11-02: a fansub is a
+   * viewing factor like a Blu-ray source. Below one source step and below Trusted, so it picks
+   * between comparable releases and never carries a WEB copy over a disc one.
+   */
+  fansub: 30,
+  /** A 5.1 or 7.1 track (`isSurroundAudioRelease`): about one codec step. Owner 2026-11-02. */
+  surround: 10,
   seeders: 12,
   deadPenalty: -150,
   /**
@@ -608,7 +623,7 @@ export function knownGroupRank (r) {
  *
  * @param {any} a
  * @param {any} b
- * @param {{ preferredGroup?: string }} [opts]
+ * @param {{ preferredGroup?: string, lineFit?: boolean, target?: any }} [opts]
  */
 export function compareStanding (a, b, opts = {}) {
   const seadexDelta = (aliveRank(b) > 0 ? seadexRank(b) : 0) - (aliveRank(a) > 0 ? seadexRank(a) : 0)
@@ -618,6 +633,92 @@ export function compareStanding (a, b, opts = {}) {
     const pa = foldGroupFamily(releaseGroupKey(a)) === preferKey ? 1 : 0
     const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
     if (pa !== pb) return pb - pa
+  }
+  // `lineFit` (the walk's set-aside rules): line coverage below the pin, as AutoGrab's order reads it (`compareStandingOrder`).
+  if (opts.lineFit) {
+    const line = compareLineFit(a, b, opts.target)
+    if (line) return line
+  }
+  return knownGroupRank(b) - knownGroupRank(a)
+}
+
+/**
+ * A release holding more than its target: a stated span longer than the entry's episode count, or, for a film or one-episode
+ * target, a season (`Call of Justice S01` for the 2012 film), a film count or a span over one (`Movies 1-17`), or a whole series.
+ * @param {any} r
+ * @param {any} target
+ */
+export function spanExceedsTarget (r, target) {
+  if (!target) return false
+  const count = Number(target.episodes)
+  const covered = Number(r?.episodesCovered) || 1
+  // Any entry with a known count: a stated span longer than the entry holds another work too (`Strike the Blood - 01 ~ 24`, the
+  // TV season, for the 12-episode IV OVA). Count, not the last number, so a continued `13 ~ 24` still fits a 12-episode part.
+  if (count > 0 && covered > count) return true
+  if (!(isFilmTarget(target) || count === 1)) return false
+  const title = String(r?.title || '')
+  if (covered > 1) return true
+  if (isFilmTarget(target) && filmsCoveredFromTitle(title) > 1) return true
+  if (releaseSeasonFromTitle(title) != null) return true
+  // A TV episode past 999 (`Detective Conan S01E1141 ... (Meitantei Conan Movie 14: Tenkuu no Lost Ship)`), which the season
+  // reader's three-digit form does not take.
+  if (/(?:^|[^A-Za-z0-9])S0*[1-9]\d?E\d{4}(?![0-9])/i.test(title)) return true
+  return /complete\s+series|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bS\d+\s*[-+~]\s*S?\d+\b/i.test(title)
+}
+
+/**
+ * Line coverage as the standing order reads it (`compareStandingOrder` step 2), for every rule that weighs standing: a release
+ * whose group carries the show first; a span holding another work counts as a lone release. 0 unless both rows are marked.
+ * @param {any} a @param {any} b @param {any} [target]
+ */
+export function compareLineFit (a, b, target) {
+  // A release holding another work too carries that work's line, not this one's.
+  const exceeds = (/** @type {any} */ r) => !!target && spanExceedsTarget(r, target)
+  return compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b)
+}
+
+/**
+ * AutoGrab's order between identity and score (`standingOrder`), first difference decides:
+ * 1. SeaDex (alive), then the group pinned for the show (`compareStanding`'s first two keys);
+ * 2. line coverage (`lineCoverage.js`): a release whose group carries the show past the wanted episode before one that stands
+ *    alone (owner rule "AutoGrab continuity first");
+ * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
+ * 4. a release holding the target alone before one holding other works too (`spanExceedsTarget`);
+ * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot;
+ * 6. within a size class, a group carrying every episode of the entry before a partial line (`lineCoversEntry`);
+ * 7. a known group before a named one.
+ * Known sits inside the size order, not over it (night-run coordinator gate 2026-11-03, after the pick-change replay of
+ * d637756a): the known list had carried a 387 GiB Dragon Ball Z series pack over each film's own release, and 36-58 GiB packs
+ * over in-band ones (Shigurui, Toradora SOS, Sora no Otoshimono Forte). Size still never refuses; it only orders.
+ * @param {any} a
+ * @param {any} b
+ * @param {{ preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, target?: any }} [opts]
+ */
+export function compareStandingOrder (a, b, opts = {}) {
+  const seadexDelta = (aliveRank(b) > 0 ? seadexRank(b) : 0) - (aliveRank(a) > 0 ? seadexRank(a) : 0)
+  if (seadexDelta) return seadexDelta
+  const preferKey = foldGroupFamily(opts.preferredGroup || '')
+  if (preferKey) {
+    const pa = foldGroupFamily(releaseGroupKey(a)) === preferKey ? 1 : 0
+    const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
+    if (pa !== pb) return pb - pa
+  }
+  const line = compareLineFit(a, b, opts.target)
+  if (line) return line
+  const named = (knownGroupRank(b) > 0 ? 1 : 0) - (knownGroupRank(a) > 0 ? 1 : 0)
+  if (named) return named
+  if (opts.target) {
+    const sa = spanExceedsTarget(a, opts.target) ? 1 : 0
+    const sb = spanExceedsTarget(b, opts.target) ? 1 : 0
+    if (sa !== sb) return sa - sb
+  }
+  const size = compareSizeOrder(a, b, opts)
+  if (size) return size
+  if (opts.target) {
+    const whole = (/** @type {any} */ r) => !spanExceedsTarget(r, opts.target) && lineCoversEntry(r, opts.target) ? 1 : 0
+    const wa = whole(a)
+    const wb = whole(b)
+    if (wa !== wb) return wb - wa
   }
   return knownGroupRank(b) - knownGroupRank(a)
 }
@@ -665,11 +766,9 @@ export function compareSortPrelude (a, b, opts = {}) {
   const identity = compareIdentityPrelude(a, b, opts)
   if (identity) return identity
 
-  // Standing before size (`standingOrder`, AutoGrab from benchmark profile v34 and the modal): the size preference orders only
-  // releases of equal standing, so a no-name upload never heads a known group's, a pinned group's or SeaDex's release for being
-  // smaller.
-  // Then MKV over MP4 (B7), still above the score.
-  if (opts.standingOrder) return compareStanding(a, b, opts) || compareSizeOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
+  // Standing and size (`standingOrder`, AutoGrab from benchmark profile v34): `compareStandingOrder`. Then MKV over MP4 (B7),
+  // still above the score.
+  if (opts.standingOrder) return compareStandingOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
 
   /**
    * Download-size preference — above SeaDex, only when the caller set one.
@@ -952,7 +1051,8 @@ function seedersDelta (a, b) {
  * @returns {string}
  */
 function releaseGroupKey (r) {
-  const g = String(
+  // A release tag the parser took for the group gives way to the name after it (`statedGroup`).
+  const g = statedGroup(String(
     r?.parseObject?.release_group ||
     r?.parseObject?.releaseGroup ||
     r?.releaseGroup ||
@@ -963,7 +1063,7 @@ function releaseGroupKey (r) {
     r?.parsed?.releaseGroup ||
     r?.parsed?.release_group ||
     ''
-  ).trim().toLowerCase()
+  ), r?.title || r?.item?.title).trim().toLowerCase()
   if (!g || g === 'no group' || g === 'nogroup') return ''
   return g
 }
@@ -1290,6 +1390,16 @@ export function formatScoreBreakdown (result, opts = {}) {
   }
   if (b.bitDepth) {
     rows.push({ label: '10-bit', points: Number(b.bitDepth) || 0 })
+  }
+  // `??`, not `||`, for both: a weight set to 0 turns the row off.
+  const fansubGroup = result.parseObject?.release_group ?? result.releaseGroup ?? ''
+  if (fansubGroup && isFansubGroup(String(fansubGroup))) {
+    const pts = Number(w.fansub ?? DEFAULT_ADVANCED_WEIGHTS.fansub) || 0
+    if (pts) rows.push({ label: 'Fansub', points: pts })
+  }
+  if (isSurroundAudioRelease(result.title, result.parseObject)) {
+    const pts = Number(w.surround ?? DEFAULT_ADVANCED_WEIGHTS.surround) || 0
+    if (pts) rows.push({ label: 'Surround', points: pts })
   }
 
   // Its own group has published a higher revision of this exact episode, so this is the

@@ -8,7 +8,7 @@ import { groupStandingRank, compareGroupStanding, isKnownGroup, isNoNameGroup, G
 import { compareModalCandidates } from './modalCompare.js'
 import { compareReleaseCandidates } from './rankCandidates.js'
 import { enrichResultScores, sortEngineFromSettings, formatScoreBreakdown } from './sortEngine.js'
-import { isDualAudioRelease, detectSourceClass } from './releaseQuality.js'
+import { isDualAudioRelease, isSurroundAudioRelease, detectSourceClass } from './releaseQuality.js'
 import {
   relaxResolution, modalResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey,
   packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION
@@ -53,10 +53,11 @@ ok('a no-name 280 MiB release never outranks Erai-raws and SubsPlease', () => {
 ok('the standing: known > named > no name, and SeaDex / last played still lead it', () => {
   assert.equal(groupStandingRank(row('Erai-raws', 'x', 1)), 2)
   assert.equal(groupStandingRank(row('Commie', 'x', 1)), 2, 'fansub list')
-  assert.equal(groupStandingRank(row('VARYG', 'x', 1)), 1)
+  assert.equal(groupStandingRank(row('VARYG', 'x', 1)), 2, 'owner list')
+  assert.equal(groupStandingRank(row('Quillrip', 'x', 1)), 1, 'a named group on no list')
   for (const g of ['No Group', 'Anonymous', 'unknown', '']) assert.equal(groupStandingRank(row(g, 'x', 1)), 0, g)
   assert.ok(isNoNameGroup('Anonymous') && !isKnownGroup('Anonymous'), 'an anonymous upload is never known, list or not')
-  assert.ok(compareGroupStanding(row('VARYG', 'x', 1), row('No Group', 'x', 1)) < 0)
+  assert.ok(compareGroupStanding(row('Quillrip', 'x', 1), row('No Group', 'x', 1)) < 0)
   // A curated no-name row keeps SeaDex's place: the standing sits *below* the prelude.
   const curated = scored(row('No Group', 'Show - 04 [1080p]', 280 * MIB, { seadex: true }))
   const erai = scored(row('Erai-raws', 'Show - 04 [1080p]', 1.4 * GIB))
@@ -69,7 +70,7 @@ ok('the standing: known > named > no name, and SeaDex / last played still lead i
   const big = scored(row('Erai-raws', 'Show - 04 [1080p]', 1.4 * GIB))
   assert.equal(compareModalCandidates(tiny, big, rankOpts), compareReleaseCandidates(tiny, big, rankOpts))
 })
-ok('the ladder and the standing share one ripper list', () => {
+ok('the named simulcast rippers stand as known', () => {
   assert.deepEqual([...GUARANTEED_RIPPERS], ['erairaws'])
   assert.deepEqual(RIPPER_ALTERNATES.map((a) => [...a]), [['subsplease', 'horriblesubs'], ['asw', 'ember']])
   for (const g of ['SubsPlease', 'HorribleSubs', 'ASW', 'EMBER']) assert.ok(isKnownGroup(g), g)
@@ -361,5 +362,17 @@ console.log('re-audit follow-ups 2026-10-31 (A2, A4, B5, C4)')
   passed++
   console.log('  ok  A2 pack span, A4 health over size, B5 weak swarms, C4 bracket codes')
 }
+
+ok('Fansub and Surround score rows (owner 2026-11-02), off at weight 0', () => {
+  for (const t of ['Show S01 1080p BluRay DDP5.1 x264-VARYG', '[Doki] Show - 01 (BD 1080p FLAC 7.1)', 'Show [BD 1080p 6ch]', 'Show (EAC3 5.1)']) assert.ok(isSurroundAudioRelease(t), t)
+  for (const t of ['Show Season 5.1 [1080p]', 'Show 1080p AAC2.0', '[SubsPlease] Show - 05 (1080p)']) assert.ok(!isSurroundAudioRelease(t), t)
+  const labels = (r, weights) => formatScoreBreakdown(r, weights ? { sortEngine: { mode: 'advanced', weights } } : {}).rows.map((x) => x.label)
+  const commie = { title: '[Commie] Show - 01 [1080p]', parseObject: { release_group: 'Commie' }, seeders: 20 }
+  assert.ok(labels(commie).includes('Fansub'))
+  assert.ok(!labels({ ...commie, title: '[Erai-raws] Show - 01 [1080p]', parseObject: { release_group: 'Erai-raws' } }).includes('Fansub'), 'a simulcast ripper is not a fansub')
+  const surround = { title: 'Show - 01 1080p WEB-DL DDP5.1 H.264-VARYG', parseObject: { release_group: 'VARYG' }, seeders: 20 }
+  assert.ok(labels(surround).includes('Surround'))
+  assert.ok(!labels(commie, { fansub: 0 }).includes('Fansub') && !labels(surround, { surround: 0 }).includes('Surround'), 'weight 0 turns the row off')
+})
 
 console.log(`modal view selftest: ${passed} passed`)

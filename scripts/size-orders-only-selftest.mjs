@@ -115,7 +115,11 @@ assert.equal(sizeBand(1500 * MB + 1, 24, 'megabytes'), 'huge')
   const only = [item('[SubsPlease] Cobalt Journey - 01 (1080p)', 4000 * MB, 40), item('[Zxqvw] Cobalt Journey - 01 [1080p]', 2600 * MB, 40)]
   const picked = await pick(only)
   assert.equal(picked.ok, true)
-  assert.equal(picked.item.infoHash, only[0].infoHash, 'the known group, though bigger')
+  // A known group sits inside the size order (coordinator gate 2026-11-03, `compareStandingOrder`): the least overshoot first.
+  assert.equal(picked.item.infoHash, only[1].infoHash, 'the named group that overshoots less, before the known one')
+  // A no-name release still never leads a named one for being smaller.
+  const anon = [item('[Zxqvw] Cobalt Journey - 01 [1080p]', 4000 * MB, 40), item('Cobalt Journey - 01 [1080p]', 2600 * MB, 40)]
+  assert.equal((await pick(anon)).item.infoHash, anon[0].infoHash, 'the named group, though bigger')
   assert.ok(!picked.skips.some(skip => skip.reason === 'over_size_band'), 'no row is skipped for its size')
   // A row above the ceiling that no proof can admit is skipped for that, not for its size.
   const unproven = await pick([item('Cobalt Journey (2019) BD pack 01-12', 40000 * MB, 40)], ORDER)

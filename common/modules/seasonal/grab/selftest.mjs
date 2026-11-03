@@ -2305,11 +2305,10 @@ ok('the ladder claims in section order, and never twice', () => {
   // Section 4 still finds a remux; the Blu-ray encode slot is what SeaDex spent.
   const disc = out.filter((r) => r.ladderSection === 'disc').map((r) => r.parseObject.release_group)
   assert.deepEqual(disc, ['Lulu'], disc.join(','))
-  // Erai-raws already claimed by section 1, so section 5 fills with SubsPlease and one of
-  // ASW/EMBER — ASW, because it is preferred and present.
-  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
-  assert.deepEqual(rippers, ['SubsPlease', 'ASW'], rippers.join(','))
-  assert.ok(!rippers.includes('EMBER'), 'EMBER only stands in when ASW is absent')
+  // Erai-raws already claimed by section 1, so section 5 fills by role: the simulcast is the known group with the most
+  // rows at the standard size (SubsPlease, two), the small re-encode the known group in the lowest band (EMBER, 400 MB).
+  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => `${r.parseObject.release_group}:${r.ladderRole}`)
+  assert.deepEqual(rippers, ['SubsPlease:simulcast', 'EMBER:small'], rippers.join(','))
 
   // Nothing is claimed twice, and nothing is dropped.
   assert.equal(out.length, pool.length)
@@ -2318,27 +2317,55 @@ ok('the ladder claims in section order, and never twice', () => {
   assert.equal(out[out.length - 1].ladderSection, null)
 })
 
-ok('EMBER takes the alternate slot when ASW has nothing', () => {
-  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
-  const out = arrangeLadder([mk('Anyone'), mk('EMBER'), mk('Someone')], { topN: 3 })
-  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
-  assert.deepEqual(rippers, ['EMBER'])
+ok('the ripper roles: simulcast, languages, small, only here (owner 2026-11-02), each a different group', () => {
+  const MB = 1000 * 1000
+  const mk = (group, title, size) => ({ title, parseObject: { release_group: group, episode_number: '04' }, size })
+  const ranked = [
+    mk('Anyone', '[Anyone] Show - 04 [1080p]', 1400 * MB),
+    mk('VARYG', 'Show S01E04 1080p AMZN WEB-DL DDP2.0 H.264-VARYG', 1100 * MB),
+    mk('ASW', '[ASW] Show - 04 [1080p HEVC x265 10Bit][AAC]', 350 * MB),
+    mk('Erai-raws', '[Erai-raws] Show - 04 [1080p CR WEB-DL AVC AAC][MultiSub][ABCD1234]', 1400 * MB),
+    mk('SubsPlease', '[SubsPlease] Show - 04 (1080p) [ABCD1234].mkv', 1400 * MB),
+    mk('SubsPlease', '[SubsPlease] Show - 04 (720p) [ABCD1234].mkv', 700 * MB)
+  ]
+  const out = arrangeLadder(ranked, { topN: 10, fansubSlots: 0, bdLead: 0 })
+  const roles = out.filter((r) => r.ladderSection === 'ripper').map((r) => `${r.parseObject.release_group}:${r.ladderRole}`)
+  assert.deepEqual(roles, ['SubsPlease:simulcast', 'Erai-raws:languages', 'ASW:small', 'VARYG:only here'], roles.join(','))
+  assert.equal(out.length, ranked.length, 'nothing dropped')
 })
 
-ok('HorribleSubs takes the SubsPlease ripper slot when SP is absent', () => {
-  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
-  const out = arrangeLadder([mk('Anyone'), mk('HorribleSubs'), mk('Erai-raws')], { topN: 5 })
-  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
-  assert.ok(rippers.includes('HorribleSubs'), rippers.join(','))
-  assert.ok(rippers.includes('Erai-raws'), rippers.join(','))
+ok('no group name decides a ripper role: an unlisted group with the most languages takes that role', () => {
+  const mk = (group, title) => ({ title, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
+  const out = arrangeLadder([
+    mk('Quillrip', '[Quillrip] Show - 04 [1080p][ENG][POR-BR][SPA-LA][GER]'),
+    mk('Erai-raws', '[Erai-raws] Show - 04 [1080p]'),
+    mk('Someone', '[Someone] Show - 04 [1080p]')
+  ], { topN: 5, fansubSlots: 0, bdLead: 0 })
+  const roles = Object.fromEntries(out.filter((r) => r.ladderSection === 'ripper').map((r) => [r.ladderRole, r.parseObject.release_group]))
+  assert.deepEqual(roles, { simulcast: 'Erai-raws', languages: 'Quillrip' })
 })
 
-ok('SubsPlease wins the shared ripper slot over HorribleSubs when both exist', () => {
-  const mk = (group) => ({ title: `[${group}] Show - 04 [1080p]`, parseObject: { release_group: group }, size: 1400 * 1000 * 1000 })
-  const out = arrangeLadder([mk('HorribleSubs'), mk('SubsPlease'), mk('Erai-raws')], { topN: 5 })
-  const rippers = out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group)
-  assert.ok(rippers.includes('SubsPlease'), rippers.join(','))
-  assert.ok(!rippers.includes('HorribleSubs'), 'HS yields the slot to SP')
+ok('a dub-only or hardsubbed row takes no ripper role, unless the viewer wants dubbed audio', () => {
+  const mk = (group, title) => ({ title, parseObject: { release_group: group }, size: 1.4e9 })
+  const rows = () => [
+    mk('Golumpa', '[Golumpa] Show - 04 [English Dub] [FuniDub 1080p x264 AAC]'),
+    mk('Erai-raws', '[Erai-raws] Show - 04 [1080p][HardSub]'),
+    mk('Someone', '[Someone] Show - 04 [1080p]')
+  ]
+  assert.deepEqual(arrangeLadder(rows(), { topN: 5, fansubSlots: 0 }).filter((r) => r.ladderSection === 'ripper'), [])
+  const dub = arrangeLadder(rows(), { topN: 5, fansubSlots: 0, audioLanguage: 'eng' }).filter((r) => r.ladderSection === 'ripper')
+  assert.deepEqual(dub.map((r) => r.parseObject.release_group), ['Golumpa'])
+})
+
+ok('a ripper role nothing fits leaves its slot to the rest of the list', () => {
+  const mk = (group, title, size) => ({ title, parseObject: { release_group: group }, size })
+  const out = arrangeLadder([
+    mk('Someone', '[Someone] Show - 04 [1080p]', 1.4e9),
+    mk('SubsPlease', '[SubsPlease] Show - 04 (1080p)', 1.4e9),
+    mk('Anyone', '[Anyone] Show - 04 [1080p]', 300e6)
+  ], { topN: 5 })
+  assert.deepEqual(out.filter((r) => r.ladderSection === 'ripper').map((r) => r.parseObject.release_group), ['SubsPlease'])
+  assert.deepEqual(out.slice(1).map((r) => r.parseObject.release_group), ['Someone', 'Anyone'], 'a small no-standing release is not "small"')
 })
 
 ok('a learned HorribleSubs preference claims a SubsPlease row as recent', () => {
@@ -9896,8 +9923,9 @@ ok('a real fansub release reaches the head of a pool of re-encodes', () => {
   const head = arrangeLadder(pool, { topN: 10 }).slice(0, 10)
   assert.ok(head.some((r) => r.parseObject.release_group === 'Commie'), 'the fansub release is shown')
 
-  // Non-vacuous: with the section disabled it stays buried, which is the old behaviour.
-  const without = arrangeLadder(pool, { topN: 10, fansubSlots: 0 }).slice(0, 10)
+  // Non-vacuous: with the section disabled it stays buried, which is the old behaviour. The ripper roles are off too: Commie
+  // is the pool's only known group, so it would take the simulcast role there instead.
+  const without = arrangeLadder(pool, { topN: 10, fansubSlots: 0, ripperSlots: 0 }).slice(0, 10)
   assert.ok(!without.some((r) => r.parseObject.release_group === 'Commie'))
 })
 ok('the fansub list knows groups from re-encoders', () => {

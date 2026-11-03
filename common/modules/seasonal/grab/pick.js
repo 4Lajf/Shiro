@@ -16,6 +16,7 @@ import { sortEngineFromSettings, enrichResultScores, detectReleaseVersion, compa
 import { usenetDownloadReady } from './usenetReady.js'
 import { hydrateCuratedUnknownSizes } from './curatedSize.js'
 import { mergeByHash } from './mergeByHash.js'
+import { recordLineEpisodes, markLineRuns } from './lineCoverage.js'
 import { foldGroupFamily } from './groupFold.js'
 import { declaredSeasonFromMediaTitle, foldAlnum, partSplitFromTitles, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpan, stripSeasonWords } from './titleNormalize.js'
 import { scrapeSeederCounts } from './hydrateSeeders.js'
@@ -735,6 +736,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   const acceptTarget = rankingTarget(target)
   // Resolved once — it reads localStorage, and the comparator runs it per comparison.
   const groupPrefs = groupPreferencesFor(target, settings)
+  // Every parsed search row's episodes by group, so each accepted row knows whether its group carries the show
+  // (`lineCoverage.js`): filled while parsing, read by `screenAccepted`.
+  /** @type {Map<string, Set<number>>} */
+  const lineEpisodes = new Map()
 
   /**
    * @param {import('./types.js').NyaaItem[]} pool
@@ -758,6 +763,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
         skips.push({ status: 'skipped', reason: 'parse_failed', title: item.title, updatedAt: Date.now() })
         continue
       }
+      recordLineEpisodes(lineEpisodes, parsed, item)
 
       // Proof outside the name (`rowProof`: the release index proves a file of this torrent, or its file names spell the episode's own
       // title) admits a row its name refuses, as the target's episode; every filter below still runs, and such rows rank last.
@@ -940,6 +946,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     // over the whole pool, so the comparator itself stays a total order.
     markSupersededVersions(accepted)
     markOwnRevisions(accepted)
+    // Line coverage ranks above the group standing (owner rule "AutoGrab continuity first").
+    markLineRuns(accepted, lineEpisodes, target)
 
     // A continued-numbering reading its own group's line has already contradicted: that
     // group restarted this season at 01, so its `S2 - 14` is not this entry's episode 1.
@@ -1646,6 +1654,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     item,
     parsed,
     kind: best.kind,
+    // The pool's line coverage of this release (`lineCoverage.js`), so a re-rank of pick results (`rankRow`) keeps it.
+    ...(Number.isFinite(best.lineRun) ? { lineRun: best.lineRun } : {}),
     event: /** @type {import('./types.js').GrabEvent} */ ({
       anilistId: target.anilistId,
       episode: target.nextEpisode,
