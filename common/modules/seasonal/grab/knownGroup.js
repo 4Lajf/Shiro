@@ -20,15 +20,13 @@
 import { isFansubGroup } from './fansubTier.js'
 
 /**
- * Rippers guaranteed a slot when present, folded as `foldGroupName` folds. Erai alone is a
- * hard guarantee; SubsPlease shares a slot with HorribleSubs (its predecessor until Oct 2020).
+ * Named simulcast rippers, folded as `foldGroupName` folds: known for the standing. They once
+ * held named slots in the modal's ripper section; that section now picks by role from the pool
+ * (`arrangeLadder`, variety.js, owner 2026-11-02), so these names decide only the standing.
  */
 export const GUARANTEED_RIPPERS = Object.freeze(['erairaws'])
 
-/**
- * Ripper preference ladders: the first name present claims the slot, the rest do not.
- * SubsPlease / HorribleSubs and ASW / EMBER each occupy one viewer position.
- */
+/** The rippers' successor pairs (SubsPlease after HorribleSubs, ASW beside EMBER), known like the above. */
 export const RIPPER_ALTERNATES = Object.freeze([
   Object.freeze(['subsplease', 'horriblesubs']),
   Object.freeze(['asw', 'ember'])

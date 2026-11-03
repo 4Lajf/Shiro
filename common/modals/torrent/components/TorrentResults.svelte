@@ -383,7 +383,9 @@
         lastGroup: rank.lastPlayedGroup,
         // Section 2. Alive is part of the predicate, not an afterthought — a curated pick
         // nobody is seeding is a recommendation the list cannot honour.
-        curated: (r) => !!r.seadex && aliveRank(r) > 0
+        curated: (r) => !!r.seadex && aliveRank(r) > 0,
+        // The ripper roles leave dub-only rows out unless the viewer's audio language is a dub.
+        audioLanguage: settings.value?.audioLanguage || 'jpn'
       })
       : sorted
 

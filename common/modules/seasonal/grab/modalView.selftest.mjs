@@ -70,7 +70,7 @@ ok('the standing: known > named > no name, and SeaDex / last played still lead i
   const big = scored(row('Erai-raws', 'Show - 04 [1080p]', 1.4 * GIB))
   assert.equal(compareModalCandidates(tiny, big, rankOpts), compareReleaseCandidates(tiny, big, rankOpts))
 })
-ok('the ladder and the standing share one ripper list', () => {
+ok('the named simulcast rippers stand as known', () => {
   assert.deepEqual([...GUARANTEED_RIPPERS], ['erairaws'])
   assert.deepEqual(RIPPER_ALTERNATES.map((a) => [...a]), [['subsplease', 'horriblesubs'], ['asw', 'ember']])
   for (const g of ['SubsPlease', 'HorribleSubs', 'ASW', 'EMBER']) assert.ok(isKnownGroup(g), g)

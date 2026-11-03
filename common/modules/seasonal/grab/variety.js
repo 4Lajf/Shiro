@@ -23,13 +23,15 @@ import { isFansubGroup } from './fansubTier.js'
 // No imports of its own either, so the selftest can still load this file under plain Node.
 import { foldAlnum } from './titleNormalize.js'
 import { foldGroupFamily } from './groupFold.js'
-import { GUARANTEED_RIPPERS, RIPPER_ALTERNATES } from './knownGroup.js'
+import { isKnownGroup } from './knownGroup.js'
+// Imports only `releaseQuality.js`.
+import { subtitleLanguages, streamingService, isDubOnlyRelease, isHardsubRelease } from './viewingFactors.js'
 
 /**
  * The most leading slots the ladder's sections may claim. Beyond them, pure comparator order.
  *
  * Twenty (owner: "head may be up to 20"). The sections are chosen by *identity* (the release
- * last selected, SeaDex, fansubs, the disc pair, the named rippers), and on a
+ * last selected, SeaDex, fansubs, the disc pair, the ripper roles), and on a
  * recent-but-finished popular show those populations all exist at once.
  */
 export const VARIETY_TOP_N = 20
@@ -58,22 +60,13 @@ export const BD_LEAD_SLOTS = 2
 export const FANSUB_SLOTS = 3
 
 /**
- * Slots reserved for the named simulcast rippers.
- *
- * Two guaranteed names plus one alternate, so three. The section collapses to zero on any
- * pre-2016 show, which is what makes a promise this large affordable.
+ * Slots for the rippers' section: one per role in `RIPPER_ROLES`, decided from the pool rather than by group name.
+ * A role nothing in the pool fits leaves its slot to the rest of the list.
  */
-export const RIPPER_SLOTS = 3
+export const RIPPER_SLOTS = 4
 
-/*
- * The named simulcast rippers (`GUARANTEED_RIPPERS`, `RIPPER_ALTERNATES`) live in
- * `knownGroup.js`: they are also what makes a group "known" in the standing order above the
- * score, and one list cannot drift from itself.
- *
- * Not a quality ranking — these are the names a viewer following a currently-airing show
- * looks for by reflex, and the list should answer "is it up from the usual place yet?"
- * without being searched.
- */
+/** The ripper section's roles, in claiming order (see section 5 of `arrangeLadder`). */
+export const RIPPER_ROLES = Object.freeze(['simulcast', 'languages', 'small', 'only here'])
 
 /** Source classes the disc section pins. */
 const DISC_SOURCES = new Set(['bd', 'remux'])
@@ -516,7 +509,7 @@ export function dedupeByIdentity (rows) {
  * | 2 | seadex   | 0–n   | curated rows, alive only                                     |
  * | 3 | fansub   | 0–3   | `isFansubGroup`; distinct profiles first, then best score    |
  * | 4 | disc     | 0–2   | two disc rows of different category (remux/encode, codec, size) |
- * | 5 | ripper   | 0–3   | the named simulcast rippers                                  |
+ * | 5 | ripper   | 0–4   | one row per ripper role: simulcast, languages, small, only here |
  * | 6 | (none)   | rest  | plain comparator order                                       |
  *
  * **A claimed row is removed from the pool and cannot be claimed again.** That is what makes
@@ -533,7 +526,7 @@ export function dedupeByIdentity (rows) {
  * closes at the front.
  *
  * @param {any[]} ranked already sorted best-first
- * @param {{ lastGroup?: string, recent?: (candidate: any) => boolean, curated?: (candidate: any) => boolean, topN?: number, bdLead?: number, fansubSlots?: number, ripperSlots?: number, episodeMinutes?: number | null }} [opts]
+ * @param {{ lastGroup?: string, recent?: (candidate: any) => boolean, curated?: (candidate: any) => boolean, topN?: number, bdLead?: number, fansubSlots?: number, ripperSlots?: number, episodeMinutes?: number | null, audioLanguage?: string }} [opts]
  * @returns {any[]}
  */
 export function arrangeLadder (ranked, opts = {}) {
@@ -708,31 +701,83 @@ export function arrangeLadder (ranked, opts = {}) {
   }
 
   /**
-   * Section 5 — the named simulcast rippers.
+   * Section 5 — the rippers, one row per role (`RIPPER_ROLES`), decided from the pool, never by group name.
    *
-   * These are the groups a viewer following a currently-airing show recognises by name, and
-   * "is it out from the usual place yet?" is a question the list should answer without being
-   * searched. Guaranteed *if present, and alive* — they are simulcast rippers and simply do
-   * not exist for a pre-2016 show, which is why this section collapses to zero on the back
-   * catalogue and why the head can afford to promise it three slots.
-   *
-   * The alternates are a preference ladder, not two guarantees: ASW and EMBER occupy the
-   * same position for the same viewer, so one slot goes to whichever is present, preferring
-   * ASW.
+   * Owner 2026-11-02: "it should contain also diversity like ASW for small re-encodes, erai-raws for more languages than
+   * just english (multi-sub), subsplease for predictability and everything in between like VARYG for releases that are no
+   * where else". A ripper row is a release of a named group that is not a disc source and holds a playable episode; each
+   * role takes the best-ranked row that fits it from a group the section has not shown yet:
+   * - simulcast: the known group with the most rows here, preferring the untouched stream's size band (the standard one);
+   * - languages: the most subtitle languages, at least three or a stated multi-sub;
+   * - small: a known group's re-encode in the lowest size band below standard;
+   * - only here: a streaming source, or a single stated episode, that no other ripper row has.
+   * A role nothing fits leaves its slot to section 6. Modal only: AutoGrab picks by the comparator alone.
+   * Hardsubbed rows take no role, nor do dub-only rows unless the viewer's audio language is not Japanese (`opts.audioLanguage`):
+   * measured on 382 recorded pools, an English-dub row otherwise took the simulcast or small role.
    */
+  const dubsWanted = !!opts.audioLanguage && opts.audioLanguage !== 'jpn'
+  const ripperRow = (c) => !factsFor(c).disc && factsFor(c).identifiable && factsFor(c).group !== '' &&
+    !isHardsubRelease(c?.title) && (dubsWanted || !isDubOnlyRelease(c?.title, c?.parseObject || null))
+  const ripperGroups = new Set()
   let rippersTaken = 0
-  const claimRipper = (key) => {
-    if (rippersTaken >= ripperSlots || arranged.length >= slots) return false
-    const i = firstFree((c) => factsFor(c).group === key)
-    if (i < 0) return false
+  const claimRole = (role, want, better = null) => {
+    if (rippersTaken >= ripperSlots || arranged.length >= slots) return
+    const fits = (c, idx) => !taken.has(idx) && ripperRow(c) && !ripperGroups.has(factsFor(c).group) && want(c)
+    let i = -1
+    pool.forEach((c, idx) => { if (fits(c, idx) && (i < 0 || (better && better(c, pool[i]) < 0))) i = idx })
+    if (i < 0) return
+    ripperGroups.add(factsFor(pool[i]).group)
     claim(pool[i], i, 'ripper')
+    pool[i].ladderRole = role
     rippersTaken++
-    return true
   }
-  for (const key of GUARANTEED_RIPPERS) claimRipper(key)
-  for (const alternates of RIPPER_ALTERNATES) {
-    for (const key of alternates) if (claimRipper(key)) break
+  const ripperFacts = new Map()
+  const ripperFactsFor = (c) => {
+    let f = ripperFacts.get(c)
+    if (!f) {
+      const subs = subtitleLanguages(c?.title)
+      const parsed = c?.parseObject || c?.parsed || null
+      const episode = String(parsed?.episode_number ?? parsed?.episodeNumber ?? '')
+      f = {
+        known: isKnownGroup(c?.parseObject?.release_group ?? c?.parsed?.releaseGroup ?? c?.releaseGroup ?? ''),
+        band: sizeBand(bytesPerEpisode(c), episodeMinutes),
+        languages: subs.codes.size || (subs.multi ? 3 : 0),
+        service: streamingService(c?.title),
+        // `04` and `4` are one episode.
+        episode: /^\d+(?:\.\d+)?$/.test(episode) ? String(Number(episode)) : ''
+      }
+      ripperFacts.set(c, f)
+    }
+    return f
   }
+  const ripperPool = pool.filter((c, idx) => !taken.has(idx) && ripperRow(c))
+  const rowsOfGroup = new Map()
+  for (const c of ripperPool) if (ripperFactsFor(c).known) rowsOfGroup.set(factsFor(c).group, (rowsOfGroup.get(factsFor(c).group) || 0) + 1)
+  const standardKnown = ripperPool.some((c) => ripperFactsFor(c).known && ripperFactsFor(c).band === 'standard')
+  claimRole('simulcast', (c) => ripperFactsFor(c).known && (!standardKnown || ripperFactsFor(c).band === 'standard'),
+    (a, b) => (rowsOfGroup.get(factsFor(b).group) || 0) - (rowsOfGroup.get(factsFor(a).group) || 0))
+  claimRole('languages', (c) => ripperFactsFor(c).languages >= 3, (a, b) => ripperFactsFor(b).languages - ripperFactsFor(a).languages)
+  const smallBands = SIZE_BAND_NAMES.slice(0, SIZE_BAND_NAMES.indexOf('standard'))
+  claimRole('small', (c) => ripperFactsFor(c).known && smallBands.includes(ripperFactsFor(c).band),
+    (a, b) => SIZE_BAND_NAMES.indexOf(ripperFactsFor(a).band) - SIZE_BAND_NAMES.indexOf(ripperFactsFor(b).band))
+  const groupsWith = (key) => {
+    const seen = new Map()
+    for (const c of ripperPool) {
+      const v = ripperFactsFor(c)[key]
+      if (!v) continue
+      if (!seen.has(v)) seen.set(v, new Set())
+      seen.get(v).add(factsFor(c).group)
+    }
+    return seen
+  }
+  const ripperGroupCount = new Set(ripperPool.map((c) => factsFor(c).group)).size
+  const services = groupsWith('service')
+  const episodes = groupsWith('episode')
+  const onlyHere = (c) => [['service', services], ['episode', episodes]].some(([key, seen]) => {
+    const v = ripperFactsFor(c)[key]
+    return v && seen.get(v).size === 1 && ripperGroupCount > 1
+  })
+  claimRole('only here', onlyHere)
 
   // 6. Everything else, in the comparator's order. Unbadged — the absence is the signal.
   const rest = pool.filter((_, idx) => !taken.has(idx))
