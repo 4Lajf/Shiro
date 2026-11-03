@@ -149,18 +149,18 @@
     >
       <svelte:component this={open ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
       <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {downloading} downloading{#if seeding} &middot; {seeding} seeding{/if}
+        {downloading} downloading{seeding ? ` · ${seeding} seeding` : ''}
       </span>
     </button>
     <div class='drawer-panel' class:open aria-hidden={!open}>
       <div class='drawer-panel-inner'>
         <div class='drawer-body overflow-y-auto overflow-x-hidden px-20 pb-20' bind:this={containerEl}>
-          <div class='toolbar d-flex align-items-center mb-15 flex-wrap'>
+          <div class='toolbar d-flex align-items-center mb-10 flex-wrap'>
             <div class='input-group wm-600 flex-1'>
               <Search size='2.2rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
               <input
                 type='search'
-                class='form-control bg-dark-very-light pl-40 rounded-1 h-40 text-truncate'
+                class='form-control bg-dark-very-light pl-40 rounded-1 filter-input text-truncate'
                 autocomplete='off'
                 spellcheck='false'
                 data-option='search'
@@ -279,15 +279,17 @@
   .toolbar {
     gap: 0.75rem;
   }
+  .filter-input {
+    height: 3.2rem;
+  }
   .toolbar-actions {
     gap: 0.75rem;
   }
   .toolbar-btn {
     box-sizing: border-box;
-    width: 13.5rem;
-    height: 3.6rem;
+    height: 3.2rem;
     margin: 0;
-    padding: 0 0.85rem;
+    padding: 0 1rem;
     border: 0.1rem solid rgba(255, 255, 255, 0.12);
     border-radius: 0.55rem;
     background: rgba(255, 255, 255, 0.05);
