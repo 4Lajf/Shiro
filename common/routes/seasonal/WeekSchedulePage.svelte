@@ -1,7 +1,8 @@
 <script>
-  import { onMount, onDestroy } from 'svelte'
-  import { ChevronLeft, ChevronRight, RefreshCw, Eye, EyeOff, Hourglass } from 'lucide-svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
+  import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import { status } from '@/modules/networking.js'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
   import {
@@ -11,14 +12,23 @@
     weekError,
     weekListMode,
     refreshWeekSchedule,
-    cycleWeekListMode,
     shiftWeek,
     goToThisWeek
   } from '@/modules/seasonal/scheduleStores.js'
+  import { startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
+
+  /** The list filter as tabs, all three in view (was one button cycling through them). */
+  const LIST_MODES = [
+    { id: 'show', label: 'My anime' },
+    { id: 'hide', label: 'Not on my list' },
+    { id: 'all', label: 'All' }
+  ]
 
   let refreshing = false
   let nowMs = Date.now()
   let nowTimer
+  /** @type {HTMLElement} */
+  let frame
 
   onMount(() => {
     weekListMode.value = Helper.isAuthorized() ? 'show' : 'all'
@@ -37,118 +47,178 @@
     }
   }
 
-  $: modeLabel = $weekListMode === 'show' ? 'My anime' : $weekListMode === 'hide' ? 'Hide my anime' : 'Show all'
-  $: ModeIcon = $weekListMode === 'show' ? Hourglass : $weekListMode === 'hide' ? EyeOff : Eye
+  function selectMode (mode) {
+    if (mode === $weekListMode) return
+    refreshWeekSchedule({ force: true, listMode: mode })
+  }
+
+  // A narrow window scrolls the week sideways: bring today's column into view when the week loads.
+  $: if (frame && $weekColumns.length) revealToday()
+  async function revealToday () {
+    await tick()
+    const today = frame?.querySelector('.week-col.today')
+    if (today && frame.scrollWidth > frame.clientWidth) today.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }
+
+  $: loading = refreshing || $weekStatus === 'loading'
+  $: isThisWeek = $weekStart && startOfWeekMonday(nowMs).getTime() === $weekStart.getTime()
+  $: emptyWeek = $weekStatus === 'ready' && $weekColumns.every(column => !column.entries.length)
 
   $: weekLabel = (() => {
     const start = $weekStart
     if (!start) return ''
     const end = new Date(start)
     end.setDate(end.getDate() + 6)
-    const a = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-    const b = end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-    return `${a} – ${b}`
+    const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    // "Nov 2 – 8, 2026": the range format drops what both ends share.
+    if (format.formatRange) return format.formatRange(start, end)
+    return `${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${format.format(end)}`
   })()
 </script>
 
-<div class="h-full w-full overflow-y-scroll root overflow-x-hidden week-schedule">
-  <div class="d-flex align-items-center justify-content-between px-20 pt-20 pb-10 flex-wrap">
-    <div class="d-flex align-items-center">
-      <h2 class="m-0 font-weight-semi-bold font-size-24 mr-15">Schedule</h2>
-      <span class="text-muted font-size-14">{weekLabel}</span>
-    </div>
-    <div class="d-flex align-items-center">
+<div class='root week-schedule bg-dark d-flex flex-column h-full w-full overflow-hidden'>
+  <!-- One toolbar row, as on the Library: title, list tabs, then the week and its arrows. -->
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+    <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Schedule</h2>
+    <div class='tabs-slot flex-1 mw-0'>
       {#if Helper.isAuthorized()}
-        <button
-          type="button"
-          class="btn btn-sm mr-10 d-flex align-items-center"
-          class:btn-primary={$weekListMode === 'show'}
-          class:text-primary={$weekListMode === 'hide'}
-          class:btn-link={$weekListMode !== 'show'}
-          class:text-muted={$weekListMode === 'all'}
-          use:click={cycleWeekListMode}
-        >
-          <svelte:component this={ModeIcon} size="1.5rem" class="mr-5" />
-          {modeLabel}
-        </button>
+        <div class='mode-tabs d-flex flex-nowrap align-items-center' role='tablist'>
+          {#each LIST_MODES as mode (mode.id)}
+            <button
+              type='button'
+              role='tab'
+              class='form-control control pointer text-nowrap mode-tab'
+              class:bg-dark-very-light={$weekListMode !== mode.id}
+              class:active={$weekListMode === mode.id}
+              aria-selected={$weekListMode === mode.id}
+              on:click={() => selectMode(mode.id)}
+            >{mode.label}</button>
+          {/each}
+        </div>
       {/if}
-      <button type="button" class="btn btn-square btn-link text-muted p-5" use:click={() => shiftWeek(-1)}>
-        <ChevronLeft size="2rem" />
+    </div>
+    <div class='week-nav d-flex align-items-center flex-shrink-0'>
+      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Previous week' use:click={() => shiftWeek(-1)}>
+        <ChevronLeft size='1.8rem' />
       </button>
-      <button type="button" class="btn btn-sm btn-link text-muted px-5" use:click={goToThisWeek}>Today</button>
-      <button type="button" class="btn btn-square btn-link text-muted p-5" use:click={() => shiftWeek(1)}>
-        <ChevronRight size="2rem" />
+      <span class='week-label text-nowrap'>{weekLabel}</span>
+      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Next week' use:click={() => shiftWeek(1)}>
+        <ChevronRight size='1.8rem' />
       </button>
-      <button
-        type="button"
-        class="btn btn-square btn-link text-muted p-5 ml-5"
-        use:click={refresh}
-        disabled={refreshing || $weekStatus === 'loading'}
-      >
-        <RefreshCw size="1.8rem" class={refreshing || $weekStatus === 'loading' ? 'spin' : ''} />
+      <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={goToThisWeek}>Today</button>
+      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Refresh' use:click={refresh} disabled={loading}>
+        <RefreshCw size='1.6rem' class={loading ? 'spin' : ''} />
       </button>
     </div>
   </div>
 
-  <div class="px-15 pb-100">
+  <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
     {#if $weekStatus === 'loading' && !$weekColumns.length}
-      <div class="text-muted py-40 text-center">Loading week schedule…</div>
+      <div class='text-muted py-40 text-center'>Loading the week&hellip;</div>
     {:else if $weekStatus === 'error'}
-      <div class="list-error py-40 text-center px-10">
-        <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load schedule</div>
-        <div class="text-muted font-size-14 mb-15">
-          {$weekError || ''}
-        </div>
-        <button
-          type="button"
-          class="btn btn-primary"
-          use:click={refresh}
-          disabled={refreshing || $weekStatus === 'loading'}
-        >
-          Try again
-        </button>
+      <div class='py-40 text-center px-10'>
+        <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
+        {#if $weekError}<div class='text-muted font-size-14 mb-15'>{$weekError}</div>{/if}
+        <button type='button' class='btn btn-primary' use:click={refresh} disabled={loading}>Try again</button>
       </div>
     {:else if $weekListMode === 'show' && !Helper.isAuthorized()}
-      <div class="text-muted py-40 text-center">Sign in to see your list schedule, or switch to Show all.</div>
+      <div class='text-muted py-40 text-center'>Sign in to see your list's schedule.</div>
     {:else}
-      <div class="week-grid d-flex flex-row">
-        {#each $weekColumns as column (column.dayKey)}
-          <WeekColumn {column} {nowMs} />
-        {/each}
+      <!-- The Library's framed table: one border, a sticky shaded head, the days as columns down to the bottom. -->
+      <div class='week-frame flex-1 min-h-0' class:loading bind:this={frame}>
+        <div class='week-grid'>
+          {#each $weekColumns as column (column.dayKey)}
+            <WeekColumn {column} {nowMs} />
+          {/each}
+        </div>
+        {#if emptyWeek}
+          <div class='week-empty text-muted'>Nothing airing this week.</div>
+        {/if}
       </div>
     {/if}
   </div>
 </div>
 
 <style>
-  .pb-100 {
-    padding-bottom: 10rem;
+  .toolbar {
+    gap: 1.6rem;
   }
-  .mr-15 {
-    margin-right: 1.5rem;
+  .min-h-0 {
+    min-height: 0;
   }
-  .mr-10 {
-    margin-right: 1rem;
+  /* The Library's status tabs (torrent modal .section-tab): a narrow window scrolls them rather than adding a row. */
+  .mode-tabs {
+    gap: 0.4rem;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .mr-5 {
-    margin-right: 0.5rem;
+  .mode-tabs::-webkit-scrollbar {
+    display: none;
   }
-  .ml-5 {
-    margin-left: 0.5rem;
+  .mode-tab {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    flex-shrink: 0;
+    padding: 0 1.4rem;
+  }
+  /* A plain lighter fill, no underline (owner 2026-11-02: plain highlights only). */
+  .mode-tab.active {
+    background: var(--gray-color-light);
+    color: #fff;
+  }
+  .week-nav {
+    gap: 0.4rem;
+  }
+  .icon-control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    aspect-ratio: 1;
+    padding: 0;
+  }
+  .today-btn {
+    width: auto;
+    padding: 0 1.4rem;
+  }
+  /* Already on this week: the button stays, quieter. */
+  .today-btn.current {
+    opacity: 0.55;
+  }
+  .week-label {
+    min-width: 12rem;
+    padding: 0 0.6rem;
+    text-align: center;
+    font-size: 1.4rem;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .week-frame {
+    position: relative;
+    overflow: auto;
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
+    transition: opacity 0.15s ease;
+  }
+  /* Switching weeks or lists keeps the old week on screen, dimmed, until the new one arrives. */
+  .week-frame.loading {
+    opacity: 0.5;
   }
   .week-grid {
-    min-height: 40rem;
-    align-items: stretch;
-    gap: 0.25rem;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(16rem, 1fr));
+    min-height: 100%;
   }
-  @media (max-width: 1280px) {
-    .week-grid {
-      overflow-x: auto;
-      padding-bottom: 0.5rem;
-    }
-    .week-grid :global(.week-col) {
-      flex: 0 0 18.5rem;
-    }
+  .week-empty {
+    position: absolute;
+    top: 8rem;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 1.4rem;
+    pointer-events: none;
   }
   :global(.spin) {
     animation: week-spin 1s linear infinite;

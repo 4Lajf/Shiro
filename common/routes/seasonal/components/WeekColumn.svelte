@@ -9,70 +9,85 @@
   /** Split entries into before/after now for placing the marker */
   $: before = showNow ? column.entries.filter((e) => e.airsAtMs <= nowMs) : column.entries
   $: after = showNow ? column.entries.filter((e) => e.airsAtMs > nowMs) : []
+  $: nowClock = new Date(nowMs).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 </script>
 
-<div class="week-col d-flex flex-column">
-  <header class="col-head text-center pb-10 mb-5">
-    <div class="label font-weight-bold" class:text-primary={column.isToday}>{column.label}</div>
-    <div class="date text-muted font-size-12">{column.dateLabel}</div>
+<!-- One column of the framed week table: a sticky shaded head (as the Library's), the day's entries below. An empty
+     day stays empty: the date above it already says which day it is. -->
+<div class='week-col d-flex flex-column' class:today={column.isToday}>
+  <header class='col-head'>
+    <span class='label'>{column.label}</span>
+    <span class='date'>{column.dateLabel}</span>
   </header>
 
-  <div class="col-body flex-grow-1 position-relative">
-    {#if column.entries.length === 0}
-      <div class="empty text-muted font-size-12 text-center py-20">Nothing scheduled</div>
-    {:else}
-      {#each before as entry (entry.id)}
-        <WeekEntry {entry} />
-      {/each}
-      {#if showNow}
-        <div class="now-marker d-flex align-items-center my-5" aria-hidden="true">
-          <span class="now-dot"></span>
-          <span class="now-line flex-grow-1"></span>
-          <span class="now-label font-size-10 text-danger font-weight-bold ml-5">NOW</span>
-        </div>
-      {/if}
-      {#each after as entry (entry.id)}
-        <WeekEntry {entry} />
-      {/each}
+  <div class='col-body flex-grow-1'>
+    {#each before as entry (entry.id)}
+      <WeekEntry {entry} {nowMs} />
+    {/each}
+    {#if showNow}
+      <div class='now-marker d-flex align-items-center' aria-hidden='true'>
+        <span class='now-dot'></span>
+        <span class='now-line flex-grow-1'></span>
+        <span class='now-clock'>{nowClock}</span>
+      </div>
     {/if}
+    {#each after as entry (entry.id)}
+      <WeekEntry {entry} {nowMs} />
+    {/each}
   </div>
 </div>
 
 <style>
   .week-col {
     min-width: 0;
-    flex: 1 1 0;
-    border-right: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 0.35rem 0.75rem 0.75rem;
-    overflow: visible;
+    border-right: 0.1rem solid hsla(0, 0%, 100%, 0.05);
   }
   .week-col:last-child {
     border-right: none;
   }
-  .label {
-    font-size: 1.55rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-  .date {
-    font-size: 1.25rem !important;
-    margin-top: 0.15rem;
+  /* Today: a plain lighter fill, no coloured text or bar (owner 2026-11-02: plain highlights only). */
+  .week-col.today {
+    background: hsla(0, 0%, 100%, 0.025);
   }
   .col-head {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    margin-bottom: 0.9rem !important;
-    padding-bottom: 0.75rem !important;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    padding: 0.7rem 1rem;
+    /* Opaque: the entries scroll under it. */
+    background: var(--dark-color-light);
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    white-space: nowrap;
+  }
+  .label {
+    font-size: 1.3rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.75);
+  }
+  .date {
+    font-size: 1.2rem;
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .today .col-head {
+    background: var(--gray-color-light);
+  }
+  .today .label,
+  .today .date {
+    color: #fff;
   }
   .col-body {
-    padding-top: 0.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.4rem;
     min-width: 0;
-    overflow: visible;
-  }
-  .empty {
-    font-size: 1.25rem !important;
-    opacity: 0.7;
   }
   .now-marker {
+    margin: 0.3rem 0.2rem;
+    gap: 0.4rem;
     pointer-events: none;
   }
   .now-dot {
@@ -83,16 +98,14 @@
     flex-shrink: 0;
   }
   .now-line {
-    height: 1px;
+    height: 0.1rem;
     background: var(--danger-color, #e5204c);
-    margin-left: 0.35rem;
     opacity: 0.85;
   }
-  .ml-5 {
-    margin-left: 0.5rem;
-  }
-  .my-5 {
-    margin-top: 0.5rem;
-    margin-bottom: 0.5rem;
+  .now-clock {
+    font-size: 1.05rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--danger-color, #e5204c);
   }
 </style>

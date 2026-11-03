@@ -33,8 +33,12 @@
 </SceneShell>
 
 <style>
+  /* The schedule page's framed grid (WeekSchedulePage .week-grid). */
   .week-row {
-    min-width: 90rem;
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(16rem, 1fr));
     min-height: 100%;
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
   }
 </style>

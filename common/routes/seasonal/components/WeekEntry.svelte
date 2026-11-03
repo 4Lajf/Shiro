@@ -1,29 +1,17 @@
 <script>
   import { click } from '@/modules/lib/click.js'
   import { openAnimeDetails, playMissedEpisode } from '@/modules/seasonal/hooks.js'
-  import { getAiringInfo } from '@/modules/anime/anime.js'
-  import { onMount, onDestroy } from 'svelte'
+  import { countdown } from '@/modules/util.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import SmartImage from '@/components/visual/SmartImage.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
 
   /** @type {import('@/modules/seasonal/types.js').ScheduleEntry} */
   export let entry
-  export let compact = false
+  /** The page's clock, ticking every 30 s: one timer for the whole week instead of one per entry. */
+  export let nowMs = Date.now()
 
-  let countdown = ''
-  let timer
-
-  function refreshCountdown () {
-    const info = getAiringInfo({ time: new Date(entry.airsAtMs), episode: `Episode ${entry.episode} {suffix}` })
-    countdown = info ? `${info.episode.replace(/^Episode\s+/, 'EP ')} ${info.time}` : ''
-  }
-
-  onMount(() => {
-    refreshCountdown()
-    timer = setInterval(refreshCountdown, 30_000)
-    timer.unref?.()
-  })
-  onDestroy(() => clearInterval(timer))
+  const DAY_MS = 24 * 60 * 60 * 1000
 
   function onPlay () {
     const notYet = entry.airsAtMs > Date.now()
@@ -53,164 +41,143 @@
     else openAnimeDetails(entry.media)
   }
 
-  $: past = entry.airsAtMs < Date.now()
+  $: past = entry.airsAtMs <= nowMs
+  $: total = entry.media?.episodes || null
+  $: watched = entry.onList && entry.progress >= entry.episode
+  // The clock already says when; a countdown only adds something for the next day.
+  $: soon = !past && entry.airsAtMs - nowMs < DAY_MS ? `in ${countdown((entry.airsAtMs - nowMs) / 1000)}` : ''
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
 <button
-  type="button"
-  class="week-entry w-full text-left pointer"
-  class:compact
-  class:past
+  type='button'
+  class='week-entry w-full text-left pointer'
+  class:done={past && (watched || !entry.onList)}
   use:click={onPlay}
   on:contextmenu={onDetails}
 >
-  {#if !compact}
-    {#if entry.cover}
-      <img class="cover" src={entry.cover} alt="" loading="lazy" />
-    {:else}
-      <div class="cover cover-empty" aria-hidden="true"></div>
-    {/if}
-  {/if}
-  <div class="body">
-    <div class="meta">
-      <span class="clock">{entry.clock}</span>
-      <span class="ep">EP {entry.episode}</span>
+  <div class='poster-ct flex-shrink-0'>
+    <SmartImage
+      class='cover-img d-inline-block rounded w-full h-full'
+      color={entry.media?.coverImage?.color || 'var(--tertiary-color)'}
+      images={[entry.cover, './no_image_cover.jpg']}
+    />
+  </div>
+  <div class='body'>
+    <div class='meta'>
+      <span class='clock'>{entry.clock}</span>
+      <span class='ep'>Ep {entry.episode}{#if total}<span class='total'> / {total}</span>{/if}</span>
     </div>
-    <div class="title">{entry.title}</div>
-    {#if countdown && !compact}
-      <div class="countdown">{countdown}</div>
+    <div class='title'>{entry.title}</div>
+    {#if watched}
+      <span class='chip chip-watched rounded'>Watched</span>
+    {:else if soon}
+      <div class='soon'>{soon}</div>
     {/if}
   </div>
 </button>
 
 <style>
+  /* A Library row folded into a day column: thumbnail, dense text, a plain lighter fill on hover. */
   .week-entry {
-    position: relative;
     display: flex;
-    align-items: stretch;
-    gap: 1rem;
+    align-items: flex-start;
+    gap: 0.9rem;
     width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-    margin: 0 0 0.85rem;
-    padding: 0.85rem;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 0.65rem;
-    background: rgba(28, 30, 38, 0.95);
-    box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.06) inset,
-      0 4px 16px rgba(0, 0, 0, 0.4);
+    min-width: 0;
+    padding: 0.6rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
     color: inherit;
-    cursor: pointer;
-    overflow: visible;
-    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    outline: none;
+    transition: background 0.12s ease, opacity 0.12s ease;
   }
   .week-entry:hover {
-    z-index: 2;
-    background: rgba(40, 44, 56, 0.98);
-    border-color: rgba(255, 255, 255, 0.28);
-    box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.08) inset,
-      0 8px 22px rgba(0, 0, 0, 0.5);
-    transform: translateY(-2px);
+    background: hsla(0, 0%, 100%, 0.05);
   }
-  .week-entry:hover .cover {
-    transform: scale(1.04);
+  /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
+  .week-entry:focus-visible {
+    background: hsla(0, 0%, 100%, 0.07);
   }
-  .week-entry:hover .title {
-    color: #fff;
+  /* Aired and nothing left to do: watched, or not on the list. */
+  .week-entry.done {
+    opacity: 0.55;
   }
-  .week-entry.past {
-    opacity: 0.58;
-  }
-  .week-entry.past:hover {
+  .week-entry.done:hover {
     opacity: 0.9;
   }
-  .week-entry.compact {
-    padding: 0.45rem 0.55rem;
-    margin-bottom: 0;
-    gap: 0.55rem;
-    box-shadow: none;
+  .poster-ct {
+    width: 3.8rem;
+    border-radius: 0.3rem;
+    overflow: hidden;
   }
-
-  .cover {
-    flex: 0 0 auto;
-    width: 7.2rem;
-    height: 10.2rem;
-    border-radius: 0.45rem;
+  .poster-ct :global(img) {
+    aspect-ratio: 152 / 220;
     object-fit: cover;
-    background: rgba(255, 255, 255, 0.06);
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
-    transition: transform 0.15s ease;
-  }
-  .cover-empty {
     display: block;
+    pointer-events: none;
+    transition: transform 0.18s ease;
   }
-
+  /* The home page's hover: the poster zooms, nothing pops up. */
+  .week-entry:hover .poster-ct :global(img) {
+    transform: scale(1.08);
+  }
   .body {
     flex: 1 1 0;
     min-width: 0;
-    max-width: 100%;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    align-items: flex-start;
+    gap: 0.25rem;
   }
-
   .meta {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-bottom: 0.45rem;
-  }
-
-  .clock {
-    font-size: 1.55rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: 0.02em;
-    color: #fff;
-    line-height: 1.2;
-  }
-
-  .ep {
-    flex-shrink: 0;
+    align-items: baseline;
+    gap: 0.6rem;
     font-size: 1.2rem;
-    font-weight: 700;
-    line-height: 1.25;
-    padding: 0.15rem 0.5rem;
-    border-radius: 0.35rem;
-    color: rgba(255, 255, 255, 0.75);
-    background: rgba(0, 0, 0, 0.45);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    line-height: 1.2;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
-
+  .clock {
+    font-weight: 600;
+    color: #fff;
+  }
+  .ep {
+    color: rgba(255, 255, 255, 0.6);
+  }
+  .total {
+    color: rgba(255, 255, 255, 0.4);
+  }
   .title {
-    flex: 1 1 auto;
-    min-width: 0;
     max-width: 100%;
-    font-size: 1.55rem;
-    font-weight: 700;
-    line-height: 1.28;
-    color: rgba(255, 255, 255, 0.96);
+    font-size: 1.3rem;
+    font-weight: 600;
+    line-height: 1.25;
+    color: #fff;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
     overflow: hidden;
-    word-break: break-word;
     overflow-wrap: anywhere;
-    hyphens: auto;
   }
-
-  .countdown {
-    margin-top: 0.5rem;
-    font-size: 1.2rem;
-    line-height: 1.25;
-    color: rgba(255, 255, 255, 0.48);
+  .soon {
+    font-size: 1.15rem;
+    line-height: 1.2;
+    color: rgba(255, 255, 255, 0.5);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
   }
+  /* The Library's episode chips (torrent modal TorrentCard .chip): a soft fill of its colour, a light tint as text. */
+  .chip {
+    margin-top: 0.1rem;
+    padding: 0.3rem 0.6rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+  }
+  .chip-watched { --chip: var(--current-color, #3DB4F2); }
 </style>
