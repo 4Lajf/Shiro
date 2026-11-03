@@ -685,8 +685,11 @@ export function spanHoldsOtherWork (r, target) {
 
 const STATED_FILM_COUNT = /\b(?:movies?|films?)\s*0*\d+\s*(?:-|~|–|&|to)\s*0*\d+|\b\d+\s*(?:movies|films)\b/i
 
-/** A pack's title naming more than one part: seasons together, a complete series, or OVAs, films or specials added. */
-const HOLDS_MORE = /\bS\d{1,2}\s*[+&]\s*S?\d{1,2}\b|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bcomplete\s+(?:series|collection|franchise)\b|[+&]\s*(?:ovas?|oads?|movies?|films?|specials?)\b|\bmovies?\s*\d+\s*[-~–]\s*\d+/i
+/**
+ * A pack's title naming more than its season: seasons together, a complete series, or films added. Not OVAs or specials
+ * added: a few short extras leave the season's size per episode a fair guess (`86 Part 2 + Specials`, 45.7 GiB for 12).
+ */
+const HOLDS_MORE = /\bS\d{1,2}\s*[+&]\s*S?\d{1,2}\b|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bcomplete\s+(?:series|collection|franchise)\b|[+&]\s*(?:movies?|films?)\b|\bmovies?\s*\d+\s*[-~–]\s*\d+/i
 
 /**
  * Size per episode is a guess for this pack (`packHoldsTarget`): it holds more than the target (`spanExceedsTarget`, or its

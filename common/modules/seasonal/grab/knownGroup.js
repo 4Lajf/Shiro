@@ -123,6 +123,27 @@ export function statedGroup (group, title) {
   return next
 }
 
+/**
+ * Whether the title states this group the way release groups are stated: a square-bracketed `[Group]` anywhere, a `(Group)`
+ * opening the name, or a scene-style `-Group` ending it (before trailing brackets and the extension). The parser also reads a
+ * phrase in round brackets as the group (`Fullmetal Alchemist + OVA ... Blu-Ray Rip (Debanded Version)`, `... (No extras)`,
+ * `... plus 3 Movies (Z: Battle of Gods, ...)`); such a phrase names nobody, so the release has no name. Measured in the
+ * pick-change replay of the pack rule (2026-11-03): four such uploads stood as named groups.
+ * @param {string} group
+ * @param {string} [title]
+ */
+export function groupStatedInTitle (group, title) {
+  const key = foldGroupName(group)
+  if (!key || !title) return true
+  const t = String(title)
+  for (const m of t.matchAll(/\[([^[\]]+)\]/g)) if (foldGroupName(m[1]) === key) return true
+  const lead = t.match(/^\s*\(([^()]+)\)/)
+  if (lead && foldGroupName(lead[1]) === key) return true
+  const tail = t.replace(/\.(?:mkv|mp4|avi)\s*$/i, '').replace(/(?:\s*[[(][^\])]*[\])])+\s*$/, '')
+  const scene = tail.match(/-([A-Za-z0-9][\w.&+@]*)\s*$/)
+  return !!scene && foldGroupName(scene[1]) === key
+}
+
 /** @param {any} group */
 export function isNoNameGroup (group) {
   const key = foldGroupName(group)
@@ -174,7 +195,10 @@ export const GROUP_STANDING = Object.freeze({ known: 2, fansub: 2, named: 1, noN
  */
 export function groupStandingRank (row) {
   if (row?.legacyStanding === true) return legacyGroupStandingRank(row)
-  return GROUP_STANDING[groupCategory(rowReleaseGroup(row), { withoutKnownEvidence: row?.withoutKnownEvidence === true })]
+  const group = rowReleaseGroup(row)
+  // A phrase the parser took for the group names nobody (`groupStatedInTitle`); not in a replay of v94 or v96 (`spanBySize`).
+  if (row?.spanBySize !== true && !groupStatedInTitle(group, row?.title || row?.item?.title)) return GROUP_STANDING.noName
+  return GROUP_STANDING[groupCategory(group, { withoutKnownEvidence: row?.withoutKnownEvidence === true })]
 }
 
 /** The no-name labels before benchmark profile v94. */

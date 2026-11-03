@@ -413,7 +413,8 @@ export function standingRow (result, target = null) {
   return { ...result?.item, parsed: result?.parsed, kind: result?.item?.kind === 'nzb' ? 'nzb' : 'torrent',
     size: rank.size, episodesCovered: rank.episodesCovered, ...(Number.isFinite(result?.lineRun) ? { lineRun: result.lineRun } : {}),
     ...(result?.legacyStanding === true ? { legacyStanding: true } : {}),
-    ...(result?.withoutKnownEvidence === true ? { withoutKnownEvidence: true } : {}) }
+    ...(result?.withoutKnownEvidence === true ? { withoutKnownEvidence: true } : {}),
+    ...(result?.spanBySize === true ? { spanBySize: true } : {}) }
 }
 
 /**
@@ -460,6 +461,7 @@ export function rankRow (result, target) {
   // A pick of a pre-v94 replay (pick.js `legacyStanding`) is re-ranked by the rules it was picked under.
   if (result?.legacyStanding === true) row.legacyStanding = true
   if (result?.withoutKnownEvidence === true) row.withoutKnownEvidence = true
+  if (result?.spanBySize === true) row.spanBySize = true
   return row
 }
 

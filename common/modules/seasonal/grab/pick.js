@@ -899,6 +899,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
           resolved,
           ...(legacyStanding ? { legacyStanding: true } : {}),
           ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
+          // The group rule of a v94/v96 replay rides on the row too (knownGroup.js `groupStandingRank`).
+          ...(spanBySize ? { spanBySize: true } : {}),
           // An untrusted row the trust policy takes only after every trusted one (`untrustedPolicy`: 'last').
           ...(verdict.untrustedLast ? { untrustedLast: true } : {}),
           // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
@@ -1672,6 +1674,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     // A pre-v94 replay: a re-rank of this result (`rankRow`, `standingRow`) reads the same legacy rules.
     ...(legacyStanding ? { legacyStanding: true } : {}),
     ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
+    ...(spanBySize ? { spanBySize: true } : {}),
     event: /** @type {import('./types.js').GrabEvent} */ ({
       anilistId: target.anilistId,
       episode: target.nextEpisode,

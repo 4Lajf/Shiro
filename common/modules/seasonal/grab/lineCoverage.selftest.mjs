@@ -109,9 +109,26 @@ ok('a pack stating its episode range is sized per episode; one stating none is j
   const sav = row('Sav1or', '[Sav1or] Sora no Otoshimono Forte [BD][1080p][AV1]', 10.7 * GIB, { episodesCovered: 12 })
   assert.equal(compareSizeOrder(franchise, sav, { target, preferredSizeBand: 'standard', packHoldsTarget: true }), 0)
   assert.equal(compareSizeOrder(franchise, sav, { target, preferredSizeBand: 'standard' }) > 0, true, 'v94/v96: the whole pack')
+  // A season with a few specials added keeps its size per episode: 88.7 GiB of Toradora! + Specials is no franchise pack.
+  const specials = row('AOmundson', '[AOmundson] Toradora! + Specials (2008) [BD 1080p FLAC][Dual-Audio]', 88.7 * GIB, { episodesCovered: 25 })
+  const cleo = row('Cleo', '[Cleo] Toradora! [Dual Audio 10bit BD1080p][HEVC-x265]', 6.1 * GIB, { episodesCovered: 25 })
+  assert.equal(compareSizeOrder(specials, cleo, { target: { format: 'TV', episodes: 25 }, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
   // A remux of the season alone keeps its size per episode.
   const remux = row('TTGA', '[TTGA] Shigurui (BD Remux 1080p)', 57.9 * GIB, { episodesCovered: 12 })
   assert.equal(compareSizeOrder(remux, sav, { target, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
+})
+
+ok('a phrase the parser took for the group names nobody; a bracketed, leading or scene-style group does', () => {
+  const g = (title, group) => groupStandingRank({ title, parseObject: { release_group: group } })
+  assert.equal(g('Fullmetal Alchemist + OVA (High Quality)(Tri Audio) MKV [1080p] Blu-Ray Rip (Debanded Version)', 'Debanded Version'), 0)
+  assert.equal(g('Shakugan no Shana Complete series+movie (No extras) 1080p x265 8bit HEVC', 'No extras'), 0)
+  assert.ok(g('Yu Yu Hakusho TV + OVAs (BDRip 1440x1080p x265 HEVC FLACx2 2.0+5.1)(Dual Audio)[sxales]', 'sxales') > 0)
+  assert.equal(g('(CBB) Pet - Season 1 (BD 1080p)(HEVC-10bit-x265)(Multi-Subs)', 'CBB'), 2)
+  assert.equal(g('Magilumiere Magical Girls Inc S02E01 1080p AMZN WEB-DL MULTi DDP2.0 H 264-VARYG (Kabushikigaisha Magi-Lumiere 2nd Season)', 'VARYG'), 2)
+  assert.equal(g('Hetalia World Stars - OVA01 - ENG 1080p WEB H.264 -NanDesuKa (FUNi).mkv', 'NanDesuKa'), 2)
+  assert.ok(g('Pokemon the Movie - I Choose You (Nostalgia Mix) [Puto][Dual Audio 1080p][B3DD621F].mkv', 'Puto') > 0)
+  // A v94 or v96 replay (`spanBySize`) reads the parser's group as it did.
+  assert.equal(groupStandingRank({ title: 'Fullmetal Alchemist + OVA (Debanded Version)', parseObject: { release_group: 'Debanded Version' }, spanBySize: true }), 1)
 })
 
 ok('009 RE:CYBORG: a TV season pack (`Call of Justice S01`) goes behind the film\'s own release', () => {
