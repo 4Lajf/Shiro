@@ -740,7 +740,10 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // A replay of v94 or v96 (`ledger.spanBySize`, the strict report): a pack's span and whole size ranked as they ran
   // (sortEngine.js `compareStandingOrder`).
   const spanBySize = ledger?.spanBySize === true
-  // The viewer's languages for the score's Subtitles and Dub only rows; a caller's own values win.
+  // A replay of a profile before the viewing rows (`ledger.withoutViewingFactors`, the strict report): the score as it ran,
+  // without Uncensored, Chapters, Hardsub and Dub only (sortEngine.js `viewingFactorRows`).
+  const withoutViewingFactors = ledger?.withoutViewingFactors === true
+  // The viewer's audio language for the score's Dub only row; a caller's own values win.
   const rankSettings = { ...viewerLanguages(), ...settings }
 
   // Relaxed accept: no exclusive group×res hard slots. Blacklist / remake / trust still hard.
@@ -904,6 +907,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
           ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
           // The group rule of a v94/v96 replay rides on the row too (knownGroup.js `groupStandingRank`).
           ...(spanBySize ? { spanBySize: true } : {}),
+          ...(withoutViewingFactors ? { withoutViewingFactors: true } : {}),
           // An untrusted row the trust policy takes only after every trusted one (`untrustedPolicy`: 'last').
           ...(verdict.untrustedLast ? { untrustedLast: true } : {}),
           // Proof outside the name (`rowProof`), and whether only that proof admitted the row (its name refused).
@@ -1680,6 +1684,7 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     ...(legacyStanding ? { legacyStanding: true } : {}),
     ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
     ...(spanBySize ? { spanBySize: true } : {}),
+    ...(withoutViewingFactors ? { withoutViewingFactors: true } : {}),
     event: /** @type {import('./types.js').GrabEvent} */ ({
       anilistId: target.anilistId,
       episode: target.nextEpisode,

@@ -414,7 +414,8 @@ export function standingRow (result, target = null) {
     size: rank.size, episodesCovered: rank.episodesCovered, ...(Number.isFinite(result?.lineRun) ? { lineRun: result.lineRun } : {}),
     ...(result?.legacyStanding === true ? { legacyStanding: true } : {}),
     ...(result?.withoutKnownEvidence === true ? { withoutKnownEvidence: true } : {}),
-    ...(result?.spanBySize === true ? { spanBySize: true } : {}) }
+    ...(result?.spanBySize === true ? { spanBySize: true } : {}),
+    ...(result?.withoutViewingFactors === true ? { withoutViewingFactors: true } : {}) }
 }
 
 /**
@@ -462,6 +463,7 @@ export function rankRow (result, target) {
   if (result?.legacyStanding === true) row.legacyStanding = true
   if (result?.withoutKnownEvidence === true) row.withoutKnownEvidence = true
   if (result?.spanBySize === true) row.spanBySize = true
+  if (result?.withoutViewingFactors === true) row.withoutViewingFactors = true
   return row
 }
 

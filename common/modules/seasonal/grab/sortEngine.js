@@ -44,7 +44,7 @@ import {
   isSurroundAudioRelease
 } from './releaseQuality.js'
 import { isFansubGroup } from './fansubTier.js'
-import { isUncensoredRelease, isHardsubRelease, carriesViewerSubtitles, isDubOnlyRelease, releaseHasChapters } from './viewingFactors.js'
+import { isUncensoredRelease, isHardsubRelease, isDubOnlyRelease, releaseHasChapters } from './viewingFactors.js'
 
 /** @typedef {'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'} SortFactor */
 
@@ -94,7 +94,6 @@ export const EDITABLE_ADVANCED_WEIGHTS = /** @type {const} */ ([
   'fansub',
   'surround',
   'uncensored',
-  'subtitleLanguage',
   'chapters',
   'hardsub',
   'dubOnly',
@@ -118,7 +117,6 @@ export const ADVANCED_WEIGHT_HELP = {
   fansub: 'Boost for a fansub release',
   surround: 'Boost for 5.1 or 7.1 audio',
   uncensored: 'Boost for an uncensored release',
-  subtitleLanguage: 'Boost when your subtitle language is included',
   chapters: 'Boost when the file has chapters',
   hardsub: 'Penalty for burnt-in subtitles',
   dubOnly: 'Penalty for a dub with no Japanese audio',
@@ -164,10 +162,12 @@ export const DEFAULT_ADVANCED_WEIGHTS = {
    * in the score, below the group standing.
    */
   uncensored: 20,
-  /** The viewer's subtitle language is among the release's (non-English viewers; multi-sub counts). */
-  subtitleLanguage: 20,
-  /** Chapters, so the opening and ending can be skipped; only where a file record says so. */
-  chapters: 8,
+  /**
+   * Chapters, so the opening and ending can be skipped; only where a file record says so. Off (0) until a reliable source
+   * exists: owner 2026-11-03, "chapter info we can get only from torrent descriptions so i dont know if its realiable and
+   * erai-raws dont have listed the chapter info but sometimes they have and sometimes they dont". The detector stays.
+   */
+  chapters: 0,
   hardsub: -30,
   /** An English dub with no Japanese track, for a viewer whose audio language is Japanese. */
   dubOnly: -30,
@@ -1397,12 +1397,12 @@ export function enrichResultScores (result, opts = {}) {
 }
 
 /**
- * How far the viewing rows (Fansub, Surround, Uncensored, Subtitles, Chapters, Hardsub, Dub only) may move a score, either way.
+ * How far the viewing rows (Fansub, Surround, Uncensored, Chapters, Hardsub, Dub only) may move a score, either way.
  * Blu-ray scores at least 100 more than any WEB release (the disc row's fixed +100), so two releases' viewing rows differ by
  * at most 2 × 49 = 98 and never reverse Blu-ray over WEB.
  */
 export const VIEWING_FACTOR_CAP = 49
-const VIEWING_LABELS = new Set(['Fansub', 'Surround', 'Uncensored', 'Subtitles', 'Chapters', 'Hardsub', 'Dub only'])
+const VIEWING_LABELS = new Set(['Fansub', 'Surround', 'Uncensored', 'Chapters', 'Hardsub', 'Dub only'])
 
 /**
  * The viewing-factor rows of one release (`viewingFactors.js`); a weight of 0 turns its row off. The subtitle and dub rows read
@@ -1420,7 +1420,7 @@ function viewingFactorRows (result, w, settings = null) {
   const title = result.title
   const add = (label, key, holds) => { const pts = weight(key); if (pts && holds()) rows.push({ label, points: pts }) }
   add('Uncensored', 'uncensored', () => result.uncensoredSource === true || isUncensoredRelease(title))
-  add('Subtitles', 'subtitleLanguage', () => carriesViewerSubtitles(title, settings?.subtitleLanguage))
+  // No subtitle-language row: owner 2026-11-03, "nah dont do that".
   add('Chapters', 'chapters', () => releaseHasChapters(result))
   add('Hardsub', 'hardsub', () => isHardsubRelease(title))
   add('Dub only', 'dubOnly', () => String(settings?.audioLanguage || 'jpn') === 'jpn' && isDubOnlyRelease(title, result.parseObject))
@@ -1525,7 +1525,8 @@ export function formatScoreBreakdown (result, opts = {}) {
     const pts = Number(w.surround ?? DEFAULT_ADVANCED_WEIGHTS.surround) || 0
     if (pts) rows.push({ label: 'Surround', points: pts })
   }
-  const viewing = viewingFactorRows(result, w, opts.settings)
+  // Not in a replay of a profile before the viewing rows (`withoutViewingFactors`, pick.js).
+  const viewing = result.withoutViewingFactors === true ? [] : viewingFactorRows(result, w, opts.settings)
   rows.push(...viewing)
   // Fansub, Surround and the viewing rows together stay inside the cap, so no stack of them crosses a source step.
   const viewingSum = rows.filter((r) => VIEWING_LABELS.has(r.label)).reduce((sum, r) => sum + r.points, 0)

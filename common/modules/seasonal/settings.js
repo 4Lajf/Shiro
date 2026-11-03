@@ -32,7 +32,7 @@ export function ensureSeasonalSettings () {
 }
 
 /**
- * The viewer's subtitle and audio languages (the player's settings), which the score's Subtitles and Dub only rows read
+ * The viewer's subtitle and audio languages (the player's settings); the score's Dub only row reads the audio one
  * (`viewingFactors.js`). English subtitles and Japanese audio when unset.
  * @returns {{ subtitleLanguage: string, audioLanguage: string }}
  */

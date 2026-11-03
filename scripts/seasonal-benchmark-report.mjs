@@ -745,6 +745,8 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
 })
 /** Score weights a profile introduced: a row recorded under an older profile ran without them (v94: Fansub, Surround). */
 const WEIGHTS_SINCE_CONTINUITY_ORDER = Object.freeze(['fansub', 'surround'])
+/** The viewing rows' weights (`viewingFactors`): a row recorded under a profile without the flag ran without them. */
+const WEIGHTS_SINCE_VIEWING_FACTORS = Object.freeze(['uncensored', 'chapters', 'hardsub', 'dubOnly'])
 
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -773,7 +775,9 @@ const profilePickerSize = profileVersion => {
     // Every profile before `knownByEvidence` ranks without the groups known only by their record (pick.js `withoutKnownEvidence`).
     ...(profile?.knownByEvidence === true ? {} : { withoutKnownEvidence: true }),
     // Every profile before `packHoldsTarget` ranks a pack by its span and whole size (pick.js `spanBySize`).
-    ...(profile?.packHoldsTarget === true ? {} : { spanBySize: true }) }
+    ...(profile?.packHoldsTarget === true ? {} : { spanBySize: true }),
+    // Every profile before `viewingFactors` scores without the viewing rows (pick.js `withoutViewingFactors`).
+    ...(profile?.viewingFactors === true ? {} : { withoutViewingFactors: true }) }
 }
 /** Tracker receipts bound to the raw torrent they were taken for (v3: one opentrackr exchange; v4: every announced public tracker). */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
@@ -2999,8 +3003,10 @@ function canonicalStrictAutograbPolicy (profileVersion = null) {
   // and every other default can change the selected release even when the handful of obvious
   // AutoGrab flags below do not.
   const beforeContinuityOrder = profileVersion != null && VERIFIED_DELIVERY_PROFILES[profileVersion]?.continuityOrder !== true
+  const beforeViewingFactors = profileVersion != null && VERIFIED_DELIVERY_PROFILES[profileVersion]?.viewingFactors !== true
   const weights = Object.fromEntries(Object.entries(DEFAULT_SEASONAL.sortEngine.weights)
-    .filter(([key]) => !(beforeContinuityOrder && WEIGHTS_SINCE_CONTINUITY_ORDER.includes(key))))
+    .filter(([key]) => !(beforeContinuityOrder && WEIGHTS_SINCE_CONTINUITY_ORDER.includes(key)))
+    .filter(([key]) => !(beforeViewingFactors && WEIGHTS_SINCE_VIEWING_FACTORS.includes(key))))
   const settings = {
     ...DEFAULT_SEASONAL,
     sortEngine: { ...DEFAULT_SEASONAL.sortEngine, weights },
@@ -4198,6 +4204,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   const withoutKnownEvidence = sizePolicy?.withoutKnownEvidence === true
   // Before `packHoldsTarget`: a pack's span and whole size ranked as they ran (pick.js `spanBySize`).
   const spanBySize = sizePolicy?.spanBySize === true
+  // Before `viewingFactors`: the score without the viewing rows (pick.js `withoutViewingFactors`).
+  const withoutViewingFactors = sizePolicy?.withoutViewingFactors === true
   const confirmListingZerosPublic = confirmListingZeros && sizePolicy?.confirmListingZerosPublic === true
   const selectedFilesOverBand = packSizeBySelectedFiles && Array.isArray(sizePolicy?.selectedFilesOverBand) && sizePolicy.selectedFilesOverBand.length
     ? [...sizePolicy.selectedFilesOverBand] : null
@@ -4224,6 +4232,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(legacyStanding ? ['legacyStanding'] : []),
     ...(withoutKnownEvidence ? ['withoutKnownEvidence'] : []),
     ...(spanBySize ? ['spanBySize'] : []),
+    ...(withoutViewingFactors ? ['withoutViewingFactors'] : []),
     ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
@@ -4324,6 +4333,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(legacyStanding ? { legacyStanding: true } : {}),
       ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
       ...(spanBySize ? { spanBySize: true } : {}),
+      ...(withoutViewingFactors ? { withoutViewingFactors: true } : {}),
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
       ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),

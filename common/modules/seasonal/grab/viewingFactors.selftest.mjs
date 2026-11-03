@@ -57,8 +57,8 @@ ok('subtitle row: non-English viewers only; their language, or multi-sub', () =>
   assert.ok(!carriesViewerSubtitles(erai.title, 'eng'), 'English viewers: every English release carries it')
   assert.ok(!carriesViewerSubtitles(sp.title, 'por'))
   assert.ok(!carriesViewerSubtitles('[G] Show [Multi-Subs: eng, spa]', 'pol'), 'a multi-sub list that leaves the language out')
-  assert.ok(labels(erai, { subtitleLanguage: 'por' }).includes('Subtitles'))
-  assert.ok(!labels(erai, {}).includes('Subtitles'), 'no setting reads as English')
+  // The detector stays; the score has no Subtitles row (owner 2026-11-03: "nah dont do that").
+  assert.ok(!labels(erai, { subtitleLanguage: 'por' }).includes('Subtitles'))
 })
 
 ok('dub only: an English dub with no Japanese track, unless the viewer wants dubbed audio', () => {
@@ -86,12 +86,37 @@ ok('chapters: a MediaInfo Menu section with timestamps, on a carried file record
 ok('each row is off at weight 0', () => {
   const r = row('A', '[A] Show - 01 [HardSub] [Uncensored]', { chapters: true })
   for (const [label, key] of [['Uncensored', 'uncensored'], ['Hardsub', 'hardsub'], ['Chapters', 'chapters']]) {
-    assert.ok(labels(r).includes(label), label)
+    assert.ok(labels(r, {}, { [key]: key === 'chapters' ? 8 : DEFAULT_ADVANCED_WEIGHTS[key] }).includes(label), label)
     assert.ok(!labels(r, {}, { [key]: 0 }).includes(label), `${key}: 0`)
   }
-  for (const key of ['uncensored', 'subtitleLanguage', 'chapters', 'hardsub', 'dubOnly']) {
+  // Chapters are off by default (owner 2026-11-03: no reliable source yet); the detector stays for a weight the viewer sets.
+  assert.equal(DEFAULT_ADVANCED_WEIGHTS.chapters, 0)
+  assert.ok(!labels(r).includes('Chapters'))
+  assert.equal(DEFAULT_ADVANCED_WEIGHTS.subtitleLanguage, undefined)
+  for (const key of ['uncensored', 'chapters', 'hardsub', 'dubOnly']) {
     assert.ok(Math.abs(DEFAULT_ADVANCED_WEIGHTS[key]) <= 30, `${key} stays under one source step`)
   }
+})
+
+ok('subtitle lists are not dubs; no Subtitles row; the bare ENG audio field is a dub', () => {
+  // FunArts states its subtitle languages: `[ESP-ENG 1080p]` is two subtitle tracks, not an English dub (owner 2026-11-03).
+  assert.ok(!isDubOnlyRelease('[FunArts] Show - 01 [ESP-ENG 1080p]'))
+  assert.ok(!isDubOnlyRelease('[FunArts] Show - 01 [ESP-ENG][1080p]'))
+  // No Subtitles row at all, however the name says multi-sub.
+  const r = row('Erai-raws', '[Erai-raws] Show - 01 [1080p][MultiSub][ENG][POR-BR][SPA-LA][Multi-Subs]')
+  assert.equal(labels(r, { subtitleLanguage: 'por' }).filter((l) => l === 'Subtitles').length, 0)
+  // NanDesuKa's bare ENG audio field is a dub (owner 2026-11-03 "do it"; Anime Tosho MediaInfo 20 of 20 English-only audio);
+  // DUAL and an untagged release carry Japanese.
+  assert.ok(isDubOnlyRelease('Shingeki no Kyojin - S04E24 - ENG 1080p WEB H.264 -NanDesuKa (FUNi).mkv'))
+  assert.ok(isDubOnlyRelease('Date A Live - S04E05 - ENG UNCUT 1080p WEB H.264 -NanDesuKa (CR).mkv'))
+  assert.ok(!isDubOnlyRelease('Date A Live - S04E05 - DUAL 1080p WEB H.264 -NanDesuKa (CR).mkv'))
+  assert.ok(!isDubOnlyRelease('Kingdom - S03E26 - 540p WEB H.264 -NanDesuKa (FUNi).mkv'))
+})
+
+ok('a replay of a profile before the viewing rows scores without them (`withoutViewingFactors`)', () => {
+  const r = row('A', '[A] Show - 01 [HardSub] [Uncensored] [English Dub]')
+  assert.ok(labels(r).includes('Uncensored') && labels(r).includes('Hardsub'))
+  assert.deepEqual(labels({ ...r, withoutViewingFactors: true }).filter((l) => ['Uncensored', 'Subtitles', 'Chapters', 'Hardsub', 'Dub only'].includes(l)), [])
 })
 
 ok('the cap: no stack of viewing rows carries a WEB release over a Blu-ray one', () => {

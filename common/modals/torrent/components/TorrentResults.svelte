@@ -148,7 +148,7 @@
       sortEngine: sortEngineFromSettings(seasonal),
       // The modal's own score rules; AutoGrab's score sets neither: `dualAudioBonus` (C8), and
       // `healthOverSize` (A4: size points stay below one seed-health step).
-      // The viewer's languages for the Subtitles and Dub only rows (`viewingFactors.js`).
+      // The viewer's audio language for the Dub only row (`viewingFactors.js`).
       settings: { ...seasonal, resolution: wantRes, dualAudioBonus: true, healthOverSize: true, subtitleLanguage: settings.value?.subtitleLanguage || 'eng', audioLanguage: settings.value?.audioLanguage || 'jpn' },
       media,
       ...rankGroupsFor(media?.id)

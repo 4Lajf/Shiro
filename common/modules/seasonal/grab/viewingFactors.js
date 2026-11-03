@@ -131,6 +131,11 @@ export function carriesViewerSubtitles (title, language = 'eng') {
 // An English dub by name, a bare `[Dub]`, or a dub stream (`SimulDub`, `FuniDub`, `CR-Dub`). Never `Chinese Dub`: a donghua's
 // Chinese track is its original audio.
 const DUB = /(?:^|[^a-z])(?:(?:eng(?:lish)?|us)[\s._-]?dub(?:bed|s)?|simul[\s._-]?dub|funi[\s._-]?dub|cr[\s._-]?dub)(?![a-z])|[[(]\s*(?:eng(?:lish)?[\s._-]?)?dub(?:bed)?\s*[\])]/i
+// A bare `ENG` as the audio field between ` - ` and the resolution: NanDesuKa's Funimation and Crunchyroll dubs
+// (`Shingeki no Kyojin - S04E24 - ENG 1080p WEB H.264 -NanDesuKa (FUNi)`). Their subbed copies carry no language tag and
+// dual releases say ` - DUAL 1080p`. Checked 2026-11-03 against Anime Tosho's MediaInfo: 20 of 20 such releases carry English
+// audio only, 20 of 20 untagged ones carry Japanese. The standalone ` - ` keeps a subtitle list (`[ESP-ENG 1080p]`) out.
+const BARE_ENG_AUDIO = /\s-\s+ENG(?:\s+UNCUT)?\s+\d{3,4}p\b/
 const JAPANESE_AUDIO = /(?:^|[^a-z])(?:jap(?:anese)?|jpn|ja)(?:[\s._-]?(?:audio|dub))?(?![a-z])|(?:^|[^a-z])(?:multi|triple)[\s._-]?audio(?![a-z])/i
 
 /**
@@ -140,7 +145,7 @@ const JAPANESE_AUDIO = /(?:^|[^a-z])(?:jap(?:anese)?|jpn|ja)(?:[\s._-]?(?:audio|
  */
 export function isDubOnlyRelease (title, parsed = null) {
   const t = String(title || '')
-  if (!DUB.test(t)) return false
+  if (!DUB.test(t) && !BARE_ENG_AUDIO.test(t)) return false
   if (isDualAudioRelease(t, parsed) || /dual[\s._-]?audio/i.test(t)) return false
   return !JAPANESE_AUDIO.test(t)
 }
