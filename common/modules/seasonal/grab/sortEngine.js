@@ -31,6 +31,7 @@ import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, 
 import { foldGroupFamily } from './groupFold.js'
 import { groupStandingRank } from './knownGroup.js'
 import { lineContinuityRank } from './releaseLine.js'
+import { compareLineCoverage } from './lineCoverage.js'
 import {
   scoreSeedHealth,
   detectCodec,
@@ -637,6 +638,58 @@ export function compareStanding (a, b, opts = {}) {
 }
 
 /**
+ * A release holding more than a film or one-episode target is: it states a season (`Call of Justice S01` for the 2012 film), a
+ * film count or a span over one (`Movies 1-17`), or a whole series. False for every other target and for a single release.
+ * @param {any} r
+ * @param {any} target
+ */
+export function spanExceedsTarget (r, target) {
+  if (!target || !(isFilmTarget(target) || Number(target.episodes) === 1)) return false
+  const title = String(r?.title || '')
+  if ((Number(r?.episodesCovered) || 1) > 1) return true
+  if (isFilmTarget(target) && filmsCoveredFromTitle(title) > 1) return true
+  if (releaseSeasonFromTitle(title) != null) return true
+  return /complete\s+series|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bS\d+\s*[-+~]\s*S?\d+\b/i.test(title)
+}
+
+/**
+ * AutoGrab's order between identity and score (`standingOrder`), first difference decides:
+ * 1. SeaDex (alive), then the group pinned for the show (`compareStanding`'s first two keys);
+ * 2. line coverage (`lineCoverage.js`): a release whose group carries the show past the wanted episode before one that stands
+ *    alone (owner rule "AutoGrab continuity first");
+ * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
+ * 4. for a film or one-episode target, a release holding that work alone before a pack of several (`spanExceedsTarget`);
+ * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot;
+ * 6. a known group before a named one.
+ * Known sits inside the size order, not over it (night-run coordinator gate 2026-11-03, after the pick-change replay of
+ * d637756a): the known list had carried a 387 GiB Dragon Ball Z series pack over each film's own release, and 36-58 GiB packs
+ * over in-band ones (Shigurui, Toradora SOS, Sora no Otoshimono Forte). Size still never refuses; it only orders.
+ * @param {any} a
+ * @param {any} b
+ * @param {{ preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, target?: any }} [opts]
+ */
+export function compareStandingOrder (a, b, opts = {}) {
+  const seadexDelta = (aliveRank(b) > 0 ? seadexRank(b) : 0) - (aliveRank(a) > 0 ? seadexRank(a) : 0)
+  if (seadexDelta) return seadexDelta
+  const preferKey = foldGroupFamily(opts.preferredGroup || '')
+  if (preferKey) {
+    const pa = foldGroupFamily(releaseGroupKey(a)) === preferKey ? 1 : 0
+    const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
+    if (pa !== pb) return pb - pa
+  }
+  const line = compareLineCoverage(a, b)
+  if (line) return line
+  const named = (knownGroupRank(b) > 0 ? 1 : 0) - (knownGroupRank(a) > 0 ? 1 : 0)
+  if (named) return named
+  if (opts.target) {
+    const sa = spanExceedsTarget(a, opts.target) ? 1 : 0
+    const sb = spanExceedsTarget(b, opts.target) ? 1 : 0
+    if (sa !== sb) return sa - sb
+  }
+  return compareSizeOrder(a, b, opts) || (knownGroupRank(b) - knownGroupRank(a))
+}
+
+/**
  * The size preference as an order only, below standing (`standingOrder`): releases within the ceiling first, then those of
  * unknown size, then those above it, the least overshoot first (a row its own group revised away behind the rest). Within
  * the ceiling size decides nothing: the score, with its own size points, does. Inert without `preferredSizeBand`.
@@ -679,11 +732,9 @@ export function compareSortPrelude (a, b, opts = {}) {
   const identity = compareIdentityPrelude(a, b, opts)
   if (identity) return identity
 
-  // Standing before size (`standingOrder`, AutoGrab from benchmark profile v34 and the modal): the size preference orders only
-  // releases of equal standing, so a no-name upload never heads a known group's, a pinned group's or SeaDex's release for being
-  // smaller.
-  // Then MKV over MP4 (B7), still above the score.
-  if (opts.standingOrder) return compareStanding(a, b, opts) || compareSizeOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
+  // Standing and size (`standingOrder`, AutoGrab from benchmark profile v34): `compareStandingOrder`. Then MKV over MP4 (B7),
+  // still above the score.
+  if (opts.standingOrder) return compareStandingOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
 
   /**
    * Download-size preference — above SeaDex, only when the caller set one.

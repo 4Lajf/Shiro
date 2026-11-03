@@ -1,0 +1,105 @@
+// AutoGrab's standing order after the pick-change replay of d637756a (coordinator gate 2026-11-03): line coverage above the
+// group standing, a film's own release above a pack of several works, and a known group inside the size order, not over it.
+// Rows and sizes are the replay's own cases (fastloop/runs/rank-changed-d637756a.txt).
+import assert from 'node:assert/strict'
+import { recordLineEpisodes, markLineRuns, lineTier, lineCoverageApplies } from './lineCoverage.js'
+import { compareSortPrelude, spanExceedsTarget } from './sortEngine.js'
+
+let passed = 0
+const ok = (name, fn) => { fn(); passed++; console.log(`  ok  ${name}`) }
+const GIB = 1024 ** 3
+const MIB = 1024 ** 2
+
+/** Search rows → line map → accepted rows marked, as the picker does. */
+function pool (target, searchRows, accepted) {
+  const map = new Map()
+  for (const r of searchRows) recordLineEpisodes(map, { releaseGroup: r.group, episodeNumber: r.episode })
+  return markLineRuns(accepted, map, target)
+}
+const row = (group, title, size, extra = {}) => ({
+  title, size, seeders: 20, parsed: { releaseGroup: group }, parseObject: { release_group: group }, ...extra
+})
+const order = (rows, opts) => [...rows].sort((a, b) => compareSortPrelude(a, b, { standingOrder: true, preferredSizeBand: 'standard', ...opts }))
+
+ok('Meitantei Conan: a 123-episode pack carries the show; a lone S01E01 does not, known or not', () => {
+  const target = { format: 'TV', episodes: null, nextEpisode: 1 }
+  const erai = row('Erai-raws', '[Erai-raws] Detective Conan - 001 ~ 123 [1080p]', 184.2 * GIB, { episodesCovered: 123 })
+  const varyg = row('VARYG', 'Detective Conan S01E01 1080p AMZN WEB-DL-VARYG', 1.4 * GIB, { releaseEpisode: 1 })
+  pool(target, [
+    { group: 'Erai-raws', episode: '001-123' }, { group: 'VARYG', episode: '1' },
+    ...[1212, 1213, 1214, 1215, 1216, 1217].map((e) => ({ group: 'VARYG', episode: String(e) }))
+  ], [erai, varyg])
+  assert.equal(erai.lineRun, 123)
+  assert.equal(varyg.lineRun, 1)
+  assert.equal(order([varyg, erai], { target })[0], erai)
+})
+
+ok('Kimengumi and Magi Lumiere S2: a group with episodes 1..N beats one with episode 1 and a gap', () => {
+  const target = { format: 'TV', episodes: 86, nextEpisode: 1 }
+  const bird = row('Bird', '[Bird] High School! Kimengumi - 01 (1080p)', 425 * MIB, { releaseEpisode: 1 })
+  const varyg = row('VARYG', 'High School Kimengumi S01E01 1080p AMZN WEB-DL-VARYG', 928 * MIB, { releaseEpisode: 1 })
+  pool(target, [
+    ...Array.from({ length: 17 }, (_, i) => ({ group: 'Bird', episode: String(i + 1) })), { group: 'Bird', episode: '18-24' },
+    { group: 'VARYG', episode: '1' }, ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((e) => ({ group: 'VARYG', episode: String(e) }))
+  ], [bird, varyg])
+  assert.deepEqual([bird.lineRun, varyg.lineRun], [24, 1])
+  assert.equal(order([varyg, bird], { target })[0], bird)
+})
+
+ok('a no-name single has no line; a weekly group with every episode ties with a batch and the standing decides', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
+  const anon = row('', 'Binan Koukou Chikyuu Bouei-bu Haikara! - 01 (1080p AMZN WEB-DL)', 1.0 * GIB, { releaseEpisode: 1 })
+  const loli = row('LoliHouse', '[LoliHouse] Binan Koukou Chikyuu Bouei-bu Haikara! [01-12][WebRip 1080p HEVC-10bit AAC]', 6.5 * GIB, { episodesCovered: 12 })
+  const sp = row('SubsPlease', '[SubsPlease] Show - 01 (1080p)', 1.4 * GIB, { releaseEpisode: 1 })
+  pool(target, [{ group: 'LoliHouse', episode: '01-12' }, ...Array.from({ length: 12 }, (_, i) => ({ group: 'SubsPlease', episode: String(i + 1) }))], [anon, loli, sp])
+  assert.deepEqual([lineTier(anon), lineTier(loli), lineTier(sp)], [0, 1, 1])
+  assert.equal(order([anon, loli], { target })[0], loli)
+})
+
+ok('a film or one-episode entry has no line: the rule is inert', () => {
+  assert.equal(lineCoverageApplies({ format: 'MOVIE' }), false)
+  assert.equal(lineCoverageApplies({ format: 'OVA', episodes: 1 }), false)
+  const r = row('X', 'x', 1, { lineRun: 5 })
+  markLineRuns([r], new Map(), { format: 'MOVIE' })
+  assert.equal(r.lineRun, undefined)
+})
+
+ok('Dragon Ball Z film: the film\'s own release before a 387 GiB complete-series pack from a known group', () => {
+  const target = { format: 'MOVIE', episodes: 1, duration: 41 }
+  const pack = row('Anime Time', '[Anime Time] Dragon Ball Z Complete Series (Season 01 to 09+Movies+Specials+OVAs) [BD] [Dual Audio] [1080p]', 387.1 * GIB)
+  const film = row('', 'Dragon Ball Z Ora no Gohan wo Kaese!! (1989) [BD 1080p]', 7.4 * GIB)
+  const named = row('AnimeRG', '[AnimeRG] Dragon Ball Z Movie 01 Return My Gohan [1080p]', 3.0 * GIB)
+  assert.ok(spanExceedsTarget(pack, target) && !spanExceedsTarget(film, target) && !spanExceedsTarget(named, target))
+  assert.equal(order([pack, named], { target })[0], named)
+  // A named pack still beats a no-name film: the owner's rule that no name is never first stands above span.
+  assert.equal(order([pack, film], { target })[0], pack)
+})
+
+ok('009 RE:CYBORG: a TV season pack (`Call of Justice S01`) goes behind the film\'s own release', () => {
+  const target = { format: 'MOVIE', episodes: 1, duration: 103 }
+  const coj = row('DragsterPS', '[DragsterPS] Cyborg 009 - Call of Justice S01 [1080p] [Multi-Audio] [Multi-Subs]', 16.7 * GIB)
+  const film = row('kmplx', '[kmplx] 009 Re:Cyborg (2012) (BD 1080p x265 10-Bit FLAC) [Dual-Audio]', 6.0 * GIB)
+  assert.equal(order([coj, film], { target })[0], film)
+})
+
+ok('a known group sits inside the size order: an oversized known pack goes behind an in-band named one', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
+  const ttga = row('TTGA', '[TTGA] Shigurui (BD Remux 1080p)', 57.9 * GIB, { episodesCovered: 12 })
+  const rg = row('AnimeRG', '[AnimeRG] Shigurui (BD 1080p)', 3.3 * GIB, { episodesCovered: 12 })
+  pool(target, [{ group: 'TTGA', episode: '1-12' }, { group: 'AnimeRG', episode: '1-12' }], [ttga, rg])
+  assert.equal(order([ttga, rg], { target })[0], rg)
+  // Same size class: the known group still leads.
+  const known = row('Erai-raws', '[Erai-raws] Shigurui - 01 ~ 12 [1080p]', 14 * GIB, { episodesCovered: 12 })
+  pool(target, [{ group: 'Erai-raws', episode: '1-12' }, { group: 'AnimeRG', episode: '1-12' }], [known, rg])
+  assert.equal(order([rg, known], { target })[0], known)
+})
+
+ok('without a size preference, a no-name release never leads a named one for being smaller', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
+  const anon = row('', 'Show - 01 [1080p]', 280 * MIB, { releaseEpisode: 1 })
+  const named = row('Quillrip', '[Quillrip] Show - 01 [1080p]', 1.4 * GIB, { releaseEpisode: 1 })
+  pool(target, [], [anon, named])
+  assert.equal(order([anon, named], { target, preferredSizeBand: undefined })[0], named)
+})
+
+console.log(`line coverage selftest: ${passed} passed`)
