@@ -31,6 +31,7 @@ import { dangerousTorrentFileIndexes, findDangerousTorrentFiles } from '../../to
 import { catalogReferenceTarget, readCatalogReference, readPrequelBaseMapping, ANIMETOSHO_CATALOG_REFERENCE_VERSION } from './catalogReference.js'
 import { extrasParentTitles } from './baselineOrSearch.js'
 import { sizeBandCeilingBytes, episodeMinutesForSize } from './variety.js'
+import { inspectionEra } from './inspectionEra.js'
 
 /** A video file, not an audio track the player also opens (`Commentary.m4a`): no episode is delivered as one. */
 export const isDeliveryVideoPath = (path) => isPlayableFilePath(path) && !/\.m4[abpr]$/i.test(String(path || ''))
@@ -5747,7 +5748,9 @@ function sameSeasonEpisodeSlot (listing, path) {
  * no single file of it. */
 function soleOwnSubtitleVideo (paths, target) {
   const named = paths.filter((path) => isDeliveryVideoPath(path) && ownSubtitleNamed(path, target, { anyNumber: true }))
-  return named.length === 1 && (ownSubtitleNamed(named[0], target) || ownSubtitleNamed(filmPlaceDropped(named[0], target), target)) ? named[0] : null
+  // v80's film place, where the row's era has it (inspectionEra.js).
+  return named.length === 1 && (ownSubtitleNamed(named[0], target) ||
+    (inspectionEra().extraFileProof && ownSubtitleNamed(filmPlaceDropped(named[0], target), target))) ? named[0] : null
 }
 
 /**

@@ -52,6 +52,7 @@ import {
   verifySeasonalRuntimeFileMapping
 } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import { inspectedCandidate, listedCandidate, manifestInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
+import { setInspectionEra } from '../common/modules/seasonal/grab/inspectionEra.js'
 import { DURATION_REFERENCE_MAX_BYTES, DURATION_REFERENCE_VERSION, applyDurationVeto, needsDurationReference } from '../common/modules/seasonal/grab/durationVeto.js'
 import {
   normalizeSeasonalRuntimeProof,
@@ -608,7 +609,7 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, scrapeTrackerRetirements: 1 },
+    leadPassesRecorded: true, scrapeTrackerRetirements: 1, extraFileProof: true },
   // v79 (held-release; assigned by the coordinator): v77 with verified-selection-v21: a walk that would end with nothing while it
   // holds proven releases back for a stronger one that never settled delivers the best of them (`heldReturn`; owner 2026-11-01:
   // nothing waits on a source that does not answer).
@@ -652,21 +653,21 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, scrapeTrackerRetirements: 1 },
+    leadPassesRecorded: true, scrapeTrackerRetirements: 1, catalogPackSearch: true },
   // v89 (assigned by the coordinator): v86 with v82's change: a package Anime Tosho files under another work is no reason to
   // skip its lone named file (candidateInspection.js `loneNamedFile`); the package proved again with that file selected decides.
   all_content_verified_selection_v89: { version: 'verified-selection-v21', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1 },
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, catalogPackSearch: true },
   // v90 (combined, assigned by the coordinator): v86's walk and flags with v80's file proof (an extra's own episode title in its
   // franchise's package, a film's place after its kind word).
   all_content_verified_selection_v90: { version: 'verified-selection-v21', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1 },
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, extraFileProof: true },
   // v84 (dead-swarm-usenet; assigned by the coordinator): v77's walk and screen, then the owner's ameNZB after a walk and a screen
   // that delivered nothing (scripts/strict-usenet-fallback.mjs, screen nzb-fallback-v2-files-nzb-unknown-swarm-amenzb-v1).
   all_content_verified_selection_v84: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
@@ -688,7 +689,7 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2 }
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -7112,6 +7113,12 @@ for (const entry of rowEntries) {
         malformed.push({ file, error: String(error?.message || error) })
       }
     }
+  }
+  // The file-proof levers of the row's own profile (inspectionEra.js): a lever added after the record never re-decides its attempts
+  // (v80's extra file proof, v82's search past Anime Tosho's row). Every profile without the flag recorded without the lever.
+  {
+    const eraProfile = VERIFIED_DELIVERY_PROFILES[row?.benchmarkPolicy?.profileVersion]
+    setInspectionEra({ extraFileProof: eraProfile?.extraFileProof === true, catalogPackSearch: eraProfile?.catalogPackSearch === true })
   }
   const beforeCounts = { ...summary.counts }
   // Releases this row's replayed walk refused as private-tracker-only (hosts only), for its report row.

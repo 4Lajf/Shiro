@@ -1,0 +1,18 @@
+/**
+ * Which file-proof levers inspection applies. The app and the probe apply every one; the strict report replays a row recorded
+ * under an older benchmark profile with that profile's set (seasonal-benchmark-report.mjs, per row), so a lever added later never
+ * re-decides an attempt the record made without it.
+ *   extraFileProof (profile v80): an extra's own episode title in its franchise's package (candidateInspection.js
+ *     `episodeTitledFile`), and a film's place after its kind word (`filmPlaceDropped`) in the own-subtitle readings.
+ *   catalogPackSearch (profile v82): a package Anime Tosho files under another work still has its lone named file searched
+ *     (`loneNamedFile`).
+ */
+const ALL = Object.freeze({ extraFileProof: true, catalogPackSearch: true })
+let era = ALL
+
+/** @param {{ extraFileProof?: boolean, catalogPackSearch?: boolean } | null} next null restores every lever. */
+export function setInspectionEra (next) {
+  era = next ? Object.freeze({ ...ALL, ...next }) : ALL
+}
+
+export const inspectionEra = () => era

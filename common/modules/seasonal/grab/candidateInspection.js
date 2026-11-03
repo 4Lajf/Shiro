@@ -6,6 +6,7 @@ import { episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromN
 import { sizeToBytes } from './rankCandidates.js'
 import { foldAlnum } from './titleNormalize.js'
 import { applyDurationVeto, fetchDurationReference, needsDurationReference } from './durationVeto.js'
+import { inspectionEra } from './inspectionEra.js'
 
 /**
  * The release a recorded selection describes: its summary over the exact picker input it was
@@ -66,8 +67,9 @@ function fileInspection (item, target, manifest, { matchedEpisode, catalogRefere
   const verification = !catalogReference && !standalone
     ? ordinaryProof
     : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
+  // v80's extra file proof, where the row's era has it (inspectionEra.js).
   const lone = loneNamedFile(item, target, manifest, delivery, verification, catalogReference) ||
-    episodeTitledFile(item, target, manifest, delivery, verification, catalogReference)
+    (inspectionEra().extraFileProof ? episodeTitledFile(item, target, manifest, delivery, verification, catalogReference) : null)
   // A one-episode extra's file read by its place among the parent's specials (`parentSpecialPlaceFile`): the place settles which work
   // the parent's name before its kind and number means. Where a file named as the target itself reads otherwise, neither decides.
   if (delivery.parentSpecialPlace && verification.verdict !== 'verified') {
@@ -105,7 +107,8 @@ const LONE_FILE_SETTLES = new Set([...scoped(LONE_FILE_NAME_DOUBTS), 'selected_f
  * filed under the TV series, for `Movies/... Movie 11 - Bio Broly.mkv`). A torrent of one video keeps its row.
  */
 function loneNamedFile (item, target, manifest, delivery, verification, catalogReference) {
-  const catalogOnly = verification?.verdict === 'contradicted' && verification.conflicts?.length > 0 &&
+  // v82, where the row's era has it (inspectionEra.js).
+  const catalogOnly = inspectionEra().catalogPackSearch && verification?.verdict === 'contradicted' && verification.conflicts?.length > 0 &&
     verification.conflicts.every((conflict) => conflict === 'catalog_reference_wrong_work')
   if (!(verification?.verdict === 'ambiguous' && !verification.conflicts?.length) && !catalogOnly) return null
   if (verification.torrentSafety?.verdict === 'rejected') return null
@@ -167,8 +170,9 @@ function subtitleNamedFile (item, target, manifest, delivery, catalogReference) 
   const [{ index, path }] = subtitled
   const numbers = (file) => episodesFromFileName(file.split('/').at(-1), { allowContentExtras: true })
   // A film's place among its franchise's films (`FILM_PLACE`) states no episode of the film's.
-  const filmPlace = filmPlaceDropped(path, target) !== path
-  const stated = numbers(filmPlaceDropped(path, target))
+  const placeless = inspectionEra().extraFileProof ? filmPlaceDropped(path, target) : path
+  const filmPlace = placeless !== path
+  const stated = numbers(placeless)
   const others = videos.filter((video) => video.index !== index).flatMap((video) => numbers(video.path))
   const slot = stated.length === 1 && stated[0] !== 1 && others.length > 0 && stated[0] > Math.max(...others)
   if (stated.length > 1 || (stated.length === 1 && stated[0] !== 1 && !slot)) return null
