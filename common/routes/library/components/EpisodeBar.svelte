@@ -1,6 +1,9 @@
 <script>
   import { Plus, Minus } from 'lucide-svelte'
-  import { barWidths, episodeBarDiskRuns, resolveBarTotal } from '@/modules/library/episodeMath.js'
+  import { barWidths, episodeBarDiskRuns, episodeBarSlots, resolveBarTotal } from '@/modules/library/episodeMath.js'
+
+  // Past this many episodes a cell per episode gets too thin to read; the strip then draws merged on-disk runs.
+  const SEGMENT_MAX = 52
 
   export let watched = 0
   /** Episode numbers available on disk or via torrent. */
@@ -16,6 +19,8 @@
   $: airedPct = widths.aired * 100
   $: watchedPct = widths.watched * 100
   $: ({ runs: diskRuns } = episodeBarDiskRuns({ availableEpisodes, aired, total, watched }))
+  $: segmented = barTotal <= SEGMENT_MAX
+  $: slots = segmented ? episodeBarSlots({ watched, availableEpisodes, aired, total }).slots : []
   $: maxEp = barTotal
   $: canDec = !disabled && watched > 0
   $: canInc = !disabled && watched < maxEp
@@ -42,19 +47,28 @@
   </button>
 
   <div class='bar-wrap flex-1 mw-0'>
-    <!-- Two lanes in one package (owner 2026-11-02: "track what was watched and what is on disk"): watched above, on disk below,
-         each over the aired span, so an episode that is both shows in both. -->
+    <!-- Two lanes (owner 2026-11-02: "track what was watched and what is on disk"): one tall watched bar, and under it a thin
+         strip with one cell per episode, filled where that episode is on disk, so missing episodes show as gaps
+         (owner 2026-11-03: "one progress bar but tall ... the second progress bar smaller but visible"). -->
     <div class='bar-track w-full' role='img' aria-label='Episode progress' title={barTip}>
-      <div class='lane position-relative w-full overflow-hidden'>
+      <div class='lane lane-main position-relative w-full overflow-hidden'>
         <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
         <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
       </div>
-      <div class='lane position-relative w-full overflow-hidden'>
-        <div class='bar-fill bar-aired position-absolute top-0 left-0 h-full' style='width: {airedPct}%'></div>
-        {#each diskRuns as run (`${run.start}-${run.end}`)}
-          <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
-        {/each}
-      </div>
+      {#if segmented}
+        <div class='lane-disk d-flex w-full'>
+          {#each slots as slot (slot.episode)}
+            <div class='disk-cell flex-1' class:on-disk={slot.onDisk} class:unaired={slot.blank}></div>
+          {/each}
+        </div>
+      {:else}
+        <div class='lane-disk position-relative w-full overflow-hidden'>
+          <div class='bar-fill disk-aired position-absolute top-0 left-0 h-full' style='width: {airedPct || 100}%'></div>
+          {#each diskRuns as run (`${run.start}-${run.end}`)}
+            <div class='bar-fill bar-disk position-absolute top-0 h-full' style='left: {run.left * 100}%; width: {run.width * 100}%'></div>
+          {/each}
+        </div>
+      {/if}
     </div>
   </div>
 
@@ -95,23 +109,36 @@
   .bar-track {
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
+    gap: 0.3rem;
   }
-  .lane {
-    height: 0.6rem;
+  .lane-main {
+    height: 1rem;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.1);
+  }
+  .lane-disk {
+    height: 0.4rem;
+    gap: 1px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.07);
   }
   .bar-fill {
     transition: width 0.2s ease;
   }
-  .bar-aired {
+  .bar-aired,
+  .disk-aired,
+  .disk-cell {
     background: rgba(255, 255, 255, 0.24);
+  }
+  .disk-cell.unaired {
+    background: rgba(255, 255, 255, 0.07);
   }
   .bar-watched {
     background: #3db4f2;
   }
-  .bar-disk {
+  .bar-disk,
+  .disk-cell.on-disk {
     background: #f2c12e;
   }
 </style>
