@@ -480,9 +480,6 @@
   .mw-300 {
     max-width: 30rem;
   }
-  .solid-border {
-    border: .1rem solid;
-  }
   .sourceIcon {
     width: 2.2rem;
     height: 2.2rem;
