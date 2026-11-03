@@ -411,7 +411,8 @@ function withStatedResolution (row) {
 export function standingRow (result, target = null) {
   const rank = toRankCandidate(result?.item, result?.parsed, { target })
   return { ...result?.item, parsed: result?.parsed, kind: result?.item?.kind === 'nzb' ? 'nzb' : 'torrent',
-    size: rank.size, episodesCovered: rank.episodesCovered, ...(Number.isFinite(result?.lineRun) ? { lineRun: result.lineRun } : {}) }
+    size: rank.size, episodesCovered: rank.episodesCovered, ...(Number.isFinite(result?.lineRun) ? { lineRun: result.lineRun } : {}),
+    ...(result?.legacyStanding === true ? { legacyStanding: true } : {}) }
 }
 
 /**
@@ -441,7 +442,9 @@ export function standingOptions (target, settings) {
  * @param {any} opts `standingOptions`
  */
 export function standingBelowPending (pending, row, opts) {
-  return pending.some(stronger => (compareIdentityPrelude(stronger, row, opts) || compareStandingOrder(stronger, row, opts)) < 0)
+  // A replay of a profile before v94 (`opts.legacyStanding`) holds by the standing it ran (`compareStanding`, known before size).
+  const order = opts?.legacyStanding ? compareStanding : compareStandingOrder
+  return pending.some(stronger => (compareIdentityPrelude(stronger, row, opts) || order(stronger, row, opts)) < 0)
 }
 
 /**
@@ -453,6 +456,8 @@ export function rankRow (result, target) {
   const row = toRankCandidate(result?.item, result?.parsed, { target })
   // The line coverage the picker measured over the whole pool (`lineCoverage.js`): a rebuilt row cannot measure it again.
   if (Number.isFinite(result?.lineRun)) row.lineRun = result.lineRun
+  // A pick of a pre-v94 replay (pick.js `legacyStanding`) is re-ranked by the rules it was picked under.
+  if (result?.legacyStanding === true) row.legacyStanding = true
   return row
 }
 
@@ -576,7 +581,7 @@ export function setAsideOutranks (aside, other, opts) {
   }
   // Continuity first (owner 2026-11-01), as the picker orders (`compareStandingOrder`): below SeaDex and the pin, a release that
   // carries the show's line outranks a lone one, and a lone one never outranks one that carries it, whatever their group standing.
-  const order = compareStanding(a, b, { ...opts, lineFit: true })
+  const order = compareStanding(a, b, opts?.legacyStanding ? opts : { ...opts, lineFit: true })
   if (order > 0) return null
   if (order < 0) return 'standing'
   if (aside.trusted !== other.trusted) return aside.trusted ? 'trusted' : null
@@ -853,10 +858,12 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   let heldBack = false
   // v18: a verified release nobody could count stands against weaker ones (see VERIFIED_SELECTION_VERSION).
   const uncountedStands = ledger.uncountedStands === true
-  const standingOpts = sizeOrdersOnly || uncountedStands ? standingOptions(target, settings) : null
+  // A replay of a profile before v94 (`ledger.legacyStanding`, the strict report): the hold and set-aside rules it ran.
+  const legacyStanding = ledger.legacyStanding === true ? { legacyStanding: true } : {}
+  const standingOpts = sizeOrdersOnly || uncountedStands ? { ...standingOptions(target, settings), ...legacyStanding } : null
   // v19 (`holdEveryWeaker`): every release ranked below an unsettled one is held, not only one of lower standing.
   const holdEveryWeaker = sizeOrdersOnly && ledger.holdEveryWeaker === true
-  const rankOpts = holdEveryWeaker ? rankOptions(target, settings) : null
+  const rankOpts = holdEveryWeaker ? { ...rankOptions(target, settings), ...legacyStanding } : null
   const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult, target)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
     (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)

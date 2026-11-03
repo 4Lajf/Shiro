@@ -691,6 +691,16 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
     leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true, identityFixes: true },
+  // v94 (continuity order; assigned by the coordinator, 2026-11-03): v93 where AutoGrab ranks by the continuity order
+  // (`continuityOrder`): SeaDex, pinned group, line coverage, named before no name, span fit, size order, whole entry, known
+  // before named (sortEngine.js `compareStandingOrder`), the walk's hold and set-aside rules on the same order, and the group
+  // rules of 2026-11-03 (owner-named known groups, release tags as no name, the group after a tag; knownGroup.js). Every
+  // older profile replays with the rules it ran (`legacyStanding`).
+  all_content_verified_selection_v94: { version: 'verified-selection-v21', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true, identityFixes: true, continuityOrder: true },
   // v83 (identity-fixes; assigned by the coordinator): v77's walk where a later part numbers on within its season, an own
   // title's `&` word matches its joined spelling, a later installment learns no AniDB id from AnimeTosho's title vote, and a
   // sukebei-routed show asks nyaa once sukebei finds nothing acceptable (final-run identity NOT PASS, 2026-11-02).
@@ -707,6 +717,9 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
     leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, identityFixes: true }
 })
+/** Score weights a profile introduced: a row recorded under an older profile ran without them (v94: Fansub, Surround). */
+const WEIGHTS_SINCE_CONTINUITY_ORDER = Object.freeze(['fansub', 'surround'])
+
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
 const profileConfirmsListingZeros = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.confirmListingZeros === true
@@ -728,7 +741,9 @@ const profilePickerSize = profileVersion => {
     // v76: the picker records both id-lead passes' receipts, so every replay of it serves them to one call; it rides along too.
     ...(profile?.leadPassesRecorded === true ? { leadPassesRecorded: true } : {}),
     // v85: the walk's and the NZB screen's size set-aside mark (the Usenet replay's ledger is built from this policy).
-    ...(profile?.sizeSetAsideMark === true ? { sizeSetAsideMark: true } : {}) }
+    ...(profile?.sizeSetAsideMark === true ? { sizeSetAsideMark: true } : {}),
+    // Every profile before v94 (`continuityOrder`) ranks and holds by the standing and group rules it ran (pick.js `legacyStanding`).
+    ...(profile?.continuityOrder === true ? {} : { legacyStanding: true }) }
 }
 /** Tracker receipts bound to the raw torrent they were taken for (v3: one opentrackr exchange; v4: every announced public tracker). */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
@@ -806,6 +821,7 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v84: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v91: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v93: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v94: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v83: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v92: STRICT_AUTOGRAB_TRANSPORT_V11
 })
@@ -2940,13 +2956,21 @@ function nonNegativeInteger (value) {
  * Otherwise one run could silently turn on untrusted downloads or Usenet and be compared to
  * another as though both represented stock AutoGrab.
  */
-function canonicalStrictAutograbPolicy () {
+/**
+ * @param {string | null} [profileVersion] the recorded row's profile: before v94 (`continuityOrder`) its settings had no Fansub or
+ *   Surround weight, and its replay ranks without either row (pick.js `legacyStanding`). Omitted: the current settings.
+ */
+function canonicalStrictAutograbPolicy (profileVersion = null) {
   // Keep this construction in lock-step with `library-search-audit.mjs`. This is intentionally
   // a full settings snapshot: ranking weights, group choices, blacklist, trust preference,
   // and every other default can change the selected release even when the handful of obvious
   // AutoGrab flags below do not.
+  const beforeContinuityOrder = profileVersion != null && VERIFIED_DELIVERY_PROFILES[profileVersion]?.continuityOrder !== true
+  const weights = Object.fromEntries(Object.entries(DEFAULT_SEASONAL.sortEngine.weights)
+    .filter(([key]) => !(beforeContinuityOrder && WEIGHTS_SINCE_CONTINUITY_ORDER.includes(key))))
   const settings = {
     ...DEFAULT_SEASONAL,
+    sortEngine: { ...DEFAULT_SEASONAL.sortEngine, weights },
     enabled: true,
     autoGrab: true,
     allowUntrustedDownloads: false,
@@ -2975,7 +2999,8 @@ function canonicalStrictAutograbPolicy () {
 function strictAutograbPolicyIssues (policy) {
   if (!isRecord(policy)) return ['policy_missing_or_malformed']
   const issues = []
-  const canonical = canonicalStrictAutograbPolicy()
+  // The settings of the profile the row was recorded under (before v94: without the Fansub and Surround weights).
+  const canonical = canonicalStrictAutograbPolicy(typeof policy.profileVersion === 'string' ? policy.profileVersion : null)
   if (policy.mode !== STRICT_AUTOGRAB_POLICY_MODE) issues.push('policy_mode_invalid')
   if (!supportedStrictProfile(policy.profileVersion)) issues.push('policy_profile_version_invalid')
   if (!sameJson(policy.workload, canonical.workload)) issues.push('policy_workload_not_canonical')
@@ -4134,6 +4159,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   const oversizeWalkProof = sizePolicy?.oversizeWalkProof === true
   // v81: a walk re-pick takes rows stating an episode past the target's own count last (pick.js `pastCountLast`).
   const pastCountLast = sizePolicy?.pastCountLast === true
+  // Before v94: the standing and group rules that profile ran (pick.js `legacyStanding`).
+  const legacyStanding = sizePolicy?.legacyStanding === true
   const confirmListingZerosPublic = confirmListingZeros && sizePolicy?.confirmListingZerosPublic === true
   const selectedFilesOverBand = packSizeBySelectedFiles && Array.isArray(sizePolicy?.selectedFilesOverBand) && sizePolicy.selectedFilesOverBand.length
     ? [...sizePolicy.selectedFilesOverBand] : null
@@ -4157,6 +4184,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(oversizeWalkProof ? ['oversizeWalkProof'] : []),
     ...(sizeOrdersOnly ? ['sizeOrdersOnly'] : []),
     ...(pastCountLast ? ['pastCountLast'] : []),
+    ...(legacyStanding ? ['legacyStanding'] : []),
     ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
@@ -4254,6 +4282,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(oversizeWalkProof ? { oversizeWalkProof: true } : {}),
       ...(sizeOrdersOnly ? { sizeOrdersOnly: true } : {}),
       ...(pastCountLast ? { pastCountLast: true } : {}),
+      ...(legacyStanding ? { legacyStanding: true } : {}),
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
       ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),
@@ -4506,10 +4535,12 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   const uncountedStands = profile?.uncountedStands === true
   let fallbackStands = false
   const canonicalSettings = canonicalStrictAutograbPolicy().settings
-  const standingOpts = sizeOrdersOnly || uncountedStands ? standingOptions(target, canonicalSettings) : null
+  // Before v94 (`pickerSize.legacyStanding`): the hold and set-aside rules that profile ran (verifiedSelection.js).
+  const legacyStanding = pickerSize.legacyStanding === true ? { legacyStanding: true } : {}
+  const standingOpts = sizeOrdersOnly || uncountedStands ? { ...standingOptions(target, canonicalSettings), ...legacyStanding } : null
   // verified-selection-v19 (`holdEveryWeaker`, v48/v61): every release ranked below an unsettled one is held, by the picker's comparator.
   const holdEveryWeaker = sizeOrdersOnly && profile?.holdEveryWeaker === true
-  const rankOpts = holdEveryWeaker ? rankOptions(target, canonicalSettings) : null
+  const rankOpts = holdEveryWeaker ? { ...rankOptions(target, canonicalSettings), ...legacyStanding } : null
   const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult, target)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
     (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)
@@ -7238,12 +7269,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v80', 'all_content_verified_selection_v78', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v83', 'all_content_verified_selection_v92', 'all_content_verified_selection_v84', 'all_content_verified_selection_v91', 'all_content_verified_selection_v90', 'all_content_verified_selection_v82', 'all_content_verified_selection_v89', 'all_content_verified_selection_v87', 'all_content_verified_selection_v93'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v80', 'all_content_verified_selection_v78', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v83', 'all_content_verified_selection_v92', 'all_content_verified_selection_v84', 'all_content_verified_selection_v91', 'all_content_verified_selection_v90', 'all_content_verified_selection_v82', 'all_content_verified_selection_v89', 'all_content_verified_selection_v87', 'all_content_verified_selection_v93', 'all_content_verified_selection_v94'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v80', 'all_content_verified_selection_v78', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v83', 'all_content_verified_selection_v92', 'all_content_verified_selection_v84', 'all_content_verified_selection_v91', 'all_content_verified_selection_v90', 'all_content_verified_selection_v82', 'all_content_verified_selection_v89', 'all_content_verified_selection_v87', 'all_content_verified_selection_v93'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v80', 'all_content_verified_selection_v78', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v83', 'all_content_verified_selection_v92', 'all_content_verified_selection_v84', 'all_content_verified_selection_v91', 'all_content_verified_selection_v90', 'all_content_verified_selection_v82', 'all_content_verified_selection_v89', 'all_content_verified_selection_v87', 'all_content_verified_selection_v93', 'all_content_verified_selection_v94'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

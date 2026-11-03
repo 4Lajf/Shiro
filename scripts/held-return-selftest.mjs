@@ -153,7 +153,7 @@ const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}
 assert.equal(read('common/modules/seasonal/grab/client.js').match(/heldReturn: true/g)?.length, 1)
 const audit = read('.local/scripts/library-search-audit.mjs')
 assert.equal(audit.match(/heldReturn: true/g)?.length, 1)
-assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v93'"))
+assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v94'"))
 const report = read('scripts/seasonal-benchmark-report.mjs')
 assert.ok(/all_content_verified_selection_v79: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*heldReturn: true, scrapeTrackerRetirements: 1 \}/.test(report))
 // v86 is v85 (v81's past-count re-picks, the size set-aside mark) with the held return.
@@ -162,7 +162,9 @@ assert.ok(/all_content_verified_selection_v86: \{ version: 'verified-selection-v
 assert.ok(/all_content_verified_selection_v87: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2 \}/.test(report))
 // v93 is the bundle: v86 + v87's retirements + v89's, v90's, v91's and v92's levers, the held return included.
 assert.ok(/all_content_verified_selection_v93: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true, identityFixes: true \}/.test(report))
-assert.equal(report.match(/heldReturn: true/g)?.length, 8, 'only v79, v86, v87, v89, v90, v91, v93 and v92 replay the held return')
+// v94 is v93 with the continuity order (`continuityOrder`).
+assert.ok(/all_content_verified_selection_v94: \{ version: 'verified-selection-v21',[^}]*heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true, identityFixes: true, continuityOrder: true \}/.test(report))
+assert.equal(report.match(/heldReturn: true/g)?.length, 9, 'only v79, v86, v87, v89, v90, v91, v93 and v92 replay the held return and v94')
 // v89 is v86 with v82's lone named file past Anime Tosho's row (candidateInspection.js); its walk flags are v86's.
 assert.ok(/all_content_verified_selection_v89: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, catalogPackSearch: true \}/.test(report))
 // v90 is v86 with v80's file proof (candidateInspection.js `episodeTitledFile`).

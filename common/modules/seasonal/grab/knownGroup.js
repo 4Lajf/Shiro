@@ -145,9 +145,26 @@ export const GROUP_STANDING = Object.freeze({ known: 2, named: 1, noName: 0 })
  * @returns {0 | 1 | 2}
  */
 export function groupStandingRank (row) {
+  if (row?.legacyStanding === true) return legacyGroupStandingRank(row)
   const group = rowReleaseGroup(row)
   if (isNoNameGroup(group)) return GROUP_STANDING.noName
   return isKnownGroup(group) ? GROUP_STANDING.known : GROUP_STANDING.named
+}
+
+/** The no-name labels before benchmark profile v94. */
+const LEGACY_NO_NAME = new Set(['', 'nogroup', 'unknown', 'anonymous', 'anon', 'none', 'na'])
+
+/**
+ * Group standing as profiles before v94 read it (a row a pre-v94 replay marks `legacyStanding`, pick.js): the parser's group as
+ * it is, no release tags as no name, no owner-named groups; the fansub list and the named rippers as they stood. The one entry
+ * the fansub list has dropped since (a malformed 200-character name) matches no release.
+ * @param {any} row
+ * @returns {0 | 1 | 2}
+ */
+function legacyGroupStandingRank (row) {
+  const group = String(row?.parseObject?.release_group ?? row?.parsed?.releaseGroup ?? row?.releaseGroup ?? row?.group ?? '')
+  if (LEGACY_NO_NAME.has(foldGroupName(group))) return GROUP_STANDING.noName
+  return isNamedRipper(group) || isFansubGroup(String(group)) ? GROUP_STANDING.known : GROUP_STANDING.named
 }
 
 /**

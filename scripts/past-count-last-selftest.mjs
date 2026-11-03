@@ -91,10 +91,10 @@ assert.equal((await pick([tv, tv2], { pastCountLast: true })).item.infoHash, tv.
   assert.equal(read('common/modules/seasonal/grab/client.js').match(/walkPastCountLast: true/g)?.length, 1)
   const audit = read('.local/scripts/library-search-audit.mjs')
   assert.equal(audit.match(/walkPastCountLast: true/g)?.length, 1)
-  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v93'"))
+  assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v94'"))
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
-  assert.deepEqual(profiles.filter(([, , body]) => body.includes('pastCountLast: true')).map(([, name]) => name), ['all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v87', 'all_content_verified_selection_v89', 'all_content_verified_selection_v90', 'all_content_verified_selection_v91', 'all_content_verified_selection_v93', 'all_content_verified_selection_v92'])
+  assert.deepEqual(profiles.filter(([, , body]) => body.includes('pastCountLast: true')).map(([, name]) => name), ['all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v87', 'all_content_verified_selection_v89', 'all_content_verified_selection_v90', 'all_content_verified_selection_v91', 'all_content_verified_selection_v93', 'all_content_verified_selection_v94', 'all_content_verified_selection_v92'])
   assert.ok(report.includes('const pastCount = narrowed && profile?.pastCountLast === true ? { pastCountLast: true } : {}'))
 }
 console.log('past-count-last selftest: ok')

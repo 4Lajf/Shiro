@@ -232,4 +232,27 @@ ok('the held return delivers the release that carries the show, not a known grou
   assert.equal(best.index, 1)
 })
 
+// Benchmark profile v94 (`continuityOrder`): a replay of an older profile (`legacyStanding`) ranks and holds as it ran.
+const { standingBelowPending: below, standingOptions: standingOpts } = await import('./verifiedSelection.js')
+ok('a replay of a profile before v94 keeps the order and the group rules it ran (legacyStanding)', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1, anilistId: 1 }
+  const legacy = (r) => ({ ...r, legacyStanding: true })
+  // The continuity order puts the named release carrying the show first; v86 put the known group first.
+  const knownLone = row('Erai-raws', '[Erai-raws] Show - 01 [1080p]', 1.4 * GIB, { lineRun: 1 })
+  const namedLine = row('Quillrip', '[Quillrip] Show - 01 [1080p]', 1.2 * GIB, { lineRun: 12 })
+  assert.equal(order([knownLone, namedLine], { target })[0], namedLine)
+  assert.equal(order([legacy(namedLine), legacy(knownLone)], { target, legacyStanding: true })[0].parsed.releaseGroup, 'Erai-raws')
+  // Group rules: a tag read as the group is no name now, a named group before v94; an owner-named group is known now only.
+  const tagged = { title: 'Show (2015) [BDRip][Eng-Sub][Dual-Audio]', parsed: { releaseGroup: 'Eng-Sub' } }
+  assert.deepEqual([groupStandingRank(tagged), groupStandingRank(legacy(tagged))], [0, 1])
+  const owner = { title: '[Kametsu] Show - 01', parsed: { releaseGroup: 'Kametsu' } }
+  assert.equal(groupStandingRank(owner), 2)
+  const tex = { title: 'Texhnolyze - 01-22 [480p][dual-audio][kuchikirukia]', parsed: { releaseGroup: 'dual-audio' } }
+  assert.equal(groupStandingRank(legacy(tex)), 1)
+  // The hold: before v94 it compared standing alone (known first); now the continuity order.
+  const opts = { ...standingOpts(target, { autoGrabSize: 'standard' }), target }
+  assert.equal(below([knownLone], namedLine, opts), false)
+  assert.equal(below([legacy(knownLone)], legacy(namedLine), { ...opts, legacyStanding: true }), true)
+})
+
 console.log(`line coverage selftest: ${passed} passed`)

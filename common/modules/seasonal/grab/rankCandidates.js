@@ -378,7 +378,10 @@ export function compareReleaseCandidates (a, b, opts = {}) {
     sizeBandUnits: opts.sizeBandUnits,
     oversizeSmallestFirst: opts.oversizeSmallestFirst,
     // Standing (SeaDex, pinned group, known group) before the size preference; see `compareStanding`.
-    standingOrder: opts.standingOrder
+    standingOrder: opts.standingOrder,
+    // A replay of a profile before v94 (pick.js `legacyStanding`): the order it ran. Forwarded like the rest, or the replay
+    // ranks by the continuity order and every older row's recorded pick reads as a mismatch.
+    ...(opts.legacyStanding ? { legacyStanding: true } : {})
   })
 }
 

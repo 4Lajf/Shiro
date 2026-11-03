@@ -768,6 +768,8 @@ export function compareSortPrelude (a, b, opts = {}) {
 
   // Standing and size (`standingOrder`, AutoGrab from benchmark profile v34): `compareStandingOrder`. Then MKV over MP4 (B7),
   // still above the score.
+  // A replay of a profile before v94 (`legacyStanding`, pick.js): the order it ran, standing then the size order.
+  if (opts.standingOrder && opts.legacyStanding) return compareStanding(a, b, opts) || compareSizeOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
   if (opts.standingOrder) return compareStandingOrder(a, b, opts) || (mp4Rank(a) - mp4Rank(b))
 
   /**
@@ -1051,8 +1053,9 @@ function seedersDelta (a, b) {
  * @returns {string}
  */
 function releaseGroupKey (r) {
-  // A release tag the parser took for the group gives way to the name after it (`statedGroup`).
-  const g = statedGroup(String(
+  // A release tag the parser took for the group gives way to the name after it (`statedGroup`; not in a pre-v94 replay).
+  const stated = (/** @type {string} */ raw) => r?.legacyStanding === true ? raw : statedGroup(raw, r?.title || r?.item?.title)
+  const g = stated(String(
     r?.parseObject?.release_group ||
     r?.parseObject?.releaseGroup ||
     r?.releaseGroup ||
@@ -1063,7 +1066,7 @@ function releaseGroupKey (r) {
     r?.parsed?.releaseGroup ||
     r?.parsed?.release_group ||
     ''
-  ), r?.title || r?.item?.title).trim().toLowerCase()
+  )).trim().toLowerCase()
   if (!g || g === 'no group' || g === 'nogroup') return ''
   return g
 }
@@ -1391,13 +1394,13 @@ export function formatScoreBreakdown (result, opts = {}) {
   if (b.bitDepth) {
     rows.push({ label: '10-bit', points: Number(b.bitDepth) || 0 })
   }
-  // `??`, not `||`, for both: a weight set to 0 turns the row off.
-  const fansubGroup = result.parseObject?.release_group ?? result.releaseGroup ?? ''
+  // `??`, not `||`, for both: a weight set to 0 turns the row off. Neither in a replay of a profile before v94 (`legacyStanding`).
+  const fansubGroup = result.legacyStanding === true ? '' : result.parseObject?.release_group ?? result.releaseGroup ?? ''
   if (fansubGroup && isFansubGroup(String(fansubGroup))) {
     const pts = Number(w.fansub ?? DEFAULT_ADVANCED_WEIGHTS.fansub) || 0
     if (pts) rows.push({ label: 'Fansub', points: pts })
   }
-  if (isSurroundAudioRelease(result.title, result.parseObject)) {
+  if (result.legacyStanding !== true && isSurroundAudioRelease(result.title, result.parseObject)) {
     const pts = Number(w.surround ?? DEFAULT_ADVANCED_WEIGHTS.surround) || 0
     if (pts) rows.push({ label: 'Surround', points: pts })
   }
