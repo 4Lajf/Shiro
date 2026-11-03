@@ -516,7 +516,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Prefer releases at or under this size per episode. Bigger ones are still taken if nothing else fits."
+    description="Prefer releases at or under this size per episode; a pack counts only its selected files. Bigger ones are still taken if nothing else fits."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
