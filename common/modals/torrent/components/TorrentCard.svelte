@@ -15,7 +15,7 @@
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
   import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
-  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
+  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
 
@@ -692,7 +692,7 @@
   <!-- One line of the "All releases" listing (TorrentResults' raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
   <div class='raw-row' role='row' tabindex='0' class:raw-dead={result.seeders != null && Number(result.seeders) === 0} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu}>
-    <span class='raw-cell raw-source'>{result.source?.name || result.host || ''}</span>
+    <span class='raw-cell raw-source'>{releaseHostLabel(result) || '–'}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
     <span class='raw-cell raw-num' title={result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{rawDate(result.date)}</span>
@@ -1050,10 +1050,10 @@
     position: fixed;
     min-width: 24rem;
     padding: 0.4rem 0;
-    background: var(--dm-card-bg, #1e1e24);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.4rem;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    border-radius: var(--tip-radius);
+    box-shadow: var(--tip-shadow);
   }
   :global(.route-menu-item) {
     display: flex;

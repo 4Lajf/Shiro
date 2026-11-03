@@ -464,6 +464,25 @@ export function releasePageUrl (row) {
 }
 
 /**
+ * The site a release is listed on, for the Raw list's Source column (owner 2026-11-03: "Shouldnt this like say nyaa or
+ * animetosho"): the listing the row links to, Nyaa before Anime Tosho, `Usenet` for an NZB. Every row comes through the
+ * built-in "Shiru" source, so that name only restates the obvious; it is the last fallback.
+ * @param {any} row
+ * @returns {string}
+ */
+export function releaseHostLabel (row) {
+  if (row?.kind === 'nzb') return 'Usenet'
+  for (const url of [row?.nyaaUrl, row?.sourceNyaaUrl, row?.pageUrl, row?.toshoUrl, row?.guid, row?.link]) {
+    const s = String(url || '').toLowerCase()
+    if (!/^https?:\/\//.test(s)) continue
+    if (s.includes('sukebei.nyaa.si')) return 'Sukebei'
+    if (/(^|\/\/|\.)nyaa\.si\b/.test(s)) return 'Nyaa'
+    if (s.includes('animetosho.')) return 'Anime Tosho'
+  }
+  return String(row?.host || row?.source?.name || '')
+}
+
+/**
  * The info hash a tracker scrape can ask about, lowercased, or `''`. Only a 40-hex v1 hash is
  * scrapeable; an NZB, a magnet-less RSS row or a base32 hash is not.
  * @param {any} row

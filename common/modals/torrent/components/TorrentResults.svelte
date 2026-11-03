@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { sortModalResults, rankContext as rankContextOf, compareModal } from '@/modules/seasonal/grab/modalList.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections, meritRankContext, leadRecommended } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections, meritRankContext, leadRecommended, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
@@ -510,7 +510,7 @@
 
   /** Widths in rem; the name takes what is left (owner 2026-11-02: "sortable and resizable and also provide much space for title"). */
   const RAW_COLUMNS = [
-    { key: 'source', label: 'Source', width: 5.5 },
+    { key: 'source', label: 'Source', width: 7.5 },
     { key: 'title', label: 'Name' },
     { key: 'size', label: 'Size', num: true, width: 8 },
     { key: 'date', label: 'Date', num: true, width: 12.5 },
@@ -557,7 +557,7 @@
   /** @param {any} r @param {string} key */
   function rawValue (r, key) {
     if (key === 'date') return new Date(r.date).getTime() || 0
-    if (key === 'source') return String(r.source?.name || r.host || '').toLowerCase()
+    if (key === 'source') return releaseHostLabel(r).toLowerCase()
     if (key === 'title') return String(r.title || '').toLowerCase()
     const n = Number(r[key])
     return Number.isFinite(n) ? n : -1

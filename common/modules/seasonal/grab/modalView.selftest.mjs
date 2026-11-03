@@ -12,7 +12,7 @@ import { isDualAudioRelease, isSurroundAudioRelease, detectSourceClass } from '.
 import {
   relaxResolution, modalResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey,
   packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION,
-  splitUsenetRows, modalDeliveryRoute, meritRankContext, leadRecommended
+  splitUsenetRows, modalDeliveryRoute, meritRankContext, leadRecommended, releaseHostLabel
 } from './modalView.js'
 import { detectReleaseLanguage } from '../../anime/releaseLanguage.js'
 
@@ -455,6 +455,18 @@ ok('the list and its Best crown are the same whatever sort a caller passes; Batc
   const best = view('best')
   assert.equal(best.crowned.length, 1, JSON.stringify(best))
   for (const sort of ['batch', 'seeders', 'smallest', 'new', 'old', undefined]) assert.deepEqual(view(sort), best, String(sort))
+})
+
+console.log('Raw list Source names the site (owner 2026-11-03: "Shouldnt this like say nyaa or animetosho")')
+ok('the listing site, never the built-in source name', () => {
+  const shiru = { name: 'Shiru' }
+  assert.equal(releaseHostLabel({ source: shiru, nyaaUrl: 'https://nyaa.si/view/1' }), 'Nyaa')
+  assert.equal(releaseHostLabel({ source: shiru, nyaaUrl: 'https://sukebei.nyaa.si/view/2' }), 'Sukebei')
+  assert.equal(releaseHostLabel({ source: shiru, toshoUrl: 'https://animetosho.org/view/x.n3' }), 'Anime Tosho')
+  assert.equal(releaseHostLabel({ source: shiru, toshoUrl: 'https://animetosho.org/view/x', nyaaUrl: 'https://nyaa.si/view/3' }), 'Nyaa', 'Nyaa first')
+  assert.equal(releaseHostLabel({ source: shiru, kind: 'nzb', toshoUrl: 'https://animetosho.org/view/x' }), 'Usenet')
+  assert.equal(releaseHostLabel({ source: shiru }), 'Shiru', 'no listing link: the source name is the last fallback')
+  assert.equal(releaseHostLabel({}), '')
 })
 
 console.log(`modal view selftest: ${passed} passed`)

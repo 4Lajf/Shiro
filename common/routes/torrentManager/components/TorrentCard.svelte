@@ -470,7 +470,8 @@
     <span class='row-stat status'>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
-    <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} on:click|stopPropagation>
+    <!-- Only keeps a click or Enter on the ⋮ menu from also opening the row. -->
+    <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown|stopPropagation>
       <NestedDropdown title='Options' direction='left' alignStart={true} panelWidth={22} panelHeightPadding={6} {containerEl} bind:isOpen={viewOptions} items={menuItems}>
         <span class='menu-btn' title='Options'>
           <EllipsisVertical size='1.6rem' />

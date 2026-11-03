@@ -408,10 +408,10 @@
     width: min(56rem, calc(100vw - 2rem));
     max-height: 80vh;
     overflow-y: auto;
-    background: var(--dm-card-bg, #1a1c22);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 0.55rem;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    border-radius: var(--tip-radius);
+    box-shadow: var(--tip-shadow);
     padding: 1.1rem 1.25rem 1.4rem;
   }
   .debug-title {

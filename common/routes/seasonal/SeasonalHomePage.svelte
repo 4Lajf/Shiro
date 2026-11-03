@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { RefreshCw, ChevronLeft, ChevronRight, Download } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import { status } from '@/modules/networking.js'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from './components/MissedPosterGrid.svelte'
@@ -106,7 +107,9 @@
 </script>
 
 <div class="h-full w-full overflow-y-scroll root overflow-x-hidden seasonal-home">
-  <div class="d-flex align-items-center justify-content-between px-20 pt-20 pb-10">
+  <!-- Clears the window buttons (a 28px title-bar overlay) the way Library and Schedule do, so the refresh button is never
+       half under them. -->
+  <div class="d-flex align-items-center justify-content-between px-20 pb-10 status-transition" class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
     <h2 class="m-0 font-weight-semi-bold font-size-24">Seasonal</h2>
     <div class="d-flex align-items-center">
       <button

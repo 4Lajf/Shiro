@@ -215,12 +215,12 @@
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || !hasAiredActions}>
         <Search size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Search{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class='menu-item-text'>{grabTargetEp != null ? `Search episode ${grabTargetEp}` : 'Search'}</span>
         {#if hints.search}<MouseHint button={hints.search} />{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || !hasAiredActions}>
         <Download size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Download best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download best'}</span>
         {#if hints.downloadBest}<MouseHint button={hints.downloadBest} />{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || behindCount < 1}>
@@ -229,7 +229,7 @@
       </button>
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || !hasAiredActions}>
         <Play size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Play best{#if grabTargetEp != null}{' '}[#{grabTargetEp}]{/if}</span>
+        <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play best'}</span>
         {#if hints.streamBest}<MouseHint button={hints.streamBest} />{/if}
       </button>
       <button type='button' class='card-menu-item' disabled title='Coming soon'>
@@ -284,10 +284,11 @@
     min-width: 22rem;
     max-width: 28rem;
     padding: 0.4rem 0;
-    background: var(--dm-card-bg, #1e1e24);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.4rem;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    /* The app's dropdown panel, the same surface as its tooltips and modal menus. */
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    border-radius: var(--tip-radius);
+    box-shadow: var(--tip-shadow);
     pointer-events: auto;
   }
   .card-menu :global(.card-menu-item) {
@@ -322,6 +323,6 @@
   .menu-sep {
     height: 1px;
     margin: 0.35rem 0;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--tip-divider);
   }
 </style>
