@@ -177,21 +177,6 @@
         background-color: var(--dark-color-light);
         border-radius: .75rem;
     }
-    .file-item.current {
-        border-left: .4rem solid var(--current-color);
-    }
-    .file-item.repeating {
-      border-left: .4rem solid var(--repeating-color);
-    }
-    .file-item.completed {
-        border-left: .4rem solid var(--completed-color);
-    }
-    .file-item.behind {
-        border-left: .4rem solid var(--dropped-color);
-    }
-    .file-item.not-watching {
-        border-left: .4rem solid var(--gray-color-very-dim);
-    }
     .file-title {
         display: -webkit-box;
         -webkit-box-orient: vertical;

@@ -808,9 +808,9 @@ body {
   -webkit-backdrop-filter: blur(16px) saturate(160%);
 }
 
+/* No coloured edge stripe: the fill carries the meaning (owner 2026-11-03, plain highlights only). */
 .alert {
   border: 0;
-  border-left: .8rem solid;
   border-radius: .3rem;
 }
 

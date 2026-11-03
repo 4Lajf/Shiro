@@ -90,7 +90,7 @@
     bottom: 0;
     /* Above the torrent modal (z 100) so a case can be switched with the modal still up. */
     z-index: 120;
-    border-top: 2px solid var(--accent-color, #e5204c);
+    border-top: 1px solid hsla(0, 0%, 100%, 0.08);
     box-shadow: 0 -8px 24px rgb(0 0 0 / 45%);
   }
   .bench-tag {

@@ -118,22 +118,22 @@
       <X size='1.7rem' strokeWidth='3' />
     </button>
   </div>
-  <div class='input-group mt-10 long-input' class:d-none={!$localNotifications?.length}>
+  <div class='input-group mt-10 px-20 h-40 flex-shrink-0' class:d-none={!$localNotifications?.length}>
     <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 ml-20 pointer-events-none' />
     <input
         type='search'
-        class='form-control pl-40 ml-20 mr-30 bg-dark-very-light rounded-1 h-40 text-truncate'
+        class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder='Filter notifications by their titles'
+        placeholder='Filter by title'
         bind:value={searchText}
         on:input={(event) => updateSearch(event.target.value)}/>
   </div>
   {#if $localNotifications?.length && !currentNotifications?.length}
     <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
   {/if}
-  <div bind:this={container} class='notification-list mt-10 overflow-y-auto' on:scroll={handleScroll}>
+  <div bind:this={container} class='notification-list mt-15 mx-20 overflow-y-auto' class:d-none={!$localNotifications?.length} on:scroll={handleScroll}>
     {#if $localNotifications?.length && !currentNotifications.length}
       {#each { length: NOTIFICATION_PAGE_SIZE } as _, index}
         <NotificationCardSk {index}/>
@@ -157,11 +157,11 @@
     {#if $localNotifications?.length}
       <button
           type='button'
-          class='read-button btn text-light font-weight-bold shadow-none border-0 d-flex align-items-center mt-20'
+          class='read-button form-control bg-dark-very-light pointer d-flex align-items-center justify-content-center w-auto px-15 mt-15'
           disabled={!!searchText?.length || !$unreadCount}
           on:click={markAllAsRead}>
-        <MailCheck strokeWidth='3' class='mr-10' size='1.7rem' />
-        Mark All As Read
+        <MailCheck strokeWidth='2.5' class='mr-10' size='1.6rem' />
+        Mark all as read
       </button>
     {:else}
       <div class='w-800 mw-0'>
@@ -172,18 +172,18 @@
 </SoftModal>
 
 <style>
-  .long-input::after {
-    content: '';
-    position: absolute;
-    bottom: -2.2rem;
-    left: 0;
-    right: 0;
-    height: 1.2rem;
-    background: linear-gradient(to bottom, var(--dark-color-dim), transparent);
-    pointer-events: none;
-    z-index: 1;
+  /* The Library list's frame: a hairline box the rows separate inside. */
+  .notification-list {
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
   }
-  .long-input.d-none::after {
-    display: none;
+  .read-button {
+    gap: 0;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .read-button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
 </style>
