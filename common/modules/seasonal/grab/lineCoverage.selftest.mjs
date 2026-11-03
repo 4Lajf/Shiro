@@ -132,6 +132,7 @@ ok('a phrase the parser took for the group names nobody; a bracketed, leading or
   assert.equal(g('Magilumiere Magical Girls Inc S02E01 1080p AMZN WEB-DL MULTi DDP2.0 H 264-VARYG (Kabushikigaisha Magi-Lumiere 2nd Season)', 'VARYG'), 2)
   assert.equal(g('Hetalia World Stars - OVA01 - ENG 1080p WEB H.264 -NanDesuKa (FUNi).mkv', 'NanDesuKa'), 2)
   assert.ok(g('Pokemon the Movie - I Choose You (Nostalgia Mix) [Puto][Dual Audio 1080p][B3DD621F].mkv', 'Puto') > 0)
+  assert.ok(g('My_Neighbors_the_Yamadas_(1999)_[1080p,BluRay,flac,x264]_-_THORA', 'THORA') > 0, 'underscored scene suffix')
   // The parser read the parenthesis; the last bracket states the group.
   assert.ok(g('Death Note [2006] Omega Edition COMPLETE (Series+Movies+Manga+OSTs+Extras) 1080p MULTi BDRip x265 DTS-HD_MA 2.0 Kira [SEV]', 'Series+Movies+Manga+OSTs+Extras') > 0)
   assert.equal(g('Initial D - Legend 1(1080p) - (Central Anime)[9BA56D9A].mkv', 'Central Anime'), 0, 'a CRC is not a group')

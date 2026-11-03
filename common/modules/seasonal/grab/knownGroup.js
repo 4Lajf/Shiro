@@ -140,7 +140,8 @@ export function groupStatedInTitle (group, title) {
   const lead = t.match(/^\s*\(([^()]+)\)/)
   if (lead && foldGroupName(lead[1]) === key) return true
   const tail = t.replace(/\.(?:mkv|mp4|avi)\s*$/i, '').replace(/(?:\s*[[(][^\])]*[\])])+\s*$/, '')
-  const scene = tail.match(/-([A-Za-z0-9][\w.&+@]*)\s*$/)
+  // `-VARYG`, ` -NanDesuKa`, `_-_THORA`.
+  const scene = tail.match(/-[_\s]*([A-Za-z0-9][\w.&+@]*)\s*$/)
   return !!scene && foldGroupName(scene[1]) === key
 }
 
