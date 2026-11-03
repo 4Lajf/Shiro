@@ -98,13 +98,13 @@
 </script>
 
 <h4 class='mb-10 font-weight-bold'>Content Settings</h4>
-<SettingCard title='Auto-Select Torrents' description='Automatically selects torrents based on quality and amount of seeders. Disable this to have more precise control over played torrents.'>
+<SettingCard title='Auto-Select Torrents' description='Pick the release by quality and seeders without asking.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoplay' bind:checked={settings.rssAutoplay} />
     <label for='rss-autoplay'>{settings.rssAutoplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Auto-Select Files' description='Automatically selects the requested file when clicking the desired episode if it already exists in the batch or if you already have the torrent file before prompting the torrent selection. With this setting enabled you may get unexpected results if the video file(s) fail to determine what media is playing. Disable this to always be prompted to select a torrent regardless of what you already downloaded or is in the current batch.'>
+<SettingCard title='Auto-Select Files' description='Play a file you already have without asking, when it matches the episode.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autofile' bind:checked={settings.rssAutofile} />
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
@@ -116,7 +116,7 @@
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Torrent Quality' description="What quality to use when trying to find torrents. None might rarely find less results than specific qualities. This doesn't exclude other qualities from being found like 4K or weird DVD resolutions.">
+<SettingCard title='Torrent Quality' description='Resolution to look for first. Others can still appear.'>
   <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.rssQuality}>
     <option value='1080' selected>1080p</option>
     <option value='720'>720p</option>
@@ -132,7 +132,7 @@
     <option value='online'>Watch online (coming soon)</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Audio' description='Prioritizes results matching the preferred language, otherwise will default to Japanese. This language will be loaded automatically when the video is loaded.'>
+<SettingCard title='Preferred Audio' description='Audio language preferred in results and picked when a video loads. Japanese otherwise.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
     <option value='eng'>English</option>
     <option value='jpn' selected>Japanese</option>
@@ -160,7 +160,7 @@
     <option value='idn'>Indonesian</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Providers' description='Prioritizes results matching the preferred providers. Providers are considered equally and used only when choosing the best available result.'>
+<SettingCard title='Preferred Providers' description='Streaming services preferred when choosing the best release.'>
   <div>
     {#each settings.torrentProvider as _, i}
       <div class='input-group mb-10 w-200 mw-full'>
@@ -176,8 +176,8 @@
 
 <h4 class='mb-10 font-weight-bold'>Extension Settings</h4>
 <div class='d-flex bg-dark-light rounded-3 p-4 mw-300 mb-20'>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-primary={mainTab} class:bg-transparent={!mainTab} use:click={()=> { mainTab = true }}>Extensions</button>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-primary={!mainTab} class:bg-transparent={mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
+  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={mainTab} class:text-white={mainTab} class:bg-transparent={!mainTab} use:click={()=> { mainTab = true }}>Extensions</button>
+  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={!mainTab} class:text-white={!mainTab} class:bg-transparent={mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
 </div>
 {#if mainTab}
   <div class='wm-1200 w-full'>
@@ -196,7 +196,7 @@
                 </div>
               </div>
             </div>
-            <div class='text-muted pre-wrap text-break-word'>Releases Shiru has already matched to each episode. When it has none yet, Shiru looks on Anime Tosho and Nyaa itself. Turn it off to take results only from your other extensions.</div>
+            <div class='text-muted pre-wrap text-break-word'>Releases Shiru has matched to each episode. Turn off to use only your other extensions.</div>
           </div>
         </div>
       </div>
@@ -210,28 +210,28 @@
             {@const extensionName = `${(extension?.name || extension?.id).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
             <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' style='border-color: {stringToHex(extension?.locale || [extension?.update].flat()[0])} !important' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
               {#if enabled && isInactive}
-                <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Extension failed to validate. Click to retry.' use:click={() => validateExtension(key)}>
+                <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Failed to load – retry' use:click={() => validateExtension(key)}>
                   <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-color)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
                 </button>
               {:else if enabled && !isActive}
-                <div class='position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 rounded-circle bg-transparent icon-container' class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Extension is loading...'>
+                <div class='position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 rounded-circle bg-transparent icon-container' class:cursor-wait={pendingSource}>
                   <div class='d-flex align-items-center justify-content-center loadingIcon'><Spinner size='30px' /></div>
                 </div>
               {/if}
               <div class='d-flex'>
                 {#if extension?.icon}
-                  <img class='w-43 h-43' src={(!extension?.icon.startsWith('http') && !extension?.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension?.icon} alt={extensionName} title={extensionName}>
+                  <img class='w-43 h-43' src={(!extension?.icon.startsWith('http') && !extension?.icon.startsWith('data:image') ? 'data:image/png;base64,' : '') + extension?.icon} alt={extensionName} title={extension?.name?.length > 25 ? extension.name : undefined}>
                 {:else}
                   <FileQuestion size='4.3rem' />
                 {/if}
                 <div class='ml-10 mb-5 mb-md-0 w-full'>
                   <div class='d-flex'>
-                    <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word' title={extensionName}>
+                    <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word' title={extension?.name?.length > 25 ? extension.name : undefined}>
                       {extensionName}
                     </div>
                     <div class='d-flex ml-auto pl-10 align-items-center gap-10 h-20'>
                       {#if extension?.settings?.length}
-                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-primary={viewSettings[key]} data-toggle='tooltip' data-placement='top' data-title='Configure Extension Settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
+                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} data-toggle='tooltip' data-placement='top' data-title='Configure Extension Settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
                       {/if}
                       {#if extension?.deprecated}
                         <div class='d-flex align-items-center' data-toggle='tooltip' data-placement='top' data-title='This extension is deprecated and no longer maintained' style='color: var(--warning-color)'><CircleAlert size='2rem'/></div>
@@ -434,7 +434,7 @@
     {@const missingSources = Object.values(availableSources).flat().filter(entry => !Object.values(availableExtensions).some(existing => [entry.main].flat().map(m => normalizeUrl(m)).includes(normalizeUrl([existing.update].flat()[0])))).map(entry => [entry.main].flat()[0])}
     {#if missingSources.length}
       <div class='wm-1200'>
-        <button type='button' class='btn w-full h-full p-5 rounded-2 d-flex align-items-center long-button' class:bg-dark-light={!viewSources} class:bg-primary={viewSources} use:click={() => { viewSources = !viewSources }}>
+        <button type='button' class='btn w-full h-full p-5 rounded-2 d-flex align-items-center long-button' class:bg-dark-light={!viewSources} class:bg-dark-very-light={viewSources} class:text-white={viewSources} use:click={() => { viewSources = !viewSources }}>
           <span class='ml-10 text-truncate'>{missingSources.length} Available Source{missingSources.length > 1 ? 's' : ''}</span>
           <svelte:component this={ viewSources ? ChevronUp : ChevronDown } class='ml-auto mr-10' size='2.2rem' />
         </button>

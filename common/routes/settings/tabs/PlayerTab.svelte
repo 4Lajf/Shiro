@@ -98,14 +98,14 @@
 </script>
 
 <h4 class='mb-10 font-weight-bold'>Player Settings</h4>
-<SettingCard title='Disable Miniplayer' description='Disables the built-in Miniplayer, this is not recommended but could be useful for small screens. When utilizing the minimize button on the Miniplayer, this setting is changed automatically.'>
+<SettingCard title='Disable Miniplayer' description='Use the full player instead of the miniplayer.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='miniplayer-disabled' bind:checked={$playPage} />
     <label for='miniplayer-disabled'>{$playPage ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 {#if !$playPage}
-  <SettingCard title='Auto-Hide Miniplayer' description='When enabled, the miniplayer will automatically shelve itself when playback is paused and unshelve when hovered or focused. When disabled, you can manually shelve and unshelve the miniplayer by clicking, tapping or swiping. Whether enabled or disabled the miniplayer will always unshelve itself when playback resumes.'>
+  <SettingCard title='Auto-Hide Miniplayer' description='Tuck the miniplayer away when paused. It comes back on hover or when playback resumes.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='autohide-miniplayer' bind:checked={settings.autoHideMiniplayer} />
       <label for='autohide-miniplayer'>{settings.autoHideMiniplayer ? 'On' : 'Off'}</label>
@@ -151,13 +151,13 @@
     </div>
   </SettingCard>
 {/if}
-<SettingCard title='Fast Subtitle Rendering' description='Disables blur when rendering subtitles reducing lag. Will cause text and subtitle edges to appear sharper and in rare cases might break styling. If you want better rendering speeds without sacrificing accuracy lower the render resolution limit.'>
+<SettingCard title='Fast Subtitle Rendering' description='Skip subtitle blur to reduce lag. Edges look sharper.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-sub-blur' bind:checked={settings.disableSubtitleBlur} />
     <label for='player-sub-blur'>{settings.disableSubtitleBlur ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Subtitle Render Resolution Limit' description="Max resolution to render subtitles at. If your resolution is higher than this setting the subtitles will be upscaled linearly. This will GREATLY improve rendering speeds for complex typesetting for slower devices. It's best to lower this on mobile devices which often have high pixel density where their effective resolution might be ~1440p while having small screens and slow processors.">
+<SettingCard title='Subtitle Render Resolution Limit' description='Max subtitle resolution. Lower is faster on slow devices.'>
   <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.subtitleRenderHeight}>
     <option value='0' selected>None</option>
     <option value='1440'>1440p</option>
@@ -168,7 +168,7 @@
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Language Settings</h4>
-<SettingCard title='Preferred Subtitle Language' description="What subtitle language to automatically select when a video is loaded if it exists. This won't find sources with this language automatically. If not found defaults to English.">
+<SettingCard title='Preferred Subtitle Language' description='Subtitle language picked when a video loads, if it has one.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.subtitleLanguage}>
     <option value=''>None</option>
     <option value='eng' selected>English</option>
@@ -220,7 +220,7 @@
   </div>
 </SettingCard>
 {#if settings.playerAutocomplete}
-  <SettingCard title='Auto-Complete Threshold' description='The percentage of an episode that must be watched before it is automatically marked as complete. A higher value means more of the episode must be watched.'>
+  <SettingCard title='Auto-Complete Threshold' description='How much of an episode must be watched to mark it complete.'>
     <div class='input-group w-100 mw-full'>
       <ClampedNumber bind:bindTo={settings.playerAutocompleteThreshold} min={1} max={100} class='form-control text-right bg-dark'/>
       <div class='input-group-append'>
@@ -255,7 +255,7 @@
     <label for='player-skip'>{settings.playerSkip ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Title Position' description='Changes the position of the anime title overlay in the player between the top left or bottom left.'>
+<SettingCard title='Title Position' description='Where the show title sits in the player.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-title-position' bind:checked={settings.playerTitleTop} />
     <label for='player-title-position'>{settings.playerTitleTop ? 'Top Left' : 'Bottom Left'}</label>
@@ -263,7 +263,7 @@
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>External Player Settings</h4>
-<SettingCard title='Enable External Player' description='Tells Shiru to open a custom user-picked external video player to play video, instead of using the built-in one.'>
+<SettingCard title='Enable External Player' description='Play videos in another player app instead of the built-in one.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='player-external-enabled' bind:checked={settings.enableExternal} />
     <label for='player-external-enabled'>{settings.enableExternal ? 'On' : 'Off'}</label>

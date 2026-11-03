@@ -93,7 +93,7 @@
 
   function displayName (id) {
     const media = cache.getMedia(id)
-    return anilistClient.title(media) || media?.title?.romaji || media?.title?.english || `#${id}`
+    return anilistClient.title(media) || media?.title?.romaji || media?.title?.english || '–'
   }
 
   function startEdit (row) {
@@ -181,7 +181,8 @@
     if (!Object.keys(entry).length && draftEnabled) delete next[id]
     else next[id] = entry
     updateSeasonalSettings({ perShow: next })
-    toast.success(`Saved search fix for ${displayName(id)}`)
+    const savedName = displayName(id)
+    toast.success(savedName === '–' ? 'Saved search fix' : `Saved search fix for ${savedName}`)
     editingId = null
     overridesFocusId.value = null
     overridesFocusEpisode.value = null
@@ -216,9 +217,9 @@
   }
 
   function numberingLabel (n, offset) {
-    if (n === 'absolute') return 'absolute eps'
+    if (n === 'absolute') return 'absolute numbers'
     if (n === 'offset') return `offset ${offset >= 0 ? '+' : ''}${offset}`
-    if (n === 'seasonal') return 'season eps'
+    if (n === 'seasonal') return 'season numbers'
     return ''
   }
 
@@ -327,12 +328,11 @@
               <div class="min-w-0 flex-grow-1">
                 <div class="font-weight-semi-bold text-truncate">{displayName(row.id)}</div>
                 <div class="font-size-11 text-muted text-truncate">
-                  #{row.id}
-                  · {row.enabled ? 'enabled' : 'disabled'}
+                  {row.enabled ? 'enabled' : 'disabled'}
                   {#if row.allowUntrusted} · untrusted{/if}
                   {#if row.preferredGroup} · {row.preferredGroup}{/if}
                   {#if row.autoGrabGroup} · auto: {row.autoGrabGroup}{/if}
-                  {#if row.titleOverrides.length} · {row.titleOverrides.length} title{row.titleOverrides.length === 1 ? '' : 's'}{/if}
+                  {#if row.titleOverrides.length} · {row.titleOverrides.length} name{row.titleOverrides.length === 1 ? '' : 's'}{/if}
                   {#if row.episodeNumbering}
                     · {numberingLabel(row.episodeNumbering, row.episodeOffset)}
                   {/if}
@@ -423,13 +423,13 @@
           </div>
 
           <div class="ov-field">
-            <label class="ov-field-label" for="ov-titles-{editingId}">Search titles</label>
+            <label class="ov-field-label" for="ov-titles-{editingId}">Other names</label>
             <textarea
               id="ov-titles-{editingId}"
               class="form-control bg-dark w-full ov-textarea"
               rows="3"
               bind:value={draftTitles}
-              placeholder="Comma-separated Nyaa search titles"
+              placeholder="Other names for this show, comma-separated"
             ></textarea>
           </div>
 

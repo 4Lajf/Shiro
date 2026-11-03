@@ -33,6 +33,22 @@
 
   let usenetSetupOpen = false
   let codecInfoOpen = false
+  /** Plain names for the Advanced weight keys. */
+  const WEIGHT_LABELS = {
+    seadexBest: 'SeaDex best',
+    seadex: 'SeaDex',
+    trusted: 'Trusted upload',
+    groupHit: 'Preferred group',
+    groupMiss: 'Other group',
+    source: 'WEB-DL over WEBRip',
+    codec: 'Video codec',
+    audio: 'Audio quality',
+    fansub: 'Fansub',
+    surround: 'Surround audio',
+    sizeEfficiency: 'Smaller size',
+    deadPenalty: 'No seeders',
+    supersededPenalty: 'Older revision'
+  }
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
     settingsStore.value = {
@@ -134,7 +150,7 @@
 </SettingCard>
 
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title="Identity API" description="Let other programs on this computer ask AutoGrab's matcher whether a release is a given episode of an anime (by AniList, MAL or AniDB id): POST or GET http://127.0.0.1:41595/identity. Local only; off by default.">
+  <SettingCard title="Identity API" description="Let other apps on this computer ask Shiru which episode a release is.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -222,7 +238,7 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Grab Notifications" description="Notify when an AutoGrab download becomes ready. Skipped during quiet hours. Air reminders still use Interface → Release notifications.">
+  <SettingCard title="Grab Notifications" description="Notify when an AutoGrab download becomes ready. Skipped during quiet hours. Air reminders still use Interface → Releases Notifications.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -337,7 +353,7 @@
 
   <SettingCard
     title="Group Priority"
-    description="How Preferred Groups is read. Either way your last-played or pinned group for a show comes first, and while it is missing the episode waits: a download you start opens the search modal, and an automatic one joins “episodes need your decision” 24 hours after airing. All groups equivalent (default) treats the list as a set, unlisted groups ranked lower; Ladder holds each episode for the highest group and lets the next join after each step. Automatic and menu downloads follow this, the search modal does not."
+    description="Equivalent ranks listed groups equally. Ladder waits for each group in order before taking the next."
   >
     <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
       <div class="d-flex align-items-center" style="gap: 1rem;">
@@ -445,7 +461,7 @@
 
   <SettingCard
     title="Untrusted Downloads"
-    description="For automatic downloads of airing shows. Last resort (default): untrusted only when no trusted release can be downloaded; Never: trusted only; Allowed: ranked with the rest. Override per show in Fix the search; menu, Library and search downloads may still take untrusted releases, and executables, scripts and blacklisted groups are never downloaded."
+    description="Last resort takes untrusted only when nothing trusted works. Never skips them. Allowed ranks them normally."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -466,7 +482,7 @@
 
   <SettingCard
     title="Allow re-encodes"
-    description="Accept releases flagged on Nyaa as someone's re-encode of another group's release — often compressed or otherwise lossy. On by default."
+    description="Accept re-encodes of another group's release. Often lower quality."
   >
     <div class="custom-switch fit-content">
       <input
@@ -482,7 +498,7 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Preferred Resolution" description="Preferred release resolution for AutoGrab.">
+  <SettingCard title="Preferred Resolution" description="Resolution AutoGrab looks for first.">
     <select
       class="form-control bg-dark w-120 mw-full text-truncate"
       value={settings.seasonal.resolution}
@@ -500,7 +516,7 @@
 
   <SettingCard
     title="Preferred Download Size"
-    description="Orders downloads that start without the search modal (AutoGrab, menu and Library): among releases of the same standing, those at or under your size come first, then unknown sizes, then bigger ones, and nothing is skipped for size. Sizes are per episode in MB for a 24-minute episode (scaled by runtime); a pack counts its selected files plus fonts and subtitles, or the whole pack when Streamed Download is off."
+    description="Prefer releases at or under this size per episode. Bigger ones are still taken if nothing else fits."
   >
     <select
       class="form-control bg-dark w-200 mw-full text-truncate"
@@ -629,7 +645,7 @@
           </div>
           {#each EDITABLE_ADVANCED_WEIGHTS as key}
             <div class="d-flex align-items-center" style="gap: 0.75rem;">
-              <label class="mb-0 font-size-13" style="min-width: 9rem;" for="sort-w-{key}">{key}</label>
+              <label class="mb-0 font-size-13" style="min-width: 9rem;" for="sort-w-{key}">{WEIGHT_LABELS[key] || key}</label>
               <input
                 id="sort-w-{key}"
                 class="form-control bg-dark w-120 flex-shrink-0"

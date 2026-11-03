@@ -11,7 +11,7 @@
   import { writable } from 'simple-store-svelte'
   import { createEventDispatcher } from 'svelte'
   import Subtitles from '@/modules/subtitles.js'
-  import { toTS, fastPrettyBytes, capitalize, matchPhrase, videoRx, isValidNumber, debounce } from '@/modules/util.js'
+  import { toTS, fastPrettyBytes, capitalize, matchPhrase, videoRx, subRx, isValidNumber, debounce } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
   import { getChaptersAniSkip } from '@/modules/anime/anime.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -162,6 +162,38 @@
     subs.renderer.resize()
     if (delayChanged) subs.renderer._timeupdate({ type: 'seeking' })
   }, 200) // stupid fix (resize) because video metadata doesn't update for multiple frames
+  const languageNames = (() => {
+    try {
+      return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' })
+    } catch {
+      return null
+    }
+  })()
+  // a language code (eng, ja, pt-BR) as its English name; free text (from a file name) as written; unknown codes as ''
+  function languageName (language) {
+    const value = String(language ?? '').trim()
+    if (!value || /^(und|unk)$/i.test(value)) return ''
+    if (!/^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/i.test(value)) return value
+    try {
+      return languageNames?.of(value.replace(/_/g, '-')) || ''
+    } catch {
+      return ''
+    }
+  }
+  // the name a track shows: its language, else its own label, else its place in the list
+  function trackLabel (language, name, position) {
+    const lang = languageName(language)
+    const own = name ? capitalize(String(name)) : ''
+    if (lang) return own && own.toLowerCase() !== lang.toLowerCase() ? `${lang} (${own})` : lang
+    return own || `Track ${position}`
+  }
+  // menu items are keyed by label, so two tracks that would read the same also get their place in the list
+  function trackLabelAt (tracks, index, languageKey, nameKey) {
+    const labelOf = (track, i) => trackLabel(track?.[languageKey], track?.[nameKey], i + 1)
+    const label = labelOf(tracks[index], index)
+    return tracks.some((track, i) => i !== index && labelOf(track, i) === label) ? `${label} (Track ${index + 1})` : label
+  }
+
   function checkSubtitle() {
     const lastSubtitle = cache.getEntry(caches.HISTORY, 'lastSubtitle')?.[`${media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name}`]
     if (subHeaders?.length && lastSubtitle) {
@@ -683,15 +715,25 @@
         subs.renderer.resize(0, 0, 0, 0) // undo resize
       }
       const blob = await new Promise(resolve => canvas.toBlob(resolve))
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          [blob.type]: blob
-        })
-      ])
+      try {
+        if (!blob) throw new Error('empty frame')
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            [blob.type]: blob
+          })
+        ])
+      } catch (error) {
+        console.debug('Screenshot failed', error)
+        canvas.remove()
+        toast.error('Screenshot failed')
+        return
+      }
       canvas.remove()
       toast.success('Screenshot', {
         description: 'Saved screenshot to clipboard.'
       })
+    } else {
+      toast.error('Screenshot failed')
     }
   }
   function updatePiPState (paused) {
@@ -1519,9 +1561,15 @@
   }
 
   let fileInput
-  function handleFile(event) {
+  async function handleFile(event) {
     const file = event.target.files[0]
     if (!file) return
+    if (!subRx.test(file.name)) return toast.error('Not a subtitle file')
+    if (subs) {
+      if (await subs.addSingleSubtitleFile(file)) toast.success('Subtitles added')
+      else toast.error('Not a subtitle file')
+      return
+    }
     const dataTransfer = new DataTransfer()
     dataTransfer.items.add(file)
     window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dataTransfer }))
@@ -1694,8 +1742,8 @@
         <div class='mt-10'>All files in this batch:</div>
         <div class='overflow-auto ml-10 mt-5' style='max-height: 200px;'>
           {#each playableFiles as file}
-            <div class='ctrl rounded-10 pl-5 pr-5 pbf' title={file.name} use:click={() => playFile(file)}>
-              {file.name || '—'}
+            <div class='ctrl rounded-10 pl-5 pr-5 pbf' use:click={() => playFile(file)}>
+              {file.name || '–'}
             </div>
           {/each}
         </div>
@@ -1730,11 +1778,11 @@
     {/if}
     <div class='d-flex justify-content-center bottom-0 d-title d-filler' class:col-4={$settings.playerTitleTop}>
       <span class='icon'><Users class='pt-5 block-scale-30' strokeWidth={3} /> </span>
-      <span class='stats font-scale-24'>{torrent.peers || 0}</span>
+      <span class='stats font-scale-24'>{torrent.peers ?? '–'}</span>
       <span class='icon'><ArrowDown class='block-scale-30' /></span>
-      <span class='stats font-scale-24'>{fastPrettyBytes(torrent.down)}/s</span>
+      <span class='stats font-scale-24'>{torrent.down == null ? '–' : fastPrettyBytes(torrent.down) + '/s'}</span>
       <span class='icon'><ArrowUp class='block-scale-30' /></span>
-      <span class='stats font-scale-24'>{fastPrettyBytes(torrent.up)}/s</span>
+      <span class='stats font-scale-24'>{torrent.up == null ? '–' : fastPrettyBytes(torrent.up) + '/s'}</span>
       {#if resolvePrompt}
         <div class='position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60' class:w-500={SUPPORTS.isAndroid}>
           <div class='skipFont'>
@@ -1781,7 +1829,7 @@
       </span>
     {/if}
     {#if !miniplayer || !miniplayerShelved}
-      <div class='d-flex align-items-center position-relative' class:mb-50={!miniplayer} style='width: 100%;' title='Play/Pause'>
+      <div class='d-flex align-items-center position-relative' class:mb-50={!miniplayer} style='width: 100%;'>
         {#if hasLast}
           <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `left: 5%` : `left: 15%`} title='Last' data-name='playPause' use:click={playLast}>
             <SkipBack size='3rem' fill='currentColor' />
@@ -2061,8 +2109,8 @@
         </span>
       {/if}
       {#if 'audioTracks' in HTMLVideoElement.prototype && video?.audioTracks?.length > 1}
-        <NestedDropdown title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor={'var(--dark-color-glass)'} containerEl={container} items={Object.values(video.audioTracks).map(track => ({
-            label: (track.language?.toUpperCase() || (!Object.values(video.audioTracks).some(_track => _track.language === 'eng' || _track.language === 'en') ? 'ENG' : track.label?.toUpperCase())) + (track.label ? ' (' + capitalize(track.label) + ')' : ''),
+        <NestedDropdown title='Audio Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor={'var(--dark-color-glass)'} containerEl={container} items={Object.values(video.audioTracks).map((track, i, list) => ({
+            label: trackLabelAt(list, i, 'language', 'label'),
             value: track.enabled ? '✓' : undefined,
             valueCSS: 'text-primary font-size-18 font-weight-very-bold',
             onSelect: () => selectAudio(track.id)
@@ -2073,8 +2121,8 @@
         </NestedDropdown>
       {/if}
       {#if 'videoTracks' in HTMLVideoElement.prototype && video?.videoTracks?.length > 1}
-        <NestedDropdown title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor={'var(--dark-color-glass)'} containerEl={container} items={Object.values(video.videoTracks).map(track => ({
-            label: (track.language?.toUpperCase() || (!Object.values(video.videoTracks).some(_track => _track.language === 'eng' || _track.language === 'en') ? 'ENG' : track.label?.toUpperCase())) + (track.label ? ' (' + capitalize(track.label) + ')' : ''),
+        <NestedDropdown title='Video Tracks' direction='top' panelWidth={25} panelHeightPadding={6} panelColor={'var(--dark-color-glass)'} containerEl={container} items={Object.values(video.videoTracks).map((track, i, list) => ({
+            label: trackLabelAt(list, i, 'language', 'label'),
             value: track.selected ? '✓' : undefined,
             valueCSS: 'text-primary font-size-18 font-weight-very-bold',
             onSelect: () => selectVideo(track.id)
@@ -2122,10 +2170,11 @@
               }
             },
             { type: 'separator' },
-            ...subHeaders.filter(Boolean).map(track => {
+            ...subHeaders.filter(Boolean).map((track, i, list) => {
+              // the remembered choice keeps its old key format, so restoring it (checkSubtitle) matches as before
               const trackName = (track.language?.toUpperCase() || (!Object.values(subs.headers).some(header => header.language === 'eng' || header.language === 'en') ? 'ENG' : track.type?.toUpperCase())) + (track.name ? ' (' + capitalize(track.name) + ')' : '')
               return {
-                label: trackName,
+                label: trackLabelAt(list, i, 'language', 'name'),
                 value: track.number === subs.current ? '✓' : undefined,
                 valueCSS: 'text-primary font-size-18 font-weight-very-bold',
                 onSelect: () => {
@@ -2435,7 +2484,7 @@
     margin-bottom: 5rem !important;
   }
   .pbf:hover {
-    background: var(--tertiary-color);
+    background: hsla(var(--white-color-hsl), .1);
   }
 
   .ctrl {
@@ -2515,7 +2564,7 @@
     display: block !important;
   }
   .miniplayer .mobile-focus-target:focus-visible {
-    background: hsla(209, 100%, 55%, 0.3);
+    background: hsla(var(--white-color-hsl), .15);
   }
 
   @media (max-width: 30rem) {

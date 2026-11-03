@@ -116,12 +116,12 @@
 <h4 class='mb-10 font-weight-bold'>App Settings</h4>
 <SettingCard title='About This App' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>
   <div class='d-flex flex-column'>
-    <span class='text-nowrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || 'dev'} {COMMON.getPlatformInfo().arch || 'dev'} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
+    <span class='text-nowrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
     <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center' style='background-color: var(--tertiary-color-light);' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
     <button type='button' use:click={() => { if ($updateState !== 'ready') updateState.set('ready'); else modal.open(modal.UPDATE_PROMPT) }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center bg-success-light' class:d-flex={$updateState === 'ready' || $updateState === 'ignored' || $updateState === 'aborted'}><span class='text-truncate'>Update Available!</span></button>
   </div>
 </SettingCard>
-<SettingCard title='Update Channel' description={'Choose which type of updates you receive. Stable provides tested releases only, while Nightly includes frequent pre-release builds with the latest features and fixes but may include bugs.\n\nOnce you switch to Nightly and update you cannot downgrade back to the previous stable release. Nightly users automatically receive stable updates when available.'}>
+<SettingCard title='Update Channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
   <div>
     <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.updateChannel}>
       <option value='stable'>Stable</option>
@@ -130,7 +130,7 @@
   </div>
 </SettingCard>
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title='Exit Action' description='Choose the functionality of the close button for the app. You can choose to receive a Prompt to Minimize or Exit, default to Minimize, or default to Exiting the app.'>
+  <SettingCard title='Exit Action' description='What the close button does.'>
     <div>
       <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.closeAction}>
         <option value='Prompt'>Prompt</option>
@@ -140,19 +140,19 @@
     </div>
   </SettingCard>
 {/if}
-<SettingCard title='Offline Sync' description='When enabled, any changes made to your list while offline will be automatically synced to your profile when you reconnect. Disable this if you only want changes to be synced when you have an active connection.'>
+<SettingCard title='Offline Sync' description='Sync list changes made offline once you reconnect.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='offline-sync' bind:checked={settings.offlineSync} />
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Backup Metadata' description='When AniList cannot be reached, load anime details from other sites instead of only cached titles; that data can miss some titles, synonyms and relations. Log in to AniList for full data while public access is limited; your list, progress and scores stay on AniList.'>
+<SettingCard title='Backup Metadata' description='Load show details from other sites when AniList is down. Some titles may be missing.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='fallback-metadata' bind:checked={settings.fallbackMetadata} />
     <label for='fallback-metadata'>{settings.fallbackMetadata ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Query Complexity' description="Complex queries result in slower loading times but help in reducing the chances of hitting AniList's rate limit. Simple queries split up the requests into multiple queries which are requested as needed.">
+<SettingCard title='Query Complexity' description="Complex loads slower but is less likely to hit AniList's limits.">
   <div>
     <select class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
       <option value='Complex'>Complex (slow)</option>
@@ -160,43 +160,43 @@
     </select>
   </div>
 </SettingCard>
-<SettingCard title='Reset Notifications' description='Resets all notifications that have been cached, this is not recommended unless you are experiencing issues. This will also reset the last time you have been notified, so expect previous notifications to appear again.'>
-  <ConfirmButton click={resetNotifications} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets Your Notifications Within The App'>
+<SettingCard title='Reset Notifications' description='Clears all notifications. Older ones may show again.'>
+  <ConfirmButton click={() => { resetNotifications(); toast.success('Notifications reset') }} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
     <span class='text-truncate'>Reset Notifications</span>
   </ConfirmButton>
 </SettingCard>
-<SettingCard title='Reset History' description='Resets all history data that has been cached, this is not recommended unless you are experiencing issues. You will lose your local episode progress, subtitle choices, volume boost, and magnet links history.'>
-  <ConfirmButton click={() => cache.resetHistory()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets Your Episode Progress, Subtitle Choices, Volume Boost, Magnet Link History, Manually Corrected Series, and More'>
+<SettingCard title='Reset History' description='Clears episode progress, subtitle choices, volume boost and magnet history.'>
+  <ConfirmButton click={() => cache.resetHistory().then(() => toast.success('History reset'))} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
     <span class='text-truncate'>Reset History</span>
   </ConfirmButton>
 </SettingCard>
-<SettingCard title='Reset Extensions' description='Resets extension data that has been cached. The code reset will remove and refetched new code on next load, while the full reset permanently removes all added extensions. RESET CODE WILL FORCE RESTART THE APP!'>
+<SettingCard title='Reset Extensions' description='Reset Code reloads extension code and restarts the app. Reset Extensions removes all extensions.'>
   <div class='d-inline-flex flex-column mb-5'>
-    <ConfirmButton click={() => cache.resetExtensions()} class='btn btn-primary d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Code Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Clears cached extension code, which will be refetched on next load'>
+    <ConfirmButton click={() => cache.resetExtensions()} class='btn btn-primary d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Code Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset Code</span>
     </ConfirmButton>
-    <ConfirmButton click={() => cache.resetExtensions(false).then(() => extensionManager.reloadExtensions().then(() => toast.success('Extensions Reset', { description: 'All previously added extensions and cached extension data has been successfully been reset!', duration: 5_000 })))} class='btn btn-danger d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Full Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Permanently removes all added extensions and their data'>
+    <ConfirmButton click={() => cache.resetExtensions(false).then(() => extensionManager.reloadExtensions().then(() => toast.success('Extensions Reset', { description: 'All previously added extensions and cached extension data has been successfully been reset!', duration: 5_000 })))} class='btn btn-danger d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Full Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset Extensions</span>
     </ConfirmButton>
   </div>
 </SettingCard>
-<SettingCard title='Reset Caches' description='Resets everything the app has cached, this is not recommended unless you are experiencing issues. Caching speeds up load times and decreases down time. This does not reset the extensions, notifications or history cache and it does not reset settings. THIS WILL FORCE RESTART THE APP!'>
-  <ConfirmButton click={() => cache.resetCaches()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets All Cached Media And Queries... This Will Cause The App To Restart!'>
+<SettingCard title='Reset Caches' description='Clears cached shows and lists, not settings or extensions. Restarts the app.'>
+  <ConfirmButton click={() => cache.resetCaches()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
     <span class='text-truncate'>Reset Caches</span>
   </ConfirmButton>
 </SettingCard>
-<SettingCard title='Settings Management' description='Import saved settings from your clipboard, export your current configuration to back it up or share with others, and restore everything back to default values if needed. This is especially useful for syncing preferences across devices, sharing settings with friends, or starting fresh with recommended defaults.'>
+<SettingCard title='Settings Management' description='Copy settings to the clipboard, load them from it, or reset to defaults.'>
   <div class='d-inline-flex flex-column'>
     <button use:click={importSettings} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from Clipboard</span></button>
     <button use:click={() => copyToClipboard(JSON.stringify(cache.getEntry(caches.GENERAL, 'settings')), 'settings')} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to Clipboard</span></button>
-    <ConfirmButton click={() => resetSettings()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Restores All Settings Back To Their Recommended Defaults'>
+    <ConfirmButton click={() => resetSettings()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
     </ConfirmButton>
   </div>
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Debug Settings</h4>
-<SettingCard title='Logging Levels' description='Enable logging of specific parts of the app.{!SUPPORTS.isAndroid ? ` These logs are saved to ${COMMON.getPlatformInfo().platform === `win32` ? `%appdata%` : `~/config`}/Shiru/logs/main.log.` : ``}'>
+<SettingCard title='Logging Levels' description='Choose which parts of the app write to the log.'>
   <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={$debugStore}>
     <option value='' selected>None</option>
     <option value='*'>All</option>
@@ -207,18 +207,20 @@
     <option value='ui:*,torrent:*,net:*'>Full Stack</option>
   </select>
 </SettingCard>
-<SettingCard title='Release Picker Bench' description='Opens the search modal for twenty test shows, one at a time; Alt+← / Alt+→ switch between them and the bar shows the expected pick (some should come back empty).'>
-  <div class='d-flex align-items-center' style='gap: 10px'>
-    <div class='custom-switch fit-content'>
-      <input type='checkbox' id='debug-picker-bench' bind:checked={settings.debugPickerBench} />
-      <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>
+{#if COMMON.getPlatformInfo().development}
+  <SettingCard title='Release Picker Bench' description='Opens the search modal for twenty test shows, one at a time; Alt+← / Alt+→ switch between them and the bar shows the expected pick (some should come back empty).'>
+    <div class='d-flex align-items-center' style='gap: 10px'>
+      <div class='custom-switch fit-content'>
+        <input type='checkbox' id='debug-picker-bench' bind:checked={settings.debugPickerBench} />
+        <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>
+      </div>
+      {#if settings.debugPickerBench}
+        <button type='button' class='btn btn-secondary' on:click={() => import('@/modules/debug/pickerBench.js').then(m => m.openBench())}>Open bench</button>
+      {/if}
     </div>
-    {#if settings.debugPickerBench}
-      <button type='button' class='btn btn-secondary' on:click={() => import('@/modules/debug/pickerBench.js').then(m => m.openBench())}>Open bench</button>
-    {/if}
-  </div>
-</SettingCard>
-<SettingCard title='Toast Levels' description='Changes what toasts are shown in the app, limiting what toasts are shown could be useful if an api is down to prevent spam.'>
+  </SettingCard>
+{/if}
+<SettingCard title='Toast Levels' description='Choose which pop-up messages the app shows.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>
     <option value='All' selected>All</option>
     <option value='Warnings / Successes'>Warnings / Successes</option>
@@ -226,10 +228,10 @@
     <option value='None'>None</option>
   </select>
 </SettingCard>
-<SettingCard title='App and Device Info' description='Copy app and device debug info and capabilities, such as GPU information, GPU capabilities, version information and settings to clipboard.'>
+<SettingCard title='App and Device Info' description='Copy app and device info for bug reports.'>
   <button type='button' use:click={writeAppInfo} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Copy To Clipboard</span></button>
 </SettingCard>
-<SettingCard title='Log Output' description='Export logs to a selection location or reset the log file. Once you enable a logging level you can use this to quickly get the created logs instead of navigating to the log file in directories.'>
+<SettingCard title='Log Output' description='Save the log file or clear it.'>
   <div class='d-inline-flex flex-column'>
     <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center px-40'><span class='text-truncate'>Export Logs</span></button>
     <ConfirmButton click={resetLog} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
@@ -238,10 +240,10 @@
   </div>
 </SettingCard>
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title='Open Torrent Devtools' description="Open devtools for the detached torrent process, this allows to inspect code execution and memory. DO NOT PASTE ANY CODE IN THERE, YOU'RE LIKELY BEING SCAMMED IF SOMEONE TELLS YOU TO!">
+  <SettingCard title='Open Torrent Devtools' description='Opens developer tools. Never paste code someone sends you.'>
     <button type='button' use:click={() => ELECTRON.openTorrentDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open Devtools</span></button>
   </SettingCard>
-  <SettingCard title='Open UI Devtools' description="Open devtools for the UI process, this allows to inspect media playback information, rendering performance and more. DO NOT PASTE ANY CODE IN THERE, YOU'RE LIKELY BEING SCAMMED IF SOMEONE TELLS YOU TO!">
+  <SettingCard title='Open UI Devtools' description='Opens developer tools. Never paste code someone sends you.'>
     <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open Devtools</span></button>
   </SettingCard>
 {/if}

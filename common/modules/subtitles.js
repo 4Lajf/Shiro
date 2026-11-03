@@ -124,16 +124,18 @@ export default class Subtitles {
   async addSingleSubtitleFile (file) {
     // lets hope there's no more than 100 subtitle tracks in a file
     const index = 100 + this.headers.length
+    // the name shown when the file name says nothing beyond the video's name: its place among the visible tracks
+    const position = this.headers.filter(Boolean).length + 1
     this.subtitleFiles[index] = file
     const type = file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase()
-    const subname = file.name.slice(0, file.name.lastIndexOf('.'))
+    const subname = file.name.lastIndexOf('.') > 0 ? file.name.slice(0, file.name.lastIndexOf('.')) : file.name
     // sub name could contain video name with or without extension, possibly followed by lang, or not.
     const name = subname.includes(this.selected.name)
       ? subname.replace(this.selected.name, '')
       : subname.replace(this.selected.name.slice(0, this.selected.name.lastIndexOf('.')), '')
     this.headers[index] = {
       header: defaultHeader,
-      language: name.replace(/[,._-]/g, ' ').trim() || 'Track ' + index,
+      language: name.replace(/[,._-]/g, ' ').trim() || subname.trim() || 'Track ' + position,
       number: index,
       type
     }
@@ -149,7 +151,10 @@ export default class Subtitles {
         this.selectCaptions(this.current)
         this.onHeader()
       }
-    } else console.debug(`Failed to load the file ${file.name} as it is not a subtitle file.`)
+      return true
+    }
+    console.debug(`Failed to load the file ${file.name} as it is not a subtitle file.`)
+    return false
   }
 
   initSubtitleRenderer () {

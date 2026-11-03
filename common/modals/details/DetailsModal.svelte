@@ -194,7 +194,7 @@
                 <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40'>{anilistClient.title(staticMedia)}</h1>
                 <div class='d-flex flex-row font-size-18 flex-wrap mt-5'>
                   {#if staticMedia.averageScore && (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers))}
-                    <div class='d-flex flex-row mt-10' title='{staticMedia.averageScore / 10} by {anilistClient.reviews(staticMedia)} reviews'>
+                    <div class='d-flex flex-row mt-10'>
                       <TrendingUp class='mx-10' size='2.2rem' />
                       <span class='mr-20'>
                         Rating: {staticMedia.averageScore + '%'}
@@ -214,7 +214,7 @@
                     <div class='d-flex flex-row mt-10'>
                       <Clapperboard class='mx-10' size='2.2rem' />
                       <span class='mr-20'>
-                      Episodes: {maxEp && maxEp !== 0 ? maxEp : '—'}
+                      Episodes: {maxEp && maxEp !== 0 ? maxEp : '–'}
                       </span>
                     </div>
                   {:else if staticMedia.duration}
@@ -247,7 +247,7 @@
                     {/if}
                     {#if Helper.isAniAuth()}
                       <button class='btn bg-dark-light btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 mr-10' data-toggle='tooltip' data-placement='top' data-target-breakpoint='md' data-title={media.isFavourite ? 'Unfavourite' : 'Favourite'} use:click={toggleFavourite} disabled={!Helper.isAniAuth()}>
-                        <div class='favourite d-flex align-items-center justify-content-center' title={media.isFavourite ? 'Unfavourite' : 'Favourite'}>
+                        <div class='favourite d-flex align-items-center justify-content-center'>
                           <Heart color={media.isFavourite ? 'var(--tertiary-color)' : 'currentColor'} fill={media.isFavourite ? 'var(--tertiary-color)' : 'transparent'} size='1.7rem' />
                         </div>
                       </button>

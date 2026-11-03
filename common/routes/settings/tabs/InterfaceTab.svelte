@@ -29,7 +29,7 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='CSS Variables' description='Used for custom themes. Can change colors, sizes, spacing and more. Supports only variables.{!SUPPORTS.isAndroid ? ` Best way to discover variables is to use the built-in devtools.` : ``}'>
+<SettingCard title='CSS Variables' description='Custom theme colours and sizes, as CSS variables.'>
   <div class='d-flex flex-column'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
     <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
@@ -41,7 +41,7 @@
     <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Watch Together' description='Enables Watch Together (Syncplay). Connect to a Syncplay server and room to sync playback — everyone needs the same completed episode. Desktop only; Shiru does not send the video file.'>
+<SettingCard title='Watch Together' description='Watch in sync with friends through a Syncplay server. Everyone needs the same episode.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='syncplay' bind:checked={settings.syncplay} on:change={() => { settings.w2g = settings.syncplay }} />
     <label for='syncplay'>{settings.syncplay ? 'On' : 'Off'}</label>
@@ -61,19 +61,19 @@
     <option value='full'>Full</option>
   </select>
 </SettingCard>
-<SettingCard title='Card Audio' description={'If the sub, dub, partial dub, and age rating icons should be shown on the cards, the corresponding episode number will be shown when possible. Additionally a label will be shown on the preview cards, anime view, episode cards, and the home banner of the highest possible audio available, either dub, partial dub, or sub. Note these will not be visible when viewing the schedule page. '}>
+<SettingCard title='Card Audio' description='Show sub/dub and age-rating icons on cards.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='card-audio' bind:checked={settings.cardAudio} />
     <label for='card-audio'>{settings.cardAudio ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Prefer Dubs' description={'If your progress on a series matches the latest aired dubbed episode, the series will be hidden from Continue Watching until the next dub is available. Notifications will only be sent when a dubbed episode is released or if the series is sub-only (i.e., no dub exists).\n\nIf your progress goes beyond the latest dubbed episode, this setting will be ignored and the series will be treated as subbed. The Subbed Releases section will automatically hide dubbed series, and Dubbed Releases will hide subbed ones.\n\nThis setting is ideal for viewers who prefer dubbed content whenever available.'}>
+<SettingCard title='Prefer Dubs' description='Hide a show from Continue Watching until its next dub is out.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='prefer-dubs' bind:checked={settings.preferDubs} />
     <label for='prefer-dubs'>{settings.preferDubs ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Spoiler Control' description={'Control how much episode and series information is hidden to avoid spoilers. Each level includes everything from the level below it, and only applies to anime matching your configured spoiler status.\n\nMinimal hides episode images. Moderate additionally hides episode descriptions, review counts, and tags considered media spoilers. Strict additionally hides episode titles, anime synopsis, ratings, and tags considered general spoilers. Hermit additionally hides episode durations.'}>
+<SettingCard title='Spoiler Control' description='Minimal hides images, Moderate also descriptions, Strict also titles and ratings, Hermit also durations.'>
   <select class='form-control bg-dark w-150 mw-full text-truncate' bind:value={settings.spoilers} on:change={(event) => { if (event.target.value === 'off') settings.spoilerStatus = [] }}>
     <option value='off' selected>Off</option>
     <option value='minimal'>Minimal</option>
@@ -83,7 +83,7 @@
   </select>
 </SettingCard>
 {#if settings.spoilers !== 'off'}
-  <SettingCard title='Spoiler Status' description={'Define which list status types should have spoiler control active. Spoilers will only be hidden for anime matching a selected status. For example, adding "Watching" means only currently watching series will have spoilers hidden, while everything else will show normally.'}>
+  <SettingCard title='Spoiler Status' description='List statuses where spoilers are hidden.'>
     <div>
       {#each settings.spoilerStatus as status, i}
         <div class='input-group mb-10 w-210 mw-full'>
@@ -140,7 +140,7 @@
 {/if}
 {#if SUPPORTS.discord}
   <h4 class='mb-10 font-weight-bold'>Rich Presence Settings</h4>
-  <SettingCard title='Discord Rich Presence' description={'Enables the use of Discord rich presence to display app activity.\nFull enables complete rich presence support showing anime details, limited reduces what is seen not showing the currently played anime and episode, disabled completely disables rich presence.'}>
+  <SettingCard title='Discord Rich Presence' description="Show what you're watching on Discord. Limited hides the show and episode.">
     <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.enableRPC}>
       <option value='full' selected>Full</option>
       <option value='limited'>Limited</option>
@@ -150,7 +150,7 @@
 {/if}
 {#if SUPPORTS.angle}
   <h4 class='mb-10 font-weight-bold'>Rendering Settings</h4>
-  <SettingCard title='ANGLE Backend' description="What ANGLE backend to use for rendering. DON'T CHANGE WITHOUT REASON! On some Windows machines D3D9 might help with flicker. Changing this setting to something your device doesn't support might prevent Shiru from opening which will require a full reinstall. While Vulkan is an available option it might not be fully supported on Linux.">
+  <SettingCard title='ANGLE Backend' description='Graphics backend. Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
     <select class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)}>
       <option value='default' selected>Default</option>
       <option value='d3d9'>D3D9</option>
@@ -165,14 +165,14 @@
   </SettingCard>
 {/if}
 <h4 class='mb-10 font-weight-bold'>Notification Settings</h4>
-<SettingCard title='System Notifications' description={'Allows custom system notifications to be sent, with this disabled you will still get in-app notifications. If you enable system notifications and have MULTIPLE Notification Feeds specified, such as RSS, Releases, and Anilist you WILL be spammed with multiple notifications. Consider choosing a single feed based on your needs.'}>
+<SettingCard title='System Notifications' description='Also show notifications in your system, not only in the app.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='system-notify' bind:checked={settings.systemNotify} />
     <label for='system-notify'>{settings.systemNotify ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 {#if Helper.isAniAuth()}
-  <SettingCard title='AniList Notifications' description='Get notifications from your AniList account, showing when episodes have aired and any new anime titles you are following have been added to the database. Limited will only get important notifications like when a new season is announced.'>
+  <SettingCard title='AniList Notifications' description='Notifications from your AniList account. Limited shows only important ones.'>
     <select class='form-control bg-dark w-120 mw-120 mw-full text-truncate' bind:value={settings.aniNotify}>
       <option value='all' selected>All</option>
       <option value='limited'>Limited</option>
@@ -182,7 +182,7 @@
 {/if}
 {#each ['Sub', 'Dub', 'Hentai'] as type}
   {#if type !== 'Hentai' || settings.adult === 'hentai'}
-    <SettingCard title='{type} Announcements' description={`Get ${type} announcement notifications when an airing date is confirmed. Choose to get all announcements, updates on sequels for related anime you're following, or turn off notifications entirely.`}>
+    <SettingCard title='{type} Announcements' description={`Notify when a ${type} airing date is confirmed.`}>
       <select class='form-control bg-dark w-120 mw-120 text-truncate' bind:value={settings[`${type.toLowerCase()}Announce`]}>
         <option value='all' selected>All</option>
         <option value='following' selected>Following</option>
@@ -209,7 +209,7 @@
     <button type='button' disabled={listStatus.every(option => settings.releasesNotify.includes(option[1]))} use:click={() => { settings.releasesNotify = [...settings.releasesNotify, ''] }} class='btn btn-primary mb-10 mr-10 d-flex align-items-center justify-content-center'><span>Add Status</span></button>
   </div>
 </SettingCard>
-<SettingCard title='RSS Feed' description={'When each RSS feed updates with new entries, notifications will be sent depending on your list status. These notifications will combine with Anilist and Releases notifications for the in-app notification tray.'}>
+<SettingCard title='RSS Feed' description='Notify about new RSS entries for shows with these statuses.'>
   <div>
     {#each settings.rssNotify as status, i}
       <div class='input-group mb-10 w-210 mw-full'>
@@ -230,7 +230,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Home Screen Settings</h4>
 {#if Helper.isAuthorized()}
-  <SettingCard title='Hide My Anime' description={'The anime on your Watching, Rewatching, Completed, and Dropped list will automatically be hidden from the default sections, this excludes manually added RSS feeds and user specific feeds.'}>
+  <SettingCard title='Hide My Anime' description='Hide shows already on your list from the default home sections.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='hide-my-anime' bind:checked={settings.hideMyAnime} />
       <label for='hide-my-anime'>{settings.hideMyAnime ? 'On' : 'Off'}</label>
@@ -243,12 +243,12 @@
     <label for='airing-time-one-line'>{settings.airingTimeOneLine ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='RSS Feeds' description={`RSS feeds to display on the home screen. This needs to be a CORS enabled URL to a RSS feed which contains either an "infoHash" or "enclosure" tag. This only shows the releases on the home screen, it doesn't automatically download the content.\n\nSince the feeds only provide the name of the file, Shiru might not always detect the anime correctly! Some presets for popular groups are already provided as an example, custom feeds require the FULL URL. Be aware that adding more than 5 RSS URLs could result in getting rate limited. These will always be resolved and handle notifications so not adding them as a home sections makes no difference.`}>
+<SettingCard title='RSS Feeds' description='RSS feeds of releases to show on the home screen. More than 5 may get rate limited.'>
   <div>
     {#each settings.rssFeedsNew as _, i}
       <div class='input-group mb-10 w-500 mw-full'>
         <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
-        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'https://feed.example.com/rss2?qx=1&q="[Name] "'} autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
+        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed URL' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
           <button type='button' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
         </div>

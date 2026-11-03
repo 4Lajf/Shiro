@@ -77,7 +77,9 @@
               {#if user.isFollower}
                 <div class='font-size-16 text-muted text-break-word text-truncate'>Following You</div>
               {/if}
-              <div class='font-size-14 text-muted text-break-word text-truncate'>Joined {capitalize(since(new Date((user.createdAt ?? 0) * 1000)))}</div>
+              {#if user.createdAt}
+                <div class='font-size-14 text-muted text-break-word text-truncate'>Joined {capitalize(since(new Date(user.createdAt * 1000)))}</div>
+              {/if}
               <div class='d-flex flex-column justify-content-center'>
                 <div class='d-flex flex-wrap gap-5 align-items-center'>
                   <div class='badge text-white px-8 py-2 text-break-word text-truncate'>
@@ -114,10 +116,10 @@
         </div>
 <!--        < html={user.about ?? ''} class='text-white text-wrap pl-20 pr-10 pt-20 font-size-16 overflow-y-auto hm-250' />-->
         <div class='stats d-flex flex-wrap font-scale-14 text-white w-full justify-content-between'>
-          <div class='text-nowrap'>{user.statistics?.anime?.count ?? 0} Anime</div>
-          <div class='text-nowrap'>{user.statistics?.anime?.episodesWatched ?? 0} Episodes</div>
-          <div class='text-nowrap'>{user.statistics?.anime?.meanScore ?? 0} Mean Score</div>
-          <div class='text-nowrap'>{capitalize(since(new Date(Date.now() - (user.statistics?.anime?.minutesWatched ?? 1) * 60 * 1000)).replace('ago', 'watched'))}</div>
+          <div class='text-nowrap'>{user.statistics?.anime?.count ?? '–'} Anime</div>
+          <div class='text-nowrap'>{user.statistics?.anime?.episodesWatched ?? '–'} Episodes</div>
+          <div class='text-nowrap'>{user.statistics?.anime?.meanScore ?? '–'} Mean Score</div>
+          <div class='text-nowrap'>{user.statistics?.anime?.minutesWatched != null ? capitalize(since(new Date(Date.now() - user.statistics.anime.minutesWatched * 60 * 1000)).replace('ago', 'watched')) : '– watched'}</div>
         </div>
       </div>
     </div>
