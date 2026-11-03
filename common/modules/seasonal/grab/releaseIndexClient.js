@@ -4,9 +4,10 @@
  * waits for it (bounded by `RELEASE_INDEX_TIMEOUT_MS`) and runs its small fallback only when the index is down or has no rows. The
  * answer also feeds the identity hooks (`releaseIndexSearch.js` rows, `releaseIndexProof.js` proofs) from memory.
  *
- * Reads are the index's static files (worker/README.md in the index repo: free and unlimited on Cloudflare): one per AniList id,
- * `/anime/anilist/{id}.json`, every judged episode inside. An episode the file does not list was never judged: the app asks for it
- * (`POST /requests`) and reads the file again after the index's `retryAfterSeconds`.
+ * Reads are the index's static files (worker/README.md in the index repo: free and unlimited on Cloudflare): an AniList id's file,
+ * every judged episode inside, read through its bucket `/anime/bucket/{id % 2048}.json` (inline, or naming its own path), and
+ * `/anime/anilist/{id}.json` while the bucket layout is not deployed. An episode the file does not list was never judged: the app
+ * asks for it (`POST /requests`) and reads the file again after the index's `retryAfterSeconds`.
  *
  * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and the shared seeder counts: a count the app measured
  * is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
@@ -22,6 +23,8 @@ export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkozi
 // The built-in source waits at most this long before its fallback runs: ONE PIECE's id file is 4.5 MB (0.55 MB compressed), and
 // NARUTO Shippuuden's 2.5 MB file took 850 ms on the index's own line (index-deploy session, 2026-11-02).
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
+// Ids are read through `/anime/bucket/{id % RELEASE_INDEX_BUCKETS}.json` (index worker/README.md, Layout).
+export const RELEASE_INDEX_BUCKETS = 2048
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
 // An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
@@ -89,6 +92,52 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     }
   }
 
+  /** @type {Map<number, { at: number, body: any }>} by bucket number: a bucket read, reused like an answer (`ttlMs`) */
+  const buckets = new Map()
+  // The bucket count (index worker/README.md, Layout): 2048 unless a bucket or `health.json` `layout.buckets` says otherwise.
+  let bucketCount = RELEASE_INDEX_BUCKETS
+
+  /** GET a JSON path of the index: the body, null on 404; throws on any other failure. @param {string} path @param {AbortSignal} signal */
+  async function getJson (path, signal) {
+    const res = await fetchImpl(`${base}${path}`, { signal, headers: { accept: 'application/json' } })
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.json()
+  }
+
+  /** The bucket holding `n`, from memory while fresh. null: no bucket at that path (404). @param {number} n @param {AbortSignal} signal */
+  async function readBucket (n, signal) {
+    const hit = buckets.get(n)
+    if (hit && now() - hit.at < ttlMs) return hit.body
+    const body = await getJson(`/anime/bucket/${n}.json`, signal)
+    if (body) buckets.set(n, { at: now(), body })
+    return body
+  }
+
+  /**
+   * An id's file (the index's per-id answer), or null when the index does not serve the id. Read through its bucket
+   * (`/anime/bucket/{id % buckets}.json`: the file inline, or `{ file }` naming its own path); a bucket that names the id as
+   * missing means not served. While a bucket path answers 404 (the layout not deployed yet, or that bucket absent), the per-id
+   * file `/anime/anilist/{id}.json` answers instead, as before the bucket layout.
+   * @param {string} id @param {AbortSignal} signal
+   */
+  async function readIdFile (id, signal) {
+    let bucket = await readBucket(Number(id) % bucketCount, signal)
+    if (bucket && Number.isSafeInteger(bucket.buckets) && bucket.buckets > 0 && bucket.buckets !== bucketCount) {
+      const health = await getJson('/health.json', signal).catch(() => null)
+      const count = Number(health?.layout?.buckets) || bucket.buckets
+      if (count !== bucketCount) {
+        bucketCount = count
+        bucket = await readBucket(Number(id) % bucketCount, signal)
+      }
+    }
+    if (!bucket) return getJson(`/anime/anilist/${id}.json`, signal)
+    const entry = bucket.ids?.[String(id)]
+    if (!entry) return null
+    if (typeof entry.file === 'string' && entry.file.startsWith('/') && !entry.episodes) return getJson(entry.file, signal)
+    return entry
+  }
+
   /** Read the target's id file, unless a fresh answer is in hand; never rejects. */
   function prefetch (target) {
     const key = keyOf(target)
@@ -99,12 +148,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     const job = (async () => {
       try {
-        const res = await fetchImpl(`${base}/anime/anilist/${id}.json`, { signal: controller.signal, headers: { accept: 'application/json' } })
-        // 404: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
+        // null: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
+        const body = await readIdFile(id, controller.signal)
         let listed = false
-        if (res.status !== 404) {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          const body = await res.json()
+        if (body) {
           const at = now()
           for (const [n, e] of Object.entries(body?.episodes || {})) {
             answers.set(`${id}:${n}`, { at, releases: Array.isArray(e?.releases) ? e.releases : [] })

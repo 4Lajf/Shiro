@@ -36,9 +36,12 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 /** A scripted index: `routes[path]` -> { status, body } | 'hang' | 'throw'. */
 function fakeIndex (routes) {
   const calls = []
+  // Bucket reads are kept apart: an index without `routes` for them answers 404, the per-id layout the checks below count.
+  const bucketCalls = []
   const fetch = async (url, init = {}) => {
-    calls.push({ url, method: init.method || 'GET', body: init.body })
     const path = new URL(url).pathname
+    if (path.startsWith('/anime/bucket/') || path === '/health.json') bucketCalls.push(path)
+    else calls.push({ url, method: init.method || 'GET', body: init.body })
     const r = routes[path] ?? { status: 404, body: { error: 'not found' } }
     if (r === 'throw') throw new Error('connect ECONNREFUSED')
     if (r === 'hang') {
@@ -46,7 +49,7 @@ function fakeIndex (routes) {
     }
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } })
   }
-  return { fetch, calls }
+  return { fetch, calls, bucketCalls }
 }
 
 // 1. Asked first, never waited on: nothing in hand while the answer is on its way, then the answer, reused within the TTL.
@@ -171,6 +174,42 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   connectReleaseIndex({ url: '' })
   assert.deepEqual(releaseIndexSearchRows(T), [])
   assert.equal(releaseIndexClient(), null)
+}
+
+// 4b. The bucket layout (index worker/README.md, Layout): an id is read through /anime/bucket/{id % 2048}.json, inline or by the
+// path its entry names; an id its bucket lacks is not served (asked for); a bucket path that answers 404 falls back to the per-id file.
+{
+  const T2 = { anilistId: 2118, nextEpisode: 5 } // 2118 % 2048 = 70: the same bucket as T
+  const bucket = { v: 1, buckets: 2048, bucket: 70, ids: { 70: idFile, 2118: { file: '/anime/anilist/2118.json' } } }
+  const idx = fakeIndex({ '/anime/bucket/70.json': { status: 200, body: bucket }, '/anime/anilist/2118.json': { status: 200, body: idFile },
+    '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
+  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, schedule: () => {} })
+  await client.prefetch(T)
+  assert.deepEqual(client.releases(T).map((r) => r.btih[0]), ['a', 'b'], 'inline entry')
+  assert.equal(idx.calls.length, 0, 'no per-id read for an inline entry')
+  await client.prefetch(T2)
+  assert.deepEqual(client.releases(T2).map((r) => r.btih[0]), ['a', 'b'], 'pointer entry')
+  assert.deepEqual(idx.calls.map((c) => new URL(c.url).pathname), ['/anime/anilist/2118.json'])
+  assert.deepEqual(idx.bucketCalls, ['/anime/bucket/70.json'], 'the bucket is read once and reused for both ids')
+  // An id the bucket lacks: not served, no per-id read, the episode is asked for.
+  const T3 = { anilistId: 4166, nextEpisode: 2 } // 4166 % 2048 = 70
+  await client.prefetch(T3)
+  assert.deepEqual(client.releases(T3), [])
+  assert.equal(client.status(T3), 'ok')
+  assert.deepEqual(idx.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`), ['GET /anime/anilist/2118.json', 'POST /requests'])
+  // Another bucket count: health.json's layout names it, and the id's bucket under that count is read.
+  const idx2 = fakeIndex({ '/anime/bucket/70.json': { status: 200, body: { v: 1, buckets: 4096, bucket: 70, ids: {} } },
+    '/health.json': { status: 200, body: { layout: { buckets: 4096 } } },
+    '/anime/bucket/2118.json': { status: 200, body: { v: 1, buckets: 4096, bucket: 2118, ids: { 2118: idFile } } } })
+  const client2 = createReleaseIndexClient({ base: 'http://index.test', fetch: idx2.fetch, schedule: () => {} })
+  await client2.prefetch(T2)
+  assert.deepEqual(client2.releases(T2).map((r) => r.btih[0]), ['a', 'b'])
+  assert.deepEqual(idx2.bucketCalls, ['/anime/bucket/70.json', '/health.json', '/anime/bucket/2118.json'])
+  // A bucket that fails (not 404) is an outage, as an id file failing was.
+  const idx3 = fakeIndex({ '/anime/bucket/70.json': { status: 503, body: {} } })
+  const client3 = createReleaseIndexClient({ base: 'http://index.test', fetch: idx3.fetch, schedule: () => {} })
+  await client3.prefetch(T)
+  assert.equal(client3.status(T), 'outage')
 }
 
 // 5. The index's existence check stands in only when nyaa cannot answer, only for a recent "present", never over nyaa's verdict.
