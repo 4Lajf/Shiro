@@ -138,6 +138,18 @@ ok('the hold agrees with the picker: no in-band or line-carrying release waits o
   assert.equal(standingBelowPending([lone], pack, opts), false)
 })
 
+ok('Binan Koukou Haikara: a group carrying all 12 episodes beats a known group carrying episodes 1-4', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
+  const loli = row('LoliHouse', '[LoliHouse] Binan Koukou Chikyuu Bouei-bu Haikara! [01-12][WebRip 1080p HEVC-10bit AAC]', 6.5 * GIB, { episodesCovered: 12 })
+  const th = row('ToonsHub', '[ToonsHub] Binan Koukou Chikyuu Bouei-bu Haikara S01E01 1080p AMZN WEB-DL DDP2.0 H.264', 1.0 * GIB, { releaseEpisode: 1 })
+  pool(target, [{ group: 'LoliHouse', episode: '01-12' }, ...[1, 2, 3, 4].map((e) => ({ group: 'ToonsHub', episode: String(e) }))], [loli, th])
+  assert.deepEqual([lineTier(loli, target), lineTier(th, target)], [2, 1])
+  assert.equal(order([th, loli], { target })[0], loli)
+  // An airing show with no known count: both carry a line and the standing decides.
+  const airing = { format: 'TV', episodes: null, nextEpisode: 1 }
+  assert.deepEqual([lineTier(loli, airing), lineTier(th, airing)], [1, 1])
+})
+
 ok('a release tag read as the group names nobody: a named multi-film pack stays ahead (Digimon tri., DBZ Bardock)', () => {
   const target = { format: 'MOVIE', episodes: 1, duration: 100 }
   const tagged = row('Eng-Sub', 'Digimon Adventure tri. 1 Saikai (2015) [BDRip][1080p 10bit][Eng-Sub][Dual-Audio] FLAC', 4 * GIB)

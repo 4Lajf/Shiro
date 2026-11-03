@@ -86,25 +86,31 @@ export function markLineRuns (rows, episodesByGroup, target) {
 }
 
 /**
- * 1 when the release's group carries the show past the wanted episode (a run of two or more), 0 when it stands alone, null
- * when unmarked (the rule did not run).
+ * 2 when the release's group carries every episode of an entry whose count is known, 1 when it carries the show past the
+ * wanted episode (a run of two or more), 0 when it stands alone, null when unmarked (the rule did not run). The whole entry
+ * above a part of it: Binan Koukou Haikara's LoliHouse 01-12 pack lost to ToonsHub's weekly episodes 1-4 on group standing
+ * while both read as a line (pick-change replay of 616f411d). Without a known count (an airing show) the tier stays 1 or 0.
  * @param {any} r
- * @returns {0 | 1 | null}
+ * @param {any} [target]
+ * @returns {0 | 1 | 2 | null}
  */
-export function lineTier (r) {
+export function lineTier (r, target = null) {
   const run = Number(r?.lineRun)
   if (!Number.isFinite(run) || run <= 0) return null
+  const count = Number(target?.episodes)
+  if (count > 1 && run >= count) return 2
   return run >= 2 ? 1 : 0
 }
 
 /**
- * A release that carries the show first; 0 unless both rows are marked.
+ * A release that carries the show first, the whole entry before a part of it; 0 unless both rows are marked.
  * @param {any} a
  * @param {any} b
+ * @param {any} [target]
  */
-export function compareLineCoverage (a, b) {
-  const ta = lineTier(a)
-  const tb = lineTier(b)
+export function compareLineCoverage (a, b, target = null) {
+  const ta = lineTier(a, target)
+  const tb = lineTier(b, target)
   if (ta == null || tb == null) return 0
   return tb - ta
 }

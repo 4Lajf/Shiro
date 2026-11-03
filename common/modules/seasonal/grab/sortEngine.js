@@ -674,14 +674,14 @@ export function spanExceedsTarget (r, target) {
 export function compareLineFit (a, b, target) {
   // A release holding another work too carries that work's line, not this one's.
   const exceeds = (/** @type {any} */ r) => !!target && spanExceedsTarget(r, target)
-  return compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b)
+  return compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b, target)
 }
 
 /**
  * AutoGrab's order between identity and score (`standingOrder`), first difference decides:
  * 1. SeaDex (alive), then the group pinned for the show (`compareStanding`'s first two keys);
- * 2. line coverage (`lineCoverage.js`): a release whose group carries the show past the wanted episode before one that stands
- *    alone (owner rule "AutoGrab continuity first");
+ * 2. line coverage (`lineCoverage.js`): a release whose group carries every episode of the entry, then one whose group carries
+ *    the show past the wanted episode, before one that stands alone (owner rule "AutoGrab continuity first");
  * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
  * 4. a release holding the target alone before one holding other works too (`spanExceedsTarget`);
  * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot;
