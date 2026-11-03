@@ -9,14 +9,14 @@ import { SEASONAL } from '@/modules/bridge.js'
 import { getAniMappings } from '@/modules/anime/anime.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getSeasonalSettings } from '../settings.js'
-import { latestAiredEpisode, listLedger } from './workQueue.js'
-import { buildGrabTarget } from './grabTarget.js'
+import { listLedger } from './workQueue.js'
+import { buildModalTargetWith } from './modalTarget.js'
 import { addCatalogAliases } from './catalogAliases.js'
 import { judgeModalResults } from './modalJudge.js'
 import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
 import { nyaaLog } from './searchLog.js'
 import { effectivePreferredGroup, lastGroupFor, lastLineFor } from './groupAffinity.js'
-import { extrasParentMedia, pickEpisodeRules, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
+import { pickEpisodeRules } from './episodeMapping.js'
 import { cascadeSearch, mergeByHash, DEFAULT_HOST_TIMEOUT_MS } from './cascadeSearch.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -91,83 +91,20 @@ export async function searchExtendedTorrentResults (options) {
 }
 
 /**
- * The extension handler's per-episode ani.zip facts (`season`, `absoluteEpisode`) as a
- * one-row mapping, for when the modal's own mappings lookup failed. Null without either.
- *
- * @param {{ season?: number, absoluteEpisode?: number } | undefined} options
- * @param {number} episode
- */
-function handlerEpisodeMappings (options, episode) {
-  const season = Number(options?.season)
-  const absolute = Number(options?.absoluteEpisode)
-  const row = {
-    ...(Number.isFinite(season) && season > 0 ? { seasonNumber: season } : {}),
-    ...(Number.isFinite(absolute) && absolute > 0 ? { absoluteEpisodeNumber: absolute } : {})
-  }
-  return Object.keys(row).length ? { episodes: { [episode]: row } } : null
-}
-
-/**
- * The torrent modal's target for one episode of one AniList entry: AutoGrab's own builder (`buildGrabTarget`), so the
- * modal judges a release against the target AutoGrab would. Only the group preference, its scope and the resolution are
- * the modal's.
+ * The torrent modal's target for one episode of one AniList entry (`buildModalTargetWith`, modalTarget.js, which the web search
+ * builds through too), over the app's ani.zip client, the user's list and the app's display title.
  *
  * @param {any} media an AniList media
  * @param {number} episode
  * @param {{ season?: number, absoluteEpisode?: number, resolution?: string }} [options] the extension handler's facts
  */
 export async function buildModalTarget (media, episode, options = {}) {
-  const settings = getSeasonalSettings()
-  const perShow = settings.perShow?.[media.id] || {}
-
-  let mappings = null
-  try {
-    // Keyed as AniList numbers the entry, as the queue's (`aniListKeyedMappings`).
-    mappings = aniListKeyedMappings(media, await getAniMappings(media.id))
-  } catch (e) {
-    debug('ani.zip mappings failed', media.id, e)
-  }
-  // The handler's `season` / `absoluteEpisode` are the same ani.zip row read raw; they stand in for the mappings only when
-  // those failed to load, and then go through the episode-fact derivation (`targetEpisodeFacts`) instead of past it.
-  const factMappings = mappings || handlerEpisodeMappings(options, episode)
-  const seasonHint = resolveSeasonHint(media, factMappings, episode)
-  const extrasParent = !seasonHint ? extrasParentMedia(media) : null
-  let extrasParentMappings = null
-  if (extrasParent?.id) {
-    try {
-      extrasParentMappings = await getAniMappings(extrasParent.id)
-    } catch (e) {
-      debug('ani.zip parent mappings failed', extrasParent.id, e)
-    }
-  }
-  // The user's list, which AutoGrab's queue reads the relations and the alias owners against too. A search
-  // opened off the list still reads the media's own relation edges.
-  const ledger = await listLedger([media])
-  const ledgerById = new Map(ledger.media.filter((m) => m?.id).map((m) => [Number(m.id), m]))
-
-  const target = buildGrabTarget(media, {
-    episode,
-    mappings,
-    factMappings,
-    extrasParentMappings,
-    perShow,
-    settings,
-    progress: Math.max(0, episode - 1),
-    // The episode the user opened has aired whatever AniList's schedule says: a list or a schedule
-    // that lags does not make a series read as a single-installment work.
-    latestAired: Math.max(latestAiredEpisode(media), episode),
-    displayTitle: anilistClient.title(media),
-    listStatus: media.mediaListEntry?.status,
-    resolveMedia: (id) => ledgerById.get(Number(id)) || null,
-    seasonHint,
-    aliasOwnership: ledger.aliasOwnership,
-    preferredGroup: perShow.preferredGroup,
-    // Manual search reads the browsing preference; unattended runs read their own. Stated so
-    // `acceptCandidate` and `groupLadder`, which serve both, know which one applies.
-    groupScope: 'modal',
-    resolution: options.resolution || settings.resolution
+  return buildModalTargetWith(media, episode, options, {
+    settings: getSeasonalSettings(),
+    aniMappings: getAniMappings,
+    listLedger,
+    displayTitle: anilistClient.title(media)
   })
-  return { target, settings, perShow, mappings }
 }
 
 /**

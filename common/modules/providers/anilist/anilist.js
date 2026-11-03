@@ -13,6 +13,7 @@ import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
 import { fallbackClient } from '@/modules/providers/fallback/fallback.js'
 import { queueNotification } from '@/modules/notification/manager.js'
 import Helper from '@/modules/providers/helper.js'
+import { queryObjects, mediaTitle } from './mediaQuery.js'
 import Debug from 'debug'
 const debug = Debug('ui:anilist')
 const trace = Debug('net:anilist')
@@ -34,123 +35,6 @@ export function getDistanceFromTitle(media, name) {
     return { ...media, lavenshtein: distances.reduce((prev, curr) => prev < curr ? prev : curr) }
   }
 }
-
-const queryObjects = /* js */`
-id,
-idMal,
-title {
-  romaji,
-  english,
-  native,
-  userPreferred
-},
-description(asHtml: false),
-endDate {
-  year,
-  month,
-  day
-},
-startDate {
-  year,
-  month,
-  day
-},
-season,
-seasonYear,
-format,
-status,
-episodes,
-duration,
-averageScore,
-genres,
-tags {
-  name,
-  rank,
-  isGeneralSpoiler,
-  isMediaSpoiler
-},
-isFavourite,
-coverImage {
-  extraLarge,
-  medium,
-  color
-},
-source,
-countryOfOrigin,
-isAdult,
-bannerImage,
-synonyms,
-popularity,
-stats {
-  scoreDistribution {
-    score,
-    amount
-    }
-},
-nextAiringEpisode {
-  timeUntilAiring,
-  episode
-},
-trailer {
-  id,
-  site
-},
-externalLinks {
-  site,
-  type,
-  url
-},
-streamingEpisodes {
-  title,
-  thumbnail
-},
-mediaListEntry {
-  id,
-  progress,
-  repeat,
-  status,
-  customLists(asArray: true),
-  score(format: POINT_10),
-  updatedAt,
-  startedAt {
-    year,
-    month,
-    day
-  },
-  completedAt {
-    year,
-    month,
-    day
-  }
-},
-airingSchedule(page: 1, perPage: 1000) {
-  nodes {
-    episode,
-    airingAt
-  }
-},
-relations {
-  edges {
-    relationType(version:2),
-    node {
-      id,
-      type,
-      format,
-      genres,
-      isAdult,
-      seasonYear,
-      startDate { year, month, day },
-      episodes,
-      title {
-        romaji,
-        english,
-        native,
-        userPreferred
-      },
-      synonyms
-    }
-  }
-}`
 
 /**
  * Lean media selection for MediaListCollection bulk fetches.
@@ -1083,11 +967,7 @@ class AnilistClient {
 
   /** @param {import('./al.d.ts').Media} media */
   title(media) {
-    const cachedMedia = mediaCache.value[media?.id || media] || media
-    const preferredTitle = cachedMedia?.title?.userPreferred
-    if (alToken) return preferredTitle
-    if (settings.value.titleLang === 'romaji') return cachedMedia?.title?.romaji || preferredTitle
-    else return cachedMedia?.title?.english || preferredTitle
+    return mediaTitle(mediaCache.value[media?.id || media] || media, { signedIn: !!alToken, titleLang: settings.value.titleLang })
   }
 
   /** @param {import('./al.d.ts').Media} media */

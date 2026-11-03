@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import * as episodeMapping from '../common/modules/seasonal/grab/episodeMapping.js'
 import { buildGrabTarget } from '../common/modules/seasonal/grab/grabTarget.js'
+import { buildModalTargetWith } from '../common/modules/seasonal/grab/modalTarget.js'
 import { listAliasOwnershipIndex } from '../common/modules/seasonal/grab/aliasOwnership.js'
 import { judgeModalResults } from '../common/modules/seasonal/grab/modalJudge.js'
 import { possiblyInaccurateBadge } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
@@ -45,6 +46,8 @@ const context = {
   latestAiredEpisode,
   listLedger,
   buildGrabTarget,
+  // The target's pure half (modalTarget.js), which builds through `buildGrabTarget` with the stubs above as its readers.
+  buildModalTargetWith,
   extrasParentMedia: episodeMapping.extrasParentMedia,
   pickEpisodeRules: episodeMapping.pickEpisodeRules,
   resolveSeasonHint: episodeMapping.resolveSeasonHint,
@@ -108,9 +111,11 @@ const runModal = async (mappings, options, extra = {}) => {
 // The modal builds its target with AutoGrab's builder: one function, and the queue reaches it too.
 {
   const queueSource = read('../common/modules/seasonal/grab/workQueue.js')
-  const searchSource = read('../common/modules/seasonal/grab/torrentSearch.js')
+  // The modal's target is built in modalTarget.js (shared with the web search); torrentSearch.js passes it the app's readers.
+  const searchSource = read('../common/modules/seasonal/grab/modalTarget.js')
   const builderSource = read('../common/modules/seasonal/grab/grabTarget.js')
   assert.ok(/targets\.push\(buildGrabTarget\(media, \{/.test(queueSource), 'the queue builds every target with buildGrabTarget')
+  assert.ok(/return buildModalTargetWith\(media, episode, options, \{/.test(read('../common/modules/seasonal/grab/torrentSearch.js')), 'the modal builds through modalTarget.js')
   assert.ok(/const target = buildGrabTarget\(media, \{/.test(searchSource), 'and so does the modal')
   assert.ok(!/latestAired: episode\b/.test(searchSource), 'the modal no longer pins latestAired to the requested episode')
   assert.ok(/targetEpisodeFacts\(/.test(builderSource), 'the builder derives its episode facts with targetEpisodeFacts')

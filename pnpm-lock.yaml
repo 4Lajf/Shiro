@@ -322,6 +322,12 @@ importers:
 
   extensions: {}
 
+  web:
+    dependencies:
+      common:
+        specifier: workspace:*
+        version: link:../common
+
 packages:
 
   '@ampproject/remapping@2.3.0':
