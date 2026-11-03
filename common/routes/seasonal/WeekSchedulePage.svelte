@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
+  import Spinner from '@/components/Spinner.svelte'
   import { status } from '@/modules/networking.js'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
@@ -107,7 +108,11 @@
       </button>
       <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={goToThisWeek}>Today</button>
       <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Refresh' use:click={refresh} disabled={loading}>
-        <RefreshCw size='1.6rem' class={loading ? 'spin' : ''} />
+        {#if loading}
+          <Spinner size='1.6rem' />
+        {:else}
+          <RefreshCw size='1.6rem' />
+        {/if}
       </button>
     </div>
   </div>
@@ -219,11 +224,5 @@
     text-align: center;
     font-size: 1.4rem;
     pointer-events: none;
-  }
-  :global(.spin) {
-    animation: week-spin 1s linear infinite;
-  }
-  @keyframes week-spin {
-    to { transform: rotate(360deg); }
   }
 </style>

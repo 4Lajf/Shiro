@@ -33,6 +33,7 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import Spinner from '@/components/Spinner.svelte'
   import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
@@ -1295,12 +1296,12 @@
         {#if unmeasured}
           <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Check seeders'>
             <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={scrapeSeeders} disabled={scraping}>
-              <Radio size='1.8rem' class={scraping ? 'spinning' : ''} />
+              {#if scraping}<Spinner size='1.8rem' />{:else}<Radio size='1.8rem' />{/if}
             </button>
           </div>
         {/if}
         <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Refresh Search Results'>
-          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}><RefreshCw size='1.8rem' class={!$results?.resolved ? 'spinning' : ''} /></button>
+          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
         </div>
         <div class='d-flex align-items-center pr-5 position-relative'>
           <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
@@ -1779,16 +1780,5 @@
   @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.4; }
-  }
-  :global(.spinning) {
-    animation: spin 1s linear infinite;
-  }
-  @keyframes spin {
-    from {
-      transform: rotate(0deg);
-    }
-    to {
-      transform: rotate(360deg);
-    }
   }
 </style>

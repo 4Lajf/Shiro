@@ -5,6 +5,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import Spinner from '@/components/Spinner.svelte'
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -13,7 +14,7 @@
   import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Loader, Bug, Pause, Lock } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Bug, Pause, Lock } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
@@ -557,7 +558,7 @@
             {:else if grabPaused}
               <Pause size="1.35rem" />
             {:else if grabEvent.status === 'downloading'}
-              <Loader size="1.35rem" class="spin" />
+              <Spinner size="1.35rem" />
             {:else}
               <Download size="1.35rem" />
             {/if}
@@ -822,12 +823,6 @@
   .grab-mark.fail {
     background: color-mix(in srgb, var(--danger-color, #e5204c) 45%, rgba(0, 0, 0, 0.55));
     border-color: color-mix(in srgb, var(--danger-color, #e5204c) 40%, transparent);
-  }
-  .grab-mark :global(.spin) {
-    animation: grab-spin 1s linear infinite;
-  }
-  @keyframes grab-spin {
-    to { transform: rotate(360deg); }
   }
   .grab-hover {
     position: absolute;
