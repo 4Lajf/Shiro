@@ -22,7 +22,7 @@ import {
   stripSeasonWords
 } from './titleNormalize.js'
 import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, prologueOutsideCount, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
-import { canonicalTitle, claimKeys, ownTitleList, seasonPartPriorEpisodes, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
+import { canonicalTitle, claimKeys, ownTitleList, seasonPartPriorEpisodes, ownTitleWithOwnSubtitle, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
@@ -1921,6 +1921,8 @@ function titleEvidence (releaseTitle, target, published = null) {
   if (names.length === 2) {
     const claims = names.map((name) => titleEvidence(name, target))
     if (claims.every((claim) => claim?.kind === 'literal_alias')) return claims[0]
+    // Or an own title and another own title's closing words (`One Piece Movie 04 - Dead End Adventure`, `ownTitleWithOwnSubtitle`).
+    if (claims[0]?.kind === 'literal_alias' && ownTitleWithOwnSubtitle(names.join(' - '), target)) return claims[0]
   }
   return null
 }

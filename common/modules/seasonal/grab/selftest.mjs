@@ -16324,6 +16324,26 @@ await okAsync('a later part numbered on within its season resolves to its own ke
   }
 })
 
+await okAsync('an own title then another own title\'s closing words names the film; another film\'s subtitle or number does not', async () => {
+  // `ONE PIECE THE MOVIE: Dead End no Bouken` answers to `One Piece Movie 04` and `One Piece The Movie: The Dead End Adventure`; every
+  // release joins the two (final live run, 462: all refused as no_match).
+  const deadEnd = tgt({ anilistId: 462, title: 'ONE PIECE THE MOVIE: Dead End no Bouken', english: 'One Piece The Movie: The Dead End Adventure',
+    rawSearchTitles: ['ONE PIECE THE MOVIE: Dead End no Bouken', 'One Piece The Movie: The Dead End Adventure', 'One Piece Movie 04', 'One Piece: Dead End'],
+    titles: ['ONE PIECE THE MOVIE: Dead End no Bouken', 'One Piece The Movie: The Dead End Adventure', 'One Piece Movie 04'], format: 'MOVIE', episodes: 1,
+    nextEpisode: 1, latestAired: 1, mappedEpisode: 8, chainEpisodes: 3, allowedEpisodes: [1, 8], year: 2003,
+    relatedTitles: [{ id: 21, relationType: 'PARENT', format: 'TV', year: 1999, titles: ['ONE PIECE'] },
+      { id: 459, relationType: 'PREQUEL', format: 'MOVIE', episodes: 1, year: 2002, titles: ['ONE PIECE: Chinjuu-jima no Chopper Oukoku'] },
+      { id: 464, relationType: 'SEQUEL', format: 'MOVIE', episodes: 1, year: 2004, titles: ['ONE PIECE: Norowareta Seiken', 'One Piece: The Cursed Holy Sword'] }] })
+  for (const title of ['[df68] One Piece Movie 4 - Dead End Adventure [BD][1080p][x264][JPN][SUB]',
+    '[Kaitou]_One_Piece_Movie_04_-_Dead_End_Adventure_[BD_1080p][10bit][FLAC_5.1][4F7BCD17].mkv']) {
+    assert.equal(await pickRefusal(title, deadEnd), null, title)
+  }
+  for (const title of ['[Grp] One Piece Movie 05 - Dead End Adventure [BD]', '[Grp] One Piece Movie 04 - The Cursed Holy Sword [BD]']) {
+    assert.notEqual(await pickRefusal(title, deadEnd), null, title)
+  }
+  assert.equal(verifyBenchmarkCandidate({ title: '[Kaitou]_One_Piece_Movie_04_-_Dead_End_Adventure_[BD_1080p][10bit][FLAC_5.1][4F7BCD17].mkv' }, deadEnd).verdict, 'verified')
+})
+
 await okAsync('a later part searched by a name its prequel shares learns no AniDB id from AnimeTosho\'s vote', async () => {
   const original = SEASONAL.searchAnimetosho
   const s1Batch = { title: '[DBD-Raws] Record of Ragnarok 01-12', infoHash: 'e'.repeat(40), host: 'animetosho' }

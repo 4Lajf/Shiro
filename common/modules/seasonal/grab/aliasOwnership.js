@@ -457,6 +457,33 @@ export function seasonPartPriorEpisodes (target) {
   return own.some((o) => earlier.some((e) => e.base === o.base && e.season === o.season)) ? count : null
 }
 
+/**
+ * A line naming the target by one own title and, after ` - `, by the closing words of another own title (`One Piece Movie 04 - Dead
+ * End Adventure` for `One Piece Movie 04` beside `One Piece The Movie: The Dead End Adventure`): the second half is the target's own
+ * subtitle, no other work. The tail holds two words at least and eight letters, a leading article aside, and closes no related work's
+ * title. Returns the head as written, else null.
+ * @param {string} line the line before its episode and tags (`releaseTitlePrefix`)
+ * @param {any} target
+ * @returns {string | null}
+ */
+export function ownTitleWithOwnSubtitle (line, target) {
+  const names = String(line || '').replace(/_/g, ' ').split(/\s+[-–—]\s+/)
+  if (names.length !== 2) return null
+  // Numbers compare unpadded (`Movie 4` and `Movie 04` name one film).
+  const words = (text) => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+    .map((word) => word.replace(/^0+(?=\d)/, ''))
+  const key = (text) => words(text).join('')
+  const own = [...new Set([target?.title, target?.english, ...ownTitleList(target)].filter(Boolean).map(String))]
+  const head = key(names[0])
+  if (!head || !own.some((title) => key(title) === head)) return null
+  const tail = words(names[1])
+  if (['the', 'a', 'an'].includes(tail[0])) tail.shift()
+  if (tail.length < 2 || tail.join('').length < 8) return null
+  const closes = (title) => { const w = words(title); return w.length > tail.length && tail.every((word, i) => w[w.length - tail.length + i] === word) }
+  if ((target?.relatedTitles || []).some((relation) => titlesOf(relation).some(closes))) return null
+  return own.some((title) => key(title) !== head && closes(title)) ? names[0] : null
+}
+
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
 /** The target's own titles: its search titles, then its catalog titles. */
 export const ownTitleList = (target) => [...(target?.rawSearchTitles || []), ...titlesOf(target)]

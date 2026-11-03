@@ -9,7 +9,7 @@ import { mapEpisode, findSourceMappingTo } from './relations.js'
 import { allowedSearchEpisodes, countsOn, isMultiEpisode, prologueFirstKey, serialFormat, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, filmTypography, targetInstallment, ownDeclaredSeason, ownSpelling, releaseTypeset, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
-import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, spacedLeaf, seasonPartPriorEpisodes } from './aliasOwnership.js'
+import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, spacedLeaf, seasonPartPriorEpisodes, ownTitleWithOwnSubtitle } from './aliasOwnership.js'
 
 /**
  * Season the release states in a way an alias cannot withdraw, or null.
@@ -604,6 +604,8 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
   // A row named only in the original script is still this show. `titles` is latin because the queries have to be; the rows do not, and
   // the ones that arrive named 镇魂街 or みちるレスキュー! were being thrown away with nothing else to match on.
   if (!titleOk) titleOk = releaseCarriesNativeTitle(release, target.nativeTitles)
+  // An own title, then another own title's closing words (`One Piece Movie 04 - Dead End Adventure`, `ownTitleWithOwnSubtitle`).
+  if (!titleOk) titleOk = !!ownTitleWithOwnSubtitle(releaseTitlePrefix(release), target)
   // Complete franchise boxes carry pack vocabulary the title gate treats as a different show (`Kara no Kyoukai Full Series` ≉ `Kara no
   // Kyoukai`). Strip those markers and retry so chapter-film targets can accept the box that holds them.
   //
