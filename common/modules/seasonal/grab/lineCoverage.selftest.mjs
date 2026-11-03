@@ -2,7 +2,7 @@
 // group standing, a film's own release above a pack of several works, and a known group inside the size order, not over it.
 // Rows and sizes are the replay's own cases (fastloop/runs/rank-changed-d637756a.txt).
 import assert from 'node:assert/strict'
-import { recordLineEpisodes, markLineRuns, lineTier, lineCoverageApplies } from './lineCoverage.js'
+import { recordLineEpisodes, markLineRuns, lineTier, lineCoverageApplies, lineCoversEntry } from './lineCoverage.js'
 import { compareSortPrelude, spanExceedsTarget } from './sortEngine.js'
 
 let passed = 0
@@ -143,11 +143,22 @@ ok('Binan Koukou Haikara: a group carrying all 12 episodes beats a known group c
   const loli = row('LoliHouse', '[LoliHouse] Binan Koukou Chikyuu Bouei-bu Haikara! [01-12][WebRip 1080p HEVC-10bit AAC]', 6.5 * GIB, { episodesCovered: 12 })
   const th = row('ToonsHub', '[ToonsHub] Binan Koukou Chikyuu Bouei-bu Haikara S01E01 1080p AMZN WEB-DL DDP2.0 H.264', 1.0 * GIB, { releaseEpisode: 1 })
   pool(target, [{ group: 'LoliHouse', episode: '01-12' }, ...[1, 2, 3, 4].map((e) => ({ group: 'ToonsHub', episode: String(e) }))], [loli, th])
-  assert.deepEqual([lineTier(loli, target), lineTier(th, target)], [2, 1])
+  assert.deepEqual([lineTier(loli), lineTier(th)], [1, 1])
+  assert.deepEqual([lineCoversEntry(loli, target), lineCoversEntry(th, target)], [true, false])
   assert.equal(order([th, loli], { target })[0], loli)
   // An airing show with no known count: both carry a line and the standing decides.
   const airing = { format: 'TV', episodes: null, nextEpisode: 1 }
-  assert.deepEqual([lineTier(loli, airing), lineTier(th, airing)], [1, 1])
+  assert.equal(lineCoversEntry(loli, airing), false)
+  assert.equal(order([loli, th], { target: airing })[0], th)
+})
+
+ok('Uma Musume: Cinderella Gray: the whole entry decides within a size class, never over it (137 GiB remux vs in-band BD episodes)', () => {
+  const target = { format: 'TV', episodes: 13, nextEpisode: 1, duration: 24 }
+  const remux = row('SRT', '[SRT] Uma Musume Cinderella Gray - Season 1 Cour 1 (BD Remux 1080p AVC DTS-HD FLAC)', 137.2 * GIB, { episodesCovered: 13 })
+  const bd = row('KawaSubs', '[KawaSubs] Uma Musume Cinderella Gray - S01E01v2 [BD 1080p AVC FLAC] [Eng-Sub]', 1.6 * GIB, { releaseEpisode: 1 })
+  pool(target, [{ group: 'SRT', episode: '01-13' }, ...[1, 2, 3, 4, 5, 6].map((e) => ({ group: 'KawaSubs', episode: String(e) }))], [remux, bd])
+  assert.ok(lineCoversEntry(remux, target) && !lineCoversEntry(bd, target))
+  assert.equal(order([remux, bd], { target })[0], bd)
 })
 
 ok('a release tag read as the group names nobody: a named multi-film pack stays ahead (Digimon tri., DBZ Bardock)', () => {

@@ -31,7 +31,7 @@ import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, 
 import { foldGroupFamily } from './groupFold.js'
 import { groupStandingRank } from './knownGroup.js'
 import { lineContinuityRank } from './releaseLine.js'
-import { compareLineCoverage } from './lineCoverage.js'
+import { compareLineCoverage, lineCoversEntry } from './lineCoverage.js'
 import {
   scoreSeedHealth,
   detectCodec,
@@ -674,18 +674,19 @@ export function spanExceedsTarget (r, target) {
 export function compareLineFit (a, b, target) {
   // A release holding another work too carries that work's line, not this one's.
   const exceeds = (/** @type {any} */ r) => !!target && spanExceedsTarget(r, target)
-  return compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b, target)
+  return compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b)
 }
 
 /**
  * AutoGrab's order between identity and score (`standingOrder`), first difference decides:
  * 1. SeaDex (alive), then the group pinned for the show (`compareStanding`'s first two keys);
- * 2. line coverage (`lineCoverage.js`): a release whose group carries every episode of the entry, then one whose group carries
- *    the show past the wanted episode, before one that stands alone (owner rule "AutoGrab continuity first");
+ * 2. line coverage (`lineCoverage.js`): a release whose group carries the show past the wanted episode before one that stands
+ *    alone (owner rule "AutoGrab continuity first");
  * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
  * 4. a release holding the target alone before one holding other works too (`spanExceedsTarget`);
  * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot;
- * 6. a known group before a named one.
+ * 6. within a size class, a group carrying every episode of the entry before a partial line (`lineCoversEntry`);
+ * 7. a known group before a named one.
  * Known sits inside the size order, not over it (night-run coordinator gate 2026-11-03, after the pick-change replay of
  * d637756a): the known list had carried a 387 GiB Dragon Ball Z series pack over each film's own release, and 36-58 GiB packs
  * over in-band ones (Shigurui, Toradora SOS, Sora no Otoshimono Forte). Size still never refuses; it only orders.
@@ -711,7 +712,15 @@ export function compareStandingOrder (a, b, opts = {}) {
     const sb = spanExceedsTarget(b, opts.target) ? 1 : 0
     if (sa !== sb) return sa - sb
   }
-  return compareSizeOrder(a, b, opts) || (knownGroupRank(b) - knownGroupRank(a))
+  const size = compareSizeOrder(a, b, opts)
+  if (size) return size
+  if (opts.target) {
+    const whole = (/** @type {any} */ r) => !spanExceedsTarget(r, opts.target) && lineCoversEntry(r, opts.target) ? 1 : 0
+    const wa = whole(a)
+    const wb = whole(b)
+    if (wa !== wb) return wb - wa
+  }
+  return knownGroupRank(b) - knownGroupRank(a)
 }
 
 /**
