@@ -317,7 +317,7 @@
     </div>
 
     <div class='body flex-1 min-h-0 d-flex flex-column'>
-      <div class='static'>
+      <div class='static zoom-room'>
         <div class='hero d-flex align-items-end'>
           <div class='poster flex-shrink-0'>
             <SmartImage
@@ -396,7 +396,7 @@
             {/each}
           </div>
         </div>
-        <div class='ep-list d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
+        <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
           {#each episodes as ep}
             {@const dl = downloadByEp.get(ep)}
             <LibraryEpisodeCard

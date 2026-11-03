@@ -1258,6 +1258,14 @@ img[src=''], img[src=' '] {
     scale: 1.1;
   }
 }
+/* A zoomed button counts toward its scroll container's overflow, so a button flush with a scroller's edge grows past
+   it on hover and the scroller shows a scrollbar (owner 2026-11-03: "hover on trash bin brings the scrollbar"). A
+   scroller holding such buttons wears .zoom-room: padding the zoom grows into, cancelled by an equal negative margin
+   so nothing moves. 0.4rem covers the 1.1 zoom on buttons up to 8rem across. */
+.zoom-room {
+  padding: 0.4rem;
+  margin: -0.4rem;
+}
 /* Delayed hover tooltip (see modules/lib/hoverTip.js). Portaled to <body>, so it cannot
    live in a component's scoped styles. Explains something the user was not looking for,
    so it stays quiet: no arrow, no animation, and never intercepts the pointer. */
