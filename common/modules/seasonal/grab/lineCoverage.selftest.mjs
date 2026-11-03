@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { recordLineEpisodes, markLineRuns, lineTier, lineCoverageApplies, lineCoversEntry } from './lineCoverage.js'
 import { compareSortPrelude, spanExceedsTarget } from './sortEngine.js'
+import { statedGroup, groupStandingRank } from './knownGroup.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok  ${name}`) }
@@ -171,6 +172,24 @@ ok('a release tag read as the group names nobody: a named multi-film pack stays 
   }
   // A real group with a tag-like word inside its name keeps its name.
   assert.equal(order([row('DragonTeam', '[DragonTeam] Film', 4 * GIB), pack], { target })[0].parsed.releaseGroup, 'DragonTeam')
+})
+
+ok('a tag read as the group gives way to the name in the next bracket (TEXHNOLYZE [dual-audio][kuchikirukia])', () => {
+  const tex = 'Texhnolyze - 01-22 [480p Hi10p AAC AC3 R2JRip][dual-audio][kuchikirukia]'
+  assert.equal(statedGroup('dual-audio', tex), 'kuchikirukia')
+  assert.equal(groupStandingRank({ title: tex, parsed: { releaseGroup: 'dual-audio' } }) > 0, true)
+  // A tag followed by another tag, a CRC or a technical bracket stays no name.
+  assert.equal(statedGroup('Eng-Sub', 'Digimon Adventure tri. 1 Saikai (2015) [BDRip][1080p 10bit][Eng-Sub][Dual-Audio] FLAC'), 'Eng-Sub')
+  assert.equal(statedGroup('High Quality', 'Dragon Ball Z - SP1 - Bardock (High Quality)(Multi Audio) [1080p] Blu-Ray Rip'), 'High Quality')
+  assert.equal(statedGroup('CR', 'Ai Mai Mi Mousou Catastrophe - 01 [720p][CR].mkv'), 'CR')
+  assert.equal(statedGroup('Dual-Audio', 'Show [Dual-Audio][A1B2C3D4]'), 'Dual-Audio')
+  assert.equal(statedGroup('Dual-Audio', 'Show [Dual-Audio][BD 1080p x265]'), 'Dual-Audio')
+  // A bracket naming the show is an alias, not a group (Uma Musume: Cinderella Gray, replay of ba45c828).
+  assert.equal(statedGroup('Multi-Subs', 'Uma Musume Cinderella Gray S01 1080p BDRip DDP5.1 x264 (Vol 1-4) (Multi-Subs) (Umamusume: Cinderella Gray)'), 'Multi-Subs')
+  assert.equal(statedGroup('Dual-Audio', 'Mushishi [Dual-Audio] (Mushishi)'), 'Dual-Audio')
+  assert.equal(statedGroup('Dual-Audio', 'Show [Dual-Audio] (Shingeki no Kyojin Season)'), 'Dual-Audio')
+  // A real group is never touched.
+  assert.equal(statedGroup('Judas', '[Judas] Show [Dual-Audio][Other]'), 'Judas')
 })
 
 ok('a TV episode past 999 holds another work for a film (Meitantei Conan: Tenkuu no Lost Ship, S01E1141)', () => {

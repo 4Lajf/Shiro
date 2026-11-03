@@ -81,13 +81,43 @@ export function foldGroupName (name) {
  * @returns {string}
  */
 export function rowReleaseGroup (row) {
-  return String(
+  return statedGroup(String(
     row?.parseObject?.release_group ??
     row?.parsed?.releaseGroup ??
     row?.releaseGroup ??
     row?.group ??
     ''
-  )
+  ), row?.title || row?.item?.title)
+}
+
+/** Words that make a bracketed token a release tag, not a name: resolutions, codecs, sources, audio. */
+const TAG_WORD = /^(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|x26[45]|h\.?26[45]|hevc|avc|av1|xvid|hi10p?|\d+bit|aac\d*|ac3|e?ac-?3|eac3|flac|opus|dts|truehd|ddp?\d*|bd|bdrip|bluray|web|webrip|webdl|dvd|dvdrip|remux|raw|mkv|mp4|avi|ddl|cc|hd|sd|us|uk|r\dj?|r\dus|vostfr|vf|french|fixed|incomplete|scrcap|dub|dubbed|sub|subbed|subs)$/i
+
+/**
+ * The group a row states, when the title parser took a release tag for it (`isNoNameGroup`'s tag words): the bracketed token
+ * right after that tag, when it is a name and not another tag (`Texhnolyze - 01-22 [480p Hi10p AAC AC3 R2JRip][dual-audio]
+ * [kuchikirukia]` is kuchikirukia's). Only a square bracket: a parenthesis after a tag is mostly the show's alias
+ * (`(DSNP) (Tengoku Daimakyou)`, `(Multi-Subs) (Umamusume: Cinderella Gray)`). Not a list (`[EN, ES]`, `[S1 & S2]`), a number
+ * or range (`[01-10]`, `[5.1]`), a CRC, a colon, more than three words, or the words of the name outside its brackets. Measured
+ * 2026-11-03 on a fifth of the release index: 583 names with a tag as group. Otherwise the parser's group as it is (a tag
+ * still reads as no name).
+ * @param {string} group the parser's group
+ * @param {string} [title]
+ */
+export function statedGroup (group, title) {
+  const key = foldGroupName(group)
+  if (!key || !RELEASE_TAG.test(key) || !title) return group
+  const tokens = [...String(title).matchAll(/\[([^[\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}/g)].map((m) => ({ text: (m[1] ?? m[2] ?? m[3]).trim(), square: m[1] != null }))
+  const at = tokens.findIndex((t) => foldGroupName(t.text) === key)
+  const after = at >= 0 ? tokens[at + 1] : undefined
+  if (!after?.square) return group
+  const next = after.text
+  if (!next || next.length > 30 || /[:,&]/.test(next) || /^[\d\s.~+-]+$/.test(next) || /^[0-9a-f]{8}$/i.test(next)) return group
+  const words = next.split(/[\s,._+/-]+/).filter(Boolean)
+  if (!words.length || words.length > 3 || isNoNameGroup(next) || words.some((w) => TAG_WORD.test(w) || RELEASE_TAG.test(foldGroupName(w)))) return group
+  const outside = foldGroupName(String(title).replace(/\[[^[\]]*\]|\([^()]*\)|\{[^{}]*\}/g, ' '))
+  if (outside.includes(foldGroupName(next))) return group
+  return next
 }
 
 /** @param {any} group */

@@ -29,7 +29,7 @@ import { foldAlnum, releaseEpisodeSpan, releaseSeasonFromTitle, releaseSeasonSpa
 // Safe: `variety.js` imports only `releaseQuality.js`, never this module, so no cycle.
 import { sizeBand, bytesPerEpisode, sizeMeasuresOneFile, episodeMinutesForSize, sizeBandScale, isFilmTarget, filmsCoveredFromTitle, SIZE_BAND_NAMES } from './variety.js'
 import { foldGroupFamily } from './groupFold.js'
-import { groupStandingRank } from './knownGroup.js'
+import { groupStandingRank, statedGroup } from './knownGroup.js'
 import { lineContinuityRank } from './releaseLine.js'
 import { compareLineCoverage, lineCoversEntry } from './lineCoverage.js'
 import {
@@ -1051,7 +1051,8 @@ function seedersDelta (a, b) {
  * @returns {string}
  */
 function releaseGroupKey (r) {
-  const g = String(
+  // A release tag the parser took for the group gives way to the name after it (`statedGroup`).
+  const g = statedGroup(String(
     r?.parseObject?.release_group ||
     r?.parseObject?.releaseGroup ||
     r?.releaseGroup ||
@@ -1062,7 +1063,7 @@ function releaseGroupKey (r) {
     r?.parsed?.releaseGroup ||
     r?.parsed?.release_group ||
     ''
-  ).trim().toLowerCase()
+  ), r?.title || r?.item?.title).trim().toLowerCase()
   if (!g || g === 'no group' || g === 'nogroup') return ''
   return g
 }

@@ -14,7 +14,7 @@
  * Imports only modules that import nothing from the app, so it loads in the plain-Node selftest.
  */
 import { parseEpisodeField } from './episodeField.js'
-import { foldGroupName, isNoNameGroup } from './knownGroup.js'
+import { foldGroupName, isNoNameGroup, statedGroup } from './knownGroup.js'
 import { isFilmTarget } from './variety.js'
 
 /** Ranges longer than this are not expanded (a malformed `1-99999`). */
@@ -27,7 +27,7 @@ const MAX_RANGE = 3000
  * @param {any} [item]
  */
 export function recordLineEpisodes (episodesByGroup, parsed, item = null) {
-  const group = parsed?.releaseGroup || item?.releaseGroup || ''
+  const group = statedGroup(parsed?.releaseGroup || item?.releaseGroup || '', item?.title)
   if (isNoNameGroup(group)) return
   const key = foldGroupName(group)
   if (!key) return
@@ -75,7 +75,7 @@ export function markLineRuns (rows, episodesByGroup, target) {
     // A pack carries several episodes even when its name states no range (`Show S02 [1080p]`, `[Batch]`).
     const stated = Math.max(1, Number(r.episodesCovered) || 1)
     const span = stated > 1 || r.item?.isBatch === true ? Math.max(2, stated) : 1
-    const group = r.parsed?.releaseGroup || r.parseObject?.release_group || r.releaseGroup || ''
+    const group = statedGroup(r.parsed?.releaseGroup || r.parseObject?.release_group || r.releaseGroup || '', r.title || r.item?.title)
     const episode = Number(r.releaseEpisode ?? target?.nextEpisode)
     if (isNoNameGroup(group) || !Number.isFinite(episode)) { r.lineRun = span; continue }
     const set = new Set(episodesByGroup.get(foldGroupName(group)) || [])
