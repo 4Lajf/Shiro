@@ -80,6 +80,16 @@ export function pickAboveCeiling (pick) {
   return !!pick && (!!pick.sizeFallback || pick.selectedFilesSize?.pending === true)
 }
 
+/**
+ * True when a walk attempt was oversized: its pick sat above the ceiling, or the walk set it aside for its measured size (the
+ * `sizeSetAside` mark, profile v85: the attempt then keeps its own reason, `delivery_unproven`, instead of `over_size_band`).
+ * @param {{ sizeSetAside?: boolean } | null | undefined} attempt
+ * @param {any} pick
+ */
+export function attemptOversized (attempt, pick) {
+  return attempt?.sizeSetAside === true || pickAboveCeiling(pick)
+}
+
 const hashOf = (/** @type {unknown} */ value) => {
   const hash = String(value || '').trim().toLowerCase()
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
@@ -107,7 +117,7 @@ export function possiblyInaccurateFromWalk (walk, seenAt = new Date().toISOStrin
       decision: attempt?.decision,
       reason: attempt?.reason,
       verdict: attempt?.inspection?.verification?.verdict,
-      oversized: pickAboveCeiling(attempt?.result?.pick)
+      oversized: attemptOversized(attempt, attempt?.result?.pick)
     })
     const infoHash = hashOf(item?.infoHash)
     if (!reason || !infoHash || infoHash === delivered || records.some((prior) => prior.infoHash === infoHash)) continue
