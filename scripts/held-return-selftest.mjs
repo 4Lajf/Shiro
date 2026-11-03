@@ -161,6 +161,8 @@ assert.ok(/all_content_verified_selection_v86: \{ version: 'verified-selection-v
 // v87: v86 with v78's tracker retirement (two retirements in force).
 assert.ok(/all_content_verified_selection_v87: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2 \}/.test(report))
 assert.equal(report.match(/heldReturn: true/g)?.length, 3, 'only v79, v86 and v87 replay the held return')
+// v89 is v86 with v82's lone named file past Anime Tosho's row (candidateInspection.js); its walk flags are v86's.
+assert.ok(/all_content_verified_selection_v89: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true \}/.test(report))
 // The audit's walk ledger carries all three.
 assert.ok(/heldReturn: true,[^}]*walkPastCountLast: true,[^}]*sizeSetAsideMark: true,/.test(audit))
 assert.ok(report.includes('const heldReturn = holdEveryWeaker && healthOverSize && profile?.heldReturn === true'))

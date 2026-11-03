@@ -98,4 +98,19 @@ assert.notEqual(reborn.inspection.verification.loneNamedFile, true)
   assert.notEqual(manifestInspection(sam, { ...specials, episodes: 8 }, pandora, {}).verification.verdict, 'verified')
 }
 
+// 9. Anime Tosho's row against a package of several videos is no reason to skip the search (final run, 2026-11-02): `[Anime Time]
+// Dragon Ball Z Complete Series (...+Movies...)`, filed under Dragon Ball Z (AniDB 1530), holds `Movies/... Movie 11 - Bio Broly.mkv`
+// for the film; proved again with it selected, the row is the film's validated parent's filing. One video keeps its row: `[BlurayDesuYo]
+// ISUCA - OVA 1`, its one file `ISUCA - 11` filed under the TV series, stays refused by it.
+{
+  const { inspection, manifest: dbz, verdict } = inspect('atPackBioBroly')
+  assert.equal(verdict, 'accepted', JSON.stringify(inspection.verification))
+  assert.equal(inspection.delivery.loneNamedFile, true)
+  assert.deepEqual(inspection.delivery.selectedFileIndexes.map((index) => leaf(dbz.files[index].path)), [leaf(fixtures.atPackBioBroly.reviewer.file)])
+  assert.equal(inspection.verification.catalogConflict?.reason, 'validated_prequel_catalog_assignment')
+  const isuca = inspect('atSingleIsuca')
+  assert.equal(isuca.inspection.verification.verdict, 'contradicted')
+  assert.deepEqual(isuca.inspection.verification.conflicts, ['catalog_reference_wrong_work'])
+}
+
 console.log('loneNamedFile selftest: ok')

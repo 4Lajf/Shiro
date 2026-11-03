@@ -605,6 +605,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // set-aside keeps its own outcome and carries the mark) with v79's held return (verified-selection-v21). 2026-11-03.
 // v87 (assigned by the coordinator, 2026-11-03): v86 with v78's tracker retirement (anidex.moe, open.acgnxtracker.com,
 // exodus.desync.com never asked; scrapeTrackerRetirements 2).
+// v82 (at-parent-filing; assigned by the coordinator): v77 where Anime Tosho's row against a package of several videos is no
+// reason to skip the lone named file (candidateInspection.js `loneNamedFile`): the package proved again with that file selected
+// says whether the row stands (`multi_video_catalog_mismatch`), so a franchise pack's own film is no longer refused by its filing.
+// v89 (assigned by the coordinator): v86 + v82 together.
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v87'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
