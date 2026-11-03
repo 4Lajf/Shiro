@@ -623,6 +623,12 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v91 (assigned by the coordinator): v86 + v84's ameNZB stage. 2026-11-03.
 // v93 (bundle, assigned by the coordinator, 2026-11-03): v86 + v78's tracker retirement (v87) + v82's lone named file (v89)
 // + v80's extra file proof (v90) + v84's ameNZB stage (v91), walk verified-selection-v21.
+// v83 (identity-fixes; assigned by the coordinator): v77 where a later part of one season numbers on from its earlier part
+// within the season (`seasonPartPriorEpisodes`), an own title's word glued with `&` matches the title another own name writes
+// joined, a later installment learns no AniDB id from AnimeTosho's title vote by a name its prequel shares, and a show routed to
+// sukebei alone asks nyaa once its sukebei queries find nothing acceptable (final-run identity NOT PASS, 2026-11-02).
+// v92 (assigned by the coordinator): v86 + v83 together: v86's walk (held return, past-count re-picks last, size set-aside
+// mark; verified-selection-v21) with v83's identity fixes in the picker and the listing verifier. 2026-11-03.
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v93'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION

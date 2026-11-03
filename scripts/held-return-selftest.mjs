@@ -160,13 +160,15 @@ assert.ok(/all_content_verified_selection_v79: \{ version: 'verified-selection-v
 assert.ok(/all_content_verified_selection_v86: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1 \}/.test(report))
 // v87: v86 with v78's tracker retirement (two retirements in force).
 assert.ok(/all_content_verified_selection_v87: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2 \}/.test(report))
-// v93 is the bundle: v86 + v87's retirements + v89's, v90's and v91's levers, the held return included.
-assert.ok(/all_content_verified_selection_v93: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true \}/.test(report))
-assert.equal(report.match(/heldReturn: true/g)?.length, 7, 'only v79, v86, v87, v89, v90, v91 and v93 replay the held return')
+// v93 is the bundle: v86 + v87's retirements + v89's, v90's, v91's and v92's levers, the held return included.
+assert.ok(/all_content_verified_selection_v93: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2, extraFileProof: true, catalogPackSearch: true, identityFixes: true \}/.test(report))
+assert.equal(report.match(/heldReturn: true/g)?.length, 8, 'only v79, v86, v87, v89, v90, v91, v93 and v92 replay the held return')
 // v89 is v86 with v82's lone named file past Anime Tosho's row (candidateInspection.js); its walk flags are v86's.
 assert.ok(/all_content_verified_selection_v89: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, catalogPackSearch: true \}/.test(report))
 // v90 is v86 with v80's file proof (candidateInspection.js `episodeTitledFile`).
 assert.ok(/all_content_verified_selection_v90: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, extraFileProof: true \}/.test(report))
+// v92 is v86's walk and flags with v83's identity fixes.
+assert.ok(/all_content_verified_selection_v92: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1, identityFixes: true \}/.test(report))
 // The audit's walk ledger carries all three.
 assert.ok(/heldReturn: true,[^}]*walkPastCountLast: true,[^}]*sizeSetAsideMark: true,/.test(audit))
 assert.ok(report.includes('const heldReturn = holdEveryWeaker && healthOverSize && profile?.heldReturn === true'))

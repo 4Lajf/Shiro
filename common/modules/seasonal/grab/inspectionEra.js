@@ -6,11 +6,15 @@
  *     `episodeTitledFile`), and a film's place after its kind word (`filmPlaceDropped`) in the own-subtitle readings.
  *   catalogPackSearch (profile v82): a package Anime Tosho files under another work still has its lone named file searched
  *     (`loneNamedFile`).
+ *   identityFixes (profile v83): the picker's and the listing verifier's identity fixes (resolve.js, benchmarkVerifier.js,
+ *     aliasOwnership.js): a later part's numbers within its season (`seasonPartPriorEpisodes`), an own title then another own
+ *     title's closing words (`ownTitleWithOwnSubtitle`), an own title's `&` word joined, a part in roman numerals, a film no
+ *     numbered special, a numbered film's line naming no film of its own read as the film's index.
  */
-const ALL = Object.freeze({ extraFileProof: true, catalogPackSearch: true })
+const ALL = Object.freeze({ extraFileProof: true, catalogPackSearch: true, identityFixes: true })
 let era = ALL
 
-/** @param {{ extraFileProof?: boolean, catalogPackSearch?: boolean } | null} next null restores every lever. */
+/** @param {{ extraFileProof?: boolean, catalogPackSearch?: boolean, identityFixes?: boolean } | null} next null restores every lever. */
 export function setInspectionEra (next) {
   era = next ? Object.freeze({ ...ALL, ...next }) : ALL
 }

@@ -200,7 +200,7 @@ import {
   resolveReleaseToTarget
 } from './resolve.js'
 import { officialUploadFor, confirmOfficialUpload, isLikelyTrailerClip } from './officialUpload.js'
-import { fetchAnimetoshoTitleRoute } from './cascadeSearch.js'
+import { fetchAnimetoshoTitleRoute, titleVoteReachesPrequel } from './cascadeSearch.js'
 import { SEASONAL } from '../../bridge.js'
 import { seadexTorrentsFromResponse } from '../../anime/seadex.js'
 
@@ -15436,6 +15436,50 @@ await okAsync('an oversize-only primary falls back to the smallest, with no exte
   }
 })
 
+await okAsync('a sukebei-routed show asks nyaa, titles only first, once sukebei finds nothing acceptable', async () => {
+  const { cascadeSearch } = await import('./cascadeSearch.js')
+  const { SEASONAL } = await import('@/modules/bridge.js')
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const previousNyaa = SEASONAL.searchNyaa
+  const previousAppSettings = appSettings.value
+  // AniList tags the boys'-love OVA `Yarichin☆Bitch-bu` Hentai; sukebei holds nothing of it, nyaa holds the batch (final live run, 101374).
+  const target = tgt({ anilistId: 101374, nextEpisode: 1, latestAired: 2, episodes: 2, titles: ['Yarichin☆Bitch-bu', 'yarichin bitch bu', 'Yarichin☆Bitch Club'],
+    rawSearchTitles: ['Yarichin☆Bitch-bu', 'Yarichin☆Bitch Club'], searchQueries: ['yarichin bitch bu', 'yarichin bitch club'], displayTitle: 'Yarichin☆Bitch-bu',
+    title: 'Yarichin☆Bitch-bu', format: 'OVA', resolution: '1080', mediaIsAdult: true, mediaGenres: ['Comedy', 'Hentai', 'Romance'] })
+  const cfg = settings({ groups: [], allowUntrustedDownloads: true, allowRemake: true })
+  const batch = nyaa({ title: '[YS] Yarichin Bitch Club OVA 1+2 [1080p] [Eng-Sub] [x265]', infoHash: 'c'.repeat(40), size: 700_000_000, seeders: 12 })
+  try {
+    appSettings.value = { ...previousAppSettings, adult: 'hentai' }
+    resetHostBreakers()
+    const calls = []
+    SEASONAL.searchNyaa = async (q, opts) => {
+      calls.push({ q, domain: opts?.domain, category: opts?.category })
+      return { ok: true, items: opts?.domain === 'nyaa.si' ? [batch] : [] }
+    }
+    const out = await cascadeSearch(target, cfg, { serial: false, requestGapMs: 0 })
+    const asked = calls.filter((call) => call.domain === 'nyaa.si')
+    assert.ok(calls.some((call) => call.domain === 'sukebei.nyaa.si'), 'sukebei stays the primary host')
+    assert.equal(asked.length, 1, 'the titles-only question answered it')
+    assert.equal(asked[0].category, '1_0')
+    assert.ok(!/\(01\|/.test(asked[0].q), `titles only: ${asked[0].q}`)
+    assert.ok(out.items.some((item) => item.infoHash === batch.infoHash && item.host === 'nyaa'))
+    // Sukebei answering with an acceptable release asks nyaa nothing.
+    resetHostBreakers()
+    calls.length = 0
+    const own = nyaa({ title: '[Grp] Yarichin Bitch-bu - 01 [1080p]', infoHash: 'd'.repeat(40), size: 400_000_000, seeders: 5 })
+    SEASONAL.searchNyaa = async (q, opts) => {
+      calls.push({ q, domain: opts?.domain })
+      return { ok: true, items: opts?.domain === 'sukebei.nyaa.si' ? [own] : [] }
+    }
+    await cascadeSearch(target, cfg, { serial: false, requestGapMs: 0 })
+    assert.ok(!calls.some((call) => call.domain === 'nyaa.si'))
+  } finally {
+    SEASONAL.searchNyaa = previousNyaa
+    appSettings.value = previousAppSettings
+    resetHostBreakers()
+  }
+})
+
 await okAsync('live benchmark wrong movie and transitive arc picks are rejected before delivery', async () => {
   // The arc (`Hashira Geiko Hen` of the TV series) is the title qualifier's: the verifier leaves it unproven.
   // The film pack is the listing verifier's `movie_for_tv_target`, which the picker consults (`listingContradiction`).
@@ -16284,6 +16328,102 @@ await okAsync('AnimeTosho asks for the bare title once when the episode search i
     calls = []
     await fetchAnimetoshoTitleRoute(comicPartyRevolution(), 1, { deadlineAt: Date.now() - 1 })
     assert.equal(calls.length, 1)
+  } finally {
+    SEASONAL.searchAnimetosho = original
+  }
+})
+
+await okAsync('a later part numbered on within its season resolves to its own key, the earlier part\'s numbers do not', async () => {
+  // `BEASTARS FINAL SEASON Part 2` (12 episodes) after `Part 1` (12): Erai-raws numbers the season on, `- 13 ~ 24` and `- 13` for key 1
+  // (final live run, 187267; every such row was refused as no_match).
+  const beastars = tgt({ anilistId: 187267, title: 'BEASTARS FINAL SEASON Part 2', english: 'BEASTARS Final Season Part 2',
+    rawSearchTitles: ['BEASTARS FINAL SEASON Part 2', 'BEASTARS Final Season Part 2'], titles: ['BEASTARS FINAL SEASON Part 2', 'beastars final season part 2'],
+    format: 'ONA', episodes: 12, nextEpisode: 1, latestAired: 12, absoluteEpisode: 37, chainEpisodes: 36, allowedEpisodes: [1, 37], year: 2026,
+    relatedTitles: [{ id: 178755, relationType: 'PREQUEL', format: 'ONA', episodes: 12, year: 2024, titles: ['BEASTARS FINAL SEASON Part 1', 'BEASTARS Final Season Part 1'] }] })
+  for (const title of ['[Erai-raws] Beastars Final Season - 13 ~ 24 [1080p NF WEBRip HEVC EAC3][MultiSub] [BATCH]',
+    '[Dough-Fansubs] Beastars Final Season - 13 [1080p NF WEB-DL AVC EAC3][English].mkv']) {
+    const r = await resolveReleaseToTarget(await parseReleaseTitle(title), beastars, { host: 'nyaa', releaseTitle: title })
+    assert.equal(r.ok, true, title)
+    assert.equal(r.episode, 1, title)
+  }
+  // Part 1's own numbers, and Part 2's key 2, are not key 1.
+  for (const title of ['[Dough-Fansubs] Beastars Final Season - 01v2 [1080p NF WEB-DL AVC EAC3][English].mkv', '[Dough-Fansubs] Beastars Final Season - 14 [1080p].mkv']) {
+    assert.equal((await resolveReleaseToTarget(await parseReleaseTitle(title), beastars, { host: 'nyaa', releaseTitle: title })).ok, false, title)
+  }
+})
+
+await okAsync('an own title then another own title\'s closing words names the film; another film\'s subtitle or number does not', async () => {
+  // `ONE PIECE THE MOVIE: Dead End no Bouken` answers to `One Piece Movie 04` and `One Piece The Movie: The Dead End Adventure`; every
+  // release joins the two (final live run, 462: all refused as no_match).
+  const deadEnd = tgt({ anilistId: 462, title: 'ONE PIECE THE MOVIE: Dead End no Bouken', english: 'One Piece The Movie: The Dead End Adventure',
+    rawSearchTitles: ['ONE PIECE THE MOVIE: Dead End no Bouken', 'One Piece The Movie: The Dead End Adventure', 'One Piece Movie 04', 'One Piece: Dead End'],
+    titles: ['ONE PIECE THE MOVIE: Dead End no Bouken', 'One Piece The Movie: The Dead End Adventure', 'One Piece Movie 04'], format: 'MOVIE', episodes: 1,
+    nextEpisode: 1, latestAired: 1, mappedEpisode: 8, chainEpisodes: 3, allowedEpisodes: [1, 8], year: 2003,
+    relatedTitles: [{ id: 21, relationType: 'PARENT', format: 'TV', year: 1999, titles: ['ONE PIECE'] },
+      { id: 459, relationType: 'PREQUEL', format: 'MOVIE', episodes: 1, year: 2002, titles: ['ONE PIECE: Chinjuu-jima no Chopper Oukoku'] },
+      { id: 464, relationType: 'SEQUEL', format: 'MOVIE', episodes: 1, year: 2004, titles: ['ONE PIECE: Norowareta Seiken', 'One Piece: The Cursed Holy Sword'] }] })
+  for (const title of ['[df68] One Piece Movie 4 - Dead End Adventure [BD][1080p][x264][JPN][SUB]',
+    '[Kaitou]_One_Piece_Movie_04_-_Dead_End_Adventure_[BD_1080p][10bit][FLAC_5.1][4F7BCD17].mkv']) {
+    assert.equal(await pickRefusal(title, deadEnd), null, title)
+  }
+  for (const title of ['[Grp] One Piece Movie 05 - Dead End Adventure [BD]', '[Grp] One Piece Movie 04 - The Cursed Holy Sword [BD]']) {
+    assert.notEqual(await pickRefusal(title, deadEnd), null, title)
+  }
+  assert.equal(verifyBenchmarkCandidate({ title: '[Kaitou]_One_Piece_Movie_04_-_Dead_End_Adventure_[BD_1080p][10bit][FLAC_5.1][4F7BCD17].mkv' }, deadEnd).verdict, 'verified')
+})
+
+await okAsync('a numbered film\'s line naming no film of its own takes its number as the film\'s index', async () => {
+  // `Digimon Adventure tri. 3: Kokuhaku` (ani.zip index 3): Kametsu numbers the six films `Digimon Tri - 01..06`, and `- 01` (film 1)
+  // was accepted as episode 1 of film 3 (ranking-v2 replay, 21596).
+  const tri3 = tgt({ anilistId: 21596, title: 'Digimon Adventure tri. 3: Kokuhaku', english: 'Digimon Adventure tri. Chapter 3: Confession',
+    rawSearchTitles: ['Digimon Adventure tri. 3: Kokuhaku', 'Digimon Adventure tri. Chapter 3: Confession', 'Digimon tri. 3'],
+    titles: ['Digimon Adventure tri. 3: Kokuhaku', 'Digimon Adventure tri. Chapter 3: Confession', 'Digimon tri. 3', 'Digimon tri. Vol. 3'],
+    format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, absoluteEpisode: 3, year: 2016 })
+  assert.notEqual(await pickRefusal('[Kametsu] Digimon Tri - 01 (BD 1080p Hi10 FLAC) [FC82E2AE].mkv', tri3), null)
+  for (const title of ['[Kametsu] Digimon Tri - 03 (BD 1080p Hi10 FLAC) [00000000].mkv',
+    '[Koten_Gars] Digimon Adventure Tri - 3 - Kokuhaku (Confession) [JP.BD][Hi10][1080p][DTS-HD MA] (Dual Audio)']) {
+    assert.equal(await pickRefusal(title, tri3), null, title)
+  }
+})
+
+await okAsync('a film is no numbered special of its franchise', async () => {
+  // `Dragon Ball Z: Ora no Gohan wo Kaese!!` took the TV specials `SP1 - Bardock` and `SP2 - The History Of Trunks` (ranking-v2 replay,
+  // 894 and 901): `SP1` read as the film's key 1, `SP2` passed the single-entry waiver.
+  const deadZone = tgt({ anilistId: 894, title: 'Dragon Ball Z: Ora no Gohan wo Kaese!!', english: 'Dragon Ball Z: Dead Zone',
+    rawSearchTitles: ['Dragon Ball Z: Ora no Gohan wo Kaese!!', 'Dragon Ball Z: Dead Zone'], titles: ['Dragon Ball Z: Ora no Gohan wo Kaese!!', 'Dragon Ball Z: Dead Zone', 'Dragon Ball Z'],
+    format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, absoluteEpisode: 1, mappedEpisode: 1, allowedEpisodes: [1], year: 1989 })
+  for (const title of ['Dragon Ball Z - SP1 - Bardock The Father Of Goku (High Quality)(Multi Audio) [1080p] Blu-Ray Rip',
+    'Dragon Ball Z - SP2 - The History Of Trunks (High Quality)(Multi Audio) [1080p] Blu-Ray Rip',
+    '[BNDR] Dragon Ball Z - Special 01 - Bardock, the Father of Goku [Dual Audio] [1080p] [x265] [AAC]']) {
+    assert.notEqual(await pickRefusal(title, deadZone), null, title)
+  }
+  assert.equal(await pickRefusal('Dragon Ball Z - Dead Zone (LaserDisc Pioneer - Ocean Group Dub) [ LDrip 480p MKV FLAC]', deadZone), null)
+})
+
+await okAsync('a later part searched by a name its prequel shares learns no AniDB id from AnimeTosho\'s vote', async () => {
+  const original = SEASONAL.searchAnimetosho
+  const s1Batch = { title: '[DBD-Raws] Record of Ragnarok 01-12', infoHash: 'e'.repeat(40), host: 'animetosho' }
+  // `Shuumatsu no Valkyrie II Part 2 01` answers with the first season's rows: the vote is aid 15932, the 2021 season.
+  const valkyrie = () => ({ anilistId: 165356, title: 'Shuumatsu no Valkyrie II Part 2', english: 'Record of Ragnarok II Part 2',
+    rawSearchTitles: ['Shuumatsu no Valkyrie II Part 2'], titles: ['Shuumatsu no Valkyrie II Part 2'], format: 'ONA', episodes: 5,
+    nextEpisode: 1, seasonHint: 2,
+    relatedTitles: [{ id: 138056, relationType: 'PREQUEL', format: 'ONA', episodes: 10, titles: ['Shuumatsu no Valkyrie II', 'Record of Ragnarok II'] }] })
+  try {
+    SEASONAL.searchAnimetosho = async () => ({ ok: true, items: [s1Batch], anidbAid: 15932 })
+    const part2 = valkyrie()
+    assert.deepEqual(await fetchAnimetoshoTitleRoute(part2, 1, {}), [s1Batch], 'the rows stay leads')
+    assert.equal(part2.anidbAid, undefined)
+    assert.equal(titleVoteReachesPrequel(part2, 'Shuumatsu no Valkyrie II Part 2'), true)
+    // A first installment, an extra, or a prequel of another name still learns it.
+    const first = { ...valkyrie(), relatedTitles: [] }
+    await fetchAnimetoshoTitleRoute(first, 1, {})
+    assert.equal(first.anidbAid, 15932)
+    const ova = { ...valkyrie(), format: 'OVA' }
+    await fetchAnimetoshoTitleRoute(ova, 1, {})
+    assert.equal(ova.anidbAid, 15932)
+    const renamed = { ...valkyrie(), relatedTitles: [{ relationType: 'PREQUEL', format: 'TV', episodes: 12, titles: ['Valkyrie Drive: Mermaid'] }] }
+    await fetchAnimetoshoTitleRoute(renamed, 1, {})
+    assert.equal(renamed.anidbAid, 15932)
   } finally {
     SEASONAL.searchAnimetosho = original
   }

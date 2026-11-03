@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { packNumberingOffsets, seasonalTargetIsExtra, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { seasonPartPriorEpisodes } from './aliasOwnership.js'
 import { ANIMETOSHO_CATALOG_REFERENCE_VERSION, animetoshoCatalogReferenceUrl, readCatalogReference } from './catalogReference.js'
 import { seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalRuntimeProofForCandidate, normalizeSeasonalRuntimeProof } from './deliveryPlan.js'
 import baseFiled from './fixtures/baseFiled.corpus.mjs'
@@ -1380,4 +1381,68 @@ console.log('selected extra versus related-series regressions passed')
     titles: ['Koroshiya-1 The Animation'], nativeTitles: [] }
   assert.ok(verifyBenchmarkCandidate({ title: 'Koroshiya 1 The Animation Episode 0' }, plain).conflicts.includes('wrong_episode'))
   console.log('own-title episode label regressions passed')
+}
+{
+  // A later part of one season numbering on from its earlier part within the season (`seasonPartPriorEpisodes`): Netflix's
+  // `Record.of.Ragnarok.S02.Part.II` holds S02E11-S02E15, the five episodes of `Shuumatsu no Valkyrie II Part 2` after the ten of
+  // `Shuumatsu no Valkyrie II` (final live run, 165356).
+  const prequel = { id: 138056, relationType: 'PREQUEL', format: 'ONA', episodes: 10, year: 2023, titles: ['Shuumatsu no Valkyrie II', 'Record of Ragnarok II', 'Record of Ragnarock Season 2'] }
+  const valkyrie = { anilistId: 165356, title: 'Shuumatsu no Valkyrie II Part 2', english: 'Record of Ragnarok II Part 2',
+    rawSearchTitles: ['Shuumatsu no Valkyrie II Part 2', 'Record of Ragnarok II Part 2', 'Record of Ragnarock Season 2 Part 2'],
+    titles: ['Shuumatsu no Valkyrie II Part 2', 'Record of Ragnarok II Part 2', 'record of ragnarok Season 2', 'record of ragnarok Part 2'],
+    format: 'ONA', episodes: 5, nextEpisode: 1, seasonHint: 2, absoluteEpisode: 23, chainEpisodes: 22, allowedEpisodes: [1, 23], year: 2023,
+    relatedTitles: [prequel, { id: 187921, relationType: 'SEQUEL', format: 'ONA', episodes: 15, year: 2025, titles: ['Shuumatsu no Valkyrie III', 'Record of Ragnarok III'] }] }
+  assert.equal(seasonPartPriorEpisodes(valkyrie), 10)
+  const root = 'Record.of.Ragnarok.S02.Part.II.1080p.NF.WEB-DL.MULTi.DDP2.0.H.264-KQRM'
+  const part2 = [11, 12, 13, 14, 15].map((n) => `${root}/Record.of.Ragnarok.S02E${n}.Title.1080p.NF.WEB-DL.MULTi.DDP2.0.H.264-KQRM.mkv`)
+  assert.deepEqual(packNumberingOffsets(valkyrie, part2, part2[0]), [10])
+  // The earlier part's own pack (S02E01-S02E10) holds no key of the later part.
+  const part1 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `Part1/Record.of.Ragnarok.S02E${String(n).padStart(2, '0')}.1080p.NF.WEB-DL.mkv`)
+  assert.ok(!(packNumberingOffsets(valkyrie, part1, part1[0]) || []).includes(10))
+  // Not where ani.zip maps the key itself, for an extra, or after a prequel of another name.
+  assert.equal(seasonPartPriorEpisodes({ ...valkyrie, mappedEpisode: 11 }), null)
+  assert.equal(seasonPartPriorEpisodes({ ...valkyrie, format: 'OVA' }), null)
+  assert.equal(seasonPartPriorEpisodes({ ...valkyrie, relatedTitles: [{ ...prequel, titles: ['Valkyrie Drive: Mermaid'] }] }), null)
+  // A part named only in the search titles (the runtime proof snapshot carries no `title`) is read the same.
+  const { title, english, ...runtime } = valkyrie
+  assert.equal(seasonPartPriorEpisodes(runtime), 10)
+  // `BEASTARS FINAL SEASON Part 2` after `Part 1`: part P after part P-1 of the same name, no season word on either. A Part 3 right
+  // after Part 1 has no count of Part 2 to number on from.
+  const beastars = { title: 'BEASTARS FINAL SEASON Part 2', english: 'BEASTARS Final Season Part 2', rawSearchTitles: ['BEASTARS FINAL SEASON Part 2'],
+    titles: ['BEASTARS FINAL SEASON Part 2'], format: 'ONA', episodes: 12, nextEpisode: 1,
+    relatedTitles: [{ relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['BEASTARS FINAL SEASON Part 1', 'BEASTARS Final Season Part 1'] }] }
+  assert.equal(seasonPartPriorEpisodes(beastars), 12)
+  assert.equal(seasonPartPriorEpisodes({ ...beastars, title: 'BEASTARS FINAL SEASON Part 3', english: null, rawSearchTitles: ['BEASTARS FINAL SEASON Part 3'], titles: [] }), null)
+  // A part in roman numerals is that part (`S02 Part II` names Part 2), and Part I is not it.
+  assert.equal(verifyBenchmarkCandidate({ title: 'Record of Ragnarok S02 Part II 1080p NF WEB-DL' }, valkyrie).matchedAlias, 'Record of Ragnarok II Part 2')
+  assert.equal(verifyBenchmarkCandidate({ title: 'Record of Ragnarok S02 Part I 1080p NF WEB-DL' }, valkyrie).matchedAlias, null)
+  // The listing verifier reads a later part's run within its season too: `S01E14-E25` is BAKI-DOU Part 2's whole run after Part 1's 13
+  // (final live run, 210032: refused as wrong_episode_span); a run past it covers no key.
+  const bakidou = { anilistId: 210032, title: 'BAKI-DOU Part 2', english: 'BAKI-DOU: The Invincible Samurai Part 2',
+    rawSearchTitles: ['BAKI-DOU Part 2', 'BAKI-DOU: The Invincible Samurai Part 2', 'BAKI-DOU: The Invincible Samurai Season 2'],
+    titles: ['BAKI-DOU Part 2', 'BAKI-DOU: The Invincible Samurai Part 2'], format: 'ONA', episodes: 12, nextEpisode: 1, absoluteEpisode: 140,
+    allowedEpisodes: [1, 140], year: 2026, relatedTitles: [{ id: 178789, relationType: 'PREQUEL', format: 'ONA', episodes: 13, year: 2026, titles: ['BAKI-DOU', 'BAKI-DOU: The Invincible Samurai'] }] }
+  assert.ok(!verifyBenchmarkCandidate({ title: '[ToonsHub] BAKI-DOU The Invincible Samurai S01E14-E25 1080p NF WEB-DL DUAL DDP5.1 H.264 (BAKI-DOU Part 2, Dual-Audio, Multi-Subs) [BATCH]' }, bakidou).conflicts.includes('wrong_episode_span'))
+  assert.ok(verifyBenchmarkCandidate({ title: '[ToonsHub] BAKI-DOU The Invincible Samurai S01E26-E30 1080p NF WEB-DL [BATCH]' }, bakidou).conflicts.includes('wrong_episode_span'))
+  console.log('season part numbering regressions passed')
+}
+
+{
+  // A word one own title glues with `&` (`XY&Z` of `Pocket Monsters XY&Z`) is the word another own title writes joined (`Pokémon XYZ`):
+  // `Pokemon XY&Z - 01` names the target (final live run, 21356). The prequel's `Pokemon XY - 01` still does not.
+  const xyz = { anilistId: 21356, title: 'Pocket Monsters XY&Z', english: 'Pokémon the Series: XYZ',
+    rawSearchTitles: ['Pocket Monsters XY&Z', 'Pokémon the Series: XYZ', 'Pokémon Seria XYZ', 'Pokemon the Series: XYZ', 'Pokémon XYZ'],
+    titles: ['Pokémon the Series: XYZ', 'pokemon the series xyz', 'Pocket Monsters XY&Z', 'pocket monsters xy and z', 'Pokémon XYZ', 'pokemon xyz'],
+    format: 'TV', episodes: 47, nextEpisode: 1, seasonHint: 17, mappedSeason: 17, mappedEpisode: 1, absoluteEpisode: 897, chainEpisodes: 93,
+    allowedEpisodes: [1, 897], year: 2015, aliasOwners: [],
+    relatedTitles: [{ id: 19291, relationType: 'PREQUEL', format: 'TV', episodes: 93, year: 2013, titles: ['Pocket Monsters XY', 'Pokémon the Series: XY', 'Pokemon XY'] },
+      { id: 21651, relationType: 'SIDE_STORY', format: 'MOVIE', episodes: 1, year: 2016, titles: ['Pokémon The Movie XY&Z: Volcanion to Karakuri no Magearna'] }] }
+  const glued = verifyBenchmarkCandidate({ title: '(Hi10) Pokemon XY&Z - 01 (720p) (PM) (1BC8E799).mkv' }, xyz)
+  assert.equal(glued.verdict, 'verified')
+  assert.equal(glued.matchedAlias, 'Pokémon XY&Z')
+  assert.notEqual(verifyBenchmarkCandidate({ title: 'Pokemon XY - 01.mkv' }, xyz).verdict, 'verified')
+  // Only a glued word another own title writes joined: no `&` title, no derived spelling.
+  const plain = { ...xyz, title: 'Pocket Monsters XYZ', rawSearchTitles: ['Pocket Monsters XYZ', 'Pokémon XYZ'], titles: ['Pocket Monsters XYZ', 'Pokémon XYZ'] }
+  assert.equal(verifyBenchmarkCandidate({ title: 'Pokemon XY&Z - 01.mkv' }, plain).matchedAlias, null)
+  console.log('ampersand spelling regressions passed')
 }

@@ -24,6 +24,7 @@
 
 import sharedNamesData from './sharedNames.json' with { type: 'json' }
 import { chainReadsOtherKey, serialFormat, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
+import { inspectionEra } from './inspectionEra.js'
 
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 }
 const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 }
@@ -435,6 +436,56 @@ export function prequelNumberingContinues (target, relation, episode, statedSeas
   if (Number(statedSeason) > 0 && !titlesOf(relation).some((title) => (canonicalTitle(title).season ?? 1) === Number(statedSeason))) return false
   const count = Number(target?.episodes)
   return !(count > 0 && stated > count)
+}
+
+/**
+ * The earlier part's episode count a later part of one season numbers on from, within that season (`Record.of.Ragnarok.S02E11`
+ * for `Shuumatsu no Valkyrie II Part 2`'s key 1 after the ten-episode `Shuumatsu no Valkyrie II`; `Beastars Final Season - 13 ~ 24`
+ * for `BEASTARS FINAL SEASON Part 2` after Part 1's twelve): the target is part P (its part hint, else its title's, English
+ * title's or first search title's part), its one serial prequel of known length is the same season of the same name with no part or part P-1 (an own name
+ * and a prequel name share base and season), it is no extra, and ani.zip maps the key to no number of its own. Null otherwise,
+ * and null in a replay of a row recorded before v83 (`inspectionEra().identityFixes`).
+ * @param {any} target
+ * @returns {number | null}
+ */
+export function seasonPartPriorEpisodes (target) {
+  if (!inspectionEra().identityFixes) return null
+  const part = Number(target?.partHint) > 0 ? Number(target.partHint)
+    : [target?.title, target?.english, target?.rawSearchTitles?.[0]].map((title) => canonicalTitle(title || '').part).find((n) => n > 0) ?? null
+  const prequels = (target?.relatedTitles || []).filter((relation) => relation?.relationType === 'PREQUEL' && serialFormat(relation))
+  const count = Number(prequels[0]?.episodes)
+  if (!(part > 1) || prequels.length !== 1 || !(count > 0) || !serialFormat(target) || Number(target?.mappedEpisode) > 0) return null
+  const own = [target?.title, target?.english, ...ownTitleList(target)].filter(Boolean).map(canonicalTitle).filter((c) => c.base && c.part === part)
+  const earlier = titlesOf(prequels[0]).map(canonicalTitle).filter((c) => c.base && (c.part == null || c.part === part - 1))
+  return own.some((o) => earlier.some((e) => e.base === o.base && e.season === o.season)) ? count : null
+}
+
+/**
+ * A line naming the target by one own title and, after ` - `, by the closing words of another own title (`One Piece Movie 04 - Dead
+ * End Adventure` for `One Piece Movie 04` beside `One Piece The Movie: The Dead End Adventure`): the second half is the target's own
+ * subtitle, no other work. The tail holds two words at least and eight letters, a leading article aside, and closes no related work's
+ * title. Returns the head as written, else null (and null in a replay of a row recorded before v83).
+ * @param {string} line the line before its episode and tags (`releaseTitlePrefix`)
+ * @param {any} target
+ * @returns {string | null}
+ */
+export function ownTitleWithOwnSubtitle (line, target) {
+  if (!inspectionEra().identityFixes) return null
+  const names = String(line || '').replace(/_/g, ' ').split(/\s+[-–—]\s+/)
+  if (names.length !== 2) return null
+  // Numbers compare unpadded (`Movie 4` and `Movie 04` name one film).
+  const words = (text) => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+    .map((word) => word.replace(/^0+(?=\d)/, ''))
+  const key = (text) => words(text).join('')
+  const own = [...new Set([target?.title, target?.english, ...ownTitleList(target)].filter(Boolean).map(String))]
+  const head = key(names[0])
+  if (!head || !own.some((title) => key(title) === head)) return null
+  const tail = words(names[1])
+  if (['the', 'a', 'an'].includes(tail[0])) tail.shift()
+  if (tail.length < 2 || tail.join('').length < 8) return null
+  const closes = (title) => { const w = words(title); return w.length > tail.length && tail.every((word, i) => w[w.length - tail.length + i] === word) }
+  if ((target?.relatedTitles || []).some((relation) => titlesOf(relation).some(closes))) return null
+  return own.some((title) => key(title) !== head && closes(title)) ? names[0] : null
 }
 
 /** @param {{ base: string, season?: number | null, part?: number | null }} c */
