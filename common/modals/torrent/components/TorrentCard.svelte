@@ -498,7 +498,7 @@
 
   // The ladder section that placed this row (owner C10: "badges per section with colours").
   $: sectionLabel = type === 'error' ? '' : ladderSectionLabel(result?.ladderSection)
-  // Shown unless another chip already says it: the SeaDex chip, or LAST USED / PINNED beside the group name.
+  // Shown unless another chip already says it: the SeaDex chip, or Last used / Pinned.
   $: showSection = !!sectionLabel && result?.ladderSection !== 'seadex' && !(result?.ladderSection === 'recent' && preferredHit)
   // A group on the fansub list gets a "Fansub" chip (owner C10). Every other row says nothing: owner 2026-11-01 "do not display
   // not a fansub, display only fansub labels when present".
@@ -786,16 +786,6 @@
         {:else}
           {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '—' : result.parseObject.release_group}
         {/if}
-        <!-- The group taken last time for this show. The list is ranked by quality and
-             seeders, so last week's group can land anywhere in it; without a marker the
-             user has to read release names every episode to stay consistent. -->
-        {#if preferredHit}
-          {#if groupPref.source === 'override'}
-            <span class='last-used-badge ml-10'>PINNED</span>
-          {:else}
-            <span class='last-used-badge ml-10' title={groupPref.episode != null ? `Used for episode ${groupPref.episode}` : undefined}>LAST USED</span>
-          {/if}
-        {/if}
         {#if countdown > -1}
           <div class='ml-10'>[{countdown}]</div>
         {/if}
@@ -892,7 +882,7 @@
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
                is placed here, warnings, then the release's technical terms with the streaming service last (`orderedTerms`). A label that would repeat another
                is left out: the Curated chip says what the ladder's "SeaDex" would, the "Fansub" section what the Fansub chip
-               would, the "Blu-ray" section what the Blu-ray term would, and LAST USED / PINNED beside the group what "Recently selected" would.
+               would, the "Blu-ray" section what the Blu-ray term would, and Last used / Pinned what "Recent" would.
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
                SeaDex chip never meet on one card. -->
           {#if reason?.badge}
@@ -900,6 +890,15 @@
           {/if}
           {#if type === 'best'}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good'>Best</div>
+          {/if}
+          <!-- The group taken last time for this show, or pinned in Fix the search: a quiet chip in the section's place (owner
+               2026-11-03: the green "LAST USED" badge beside the group sat off centre and "looks kinda ugly"). -->
+          {#if preferredHit}
+            {#if groupPref.source === 'override'}
+              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral'>Pinned</div>
+            {:else}
+              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral' title={groupPref.episode != null ? `Used for episode ${groupPref.episode}` : undefined}>Last used</div>
+            {/if}
           {/if}
           {#if showSection}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}'>{sectionLabel}</div>
@@ -973,19 +972,6 @@
   }
   .raw-dead .raw-name {
     opacity: 0.6;
-  }
-  /* Reads as a hint, not a recommendation — the ranking still decides order. */
-  /* Blue, distinct from the green LAST USED badge — they can appear together. */
-
-  .last-used-badge {
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    padding: 0.15rem 0.5rem;
-    border-radius: 0.35rem;
-    background: color-mix(in srgb, #4ade80 22%, transparent);
-    color: color-mix(in srgb, #4ade80 55%, #ffffff);
-    white-space: nowrap;
   }
   .score-peeking {
     overflow: hidden;

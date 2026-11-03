@@ -12,7 +12,7 @@
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
   import { compareModalCandidates } from '@/modules/seasonal/grab/modalCompare.js'
-  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections } from '@/modules/seasonal/grab/modalView.js'
+  import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections, meritRankContext, leadRecommended } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
@@ -355,7 +355,11 @@
 
     // "Best Release" badge on the top sorted playable non-curated hit (matches CTRL+ALT Sum).
     // Shared with the audit probe so the two cannot disagree about which row is crowned.
-    if (sort === 'best' || sort === 'seeders' || !sort) crownBestRelease(sorted)
+    // Crowned on merit: the group last used leads `sorted` and gets its own row in front of Best (`leadRecommended`).
+    if (sort === 'best' || sort === 'seeders' || !sort) {
+      const merit = meritRankContext(rank)
+      crownBestRelease(rank.lastPlayedGroup ? [...sorted].sort((a, b) => compareModal(a, b, merit)) : sorted)
+    }
 
     /**
      * Arrange the head of the list as the section ladder.
@@ -392,14 +396,10 @@
     // list. Deferred to here rather than done at the filter above, because the key sets that
     // keep the buckets disjoint are built from those arrays: dropping a row before they are
     // built would let its twin fall through into the main list instead of out of the modal.
-    // The list opens with SeaDex's Curated Best, then the Best release (owner 2026-11-02: "why best release is like way down
-    // there", then "Curated Best first"); the ladder's sections follow.
-    const bestAt = diversified.findIndex((r) => r?.type === 'best')
-    if (bestAt > 0) diversified.unshift(...diversified.splice(bestAt, 1))
-    const curatedAt = diversified.findIndex((r) => r?.seadex && r?.seadexBest)
-    if (curatedAt > 0) diversified.unshift(...diversified.splice(curatedAt, 1))
+    // The list opens with SeaDex's Curated Best, the release last used, then the Best release (owner 2026-11-02: "why best
+    // release is like way down there", "Curated Best first"; 2026-11-03: Best "below last played"); the ladder's sections follow.
     return {
-      results: withUncountedCopies(diversified, copies.unconfirmed),
+      results: withUncountedCopies(leadRecommended(diversified, { recent: diversified !== sorted }), copies.unconfirmed),
       usenetResults: dedupeByIdentity(usenetResults),
       deadResults: dedupeByIdentity(deadResults),
       unmeasuredResults: dedupeByIdentity(unmeasured.unmeasured),

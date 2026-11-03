@@ -12,7 +12,7 @@ import { isDualAudioRelease, isSurroundAudioRelease, detectSourceClass } from '.
 import {
   relaxResolution, modalResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey,
   packEpisodeSize, releasePageUrl, ladderSectionLabel, sameRelease, displayCardType, isAutoplayRow, scrapeableHash, MIN_ROWS_AT_RESOLUTION,
-  splitUsenetRows, modalDeliveryRoute
+  splitUsenetRows, modalDeliveryRoute, meritRankContext, leadRecommended
 } from './modalView.js'
 import { detectReleaseLanguage } from '../../anime/releaseLanguage.js'
 
@@ -400,6 +400,43 @@ ok('Fansub and Surround score rows (owner 2026-11-02), off at weight 0', () => {
   const surround = { title: 'Show - 01 1080p WEB-DL DDP5.1 H.264-VARYG', parseObject: { release_group: 'VARYG' }, seeders: 20 }
   assert.ok(labels(surround).includes('Surround'))
   assert.ok(!labels(commie, { fansub: 0 }).includes('Fansub') && !labels(surround, { surround: 0 }).includes('Surround'), 'weight 0 turns the row off')
+})
+
+console.log('Last used, then Best (owner 2026-11-03: "best sshould still bve displayed below last played")')
+ok('Recommended opens Curated Best, Last used, Best, then the ladder', () => {
+  const curated = { title: 'curated', seadex: true, seadexBest: true, ladderSection: 'seadex' }
+  const recent = { title: 'last used', ladderSection: 'recent' }
+  const best = { title: 'best', type: 'best' }
+  const fansub = { title: 'fansub', ladderSection: 'fansub' }
+  const rest = { title: 'rest' }
+  const titles = (rows) => rows.map((r) => r.title)
+  assert.deepEqual(titles(leadRecommended([recent, curated, fansub, rest, best])), ['curated', 'last used', 'best', 'fansub', 'rest'])
+  assert.deepEqual(titles(leadRecommended([fansub, best, recent])), ['last used', 'best', 'fansub'], 'no curated row')
+  // The last-used release that is also Best is one row, first.
+  const both = { title: 'both', ladderSection: 'recent', type: 'best' }
+  assert.deepEqual(titles(leadRecommended([fansub, both, rest])), ['both', 'fansub', 'rest'])
+  // A sort the ladder does not arrange keeps stale sections: only Curated Best and Best lead (73fb88a3).
+  assert.deepEqual(titles(leadRecommended([recent, fansub, best], { recent: false })), ['best', 'last used', 'fansub'])
+})
+ok('Best is crowned on merit, so a better release stands below the last-used one', () => {
+  // The group last used, down to a weak swarm this episode (B5): on merit both others beat it.
+  const asw = scored(row('ASW', 'Show - 04 [1080p HEVC]', 400 * MIB, { seeders: 2 }))
+  const erai = scored(row('Erai-raws', 'Show - 04 [1080p]', 1.4 * GIB, { seeders: 300 }))
+  const sp = scored(row('SubsPlease', 'Show - 04 (1080p)', 1.4 * GIB, { seeders: 250 }))
+  const rank = { ...rankOpts, lastPlayedGroup: 'ASW' }
+  const sorted = [erai, sp, asw].sort((a, b) => compareModalCandidates(a, b, rank))
+  assert.equal(sorted[0], asw, 'precondition: the group last used leads the comparator order')
+  for (const r of sorted) delete r.type
+  const merit = meritRankContext(rank)
+  assert.equal(merit.lastPlayedGroup, '')
+  assert.equal(rank.lastPlayedGroup, 'ASW', 'the modal context is left as it was')
+  crownBestRelease([...sorted].sort((a, b) => compareModalCandidates(a, b, merit)))
+  assert.equal(asw.type, undefined, 'the last-used release is not crowned for being last used')
+  assert.equal(sorted.filter((r) => r.type === 'best').length, 1)
+  const view = leadRecommended(arrangeLadder(sorted, { lastGroup: 'ASW' }))
+  assert.equal(view[0], asw)
+  assert.equal(view[0].ladderSection, 'recent')
+  assert.equal(view[1].type, 'best', view.map((r) => r.parseObject.release_group).join(','))
 })
 
 console.log(`modal view selftest: ${passed} passed`)
