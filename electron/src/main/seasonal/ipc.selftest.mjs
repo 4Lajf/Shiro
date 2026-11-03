@@ -80,14 +80,8 @@ try {
   /** Provider handlers with arguments that reach the network. */
   const calls = {
     'seasonal:searchNyaa': ['Frieren', {}],
-    'seasonal:searchNyaaTop': ['Frieren', {}],
-    'seasonal:searchNyaaFirstHit': [['Frieren'], {}],
-    'seasonal:fetchNyaaRss': [{}],
-    'seasonal:searchAnimetosho': [{ q: 'Frieren' }],
-    // Anime Tosho NEW's Torznab route by MAL id: a separate call below (object keys are unique).
-    'seasonal:searchNewznab': [{ q: 'Frieren', apikey: 'selftest' }],
-    // The user's own indexer: an https base and its caps, through the same budgeted client.
-    'seasonal:newznabCaps': [{ indexer: { id: 'custom:example.org', baseUrl: 'https://example.org', limits: { api: 10, nzb: 1 } }, apikey: 'selftest' }],
+    'seasonal:searchAnimetosho': [{ eid: 271296 }],
+    'seasonal:searchNewznab': [{ infoHash: '0123456789abcdef0123456789abcdef01234567', apikey: 'selftest' }],
     'seasonal:toshoMirrors': ['https://animetosho.org/view/selftest'],
     'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']],
     'seasonal:toshoHashRecord': ['https://feed.animetosho.net/json?show=torrent&hash=0123456789abcdef0123456789abcdef01234567'],
@@ -107,15 +101,13 @@ try {
     assert.ok(!result?.thrown, `${channel} handler resolves instead of throwing`)
   }
 
-  // The Torznab route and the deletion check reach their hosts through electron.net too.
-  const torznab = await electron.handlers.get('seasonal:searchAnimetosho')({}, { torznab: true, malId: 52991, episode: 1 })
-  assert.doesNotMatch(String(torznab?.error || ''), /is not defined|ReferenceError|is not a function/)
-  assert.ok(electron.requests.some(url => url.startsWith('https://feed.animetosho.net/api?t=tvsearch&malid=52991')), 'torznab requested its host')
+  // Anime Tosho by episode id and the deletion check reach their hosts through electron.net too.
+  assert.ok(electron.requests.some(url => url.startsWith('https://feed.animetosho.net/json/v1/episodes/271296')), 'the episode-id route requested its host')
   const exists = await electron.handlers.get('seasonal:nyaaExists')({}, 'https://nyaa.si/view/1')
   assert.deepEqual(exists, { ok: true, status: 404, error: null }, 'the deletion check reports the status nyaa answered')
 
-  // The dropped extended sources (TsukiHime, Torrentio) are gone the same way.
-  for (const channel of ['seasonal:searchTorrentio', 'seasonal:searchTsukihime']) {
+  // The dropped extended sources (TsukiHime, Torrentio) and the app's own searches (owner 2026-11-02) are gone the same way.
+  for (const channel of ['seasonal:searchTorrentio', 'seasonal:searchTsukihime', 'seasonal:searchNyaaTop', 'seasonal:searchNyaaFirstHit', 'seasonal:fetchNyaaRss', 'seasonal:newznabCaps']) {
     assert.equal(electron.handlers.has(channel), false, `the removed ${channel} channel stays unregistered`)
   }
   assert.ok(!electron.requests.some(url => /torrentio|tsukihime/i.test(url)), 'nothing asks TsukiHime or Torrentio')

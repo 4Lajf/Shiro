@@ -56,7 +56,7 @@ export function createSseParser (onMessage) {
  * The lead an event carries, or null: a positive AniList id and episode, a 40-hex info hash, a Nyaa id and a name (what the
  * existence check, the `.torrent` link and the name stage read).
  * @param {any} event
- * @returns {{ anilistId: number, episode: number, row: { btih: string, name: string, size: number | null, nyaa: number, uploaded: string | null } } | null}
+ * @returns {{ anilistId: number, episode: number, row: { btih: string, name: string, size: number | null, nyaa: number | null, atId: number | null, uploaded: string | null } } | null}
  */
 export function eventLead (event) {
   const anilistId = Number(event?.anilistId)
@@ -64,11 +64,16 @@ export function eventLead (event) {
   const r = event?.release
   const btih = String(r?.btih || '').trim().toLowerCase()
   const nyaa = Number(r?.nyaa)
+  const atId = Number(r?.atId)
+  const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
+  const onTosho = Number.isSafeInteger(atId) && atId > 0
   const name = typeof r?.name === 'string' ? r.name.trim() : ''
   if (!Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return null
-  if (!/^[a-f0-9]{40}$/.test(btih) || !Number.isSafeInteger(nyaa) || nyaa <= 0 || !name) return null
+  // A release only Anime Tosho NEW lists names no nyaa id: its Anime Tosho id names it instead (`releaseIndexSearchRows`).
+  if (!/^[a-f0-9]{40}$/.test(btih) || !(onNyaa || onTosho) || !name) return null
   const size = Number(r?.size)
-  return { anilistId, episode, row: { btih, name, size: Number.isFinite(size) && size > 0 ? size : null, nyaa, uploaded: typeof r?.uploaded === 'string' ? r.uploaded : null } }
+  return { anilistId, episode, row: { btih, name, size: Number.isFinite(size) && size > 0 ? size : null, nyaa: onNyaa ? nyaa : null,
+    atId: onTosho ? atId : null, uploaded: typeof r?.uploaded === 'string' ? r.uploaded : null } }
 }
 
 /**

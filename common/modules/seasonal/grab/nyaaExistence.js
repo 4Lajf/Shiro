@@ -31,6 +31,8 @@ import { ANIMETOSHO_FEED } from './animetoshoHosts.js'
 
 export const NYAA_EXISTENCE_VERSION = 'nyaa-existence-v1'
 export const NYAA_EXISTENCE_TIMEOUT_MS = 10_000
+/** How old the release index's check of a listing may be to stand for nyaa's answer (the index's own default, 10 minutes). */
+export const INDEX_EXISTENCE_MAX_AGE_S = 600
 export const NYAA_EXISTENCE_RECEIPT_KEYS = Object.freeze(['version', 'domain', 'nyaaId', 'url', 'status', 'verdict', 'error', 'checkedAt'])
 /**
  * A benchmark receipt is also bound to the strict run that made it: the request went through
@@ -205,14 +207,19 @@ export function nyaaExistenceAttemptOutcome (receipt) {
  *
  * `binding` (benchmark only) stamps every receipt with the strict run it belongs to.
  *
+ * `indexExistence(btih, maxAgeSeconds)` (the app: the release index's `GET /releases/{btih}/existence`): a torrent with a nyaa
+ * listing is first asked of the index, which checks nyaa for everyone; only its fresh 'present' or 'deleted' for the same nyaa id
+ * is taken (fail closed: a stale, unknown or missing answer goes to nyaa directly). The receipt says `vouchedBy: 'release-index'`.
+ *
  * @param {{
  *   request: (url: string) => Promise<{ status?: number, error?: string } | null | undefined>,
  *   lookupByHash?: ((url: string) => Promise<{ status?: number, json?: string, error?: string } | null | undefined>) | null,
+ *   indexExistence?: ((btih: string, maxAgeSeconds: number) => Promise<{ nyaa?: number | null, status?: string | null, checkedAt?: string | null, stale?: boolean } | null>) | null,
  *   now?: () => number,
  *   binding?: { strictTransportVersion: string, cascadeRunId: string } | null
  * }} opts
  */
-export function createNyaaExistenceChecker ({ request, lookupByHash = null, now = Date.now, binding = null }) {
+export function createNyaaExistenceChecker ({ request, lookupByHash = null, indexExistence = null, now = Date.now, binding = null }) {
   if (typeof request !== 'function') throw new TypeError('request is required')
   /** @type {Map<string, Promise<any>>} */
   const cache = new Map()
@@ -234,11 +241,34 @@ export function createNyaaExistenceChecker ({ request, lookupByHash = null, now 
       return { status: null, error: String(caught?.message || caught || 'request_failed').replace(/\s+/g, ' ').slice(0, 200) }
     }
   }
-  /** @param {{ domain: string, id: number, viewUrl: string }} identity */
-  const confirmListing = (identity) => {
+  /**
+   * The index's recent check of the same listing (owner 2026-11-02: existence moves to the index), as the status nyaa answered
+   * then: 200 for 'present', 404 for 'deleted'. Null when the index has no check younger than `INDEX_EXISTENCE_MAX_AGE_S`,
+   * does not serve the release, or cannot be reached: the direct check below answers then.
+   * @param {any} item @param {{ domain: string, id: number }} identity
+   */
+  const askIndex = async (item, identity) => {
+    const hash = infoHashOf(item?.infoHash)
+    if (typeof indexExistence !== 'function' || !hash) return null
+    try {
+      const answer = await indexExistence(hash, INDEX_EXISTENCE_MAX_AGE_S)
+      const at = Date.parse(answer?.checkedAt || '')
+      if (!answer || answer.stale || Number(answer.nyaa) !== identity.id || !Number.isFinite(at) || now() - at > INDEX_EXISTENCE_MAX_AGE_S * 1000) return null
+      if (answer.status === 'present') return { status: 200, checkedAt: new Date(at).toISOString() }
+      if (answer.status === 'deleted') return { status: 404, checkedAt: new Date(at).toISOString() }
+    } catch {}
+    return null
+  }
+  /** @param {{ domain: string, id: number, viewUrl: string }} identity @param {any} [item] */
+  const confirmListing = (identity, item) => {
     const hit = cache.get(identity.viewUrl)
     if (hit) return hit
     const pending = (async () => {
+      const vouched = await askIndex(item, identity)
+      if (vouched) {
+        return { version: NYAA_EXISTENCE_VERSION, domain: identity.domain, nyaaId: identity.id, url: identity.viewUrl, status: vouched.status,
+          verdict: nyaaExistenceVerdict(vouched.status), error: null, checkedAt: vouched.checkedAt, vouchedBy: 'release-index', ...bound }
+      }
       const { status, error } = await askNyaa(identity.viewUrl)
       return {
         version: NYAA_EXISTENCE_VERSION,
@@ -300,7 +330,7 @@ export function createNyaaExistenceChecker ({ request, lookupByHash = null, now 
   }
   return function confirmNyaaExists (item) {
     const identity = nyaaExistenceIdentity(item)
-    if (identity) return confirmListing(identity)
+    if (identity) return confirmListing(identity, item)
     if (nyaaHashLookupApplies(item)) return confirmByHash(item)
     return Promise.resolve(null)
   }

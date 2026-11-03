@@ -1,0 +1,158 @@
+// The built-in Shiru source (shiruSource.js) and AutoGrab's pool over the extension results (candidatePool.js): the release index
+// first, the small fallback only when the index is down or has no rows, rows from installed extensions never trusted on their say-so.
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/shiru-source-selftest.mjs
+import assert from 'node:assert/strict'
+import { SEASONAL } from '../common/modules/bridge.js'
+import { connectReleaseIndex } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { fallbackNyaaQuery, sameEpisodeRows, shiruSourceEnabled, shiruSourceItems, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
+import { extensionPoolRow, searchCandidatePool, pastNyaaFreshWindow, NYAA_FRESH_WINDOW_MS } from '../common/modules/seasonal/grab/candidatePool.js'
+import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
+import { createNyaaExistenceChecker, INDEX_EXISTENCE_MAX_AGE_S } from '../common/modules/seasonal/grab/nyaaExistence.js'
+
+let passed = 0
+async function ok (name, fn) {
+  await fn()
+  passed++
+  console.log(`  ok ${name}`)
+}
+
+const hex = (c) => c.repeat(40)
+const T = { anilistId: 70, nextEpisode: 5, absoluteEpisode: 17, anidbEid: 9001, titles: ['Show', 'show'], rawSearchTitles: ['Show: The Tale.', 'Shou "Monogatari"'] }
+const nyaaRow = (title, c) => ({ title, infoHash: hex(c), link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`, guid: `https://nyaa.si/view/${c.charCodeAt(0)}`,
+  host: 'nyaa', kind: 'torrent', seeders: 3, trusted: false, remake: false })
+
+/** A scripted index (`routes[path]` -> { status, body } | 'throw') and a scripted main process. */
+function world (routes) {
+  const calls = { index: [], at: [], nyaa: [] }
+  const fetch = async (url, init = {}) => {
+    calls.index.push(`${init.method || 'GET'} ${new URL(url).pathname}`)
+    const r = routes[new URL(url).pathname] ?? { status: 404, body: { error: 'not found' } }
+    if (r === 'throw') throw new Error('connect ECONNREFUSED')
+    return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } })
+  }
+  connectReleaseIndex({ url: 'http://index.test', fetch })
+  SEASONAL.searchAnimetosho = async (opts) => { calls.at.push(opts); return { ok: true, items: [{ ...nyaaRow('[AT] Show - 05 (1080p)', 'e'), host: 'animetosho', episodeAddressed: true }] } }
+  SEASONAL.searchNyaa = async (q, opts) => {
+    calls.nyaa.push({ q, opts })
+    return { ok: true, items: [nyaaRow('[G] Show - 05 (1080p)', 'a'), nyaaRow('[G] Show - 06 (1080p)', 'b'), nyaaRow('[H] Show (01-12) [BD]', 'c'), nyaaRow('[I] Show - 17 [720p]', 'd')] }
+  }
+  return calls
+}
+const answerFile = { episodes: { 5: { count: 1, releases: [{ btih: hex('f'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }] } } }
+
+try {
+  await ok('on unless turned off', () => {
+    assert.equal(SHIRU_SOURCE_KEY, 'shiru')
+    assert.equal(shiruSourceEnabled({ extensionsNew: {} }), true)
+    assert.equal(shiruSourceEnabled({ extensionsNew: { shiru: { enabled: true } } }), true)
+    assert.equal(shiruSourceEnabled({ extensionsNew: { shiru: { enabled: false } } }), false)
+  })
+
+  await ok('the fallback query: each spelling with the episode in the phrase, both numberings, no trailing punctuation or quotes', () => {
+    assert.equal(fallbackNyaaQuery(T), '"Show: The Tale - 05"|"Show: The Tale - 17"|"Shou Monogatari - 05"|"Shou Monogatari - 17"')
+    assert.equal(fallbackNyaaQuery({ ...T, rawSearchTitles: [], titles: [] }), '')
+    assert.equal(fallbackNyaaQuery({ ...T, rawSearchTitles: ['ＡＢＣ'], titles: [] }), '', 'no Latin spelling, no query')
+  })
+
+  await ok('the fallback keeps only rows whose parsed episode is the one asked for (a range holding it counts)', async () => {
+    const kept = await sameEpisodeRows([nyaaRow('[G] Show - 05 (1080p)', 'a'), nyaaRow('[G] Show - 06 (1080p)', 'b'), nyaaRow('[H] Show (01-12) [BD]', 'c'),
+      nyaaRow('[I] Show - 17 [720p]', 'd')], T)
+    assert.deepEqual(kept.map((r) => r.infoHash[0]), ['a', 'c', 'd'])
+  })
+
+  await ok('the index answered: its rows are the listing, and no fallback request is sent', async () => {
+    const calls = world({ '/anime/anilist/70.json': { status: 200, body: answerFile } })
+    const got = await shiruSourceItems(T)
+    assert.equal(got.via, 'index')
+    assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.idLead, r.seeders, r.animetoshoListed, r.trusted]), [['f', undefined, 7, true, false]])
+    assert.deepEqual([calls.at.length, calls.nyaa.length], [0, 0])
+  })
+
+  await ok('an index file row only Anime Tosho lists is a candidate: an Anime Tosho row, untrusted, no nyaa listing', async () => {
+    const tosho = { btih: hex('7'), name: '[AT] Show - 05 (1080p)', size: 200, nyaa: null, atId: 712345, seeders: null, source: ['animetosho'] }
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [...answerFile.episodes[5].releases, tosho] } } } } })
+    const got = await shiruSourceItems(T)
+    const row = got.items.find((r) => r.infoHash === hex('7'))
+    assert.deepEqual([row.host, row.link, row.animetoshoListed, row.trusted, row.nyaaUrl, row.seeders, row.idLead],
+      ['animetosho', `magnet:?xt=urn:btih:${hex('7')}`, true, false, undefined, null, undefined])
+    const pool = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => got, installed: async () => [], ownEnabled: () => true } })
+    assert.ok(pool.items.some((r) => r.infoHash === hex('7') && r.trusted === false), 'it reaches the pool AutoGrab ranks')
+  })
+
+  await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
+    const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
+    const got = await shiruSourceItems(T)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(got.via, 'fallback')
+    assert.equal(got.indexStatus, 'empty')
+    assert.ok(calls.index.includes('POST /requests'), 'the miss request fired')
+    assert.deepEqual(calls.at.map((o) => o.eid), [9001], 'Anime Tosho by the episode id')
+    assert.equal(calls.nyaa.length, 1, 'one Nyaa search')
+    assert.equal(calls.nyaa[0].opts.domain, 'nyaa.si')
+    assert.deepEqual(got.items.map((r) => r.infoHash[0]).sort(), ['a', 'c', 'd', 'e'])
+  })
+
+  await ok('the index unreachable: the fallback answers, and the status says outage', async () => {
+    const calls = world({ '/anime/anilist/70.json': 'throw' })
+    const got = await shiruSourceItems(T)
+    assert.equal(got.via, 'fallback')
+    assert.equal(got.indexStatus, 'outage')
+    assert.equal(calls.nyaa.length, 1)
+  })
+
+  await ok('an installed extension\'s row is untrusted and unremade whatever it says; unknown counts stay null', () => {
+    const row = extensionPoolRow({ title: '[X] Show - 05', link: 'magnet:?xt=urn:btih:' + hex('9'), hash: hex('9').toUpperCase(), seeders: 4, leechers: undefined,
+      downloads: -1, size: 0, date: '2026-11-01T00:00:00Z', trusted: true, remake: true }, 'ext/one')
+    assert.deepEqual([row.trusted, row.remake, row.seeders, row.leechers, row.downloads, row.size, row.host, row.infoHash], [false, false, 4, null, null, '', 'extension:ext/one', hex('9')])
+    assert.equal(extensionPoolRow({ title: 'no hash', hash: 'nope' }, 'ext/one'), null)
+  })
+
+  await ok('the deletion check takes the index\'s fresh check of the same listing, and asks nyaa itself otherwise', async () => {
+    const now = Date.parse('2026-11-03T01:00:00Z')
+    const item = { infoHash: hex('a'), nyaaUrl: 'https://nyaa.si/view/11', guid: 'https://nyaa.si/view/11', link: 'https://nyaa.si/download/11.torrent', kind: 'torrent', host: 'nyaa' }
+    const run = async (answer) => {
+      const asked = []
+      const check = createNyaaExistenceChecker({ request: async (url) => { asked.push(url); return { status: 200 } }, now: () => now,
+        indexExistence: async () => answer })
+      return { receipt: await check(item), asked: asked.length }
+    }
+    const fresh = new Date(now - 60_000).toISOString()
+    const present = await run({ btih: hex('a'), nyaa: 11, status: 'present', checkedAt: fresh, rechecked: false })
+    assert.deepEqual([present.receipt.verdict, present.receipt.vouchedBy, present.asked], ['exists', 'release-index', 0])
+    const deleted = await run({ btih: hex('a'), nyaa: 11, status: 'deleted', checkedAt: fresh, rechecked: false })
+    assert.deepEqual([deleted.receipt.verdict, deleted.asked], ['deleted', 0])
+    for (const [why, answer] of [
+      ['stale', { btih: hex('a'), nyaa: 11, status: 'present', checkedAt: fresh, stale: true, queued: true }],
+      ['too old', { btih: hex('a'), nyaa: 11, status: 'present', checkedAt: new Date(now - (INDEX_EXISTENCE_MAX_AGE_S + 1) * 1000).toISOString() }],
+      ['never checked', { btih: hex('a'), nyaa: 11, status: null, checkedAt: null, stale: true, queued: true }],
+      ['another listing', { btih: hex('a'), nyaa: 12, status: 'present', checkedAt: fresh }],
+      ['not served / unreachable', null]
+    ]) {
+      const r = await run(answer)
+      assert.deepEqual([r.receipt.vouchedBy, r.asked, r.receipt.verdict], [undefined, 1, 'exists'], why)
+    }
+  })
+
+  await ok('AutoGrab: a fresh episode whose fallback could not ask nyaa waits for the next poll; an older one takes Anime Tosho\'s rows', async () => {
+    const failed = { items: [nyaaRow('[AT] Show - 05', 'e')], via: 'fallback', indexStatus: 'outage', failures: [{ host: 'nyaa', role: 'fallback', error: 'HTTP 503' }], toshoRows: 1 }
+    const now = Date.parse('2026-11-02T12:00:00Z')
+    const sources = { own: async () => failed, installed: async () => [], ownEnabled: () => true }
+    const fresh = await searchCandidatePool({ ...T, airedAt: now - 3_600_000 }, { groups: [] }, { sources, now })
+    assert.equal(fresh.reason, NYAA_UNAVAILABLE_REASON)
+    assert.equal(fresh.ok, false)
+    assert.equal(pastNyaaFreshWindow({ airedAt: now - NYAA_FRESH_WINDOW_MS }, now), true)
+    const older = await searchCandidatePool({ ...T, airedAt: now - NYAA_FRESH_WINDOW_MS - 1 }, { groups: [] }, { sources, now })
+    assert.notEqual(older.reason, NYAA_UNAVAILABLE_REASON, 'past the fresh window the pick is not held back')
+    // Turned off: only the installed extensions are asked.
+    let asked = 0
+    const off = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => { asked++; return failed }, installed: async () => [], ownEnabled: () => false }, now })
+    assert.equal(asked, 0)
+    assert.deepEqual(off.items, [])
+    assert.equal(off.debug.shiru.off, true)
+  })
+} finally {
+  connectReleaseIndex({ url: '' })
+}
+
+console.log(`shiru source selftest ok (${passed} checks)`)
+process.exit(0)

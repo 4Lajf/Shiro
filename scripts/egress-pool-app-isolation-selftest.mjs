@@ -83,7 +83,7 @@ for (const entry of ENTRIES) {
 }
 const relative = [...reached].map(file => path.relative(root, file).split(path.sep).join('/')).sort()
 // 3. the graph is real
-for (const known of ['electron/src/main/seasonal/nyaa.js', 'common/modules/seasonal/grab/cascadeSearch.js', 'common/modules/anime/seadex.js']) {
+for (const known of ['electron/src/main/seasonal/nyaa.js', 'common/modules/extensions/shiruSource.js', 'common/modules/seasonal/grab/releaseIndexClient.js']) {
   assert.ok(relative.includes(known), `the app graph does not reach ${known}; the walk is broken`)
 }
 // 1. no benchmark module

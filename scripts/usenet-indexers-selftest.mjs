@@ -28,8 +28,7 @@ const { nzbPostIdentity } = await import('../common/modules/seasonal/grab/candid
 const { screenNzbFallback, screenNzbDelivery, deadHashNzbRows, nzbDeliveryInspection } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { createNyaaExistenceChecker } = await import('../common/modules/seasonal/grab/nyaaExistence.js')
-const { searchIndexerHash } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
-const { hostsFor } = await import('../common/modules/seasonal/grab/nsfwHosts.js')
+const { searchIndexerHash } = await import('../common/modules/seasonal/grab/indexerHash.js')
 const { SEASONAL } = await import('../common/modules/bridge.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 
@@ -111,13 +110,7 @@ await ok('rows never keep the key: ameNZB\'s answer is decoded and every link st
   assert.equal(stripApiKey('https://x/nzb/1'), 'https://x/nzb/1')
 })
 
-await ok('aniNZB is retired: never scheduled whatever the saved toggle, never configured, the old settings fields still read', async () => {
-  for (const aninzbOn of [true, false]) {
-    const { hosts, skipped } = hostsFor({ nsfwMode: 'sfw', anilistId: 1, usenetOn: true, amenzbKey: 'k', aninzbOn })
-    assert.ok(hosts.includes('amenzb'))
-    assert.ok(!hosts.includes('aninzb'))
-    assert.deepEqual(skipped.find((s) => s.host === 'aninzb'), { host: 'aninzb', reason: aninzbOn ? 'retired' : 'disabled' })
-  }
+await ok('aniNZB is retired: never configured, the old settings fields still read', async () => {
   assert.equal(DEFAULT_SEASONAL.usenet.aninzb, false)
   assert.deepEqual(configuredIndexers(DEFAULT_SEASONAL.usenet), [], 'off by default')
   assert.deepEqual(configuredIndexers({ ...usenet, aninzb: true, aninzbApiKey: 'x' }), ['amenzb'])
@@ -329,10 +322,9 @@ await ok('an indexer\'s own post (no torrent hash) is proven by its NZB\'s files
   assert.notEqual(nzbPostIdentity(row), nzbPostIdentity({ ...row, guid: `${AMENZB_BASE}/api?t=get&id=902` }))
 })
 
-// —— Any Newznab indexer (owner 2026-11-01): the user's own list, presets, caps, per-indexer budget, keys per host ——
+// —— Any Newznab indexer (owner 2026-11-01): the user's own list, presets, per-indexer budget, keys per host ——
 const generic = await import('../common/modules/seasonal/grab/usenetIndexers.js')
-const { parseNewznabCaps, newznabSearchUrl } = await import('../electron/src/main/seasonal/newznabParse.js')
-const { fetchUserIndexers, titleQueries: titleQueriesOf } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+const { newznabSearchUrl } = await import('../electron/src/main/seasonal/newznabParse.js')
 const myIndexers = [
   { preset: 'nzbfinder', name: 'NZBFinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'FINDER-KEY', apiPerDay: 25, nzbPerDay: 5, enabled: true },
   { name: 'My indexer', baseUrl: 'https://api.example-nzb.net/api/', apiKey: 'MINE-KEY', apiPerDay: 200, nzbPerDay: 20 },
@@ -394,73 +386,9 @@ await ok('per-indexer budget: each counted against its own caps, stopped at 95% 
   assert.equal(budget.take('amenzb', 'api'), true, 'ameNZB keeps its preset caps')
 })
 
-await ok('caps: limits, search functions and their parameters, the anime category, and the stated daily caps', async () => {
-  const xml = '<?xml version="1.0" encoding="UTF-8"?><caps><server title="Example"/><limits max="100" default="50"/>' +
-    '<apilimits apiCurrent="3" apiMax="25" grabCurrent="0" grabMax="5"/><registration available="yes" open="yes"/>' +
-    '<searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,rid,tvdbid,season,ep"/>' +
-    '<movie-search available="no" supportedParams="q,imdbid"/></searching><categories><category id="2000" name="Movies"/>' +
-    '<category id="5000" name="TV"><subcat id="5030" name="SD"/><subcat id="5070" name="Anime"/></category></categories></caps>'
-  const caps = parseNewznabCaps(xml)
-  assert.deepEqual(caps.limits, { max: 100, default: 50 })
-  assert.deepEqual(caps.searching.search, { available: true, params: ['q'] })
-  assert.deepEqual(caps.searching['tv-search'].params, ['q', 'rid', 'tvdbid', 'season', 'ep'])
-  assert.equal(caps.searching['movie-search'].available, false)
-  assert.equal(caps.animeCategory, '5070')
-  assert.deepEqual(caps.apilimits, { apiCurrent: 3, apiMax: 25, grabCurrent: 0, grabMax: 5 })
-  assert.equal(parseNewznabCaps('<error code="100" description="Incorrect user credentials"/>'), null)
+await ok('search URLs: the indexer base, its key, its category', async () => {
   assert.equal(newznabSearchUrl({ baseUrl: 'https://nzbfinder.ws', apikey: 'K', t: 'caps' }), 'https://nzbfinder.ws/api?t=caps&o=xml&apikey=K')
   assert.equal(newznabSearchUrl({ baseUrl: 'https://nzbfinder.ws', q: 'Show', cat: '5070', limit: 100 }), 'https://nzbfinder.ws/api?t=search&o=xml&q=Show&cat=5070&limit=100')
-})
-
-await ok('search: each user indexer on its own base with its own key, by title in its anime category; a spent one is skipped', async () => {
-  // A fake Newznab server per host behind the IPC bridge: it answers only a request on its own base with its own key.
-  const servers = {
-    'https://nzbfinder.ws': { key: 'FINDER-KEY', caps: { searching: { search: { available: true, params: ['q'] } }, animeCategory: '5070' },
-      rows: (q) => q === 'Pipeline Show' ? [] : [{ title, link: 'https://nzbfinder.ws/getnzb/1.nzb', guid: 'https://nzbfinder.ws/details/1', kind: 'nzb', infoHash: '' }] },
-    'https://api.example-nzb.net': { key: 'MINE-KEY', caps: null, rows: () => [{ title, link: 'https://api.example-nzb.net/getnzb/9.nzb', guid: 'https://api.example-nzb.net/9', kind: 'nzb', infoHash: '' }] }
-  }
-  const seen = []
-  const original = { caps: SEASONAL.newznabCaps, search: SEASONAL.searchNewznab }
-  SEASONAL.newznabCaps = async ({ indexer, apikey }) => {
-    const server = servers[indexer.baseUrl]
-    seen.push(['caps', indexer.id, apikey === server?.key])
-    return { ok: true, caps: server?.caps ?? null }
-  }
-  SEASONAL.searchNewznab = async ({ indexer, apikey, q, cat, t }) => {
-    const server = servers[indexer.baseUrl]
-    seen.push(['search', indexer.id, apikey === server?.key, q, cat ?? null, t])
-    if (apikey !== server?.key) return { ok: false, error: 'wrong key', items: [] }
-    return { ok: true, items: server.rows(q) }
-  }
-  try {
-    const target = { ...pipeline, rawSearchTitles: ['Pipeline Show', 'Pipeline Show TV'], titles: ['Pipeline Show', 'Pipeline Show TV'] }
-    const rows = await fetchUserIndexers(target, { usenet: withIndexers, requestGapMs: 0 })
-    assert.deepEqual(rows.map((r) => [r.host, r.indexer, r.link]).sort(), [
-      ['newznab', 'custom:api.example-nzb.net', 'https://api.example-nzb.net/getnzb/9.nzb'], ['newznab', 'nzbfinder', 'https://nzbfinder.ws/getnzb/1.nzb']])
-    assert.ok(seen.every((call) => call[2] === true), 'every request carried its own indexer\'s key')
-    // NZBFinder: anime category from its caps, the second spelling only after the first answered nothing; the other: no category.
-    assert.deepEqual(seen.filter((c) => c[0] === 'search').map((c) => [c[1], c[3], c[4]]), [
-      ['nzbfinder', 'Pipeline Show', '5070'], ['nzbfinder', titleQueriesOf(target)[1], '5070'], ['custom:api.example-nzb.net', 'Pipeline Show', null]])
-    // One indexer's day is spent: the other still answers, and with every one spent the host fails rather than answering nothing.
-    seen.length = 0
-    SEASONAL.newznabCaps = async ({ indexer }) => indexer.id === 'nzbfinder' ? { ok: false, code: INDEXER_DAILY_LIMIT, caps: null } : { ok: true, caps: null }
-    const partial = await fetchUserIndexers(target, { usenet: withIndexers, requestGapMs: 0 })
-    assert.deepEqual(partial.map((r) => r.indexer), ['custom:api.example-nzb.net'])
-    SEASONAL.newznabCaps = async () => ({ ok: false, code: INDEXER_DAILY_LIMIT, caps: null })
-    await assert.rejects(fetchUserIndexers(target, { usenet: withIndexers, requestGapMs: 0 }), (e) => e.code === INDEXER_DAILY_LIMIT)
-  } finally {
-    SEASONAL.newznabCaps = original.caps
-    SEASONAL.searchNewznab = original.search
-  }
-})
-
-await ok('scheduling: the one Newznab host is asked only with Usenet on and an indexer set up; without one nothing is recorded', async () => {
-  const on = hostsFor({ nsfwMode: 'sfw', anilistId: 1, usenetOn: true, amenzbKey: '', newznabIndexers: 2 })
-  assert.ok(on.hosts.includes('newznab'))
-  for (const opts of [{ usenetOn: true, newznabIndexers: 0 }, { usenetOn: false, newznabIndexers: 2 }]) {
-    const { hosts, skipped } = hostsFor({ nsfwMode: 'sfw', anilistId: 1, amenzbKey: '', ...opts })
-    assert.ok(!hosts.includes('newznab') && !skipped.some((s) => s.host === 'newznab'), JSON.stringify(opts))
-  }
 })
 
 await ok('screen: a user indexer\'s post is proven by its own NZB\'s files, never by its title', async () => {

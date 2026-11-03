@@ -24,17 +24,13 @@ import https from 'node:https'
 import dgram from 'node:dgram'
 import dns from 'node:dns'
 import { syncBuiltinESMExports } from 'node:module'
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { gzipSync } from 'node:zlib'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { EventEmitter } from 'node:events'
 import bencode from 'bencode'
 
 const SELF = fileURLToPath(import.meta.url)
-const ROOT = path.resolve(path.dirname(SELF), '..')
 const sha1 = bytes => createHash('sha1').update(bytes).digest('hex')
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 // ---------------------------------------------------------------- the scripted world
 const SHOWS = [
@@ -186,14 +182,9 @@ dns.promises.lookup = async (host) => {
 }
 syncBuiltinESMExports()
 
-const { openResponseStore, openResponseStoreArchive, RESPONSE_STORE_DIRECTORY, responseStoreKey } = await import('./strict-response-store.mjs')
+const { openResponseStore, openResponseStoreArchive, RESPONSE_STORE_DIRECTORY } = await import('./strict-response-store.mjs')
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
-const {
-  STRICT_REEXECUTION_VERSION, createReplayAnswerStore, strictReexecutionIssues, strictReexecutionSummary, strictReplayPlan,
-  announceScrapeStoreRequest
-} = await import('./strict-replay.mjs')
-const { listAliasOwnershipIndex } = await import('../common/modules/seasonal/grab/aliasOwnership.js')
-const { ANNOUNCE_SCRAPE_VERSION } = await import('../common/modules/seasonal/grab/seederScrape.js')
+const { createReplayAnswerStore, strictReplayPlan } = await import('./strict-replay.mjs')
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-strict-replay-'))
 try {
@@ -316,49 +307,10 @@ try {
     }
     console.log('  pacing: a probe waits the metadata slot and retry delay in real time; a re-execution does not')
   }
-  const mediaById = new Map(libraryEntries.map(entry => [entry.id, entry]))
-  const aliasOwnership = listAliasOwnershipIndex(libraryEntries)
-  for (const entry of entries) {
-    const row = await seams.probeEntryStrictAutograb(entry, { resolveMedia: id => mediaById.get(Number(id)) || null,
-      aliasOwnership, progressDir: progress, runManifestFingerprint: null })
-    fs.writeFileSync(path.join(progress, `probe-${entry.id}.json`), JSON.stringify(row, null, 2))
-  }
-  // C1 (SPEC-CONCURRENCY.md): the same rows probed all at once in this one process, each as its
-  // own show (scripts/strict-show-context.mjs), decide exactly as the serial rows did, and each
-  // trace holds only its own show's requests.
-  {
-    const concurrentProgress = path.join(tmp, 'run-concurrent')
-    fs.mkdirSync(concurrentProgress, { recursive: true })
-    const concurrent = await Promise.all(entries.map(entry => seams.probeEntryStrictAutograb(entry, {
-      resolveMedia: id => mediaById.get(Number(id)) || null, aliasOwnership, progressDir: concurrentProgress, runManifestFingerprint: null })))
-    const serial = Object.fromEntries(entries.map(entry => [entry.id, JSON.parse(fs.readFileSync(path.join(progress, `probe-${entry.id}.json`), 'utf8'))]))
-    for (const row of concurrent) {
-      assert.deepEqual(strictReexecutionSummary(row), strictReexecutionSummary(serial[row.id]), `row ${row.id} decides the same at once as serially`)
-      const trace = row.strictReplay.transport
-      assert.equal(Number(trace.meta.targetId), row.id, `row ${row.id} owns its trace`)
-      assert.deepEqual(trace.requests.map(request => request.id), trace.requests.map((_request, index) => index + 1), `row ${row.id} numbers its own requests`)
-    }
-    assert.equal(new Set(concurrent.map(row => row.strictReplay.transport.runId)).size, concurrent.length, 'every show has its own run')
-    console.log(`  ${concurrent.length} rows probed at once (one show context each) decide as the serial rows`)
-  }
+  // The rows' own probe and re-execution ran AutoGrab's search, which the app no longer has (owner 2026-11-02): the built-in
+  // Shiru source replaced it, so no row is probed here.
   store.close()
   networkOpen = false
-  const rows = Object.fromEntries(entries.map(entry => [entry.id, JSON.parse(fs.readFileSync(path.join(progress, `probe-${entry.id}.json`), 'utf8'))]))
-  for (const row of Object.values(rows)) {
-    assert.equal(row.strictReplay.transport.version, 'strict-autograb-transport-v11')
-    assert.equal(row.strictReplay.cascade.candidatePoolCount, LINEUP[row.id].length, `row ${row.id} found its releases`)
-    assert.ok(row.productionSelection?.deliverySelection?.attempts?.length >= 1, `row ${row.id} walked`)
-  }
-  assert.equal(rows[910001].strictReplay.transport.outOfRun.requests[0].attempts.length, 2, 'the first ani.zip lookup was retried')
-  // The Judas release had no listing count and no HTTP scrape answer: when the walk inspected it,
-  // its receipt is a stored seeder-scrape-v4 answer.
-  const announceReceipts = Object.values(rows).flatMap(row => row.productionSelection.deliverySelection.attempts)
-    .map(attempt => attempt.selectedFileVerification?.seederScrape).filter(receipt => receipt?.version === ANNOUNCE_SCRAPE_VERSION)
-  for (const receipt of announceReceipts) {
-    const key = announceScrapeStoreRequest({ hash: receipt.hashes[0], torrentSha256: receipt.torrentSha256, clientTrackers: receipt.clientTrackers }).key
-    assert.equal(openResponseStoreArchive(path.join(progress, RESPONSE_STORE_DIRECTORY)).entriesFor(key)[0]?.bodySha256,
-      sha256(Buffer.from(JSON.stringify(receipt))), 'a v4 receipt is stored as the answer it was')
-  }
 
   // Pinned mode replays the source run's runtime clock (ranking freshness, airing date), not this process's.
   {
@@ -383,136 +335,6 @@ try {
     seams.setStrictRuntimeClock(original)
     console.log('  pinned mode: the runtime clock of the source run is installed, recorded and required on resume')
   }
-
-  const hooks = pathToFileURL(path.join(ROOT, 'scripts', 'shiru-node-hooks.mjs')).href
-  const audit = path.join(ROOT, '.local', 'scripts', 'library-search-audit.mjs')
-  let pass = 0
-  const reexecute = (library = libraryPath) => {
-    const out = path.join(tmp, `replay-${++pass}.json`)
-    const child = spawnSync(process.execPath, ['--import', hooks, '--experimental-default-type=module', audit,
-      '--strict-replay-probes', out, '--progress', progress, '--library', library, '--replay-scratch', path.join(tmp, `scratch-${pass}`)],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env } })
-    assert.equal(child.status, 0, `re-execution process failed: ${child.stderr.slice(-1500)}`)
-    assert.ok(!fs.existsSync(path.join(tmp, `scratch-${pass}`)), 'the scratch directory is removed')
-    const result = JSON.parse(fs.readFileSync(out, 'utf8'))
-    assert.equal(result.version, STRICT_REEXECUTION_VERSION)
-    return result.rows
-  }
-  const probeFile = id => path.join(progress, `probe-${id}.json`)
-  const issuesOf = (replayed, id) => strictReexecutionIssues(JSON.parse(fs.readFileSync(probeFile(id), 'utf8')), replayed[String(id)])
-
-  const clean = reexecute()
-  for (const entry of entries) {
-    assert.deepEqual(clean[String(entry.id)].misses, [], `row ${entry.id} asked for nothing it lacks`)
-    assert.deepEqual(issuesOf(clean, entry.id), [], `row ${entry.id} reproduces from its answers`)
-  }
-  assert.deepEqual(clean[String(910001)].summary, strictReexecutionSummary(rows[910001]))
-  assert.deepEqual(rows[910001].targetSnapshot.targetEvidence.sequelGraph.media.map(media => media.id), [910009], 'the sequel was resolved and frozen')
-  assert.ok(rows[910001].targetSnapshot.relatedTitles.some(relation => relation.id === 910009 && relation.relationType === 'SEQUEL'))
-  assert.ok(clean[String(910001)].summary.targetRelations, 'the re-execution rebuilt the relation snapshot')
-  const again = reexecute()
-  assert.deepEqual(again[String(910002)].summary, clean[String(910002)].summary, 'a re-execution is itself deterministic')
-  console.log(`  end to end: ${entries.length} probed rows re-executed offline, identical pool, pick, skips, walk and status`)
-
-  // ---------------------------------------------------------------- 3. tampering is reported
-  const original = Object.fromEntries(entries.map(entry => [entry.id, fs.readFileSync(probeFile(entry.id))]))
-  const restore = () => { for (const entry of entries) fs.writeFileSync(probeFile(entry.id), original[entry.id]) }
-  const storeDir = path.join(progress, RESPONSE_STORE_DIRECTORY)
-  const nyaaRecords = row => {
-    const requests = row.strictReplay.transport.requests
-    const once = key => requests.filter(request => request.store?.key === key).length === 1
-    return requests.filter(request => request.host === 'nyaa' && request.store && request.parsedItemCount > 0 && once(request.store.key))
-  }
-
-  // (a) a stored body altered on disk: its digest no longer matches, the answer is missing.
-  const target = nyaaRecords(rows[910001])[0]
-  const bodyFile = path.join(storeDir, 'bodies', target.store.bodySha256.slice(0, 2), `${target.store.bodySha256}.gz`)
-  const bodyBytes = fs.readFileSync(bodyFile)
-  fs.writeFileSync(bodyFile, gzipSync(Buffer.from(rss([]))))
-  const altered = reexecute()
-  fs.writeFileSync(bodyFile, bodyBytes)
-  assert.ok(altered[String(910001)].misses.some(miss => miss.url === target.url), 'the altered body is a missing answer')
-  assert.ok(issuesOf(altered, 910001).includes('reexecution_answer_missing'))
-
-  // (b) a record bound to another (real) body: the replay serves it and the pool differs.
-  const swapped = JSON.parse(original[910001])
-  const other = nyaaRecords(rows[910002])[0]
-  const record = swapped.strictReplay.transport.requests.find(request => request.id === target.id)
-  Object.assign(record, { sha256: other.store.bodySha256, byteLength: other.byteLength })
-  record.store.bodySha256 = other.store.bodySha256
-  record.store.key = target.store.key
-  // The store holds that body under the other key only: re-key it as this request's answer.
-  const archive = openResponseStoreArchive(storeDir)
-  const otherEntry = archive.fullEntry(archive.entriesFor(other.store.key)[0])
-  fs.appendFileSync(path.join(storeDir, 'index-tamper.jsonl'), JSON.stringify({ ...otherEntry, key: target.store.key, indexFile: undefined, lane: 'tamper' }) + '\n')
-  fs.writeFileSync(probeFile(910001), JSON.stringify(swapped, null, 2))
-  const rebound = reexecute()
-  fs.rmSync(path.join(storeDir, 'index-tamper.jsonl'))
-  restore()
-  const reboundIssues = issuesOf(rebound, 910001)
-  assert.ok(reboundIssues.includes('reexecution_pool_mismatch'), `a rebound body changes the pool (${reboundIssues})`)
-
-  // (c) a request dropped from the trace: the replay asks for it and it is missing.
-  const dropped = JSON.parse(original[910002])
-  const droppedRecord = nyaaRecords(dropped)[0]
-  dropped.strictReplay.transport.requests = dropped.strictReplay.transport.requests.filter(request => request.id !== droppedRecord.id)
-  fs.writeFileSync(probeFile(910002), JSON.stringify(dropped, null, 2))
-  const unrecorded = reexecute()
-  assert.ok(issuesOf(unrecorded, 910002).includes('reexecution_answer_missing'))
-
-  // (d) an edited pick and an edited walk decision in the recorded row (compared, not replayed).
-  restore()
-  const edited = JSON.parse(original[910001])
-  assert.ok(edited.productionSelection.pick.ranked.length > 1)
-  edited.productionSelection.pick.ranked = [...edited.productionSelection.pick.ranked].reverse()
-  edited.productionSelection.deliverySelection.attempts[0].reason = 'edited_reason'
-  assert.deepEqual(strictReexecutionIssues(edited, clean[String(910001)]).sort(), ['reexecution_pick_mismatch', 'reexecution_walk_mismatch'])
-
-  // (e) a v4 receipt is built from each tracker's own stored answer (the receipt-level entry only
-  // saves the rebuild): without it the re-execution rebuilds the same measurement; without a
-  // tracker's answer too, that answer is missing.
-  if (announceReceipts.length) {
-    const receipt = announceReceipts[0]
-    const key = announceScrapeStoreRequest({ hash: receipt.hashes[0], torrentSha256: receipt.torrentSha256, clientTrackers: receipt.clientTrackers }).key
-    const owner = Object.values(rows).find(row => row.productionSelection.deliverySelection.attempts
-      .some(attempt => attempt.selectedFileVerification?.seederScrape?.torrentSha256 === receipt.torrentSha256))
-    const trackerAnswer = owner.strictReplay.transport.outOfRun.requests
-      .find(request => request.request?.payload?.kind === 'announce_scrape' && request.method === 'GET' && request.store)
-    assert.ok(trackerAnswer, 'each tracker of the v4 receipt was asked as a served, stored answer')
-    const indexes = fs.readdirSync(storeDir).filter(name => name.startsWith('index-'))
-    const saved = Object.fromEntries(indexes.map(name => [name, fs.readFileSync(path.join(storeDir, name), 'utf8')]))
-    const without = (...keys) => {
-      for (const name of indexes) {
-        fs.writeFileSync(path.join(storeDir, name), saved[name].split('\n').filter(line => !keys.some(k => line.includes(k))).join('\n'))
-      }
-    }
-    without(key)
-    const rebuilt = reexecute()
-    without(key, trackerAnswer.store.key)
-    const missingTracker = reexecute()
-    for (const name of indexes) fs.writeFileSync(path.join(storeDir, name), saved[name])
-    assert.deepEqual(issuesOf(rebuilt, owner.id), [], 'the receipt rebuilt from the tracker answers is the same measurement')
-    assert.ok(issuesOf(missingTracker, owner.id).includes('reexecution_answer_missing'), 'a missing tracker answer is a missing answer')
-  }
-  // (g) the target the re-execution rebuilt: a library that no longer resolves the sequel rebuilds another relation
-  // snapshot, and a recorded snapshot edited after the probe (an extra's parent listing other `extras`) is not the one rebuilt.
-  {
-    const unresolved = path.join(tmp, 'library-without-sequel.json')
-    fs.writeFileSync(unresolved, JSON.stringify({ entries }))
-    const rebuilt = reexecute(unresolved)
-    assert.ok(issuesOf(rebuilt, 910001).includes('reexecution_target_mismatch'), `an unresolved sequel is another target (${issuesOf(rebuilt, 910001)})`)
-    assert.deepEqual(issuesOf(rebuilt, 910002), [], 'a row whose relations did not change still reproduces')
-    const relabelled = JSON.parse(original[910001])
-    relabelled.targetSnapshot.relatedTitles[0].extras = [{ id: 910010, year: 2027 }]
-    assert.deepEqual(strictReexecutionIssues(relabelled, clean[String(910001)]), ['reexecution_target_mismatch'])
-  }
-
-  // (f) the comparison itself: a missing or failed re-execution is never a pass.
-  assert.deepEqual(strictReexecutionIssues(rows[910001], undefined), ['reexecution_missing'])
-  assert.deepEqual(strictReexecutionIssues(rows[910001], { version: STRICT_REEXECUTION_VERSION, error: 'boom', misses: [] }), ['reexecution_failed'])
-  assert.deepEqual(strictReexecutionIssues(rows[910001], { version: 'other' }), ['reexecution_version_invalid'])
-  assert.ok(responseStoreKey({ method: 'GET', url: target.url }) === target.store.key)
-  console.log(`  tamper: altered body, rebound body, dropped record, edited pick/walk${announceReceipts.length ? ', dropped v4 receipt' : ''} each reported`)
 
   // ---------------------------------------------------------------- 4. v4 receipts and magnets are answer-driven
   networkOpen = true
@@ -682,50 +504,6 @@ try {
     }
     console.log('  answer-driven v4 receipts (no 6 s window over the trackers) and magnet metadata (retried, stored, replayed; a dead swarm is a stored silence)')
   }
-  // ---------------------------------------------------------------- 5. nyaa refusing a query vs not serving us
-  {
-    const { answerDrivenUndecidedRowIssues, answerDrivenCascadeNyaaUnavailable } = await import('./strict-transport-v11.mjs')
-    networkOpen = true
-    const dir = path.join(tmp, 'nyaa-refusals')
-    fs.mkdirSync(dir, { recursive: true })
-    const refusalStore = openResponseStore({ dir: path.join(dir, RESPONSE_STORE_DIRECTORY) })
-    seams.useStrictAnswerStore(refusalStore)
-    const extra = EXTRA_SHOWS.map(show => ({
-      id: show.id, idMal: show.malId,
-      title: { romaji: show.romaji, english: show.english, native: null, userPreferred: show.romaji },
-      synonyms: [], format: 'TV', episodes: 12, duration: 24, mediaStatus: 'FINISHED', status: 'FINISHED',
-      startDate: { year: 2026, month: 4, day: 5 }, endDate: { year: 2026, month: 6, day: 21 }, seasonYear: 2026, season: 'SPRING',
-      genres: ['Action'], isAdult: false, relations: { edges: [] }, listStatus: null, progress: 0
-    }))
-    const extraById = new Map(extra.map(entry => [entry.id, entry]))
-    const extraOwnership = listAliasOwnershipIndex(extra)
-    const probed = {}
-    for (const entry of extra) {
-      probed[entry.id] = await seams.probeEntryStrictAutograb(entry, { resolveMedia: id => extraById.get(Number(id)) || null,
-        aliasOwnership: extraOwnership, progressDir: dir, runManifestFingerprint: null })
-    }
-    refusalStore.close()
-    networkOpen = false
-    const nyaaSearches = row => row.strictReplay.transport.requests.filter(request => ['searchNyaa', 'searchNyaaTop'].includes(request.transportMethod) &&
-      request.host === 'nyaa')
-    // 404: nyaa's answer about each query (no rows), stored; the row is decided, as the app decides it.
-    const refused = probed[910003]
-    assert.ok(nyaaSearches(refused).length > 0 && nyaaSearches(refused).every(request => request.status === 404 && request.store?.from === 'network'),
-      'every refused search is a stored answer')
-    assert.equal(answerDrivenCascadeNyaaUnavailable(refused.strictReplay.cascade), false)
-    assert.notEqual(refused.status, 'unproven_source_failure', `a refused query decides the row (${refused.status})`)
-    assert.deepEqual(answerDrivenUndecidedRowIssues(refused), [])
-    // 403: nyaa will not serve us; the cascade's nyaa_unavailable is a retryable hole, never a verdict.
-    const forbidden = probed[910004]
-    assert.equal(answerDrivenCascadeNyaaUnavailable(forbidden.strictReplay.cascade), true)
-    assert.equal(forbidden.status, 'unproven_source_failure', 'nyaa_unavailable files the row as a retryable source failure')
-    assert.equal(forbidden.missClass, 'source_failure_retryable')
-    assert.deepEqual(answerDrivenUndecidedRowIssues(forbidden), [])
-    assert.deepEqual(answerDrivenUndecidedRowIssues({ ...forbidden, status: 'no_result' }), ['cascade_nyaa_unavailable_row_decided'],
-      'the report flags such a row had it been given a verdict')
-    console.log('  nyaa refusing a query (404) is a stored answer that decides the row; nyaa not serving us (403) leaves it retryable')
-  }
-  console.log(`strict-replay selftest passed (${asked.length} scripted answers; v4 receipts: ${announceReceipts.length})`)
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true })
 }

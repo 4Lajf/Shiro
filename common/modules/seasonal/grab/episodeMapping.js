@@ -1490,35 +1490,6 @@ export function inferEpisodeMapping ({ seasonEpisode, parsedEpisode, absoluteEpi
 }
 
 /**
- * Apply taught / ephemeral mapping onto a target for search + accept.
- * @param {import('./types.js').GrabTarget} target
- * @param {PerShowEpisodeRules & { titleStem?: string, preferredGroup?: string }} rules
- * @returns {import('./types.js').GrabTarget}
- */
-export function applyEpisodeRules (target, rules = {}) {
-  /** @type {import('./types.js').GrabTarget} */
-  const next = { ...target }
-  if (rules.episodeNumbering) next.episodeNumbering = rules.episodeNumbering
-  if (rules.episodeOffset != null && Number.isFinite(Number(rules.episodeOffset))) {
-    next.episodeOffset = Number(rules.episodeOffset)
-  }
-  if (rules.preferredGroup) next.preferredGroup = String(rules.preferredGroup).trim()
-  if (rules.titleStem) {
-    const stem = String(rules.titleStem).trim()
-    if (stem) {
-      next.titles = [...new Set([stem, ...titlesOf(next)])]
-      const seasonNum = Number(next.seasonHint)
-      // Prefer season-tagged search stem when we already know this is a sequel.
-      const searchStem = Number.isFinite(seasonNum) && seasonNum > 1 && !/\bs\d+\b/i.test(stem)
-        ? `${stem} S${seasonNum}`
-        : stem
-      next.searchQueries = [...new Set([searchStem, ...(next.searchQueries || [])])]
-    }
-  }
-  return next
-}
-
-/**
  * Normalize per-show episode fields when reading/writing settings.
  * @param {any} cfg
  * @returns {PerShowEpisodeRules}

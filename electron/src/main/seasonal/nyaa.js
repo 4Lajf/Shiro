@@ -1,13 +1,12 @@
 import { net } from 'electron'
 import Debug from 'debug'
-import { parseNyaaHtml, parseNyaaRssXml, nyaaHtmlUrl } from './nyaaHtmlParse.js'
+import { parseNyaaRssXml } from './nyaaHtmlParse.js'
 import {
   nyaaIdentity,
   nyaaRssUrl,
   nyaaSearchHost
 } from '../../../../common/modules/seasonal/grab/nyaaCache.js'
 import {
-  NYAA_HTML_RETRY_POLICY,
   NYAA_RETRY_POLICY,
   createNyaaHostGate,
   createNyaaSlowQueryLog,
@@ -303,94 +302,4 @@ export function nyaaViewStatus (viewUrl) {
     request.on('error', (error) => finish({ ok: false, status: null, error: String(error?.message || error) }))
     request.end()
   })
-}
-
-/**
- * Same query, seeder-sorted, over the HTML listing instead of RSS.
- *
- * RSS ignores `s=`/`o=`, so a query matching more than 75 rows always returns the
- * newest 75 and the rest are unreachable. The HTML listing honours the sort, which
- * reorders *before* the cap — so for a saturated query this reaches releases RSS
- * structurally cannot. It is an escalation, never the default: newest-first is the
- * better ordering for airing shows, where the episode we want is the freshest row
- * and has had no time to accumulate seeders.
- *
- * Retried like `searchNyaa`, with a longer per-attempt timeout (it is a rendered page).
- *
- * @param {string} query
- * @param {{ trustedOnly?: boolean, domain?: string, category?: string, page?: number, deadlineAt?: number }} [opts]
- */
-export async function searchNyaaTop (query, opts = {}) {
-  const q = String(query || '').trim()
-  if (!q) return []
-  const domain = opts.domain || 'nyaa.si'
-  const category = opts.category || (domain.includes('sukebei') ? '1_1' : '1_2')
-  const host = domain.includes('sukebei') ? 'sukebei' : 'nyaa'
-  const page = Math.max(1, Math.floor(Number(opts.page) || 1))
-  const url = nyaaHtmlUrl({
-    q,
-    domain: /** @type {any} */ (domain),
-    category,
-    trustedOnly: !!opts.trustedOnly,
-    sort: 'seeders',
-    order: 'desc',
-    page
-  })
-  const cacheKey = `top|${url}`
-  const cached = cacheGet(cacheKey)
-  if (cached) {
-    debug(`cache hit ${cacheKey}`)
-    return cached
-  }
-  try {
-    const { items } = await fetchWithRetry(url, (text) => parseNyaaHtml(text, { host }), {
-      deadlineAt: Number.isFinite(opts.deadlineAt) ? opts.deadlineAt : undefined,
-      policy: NYAA_HTML_RETRY_POLICY,
-      label: 'top',
-      host
-    })
-    cacheSet(cacheKey, items)
-    console.log(`[Nyaa] top-seeded ok host=${host} q="${q}" hits=${items.length}`)
-    return items
-  } catch (error) {
-    if (refusedQuery(error, `top-seeded host=${host}`, url)) return []
-    console.error(`[Nyaa] top-seeded failed host=${host} q="${q}"`, error?.message || error)
-    throw withAttempts(error)
-  }
-}
-
-/**
- * Global recent anime RSS (bonus skim) — SFW Nyaa only.
- */
-export async function fetchNyaaAnimeRss (opts = {}) {
-  const filter = opts.trustedOnly ? '2' : '0'
-  const cacheKey = `rss|${filter}`
-  const cached = cacheGet(cacheKey)
-  if (cached) {
-    debug(`cache hit ${cacheKey}`)
-    return cached
-  }
-  const url = `https://nyaa.si/?page=rss&c=1_2&f=${filter}`
-  debug(`global ${url}`)
-  const xml = await fetchText(url)
-  const items = parseNyaaRssXml(xml, { host: 'nyaa' })
-  cacheSet(cacheKey, items)
-  return items
-}
-
-/**
- * fetchFirstResults: try queries until one returns non-empty.
- * @param {string[]} queries
- * @param {{ domain?: string, category?: string, trustedOnly?: boolean, maxQueries?: number }} [opts]
- */
-export async function searchNyaaFirstHit (queries, opts = {}) {
-  const max = Math.max(1, Number(opts.maxQueries) || 2)
-  const list = (queries || []).map((q) => String(q || '').trim()).filter(Boolean).slice(0, max)
-  for (const q of list) {
-    try {
-      const items = await searchNyaa(q, opts)
-      if (items.length) return { items, query: q }
-    } catch (_) {}
-  }
-  return { items: [], query: list[0] || '' }
 }

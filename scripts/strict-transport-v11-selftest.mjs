@@ -34,8 +34,9 @@ const {
 const { createStrictAutoGrabTransport } = await import('../.local/scripts/strict-autograb-transport.mjs')
 const { fetchSeederScrape } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
-const { SEASONAL } = await import('../common/modules/bridge.js')
-const { cascadeSearch, resetHostBreakers } = await import('../common/modules/seasonal/grab/cascadeSearch.js')
+// The strict transport's deadline timers are unref'd, so a test awaiting one needs something to keep this process alive (the
+// removed cascade's imports used to); cleared at the end.
+const keepAlive = setInterval(() => {}, 60_000)
 
 let passed = 0
 async function ok (name, fn) {
@@ -44,7 +45,6 @@ async function ok (name, fn) {
   console.log(`  ok ${name}`)
 }
 
-const sha1 = text => createHash('sha1').update(String(text)).digest('hex')
 const rssItem = ({ title, id, hash, seeders = 10 }) => `<item>
 <title>${title}</title>
 <link>https://nyaa.si/download/${id}.torrent</link>
@@ -761,125 +761,7 @@ await ok('R2/R8: a tracker scrape retried until served still binds to its receip
   assert.ok((await validateBenchmarkSeederTrace(wrong, [receipt], 'all_content_verified_selection_v14')).includes('seeder_trace_attempt_mismatch'))
 })
 
-console.log('answer-driven cascade (R3)')
-
-/**
- * A fake network with fixed ANSWERS and random TIMING: each attempt may be a 429, a 503 or a
- * hang, and every answer moves the cascade's clock forward by up to 9 s (a slow host). The
- * transport keeps its own real clock, so its patience is not consumed by the simulated waits.
- */
-function flakyNetwork (seed) {
-  let state = seed >>> 0
-  const rand = () => { state = (Math.imul(state ^ (state >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return state / 2 ** 32 }
-  const answers = (url) => {
-    const { hostname, searchParams } = new URL(url)
-    if (hostname === 'nyaa.si' && searchParams.get('page') === 'rss') {
-      const q = searchParams.get('q') || ''
-      const digest = sha1(q)
-      // Some queries find nothing; the others one or two releases, fixed by the query text.
-      if (digest[0] < '4') return reply(200, rss())
-      const rows = [rssItem({ title: '[SubsPlease] Determinism Show - 01 (1080p) [ABCD1234]', id: 3000000 + parseInt(digest.slice(0, 5), 16) % 1000, hash: sha1(`a${q}`), seeders: 5 + parseInt(digest[1], 16) })]
-      if (digest[2] > '8') rows.push(rssItem({ title: '[Erai-raws] Determinism Show - 01 [720p]', id: 4000000 + parseInt(digest.slice(5, 10), 16) % 1000, hash: sha1(`b${q}`), seeders: 3 }))
-      return reply(200, rss(...rows))
-    }
-    // NyaaCacheV2 (asked only by today's transport) holds an older listing: one cache-only release.
-    if (hostname === 'cache.animetosho.net') {
-      const q = searchParams.get('q') || ''
-      return reply(200, rss(rssItem({ title: '[OldGroup] Determinism Show - 01 [480p]', id: 5000000 + parseInt(sha1(q).slice(0, 5), 16) % 1000, hash: sha1(`c${q}`), seeders: 40 })))
-    }
-    if (hostname === 'feed.animetosho.net') return reply(200, '[]')
-    return reply(404, '')
-  }
-  let logicalClock = realNow()
-  return {
-    now: () => logicalClock,
-    fetchImpl: async (input, init = {}) => {
-      const url = String(input?.url || input)
-      const roll = rand()
-      await new Promise(resolve => setTimeout(resolve, Math.floor(rand() * 4)))
-      if (roll < 0.15) return reply(429, '', { 'retry-after': '0' })
-      if (roll < 0.25) return reply(503, '')
-      if (roll < 0.3) return hang(init.signal)
-      logicalClock += Math.floor(rand() * 9_000)
-      const out = answers(url)
-      Object.defineProperty(out, 'url', { value: url })
-      return out
-    }
-  }
-}
-
-const cascadeTarget = {
-  titles: ['Determinism Show', 'Determinism no Show'], displayTitle: 'Determinism Show', rawSearchTitles: ['Determinism Show'],
-  nextEpisode: 1, episodes: 12, latestAired: 12, format: 'TV', duration: 24, seasonHint: 1, anidbAid: 77, anidbEid: 88
-}
-const cascadeSettings = { groups: [], usenet: { enabled: false } }
-
-/** One row: a fresh transport over the flaky network, the cascade over that transport. */
-async function cascadeRow (seed, { answerDriven }) {
-  const net = flakyNetwork(seed)
-  const transport = createStrictAutoGrabTransport(answerDriven
-    ? { deterministic: true, fetchImpl: net.fetchImpl, rawFetchImpl: net.fetchImpl, now: realNow, servedRetryPolicy: servedRetryPolicy({ attemptTimeoutMs: 40 }), sleepImpl: async () => {} }
-    : { fetchImpl: net.fetchImpl, rawFetchImpl: net.fetchImpl, now: realNow, timeoutMs: 40 })
-  const restore = transport.install({})
-  const original = { ...SEASONAL }
-  Object.assign(SEASONAL, transport.seasonal)
-  const asked = []
-  const searchNyaa = SEASONAL.searchNyaa
-  SEASONAL.searchNyaa = (q, opts) => { asked.push(opts); return searchNyaa(q, opts) }
-  Date.now = net.now
-  resetHostBreakers()
-  try {
-    const run = transport.beginRun({ targetId: seed })
-    const result = await cascadeSearch({ ...cascadeTarget }, cascadeSettings, { modal: false, serial: true, requestGapMs: 1, answerDriven })
-    const trace = await transport.endRun(run)
-    return {
-      pool: result.items.map(item => item.infoHash),
-      pick: result.item?.infoHash || null,
-      reason: result.reason || null,
-      queries: result.debug.queryHits.map(hit => `${hit.role}:${hit.q}:${hit.count}`),
-      served: trace.requests.filter(r => r.ok).map(r => r.url).sort(),
-      trace,
-      asked
-    }
-  } finally {
-    Date.now = realNow
-    Object.assign(SEASONAL, original)
-    restore()
-  }
-}
-
-await ok('R3: two answer-driven runs over the same answers, with random latencies, 429s, 5xx and timeouts, build the same pool and pick', async () => {
-  const runs = []
-  for (const seed of [1, 2, 3, 4]) runs.push(await cascadeRow(seed, { answerDriven: true }))
-  for (const run of runs) {
-    assert.ok(run.pool.length > 0, 'the fixture has releases')
-    assert.ok(run.trace.requests.some(r => r.attempts.length > 1), 'the network really was flaky')
-    assert.ok(run.trace.requests.every(r => !String(r.url || '').startsWith('https://cache.animetosho.net/')), 'R1: no cache route')
-    assert.ok(run.asked.length > 0 && run.asked.every(opts => !Object.hasOwn(opts, 'cacheFallback') && opts.deadlineAt === undefined),
-      'every nyaa search the cascade makes carries no cache flag (no mirror is asked) and no deadline')
-    assert.ok(run.trace.requests.every(r => servedRequestIssue(r, { policy: run.trace.retryPolicy }) === null))
-    assert.equal(run.trace.sourceHealth.verdict, 'healthy')
-    assert.equal(run.trace.deferred, null)
-  }
-  for (const run of runs.slice(1)) {
-    assert.deepEqual(run.pool, runs[0].pool, 'same pool, same order')
-    assert.equal(run.pick, runs[0].pick, 'same pick')
-    assert.equal(run.reason, runs[0].reason)
-    assert.deepEqual(run.queries, runs[0].queries, 'same ladder, same answers, same order')
-    assert.deepEqual(run.served, runs[0].served, 'same set of answered requests')
-  }
-})
-
-await ok('R3 contrast: today\'s cascade and transport over the same harness do not agree with themselves (and the app path is unchanged)', async () => {
-  const runs = []
-  for (const seed of [1, 2, 3, 4]) runs.push(await cascadeRow(seed, { answerDriven: false }))
-  const signature = run => JSON.stringify([run.pool, run.pick, run.queries])
-  if (process.env.V11_DEBUG) for (const run of runs) console.log(signature(run), run.trace.requests.map(r => `${r.host}:${r.status}:${r.error}`).join(' '))
-  assert.ok(new Set(runs.map(signature)).size > 1, 'timing changed the pool, the ladder or the pick')
-  assert.ok(runs.every(run => run.asked.every(opts => !Object.hasOwn(opts, 'cacheFallback'))), 'the app path carries no cache flag either (it asks no mirror)')
-  assert.ok(runs.every(run => run.trace.version === 'strict-autograb-transport-v10'))
-})
-
+clearInterval(keepAlive)
 console.log(`strict transport v11 self-test passed (${passed} checks)`)
 // The disabled network leaves common/modules/networking.js's offline monitor polling forever;
 // every check above has already passed (a failure throws before reaching this line).

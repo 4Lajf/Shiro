@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { hasAcceptableRelease, pickAcceptableRelease, unprovenPackForSingleTarget } from '../common/modules/seasonal/grab/pick.js'
-import { tagForeignReleases } from '../common/modules/seasonal/grab/cascadeSearch.js'
+import { tagForeignReleases } from '../common/modules/seasonal/grab/candidatePool.js'
 import { fetchSeederScrape } from '../common/modules/seasonal/grab/seederScrape.js'
 import { detectReleaseLanguage, releaseLanguageLabel, statedReleaseLanguage } from '../common/modules/anime/releaseLanguage.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'

@@ -11,8 +11,8 @@ import { ensureFansubGroups } from './fansubTier.js'
 import { overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
-import { tryPriorEpisodeProbe } from './priorProbe.js'
-import { cascadeSearch, searchIndexerHash } from './cascadeSearch.js'
+import { searchCandidatePool } from './candidatePool.js'
+import { searchIndexerHash } from './indexerHash.js'
 import { hashIndexers, nzbFetchAuth } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
@@ -24,7 +24,7 @@ import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTra
 import { usenetDownloadReady } from './usenetReady.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
-import { NYAA_UNAVAILABLE_REASON, cascadeNyaaUnavailable as nyaaUnavailable } from './nyaaRetry.js'
+import { NYAA_UNAVAILABLE_REASON, nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
@@ -66,6 +66,16 @@ function deadHashLookup (usenet, pool) {
     return tosho
   }
 }
+
+/**
+ * AutoGrab's deletion check: the release index's recent check of the listing first (it checks nyaa once for every app), nyaa
+ * itself when the index has none fresh or cannot be reached, Anime Tosho's record for a torrent with no nyaa listing.
+ */
+const appNyaaExistenceChecker = () => createNyaaExistenceChecker({
+  request: url => SEASONAL.nyaaExists(url),
+  lookupByHash: url => SEASONAL.toshoHashRecord(url),
+  indexExistence: (hash, maxAge) => releaseIndexClient()?.existence(hash, maxAge) ?? Promise.resolve(null)
+})
 
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
@@ -239,13 +249,13 @@ async function processTarget (target, settings, opts, stats) {
  * show again and the poster says why it is waiting.
  *
  * @param {import('./types.js').GrabTarget} target
- * @param {{ nyaaFailures?: Array<{ host?: string, role?: string, error?: string }>, debug?: any }} cascade
+ * @param {{ nyaaFailures?: Array<{ host?: string, role?: string, error?: string }>, debug?: any }} found
  * @param {{ skipped: number }} stats
  * @param {any} dbg
  */
-async function deferNyaaUnavailable (target, cascade, stats, dbg) {
+async function deferNyaaUnavailable (target, found, stats, dbg) {
   stats.skipped++
-  const failures = (cascade.nyaaFailures || []).slice(0, 6).map(f => ({
+  const failures = (found.nyaaFailures || []).slice(0, 6).map(f => ({
     host: f.host || 'nyaa', role: f.role || 'search', error: String(f.error || '').slice(0, 200)
   }))
   console.warn(`[AutoGrab] nyaa unavailable for ${target.anilistId}:${target.nextEpisode}, retrying next check`,
@@ -267,7 +277,7 @@ async function deferNyaaUnavailable (target, cascade, stats, dbg) {
     dbg.outcome = NYAA_UNAVAILABLE_REASON
     dbg.reason = 'Nyaa unavailable, retrying next check'
     dbg.nyaaFailures = failures
-    if (cascade.debug) dbg.cascade = cascade.debug
+    if (found.debug) dbg.search = found.debug
     activeDebugTargets?.push(dbg)
   }
 }
@@ -412,7 +422,7 @@ async function processTargetBody (target, settings, opts, stats) {
 
   /** @type {Set<string>} */
   const seenSet = new Set()
-  const cascadeOpts = {
+  const poolOpts = {
     ledger: {
       isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
       isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode),
@@ -439,136 +449,51 @@ async function processTargetBody (target, settings, opts, stats) {
       // by its selected files and a big one is ranked last, never excluded (pick.js size tiers, verifiedSelection.js screen).
       usenetFileProof: true,
       nzbManifestPending: true
-    },
-    debug: !!opts.debug,
-    // Automatic polls: one API request at a time. Manual grab keeps parallel fan-out.
-    serial: !opts.manual,
-    requestGapMs: opts.manual ? 0 : SEARCH_GAP_MS,
-    /**
-     * A deliberate download asks every host and waits, the way the search modal does.
-     *
-     * An unattended sweep stops as soon as it has something acceptable, because it runs
-     * unprompted and often, and a good-enough episode now beats a better one later. A user
-     * choosing "download all missing episodes" has made the opposite trade: they are
-     * waiting on the result and want the full field considered, so the cascade fans out in
-     * parallel and every host gets to answer before anything is ranked.
-     */
-    modal: !!opts.thorough
+    }
   }
-  let cascade = await cascadeSearch(target, settings, cascadeOpts)
+  // The extension results (the built-in Shiru source and every enabled installed extension), ranked by AutoGrab's picker.
+  const found = await searchCandidatePool(target, settings, poolOpts)
 
-  // A nyaa search failed after its retries: nothing is picked from the rest of the pool, and
-  // the show waits for the next poll (the same retry-next-check state as an unconfirmed nyaa
-  // listing). The prior-episode probe does not run on a broken nyaa either.
-  if (nyaaUnavailable(cascade)) {
-    await deferNyaaUnavailable(target, cascade, stats, dbg)
+  // The built-in source's fallback could not ask nyaa (the index was unreachable or empty): nothing is picked from the rest of
+  // the pool, and the show waits for the next poll (the same retry-next-check state as an unconfirmed nyaa listing).
+  if (nyaaUnavailable(found)) {
+    await deferNyaaUnavailable(target, found, stats, dbg)
     return
   }
 
-  for (const it of cascade.items || []) {
+  for (const it of found.items || []) {
     if (!it.infoHash || seenSet.has(it.infoHash)) continue
     const f = await SEASONAL.ledgerFlags({ infoHash: it.infoHash })
     if (f?.seenHash) seenSet.add(it.infoHash)
   }
 
   if (dbg) {
-    dbg.itemCount = cascade.items?.length || 0
-    dbg.sampleTitles = (cascade.items || []).slice(0, 8).map((it) => it.title)
-    dbg.allTitles = (cascade.items || []).map((it) => it.title).filter(Boolean)
+    dbg.itemCount = found.items?.length || 0
+    dbg.sampleTitles = (found.items || []).slice(0, 8).map((it) => it.title)
+    dbg.allTitles = (found.items || []).map((it) => it.title).filter(Boolean)
     dbg.preferredGroups = (settings.groups || []).slice()
     dbg.targetEpisode = target.nextEpisode
     dbg.absoluteEpisode = target.absoluteEpisode
     dbg.episodeNumbering = target.episodeNumbering || null
-    dbg.cascade = cascade.debug
-    if (cascade.pick) dbg.pick = cascade.pick
-    dbg.queries = (cascade.debug?.waves || []).map((w) => ({
-      q: `${w.wave}:${w.host}`,
-      ok: !!w.ok,
-      count: w.count || 0,
-      error: w.error,
-      phase: 'cascade'
-    }))
+    dbg.search = found.debug
+    if (found.pick) dbg.pick = found.pick
+    const shiru = found.debug?.shiru
+    dbg.queries = [
+      ...(shiru && !shiru.off ? [{ q: `shiru:${shiru.via}`, ok: !shiru.failures?.length, count: shiru.rows || 0, phase: 'extensions' }] : []),
+      { q: 'installed extensions', ok: true, count: found.debug?.extensionRows || 0, phase: 'extensions' }
+    ]
   }
 
-  let pass = cascade.ok && cascade.item
-    ? { ok: true, reason: null, items: cascade.items, result: cascade, skips: cascade.skips || [] }
+  let pass = found.ok && found.item
+    ? { ok: true, reason: null, items: found.items, result: found, skips: found.skips || [] }
     : {
         ok: false,
-        reason: cascade.reason || 'no_match',
-        items: cascade.items || [],
-        result: cascade,
-        skips: cascade.skips || []
+        reason: found.reason || 'no_match',
+        items: found.items || [],
+        result: found,
+        skips: found.skips || []
       }
-  let activeTarget = target
-
-  if (!pass.ok && pass.reason === 'no_result' && target.nextEpisode > 1 && stats.searched < MAX_SEARCHES_PER_SWEEP) {
-    // The probe asks nyaa.si only (no mirror answers it); a probe search that still failed
-    // after its retries means "no release" was never established.
-    /** @type {string[]} */
-    const probeFailures = []
-    const probe = await tryPriorEpisodeProbe(target, settings, {
-      searchNyaa: async (q) => {
-        if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return { ok: false, items: [], error: 'budget' }
-        stats.searched++
-        const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
-        if (res?.ok === false) probeFailures.push(String(res.error || 'nyaa search failed'))
-        return res
-      },
-      sleep,
-      searchGapMs: SEARCH_GAP_MS
-    })
-    if (dbg) {
-      dbg.probe = {
-        ok: !!probe.ok,
-        reason: probe.reason,
-        queries: probe.probeQueries || [],
-        inferred: probe.inferred || null
-      }
-    }
-    if (probeFailures.length) {
-      await deferNyaaUnavailable(target, {
-        nyaaFailures: probeFailures.map(error => ({ host: 'nyaa', role: 'prior_episode_probe', error }))
-      }, stats, dbg)
-      return
-    }
-    if (probe.ok && probe.target) {
-      activeTarget = target.userInitiated
-        ? { ...probe.target, userInitiated: true }
-        : probe.target
-      stats.searched++
-      const retry = await cascadeSearch(activeTarget, settings, {
-        ...cascadeOpts,
-        ledger: {
-          isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-          isClaimed: () => false,
-          confirmListingZeros: true,
-          confirmListingZerosPublic: true,
-          packSizeBySelectedFiles: streamedDownloadOn(),
-          oversizeWalkProof: true,
-          // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
-          sizeOrdersOnly: true,
-          stopOnDeliverable: true,
-          // Stop early only on a counted live swarm of known size within the setting (pick.js `stopOnLiveInBand`).
-          stopOnLiveInBand: true,
-          nzbFilesPending: true,
-          usenetFileProof: true,
-          nzbManifestPending: true
-        },
-        debug: false
-      })
-      if (nyaaUnavailable(retry)) {
-        await deferNyaaUnavailable(activeTarget, retry, stats, dbg)
-        return
-      }
-      if (retry.ok && retry.item) {
-        pass = { ok: true, reason: null, items: retry.items, result: retry, skips: retry.skips || [] }
-        if (dbg) {
-          dbg.probeRecovered = true
-          dbg.cascade = retry.debug
-        }
-      }
-    }
-  }
+  const activeTarget = target
 
   // Every release the pick accepted is a dead torrent and the pool holds no NZB of it: a torrent found only on nyaa never brought the
   // NZB Anime Tosho posted of its files. With a Usenet downloader ready, their exact-hash records name those posts
@@ -577,10 +502,10 @@ async function processTargetBody (target, settings, opts, stats) {
   if (!pass.ok && pass.reason === 'no_seeders' && usenetDownloadReady(settings.usenet)) {
     // Indexer posts join only because the NZB screen below reads each one's own files (`usenetFileProof`).
     const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), deadHashLookup(settings.usenet, pass.items),
-      { ownManifest: cascadeOpts.ledger.usenetFileProof === true })
+      { ownManifest: poolOpts.ledger.usenetFileProof === true })
     if (rows.length) {
       const items = [...pass.items, ...rows]
-      const repick = await pickAcceptableRelease(items, activeTarget, settings, cascadeOpts.ledger)
+      const repick = await pickAcceptableRelease(items, activeTarget, settings, poolOpts.ledger)
       if (dbg) dbg.deadHashNzbRows = rows.map((row) => ({ title: row.title, hash: row.infoHash, picked: repick.item === row }))
       if (repick.ok && repick.item?.kind === 'nzb') pass = { ok: true, reason: null, items, result: { ...repick, items }, skips: repick.skips || [] }
     }
@@ -591,15 +516,14 @@ async function processTargetBody (target, settings, opts, stats) {
     const lastSkip = pass.skips?.[pass.skips.length - 1]
     const { reasons, samples, all, dominant } = tallySkips(pass.skips)
     let reason = dominant || pass.reason || lastSkip?.reason || 'no_match'
-    const missingEid = !!cascade.debug?.missingAnidbEid ||
-      (cascade.debug?.hostsSkipped || []).some((s) => s.host === 'animetosho' && s.reason === 'missing_eid')
+    const missingEid = !!found.debug?.missingAnidbEid
     // English pick failed, but language-fallback / ID hosts still found matching
     // foreign or RAW rows. Do not call that "nothing on Nyaa" — notify once and
     // record foreign_only so the poster / debug explain the real miss.
     let foreignMatches = []
     if (reason === 'no_result' || reason === 'no_match' || reason === 'no_seeders') {
       try {
-        foreignMatches = await listForeignMatches(pass.items || cascade.items || [], activeTarget)
+        foreignMatches = await listForeignMatches(pass.items || found.items || [], activeTarget)
       } catch (e) {
         debug('foreign match scan failed', e)
       }
@@ -650,7 +574,7 @@ async function processTargetBody (target, settings, opts, stats) {
         ? surfaced
         : 'filtered'
       dbg.reason = surfaced === 'no_result'
-        ? 'No acceptable candidates from cascade hosts'
+        ? 'No acceptable candidates from found hosts'
         : surfaced === 'foreign_only'
           ? `Only non-English / RAW match(es): ${foreignMatches.map((m) => m.languageLabel).join(', ')}`
           : surfaced
@@ -662,7 +586,6 @@ async function processTargetBody (target, settings, opts, stats) {
           seeders: m.item?.seeders
         }))
       }
-      if (cascade.debug?.queryHits) dbg.queryHits = cascade.debug.queryHits
       if (Object.keys(reasons).length) {
         dbg.skipReasons = reasons
         dbg.skipSamples = samples
@@ -687,7 +610,7 @@ async function processTargetBody (target, settings, opts, stats) {
   // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
   // listing deleted uploads, which can be malware). The gate is never skipped: a caller
   // without the sweep's shared checker gets one for this target.
-  const confirmExists = opts.confirmNyaaExists || createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url), lookupByHash: url => SEASONAL.toshoHashRecord(url) })
+  const confirmExists = opts.confirmNyaaExists || appNyaaExistenceChecker()
   const deliveryLedger = {
     isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
     isClaimed: () => false,
@@ -717,7 +640,7 @@ async function processTargetBody (target, settings, opts, stats) {
   }
   // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
   // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
-  let deliveryPool = pass.items || cascade.items || []
+  let deliveryPool = pass.items || found.items || []
   // The search listing the pick saw: a group's own rows say how it numbers the work (`groupListing`).
   const listingTitles = deliveryPool.map((row) => row?.title)
   let walkInitial = result
@@ -1003,7 +926,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
   // Deletion safety: one existence check per nyaa torrent per sweep, shared by every target.
-  const confirmNyaaExists = createNyaaExistenceChecker({ request: url => SEASONAL.nyaaExists(url), lookupByHash: url => SEASONAL.toshoHashRecord(url) })
+  const confirmNyaaExists = appNyaaExistenceChecker()
 
   try {
     await ensureRelations()
@@ -1149,7 +1072,7 @@ export function startGrabClient () {
  * the hosted index on Cloudflare).
  */
 function connectReleaseIndexEventStream () {
-  if (releaseIndexClient()) return
+  // Once, at start; the built-in Shiru source may have connected the index first, without AutoGrab's wake.
   connectReleaseIndex({ url: appSettings.value?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent })
 }
 

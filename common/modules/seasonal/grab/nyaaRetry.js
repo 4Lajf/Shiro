@@ -12,7 +12,8 @@
  * Every search at one nyaa host also shares one pacing gate per process (`createNyaaHostGate`):
  * retries keep the ladder's start gap, a `Retry-After` holds back every search, and once a
  * search has given up on a failing host, the next ones fail at once for a while instead of
- * retrying it again. A 400/404 is nyaa's answer about one query (`nyaaQueryRefused`), and so,
+ * retrying it again. The searches it serves are the built-in Shiru source's fallback
+ * (`shiruSource.js`) and the main process's own checks. A 400/404 is nyaa's answer about one query (`nyaaQueryRefused`), and so,
  * after several polls, is a query nyaa never answers in time while it answers others
  * (`createNyaaSlowQueryLog`, `nyaaQueryTooSlow`).
  *
@@ -22,19 +23,18 @@
  */
 
 /**
- * Grab-event reason (and cascade `reason`) for a show whose nyaa search failed after its
- * retries. Nothing is picked; the show waits for the next poll.
+ * Grab-event reason (and `searchCandidatePool` `reason`) for a show whose nyaa search failed after
+ * its retries. Nothing is picked; the show waits for the next poll.
  */
 export const NYAA_UNAVAILABLE_REASON = 'nyaa_unavailable'
 
 /**
- * Whether a cascade result saw a nyaa search fail after its retries: `NYAA_UNAVAILABLE_REASON`
- * from the AutoGrab path, or `nyaaFailures` on the listing path (`modal`, which a thorough grab
- * also takes). AutoGrab then picks nothing for the show this poll.
- * @param {any} cascade
+ * Whether AutoGrab's search (`candidatePool.js`) saw the built-in source's nyaa search fail after
+ * its retries. AutoGrab then picks nothing for the show this poll.
+ * @param {any} found
  */
-export function cascadeNyaaUnavailable (cascade) {
-  return cascade?.reason === NYAA_UNAVAILABLE_REASON || (Array.isArray(cascade?.nyaaFailures) && cascade.nyaaFailures.length > 0)
+export function nyaaUnavailable (found) {
+  return found?.reason === NYAA_UNAVAILABLE_REASON || (Array.isArray(found?.nyaaFailures) && found.nyaaFailures.length > 0)
 }
 
 export const NYAA_RETRY_POLICY = Object.freeze({
@@ -61,9 +61,6 @@ export const NYAA_RETRY_POLICY = Object.freeze({
   /** Bound on the whole search (attempts and waits) when the caller gives no deadline. */
   defaultBudgetMs: 30_000
 })
-
-/** The seeder-sorted HTML listing is a rendered page (measured 4.6-7.2 s), not a feed. */
-export const NYAA_HTML_RETRY_POLICY = Object.freeze({ ...NYAA_RETRY_POLICY, attemptTimeoutMs: 12_000 })
 
 /**
  * Milliseconds a `Retry-After` header asks for, or null when absent or unreadable.

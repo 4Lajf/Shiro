@@ -1,5 +1,5 @@
 /**
- * Release-index search rows: the Nyaa torrents the index attributes to a target's (AniList id, episode), by the file's hash (tiers
+ * Release-index search rows: the torrents (Nyaa, or Anime Tosho NEW alone) the index attributes to a target's (AniList id, episode), by the file's hash (tiers
  * 1-2) or by its name (tier 5), asked by id rather than by title. They reach what no title search spells: `Wakaba*Girl: Onsen
  * Tsukaritai` <- `[SallySubs] Wakaba Girl - Vol.07 [BD 1080p FLAC]`, `Kinnikuman: Kinnikusei Oui Soudatsu-hen` <- `Kinnikuman Scramble
  * for The Throne 01`.
@@ -8,12 +8,15 @@
  * any Nyaa row (and a tier 1-2 file is proven by its hash only through `releaseIndexProof.js`'s own source). A name-only answer the
  * walk cannot prove is what the "Possibly inaccurate" section lists.
  *
- * The app connects the hosted index API here once it exists; until then nothing is connected and no row is added. The benchmark
- * connects a local snapshot of the same answers (`candidates` of SHIRU_RELEASE_INDEX_SNAPSHOT). The index's instant events
- * (`releaseIndexEvents.js`) add their leads beside it (`addReleaseIndexCandidateSource`).
+ * The app connects the hosted index (`releaseIndexClient.js`); the built-in Shiru source (`shiruSource.js`) reads its rows as the
+ * listing itself (`primary`). The benchmark connects a local snapshot of the same answers (`candidates` of
+ * SHIRU_RELEASE_INDEX_SNAPSHOT). The index's instant events (`releaseIndexEvents.js`) add their leads beside it
+ * (`addReleaseIndexCandidateSource`).
  */
 
-/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, uploaded?: string | null }>) | null} */
+import { ANIMETOSHO_SITE } from './animetoshoHosts.js'
+
+/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, atId?: number | null, uploaded?: string | null }>) | null} */
 let source = null
 
 /** @type {Set<(target: any) => any[]>} */
@@ -33,33 +36,6 @@ export function addReleaseIndexCandidateSource (fn) {
   if (typeof fn !== 'function') return () => {}
   extraSources.add(fn)
   return () => { extraSources.delete(fn) }
-}
-
-/** @type {((target: any) => any) | null} */
-let prefetcher = null
-/** @type {((target: any) => string) | null} */
-let statusOf = null
-
-/** Connect (or, with null, disconnect) the prefetch: `(target) => void`, started when a search starts (`releaseIndexClient.js`). */
-export function setReleaseIndexPrefetch (fn) {
-  prefetcher = typeof fn === 'function' ? fn : null
-}
-
-/** Connect (or disconnect) the status: `(target) => 'ok' | 'pending' | 'outage' | 'idle'`. */
-export function setReleaseIndexStatus (fn) {
-  statusOf = typeof fn === 'function' ? fn : null
-}
-
-/** Ask the index for the target's episode now; nothing waits on it (its rows join the pool if they arrive in time). */
-export function prefetchReleaseIndex (target) {
-  if (!prefetcher || !target) return
-  try { Promise.resolve(prefetcher(target)).catch(() => {}) } catch {}
-}
-
-/** The connected index's state for the target: 'off' when none is connected. */
-export function releaseIndexStatus (target) {
-  if (!statusOf) return 'off'
-  try { return String(statusOf(target) || 'idle') } catch { return 'outage' }
 }
 
 /**
@@ -88,13 +64,18 @@ function sourceRows (target, fns = [source, ...extraSources]) {
 }
 
 /**
- * The index's releases for the target's episode as Nyaa search rows. Only releases with a Nyaa id and a name: the id is what the
- * existence check and the `.torrent` link read, the name is what the name stage reads. None when nothing is connected, and none
- * when the source fails.
+ * The index's releases for the target's episode as search rows. Only releases with a name and a Nyaa id or, listed on Anime Tosho
+ * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the name stage
+ * reads. None when nothing is connected, and none when the source fails.
+ *
+ * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: no `idLead`,
+ * the index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (the
+ * walk still proves its nyaa listing and its files before anything is trusted, `listedTrust.js`).
  * @param {any} target
+ * @param {{ primary?: boolean }} [opts]
  * @returns {import('./types.js').NyaaItem[]}
  */
-export function releaseIndexSearchRows (target) {
+export function releaseIndexSearchRows (target, { primary = false } = {}) {
   if ((!source && !extraSources.size) || !target) return []
   const rows = sourceRows(target)
   /** @type {import('./types.js').NyaaItem[]} */
@@ -102,17 +83,34 @@ export function releaseIndexSearchRows (target) {
   for (const row of Array.isArray(rows) ? rows : []) {
     const infoHash = String(row?.btih || '').trim().toLowerCase()
     const nyaa = Number(row?.nyaa)
+    const atId = Number(row?.atId)
+    const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
-    if (!/^[a-f0-9]{40}$/.test(infoHash) || !Number.isSafeInteger(nyaa) || nyaa <= 0 || !title) continue
+    if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
+    // A release only Anime Tosho NEW lists (no nyaa id): the row Anime Tosho's own parser makes (animetoshoParse.js
+    // `mapAnimetoshoRow`) - a magnet, its listing page, Anime Tosho listed, no nyaa listing of its own. The rules after it are
+    // the ones every Anime Tosho row meets: the deletion check reads Anime Tosho's record of the hash (`nyaaHashLookupApplies`),
+    // and the trust module decides whether such a listing counts as trusted (`listedTrust.js`).
+    if (!onNyaa && !(Number.isSafeInteger(atId) && atId > 0)) continue
     if (out.some((prior) => prior.infoHash === infoHash)) continue
     const size = Number(row?.size)
     out.push(/** @type {any} */ ({
       title,
-      link: `https://nyaa.si/download/${nyaa}.torrent`,
-      guid: `https://nyaa.si/view/${nyaa}`,
-      nyaaUrl: `https://nyaa.si/view/${nyaa}`,
+      ...(onNyaa
+        ? {
+            link: `https://nyaa.si/download/${nyaa}.torrent`,
+            guid: `https://nyaa.si/view/${nyaa}`,
+            nyaaUrl: `https://nyaa.si/view/${nyaa}`,
+            host: 'nyaa'
+          }
+        : {
+            link: `magnet:?xt=urn:btih:${infoHash}`,
+            guid: String(atId),
+            toshoUrl: `${ANIMETOSHO_SITE}/view/${atId}`,
+            host: 'animetosho',
+            animetoshoListed: true
+          }),
       infoHash,
-      host: 'nyaa',
       kind: 'torrent',
       // Nyaa's own flags and the swarm are not part of the answer: untrusted and unmeasured until the walk's checks say otherwise.
       trusted: false,
@@ -124,8 +122,13 @@ export function releaseIndexSearchRows (target) {
       size: Number.isFinite(size) && size > 0 ? size : '',
       pubDate: typeof row?.uploaded === 'string' ? row.uploaded : '',
       releaseIndex: true,
-      // Found by id only: taken after every row a host listed (`idLead` in pick.js).
-      idLead: true
+      ...(primary
+        ? {
+            seeders: Number.isSafeInteger(row?.seeders) ? row.seeders : null,
+            ...(Array.isArray(row?.source) && row.source.includes('animetosho') ? { animetoshoListed: true } : {})
+          }
+        // Found by id only: taken after every row a host listed (`idLead` in pick.js).
+        : { idLead: true })
     }))
   }
   return out

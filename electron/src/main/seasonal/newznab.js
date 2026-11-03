@@ -14,8 +14,8 @@ import { join } from 'node:path'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
-import { parseNewznabXml, mapNewznabItem, newznabSearchUrl, parseNewznabCaps } from './newznabParse.js'
-import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, normalizeIndexerBase, parseApiLimits, indexerForUrl,
+import { parseNewznabXml, mapNewznabItem, newznabSearchUrl } from './newznabParse.js'
+import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, parseApiLimits, indexerForUrl,
   keyedNzbUrl } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
 export { AMENZB_BASE, ANINZB_BASE } from './newznabParse.js'
@@ -24,8 +24,6 @@ const debug = Debug('ui:seasonal:newznab')
 const cache = createTtlCache(5 * 60 * 1000)
 /** NZBs fetched from an indexer, by link without key: the screen's read and the enqueue cost one download. */
 const nzbCache = createTtlCache(60 * 60 * 1000, 40)
-/** Each indexer's caps, by indexer id: read once a day. */
-const capsCache = createTtlCache(24 * 60 * 60 * 1000, 40)
 const redact = (/** @type {any} */ text) => String(text ?? '').replace(/apikey=[^&\s"]+/gi, 'apikey=***')
 
 const usagePath = () => join(app.getPath('userData'), 'seasonal', 'indexer-usage.json')
@@ -80,28 +78,6 @@ export async function searchNewznab (opts) {
     debug('search failed', redact(e?.message || e))
     if (e?.code === 100) throw e
     return []
-  }
-}
-
-/**
- * One indexer's caps (`t=caps`, newznabParse.js `parseNewznabCaps`), read at most once a day per indexer and counted as one API
- * request. null when the indexer answers no caps.
- * @param {{ indexer: { id: string, baseUrl: string, limits?: { api: number, nzb: number } }, apikey?: string }} opts
- */
-export async function newznabCaps ({ indexer, apikey = '' }) {
-  const base = normalizeIndexerBase(indexer?.baseUrl)
-  if (!indexer?.id || !base) return null
-  const cached = capsCache.get(indexer.id)
-  if (cached) return cached.caps
-  if (!indexerBudget.take(String(indexer.id), 'api', indexer.limits)) throw dailyLimit(String(indexer.id), 'api')
-  try {
-    const caps = parseNewznabCaps(await fetchText(newznabSearchUrl({ baseUrl: base, apikey, t: 'caps' })))
-    if (caps?.apilimits) indexerBudget.observe(String(indexer.id), caps.apilimits)
-    capsCache.set(indexer.id, { caps })
-    return caps
-  } catch (e) {
-    debug('caps failed', redact(e?.message || e))
-    return null
   }
 }
 
