@@ -6,7 +6,7 @@ import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
 import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
-import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
+import { compareIdentityPrelude, compareStanding, compareStandingOrder, sortEngineFromSettings } from './sortEngine.js'
 import { detectResolution, resolutionLadder } from './releaseQuality.js'
 import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
 import { animetoshoListed, listingTrusted } from './listedTrust.js'
@@ -402,11 +402,16 @@ function withStatedResolution (row) {
 }
 
 /**
- * The standing a delivery is compared on (v17): a pick result's row with its parse, as the comparator reads it.
+ * The standing a delivery is compared on (v17): a pick result's row with its parse, as the comparator reads it, with the size
+ * in bytes and the span the picker's size order reads (`toRankCandidate`), and the pool's line coverage the picker measured
+ * (`lineRun`, `lineCoverage.js`).
  * @param {any} result a picker result (`item`, `parsed`)
+ * @param {any} [target]
  */
-export function standingRow (result) {
-  return { ...result?.item, parsed: result?.parsed, kind: result?.item?.kind === 'nzb' ? 'nzb' : 'torrent' }
+export function standingRow (result, target = null) {
+  const rank = toRankCandidate(result?.item, result?.parsed, { target })
+  return { ...result?.item, parsed: result?.parsed, kind: result?.item?.kind === 'nzb' ? 'nzb' : 'torrent',
+    size: rank.size, episodesCovered: rank.episodesCovered, ...(Number.isFinite(result?.lineRun) ? { lineRun: result.lineRun } : {}) }
 }
 
 /**
@@ -419,20 +424,24 @@ export function standingOptions (target, settings) {
   /** @type {{ lastPlayedGroup: string, preferredGroup: string, lastPlayedLine?: any }} */
   let groups = { lastPlayedGroup: '', preferredGroup: '' }
   try { if (target && settings) groups = groupPreferencesFor(target, settings) } catch {}
-  return { target, settings, lastPlayedGroup: groups.lastPlayedGroup, lastPlayedLine: groups.lastPlayedLine || null, preferredGroup: groups.preferredGroup }
+  // The size preference in the owner's megabytes, as the picker orders by it (`rankOptions`).
+  return { target, settings, lastPlayedGroup: groups.lastPlayedGroup, lastPlayedLine: groups.lastPlayedLine || null, preferredGroup: groups.preferredGroup,
+    preferredSizeBand: settings?.autoGrabSize || '', sizeBandUnits: 'megabytes' }
 }
 
 /**
  * True when some release whose attempt ended transiently (`pending`, standing rows) ranks strictly above `row` on identity or
- * standing, never on size or score: delivering `row` would take a weaker release while a stronger one is unsettled. The one
- * definition the walk and the strict report's replay both call.
+ * the picker's standing order (`compareStandingOrder`: SeaDex, pinned group, line coverage, named, span fit, size order, known),
+ * never on score: delivering `row` would take a weaker release while a stronger one is unsettled. The same order the picker
+ * ranks by (night-run coordinator 2026-11-03), so no release is held behind one the picker ranks lower. The one definition the
+ * walk and the strict report's replay both call.
  *
  * @param {any[]} pending
  * @param {any} row
  * @param {any} opts `standingOptions`
  */
 export function standingBelowPending (pending, row, opts) {
-  return pending.some(stronger => (compareIdentityPrelude(stronger, row, opts) || compareStanding(stronger, row, opts)) < 0)
+  return pending.some(stronger => (compareIdentityPrelude(stronger, row, opts) || compareStandingOrder(stronger, row, opts)) < 0)
 }
 
 /**
@@ -846,14 +855,14 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // v19 (`holdEveryWeaker`): every release ranked below an unsettled one is held, not only one of lower standing.
   const holdEveryWeaker = sizeOrdersOnly && ledger.holdEveryWeaker === true
   const rankOpts = holdEveryWeaker ? rankOptions(target, settings) : null
-  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult)
+  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult, target)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
     (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)
-      : standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts))
+      : standingBelowPending(pendingStronger, standingRow(pickResult, target), standingOpts))
   // v18: true when the unknown-swarm fallback stands and ranks strictly above `pickResult` on identity or standing.
   let unknownStands = false
   const weakerThanUncounted = (/** @type {any} */ pickResult) => unknownStands && !!unknownFallback && !weakerThanPending(unknownFallback.result) &&
-    belowUncounted(standingRow(unknownFallback.result), standingRow(pickResult), standingOpts)
+    belowUncounted(standingRow(unknownFallback.result, target), standingRow(pickResult, target), standingOpts)
   // v20: a proven set-aside release outranks a weaker delivery, and the smallest set-aside one (see VERIFIED_SELECTION_VERSION).
   const healthOverSize = sizeOrdersOnly && ledger.healthOverSize === true
   /** The proven set-aside releases no hold keeps back, or null when there are none. */

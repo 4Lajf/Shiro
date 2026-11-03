@@ -121,4 +121,21 @@ ok('without a size preference, a no-name release never leads a named one for bei
   assert.equal(order([anon, named], { target, preferredSizeBand: undefined })[0], named)
 })
 
+// The walk's hold (`standingBelowPending`) ranks by the picker's order: nothing is held behind a release the picker ranks lower.
+const { standingBelowPending, standingRow, standingOptions } = await import('./verifiedSelection.js')
+ok('the hold agrees with the picker: no in-band or line-carrying release waits on one the picker ranks lower', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1, anilistId: 1 }
+  const opts = { ...standingOptions(target, { autoGrabSize: 'standard' }), target }
+  const result = (group, title, size, extra = {}) => ({ item: { title, size, seeders: 20, releaseGroup: group }, parsed: { releaseGroup: group, episodeNumber: extra.episode }, ...extra })
+  // An oversized known pack pending does not hold an in-band named pack.
+  const knownBig = standingRow(result('TTGA', '[TTGA] Shigurui (BD Remux 1080p) [01-12]', 57.9 * GIB, { episode: '01-12', lineRun: 12 }), target)
+  const namedSmall = standingRow(result('AnimeRG', '[AnimeRG] Shigurui (BD 1080p) [01-12]', 3.3 * GIB, { episode: '01-12', lineRun: 12 }), target)
+  assert.equal(standingBelowPending([knownBig], namedSmall, opts), false)
+  assert.equal(standingBelowPending([namedSmall], knownBig, opts), true)
+  // A lone known single pending does not hold a named pack that carries the show.
+  const lone = standingRow(result('VARYG', 'Show S01E01 1080p WEB-DL-VARYG', 1.4 * GIB, { episode: '1', lineRun: 1 }), target)
+  const pack = standingRow(result('Bird', '[Bird] Show 01-12 (1080p) [Batch]', 12 * GIB, { episode: '01-12', lineRun: 12 }), target)
+  assert.equal(standingBelowPending([lone], pack, opts), false)
+})
+
 console.log(`line coverage selftest: ${passed} passed`)

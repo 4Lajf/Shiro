@@ -4416,12 +4416,12 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   // verified-selection-v19 (`holdEveryWeaker`, v48/v61): every release ranked below an unsettled one is held, by the picker's comparator.
   const holdEveryWeaker = sizeOrdersOnly && profile?.holdEveryWeaker === true
   const rankOpts = holdEveryWeaker ? rankOptions(target, canonicalSettings) : null
-  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult)
+  const pendingRowOf = (/** @type {any} */ pickResult) => holdEveryWeaker ? rankRow(pickResult, target) : standingRow(pickResult, target)
   const weakerThanPending = (/** @type {any} */ pickResult) => sizeOrdersOnly && pendingStronger.length > 0 &&
     (holdEveryWeaker ? rankedBelowPending(pendingStronger, pendingRowOf(pickResult), rankOpts)
-      : standingBelowPending(pendingStronger, standingRow(pickResult), standingOpts))
+      : standingBelowPending(pendingStronger, standingRow(pickResult, target), standingOpts))
   const weakerThanUncounted = (/** @type {any} */ pickResult) => fallbackStands && fallback !== null && !weakerThanPending(replayedResults[fallback]) &&
-    belowUncounted(standingRow(replayedResults[fallback]), standingRow(pickResult), standingOpts)
+    belowUncounted(standingRow(replayedResults[fallback], target), standingRow(pickResult, target), standingOpts)
   // verified-selection-v20 (`healthOverSize`, v68): a proven set-aside release that clearly outranks a delivery (standing, trust,
   // health) is delivered in its place, and preferred to the smallest at the end (verifiedSelection.js `outrankingSetAside`, the one
   // definition both call). The availability reading of every replayed attempt, for what it is compared on.
