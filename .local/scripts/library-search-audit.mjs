@@ -636,7 +636,12 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // record too (`knownByEvidence`: SeaDex, Nyaa-trusted, track record, Blu-ray encoder; knownGroupEvidence.js), and a fansub is its
 // own category, standing level with known (knownGroup.js `groupCategory`). Every profile without the flag replays with the
 // record-only groups as named (`withoutKnownEvidence`).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v96'
+// v97 (the pack rule; assigned by the coordinator, owner 2026-11-03: "it could and should have done that becuase we are picking
+// only one file from the pack"): v96 where a pack holding the target is never set back for its size or span (`packHoldsTarget`):
+// only a span holding another work or season stays behind, a pack holding more than the target whose size per episode is a
+// guess counts as in band, and a phrase the parser took for the group names nobody (sortEngine.js `compareStandingOrder`,
+// knownGroup.js `groupStatedInTitle`). Every profile without the flag replays with the old span and size rules (`spanBySize`).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v97'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5785,7 +5790,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v96')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v97')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

@@ -159,6 +159,8 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v95: NZB_FALLBACK_INDEXER_VERSION,
   // v96: v95's screen; only the ranking changed.
   all_content_verified_selection_v96: NZB_FALLBACK_INDEXER_VERSION,
+  // v97: v96's screen; only the ranking changed.
+  all_content_verified_selection_v97: NZB_FALLBACK_INDEXER_VERSION,
   // v83: v77's screen with the picker and listing-verifier identity fixes.
   all_content_verified_selection_v83: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v92: v86's screen with v83's identity fixes.
