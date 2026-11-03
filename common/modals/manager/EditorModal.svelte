@@ -56,7 +56,7 @@
   <div class='d-flex mt-10'>
     <div class='details'>
       <h3 class='mb-0 font-weight-bold text-white title font-size-24 ml-20 line-height-1'>Select a Series</h3>
-      <h4 class='mb-0 text-muted title font-size-12 ml-20 line-height-1'>Click or tap the series that is currently playing.</h4>
+      <h4 class='mb-0 text-muted title font-size-12 ml-20 line-height-1'>The series that is currently playing.</h4>
     </div>
     <button type='button' class='btn btn-square ml-auto mr-20 d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-10' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>

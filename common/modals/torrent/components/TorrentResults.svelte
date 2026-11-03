@@ -1714,7 +1714,7 @@
         {#if learnedGroup}
           <div
             class='d-flex align-items-center mr-5'
-            use:hoverTip={`${groupPref?.group} is listed first. Click to reset.`}
+            use:hoverTip={`Stop listing ${groupPref?.group} first`}
           >
             <button
               type='button'
