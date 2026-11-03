@@ -1727,39 +1727,42 @@ export async function fetchFansubFollowUp (items, target, ctx) {
   return { items: found.slice(), specs, timedOut, ms: Date.now() - started }
 }
 
+/** Rows one ameNZB `anime_id` request asks for: its default page is 50, and a long show's first episode can sit past it. */
+export const AMENZB_ID_ROWS = 100
+
 /**
- * Newznab (ameNZB / aninzb) with a title escalation.
- *
- * The two indexers answer the same request very differently, and neither is wrong to
- * ask this way: ameNZB honours `anime_id` (a bogus id returns nothing, a real one
- * returns exactly that show), while aninzb ignores it outright and serves its latest
- * rows, so there `q` is the entire query. Sending one title therefore covers ameNZB
- * fully but leaves aninzb depending on whether the first spelling happens to be the one
- * the release used. Retrying with the next spelling on an empty answer fixes that for
- * whichever indexer needed it, without either being named here.
+ * ameNZB's requests for one target, in order: the show by its AniDB id, then each title spelling alone (`titleQueries`).
+ * ameNZB ignores `q` beside `anime_id` (measured 2026-11-02: five shows, identical totals with and without the title), so
+ * repeating the id with another spelling asks the same thing again; a post its uploader never filed under the id is found
+ * only by a title search without one.
+ * @param {import('./types.js').GrabTarget} target
+ * @returns {Array<{ animeId?: number, q?: string, limit?: number }>}
+ */
+export function amenzbQueries (target) {
+  const aid = Number(target?.anidbAid) || 0
+  return [...(aid > 0 ? [{ animeId: aid, limit: AMENZB_ID_ROWS }] : []), ...titleQueries(target).map((q) => ({ q }))]
+}
+
+/**
+ * Newznab (ameNZB) with a title escalation: its own id first, then each spelling alone (`amenzbQueries`), the next only on
+ * an empty answer.
  *
  * @param {'amenzb' | 'aninzb'} indexer
  * @param {import('./types.js').GrabTarget} target
  * @param {any} ctx
  */
-async function fetchNewznab (indexer, target, ctx) {
+export async function fetchNewznab (indexer, target, ctx) {
   // ameNZB Hentai cat is for genre-Hentai only — adult TV on Nyaa must not be forced here.
   const cat = ctx.nsfwMode === 'hentai' ? 'Hentai' : undefined
   // Each indexer gets its own key only.
   const apikey = indexerApiKey(ctx.usenet, indexer) || undefined
-  const queries = titleQueries(target)
+  const queries = amenzbQueries(target)
   const gap = Math.max(0, Number(ctx.requestGapMs) || 0)
 
-  for (let i = 0; i < Math.max(1, queries.length); i++) {
+  for (let i = 0; i < queries.length; i++) {
     if (i > 0 && gap) await pacingOf(ctx).sleep(gap)
     if (Number.isFinite(ctx.deadlineAt) && Date.now() >= ctx.deadlineAt) break
-    const res = await SEASONAL.searchNewznab({
-      indexer,
-      apikey,
-      animeId: target.anidbAid,
-      q: queries[i] || '',
-      cat
-    })
+    const res = await SEASONAL.searchNewznab({ indexer, apikey, ...queries[i], cat })
     if (res?.code === 100 || /error 100|IP not pinned/i.test(res?.error || '')) {
       const err = new Error(res.error || 'ameNZB API key invalid or IP not pinned')
       err.code = 100

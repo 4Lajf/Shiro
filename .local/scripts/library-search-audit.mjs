@@ -251,8 +251,14 @@ if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
 const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified,
-  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES, unknownSwarmDelivery } =
+  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES, unknownSwarmDelivery, usenetFallbackAsksIndexer } =
   await import('../../scripts/strict-usenet-fallback.mjs')
+const { createAmenzbIndexer } = await import('../../scripts/strict-usenet-indexer.mjs')
+// v84: one ameNZB client for the whole process (its pacing and the day's count are shared by every row), in a probe run only
+// (`strictAmenzbLive`, set by main); anywhere else the stage gets no client and records an unavailable search (`no_client`).
+let strictAmenzbLive = false
+let strictAmenzbIndexer = null
+const strictAmenzb = () => strictAmenzbLive ? (strictAmenzbIndexer ||= createAmenzbIndexer()) : null
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
@@ -611,6 +617,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v89 (assigned by the coordinator): v86 + v82 together.
 // v90 (combined, assigned by the coordinator): v86 with v80's file proof (an extra's own episode title in its franchise's
 // package, a film's place after its kind word; candidateInspection.js `episodeTitledFile`).
+// v84 (dead-swarm-usenet; assigned by the coordinator): v77 whose Usenet fallback, after a walk and a screen that delivered
+// nothing, asks the owner's ameNZB as the app does (the AniDB id, then each spelling alone) and screens its posts by their own
+// NZBs (scripts/strict-usenet-fallback.mjs `indexer` stage, scripts/strict-usenet-indexer.mjs: key-free receipts, daily budget).
+// v91 (assigned by the coordinator): v86 + v84's ameNZB stage. 2026-11-03.
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v87'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
@@ -5601,7 +5611,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   const fallback = walk => usenetFallback && !dry
     ? runUsenetFallback({ walk, items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, ledger, confirmExists,
       fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null,
-      screenVersion: USENET_FALLBACK_PROFILES[STRICT_AUTOGRAB_PROFILE_VERSION] })
+      screenVersion: USENET_FALLBACK_PROFILES[STRICT_AUTOGRAB_PROFILE_VERSION],
+      ...(usenetFallbackAsksIndexer(STRICT_AUTOGRAB_PROFILE_VERSION) ? { indexer: strictAmenzb() } : {}) })
     : undefined
   // A failed optional search does not prevent inspecting an existing candidate. A corrupt
   // source receipt still does; only a fully proved live delivery may settle degraded search.
@@ -8485,6 +8496,8 @@ async function assertBenchmarkNetworking () {
 async function main () {
   installTrackerAbortGuard()
   const args = parseArgs(process.argv.slice(2))
+  // v84: only a probe run asks ameNZB; selftests and the offline re-execution (`--strict-replay-probes`) never spend the account's calls.
+  strictAmenzbLive = !args.strictReplayOut && !!(args.probeAll || args.probeBatch > 0 || args.probeNext || args.probeId || args.probeIds || args.certifiedProbeIds)
   if (args.strictReplayOut) {
     if (!args.progress || !args.library) throw new Error('--strict-replay-probes needs --progress and --library')
     const raw = args.replayIds == null ? null
