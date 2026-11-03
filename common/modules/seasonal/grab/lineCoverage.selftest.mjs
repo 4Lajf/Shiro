@@ -56,6 +56,14 @@ ok('a no-name single has no line; a weekly group with every episode ties with a 
   assert.equal(order([anon, loli], { target })[0], loli)
 })
 
+ok('a no-name season pack that states no range still carries the show (Aggressive Retsuko S02)', () => {
+  const target = { format: 'ONA', episodes: 10, nextEpisode: 1 }
+  const pack = row('', 'Aggressive Retsuko (Aggretsuko) S02 [1080p HEVC 10bit] [Dual-Audio] [Multi-Subs]', 2.5 * GIB, { item: { isBatch: true } })
+  const lone = row('', 'Aggressive Retsuko S02E01 [1080p]', 0.3 * GIB, { releaseEpisode: 1 })
+  pool(target, [], [pack, lone])
+  assert.deepEqual([lineTier(pack), lineTier(lone)], [1, 0])
+})
+
 ok('a film or one-episode entry has no line: the rule is inert', () => {
   assert.equal(lineCoverageApplies({ format: 'MOVIE' }), false)
   assert.equal(lineCoverageApplies({ format: 'OVA', episodes: 1 }), false)

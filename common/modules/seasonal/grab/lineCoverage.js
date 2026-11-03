@@ -72,7 +72,9 @@ export function markLineRuns (rows, episodesByGroup, target) {
   for (const r of list) {
     if (!r || typeof r !== 'object') continue
     if (!applies) { delete r.lineRun; continue }
-    const span = Math.max(1, Number(r.episodesCovered) || 1)
+    // A pack carries several episodes even when its name states no range (`Show S02 [1080p]`, `[Batch]`).
+    const stated = Math.max(1, Number(r.episodesCovered) || 1)
+    const span = stated > 1 || r.item?.isBatch === true ? Math.max(2, stated) : 1
     const group = r.parsed?.releaseGroup || r.parseObject?.release_group || r.releaseGroup || ''
     const episode = Number(r.releaseEpisode ?? target?.nextEpisode)
     if (isNoNameGroup(group) || !Number.isFinite(episode)) { r.lineRun = span; continue }
