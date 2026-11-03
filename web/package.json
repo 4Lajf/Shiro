@@ -1,0 +1,13 @@
+{
+  "name": "web",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "Shiru's release search as a web page: the app's own list code from common, built for a static host.",
+  "scripts": {
+    "build": "cross-env NODE_ENV=production webpack --config webpack.config.cjs",
+    "dev": "cross-env NODE_ENV=development webpack serve --config webpack.config.cjs"
+  },
+  "dependencies": {
+    "common": "workspace:*"
+  }
+}

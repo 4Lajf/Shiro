@@ -1,0 +1,131 @@
+/**
+ * The AniList media fields the app asks for (`anilist.js` searches), and the title it shows for a media. Their own module so the
+ * web search (`web/`) asks AniList for the same media object and names it the same way, without importing the app's client.
+ */
+export const queryObjects = /* js */`
+id,
+idMal,
+title {
+  romaji,
+  english,
+  native,
+  userPreferred
+},
+description(asHtml: false),
+endDate {
+  year,
+  month,
+  day
+},
+startDate {
+  year,
+  month,
+  day
+},
+season,
+seasonYear,
+format,
+status,
+episodes,
+duration,
+averageScore,
+genres,
+tags {
+  name,
+  rank,
+  isGeneralSpoiler,
+  isMediaSpoiler
+},
+isFavourite,
+coverImage {
+  extraLarge,
+  medium,
+  color
+},
+source,
+countryOfOrigin,
+isAdult,
+bannerImage,
+synonyms,
+popularity,
+stats {
+  scoreDistribution {
+    score,
+    amount
+    }
+},
+nextAiringEpisode {
+  timeUntilAiring,
+  episode
+},
+trailer {
+  id,
+  site
+},
+externalLinks {
+  site,
+  type,
+  url
+},
+streamingEpisodes {
+  title,
+  thumbnail
+},
+mediaListEntry {
+  id,
+  progress,
+  repeat,
+  status,
+  customLists(asArray: true),
+  score(format: POINT_10),
+  updatedAt,
+  startedAt {
+    year,
+    month,
+    day
+  },
+  completedAt {
+    year,
+    month,
+    day
+  }
+},
+airingSchedule(page: 1, perPage: 1000) {
+  nodes {
+    episode,
+    airingAt
+  }
+},
+relations {
+  edges {
+    relationType(version:2),
+    node {
+      id,
+      type,
+      format,
+      genres,
+      isAdult,
+      seasonYear,
+      startDate { year, month, day },
+      episodes,
+      title {
+        romaji,
+        english,
+        native,
+        userPreferred
+      },
+      synonyms
+    }
+  }
+}`
+
+/**
+ * The media's display title: AniList's preferred title when signed in, else the romaji or English one by the title setting.
+ * @param {any} media @param {{ signedIn?: boolean, titleLang?: string }} [o]
+ */
+export function mediaTitle (media, { signedIn = false, titleLang } = {}) {
+  const preferredTitle = media?.title?.userPreferred
+  if (signedIn) return preferredTitle
+  if (titleLang === 'romaji') return media?.title?.romaji || preferredTitle
+  else return media?.title?.english || preferredTitle
+}

@@ -10,7 +10,7 @@ import { extensionManager } from '@/modules/extensions/manager.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
-import { dedupeResults } from './resultDedupe.js'
+import { dedupe, parseSourceResults } from '@/modules/seasonal/grab/modalList.js'
 import { cache, caches } from '@/modules/cache.js'
 import { searchShiruTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
 import { SHIRU_SOURCE_KEY, SHIRU_SOURCE_NAME, shiruSourceEnabled } from './shiruSource.js'
@@ -74,14 +74,9 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
   }
 
   return queryExtensions('torrent', options, { movie, batch }, async (results) => {
-    const deduped = dedupe(results)
+    // Deduped and parsed by the modal list's own step (`modalList.js`), which the web search runs too.
+    const deduped = await parseSourceResults(results)
     if (!deduped.length) return []
-    const parseObjects = await anitomyscript(deduped.map(r => r.title))
-    deduped.forEach((r, i) => {
-      r.parseObject = parseObjects[i]
-      // Belt-and-suspenders: re-apply from torrent title (unbracketed groups like VARYG).
-      applyInferredReleaseGroup(r.parseObject, r.title)
-    })
     // Nyaa (and most sources) already include seeder counts — don't block the UI on tracker scrape.
     // Only scrape when Auto-scrape is on and entries are missing peer data entirely.
     const missingPeers = deduped.some(e => e.seeders == null && e.leechers == null)
@@ -381,7 +376,5 @@ function createTitles (media) {
   return titles
 }
 
-/** @param {Result[]} entries */
-export function dedupe (entries) {
-  return dedupeResults(entries, (title) => AnimeResolver.cleanFileName(title))
-}
+/** Same-release rows merged: the modal list's rule (`modalList.js`), re-exported for the callers that import it from here. */
+export { dedupe }
