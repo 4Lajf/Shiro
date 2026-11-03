@@ -8,6 +8,7 @@
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
   import { page } from '@/modules/navigation.js'
+  import { cache, caches } from '@/modules/cache.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
   import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
@@ -20,6 +21,8 @@
   let searchText = ''
   let open = false
   let pinnedClosed = false
+  // On the Library page the drawer is always docked; its open/collapsed state is kept per user (GENERAL cache).
+  let libraryOpen = cache.getEntry(caches.GENERAL, 'downloadDrawerLibraryOpen') ?? true
   let showAdvanced = false
   let scanning = false
   let scanErrors = []
@@ -84,6 +87,11 @@
   }
 
   function toggleOpen () {
+    if (onLibrary) {
+      libraryOpen = !libraryOpen
+      cache.setEntry(caches.GENERAL, 'downloadDrawerLibraryOpen', libraryOpen)
+      return
+    }
     open = !open
     pinnedClosed = !open
   }
@@ -129,14 +137,15 @@
       !($stagingTorrents || []).some((t) => t.infoHash === $loadedTorrent?.infoHash)
       ? 1
       : 0)
-  // Show only while something is actively downloading — seeding alone never opens the bar.
+  // Always docked on the Library page; elsewhere only while something is actively downloading — seeding alone never opens the bar.
   $: onLibrary = $page === page.TORRENT_MANAGER
-  $: visible = activeDownloads > 0
+  $: visible = onLibrary || activeDownloads > 0
+  $: expanded = onLibrary ? libraryOpen : open
   $: downloading = activeDownloads
 </script>
 
 {#if visible}
-  <div class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded={open} class:global={!onLibrary}>
+  <div class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
     <button
       type='button'
       class='drawer-bar d-flex align-items-center w-full text-start bg-transparent border-0 px-20 py-10 flex-shrink-0'
@@ -147,12 +156,12 @@
       on:pointerleave={onBarPointerUp}
       on:pointercancel={onBarPointerUp}
     >
-      <svelte:component this={open ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
+      <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
       <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {downloading} downloading{#if seeding} &middot; {seeding} seeding{/if}
+        {#if downloading || seeding}{downloading} downloading{#if seeding} &middot; {seeding} seeding{/if}{:else}No downloads{/if}
       </span>
     </button>
-    <div class='drawer-panel' class:open aria-hidden={!open}>
+    <div class='drawer-panel' class:open={expanded} aria-hidden={!expanded}>
       <div class='drawer-panel-inner'>
         <div class='drawer-body overflow-y-auto overflow-x-hidden px-20 pb-20' bind:this={containerEl}>
           <div class='toolbar d-flex align-items-center mb-15 flex-wrap'>
@@ -271,6 +280,10 @@
     max-height: 60vh;
     opacity: 0;
     transition: opacity 0.22s ease;
+  }
+  /* Docked under the Library table: it takes its own row below the list, so cap it lower to leave the table room. */
+  .download-drawer:not(.global) .drawer-body {
+    max-height: 40vh;
   }
   .drawer-panel.open .drawer-body {
     opacity: 1;
