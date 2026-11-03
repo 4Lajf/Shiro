@@ -55,8 +55,6 @@ export const DEFAULT_SEASONAL = {
   allowUntrustedDownloads: false,
   /** Accept Nyaa remake-flagged torrents (often re-encodes / lossy). */
   allowRemake: true,
-  /** Per-host cascade timeout (ms) for torrent search / AutoGrab. */
-  hostTimeoutMs: 5000,
   resolution: '1080',
   /**
    * Download size to prefer when committing without the search modal, by per-episode band.
@@ -123,7 +121,7 @@ export const DEFAULT_SEASONAL = {
   /** Queue Shiru notifications when a grab becomes ready */
   grabNotify: true,
   /**
-   * Usenet / NZB archives (optional). When enabled, Newznab peers compete with torrents.
+   * Usenet / NZB archives (optional): the NZBs Anime Tosho posts of a release, downloaded by a provider or a client.
    * @type {{
    *   enabled: boolean,
    *   preferDelivery: 'auto' | 'torrent' | 'usenet',
@@ -131,9 +129,7 @@ export const DEFAULT_SEASONAL = {
    *   clientUrl: string,
    *   clientApiKey: string,
    *   clientUsername?: string,
-   *   category: string,
-   *   amenzbApiKey: string,
-   *   aninzb: boolean
+   *   category: string
    * }}
    */
   usenet: {
@@ -146,20 +142,10 @@ export const DEFAULT_SEASONAL = {
     clientApiKey: '',
     clientUsername: '',
     category: '',
-    // Sent to ameNZB only (grab/usenetIndexers.js), which also caps a day's use: the app counts its own and stops first.
-    amenzbApiKey: '',
-    // aniNZB is retired (it no longer answers, 2026-10-31): never asked, whatever this says. Kept so saved settings still read.
-    aninzb: false,
-    /**
-     * The user's own Newznab indexers (grab/usenetIndexers.js `userIndexers`): `{ preset?, name, baseUrl, apiKey, apiPerDay,
-     * nzbPerDay, enabled }`. Each key goes to its own https base only; each indexer's daily use is counted and stopped below its caps.
-     */
-    indexers: [],
     /**
      * NNTP account for the built-in downloader.
      *
-     * Separate from the indexers above, and easy to conflate: ameNZB and aniNZB tell us
-     * *where* an article lives, a provider is what actually serves the bytes. With no
+     * An NZB says *where* an article lives; a provider is what actually serves the bytes. With no
      * provider the built-in path cannot run at all and NZBs fall through to SABnzbd /
      * NZBGet, which is why every failure message names both routes.
      */

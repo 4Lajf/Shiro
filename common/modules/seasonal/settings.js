@@ -3,6 +3,13 @@ import { settings } from '@/modules/settings.js'
 import { DEFAULT_SEASONAL } from './defaults.js'
 
 /**
+ * Saved keys nothing reads any more, dropped quietly on load (owner 2026-11-03: "delete leftovers"): the per-host timeout of the
+ * removed cascade, and the Newznab indexers it searched (ameNZB, aniNZB, the user's own).
+ */
+const RETIRED_KEYS = ['hostTimeoutMs']
+const RETIRED_USENET_KEYS = ['amenzbApiKey', 'aninzb', 'aninzbApiKey', 'indexers']
+
+/**
  * Ensures `settings.seasonal` exists and is merged with defaults.
  * Safe to call multiple times.
  */
@@ -25,6 +32,8 @@ export function ensureSeasonalSettings () {
     }
   }
   if (merged.allowRemake == null) merged.allowRemake = true
+  for (const key of RETIRED_KEYS) delete merged[key]
+  for (const key of RETIRED_USENET_KEYS) delete merged.usenet[key]
   if (!current || JSON.stringify(current) !== JSON.stringify(merged)) {
     settings.value = { ...settings.value, seasonal: merged }
   }

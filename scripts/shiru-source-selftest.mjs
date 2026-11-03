@@ -8,6 +8,8 @@ import { fallbackNyaaQuery, sameEpisodeRows, shiruSourceEnabled, shiruSourceItem
 import { extensionPoolRow, searchCandidatePool, pastNyaaFreshWindow, NYAA_FRESH_WINDOW_MS } from '../common/modules/seasonal/grab/candidatePool.js'
 import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
 import { createNyaaExistenceChecker, INDEX_EXISTENCE_MAX_AGE_S } from '../common/modules/seasonal/grab/nyaaExistence.js'
+import { ensureSeasonalSettings } from '../common/modules/seasonal/settings.js'
+import { settings } from '@/modules/settings.js'
 
 let passed = 0
 async function ok (name, fn) {
@@ -130,6 +132,21 @@ try {
     ]) {
       const r = await run(answer)
       assert.deepEqual([r.receipt.vouchedBy, r.asked, r.receipt.verdict], [undefined, 1, 'exists'], why)
+    }
+  })
+
+  await ok('saved settings from before the removal load: the retired keys are dropped quietly, the rest kept', async () => {
+    const before = settings.value
+    try {
+      settings.value = { ...before, seasonal: { enabled: true, hostTimeoutMs: 9000, resolution: '720',
+        usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [{ name: 'X' }] } } }
+      const merged = ensureSeasonalSettings()
+      assert.equal('hostTimeoutMs' in merged, false)
+      for (const key of ['amenzbApiKey', 'aninzb', 'aninzbApiKey', 'indexers']) assert.equal(key in merged.usenet, false, key)
+      assert.deepEqual([merged.resolution, merged.usenet.enabled, merged.usenet.clientUrl], ['720', true, 'http://sab.test'])
+      assert.equal('hostTimeoutMs' in settings.value.seasonal, false, 'and saved without them')
+    } finally {
+      settings.value = before
     }
   })
 

@@ -81,7 +81,6 @@ try {
   const calls = {
     'seasonal:searchNyaa': ['Frieren', {}],
     'seasonal:searchAnimetosho': [{ eid: 271296 }],
-    'seasonal:searchNewznab': [{ infoHash: '0123456789abcdef0123456789abcdef01234567', apikey: 'selftest' }],
     'seasonal:toshoMirrors': ['https://animetosho.org/view/selftest'],
     'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']],
     'seasonal:toshoHashRecord': ['https://feed.animetosho.net/json?show=torrent&hash=0123456789abcdef0123456789abcdef01234567'],
@@ -107,7 +106,7 @@ try {
   assert.deepEqual(exists, { ok: true, status: 404, error: null }, 'the deletion check reports the status nyaa answered')
 
   // The dropped extended sources (TsukiHime, Torrentio) and the app's own searches (owner 2026-11-02) are gone the same way.
-  for (const channel of ['seasonal:searchTorrentio', 'seasonal:searchTsukihime', 'seasonal:searchNyaaTop', 'seasonal:searchNyaaFirstHit', 'seasonal:fetchNyaaRss', 'seasonal:newznabCaps']) {
+  for (const channel of ['seasonal:searchTorrentio', 'seasonal:searchTsukihime', 'seasonal:searchNyaaTop', 'seasonal:searchNyaaFirstHit', 'seasonal:fetchNyaaRss', 'seasonal:newznabCaps', 'seasonal:searchNewznab']) {
     assert.equal(electron.handlers.has(channel), false, `the removed ${channel} channel stays unregistered`)
   }
   assert.ok(!electron.requests.some(url => /torrentio|tsukihime/i.test(url)), 'nothing asks TsukiHime or Torrentio')

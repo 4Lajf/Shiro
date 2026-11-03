@@ -1,5 +1,5 @@
 <script>
-  import { X, Plus, Trash2, Pencil, Search, ArrowLeft } from 'lucide-svelte'
+  import { X, Plus, Trash2, Pencil } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { cache } from '@/modules/cache.js'
@@ -9,21 +9,9 @@
     overridesFocusId,
     overridesFocusEpisode
   } from '@/modules/seasonal/overridesPanel.js'
-  import { SEASONAL } from '@/modules/bridge.js'
-  import { parseReleaseTitle } from '@/modules/anime/anitomyParse.js'
-  import { getAniMappings } from '@/modules/anime/anime.js'
-  import { collectTitleSources, isLatinSearchable } from '@/modules/seasonal/grab/titleNormalize.js'
-  import {
-    absoluteFromMappings,
-    inferEpisodeMapping,
-    pickEpisodeRules
-  } from '@/modules/seasonal/grab/episodeMapping.js'
-  import ModalTorrentCard from '@/modals/torrent/components/TorrentCard.svelte'
-  import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
-  import ErrorCard from '@/components/cards/ErrorCard.svelte'
+  import { pickEpisodeRules } from '@/modules/seasonal/grab/episodeMapping.js'
   import { toast } from 'svelte-sonner'
   import { lastGroupFor, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
-  import { sizeToBytes } from '@/modules/seasonal/grab/rankCandidates.js'
 
   /** @type {'modal' | 'soft' | 'embedded'} soft = inside SoftModal (torrent-sized shell) */
   export let mode = 'modal'
@@ -36,7 +24,6 @@
   $: isSoftShell = mode === 'soft'
   $: isModalShell = mode === 'modal'
   $: focusId = $overridesFocusId
-  $: focusEpisode = $overridesFocusEpisode
   $: perShow = $seasonalSettings.perShow || {}
   $: rows = Object.entries(perShow)
     .map(([id, cfg]) => {
@@ -58,8 +45,6 @@
   let draftGroup = ''
   let draftAutoGrabGroup = ''
   let draftTitles = ''
-  /** Editable Nyaa query used by Find on Nyaa */
-  let draftSearchQuery = ''
   let draftEnabled = true
   let draftAllowUntrusted = false
   /** @type {'' | 'seasonal' | 'absolute' | 'offset'} */
@@ -70,62 +55,8 @@
   let focusApplied = false
   let showDetails = false
 
-  /** @type {'list' | 'edit' | 'wizard'} */
+  /** @type {'list' | 'edit'} */
   let view = 'list'
-  let wizardQuery = ''
-  let wizardBusy = false
-  /** @type {import('@/modules/seasonal/grab/types.js').NyaaItem[]} */
-  let wizardItems = []
-  let wizardSeasonEp = 1
-  /** @type {null | {
-   *   title: string,
-   *   stem: string,
-   *   group: string,
-   *   parsedEp: number,
-   *   episodeNumbering: 'seasonal' | 'absolute' | 'offset',
-   *   episodeOffset?: number
-   * }} */
-  let wizardPreview = null
-
-  /**
-   * @param {number} id
-   * @param {string[]} [titleOverrides]
-   */
-  function defaultSearchQuery (id, titleOverrides = []) {
-    if (titleOverrides?.length) return titleOverrides[0]
-    const media = cache.getMedia(id)
-    const { searchPriority } = collectTitleSources(media, { titleOverrides })
-    return searchPriority.find(isLatinSearchable) || searchPriority[0] || anilistClient.title(media) || ''
-  }
-
-  /**
-   * Map a Nyaa RSS/search hit into the shape ModalTorrentCard expects.
-   * @param {import('@/modules/seasonal/grab/types.js').NyaaItem} item
-   */
-  function nyaaToTorrentResult (item) {
-    return {
-      title: item.title,
-      link: item.link || item.nzbUrl || '',
-      hash: item.infoHash || item.guid || '',
-      seeders: item.seeders || 0,
-      size: sizeToBytes(item.size),
-      date: item.pubDate ? new Date(item.pubDate) : new Date(),
-      trusted: !!item.trusted,
-      remake: !!item.remake,
-      type: item.trusted ? 'best' : 'alt',
-      kind: item.kind === 'nzb' ? 'nzb' : 'torrent',
-      nzbUrl: item.nzbUrl,
-      parseObject: {
-        file_name: item.title,
-        release_group: item.releaseGroup || '',
-        anime_title: ''
-      },
-      source: { name: item.host === 'seadex' ? 'SeaDex' : 'Nyaa', icon: null, managed: false },
-      seadex: !!item.seadex,
-      seadexBest: !!item.seadexBest
-    }
-  }
-
 
   $: if (open && focusId != null && !focusApplied) {
     focusApplied = true
@@ -137,7 +68,6 @@
     focusApplied = false
     editingId = null
     view = 'list'
-    resetWizard()
   }
 
   function closePanel () {
@@ -150,16 +80,13 @@
     }
     editingId = null
     view = 'list'
-    resetWizard()
   }
 
   function onKeydown (e) {
     if ((mode !== 'modal' && mode !== 'soft') || !open) return
     if (e.key === 'Escape') {
       e.preventDefault()
-      if (view === 'wizard') {
-        exitWizard()
-      } else if (editingId != null) cancelEdit()
+      if (editingId != null) cancelEdit()
       else closePanel()
     }
   }
@@ -169,26 +96,11 @@
     return anilistClient.title(media) || media?.title?.romaji || media?.title?.english || `#${id}`
   }
 
-  function resetWizard () {
-    wizardQuery = ''
-    wizardBusy = false
-    wizardItems = []
-    wizardPreview = null
-  }
-
-  function exitWizard () {
-    view = 'edit'
-    wizardItems = []
-    wizardPreview = null
-    wizardBusy = false
-  }
-
   function startEdit (row) {
     editingId = row.id
     draftGroup = row.preferredGroup
     draftAutoGrabGroup = row.autoGrabGroup
     draftTitles = row.titleOverrides.join(', ')
-    draftSearchQuery = defaultSearchQuery(row.id, row.titleOverrides)
     draftEnabled = row.enabled
     draftAllowUntrusted = !!row.allowUntrusted
     draftNumbering = row.episodeNumbering || ''
@@ -203,7 +115,6 @@
     draftGroup = ''
     draftAutoGrabGroup = ''
     draftTitles = ''
-    draftSearchQuery = id != null ? defaultSearchQuery(Number(id), []) : ''
     draftEnabled = true
     draftAllowUntrusted = false
     draftNumbering = ''
@@ -218,7 +129,6 @@
     overridesFocusId.value = null
     overridesFocusEpisode.value = null
     view = 'list'
-    resetWizard()
   }
 
   /**
@@ -250,7 +160,6 @@
     // pick, so leaving it blank hands the choice back to the ranking.
     if (draftAutoGrabGroup.trim()) entry.autoGrabGroup = draftAutoGrabGroup.trim()
     if (titles.length) entry.titleOverrides = titles
-    else if (draftSearchQuery.trim()) entry.titleOverrides = [draftSearchQuery.trim()]
     if (draftNumbering === 'seasonal' || draftNumbering === 'absolute' || draftNumbering === 'offset') {
       entry.episodeNumbering = draftNumbering
     }
@@ -306,109 +215,6 @@
     }
   }
 
-  async function openWizard () {
-    const id = editingId === -1 ? Number(addIdDraft) : editingId
-    if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter a valid AniList id first')
-      return
-    }
-    if (!cache.getMedia(id)?.id) {
-      try { await cache.requestMedia(id) } catch (_) {}
-    }
-    const media = cache.getMedia(id)
-    wizardSeasonEp = focusEpisode != null && focusEpisode > 0
-      ? focusEpisode
-      : Math.max(1, Number(media?.mediaListEntry?.progress || 0) + 1)
-    const q = draftSearchQuery.trim() || defaultSearchQuery(id, draftTitles.split(',').map((s) => s.trim()).filter(Boolean))
-    draftSearchQuery = q
-    wizardQuery = q
-    wizardItems = []
-    wizardPreview = null
-    view = 'wizard'
-    await runWizardSearch()
-  }
-
-  async function runWizardSearch () {
-    const q = wizardQuery.trim()
-    if (!q) {
-      toast.error('Enter a Nyaa search')
-      return
-    }
-    draftSearchQuery = q
-    wizardBusy = true
-    wizardPreview = null
-    try {
-      // nyaa.si answers (retried with backoff in the client); no mirror ever stands in for it.
-      const res = await SEASONAL.searchNyaa(q, { trustedOnly: false })
-      if (!res?.ok) {
-        toast.error(res?.error || 'Nyaa search failed')
-        wizardItems = []
-        return
-      }
-      wizardItems = Array.isArray(res.items) ? res.items.slice(0, 40) : []
-      if (!wizardItems.length) toast.message('No Nyaa results')
-    } catch (e) {
-      toast.error(e?.message || 'Nyaa search failed')
-      wizardItems = []
-    } finally {
-      wizardBusy = false
-    }
-  }
-
-  /**
-   * @param {import('@/modules/seasonal/grab/types.js').NyaaItem} item
-   */
-  async function selectWizardItem (item) {
-    const id = editingId === -1 ? Number(addIdDraft) : editingId
-    let parsed
-    try {
-      parsed = await parseReleaseTitle(item.title)
-    } catch {
-      toast.error('Could not parse that release title')
-      return
-    }
-    const stem = String(parsed.animeTitle || '').trim()
-    const group = String(parsed.releaseGroup || '').trim()
-    const parsedEp = Number(parsed.episodeNumber)
-    if (!stem || !Number.isFinite(parsedEp)) {
-      toast.error('Could not read title / episode from that release')
-      return
-    }
-
-    let abs = null
-    try {
-      const mappings = await getAniMappings(id)
-      abs = absoluteFromMappings(mappings, wizardSeasonEp)
-    } catch (_) {}
-
-    const mapping = inferEpisodeMapping({
-      seasonEpisode: wizardSeasonEp,
-      parsedEpisode: parsedEp,
-      absoluteEpisode: abs
-    })
-
-    wizardPreview = {
-      title: item.title,
-      stem,
-      group,
-      parsedEp,
-      episodeNumbering: mapping.episodeNumbering,
-      episodeOffset: mapping.episodeOffset
-    }
-  }
-
-  function applyWizardPreview () {
-    if (!wizardPreview) return
-    draftTitles = wizardPreview.stem
-    draftSearchQuery = wizardPreview.stem
-    if (wizardPreview.group) draftGroup = wizardPreview.group
-    draftNumbering = wizardPreview.episodeNumbering
-    draftOffset = wizardPreview.episodeOffset != null ? String(wizardPreview.episodeOffset) : ''
-    showDetails = true
-    view = 'edit'
-    toast.message('Review the inferred fields, then Save')
-  }
-
   function numberingLabel (n, offset) {
     if (n === 'absolute') return 'absolute eps'
     if (n === 'offset') return `offset ${offset >= 0 ? '+' : ''}${offset}`
@@ -441,12 +247,6 @@
     if (clearGroup(editingRealId)) toast.success('Group reset')
   }
 
-  $: wizardMediaId = editingId === -1 ? Number(addIdDraft) : editingId
-  $: wizardMedia = (Number.isFinite(wizardMediaId) && wizardMediaId > 0 && cache.getMedia(wizardMediaId)) || {
-    id: wizardMediaId || 0,
-    title: { userPreferred: 'Search' },
-    coverImage: {}
-  }
 </script>
 
 <svelte:window on:keydown={onKeydown} />
@@ -548,104 +348,11 @@
           {/each}
         </div>
       {/if}
-    {:else if view === 'wizard'}
-      <div class="ov-wizard">
-        <button type="button" class="btn btn-link ov-link text-muted mb-10 d-inline-flex align-items-center" on:click={exitWizard}>
-          <ArrowLeft size="1.3rem" class="mr-5" />
-          Back
-        </button>
-        <div class="ov-editor-title font-weight-semi-bold mb-5">
-          Find on Nyaa
-        </div>
-        <div class="text-muted font-size-12 mb-10">
-          Pick a release of any episode; its title, group and numbering fill in (season ep {wizardSeasonEp}).
-        </div>
-        <div class="ov-toolbar input-group">
-          <input
-            class="form-control bg-dark"
-            type="text"
-            bind:value={wizardQuery}
-            placeholder="Nyaa search"
-            on:keydown={(e) => { if (e.key === 'Enter') runWizardSearch() }}
-          />
-          <div class="input-group-append">
-            <button
-              type="button"
-              class="btn btn-primary d-flex align-items-center justify-content-center"
-              disabled={wizardBusy}
-              on:click={runWizardSearch}
-            >
-              <Search size="1.35rem" class="mr-5" />
-              <span>{wizardBusy ? 'Searching…' : 'Search'}</span>
-            </button>
-          </div>
-        </div>
-
-        {#if wizardPreview}
-          <div class="ov-preview mb-10">
-            <div class="font-weight-semi-bold mb-5">Inferred from selection</div>
-            <div class="font-size-12 text-muted text-truncate mb-5">{wizardPreview.title}</div>
-            <div class="font-size-13">
-              Title: <strong>{wizardPreview.stem}</strong><br />
-              Group: <strong>{wizardPreview.group || '—'}</strong><br />
-              Episode: <strong>{wizardPreview.parsedEp}</strong>
-              (season {wizardSeasonEp})
-              → <strong>{numberingLabel(wizardPreview.episodeNumbering, wizardPreview.episodeOffset) || wizardPreview.episodeNumbering}</strong>
-            </div>
-            <div class="ov-actions" style="border-top: none; padding-top: 0.75rem; margin-top: 0.75rem;">
-              <button type="button" class="btn ov-btn" on:click={() => { wizardPreview = null }}>Pick another</button>
-              <button type="button" class="btn btn-primary" on:click={applyWizardPreview}>Use this</button>
-            </div>
-          </div>
-        {/if}
-
-        <div class="ov-torrent-list">
-          {#if wizardBusy}
-            {#each { length: 4 } as _}
-              <TorrentCardSk />
-            {/each}
-          {:else if !wizardItems.length}
-            <ErrorCard promise={Promise.resolve({ errors: [{ message: 'found no results' }] })} />
-          {:else}
-            {#each wizardItems as item (`nyaa:${item.infoHash || item.guid || item.title}`)}
-              {@const result = nyaaToTorrentResult(item)}
-              <ModalTorrentCard
-                {result}
-                media={wizardMedia}
-                episode={wizardSeasonEp}
-                type='default'
-                play={() => selectWizardItem(item)}
-                queue={() => selectWizardItem(item)}
-              />
-            {/each}
-          {/if}
-        </div>
-      </div>
     {:else}
       <div class="ov-editor">
         {#if editingId === -1}
           <div class="ov-editor-title font-weight-semi-bold">New search fix</div>
         {/if}
-
-        <div class="ov-field">
-          <label class="ov-field-label" for="ov-search-{editingId}">Nyaa search string</label>
-          <div class="input-group">
-            <input
-              id="ov-search-{editingId}"
-              class="form-control bg-dark"
-              type="text"
-              bind:value={draftSearchQuery}
-              placeholder="Title used when searching Nyaa"
-              on:keydown={(e) => { if (e.key === 'Enter') openWizard() }}
-            />
-            <div class="input-group-append">
-              <button type="button" class="btn ov-btn d-flex align-items-center justify-content-center text-nowrap" on:click={openWizard}>
-                <Search size="1.4rem" class="mr-5" />
-                Find on Nyaa…
-              </button>
-            </div>
-          </div>
-        </div>
 
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
@@ -860,9 +567,8 @@
   .ov-toolbar {
     margin: 1rem 0 0.85rem;
   }
-  /* The editor and the wizard's preview wear the app's dropdown panel (--tip-*), like its menus and tooltips. */
-  .ov-editor,
-  .ov-preview {
+  /* The editor wears the app's dropdown panel (--tip-*), like its menus and tooltips. */
+  .ov-editor {
     background: var(--tip-bg);
     border: var(--tip-border);
     border-radius: var(--tip-radius);
@@ -950,9 +656,6 @@
   .ov-row:hover {
     background: rgba(255, 255, 255, 0.04);
   }
-  .ov-preview {
-    padding: 0.85rem 1rem;
-  }
   .ov-learned {
     display: flex;
     align-items: center;
@@ -969,29 +672,6 @@
     margin-left: auto;
     flex-shrink: 0;
   }
-  .ov-wizard {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-  }
-  .ov-torrent-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    flex: 1;
-    min-height: 24rem;
-    overflow: visible;
-    margin: 0 -0.5rem;
-    padding: 0.25rem 0.5rem 1.5rem;
-  }
-  .ov-panel.ov-embedded .ov-torrent-list {
-    max-height: min(52vh, 40rem);
-    overflow-y: auto;
-    min-height: 0;
-  }
-  .mb-10 { margin-bottom: 0.75rem; }
-  .mr-5 { margin-right: 0.5rem; }
   .min-w-0 { min-width: 0; }
   .flex-grow-1 { flex-grow: 1; }
   .flex-shrink-0 { flex-shrink: 0; }

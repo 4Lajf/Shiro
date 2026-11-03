@@ -27,7 +27,6 @@
  * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Automatic AutoGrab of an airing show: 'last' (default) takes an untrusted
  *   torrent only after every trusted one, 'never' refuses it (per-show allowUntrusted overrides; `filters.js` untrustedPolicy)
  * @property {boolean} allowRemake
- * @property {number} [hostTimeoutMs] Per-host cascade timeout in ms
  * @property {'2160' | '1080' | '720' | '540' | '480' | ''} resolution
  * @property {'' | 'tiny' | 'mini' | 'standard' | 'huge'} [autoGrabSize] preferred download size band for unattended grabs
  * @property {SortEngineSettings} [sortEngine]
@@ -45,10 +44,7 @@
  *   clientUrl?: string,
  *   clientApiKey?: string,
  *   clientUsername?: string,
- *   category?: string,
- *   amenzbApiKey?: string,
- *   aninzb?: boolean,
- *   indexers?: Array<{ preset?: string, name?: string, baseUrl?: string, apiKey?: string, apiPerDay?: number | null, nzbPerDay?: number | null, enabled?: boolean }>
+ *   category?: string
  * }} [usenet]
  * @property {Record<number, {
  *   preferredGroup?: string,
