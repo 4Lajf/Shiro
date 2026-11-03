@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import { selectVerifiedRelease, setAsideOutranks, outrankingSetAside, healthView, trustedHashes, HEALTH_OVER_SIZE, STRONGER_SET_ASIDE,
   VERIFIED_SELECTION_VERSION } from '../common/modules/seasonal/grab/verifiedSelection.js'
 
-assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v20')
+assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v21')
 assert.deepEqual({ ...HEALTH_OVER_SIZE }, { ratio: 2, gap: 3 })
 
 globalThis.fetch = async () => { throw new Error('Offline fixture') }
