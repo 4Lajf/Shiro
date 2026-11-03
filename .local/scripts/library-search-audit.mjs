@@ -603,7 +603,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // reason and carries the `sizeSetAside` mark instead of reading `over_size_band` (`sizeSetAsideMark`). 2026-11-02.
 // v86 (assigned by the coordinator): v79 + v81 + v85 together: v85's walk (re-picks take past-count rows last, a size
 // set-aside keeps its own outcome and carries the mark) with v79's held return (verified-selection-v21). 2026-11-03.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v86'
+// v87 (assigned by the coordinator, 2026-11-03): v86 with v78's tracker retirement (anidex.moe, open.acgnxtracker.com,
+// exodus.desync.com never asked; scrapeTrackerRetirements 2).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v87'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5751,7 +5753,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v86')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v87')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

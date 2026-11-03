@@ -126,7 +126,9 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   // v85: v81's screen; a post set aside for its size keeps its own outcome and carries the mark.
   all_content_verified_selection_v85: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v86: v85's screen under v79's held return.
-  all_content_verified_selection_v86: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
+  all_content_verified_selection_v86: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
+  // v87: v86's screen; three dead scrape trackers retired.
+  all_content_verified_selection_v87: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
   version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION
