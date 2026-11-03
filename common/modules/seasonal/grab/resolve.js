@@ -1241,7 +1241,16 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
     if (Number(target.latestAired) <= 1 && abs > 0) {
       const mov = movieInstallmentFromRelease(release)
       if (mov.single != null) return mov.single === abs ? accept() : { ok: false, reason: 'wrong_episode' }
-      if (ep === abs || allowed.includes(ep)) return accept(ep)
+      if (ep === abs) return accept(ep)
+      // A numbered film's line that names no film of its own (`[Kametsu] Digimon Tri - 01` for tri. 3): the number is the film's
+      // index, as in the unnumbered branch above, so another index is another film. A line naming this film keeps its own episode.
+      // Only a work of one episode: an airing season one episode in (`Shiguang Dailiren Season 3 - 01`, index 31) is no film. A
+      // slot the catalog gives the film besides its own key (`Bungou Stray Dogs - 13` for the OVA aired as episode 13) still counts.
+      if (installmentFilm && Number(target.episodes) === 1 && !(allowed.includes(ep) && ep !== seasonEp) && !(releaseNamesInstallmentFilm(release, target.titles, abs) ||
+          releaseCarriesNativeInstallmentTitle(release, target.nativeTitles, abs) || releaseSeason === abs || uniquelyNamedFilm(release, titles))) {
+        return { ok: false, reason: 'wrong_episode' }
+      }
+      if (allowed.includes(ep)) return accept(ep)
     }
 
     // Another count of the key (ani.zip's absolute counting the specials, AniList's chain count), out before any key numbered so

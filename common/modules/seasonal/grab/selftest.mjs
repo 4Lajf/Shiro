@@ -16344,6 +16344,20 @@ await okAsync('an own title then another own title\'s closing words names the fi
   assert.equal(verifyBenchmarkCandidate({ title: '[Kaitou]_One_Piece_Movie_04_-_Dead_End_Adventure_[BD_1080p][10bit][FLAC_5.1][4F7BCD17].mkv' }, deadEnd).verdict, 'verified')
 })
 
+await okAsync('a numbered film\'s line naming no film of its own takes its number as the film\'s index', async () => {
+  // `Digimon Adventure tri. 3: Kokuhaku` (ani.zip index 3): Kametsu numbers the six films `Digimon Tri - 01..06`, and `- 01` (film 1)
+  // was accepted as episode 1 of film 3 (ranking-v2 replay, 21596).
+  const tri3 = tgt({ anilistId: 21596, title: 'Digimon Adventure tri. 3: Kokuhaku', english: 'Digimon Adventure tri. Chapter 3: Confession',
+    rawSearchTitles: ['Digimon Adventure tri. 3: Kokuhaku', 'Digimon Adventure tri. Chapter 3: Confession', 'Digimon tri. 3'],
+    titles: ['Digimon Adventure tri. 3: Kokuhaku', 'Digimon Adventure tri. Chapter 3: Confession', 'Digimon tri. 3', 'Digimon tri. Vol. 3'],
+    format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, absoluteEpisode: 3, year: 2016 })
+  assert.notEqual(await pickRefusal('[Kametsu] Digimon Tri - 01 (BD 1080p Hi10 FLAC) [FC82E2AE].mkv', tri3), null)
+  for (const title of ['[Kametsu] Digimon Tri - 03 (BD 1080p Hi10 FLAC) [00000000].mkv',
+    '[Koten_Gars] Digimon Adventure Tri - 3 - Kokuhaku (Confession) [JP.BD][Hi10][1080p][DTS-HD MA] (Dual Audio)']) {
+    assert.equal(await pickRefusal(title, tri3), null, title)
+  }
+})
+
 await okAsync('a later part searched by a name its prequel shares learns no AniDB id from AnimeTosho\'s vote', async () => {
   const original = SEASONAL.searchAnimetosho
   const s1Batch = { title: '[DBD-Raws] Record of Ragnarok 01-12', infoHash: 'e'.repeat(40), host: 'animetosho' }
