@@ -20,7 +20,6 @@ import { setTrustLevel } from '@/modules/seasonal/grab/listedTrust.js'
 import { searchModalWith } from '@/modules/seasonal/grab/modalSearch.js'
 import { listAliasOwnershipIndex } from '@/modules/seasonal/grab/aliasOwnership.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
-import { releaseIndexStatus } from '@/modules/seasonal/grab/releaseIndexSearch.js'
 import { parseSourceResults, sortModalResults } from '@/modules/seasonal/grab/modalList.js'
 import { modalResolution } from '@/modules/seasonal/grab/modalView.js'
 
@@ -118,14 +117,15 @@ function indexClient () {
 export async function episodeReleases (media, episode, o = {}) {
   const seasonal = getSeasonalSettings()
   setTrustLevel(seasonal.trustLevel)
-  indexClient()
+  const client = indexClient()
   const judged = await searchModalWith({ media, episode }, {
     settings: seasonal,
     aniMappings,
     listLedger: signedOutLedger,
     displayTitle: displayTitle(media)
   })
-  const status = releaseIndexStatus({ anilistId: media.id, nextEpisode: episode })
+  // The client's own state for the episode (the target's key: AniList id and episode).
+  const status = client?.status({ anilistId: media.id, nextEpisode: episode }) || 'off'
   const rows = await parseSourceResults(judged)
   const wantRes = modalResolution(settings.value)
   const list = sortModalResults(rows, o.sort || settings.value?.torrentSort || 'best', settings.value?.seasonal?.trustedFirst !== false, wantRes, media, null, settings.value?.seasonal)
