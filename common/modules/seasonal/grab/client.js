@@ -683,6 +683,9 @@ async function processTargetBody (target, settings, opts, stats) {
     // The walk's re-picks take last the rows whose listing states an episode past a movie's, OVA's or special's own count; nothing
     // is refused (verifiedSelection.js, pick.js `statedNumberPastCount`; benchmark profile v81).
     walkPastCountLast: true,
+    // Size never refuses (owner 2026-10-31): a release set aside for its size keeps its own attempt outcome and carries a separate
+    // mark, so no attempt record reads as a size refusal (verifiedSelection.js `applySelectedFilesSize`; benchmark profile v85).
+    sizeSetAsideMark: true,
     nzbFilesPending: true,
     usenetFileProof: true,
     nzbManifestPending: true,
