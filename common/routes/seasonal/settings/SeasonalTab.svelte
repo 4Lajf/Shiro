@@ -543,7 +543,7 @@
 
   <SettingCard
     title="Torrent Sort Engine"
-    description="How search results and AutoGrab rank releases. Simple reorders priorities, Advanced edits the weights; hold Ctrl+Alt over a result to see its score."
+    description="How search results and AutoGrab rank releases. Simple reorders priorities, Advanced edits the weights."
   >
     <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
       <div class="d-flex align-items-center" style="gap: 1rem;">
@@ -745,7 +745,7 @@
       </p>
     {/if}
 
-    <SettingCard title="Default download route" description="For a release offered as both torrent and NZB: what a click in the search downloads, and AutoGrab's pick when both rank equally. Right-click a release for the other route.">
+    <SettingCard title="Default download route" description="For a release offered as both torrent and NZB: what a click in the search downloads, and AutoGrab's pick when both rank equally.">
       <select
         class="form-control bg-dark w-200 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}

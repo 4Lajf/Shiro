@@ -625,7 +625,7 @@
   }
 
   function watchOnline () {
-    toast.message('Watch online is coming soon', { description: 'Right-click a release to download or play it.' })
+    toast.message('Watch online is coming soon')
   }
 
   let card

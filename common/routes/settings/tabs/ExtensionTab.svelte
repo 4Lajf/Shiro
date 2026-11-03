@@ -134,7 +134,7 @@
     <option value='batch'>Batch</option>
   </select>
 </SettingCard>
-<SettingCard title='Click on a Release' description='What clicking a release in the torrent search does. Right-click a release for every option.'>
+<SettingCard title='Click on a Release' description='What clicking a release in the torrent search does.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>
     <option value='play'>Play now</option>

@@ -264,22 +264,6 @@
     runEpisodeAction($settings.libraryEpRightClick || 'animeInfo', ep)
   }
 
-  const ACTION_HINT = {
-    torrentSearch: 'torrent search',
-    playOnline: 'play episode',
-    playLatest: 'play latest',
-    download: 'download episode',
-    downloadLatest: 'download latest',
-    animeInfo: 'anime info'
-  }
-
-  $: epHints = [
-    { button: 'Click', action: ACTION_HINT[$settings.libraryEpClick] || 'torrent search' },
-    { button: 'Double-click', action: ACTION_HINT[$settings.libraryEpDblClick] || 'download latest' },
-    { button: 'Middle-click', action: ACTION_HINT[$settings.libraryEpMiddleClick] || 'play latest' },
-    { button: 'Right-click', action: ACTION_HINT[$settings.libraryEpRightClick] || 'anime info' }
-  ]
-
   function viewDetails () {
     if (media) modal.open(modal.ANIME_DETAILS, media)
   }
@@ -389,11 +373,6 @@
           <div class='d-flex align-items-baseline'>
             <h4 class='m-0 font-weight-semi-bold font-size-16 text-white'>Episodes</h4>
             <span class='ep-count text-muted'>{card.watched || 0} / {totalLabel} watched</span>
-          </div>
-          <div class='ep-hint text-muted'>
-            {#each epHints as hint, i}
-              {#if i}<span class='hint-sep'> · </span>{/if}<span class='text-nowrap'>{hint.button}: {hint.action}</span>{' '}
-            {/each}
           </div>
         </div>
         <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
@@ -577,15 +556,6 @@
     margin-left: 0.8rem;
     font-size: 1.25rem;
     font-variant-numeric: tabular-nums;
-  }
-  .ep-hint {
-    margin-top: 0.3rem;
-    font-size: 1.1rem;
-    line-height: 1.4;
-    opacity: 0.8;
-  }
-  .hint-sep {
-    margin: 0 0.1rem;
   }
   .ep-list {
     gap: 0.4rem;

@@ -292,7 +292,7 @@
     <button type='button' use:click={() => { settings.customSections[settings.customSections.length] = ['New Section', [], [], [], []] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Section</span></button>
   </div>
 </SettingCard>
-<SettingCard title='Sections And Order' description="Sections and their order on the home screen, if you want more RSS feeds to show up here, create them first in the RSS feed list. Adding many multiple normal lists doesn't impact performance, but adding a lot of RSS feeds will impact app startup times. Drag/drop these sections to re-order them.">
+<SettingCard title='Sections And Order' description="Sections and their order on the home screen. Many RSS feeds slow app startup.">
   <div class='position-relative'>
     <HomeSections bind:homeSections={settings.homeSections} />
   </div>
