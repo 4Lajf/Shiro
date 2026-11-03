@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 
-const { nzbIndexerOf, nzbApiKeyFor, indexerApiKey, configuredIndexers, hashIndexers, indexerHashRows, isUsenetIndexer, USENET_INDEXER_IDS,
+const { nzbIndexerOf, nzbApiKeyFor, indexerApiKey, configuredIndexers, indexerHashRows, isUsenetIndexer, USENET_INDEXER_IDS,
   USENET_INDEXERS, stripApiKey, createIndexerBudget, nzbIdOf, indexerReportStatus, reportIndexerDownload, INDEXER_DAILY_LIMIT } =
   await import('../common/modules/seasonal/grab/usenetIndexers.js')
 const { AMENZB_BASE, parseNewznabXml, mapNewznabItem } = await import('../electron/src/main/seasonal/newznabParse.js')
@@ -28,8 +28,6 @@ const { nzbPostIdentity } = await import('../common/modules/seasonal/grab/candid
 const { screenNzbFallback, screenNzbDelivery, deadHashNzbRows, nzbDeliveryInspection } = await import('../common/modules/seasonal/grab/verifiedSelection.js')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { createNyaaExistenceChecker } = await import('../common/modules/seasonal/grab/nyaaExistence.js')
-const { searchIndexerHash } = await import('../common/modules/seasonal/grab/indexerHash.js')
-const { SEASONAL } = await import('../common/modules/bridge.js')
 const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
 
 let checks = 0
@@ -110,28 +108,11 @@ await ok('rows never keep the key: ameNZB\'s answer is decoded and every link st
   assert.equal(stripApiKey('https://x/nzb/1'), 'https://x/nzb/1')
 })
 
-await ok('aniNZB is retired: never configured, the old settings fields still read', async () => {
-  assert.equal(DEFAULT_SEASONAL.usenet.aninzb, false)
-  assert.deepEqual(configuredIndexers(DEFAULT_SEASONAL.usenet), [], 'off by default')
+await ok('aniNZB is retired and the indexer settings are gone (owner 2026-11-03); old saved fields still read', async () => {
+  for (const key of ['aninzb', 'amenzbApiKey', 'indexers']) assert.equal(key in DEFAULT_SEASONAL.usenet, false, key)
+  assert.deepEqual(configuredIndexers(DEFAULT_SEASONAL.usenet), [], 'nothing configured by default')
   assert.deepEqual(configuredIndexers({ ...usenet, aninzb: true, aninzbApiKey: 'x' }), ['amenzb'])
   assert.deepEqual(configuredIndexers({ ...usenet, amenzbApiKey: '' }), [])
-})
-
-await ok('ameNZB states no torrent hash: the app never spends its budget asking by one', async () => {
-  assert.equal(USENET_INDEXERS.amenzb.statesInfoHash, false)
-  assert.deepEqual(hashIndexers(usenet), [])
-  const calls = []
-  const original = SEASONAL.searchNewznab
-  SEASONAL.searchNewznab = async (opts) => { calls.push([opts.indexer, opts.apikey, opts.infoHash]); return { ok: true, items: [answer()] } }
-  try {
-    // Asked directly, the request carries ameNZB's own key; a daily-limit answer is no rows.
-    assert.equal((await searchIndexerHash(HASH, 'amenzb', usenet, [torrent])).rows.length, 1)
-    SEASONAL.searchNewznab = async () => ({ ok: false, code: INDEXER_DAILY_LIMIT, items: [] })
-    assert.deepEqual(await searchIndexerHash(HASH, 'amenzb', usenet, [torrent]), { ok: false, rows: [], error: 'newznab failed' })
-  } finally {
-    SEASONAL.searchNewznab = original
-  }
-  assert.deepEqual(calls, [['amenzb', 'AME-KEY', HASH]])
 })
 
 await ok('budget: counted per UTC day, refused at 9,500 API requests and 90 NZBs (caps 10,000 / 100), reset at 00:00 UTC', async () => {

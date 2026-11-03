@@ -1,8 +1,7 @@
 import { ipcMain } from 'electron'
 import { searchNyaa, nyaaViewStatus } from './nyaa.js'
 import { searchAnimetoshoByEid, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
-import { searchNewznab, fetchNzbContent, reportNzbDownload, AMENZB_BASE } from './newznab.js'
-import { normalizeIndexerBase, NEWZNAB_HOST } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
+import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
 import { nzbManifestFromXml, nzbSelectionByNames, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
@@ -72,38 +71,6 @@ export function registerSeasonalIpc (appCtx) {
     } catch (error) {
       debug('nyaaExists failed', error)
       return { ok: false, status: null, error: error?.message || String(error) }
-    }
-  })
-
-  ipcMain.handle('seasonal:searchNewznab', async (_e, opts = {}) => {
-    try {
-      // aniNZB is retired (usenetIndexers.js): it no longer answers, so it is never asked.
-      if (opts.indexer === 'aninzb') return { ok: false, error: 'aniNZB is retired', code: 'retired', items: [] }
-      // The user's own indexer (`{ id, baseUrl, limits }`): asked on its own https base only, rows filed under the one Newznab host.
-      const spec = opts.indexer && typeof opts.indexer === 'object' ? opts.indexer : null
-      const base = spec ? normalizeIndexerBase(spec.baseUrl) : AMENZB_BASE
-      if (!base) return { ok: false, error: 'indexer base URL must be https', code: 'bad_base', items: [] }
-      const items = await searchNewznab({
-        baseUrl: base,
-        apikey: opts.apikey,
-        q: opts.q,
-        infoHash: opts.infoHash,
-        animeId: spec ? undefined : opts.animeId,
-        cat: opts.cat,
-        t: opts.t,
-        limit: opts.limit,
-        host: spec ? NEWZNAB_HOST : 'amenzb',
-        ...(spec ? { indexer: { id: String(spec.id), baseUrl: base, limits: spec.limits } } : {})
-      })
-      return { ok: true, items }
-    } catch (error) {
-      debug('newznab failed', error)
-      return {
-        ok: false,
-        error: error?.message || String(error),
-        code: error?.code,
-        items: []
-      }
     }
   })
 

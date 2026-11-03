@@ -12,8 +12,7 @@ import { overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { searchCandidatePool } from './candidatePool.js'
-import { searchIndexerHash } from './indexerHash.js'
-import { hashIndexers, nzbFetchAuth } from './usenetIndexers.js'
+import { nzbFetchAuth } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup } from './groupAffinity.js'
 import { releaseLineOf } from './releaseLine.js'
@@ -41,31 +40,11 @@ const debug = Debug('ui:seasonal:grab')
 const lookupToshoHash = async (/** @type {string} */ hash) => (await SEASONAL.toshoByHash([hash]))?.rows
   ?.find((/** @type {any} */ row) => String(row?.infoHash || '').toLowerCase() === hash) ?? null
 
-/** Gap between two indexer requests of one dead-hash lookup (indexers are asked one at a time). */
-const INDEXER_LOOKUP_GAP_MS = 1000
-
 /**
- * A dead torrent's Usenet post: Anime Tosho's exact-hash record when it carries an NZB, else the first NZB one of the user's
- * indexers states for that hash (`searchIndexerHash`, the user's own key per indexer). The screen still proves every one by its
- * files (`deadHashNzbRows`, `screenNzbDelivery`).
- * @param {any} usenet `settings.usenet`
- * @param {any[]} pool the rows the torrent came in (its trust)
+ * A dead torrent's Usenet post: Anime Tosho's exact-hash record (it carries an NZB when Anime Tosho posted the files). The screen
+ * still proves every one by its files (`deadHashNzbRows`, `screenNzbDelivery`).
  */
-function deadHashLookup (usenet, pool) {
-  // Only indexers that state torrent hashes (`hashIndexers`; ameNZB does not): asking any other spends its daily budget for nothing.
-  const indexers = usenetDownloadReady(usenet) ? hashIndexers(usenet) : []
-  let asked = 0
-  return async (/** @type {string} */ hash) => {
-    const tosho = await lookupToshoHash(hash).catch(() => null)
-    if (tosho?.nzbUrl || !indexers.length) return tosho
-    for (const indexer of indexers) {
-      if (asked++) await new Promise((resolve) => setTimeout(resolve, INDEXER_LOOKUP_GAP_MS))
-      const { rows } = await searchIndexerHash(hash, indexer, usenet, pool)
-      if (rows.length) return rows[0]
-    }
-    return tosho
-  }
-}
+const deadHashLookup = () => async (/** @type {string} */ hash) => lookupToshoHash(hash).catch(() => null)
 
 /**
  * AutoGrab's deletion check: the release index's recent check of the listing first (it checks nyaa once for every app), nyaa
@@ -500,8 +479,8 @@ async function processTargetBody (target, settings, opts, stats) {
   // (`deadHashNzbRows`), and the pick runs again over the pool with them; an NZB it takes goes through the NZB screen below like
   // any other (its file list, nyaa's deletion check, trust).
   if (!pass.ok && pass.reason === 'no_seeders' && usenetDownloadReady(settings.usenet)) {
-    // Indexer posts join only because the NZB screen below reads each one's own files (`usenetFileProof`).
-    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), deadHashLookup(settings.usenet, pass.items),
+    // The NZB screen below reads each post's own files (`usenetFileProof`).
+    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), deadHashLookup(),
       { ownManifest: poolOpts.ledger.usenetFileProof === true })
     if (rows.length) {
       const items = [...pass.items, ...rows]

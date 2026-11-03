@@ -117,7 +117,6 @@ const seasonalDefaults = {
   getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: {} }),
   searchNyaa: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   searchAnimetosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
-  searchNewznab: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
   // No manifest: the NZB screen falls back to Anime Tosho's file list of the torrent the post mirrors.

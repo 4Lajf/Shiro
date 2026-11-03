@@ -14,14 +14,12 @@ import { join } from 'node:path'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import Debug from 'debug'
 import { fetchText, createTtlCache } from './http.js'
-import { parseNewznabXml, mapNewznabItem, newznabSearchUrl } from './newznabParse.js'
-import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, parseApiLimits, indexerForUrl,
+import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, indexerForUrl,
   keyedNzbUrl } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
 export { AMENZB_BASE, ANINZB_BASE } from './newznabParse.js'
 
 const debug = Debug('ui:seasonal:newznab')
-const cache = createTtlCache(5 * 60 * 1000)
 /** NZBs fetched from an indexer, by link without key: the screen's read and the enqueue cost one download. */
 const nzbCache = createTtlCache(60 * 60 * 1000, 40)
 const redact = (/** @type {any} */ text) => String(text ?? '').replace(/apikey=[^&\s"]+/gi, 'apikey=***')
@@ -41,44 +39,6 @@ function dailyLimit (/** @type {string} */ indexer, /** @type {string} */ kind) 
   // @ts-ignore
   err.code = INDEXER_DAILY_LIMIT
   return err
-}
-
-/**
- * @param {{
- *   baseUrl: string,
- *   apikey?: string,
- *   q?: string,
- *   infoHash?: string,
- *   animeId?: number,
- *   cat?: string,
- *   t?: string,
- *   limit?: number,
- *   host?: string,
- *   indexer?: { id: string, baseUrl: string, limits?: { api: number, nzb: number } }
- * }} opts
- */
-export async function searchNewznab (opts) {
-  const url = newznabSearchUrl(opts)
-  if (!url) return []
-
-  const cached = cache.get(url)
-  if (cached) return cached
-  const indexer = indexerForUrl(url, opts.indexer)
-  if (indexer && !indexerBudget.take(indexer.id, 'api', indexer.limits)) throw dailyLimit(indexer.id, 'api')
-  debug(`search ${redact(url)}`)
-  try {
-    const xml = await fetchText(url)
-    if (indexer) indexerBudget.observe(indexer.id, parseApiLimits(xml))
-    const rows = parseNewznabXml(xml)
-    const host = opts.host || 'newznab'
-    const items = rows.map((r) => ({ ...mapNewznabItem(r, host), ...(opts.indexer?.id ? { indexer: String(opts.indexer.id) } : {}) }))
-    cache.set(url, items)
-    return items
-  } catch (e) {
-    debug('search failed', redact(e?.message || e))
-    if (e?.code === 100) throw e
-    return []
-  }
 }
 
 /**

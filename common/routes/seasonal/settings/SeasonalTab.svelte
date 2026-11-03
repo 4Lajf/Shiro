@@ -11,7 +11,6 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
-  import { INDEXER_PRESETS, normalizeIndexerBase } from '@/modules/seasonal/grab/usenetIndexers.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
@@ -32,30 +31,8 @@
   $: quiet = settings.seasonal.quietHours || { start: '01:00', end: '08:00' }
   $: quietEnabled = !!settings.seasonal.quietHours
 
-  let usenetHelpOpen = false
   let usenetSetupOpen = false
   let codecInfoOpen = false
-  /** The preset the next added indexer starts from ('' = a custom Newznab indexer). */
-  let newIndexerPreset = 'nzbfinder'
-
-  /** The user's Newznab indexers (`usenet.indexers`, usenetIndexers.js `userIndexers`): each a name, an https base, a key and caps. */
-  function setIndexers (/** @type {any[]} */ list) {
-    settings.seasonal.usenet = { ...settings.seasonal.usenet, indexers: list }
-    persist()
-  }
-  function addIndexer () {
-    const preset = INDEXER_PRESETS[newIndexerPreset]
-    setIndexers([...(settings.seasonal.usenet.indexers || []), preset
-      ? { preset: newIndexerPreset, name: preset.name, baseUrl: preset.base, apiKey: '', apiPerDay: preset.limits.api, nzbPerDay: preset.limits.nzb, enabled: true }
-      : { name: '', baseUrl: '', apiKey: '', apiPerDay: 100, nzbPerDay: 5, enabled: true }])
-  }
-  function updateIndexer (/** @type {number} */ index, /** @type {any} */ patch) {
-    setIndexers((settings.seasonal.usenet.indexers || []).map((entry, i) => i === index ? { ...entry, ...patch } : entry))
-  }
-  function removeIndexer (/** @type {number} */ index) {
-    setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
-  }
-
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
     settingsStore.value = {
@@ -710,7 +687,7 @@
 
   <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
   <p class="text-muted mb-15 font-size-13">
-    Optional. When enabled, NZB indexers compete with torrents in AutoGrab. With a Usenet provider account, Shiru downloads an NZB itself over its built-in downloader; releases that need repair or extraction go to SABnzbd or NZBGet if you set one up.
+    Optional. When enabled, the NZBs Anime Tosho posts of a release compete with torrents in AutoGrab. With a Usenet provider account, Shiru downloads an NZB itself over its built-in downloader; releases that need repair or extraction go to SABnzbd or NZBGet if you set one up.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}
@@ -725,7 +702,7 @@
   {/if}
 
   {#if settings.seasonal.usenet?.enabled || usenetSetupOpen}
-    <SettingCard title="Enable Usenet" description="Schedule ameNZB in Wave A alongside SeaDex and mirrors. Requires a download client + Usenet provider.">
+    <SettingCard title="Enable Usenet" description="Requires a download client or a Usenet provider.">
       <div class="custom-switch fit-content">
         <input
           type="checkbox"
@@ -743,7 +720,7 @@
 
     {#if !settings.seasonal.usenet?.enabled}
       <p class="text-muted font-size-12 mb-15">
-        Turn on Enable Usenet below after you have a Usenet provider, SABnzbd or NZBGet, and (recommended) an ameNZB API key. Until then, torrent search can still show NZB matches under a collapsed section.
+        Turn it on once you have a Usenet provider, SABnzbd or NZBGet.
       </p>
     {/if}
 
@@ -814,68 +791,6 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="ameNZB API key" description="Required for ameNZB, and sent to ameNZB only. ameNZB allows 10,000 API requests and 100 NZB downloads a day (reset 00:00 UTC); Shiru counts its own use and stops at 9,500 and 90. Pin your API IP in ameNZB Account Settings → IP Security or searches fail with error 100.">
-      <div class="d-flex flex-column gap-10 w-full">
-        <input
-          type="password"
-          class="form-control bg-dark w-400 mw-full text-truncate"
-          placeholder="ameNZB API key"
-          value={settings.seasonal.usenet.amenzbApiKey || ''}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, amenzbApiKey: e.currentTarget.value.trim() }
-            persist()
-          }}
-        />
-        <button type="button" class="btn btn-sm btn-primary fit-content" use:click={() => { usenetHelpOpen = !usenetHelpOpen }}>
-          {usenetHelpOpen ? 'Hide' : 'How to get a key'}
-        </button>
-        {#if usenetHelpOpen}
-          <ol class="text-muted font-size-12 pl-20 mb-0">
-            <li>Register at <a href="https://amenzb.moe/register" target="_blank" rel="noreferrer">amenzb.moe/register</a> (real email + 2FA).</li>
-            <li>Profile → copy API key.</li>
-            <li>Account Settings → IP Security → pin the public IP Shiru uses.</li>
-            <li>Also configure SABnzbd/NZBGet with your Usenet provider.</li>
-          </ol>
-        {/if}
-      </div>
-    </SettingCard>
-
-    <SettingCard title="Your Usenet indexers" description="Any Newznab indexer: its API base URL (https) and your own key. Each key is sent to its own indexer only. Shiru searches each by title in its anime category, counts its own use per UTC day and stops at 95% of the API requests and 90% of the NZB downloads you set (preset values are the free tier's published caps; raise them for a paid tier).">
-      <div class="d-flex flex-column gap-10 w-full">
-        {#each settings.seasonal.usenet.indexers || [] as entry, i (i)}
-          <div class="d-flex flex-wrap align-items-center gap-5">
-            <input type="text" class="form-control bg-dark w-150" placeholder="Name" value={entry.name || ''}
-              on:change={(e) => updateIndexer(i, { name: e.currentTarget.value.trim() })} />
-            <input type="url" class="form-control bg-dark w-250" placeholder="https://indexer.example" value={entry.baseUrl || ''}
-              on:change={(e) => updateIndexer(i, { baseUrl: e.currentTarget.value.trim() })} />
-            <input type="password" class="form-control bg-dark w-200" placeholder="API key" value={entry.apiKey || ''}
-              on:change={(e) => updateIndexer(i, { apiKey: e.currentTarget.value.trim() })} />
-            <input type="number" min="0" class="form-control bg-dark w-100" title="API requests per day" value={entry.apiPerDay ?? ''}
-              on:change={(e) => updateIndexer(i, { apiPerDay: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })} />
-            <input type="number" min="0" class="form-control bg-dark w-100" title="NZB downloads per day" value={entry.nzbPerDay ?? ''}
-              on:change={(e) => updateIndexer(i, { nzbPerDay: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })} />
-            <div class="custom-switch fit-content">
-              <input type="checkbox" id="seasonal-indexer-{i}" checked={entry.enabled !== false}
-                on:change={(e) => updateIndexer(i, { enabled: e.currentTarget.checked })} />
-              <label for="seasonal-indexer-{i}">{entry.enabled !== false ? 'On' : 'Off'}</label>
-            </div>
-            <button type="button" class="btn btn-sm fit-content" use:click={() => removeIndexer(i)}>Remove</button>
-            {#if !normalizeIndexerBase(entry.baseUrl)}
-              <span class="text-danger font-size-12">The base URL must be https.</span>
-            {/if}
-          </div>
-        {/each}
-        <div class="d-flex flex-wrap align-items-center gap-5">
-          <select class="form-control bg-dark w-200" bind:value={newIndexerPreset}>
-            {#each Object.entries(INDEXER_PRESETS) as [id, preset]}
-              <option value={id}>{preset.name}</option>
-            {/each}
-            <option value="">Other (Newznab)</option>
-          </select>
-          <button type="button" class="btn btn-sm btn-primary fit-content" use:click={addIndexer}>Add indexer</button>
-        </div>
-      </div>
-    </SettingCard>
   {/if}
 
   <h5 class="mt-30 mb-10 font-weight-bold">Continue Watching</h5>

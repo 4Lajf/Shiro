@@ -1465,31 +1465,6 @@ export function preferredSearchEpisode (target) {
 }
 
 /**
- * Infer numbering from a parsed Nyaa episode vs season ep (+ optional ani.zip absolute).
- * @param {{ seasonEpisode: number, parsedEpisode: number, absoluteEpisode?: number | null }} opts
- * @returns {{ episodeNumbering: EpisodeNumbering, episodeOffset?: number }}
- */
-export function inferEpisodeMapping ({ seasonEpisode, parsedEpisode, absoluteEpisode = null }) {
-  const season = Number(seasonEpisode)
-  const parsed = Number(parsedEpisode)
-  const abs = absoluteEpisode != null ? Number(absoluteEpisode) : NaN
-
-  if (!Number.isFinite(season) || !Number.isFinite(parsed)) {
-    return { episodeNumbering: 'seasonal' }
-  }
-  if (parsed === season) {
-    return { episodeNumbering: 'seasonal' }
-  }
-  if (Number.isFinite(abs) && abs > 0 && parsed === abs) {
-    return { episodeNumbering: 'absolute' }
-  }
-  return {
-    episodeNumbering: 'offset',
-    episodeOffset: parsed - season
-  }
-}
-
-/**
  * Normalize per-show episode fields when reading/writing settings.
  * @param {any} cfg
  * @returns {PerShowEpisodeRules}
