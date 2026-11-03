@@ -34,7 +34,7 @@
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, RefreshCw, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
+  import { X, Search, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, ChevronUp, ChevronDown, RefreshCw, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -136,32 +136,6 @@
     if (!searchText?.length) return results
     return results.filter(({ title }) => matchPhrase(searchText, title, 0.4, false, true)) || []
   }
-
-  const languages = [
-    { value: 'jpn', label: 'Japanese' },
-    { value: 'eng', label: 'English' },
-    { value: 'chi', label: 'Chinese' },
-    { value: 'por', label: 'Portuguese' },
-    { value: 'spa', label: 'Spanish' },
-    { value: 'ger', label: 'German' },
-    { value: 'pol', label: 'Polish' },
-    { value: 'cze', label: 'Czech' },
-    { value: 'dan', label: 'Danish' },
-    { value: 'gre', label: 'Greek' },
-    { value: 'fin', label: 'Finnish' },
-    { value: 'fre', label: 'French' },
-    { value: 'hun', label: 'Hungarian' },
-    { value: 'ita', label: 'Italian' },
-    { value: 'kor', label: 'Korean' },
-    { value: 'dut', label: 'Dutch' },
-    { value: 'nor', label: 'Norwegian' },
-    { value: 'rum', label: 'Romanian' },
-    { value: 'rus', label: 'Russian' },
-    { value: 'slo', label: 'Slovak' },
-    { value: 'swe', label: 'Swedish' },
-    { value: 'ara', label: 'Arabic' },
-    { value: 'idn', label: 'Indonesian' }
-  ]
 
   /**
    * Clean error messages by removing extension path prefixes and getting the correct error line(s)
@@ -1219,31 +1193,6 @@
         spellcheck='false'
         data-option='search'
         placeholder='Filter, or paste a magnet link' bind:value={searchText} />
-      <div class='position-absolute right-0 h-full d-flex'>
-        <NestedDropdown direction='left' panelHeightPadding={6.5} title='Options' alignStart={true} {containerEl} items={[
-            {
-              icon: Paintbrush,
-              label: 'Auto-Scrape Results',
-              value: $settings.torrentAutoScrape ? 'On' : 'Off',
-              onSelect: () => $settings.torrentAutoScrape = !$settings.torrentAutoScrape
-            },
-            {
-              icon: ListMusic,
-              label: 'Preferred Audio',
-              value: languages.find(language => language.value === $settings.audioLanguage)?.label,
-              children: languages.map(language => ({
-                label: language.label,
-                value: language.value === $settings.audioLanguage ? '✓' : undefined,
-                valueCSS: 'text-primary font-size-18 font-weight-very-bold',
-                onSelect: () => $settings.audioLanguage = language.value
-              })),
-            }
-          ]}>
-          <button type='button' class='options h-full bg-transparent shadow-none border-0 pointer p-0 pr-10 muted d-flex align-items-center' title='Options'>
-            <EllipsisVertical size='2rem' />
-          </button>
-        </NestedDropdown>
-      </div>
     </div>
     <div class='toolbar-row d-flex flex-wrap align-items-center mt-10'>
       <div class='d-flex align-items-center flex-shrink-0'>
