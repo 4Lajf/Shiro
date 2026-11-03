@@ -1750,8 +1750,15 @@ function sourceBoundOwnInstallment (alias, target) {
 const seasonWorded = (title) => { const m = /\bseason\s*0*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/i.exec(title); return m ? Number(m[1] || m[2]) : null }
 /** A literal-alias reading of `alias` (a `targetAliases` row), bound to the source's own installment when `bound`. */
 const literalAlias = (alias, bound = false) => ({ kind: 'literal_alias', alias: alias.title, aliasKey: alias.key, ...(bound ? { sourceBoundInstallment: true } : {}) })
+const PART_NUMERALS = /** @type {Record<string, number>} */ ({ i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 })
+/**
+ * A part written in roman numerals read as its number (`Show S02 Part II` is `Show S02 Part 2`, as `canonicalTitle` reads it).
+ * @param {string} title
+ */
+const romanPartAsNumber = (title) => String(title || '')
+  .replace(/\b(part|cour)\s+(x|ix|viii|vii|vi|iv|v|iii|ii|i)\b/gi, (_, word, numeral) => `${word} ${PART_NUMERALS[numeral.toLowerCase()]}`)
 function titleEvidence (releaseTitle, target, published = null) {
-  releaseTitle = ownParenthesesOpened(sourceReleaseTypography(releaseTitle, target, false), target)
+  releaseTitle = ownParenthesesOpened(sourceReleaseTypography(romanPartAsNumber(releaseTitle), target, false), target)
   const aliases = targetAliases(target)
   const identityKey = releaseIdentityKeyForTarget(releaseTitle, target)
   // Scene film headings sometimes put an installment label between the series name and the film's own subtitle: `Series - Movie 01

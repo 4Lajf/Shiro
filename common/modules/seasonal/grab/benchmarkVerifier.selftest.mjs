@@ -1413,6 +1413,9 @@ console.log('selected extra versus related-series regressions passed')
     relatedTitles: [{ relationType: 'PREQUEL', format: 'ONA', episodes: 12, titles: ['BEASTARS FINAL SEASON Part 1', 'BEASTARS Final Season Part 1'] }] }
   assert.equal(seasonPartPriorEpisodes(beastars), 12)
   assert.equal(seasonPartPriorEpisodes({ ...beastars, title: 'BEASTARS FINAL SEASON Part 3', english: null, rawSearchTitles: ['BEASTARS FINAL SEASON Part 3'], titles: [] }), null)
+  // A part in roman numerals is that part (`S02 Part II` names Part 2), and Part I is not it.
+  assert.equal(verifyBenchmarkCandidate({ title: 'Record of Ragnarok S02 Part II 1080p NF WEB-DL' }, valkyrie).matchedAlias, 'Record of Ragnarok II Part 2')
+  assert.equal(verifyBenchmarkCandidate({ title: 'Record of Ragnarok S02 Part I 1080p NF WEB-DL' }, valkyrie).matchedAlias, null)
   // The listing verifier reads a later part's run within its season too: `S01E14-E25` is BAKI-DOU Part 2's whole run after Part 1's 13
   // (final live run, 210032: refused as wrong_episode_span); a run past it covers no key.
   const bakidou = { anilistId: 210032, title: 'BAKI-DOU Part 2', english: 'BAKI-DOU: The Invincible Samurai Part 2',
