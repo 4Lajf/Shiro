@@ -218,4 +218,18 @@ ok('a set-aside lone single never outranks a delivery that carries the show on g
   assert.equal(setAsideOutranks(otherWork, knownLone, opts), null)
 })
 
+// v86's held return (`bestHeldRelease`, walk v21): the proven release the walk delivers when it would end empty, by the picker's order.
+const { bestHeldRelease, rankRow, rankOptions } = await import('./verifiedSelection.js')
+ok('the held return delivers the release that carries the show, not a known group\'s lone single (v86)', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1, anilistId: 1 }
+  const settings = { autoGrabSize: 'standard' }
+  const live = { status: 'measured_live', seeders: 20 }
+  const pick = (group, title, size, lineRun) => ({ item: { title, size, seeders: 20, releaseGroup: group }, parsed: { releaseGroup: group, episodeNumber: '1' }, lineRun })
+  const held = (index, result) => ({ index, bytes: result.item.size, view: healthView(result, live), row: rankRow(result, target) })
+  const knownLone = pick('Erai-raws', '[Erai-raws] Show - 01 [1080p]', 1.4 * GIB, 1)
+  const namedLine = pick('Quillrip', '[Quillrip] Show - 01 [1080p]', 1.2 * GIB, 12)
+  const best = bestHeldRelease([held(0, knownLone), held(1, namedLine)], rankOptions(target, settings), { ...standingOptions(target, settings), target })
+  assert.equal(best.index, 1)
+})
+
 console.log(`line coverage selftest: ${passed} passed`)
