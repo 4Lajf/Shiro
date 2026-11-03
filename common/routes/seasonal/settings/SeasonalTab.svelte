@@ -822,7 +822,7 @@
 
   <SettingCard
     title="Fix the search"
-    description="Per-show search titles, groups and episode numbering; Find on Nyaa fills them in from a release. Also opens from a poster."
+    description="Per-show AutoGrab, group and episode numbering. Also opens from a poster."
     stacked={true}
   >
     <div class="w-full" style="max-width: 52rem;">
