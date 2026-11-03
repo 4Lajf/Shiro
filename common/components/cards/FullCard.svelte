@@ -89,24 +89,21 @@
                 </span>
             {/if}
             {#if airingWeekday}
-              <span class='badge pl-5 pr-5 font-scale-14'>
+              <span class='badge pl-5 pr-5'>
                 {airingWeekday}
               </span>
             {:else if media.season || media.seasonYear || media.startDate?.year || media.status === 'RELEASING'}
-              <span class='badge pl-5 pr-5 font-scale-14'>
+              <span class='badge pl-5 pr-5'>
                 {[media.season?.toLowerCase(), (media.seasonYear || media.startDate?.year || currentYear)].filter(s => s).join(' ')}
               </span>
             {:else if media.status === 'NOT_YET_RELEASED'}
-              <span class='badge pl-5 pr-5 font-scale-14'>
+              <span class='badge pl-5 pr-5'>
                 Not Released
               </span>
             {/if}
             {#if media.averageScore}
               {#if (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers))}
                 <span class='badge pl-5 pr-5'>{media.averageScore + '%'} Rating</span>
-              {/if}
-              {#if media.stats?.scoreDistribution && (!hasSpoiler || !['moderate', 'strict', 'hermit'].includes($settings.spoilers))}
-                <span class='badge pl-5 pr-5'>{anilistClient.reviews(media)} Reviews</span>
               {/if}
             {/if}
           </div>
@@ -169,6 +166,10 @@
   }
   .details {
     font-size: 1.3rem;
+  }
+  .details > .badge {
+    display: inline-flex;
+    align-items: center;
   }
   .details > span:not(:last-child) {
     margin-right: .2rem;
