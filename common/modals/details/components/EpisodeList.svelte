@@ -94,6 +94,8 @@
   }
 
   let requestId = 0
+  /** MyAnimeList's row for an episode (filler, title, air date) through Jikan; an outage gives null, never a failed list. */
+  const malEpisode = (episode) => Promise.resolve(episodesList.getSingleEpisode(idMal, episode)).catch(() => null)
   async function load () {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
@@ -113,7 +115,7 @@
 
     /** @type {{ zeroEpisode: object; airingAt: number; episode: number; filler?: boolean; dubAiring?: object; }[]} */
     let result = Array.from({ length: (newEpisodeCount > episodeCount ? newEpisodeCount : episodeCount) }, (_, i) => ({
-      episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: episodesList.getSingleEpisode(idMal, (i + 1)), dubAiring: dubbedEpisode(i, media)
+      episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: malEpisode((i + 1)), dubAiring: dubbedEpisode(i, media)
     }))
     let alEpisodes = result
 
@@ -122,7 +124,7 @@
       const settled = media.airingSchedule
       if (settled?.length >= newEpisodeCount) {
         alEpisodes = settled.map((episode, i) => ({
-          ...episode, airingAt: episode.airingAt, episode: episode.episode, filler: episodesList.getSingleEpisode(idMal, (i + 1)), dubAiring: dubbedEpisode(i, media)
+          ...episode, airingAt: episode.airingAt, episode: episode.episode, filler: malEpisode((i + 1)), dubAiring: dubbedEpisode(i, media)
         }))
       } else if (settled?.length) {
         const settledMap = settled.reduce((acc, { airingAt, episode }) => {
@@ -131,23 +133,23 @@
         }, {})
         alEpisodes = alEpisodes.map((episode, i) => {
           const settledData = settledMap?.[episode.episode]
-          if (settledData) return { ...episode, airingAt: settledData.airingAt ?? episode.airingAt, episode: settledData.episode ?? episode.episode, filler: episodesList.getSingleEpisode(idMal, (i + 1)), dubAiring: dubbedEpisode(i, media)}
+          if (settledData) return { ...episode, airingAt: settledData.airingAt ?? episode.airingAt, episode: settledData.episode ?? episode.episode, filler: malEpisode((i + 1)), dubAiring: dubbedEpisode(i, media)}
           return episode
         })
       }
     }
 
     if ((alEpisodes.length < episodeCount) || (!alEpisodes.length && !episodeCount)) {
-      const eps = await episodesList.getEpisodeData(idMal)
+      const eps = await episodesList.getEpisodeData(idMal).catch(() => null)
       if (cancelled()) return null
       if (eps?.length > 0) {
         const lastId = eps[eps.length - 1].episode_id
         alEpisodes = Array.from({ length: (lastId) }, (_, i) => ({
-          episode: i + 1, image: null, summary: null, rating: null, title: (lastId <= 100 ? eps.find(e => e.episode_id === (i + 1)) : episodesList.getSingleEpisode(idMal, (i + 1)))?.title, length: null, airdate: null, airingAt: (lastId <= 100 ? eps.find(e => e.episode_id === (i + 1)) : episodesList.getSingleEpisode(idMal, (i + 1)))?.aired, filler: episodesList.getSingleEpisode(idMal, (i + 1)), dubAiring: dubbedEpisode(i, media)
+          episode: i + 1, image: null, summary: null, rating: null, title: (lastId <= 100 ? eps.find(e => e.episode_id === (i + 1)) : malEpisode((i + 1)))?.title, length: null, airdate: null, airingAt: (lastId <= 100 ? eps.find(e => e.episode_id === (i + 1)) : malEpisode((i + 1)))?.aired, filler: malEpisode((i + 1)), dubAiring: dubbedEpisode(i, media)
         }))
       } else if ((media?.status === 'RELEASING' || media?.status === 'FINISHED')) {
         alEpisodes = Array.from({ length: (media?.mediaListEntry?.progress > 0 ? media?.mediaListEntry?.progress : 1) }, (_, i) => ({
-          episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: episodesList.getSingleEpisode(idMal, (i + 1)), dubAiring: dubbedEpisode(i, media)
+          episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: malEpisode((i + 1)), dubAiring: dubbedEpisode(i, media)
         }))
       }
     }
@@ -157,7 +159,7 @@
     let zeroAsFirstEpisode
     const zeroEpisode = await hasZeroEpisode(media, mappings)
     if (cancelled()) return null
-    if (zeroEpisode) alEpisodes.unshift({ episode: 0, title: zeroEpisode[0].title, airingAt: media.airingSchedule?.nodes?.find(node => node.episode === 1)?.airingAt || zeroEpisode[0].airingAt, filler: episodesList.getSingleEpisode(idMal, 0), dubAiring: dubbedEpisode(0, media)})
+    if (zeroEpisode) alEpisodes.unshift({ episode: 0, title: zeroEpisode[0].title, airingAt: media.airingSchedule?.nodes?.find(node => node.episode === 1)?.airingAt || zeroEpisode[0].airingAt, filler: malEpisode(0), dubAiring: dubbedEpisode(0, media)})
     for (const { episode, title: oldTitle, airingAt, filler, dubAiring } of alEpisodes?.length ? alEpisodes : [{ episode: 1, title: null, airingAt: null, filler: null, dubAiring: null }]) {
       if (cancelled()) return null
       const airingPromise = await airingAt
@@ -167,8 +169,9 @@
       const needsValidation = !(!specialCount || (media.episodes && media.episodes === newEpisodeCount && episodes && getEpisode(Number(episode))))
       const { image, summary, overview, rating, title: newTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
+      // A MyAnimeList (Jikan) outage costs that episode its title, never the whole list (as MediaHandler does).
       const titleSources = { row: { title: newTitle }, media, episode }
-      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: await episodesList.getSingleEpisode(idMal, episode) }) || pickEpisodeTitle([oldTitle])
+      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: await malEpisode(episode) }) || pickEpisodeTitle([oldTitle])
       lastDuration = length || duration || lastDuration
 
       // fix any weird dates when maintainers are lazy.
