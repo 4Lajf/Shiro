@@ -128,10 +128,6 @@
 <SettingCard title='Torrent Order' description='Sorts the results by the preferred order. The auto-selected torrent will still consider your Preferred Audio setting.'>
   <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.torrentSort}>
     <option value='best' selected>Best</option>
-    <option value='seeders'>Seeders</option>
-    <option value='smallest'>Smallest</option>
-    <option value='new'>Newest</option>
-    <option value='old'>Oldest</option>
     <option value='batch'>Batch</option>
   </select>
 </SettingCard>

@@ -150,12 +150,13 @@
     return cleaned.replace(/\\n/g, ' ').trim() || 'Unknown error occurred'
   }
 
+  /**
+   * Seeders, Smallest, Newest and Oldest are gone (owner 2026-11-03: "are all of this options now making sense?"). Seeders ran
+   * the Best comparator without the ladder; Smallest put a no-name small release first (size only orders comparable releases);
+   * size, date and seeder order are the Raw list's columns. A stored old value reads as Best (`settings.js`).
+   */
   const SORT_OPTIONS = [
     { value: 'best', label: 'Best' },
-    { value: 'seeders', label: 'Seeders' },
-    { value: 'smallest', label: 'Smallest' },
-    { value: 'new', label: 'Newest' },
-    { value: 'old', label: 'Oldest' },
     { value: 'batch', label: 'Batch' }
   ]
   const QUALITY_OPTIONS = [
@@ -219,14 +220,14 @@
   $: sortMenuItems = SORT_OPTIONS.map((o) => ({
     label: o.label,
     value: $settings.torrentSort === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+    valueCSS: 'text-primary font-weight-very-bold',
     close: true,
     onSelect: () => { $settings.torrentSort = o.value }
   }))
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
     label: o.label,
     value: wantRes === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+    valueCSS: 'text-primary font-weight-very-bold',
     close: true,
     onSelect: () => chooseResolution(o.value)
   }))
@@ -1222,7 +1223,7 @@
         </div>
         <div class='d-flex align-items-center pr-5 position-relative'>
           <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <NestedDropdown direction='left' panelHeightPadding={6.5} title='Sort' alignStart={true} {containerEl} items={sortMenuItems}>
+          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sortMenuItems}>
             <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
               {sortLabel}
             </button>
@@ -1230,7 +1231,7 @@
         </div>
         <div class='d-flex align-items-center position-relative'>
           <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <NestedDropdown direction='left' panelHeightPadding={6.5} title='Quality' alignStart={true} {containerEl} items={qualityMenuItems}>
+          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
             <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
               {qualityLabel}
             </button>

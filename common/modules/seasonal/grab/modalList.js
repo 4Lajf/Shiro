@@ -247,12 +247,12 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
   const visible = unmeasured.rows.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
   const ranked = [...visible].sort((a, b) => {
-    if (sort === 'best' || sort === 'seeders' || !sort) return compareModal(a, b, rank)
+    if (sort !== 'batch') return compareModal(a, b, rank)
     // Dead last, then the group the show is being watched in, then SeaDex — the same
     // gates the comparator applies above its score, called rather than restated. The
     // copy that used to live here had already drifted: it ranked SeaDex without the
     // alive gate and knew nothing about the group affinity, so two rows could order one
-    // way under "Best" and the other way under "Newest".
+    // way under "Best" and the other way under "Batch".
     const prelude = compareSortPrelude(a, b, rank)
     if (prelude) return prelude
     // Trust stays here rather than moving into the prelude. The comparator scores it
@@ -263,14 +263,8 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
       const trusted = (b.trusted ? 1 : 0) - (a.trusted ? 1 : 0)
       if (trusted) return trusted
     }
-    switch (sort) {
-      case 'smallest': return a.size - b.size
-      // Was `b.type === 'batch'`, which nothing assigned — the Batch sort did nothing at all.
-      case 'batch': return (b.batch ? 1 : 0) - (a.batch ? 1 : 0)
-      case 'new': return new Date(b.date) - new Date(a.date)
-      case 'old': return new Date(a.date) - new Date(b.date)
-      default: return compareModal(a, b, rank)
-    }
+    // Was `b.type === 'batch'`, which nothing assigned — the Batch sort did nothing at all.
+    return ((b.batch ? 1 : 0) - (a.batch ? 1 : 0)) || compareModal(a, b, rank)
   })
 
   /**
@@ -294,7 +288,7 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   // "Best Release" badge on the top sorted playable non-curated hit (matches CTRL+ALT Sum).
   // Shared with the audit probe so the two cannot disagree about which row is crowned.
   // Crowned on merit: the group last used leads `sorted` and gets its own row in front of Best (`leadRecommended`).
-  if (sort === 'best' || sort === 'seeders' || !sort) {
+  if (sort !== 'batch') {
     const merit = meritRankContext(rank)
     crownBestRelease(rank.lastPlayedGroup ? [...sorted].sort((a, b) => compareModal(a, b, merit)) : sorted)
   }
@@ -313,10 +307,10 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
    * taken in a group heads section 1 ("Recently selected"), because both order that group by
    * the line the show was taken in (`releaseLine.js`).
    *
-   * Only in the score-ordered modes. "Smallest", "Newest" and friends are explicit
-   * requests for one axis, and reordering those would ignore what the user asked for.
+   * Only under Best. "Batch" is an explicit request for packs first, and reordering it
+   * would ignore what the user asked for.
    */
-  const diversified = (sort === 'best' || !sort)
+  const diversified = sort !== 'batch'
     ? arrangeLadder(sorted, {
       // Scale the fansub section's size-band profile by this title's runtime.
       episodeMinutes: episodeMinutesForSize(media),

@@ -46,11 +46,13 @@
   export let alignStart = false
   /** @type boolean */
   export let isOpen = false
+  /** App menu sizing (rows and font like `ShowContextMenu.svelte`), and the panel only as wide as its widest row, up to `panelWidth`. */
+  export let compact = false
 
   const CARET_GAP = .375
   const CARET_HEIGHT = 1
-  const HEADER_HEIGHT = 6
   const ANIMATION_MS = 200
+  $: HEADER_HEIGHT = compact ? 3.4 : 6
 
   let isSliding = false
   let stack = []
@@ -62,6 +64,8 @@
   let headerHeight = 0
   let renderPanelHeight = panelHeight
   let renderPanelWidth = panelWidth
+  /** Widest natural row width (rem) of the levels opened so far; 0 until measured or when not `compact`. */
+  let contentWidth = 0
   let panelStyle = ''
   let caretStyle = ''
   let caretTop = false
@@ -97,11 +101,13 @@
     depth = 0
     listHeight = 0
     headerHeight = 0
+    contentWidth = 0
     isOpen = true
 
     const observer = new MutationObserver(() => {
       if (!panelEl) return
       observer.disconnect()
+      measureContentWidth(0)
       listHeight = measureListHeight(0)
       headerHeight = targetHeaderHeight(0)
       position()
@@ -146,6 +152,26 @@
   }
 
   /**
+   * In `compact` mode, widens `contentWidth` to the natural width of the level at the given stack index: the slide is laid out
+   * at `max-content` for one synchronous read, so truncated labels count at their full length.
+   *
+   * @param {number} stackIndex
+   */
+  function measureContentWidth(stackIndex) {
+    if (!compact || !trackEl) return
+    const slide = /** @type {HTMLElement | undefined} */ (trackEl.querySelectorAll(':scope > .nd-slide')[stackIndex])
+    if (!slide) return
+    const prior = slide.style.width
+    slide.style.width = 'max-content'
+    const natural = toRem(Math.ceil(slide.getBoundingClientRect().width) + 1)
+    slide.style.width = prior
+    // A list taller than the panel scrolls, and its scrollbar takes room from the rows.
+    const list = slide.querySelector('.nd-list')
+    const scrollbar = list && toRem(list.scrollHeight) > panelHeight ? 1 : 0
+    contentWidth = Math.max(contentWidth, natural + scrollbar)
+  }
+
+  /**
    * Returns the target header height for a given stack depth.
    *
    * @param {number} stackIndex
@@ -184,6 +210,7 @@
     const spaceRight = viewportWidth - triggerRect.right - CARET_HEIGHT - CARET_GAP - panelWidthPadding
     const spaceTopRaw = triggerRect.top - CARET_HEIGHT - CARET_GAP - panelHeightPadding
     const spaceBottomRaw = viewportHeight - triggerRect.bottom - CARET_HEIGHT - CARET_GAP - panelHeightPadding
+    const widthCap = contentWidth ? Math.min(panelWidth, contentWidth) : panelWidth
 
     let openLeft, openTop
     if (direction === 'left' || direction === 'right') {
@@ -192,7 +219,7 @@
       caretLeft = openLeft
 
       const sideSpace = openLeft ? spaceLeft : spaceRight
-      renderPanelWidth = Math.max(0, Math.min(panelWidth, capWidth - 2 * panelWidthPadding, sideSpace))
+      renderPanelWidth = Math.max(0, Math.min(widthCap, capWidth - 2 * panelWidthPadding, sideSpace))
 
       const maxTotalHeight = capHeight - CARET_HEIGHT - CARET_GAP - 2 * panelHeightPadding
       renderPanelHeight = Math.max(0, Math.min(listHeight, maxTotalHeight - headerHeight))
@@ -217,7 +244,7 @@
       openTop = direction === 'top' ? true : direction === 'bottom' ? false : spaceBottomRaw < spaceTopRaw
       caretVertical = true
       caretTop = openTop
-      renderPanelWidth = Math.max(0, Math.min(panelWidth, capWidth - 2 * panelWidthPadding))
+      renderPanelWidth = Math.max(0, Math.min(widthCap, capWidth - 2 * panelWidthPadding))
 
       const sideSpace = openTop ? spaceTopRaw : spaceBottomRaw
       const maxTotalHeight = Math.min(capHeight - CARET_HEIGHT - CARET_GAP - 2 * panelHeightPadding, sideSpace)
@@ -259,6 +286,10 @@
       if (!newPanel) return
       observer.disconnect()
       depth = newDepth
+      if (compact) {
+        measureContentWidth(newDepth)
+        position()
+      }
 
       animateTransition({
         fromX: -(previousDepth * renderPanelWidth),
@@ -426,14 +457,14 @@
         style={caretStyle}
         aria-hidden='true'
     />
-    <div class='nd-card w-full rounded-5 overflow-hidden mw-0 {$$restProps.class}'>
-      <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 pr-20 pl-10' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
+    <div class='nd-card w-full rounded-5 overflow-hidden mw-0 {$$restProps.class}' class:nd-compact={compact}>
+      <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
         {#if depth !== 0}
           <button class='nd-back d-flex align-items-center justify-content-center border-0 rounded-circle bg-transparent pointer flex-shrink-0 p-0' use:click={drillBack} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
-            <ChevronLeft size='2rem' strokeWidth='2.5' />
+            <ChevronLeft size={compact ? '1.6rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
-        <span class='nd-title font-size-18 font-weight-medium text-dropdown text-truncate flex-1 mw-0 ml-10' style='transform: scaleY({headerHeight / HEADER_HEIGHT}); transform-origin: center center;'>{stack[depth]?.label ?? title}</span>
+        <span class='nd-title {compact ? `ml-5` : `font-size-18 ml-10`} font-weight-medium text-dropdown text-truncate flex-1 mw-0' style='transform: scaleY({headerHeight / HEADER_HEIGHT}); transform-origin: center center;'>{stack[depth]?.label ?? title}</span>
       </div>
       <div class='nd-rule flex-shrink-0' style='opacity: {headerHeight / HEADER_HEIGHT};' />
       <div class='nd-port overflow-hidden mw-0' style='height: {listHeight > renderPanelHeight ? renderPanelHeight : listHeight}rem;'>
@@ -445,14 +476,14 @@
                   {#if item.type === 'separator'}
                     <li class='nd-separator my-5 mx-0' role='separator' />
                   {:else if item.type === 'input'}
-                    <li class='nd-item nd-item-input d-flex align-items-center justify-content-between pointer gap-10 mw-0 px-20 my-5' aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0}>
+                    <li class='nd-item nd-item-input d-flex align-items-center justify-content-between pointer gap-10 mw-0 {compact ? `` : `px-20 my-5`}' aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0}>
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
                           <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 w-20 h-20' aria-hidden='true'>
                             <svelte:component this={item.icon} size='2rem' strokeWidth='2' />
                           </span>
                         {/if}
-                        <span class='nd-label font-size-17 text-truncate mw-0' class:ml-10={!item.icon}>{item.label}</span>
+                        <span class='nd-label {compact ? `` : `font-size-17`} text-truncate mw-0' class:ml-10={!item.icon && !compact}>{item.label}</span>
                       </span>
                     <input
                       class='nd-input font-size-14 text-right text-truncate'
@@ -486,18 +517,18 @@
                     />
                     </li>
                   {:else}
-                    <li class='nd-item d-flex align-items-center justify-content-between pointer gap-10 mw-0 px-20 my-5 ' class:disabled={item.disabled} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0} use:click={() => pick(item)} on:keydown={(/** @type {KeyboardEvent} */ event) => onKey(event, item)}>
+                    <li class='nd-item d-flex align-items-center justify-content-between pointer gap-10 mw-0 {compact ? `` : `px-20 my-5`}' class:disabled={item.disabled} aria-label={item.label} role='menuitem' tabindex={panelIndex !== depth || item.disabled ? -1 : 0} use:click={() => pick(item)} on:keydown={(/** @type {KeyboardEvent} */ event) => onKey(event, item)}>
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
-                          <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 w-20 h-20' aria-hidden='true'>
-                              <svelte:component this={item.icon} size='2rem' strokeWidth='2' />
+                          <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 {compact ? `` : `w-20 h-20`}' aria-hidden='true'>
+                              <svelte:component this={item.icon} size={compact ? '1.4rem' : '2rem'} strokeWidth='2' />
                           </span>
                         {/if}
-                        <span class='nd-label font-size-17 text-dropdown text-truncate mw-0'>{item.label}</span>
+                        <span class='nd-label {compact ? `` : `font-size-17`} text-dropdown text-truncate mw-0'>{item.label}</span>
                       </span>
                       <span class='nd-item-right d-flex align-items-center flex-shrink-0'>
                         {#if item.value !== undefined}
-                          <span class='nd-value font-size-14 text-nowrap text-truncate mw-0 {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS}>{item.value}</span>
+                          <span class='nd-value {compact ? `` : `font-size-14`} text-nowrap text-truncate mw-0 {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS}>{item.value}</span>
                         {/if}
                         {#if item.children?.length}
                           <span class='nd-chevron d-flex align-items-center {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS} aria-hidden='true'>
@@ -613,6 +644,35 @@
   }
   .nd-item-right {
     gap: .8rem;
+  }
+
+  /* `compact`: the app's menu sizing (`ShowContextMenu.svelte`). */
+  .nd-compact {
+    border-radius: var(--tip-radius) !important;
+  }
+  .nd-compact .nd-list {
+    padding: .4rem 0 !important;
+  }
+  .nd-compact .nd-item {
+    height: auto;
+    padding: .55rem 1rem;
+    font-size: 1.3rem;
+  }
+  .nd-compact .nd-item-left {
+    gap: .55rem;
+  }
+  .nd-compact .nd-item-right {
+    gap: .4rem;
+  }
+  .nd-compact .nd-title {
+    font-size: 1.3rem;
+  }
+  .nd-compact .nd-back {
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+  .nd-compact .nd-separator {
+    margin: .35rem 0 !important;
   }
 
   .nd-header {

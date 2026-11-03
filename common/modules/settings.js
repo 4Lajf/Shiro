@@ -63,6 +63,9 @@ if (!initialSettings.torrentPerfDefaults) {
   initialSettings.torrentPerfDefaults = true
 }
 
+// The release search's Seeders, Smallest, Newest and Oldest orders were removed (2026-11-03); a stored one reads as Best.
+if (initialSettings.torrentSort !== 'batch') initialSettings.torrentSort = 'best'
+
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)
 
