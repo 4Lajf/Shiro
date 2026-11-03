@@ -641,7 +641,11 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // only a span holding another work or season stays behind, a pack holding more than the target whose size per episode is a
 // guess counts as in band, and a phrase the parser took for the group names nobody (sortEngine.js `compareStandingOrder`,
 // knownGroup.js `groupStatedInTitle`). Every profile without the flag replays with the old span and size rules (`spanBySize`).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v97'
+// v98 (viewing rows; assigned by the coordinator, owner answers 2026-11-03): v97 where the score adds Uncensored, Hardsub and
+// Dub only (`viewingFactors`; sortEngine.js `viewingFactorRows`, viewingFactors.js), Chapters off (weight 0), no subtitle-language
+// row. Every profile without the flag replays without the viewing rows (`withoutViewingFactors`) and its canonical settings
+// leave their weights out.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v98'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5790,7 +5794,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v97')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v98')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
