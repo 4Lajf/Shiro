@@ -94,12 +94,12 @@ setInspectionEra(null)
 const report = read('scripts/seasonal-benchmark-report.mjs')
 const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
 const withFlag = (/** @type {string} */ flag) => profiles.filter(([, , body]) => body.includes(`${flag}: true`)).map(([, name]) => name.replace('all_content_verified_selection_', ''))
-assert.deepEqual(withFlag('extraFileProof'), ['v80', 'v90', 'v93'])
-assert.deepEqual(withFlag('catalogPackSearch'), ['v82', 'v89', 'v93'])
-assert.deepEqual(withFlag('identityFixes').sort(), ['v83', 'v92', 'v93'])
+assert.deepEqual(withFlag('extraFileProof'), ['v80', 'v90', 'v93', 'v94'])
+assert.deepEqual(withFlag('catalogPackSearch'), ['v82', 'v89', 'v93', 'v94'])
+assert.deepEqual(withFlag('identityFixes').sort(), ['v83', 'v92', 'v93', 'v94'])
 assert.ok(report.includes('setInspectionEra({ extraFileProof: eraProfile?.extraFileProof === true, catalogPackSearch: eraProfile?.catalogPackSearch === true,\n' +
   '      identityFixes: eraProfile?.identityFixes === true })'))
-// The probe records under v93, which has all three.
-assert.ok(read('.local/scripts/library-search-audit.mjs').includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v93'"))
+// The probe records under v94 (v93's flags and the continuity order), which has all three.
+assert.ok(read('.local/scripts/library-search-audit.mjs').includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v94'"))
 
 console.log('inspection-era selftest: ok')
