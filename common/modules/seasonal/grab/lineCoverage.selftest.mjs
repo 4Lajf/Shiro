@@ -113,6 +113,11 @@ ok('a pack stating its episode range is sized per episode; one stating none is j
   const specials = row('AOmundson', '[AOmundson] Toradora! + Specials (2008) [BD 1080p FLAC][Dual-Audio]', 88.7 * GIB, { episodesCovered: 25 })
   const cleo = row('Cleo', '[Cleo] Toradora! [Dual Audio 10bit BD1080p][HEVC-x265]', 6.1 * GIB, { episodesCovered: 25 })
   assert.equal(compareSizeOrder(specials, cleo, { target: { format: 'TV', episodes: 25 }, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
+  // For an OVA the added OVAs are the target: `School Days + OVAs` is judged by the files it delivers, not by 12.3 GiB.
+  const ovaTarget = { format: 'OVA', episodes: 1, nextEpisode: 1 }
+  const withOvas = row('RH', '[RH] School Days + OVAs [BDRip] [1080p] [h.264] [2.0Ch FLAC]', 12.3 * GIB, { episodesCovered: 1 })
+  const tvOnly = row('Cleo', '[Cleo] School Days [N][10bit BD1080p][HEVC-x265]', 2.7 * GIB, { episodesCovered: 1 })
+  assert.equal(compareSizeOrder(withOvas, tvOnly, { target: ovaTarget, preferredSizeBand: 'standard', packHoldsTarget: true }) <= 0, true)
   // A remux of the season alone keeps its size per episode.
   const remux = row('TTGA', '[TTGA] Shigurui (BD Remux 1080p)', 57.9 * GIB, { episodesCovered: 12 })
   assert.equal(compareSizeOrder(remux, sav, { target, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
@@ -127,6 +132,10 @@ ok('a phrase the parser took for the group names nobody; a bracketed, leading or
   assert.equal(g('Magilumiere Magical Girls Inc S02E01 1080p AMZN WEB-DL MULTi DDP2.0 H 264-VARYG (Kabushikigaisha Magi-Lumiere 2nd Season)', 'VARYG'), 2)
   assert.equal(g('Hetalia World Stars - OVA01 - ENG 1080p WEB H.264 -NanDesuKa (FUNi).mkv', 'NanDesuKa'), 2)
   assert.ok(g('Pokemon the Movie - I Choose You (Nostalgia Mix) [Puto][Dual Audio 1080p][B3DD621F].mkv', 'Puto') > 0)
+  // The parser read the parenthesis; the last bracket states the group.
+  assert.ok(g('Death Note [2006] Omega Edition COMPLETE (Series+Movies+Manga+OSTs+Extras) 1080p MULTi BDRip x265 DTS-HD_MA 2.0 Kira [SEV]', 'Series+Movies+Manga+OSTs+Extras') > 0)
+  assert.equal(g('Initial D - Legend 1(1080p) - (Central Anime)[9BA56D9A].mkv', 'Central Anime'), 0, 'a CRC is not a group')
+  assert.equal(g('Some Show + OVA (Debanded Version) [1080p]', 'Debanded Version'), 0, 'a resolution is not a group')
   // A v94 or v96 replay (`spanBySize`) reads the parser's group as it did.
   assert.equal(groupStandingRank({ title: 'Fullmetal Alchemist + OVA (Debanded Version)', parseObject: { release_group: 'Debanded Version' }, spanBySize: true }), 1)
 })

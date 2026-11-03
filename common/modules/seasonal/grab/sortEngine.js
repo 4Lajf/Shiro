@@ -692,16 +692,24 @@ const STATED_FILM_COUNT = /\b(?:movies?|films?)\s*0*\d+\s*(?:-|~|–|&|to)\s*0*\
 const HOLDS_MORE = /\bS\d{1,2}\s*[+&]\s*S?\d{1,2}\b|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bcomplete\s+(?:series|collection|franchise)\b|[+&]\s*(?:movies?|films?)\b|\bmovies?\s*\d+\s*[-~–]\s*\d+/i
 
 /**
+ * OVAs, OADs or specials added to a series (`School Days + OVAs`, `Toradora! (BD Batch + OVA + Specials)`). For an OVA, special,
+ * ONA or film target that is the part it wants, so the pack holds more than the target; for a TV season it is a few extras.
+ */
+const HOLDS_EXTRAS = /[+&]\s*(?:ovas?|oads?|oavs?|specials?|extras?)\b|\(\s*(?:ovas?|oads?|specials?)\s*\)/i
+
+/**
  * Size per episode is a guess for this pack (`packHoldsTarget`): it holds more than the target (`spanExceedsTarget`, or its
- * title names more than one part) and states no count of its own, so its whole size was divided by the target's length, or by
- * nothing. A stated episode range or film count (`01 ~ 24`, `Movies 1-17`) gives a real size per episode.
+ * title names more than one part: seasons together, a complete series, films added, or for a target outside a TV series the
+ * extras added) and states no count of its own, so its whole size was divided by the target's length, or by nothing. A stated
+ * episode range or film count (`01 ~ 24`, `Movies 1-17`) gives a real size per episode.
  * @param {any} r
  * @param {any} target
  */
 function packSizeUnknownPerEpisode (r, target) {
   if (sizeMeasuresOneFile(r) || spanHoldsOtherWork(r, target)) return false
   const title = String(r?.title || '')
-  if (!spanExceedsTarget(r, target) && !HOLDS_MORE.test(title)) return false
+  const extrasTarget = isFilmTarget(target) || !['TV', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase())
+  if (!spanExceedsTarget(r, target) && !HOLDS_MORE.test(title) && !(extrasTarget && HOLDS_EXTRAS.test(title))) return false
   // A film count the title states (`Movies 1-17`, `8 Films`); a bare plural is the size guess's floor of two, not a count.
   if (isFilmTarget(target)) return !STATED_FILM_COUNT.test(title)
   const covered = Number(r?.episodesCovered) || 1

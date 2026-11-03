@@ -144,6 +144,21 @@ export function groupStatedInTitle (group, title) {
   return !!scene && foldGroupName(scene[1]) === key
 }
 
+/**
+ * The name in the title's last square bracket (a CRC skipped), when the parser's group is a phrase the title does not state as
+ * a group (`groupStatedInTitle`): `Death Note [2006] Omega Edition COMPLETE (Series+Movies+...) ... Kira [SEV]` is SEV's though
+ * the parser read the parenthesis. `''` when that bracket is a release tag, a list, a number or longer than three words.
+ * @param {string} [title]
+ */
+export function trailingBracketGroup (title) {
+  const tokens = [...String(title || '').matchAll(/\[([^[\]]+)\]/g)].map((m) => m[1].trim()).filter((t) => !/^[0-9a-f]{8}$/i.test(t))
+  const last = tokens[tokens.length - 1]
+  if (!last || last.length > 30 || /[:,&]/.test(last) || /^[\d\s.~+-]+$/.test(last)) return ''
+  const words = last.split(/[\s,._+/-]+/).filter(Boolean)
+  if (!words.length || words.length > 3 || isNoNameGroup(last) || words.some((w) => TAG_WORD.test(w) || RELEASE_TAG.test(foldGroupName(w)))) return ''
+  return last
+}
+
 /** @param {any} group */
 export function isNoNameGroup (group) {
   const key = foldGroupName(group)
@@ -195,9 +210,14 @@ export const GROUP_STANDING = Object.freeze({ known: 2, fansub: 2, named: 1, noN
  */
 export function groupStandingRank (row) {
   if (row?.legacyStanding === true) return legacyGroupStandingRank(row)
-  const group = rowReleaseGroup(row)
-  // A phrase the parser took for the group names nobody (`groupStatedInTitle`); not in a replay of v94 or v96 (`spanBySize`).
-  if (row?.spanBySize !== true && !groupStatedInTitle(group, row?.title || row?.item?.title)) return GROUP_STANDING.noName
+  let group = rowReleaseGroup(row)
+  // A phrase the parser took for the group names nobody (`groupStatedInTitle`): the title's last bracketed name stands in, or no
+  // name. Not in a replay of v94 or v96 (`spanBySize`).
+  const title = row?.title || row?.item?.title
+  if (row?.spanBySize !== true && !groupStatedInTitle(group, title)) {
+    group = trailingBracketGroup(title)
+    if (!group) return GROUP_STANDING.noName
+  }
   return GROUP_STANDING[groupCategory(group, { withoutKnownEvidence: row?.withoutKnownEvidence === true })]
 }
 
