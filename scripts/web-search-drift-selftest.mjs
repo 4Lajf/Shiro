@@ -32,13 +32,14 @@ const WEB_SRC = join(root, 'web', 'src')
 const LINE_RUN = 6
 
 /** The shared code the web must not copy: whole folders, and single files. */
+const SHIRU_SOURCE = join(COMMON, 'modules', 'extensions', 'shiruSource.js')
 const SHARED = [GRAB, join(COMMON, 'modals', 'torrent', 'components'), join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js'),
-  join(COMMON, 'modules', 'anime', 'cleanFileName.js')]
-/** What the page lists an episode with: target, index rows, identity judging, ranking, sections, card labels. */
-const REQUIRED = ['modalTarget.js', 'grabTarget.js', 'episodeMapping.js', 'titleNormalize.js', 'releaseIndexClient.js', 'releaseIndexSearch.js',
-  'modalJudge.js', 'identity.js', 'resolve.js', 'filters.js', 'pick.js', 'rankCandidates.js', 'sortEngine.js', 'variety.js', 'knownGroup.js',
-  'modalCompare.js', 'modalView.js', 'modalList.js', 'modalCard.js'].map((f) => join(GRAB, f))
-  .concat([join(COMMON, 'modals', 'torrent', 'components', 'TorrentCard.svelte'), join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js')])
+  join(COMMON, 'modules', 'anime', 'cleanFileName.js'), SHIRU_SOURCE]
+/** What the page lists an episode with: the listing step, target, index rows, identity judging, ranking, sections, card labels. */
+const REQUIRED = ['modalSearch.js', 'modalTarget.js', 'grabTarget.js', 'episodeMapping.js', 'titleNormalize.js', 'releaseIndexClient.js',
+  'releaseIndexSearch.js', 'modalJudge.js', 'identity.js', 'resolve.js', 'filters.js', 'pick.js', 'rankCandidates.js', 'sortEngine.js',
+  'variety.js', 'knownGroup.js', 'modalCompare.js', 'modalView.js', 'modalList.js', 'modalCard.js'].map((f) => join(GRAB, f))
+  .concat([SHIRU_SOURCE, join(COMMON, 'modals', 'torrent', 'components', 'TorrentCard.svelte'), join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js')])
 /** The page shell: what web/src may hold besides adapters/. */
 const SHELL = ['main.js', 'App.svelte', 'ReleaseCard.svelte', 'pipeline.js', 'webSettings.js']
 

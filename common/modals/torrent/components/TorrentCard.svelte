@@ -466,6 +466,7 @@
 <script>
   import { tick } from 'svelte'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -496,18 +497,10 @@
     try { await scrapeRow(result) } finally { checkingSeeders = false }
   }
 
-  // The ladder section that placed this row (owner C10: "badges per section with colours").
-  $: sectionLabel = type === 'error' ? '' : ladderSectionLabel(result?.ladderSection)
-  // Shown unless another chip already says it: the SeaDex chip, or Last used / Pinned.
-  $: showSection = !!sectionLabel && result?.ladderSection !== 'seadex' && !(result?.ladderSection === 'recent' && preferredHit)
-  // A group on the fansub list gets a "Fansub" chip (owner C10). Every other row says nothing: owner 2026-11-01 "do not display
-  // not a fansub, display only fansub labels when present".
-  $: groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
-  $: isFansub = type !== 'error' && !!groupName && isFansubGroup(groupName)
-  // The release's own page (nyaa, Anime Tosho): what LINKS opens even when no mirror was found (owner C12).
-  $: pageUrl = type === 'error' ? '' : releasePageUrl(result)
-  // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
-  $: packSize = type === 'error' ? null : packEpisodeSize(result, { episode, format: media?.format, mediaEpisodes: media?.episodes })
+  // What the card says about the row, and its labels: one function (`modalCard.js`) the web search's card renders too.
+  $: facts = releaseCardFacts(result, { media, episode, type, preferredHit })
+  $: ({ sectionLabel, groupName, pageUrl, packSize, seeds, seedInfo, showSeeders } = facts)
+  $: labels = releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref })
 
   export let type = 'default'
   /** Usenet can download (enabled and a download client set): only then is DIRECT offered. */
@@ -531,10 +524,6 @@
   const isSpoiler = hasSpoiler && (media?.mediaListEntry?.progress ?? 0) < episode
 
   $: errorType = type === 'error' ? (result.title?.match(/no results|no matching|none were usable|extension is not enabled/i) ? 'warning' : 'error') : ''
-  $: seeds = result?.seeders == null ? null : (Number(result.seeders) || 0)
-  $: seedInfo = seederTier(seeds)
-  // An NZB has no swarm, so no seeder badge at all (owner 2026-11-01: "NZB wont have seeders so we do not need to display that").
-  $: showSeeders = type !== 'error' && result.kind !== 'nzb' && !result.usenetUnconfigured && (!result.source?.managed || !result.source?.name?.match(/completed/i))
 
   let scorePeek = false
   let cardHovered = false
@@ -885,41 +874,11 @@
                would, the "Blu-ray" section what the Blu-ray term would, and Last used / Pinned what "Recent" would.
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
                SeaDex chip never meet on one card. -->
-          {#if reason?.badge}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn' title={reason.why || undefined}>{reason.badge}</div>
-          {/if}
-          {#if type === 'best'}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-good'>Best</div>
-          {/if}
-          <!-- The group taken last time for this show, or pinned in Fix the search: a quiet chip in the section's place (owner
-               2026-11-03: the green "LAST USED" badge beside the group sat off centre and "looks kinda ugly"). -->
-          {#if preferredHit}
-            {#if groupPref.source === 'override'}
-              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral'>Pinned</div>
-            {:else}
-              <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-neutral' title={groupPref.episode != null ? `Used for episode ${groupPref.episode}` : undefined}>Last used</div>
-            {/if}
-          {/if}
-          {#if showSection}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip section-{result.ladderSection}'>{sectionLabel}</div>
-          {/if}
-          {#if result.seadex}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip seadex-badge' class:seadex-badge-best={result.seadexBest} title={result.seadexBest ? 'SeaDex best' : 'SeaDex alt'}>{result.seadexBest ? 'Curated Best' : 'Curated Alt'}</div>
-          {/if}
-          {#if isFansub && result.ladderSection !== 'fansub'}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip kind-fansub'>Fansub</div>
-          {/if}
-          <!-- "Remake" is Nyaa's word for its uploader-declared flag: someone's re-encode of another group's release, never a
-               remake of the show. The field stays `remake`; every surface says re-encode. -->
-          {#if result.remake}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-warn'>re-encode</div>
-          {/if}
-          <!-- A BDMV / ISO / BD50 dump: listed, but not a playable episode encode, and AutoGrab will not take it. -->
-          {#if result.rawDisc}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip chip-bad' title='A full disc image, not a playable episode'>raw disc</div>
-          {/if}
+          {#each labels as label}
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title}>{label.text}</div>
+          {/each}
           {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
-            {#each orderedTerms(termObjects, { drop: result.ladderSection === 'disc' ? 'Blu-ray' : '' }) as term}
+            {#each orderedTerms(termObjects, { drop: facts.dropTerm }) as term}
               <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
             {/each}
           {/await}

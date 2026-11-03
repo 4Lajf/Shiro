@@ -5,9 +5,8 @@
  * no drift - used from the same codebase"). Only the requests the app makes through its renderer clients are made here directly,
  * with the same fields and URLs: AniList's media (`mediaQuery.js`), ani.zip's mappings, the release index's id file.
  *
- *   target   buildModalTargetWith   (modalTarget.js; the app: buildModalTarget, torrentSearch.js)
- *   rows     the index client, then releaseIndexSearchRows   (releaseIndexClient.js, releaseIndexSearch.js)
- *   judged   judgeModalResults   (modalJudge.js; the app: searchNyaaTorrentResults' buildResults)
+ *   judged   searchModalWith   (modalSearch.js: the target, the built-in Shiru source over the index, the judge; the app:
+ *            searchShiruTorrentResults, torrentSearch.js, with its own readers)
  *   parsed   parseSourceResults   (modalList.js; the app: the extension handler's step)
  *   list     sortModalResults   (modalList.js; the app: TorrentResults.svelte's sortResults)
  *
@@ -18,12 +17,10 @@ import { settings } from '@/modules/settings.js'
 import { getSeasonalSettings } from '@/modules/seasonal/settings.js'
 import { queryObjects, mediaTitle } from '@/modules/providers/anilist/mediaQuery.js'
 import { setTrustLevel } from '@/modules/seasonal/grab/listedTrust.js'
-import { buildModalTargetWith } from '@/modules/seasonal/grab/modalTarget.js'
-import { addCatalogAliases } from '@/modules/seasonal/grab/catalogAliases.js'
+import { searchModalWith } from '@/modules/seasonal/grab/modalSearch.js'
 import { listAliasOwnershipIndex } from '@/modules/seasonal/grab/aliasOwnership.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
-import { releaseIndexSearchRows, releaseIndexStatus } from '@/modules/seasonal/grab/releaseIndexSearch.js'
-import { judgeModalResults } from '@/modules/seasonal/grab/modalJudge.js'
+import { releaseIndexStatus } from '@/modules/seasonal/grab/releaseIndexSearch.js'
 import { parseSourceResults, sortModalResults } from '@/modules/seasonal/grab/modalList.js'
 import { modalResolution } from '@/modules/seasonal/grab/modalView.js'
 
@@ -103,7 +100,7 @@ export function displayTitle (media) {
   return mediaTitle(media, { signedIn: false, titleLang: settings.value?.titleLang })
 }
 
-/** Connect the release index once, as the app does at start (`connectReleaseIndex`). */
+/** Connect the release index once, as the app does at start (`connectReleaseIndex`); the built-in source reads it. */
 function indexClient () {
   return releaseIndexClient() || connectReleaseIndex({ url: settings.value?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL })
 }
@@ -112,7 +109,8 @@ function indexClient () {
  * The episode's release list, as the modal shows it under the "Best" sort.
  *
  * `status`: the index's answer for the episode ('ok', 'outage', or 'idle' when it judged nothing yet and the episode was asked for:
- * the index answers a request in about a minute).
+ * the index answers a request in about a minute). With no index rows the app's small fallback runs; its Nyaa and Anime Tosho
+ * requests go through the desktop app's main process, so on the web they answer nothing.
  * @param {any} media the AniList media (`fetchMedia`)
  * @param {number} episode
  * @param {{ sort?: string }} [o]
@@ -120,27 +118,16 @@ function indexClient () {
 export async function episodeReleases (media, episode, o = {}) {
   const seasonal = getSeasonalSettings()
   setTrustLevel(seasonal.trustLevel)
-  const { target, settings: seasonalSettings, perShow } = await buildModalTargetWith(media, episode, {}, {
+  indexClient()
+  const judged = await searchModalWith({ media, episode }, {
     settings: seasonal,
     aniMappings,
     listLedger: signedOutLedger,
     displayTitle: displayTitle(media)
   })
-  const client = indexClient()
-  if (client) await client.prefetch(target)
-  const status = releaseIndexStatus(target)
-  const items = status === 'ok' ? releaseIndexSearchRows(target) : []
-  addCatalogAliases(target)
-  const judged = await judgeModalResults(items, target, seasonalSettings, {
-    usenetOn: !!seasonalSettings.usenet?.enabled,
-    lastPlayedGroup: '',
-    lastPlayedLine: null,
-    preferredGroup: perShow.preferredGroup || '',
-    logContext: { mediaId: media.id, episode },
-    unproven: []
-  })
+  const status = releaseIndexStatus({ anilistId: media.id, nextEpisode: episode })
   const rows = await parseSourceResults(judged)
   const wantRes = modalResolution(settings.value)
   const list = sortModalResults(rows, o.sort || settings.value?.torrentSort || 'best', settings.value?.seasonal?.trustedFirst !== false, wantRes, media, null, settings.value?.seasonal)
-  return { status, target, list, wantRes }
+  return { status, list, wantRes }
 }

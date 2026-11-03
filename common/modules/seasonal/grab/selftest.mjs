@@ -10589,9 +10589,10 @@ console.log('possibly inaccurate')
     assert.deepEqual(rows[0].uncertainties, ['manifest_unproven_season_numbering'])
     assert.equal(possiblyInaccurateWhy(rows[0].rejectReason, rows[0].uncertainties), 'Its files don\'t show which episode it is.', 'plain words, no internals')
     assert.deepEqual(await judgeModalResults([], target, settings(), { usenetOn: false }), [], 'nothing recorded: nothing listed')
-    // The built-in search builds that section on an empty pool instead of returning nothing.
+    // The built-in search builds that section on an empty pool instead of returning nothing (modalSearch.js: the modal's and the
+    // web search's one listing step).
     const { readFileSync } = await import('node:fs')
-    const search = readFileSync(new URL('./torrentSearch.js', import.meta.url), 'utf8')
+    const search = readFileSync(new URL('./modalSearch.js', import.meta.url), 'utf8')
     assert.match(search, /return unproven\.length \|\| releaseIndexNameOnlyAnswers\(target\)\.length \? buildResults\(\[\]\) : \[\]/)
   })
 

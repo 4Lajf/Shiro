@@ -4,10 +4,10 @@
  *
  * For each recorded show (scripts/web-search-parity.fixture.json.gz: the release index's answer for one episode, AniList's media,
  * ani.zip's mappings, the anime-relations file), two lists are built from the same recorded answers:
- *   app  in Node, through the app's own entry points: `buildModalTarget` (torrentSearch.js, with the app's ani.zip client, its
- *        list ledger and display title), the index client and `releaseIndexSearchRows`, `judgeModalResults` with the options
- *        `searchNyaaTorrentResults` passes, the extension handler's `parseSourceResults`, and TorrentResults.svelte's sort
- *        (`sortModalResults` with the app's `settings.seasonal`). Fresh install, signed out, default settings.
+ *   app  in Node, through the app's own entry points: `searchShiruTorrentResults` (torrentSearch.js: the built-in Shiru source
+ *        with the app's ani.zip client, its list ledger and display title), the extension handler's `parseSourceResults`, and
+ *        TorrentResults.svelte's sort (`sortModalResults` with the app's `settings.seasonal`). Fresh install, signed out,
+ *        default settings.
  *   web  the built page (web/dist) in headless Chrome, every outside request answered from the recording, read from its DOM.
  * Every section (Recommended, Seeders not confirmed, Usenet, Other language, Possibly inaccurate, Unseeded) is compared row by
  * row: the release (hash), Best or not, and the ladder section. Any difference fails.
@@ -130,17 +130,15 @@ const { cacheReady } = await import('../common/modules/cache.js')
 await cacheReady()
 const { ensureSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
 ensureSeasonalSettings()
-const { buildModalTarget } = await import('../common/modules/seasonal/grab/torrentSearch.js')
+const { searchShiruTorrentResults } = await import('../common/modules/seasonal/grab/torrentSearch.js')
 const { connectReleaseIndex, RELEASE_INDEX_DEFAULT_URL } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
-const { releaseIndexSearchRows } = await import('../common/modules/seasonal/grab/releaseIndexSearch.js')
-const { addCatalogAliases } = await import('../common/modules/seasonal/grab/catalogAliases.js')
-const { judgeModalResults } = await import('../common/modules/seasonal/grab/modalJudge.js')
 const { parseSourceResults, sortModalResults } = await import('../common/modules/seasonal/grab/modalList.js')
 const { modalResolution, displayCardType } = await import('../common/modules/seasonal/grab/modalView.js')
 const { queryObjects } = await import('../common/modules/providers/anilist/mediaQuery.js')
 const { setTrustLevel } = await import('../common/modules/seasonal/grab/listedTrust.js')
 
-const client = connectReleaseIndex({ url: RELEASE_INDEX_DEFAULT_URL })
+// The app connects the index at start (client.js); the built-in source reads it.
+connectReleaseIndex({ url: RELEASE_INDEX_DEFAULT_URL })
 
 /** The media as the web page asks AniList for it (web/src/pipeline.js `fetchMedia`): the app's own field list. */
 async function mediaOf (id) {
@@ -152,19 +150,8 @@ async function mediaOf (id) {
 /** The modal's list for one episode, through the app's own entry points. */
 async function appList (media, episode) {
   setTrustLevel(settings.value.seasonal?.trustLevel)
-  // torrentSearch.js searchNyaaTorrentResults: the target, then (the cascade's index rows) and `buildResults`.
-  const { target, settings: seasonal, perShow } = await buildModalTarget(media, episode, { resolution: '' })
-  await client.prefetch(target)
-  const items = releaseIndexSearchRows(target)
-  addCatalogAliases(target)
-  const judged = await judgeModalResults(items, target, seasonal, {
-    usenetOn: !!seasonal.usenet?.enabled,
-    lastPlayedGroup: '',
-    lastPlayedLine: null,
-    preferredGroup: perShow.preferredGroup || '',
-    logContext: { mediaId: media.id, episode },
-    unproven: []
-  })
+  // The built-in Shiru source as the extension handler asks it (handler.js: `resolution: ''`, every resolution fetched).
+  const judged = await searchShiruTorrentResults({ media, episode, resolution: '' })
   // handler.js getTorrentResults' processResults, then TorrentResults.svelte's sortResults under the default sort.
   const rows = await parseSourceResults(judged)
   return sortModalResults(rows, settings.value.torrentSort || 'best', settings.value.seasonal?.trustedFirst !== false, modalResolution(settings.value), media, null, settings.value.seasonal)

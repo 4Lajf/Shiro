@@ -21,7 +21,7 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
   const seeds = result?.seeders == null ? null : (Number(result.seeders) || 0)
   return {
     sectionLabel,
-    // Shown unless another chip already says it: the SeaDex chip, or LAST USED / PINNED beside the group name.
+    // Shown unless another chip already says it: the SeaDex chip, or Last used / Pinned.
     showSection: !!sectionLabel && result?.ladderSection !== 'seadex' && !(result?.ladderSection === 'recent' && preferredHit),
     groupName,
     // A group on the fansub list gets a "Fansub" chip (owner C10). Every other row says nothing: owner 2026-11-01 "do not display
@@ -47,13 +47,22 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
  * and `crownBestRelease` re-asserts it, so Best and the Curated chip never meet on one card.
  * `cls`: the chip's class (TorrentCard.svelte's palette).
  * @param {any} result @param {ReturnType<typeof releaseCardFacts>} facts
- * @param {{ type?: string, reason?: { badge: string, why?: string } | null }} [ctx]
+ * @param {{ type?: string, reason?: { badge: string, why?: string } | null, preferredHit?: boolean,
+ *   groupPref?: { source?: string, episode?: number | null } | null }} [ctx] `preferredHit` / `groupPref`: the row's group is the
+ *   one pinned in Fix the search (`source` 'override') or the one last used for the show (`effectivePreferredGroup`).
  * @returns {Array<{ text: string, cls: string, title?: string }>}
  */
-export function releaseCardLabels (result, facts, { type = 'default', reason = null } = {}) {
+export function releaseCardLabels (result, facts, { type = 'default', reason = null, preferredHit = false, groupPref = null } = {}) {
   const out = []
   if (reason?.badge) out.push({ text: reason.badge, cls: 'chip-warn', title: reason.why || undefined })
   if (type === 'best') out.push({ text: 'Best', cls: 'chip-good' })
+  // The group taken last time for this show, or pinned in Fix the search: a quiet chip in the section's place (owner
+  // 2026-11-03: the green "LAST USED" badge beside the group sat off centre and "looks kinda ugly").
+  if (preferredHit) {
+    out.push(groupPref?.source === 'override'
+      ? { text: 'Pinned', cls: 'chip-neutral' }
+      : { text: 'Last used', cls: 'chip-neutral', title: groupPref?.episode != null ? `Used for episode ${groupPref.episode}` : undefined })
+  }
   if (facts.showSection) out.push({ text: facts.sectionLabel, cls: `section-${result.ladderSection}` })
   if (result?.seadex) out.push({ text: result.seadexBest ? 'Curated Best' : 'Curated Alt', cls: result.seadexBest ? 'seadex-badge seadex-badge-best' : 'seadex-badge', title: result.seadexBest ? 'SeaDex best' : 'SeaDex alt' })
   if (facts.isFansub && result?.ladderSection !== 'fansub') out.push({ text: 'Fansub', cls: 'kind-fansub' })
