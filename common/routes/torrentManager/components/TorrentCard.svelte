@@ -254,7 +254,7 @@
   onDestroy(() => init(false, true))
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
-  $: progressLabel = data.size && !data.missing_pieces ? `${progressPct.toFixed(1)}%` : (data.missing_pieces ? '—' : '0.0%')
+  $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
   $: statusLabel = completed
     ? (data.missing_pieces
       ? 'Missing Pieces'
@@ -270,8 +270,9 @@
           : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload
             ? 'Scanning'
             : data.name ? 'Stalled' : '—'
-  $: etaLabel = data.eta > 0 && data.progress < 1 ? eta(new Date(Date.now() + data.eta)) : '∞'
-  $: downLabel = completed ? '—' : `${fastPrettyBytes(data.downloadSpeed || 0)}/s`
+  $: fetching = !completed && (data.progress ?? 0) < 1
+  $: etaLabel = fetching && data.eta > 0 && data.eta < Infinity ? eta(new Date(Date.now() + data.eta)) : '—'
+  $: downLabel = fetching ? `${fastPrettyBytes(data.downloadSpeed || 0)}/s` : '—'
   $: upLabel = completed ? '—' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`
   $: ratioLabel = !completed && data.name
     ? `${(data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00')}`
@@ -426,65 +427,60 @@
     }
   }}
 >
-  <div class='card-top'>
-    <div class='name-block mw-0 flex-1'>
-      {#if resolvedId && $mediaCache[resolvedId]}
-        <div class='title-line font-weight-bold'>
-          {#if episodeRange || episode || episode === 0}
-            <span class='ep-badge'><Clapperboard size='1.5rem' /><span>{episodeRange || episode}</span></span>
-          {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
-            <span class='ep-badge'><Projector size='1.5rem' /></span>
-          {:else}
-            <span class='ep-badge'><Database size='1.5rem' /></span>
-          {/if}
-          <span class='title-text'>{anilistClient.title($mediaCache[resolvedId])}</span>
-          {#if canSetPriority && currentPriority !== 'normal'}
-            <span class='priority-badge' class:high={currentPriority === 'high'} class:low={currentPriority === 'low'}>
-              {currentPriority === 'high' ? 'High' : 'Low'}
-            </span>
-          {/if}
-        </div>
-      {:else if canSetPriority && currentPriority !== 'normal'}
-        <div class='title-line font-weight-bold'>
-          <span class='priority-badge' class:high={currentPriority === 'high'} class:low={currentPriority === 'low'}>
-            {currentPriority === 'high' ? 'High' : 'Low'}
-          </span>
-        </div>
+  <div class='row-line'>
+    {#if hasEpisodeList}
+      <button
+        type='button'
+        class='row-toggle'
+        aria-expanded={episodesOpen}
+        aria-label={episodesOpen ? 'Hide episodes' : 'Show episodes'}
+        use:click={() => { episodesOpen = !episodesOpen }}
+      >
+        <svelte:component this={episodesOpen ? ChevronDown : ChevronRight} size='1.4rem' />
+      </button>
+    {:else}
+      <span class='row-toggle-spacer'></span>
+    {/if}
+    {#if resolvedId && $mediaCache[resolvedId]}
+      {#if episodeRange || episode || episode === 0}
+        <span class='ep-badge'><Clapperboard size='1.3rem' /><span>{episodeRange || episode}</span></span>
+      {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
+        <span class='ep-badge'><Projector size='1.3rem' /></span>
+      {:else}
+        <span class='ep-badge'><Database size='1.3rem' /></span>
       {/if}
-      <div class='file-line text-muted' title={data.name && AnimeResolver.cleanFileName(data.name)}>
-        {(data.name && AnimeResolver.cleanFileName(data.name)) || '—'}
-      </div>
-    </div>
-
+    {/if}
+    <span class='row-name'>
+      {#if resolvedId && $mediaCache[resolvedId]}
+        <span class='title-text'>{anilistClient.title($mediaCache[resolvedId])}</span>
+        {#if data.name}<span class='file-text'>{AnimeResolver.cleanFileName(data.name)}</span>{/if}
+      {:else}
+        <span class='title-text'>{(data.name && AnimeResolver.cleanFileName(data.name)) || '—'}</span>
+      {/if}
+    </span>
+    {#if canSetPriority && currentPriority !== 'normal'}
+      <span class='priority-badge' class:high={currentPriority === 'high'} class:low={currentPriority === 'low'}>
+        {currentPriority === 'high' ? 'High' : 'Low'}
+      </span>
+    {/if}
+    <span class='row-track'>
+      <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
+    </span>
+    <span class='row-stat pct'>{progressLabel}</span>
+    <span class='row-stat status'>{statusLabel}</span>
+    <span class='row-stat speed'>{downLabel}</span>
+    <span class='row-stat eta'>{etaLabel}</span>
     <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} on:click|stopPropagation>
       <NestedDropdown title='Options' direction='left' alignStart={true} panelWidth={22} panelHeightPadding={6} {containerEl} bind:isOpen={viewOptions} items={menuItems}>
         <span class='menu-btn' title='Options'>
-          <EllipsisVertical size='1.8rem' />
+          <EllipsisVertical size='1.6rem' />
         </span>
       </NestedDropdown>
     </div>
   </div>
 
-  <div class='progress-block'>
-    <div class='progress-track'>
-      <div class='progress-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></div>
-    </div>
-  </div>
-
-  {#if hasEpisodeList}
-    <div class='episode-block' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
-      <button
-        type='button'
-        class='episode-toggle'
-        aria-expanded={episodesOpen}
-        use:click={() => { episodesOpen = !episodesOpen }}
-      >
-        <svelte:component this={episodesOpen ? ChevronDown : ChevronRight} size='1.4rem' class='flex-shrink-0' />
-        <span class='episode-count'>{summary.head}</span>
-        {#if summary.skipped}
-          <span class='episode-skipped text-muted'>{summary.skipped}</span>
-        {/if}
-      </button>
+  {#if wholePackFallback || (!completed && data.selectionVetoed)}
+    <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
       {#if wholePackFallback}
         <p class='episode-warning'>
           {#if completed}
@@ -502,105 +498,83 @@
           {/if}
         </p>
       {/if}
-      {#if episodesOpen}
-        <ul class='episode-list'>
-          {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
-            <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
-              <span class='episode-name'>{epLabel(row)}</span>
-              <span class='episode-size text-muted'>{row.size ? fastPrettyBytes(row.size) : '—'}</span>
-              <span class='episode-track'>
-                <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
-              </span>
-              <!-- `done` is the client's own per-file flag. The bar beside it is derived from
-                   piece completion over the file's byte range, and pieces straddle file
-                   boundaries — good enough to watch, never good enough to call it finished. -->
-              <span class='episode-pct text-muted'>
-                {#if !row.wanted}skipped{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
-              </span>
-              {#if row.fileHash && resolvedId}
-                <button
-                  type='button'
-                  class='episode-play'
-                  title='Play this episode'
-                  aria-label={`Play ${epLabel(row)}`}
-                  use:click={() => playRow(row)}
-                >
-                  <Play size='1.4rem' />
-                </button>
-              {:else}
-                <span class='episode-drop-spacer'></span>
-              {/if}
-              {#if row.fileHash && resolvedId}
-                <button
-                  type='button'
-                  class='episode-fix'
-                  title='Change episode'
-                  aria-label={`Change which episode ${epLabel(row)} is`}
-                  use:click={() => fixEpisode(row)}
-                >
-                  <PencilLine size='1.4rem' />
-                </button>
-              {:else}
-                <span class='episode-drop-spacer'></span>
-              {/if}
-              {#if row.wanted && !completed && row.index != null}
-                <button
-                  type='button'
-                  class='episode-drop'
-                  title='Stop downloading this episode'
-                  aria-label={`Stop downloading ${epLabel(row)}`}
-                  use:click={() => dropRow(row)}
-                >
-                  <X size='1.4rem' />
-                </button>
-              {:else}
-                <span class='episode-drop-spacer'></span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
     </div>
   {/if}
 
-  <div class='stats-row'>
-    <div class='stat'>
-      <span class='stat-label'>Progress</span>
-      <span class='stat-value'>{progressLabel}</span>
-      <span class='stat-sub text-muted'>{statusLabel}</span>
+  {#if hasEpisodeList && episodesOpen}
+    <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
+      <div class='episode-summary'>
+        <span>{summary.head}</span>
+        {#if summary.skipped}
+          <span class='text-muted'>{summary.skipped}</span>
+        {/if}
+      </div>
+      <ul class='episode-list'>
+        {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
+          <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
+            <span class='episode-name'>{epLabel(row)}</span>
+            <span class='episode-size text-muted'>{row.size ? fastPrettyBytes(row.size) : '—'}</span>
+            <span class='episode-track'>
+              <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
+            </span>
+            <!-- `done` is the client's own per-file flag. The bar beside it is derived from
+                 piece completion over the file's byte range, and pieces straddle file
+                 boundaries — good enough to watch, never good enough to call it finished. -->
+            <span class='episode-pct text-muted'>
+              {#if !row.wanted}skipped{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
+            </span>
+            {#if row.fileHash && resolvedId}
+              <button
+                type='button'
+                class='episode-play'
+                title='Play this episode'
+                aria-label={`Play ${epLabel(row)}`}
+                use:click={() => playRow(row)}
+              >
+                <Play size='1.4rem' />
+              </button>
+            {:else}
+              <span class='episode-drop-spacer'></span>
+            {/if}
+            {#if row.fileHash && resolvedId}
+              <button
+                type='button'
+                class='episode-fix'
+                title='Change episode'
+                aria-label={`Change which episode ${epLabel(row)} is`}
+                use:click={() => fixEpisode(row)}
+              >
+                <PencilLine size='1.4rem' />
+              </button>
+            {:else}
+              <span class='episode-drop-spacer'></span>
+            {/if}
+            {#if row.wanted && !completed && row.index != null}
+              <button
+                type='button'
+                class='episode-drop'
+                title='Stop downloading this episode'
+                aria-label={`Stop downloading ${epLabel(row)}`}
+                use:click={() => dropRow(row)}
+              >
+                <X size='1.4rem' />
+              </button>
+            {:else}
+              <span class='episode-drop-spacer'></span>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     </div>
-    <div class='stat'>
-      <span class='stat-label'>Down</span>
-      <span class='stat-value'>{downLabel}</span>
-    </div>
-    <div class='stat'>
-      <span class='stat-label'>ETA</span>
-      <span class='stat-value'>{etaLabel}</span>
-    </div>
-  </div>
+  {/if}
 
   {#if showAdvanced}
-    <div class='advanced-row'>
-      <div class='stat'>
-        <span class='stat-label'>Size</span>
-        <span class='stat-value sm'>{sizeLabel}</span>
-      </div>
-      <div class='stat'>
-        <span class='stat-label'>Ratio</span>
-        <span class='stat-value sm'>{ratioLabel}<span class='text-muted'> {data.name && !completed ? ratioType(data.ratio || 0, data.progress) : ''}</span></span>
-      </div>
-      <div class='stat'>
-        <span class='stat-label'>Up</span>
-        <span class='stat-value sm'>{upLabel}</span>
-      </div>
-      <div class='stat'>
-        <span class='stat-label'>Seeders</span>
-        <span class='stat-value sm'>{completed ? '—' : `${data.numSeeders || 0}`}<span class='text-muted'>{completed ? '' : ` (${data.totalSeeders || 0})`}</span></span>
-      </div>
-      <div class='stat'>
-        <span class='stat-label'>Leechers</span>
-        <span class='stat-value sm'>{completed ? '—' : `${data.numLeechers || 0}`}<span class='text-muted'>{completed ? '' : ` (${data.numPeers || 0})`}</span></span>
-      </div>
+    <div class='row-advanced'>
+      <span><span class='adv-label'>Size</span> {sizeLabel}</span>
+      <span><span class='adv-label'>Ratio</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label'> {ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
+      <span><span class='adv-label'>Up</span> {upLabel}</span>
+      <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label'> ({data.totalSeeders || 0})</span>{/if}</span>
+      <span><span class='adv-label'>Leechers</span> {completed ? '—' : `${data.numLeechers || 0}`}{#if !completed}<span class='adv-label'> ({data.numPeers || 0})</span>{/if}</span>
     </div>
   {/if}
 </div>
@@ -644,43 +618,88 @@
   .torrent-card {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-    padding: 1.1rem 1.2rem;
-    margin-bottom: 0.65rem;
-    border-radius: 0.55rem;
-    border: 0.1rem solid rgba(255, 255, 255, 0.08);
-    background: rgba(0, 0, 0, 0.22);
+    padding: 0 0.6rem;
+    margin-bottom: 0.15rem;
+    border-radius: 0.45rem;
     color: inherit;
     text-align: left;
     width: 100%;
-    transform: translateY(0) scale(1);
-    transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    transition: background 0.15s ease;
   }
   .torrent-card.option:hover {
-    background: rgba(255, 255, 255, 0.04);
-    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
   }
   .torrent-card:active:not(.not-reactive),
   .torrent-card.pressed:not(.not-reactive) {
-    transform: translateY(0.12rem) scale(0.985) !important;
-    filter: brightness(0.88) contrast(1.05) !important;
-    box-shadow: inset 0 0.15rem 0.6rem rgba(0, 0, 0, 0.28) !important;
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.09);
   }
   .torrent-card.current {
     background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.22);
+  }
+  .row-line {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    min-height: 4rem;
+    font-size: 1.3rem;
+  }
+  .row-toggle,
+  .row-toggle-spacer {
+    flex-shrink: 0;
+    width: 2rem;
+    height: 2rem;
+  }
+  .row-toggle {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.5);
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .row-toggle:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+  }
+  .row-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title-text {
+    font-weight: 600;
+    color: #fff;
+  }
+  .file-text {
+    margin-left: 0.6rem;
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .ep-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-shrink: 0;
+    padding: 0.1rem 0.4rem;
+    border-radius: 0.3rem;
+    background: hsla(var(--primary-color-hsl, 350, 80%, 50%), 0.22);
+    font-size: 1.15rem;
+    font-weight: 700;
   }
   .priority-badge {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    padding: 0.15rem 0.4rem;
+    padding: 0.1rem 0.4rem;
     border-radius: 0.3rem;
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-size: 1.1rem;
+    font-weight: 600;
   }
   .priority-badge.high {
     background: hsla(145, 55%, 40%, 0.28);
@@ -690,45 +709,50 @@
     background: hsla(30, 40%, 40%, 0.28);
     color: #e0c090;
   }
-  .card-top {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-  }
-  .name-block {
-    min-width: 0;
-  }
-  .title-line {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    font-size: 1.4rem;
-    line-height: 1.3;
-    color: #fff;
-  }
-  .title-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ep-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
+  .row-track {
     flex-shrink: 0;
-    padding: 0.2rem 0.45rem;
-    border-radius: 0.3rem;
-    background: hsla(var(--primary-color-hsl, 350, 80%, 50%), 0.22);
-    font-size: 1.15rem;
-    font-weight: 700;
+    width: 9rem;
+    height: 0.4rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
   }
-  .file-line {
-    margin-top: 0.25rem;
-    font-size: 1.2rem;
+  .row-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: #5eb0ef;
+    transition: width 0.2s ease;
+  }
+  .row-fill.done {
+    background: #4caf7a;
+  }
+  .row-fill.paused {
+    background: #9a9aa3;
+  }
+  .row-stat {
+    flex-shrink: 0;
+    color: rgba(255, 255, 255, 0.55);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .row-stat.pct {
+    width: 5rem;
+    text-align: right;
+    color: rgba(255, 255, 255, 0.8);
+  }
+  .row-stat.status {
+    width: 9rem;
+  }
+  .row-stat.speed {
+    width: 8rem;
+    text-align: right;
+  }
+  .row-stat.eta {
+    width: 8.5rem;
+    text-align: right;
   }
   .menu-slot {
     flex-shrink: 0;
@@ -736,64 +760,38 @@
   .menu-btn {
     display: grid;
     place-items: center;
-    width: 2.8rem;
-    height: 2.8rem;
+    width: 2.6rem;
+    height: 2.6rem;
     border-radius: 0.4rem;
-    color: rgba(255, 255, 255, 0.55);
+    color: rgba(255, 255, 255, 0.5);
   }
   .menu-btn:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.08);
     color: #fff;
   }
-  .progress-block {
-    width: 100%;
-  }
-  .progress-track {
-    width: 100%;
-    height: 0.65rem;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    overflow: hidden;
-    box-shadow: inset 0 0 0 0.1rem rgba(255, 255, 255, 0.05);
-  }
-  .progress-fill {
-    height: 100%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, #2f6f9a, #5eb0ef);
-    transition: width 0.2s ease;
-  }
-  .progress-fill.done {
-    background: linear-gradient(90deg, #2f6f4e, #4caf7a);
-  }
-  .progress-fill.paused {
-    background: linear-gradient(90deg, #6a6a72, #9a9aa3);
-  }
-  .episode-block {
+  .row-detail {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
+    padding: 0 0 0.7rem 2.8rem;
   }
-  .episode-toggle {
+  .episode-summary {
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0;
-    margin: 0;
-    border: 0;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.7);
+    gap: 0.6rem;
     font-size: 1.15rem;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-    scale: 1 !important;
-    transform: none !important;
+    color: rgba(255, 255, 255, 0.7);
   }
-  .episode-toggle:hover {
-    color: #fff;
+  .row-advanced {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1.6rem;
+    padding: 0 0 0.7rem 2.8rem;
+    font-size: 1.15rem;
+    color: rgba(255, 255, 255, 0.75);
+    font-variant-numeric: tabular-nums;
   }
-  .episode-skipped {
-    font-weight: 400;
+  .adv-label {
+    color: rgba(255, 255, 255, 0.4);
   }
   .episode-warning {
     margin: 0;
@@ -878,45 +876,6 @@
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
   }
-  .stats-row,
-  .advanced-row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.75rem 1rem;
-  }
-  .advanced-row {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    padding-top: 0.65rem;
-    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
-  }
-  .stat {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    min-width: 0;
-  }
-  .stat-label {
-    font-size: 1.1rem;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.45);
-  }
-  .stat-value {
-    font-size: 1.45rem;
-    font-weight: 700;
-    color: #fff;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .stat-value.sm {
-    font-size: 1.3rem;
-    font-weight: 600;
-  }
-  .stat-sub {
-    font-size: 1.15rem;
-  }
   .menu-layer {
     position: fixed;
     inset: 0;
@@ -934,10 +893,10 @@
     z-index: 100001;
     min-width: 20rem;
     padding: 0.4rem 0;
-    border-radius: 0.5rem;
-    background: #222327;
-    border: 0.1rem solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.45);
+    border-radius: var(--tip-radius);
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    box-shadow: var(--tip-shadow);
   }
   .card-menu-item {
     display: flex;
@@ -982,11 +941,12 @@
   .menu-sep {
     height: 0.1rem;
     margin: 0.35rem 0;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--tip-divider);
   }
   @media (max-width: 720px) {
-    .advanced-row {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .row-track,
+    .row-stat.status {
+      display: none;
     }
   }
 </style>
