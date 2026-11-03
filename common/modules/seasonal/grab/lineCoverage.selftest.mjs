@@ -104,12 +104,12 @@ ok('Strike the Blood IV: a 24-episode TV batch holds another work for a 12-episo
 ok('a known group sits inside the size order: an oversized known pack goes behind an in-band named one', () => {
   const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
   const ttga = row('TTGA', '[TTGA] Shigurui (BD Remux 1080p)', 57.9 * GIB, { episodesCovered: 12 })
-  const rg = row('AnimeRG', '[AnimeRG] Shigurui (BD 1080p)', 3.3 * GIB, { episodesCovered: 12 })
-  pool(target, [{ group: 'TTGA', episode: '1-12' }, { group: 'AnimeRG', episode: '1-12' }], [ttga, rg])
+  const rg = row('Quillrip', '[Quillrip] Shigurui (BD 1080p)', 3.3 * GIB, { episodesCovered: 12 })
+  pool(target, [{ group: 'TTGA', episode: '1-12' }, { group: 'Quillrip', episode: '1-12' }], [ttga, rg])
   assert.equal(order([ttga, rg], { target })[0], rg)
   // Same size class: the known group still leads.
   const known = row('Erai-raws', '[Erai-raws] Shigurui - 01 ~ 12 [1080p]', 14 * GIB, { episodesCovered: 12 })
-  pool(target, [{ group: 'Erai-raws', episode: '1-12' }, { group: 'AnimeRG', episode: '1-12' }], [known, rg])
+  pool(target, [{ group: 'Erai-raws', episode: '1-12' }, { group: 'Quillrip', episode: '1-12' }], [known, rg])
   assert.equal(order([rg, known], { target })[0], known)
 })
 
