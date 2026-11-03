@@ -328,8 +328,8 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   // list. Deferred to here rather than done at the filter above, because the key sets that
   // keep the buckets disjoint are built from those arrays: dropping a row before they are
   // built would let its twin fall through into the main list instead of out of the modal.
-  // The list opens with SeaDex's Curated Best, the release last used, then the Best release (owner 2026-11-02: "why best
-  // release is like way down there", "Curated Best first"; 2026-11-03: Best "below last played"); the ladder's sections follow.
+  // The list opens with the release last used, SeaDex's Curated Best, then the Best release (owner 2026-11-03: "Last used >
+  // Curated Best > Best"); the ladder's sections follow.
   return {
     results: withUncountedCopies(leadRecommended(diversified, { recent: diversified !== sorted }), copies.unconfirmed),
     usenetResults: dedupeByIdentity(usenetResults),

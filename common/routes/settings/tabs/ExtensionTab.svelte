@@ -125,12 +125,6 @@
     <option value=''>Any</option>
   </select>
 </SettingCard>
-<SettingCard title='Torrent Order' description='Sorts the results by the preferred order. The auto-selected torrent will still consider your Preferred Audio setting.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.torrentSort}>
-    <option value='best' selected>Best</option>
-    <option value='batch'>Batch</option>
-  </select>
-</SettingCard>
 <SettingCard title='Click on a Release' description='What clicking a release in the torrent search does.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>

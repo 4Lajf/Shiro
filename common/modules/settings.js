@@ -63,8 +63,9 @@ if (!initialSettings.torrentPerfDefaults) {
   initialSettings.torrentPerfDefaults = true
 }
 
-// The release search's Seeders, Smallest, Newest and Oldest orders were removed (2026-11-03); a stored one reads as Best.
-if (initialSettings.torrentSort !== 'batch') initialSettings.torrentSort = 'best'
+// The release search has no Sort menu any more (owner 2026-11-03: "maybe the sort menu is useless entirely"): Recommended is
+// always the Best order, and the Raw list sorts by its columns. A stored Seeders, Smallest, Newest, Oldest or Batch reads as Best.
+initialSettings.torrentSort = 'best'
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)

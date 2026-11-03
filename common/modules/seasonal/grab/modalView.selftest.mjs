@@ -403,19 +403,19 @@ ok('Fansub and Surround score rows (owner 2026-11-02), off at weight 0', () => {
 })
 
 console.log('Last used, then Best (owner 2026-11-03: "best sshould still bve displayed below last played")')
-ok('Recommended opens Curated Best, Last used, Best, then the ladder', () => {
+ok('Recommended opens Last used, Curated Best, Best, then the ladder (owner 2026-11-03: "Last used > Curated Best > Best")', () => {
   const curated = { title: 'curated', seadex: true, seadexBest: true, ladderSection: 'seadex' }
   const recent = { title: 'last used', ladderSection: 'recent' }
   const best = { title: 'best', type: 'best' }
   const fansub = { title: 'fansub', ladderSection: 'fansub' }
   const rest = { title: 'rest' }
   const titles = (rows) => rows.map((r) => r.title)
-  assert.deepEqual(titles(leadRecommended([recent, curated, fansub, rest, best])), ['curated', 'last used', 'best', 'fansub', 'rest'])
+  assert.deepEqual(titles(leadRecommended([curated, fansub, rest, best, recent])), ['last used', 'curated', 'best', 'fansub', 'rest'])
   assert.deepEqual(titles(leadRecommended([fansub, best, recent])), ['last used', 'best', 'fansub'], 'no curated row')
   // The last-used release that is also Best is one row, first.
   const both = { title: 'both', ladderSection: 'recent', type: 'best' }
   assert.deepEqual(titles(leadRecommended([fansub, both, rest])), ['both', 'fansub', 'rest'])
-  // A sort the ladder does not arrange keeps stale sections: only Curated Best and Best lead (73fb88a3).
+  // A list the ladder did not arrange keeps stale sections: only Curated Best and Best lead (73fb88a3).
   assert.deepEqual(titles(leadRecommended([recent, fansub, best], { recent: false })), ['best', 'last used', 'fansub'])
 })
 ok('Best is crowned on merit, so a better release stands below the last-used one', () => {

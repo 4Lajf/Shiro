@@ -34,7 +34,7 @@
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
+  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -150,15 +150,6 @@
     return cleaned.replace(/\\n/g, ' ').trim() || 'Unknown error occurred'
   }
 
-  /**
-   * Seeders, Smallest, Newest and Oldest are gone (owner 2026-11-03: "are all of this options now making sense?"). Seeders ran
-   * the Best comparator without the ladder; Smallest put a no-name small release first (size only orders comparable releases);
-   * size, date and seeder order are the Raw list's columns. A stored old value reads as Best (`settings.js`).
-   */
-  const SORT_OPTIONS = [
-    { value: 'best', label: 'Best' },
-    { value: 'batch', label: 'Batch' }
-  ]
   const QUALITY_OPTIONS = [
     { value: '1080', label: '1080p' },
     { value: '720', label: '720p' },
@@ -208,7 +199,6 @@
   let timeoutHandle
   const maxEpisode = 10_000
   const updateEpisode = debounce((value) => { if (search.episode !== value) search.episode = value }, 500)
-  $: sortLabel = SORT_OPTIONS.find((o) => o.value === $settings.torrentSort)?.label || 'Best'
   /**
    * The Quality menu's choice for this modal only; `null` follows AutoGrab's resolution
    * (Seasonal settings), which is what the list applies by default so the two never drift.
@@ -217,13 +207,6 @@
   let resolutionOverride = null
   $: wantRes = modalResolution($settings, resolutionOverride)
   $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === wantRes)?.label || 'Any'
-  $: sortMenuItems = SORT_OPTIONS.map((o) => ({
-    label: o.label,
-    value: $settings.torrentSort === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-weight-very-bold',
-    close: true,
-    onSelect: () => { $settings.torrentSort = o.value }
-  }))
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
     label: o.label,
     value: wantRes === o.value ? '✓' : undefined,
@@ -1220,14 +1203,6 @@
         {/if}
         <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Refresh Search Results'>
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
-        </div>
-        <div class='d-flex align-items-center pr-5 position-relative'>
-          <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={sortMenuItems}>
-            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
-              {sortLabel}
-            </button>
-          </NestedDropdown>
         </div>
         <div class='d-flex align-items-center position-relative'>
           <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />

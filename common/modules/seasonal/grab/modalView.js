@@ -518,9 +518,9 @@ export function meritRankContext (rank) {
 }
 
 /**
- * The head of Recommended: SeaDex's Curated Best, then the release last used (the ladder's "recent" row), then the Best
- * release, then the rest in order (owner 2026-11-02: "Curated Best first"; 2026-11-03: Best "below last played"). A row that
- * is two of these takes the first place it fits. Returns a new array.
+ * The head of Recommended: the release last used (the ladder's "recent" row), then SeaDex's Curated Best, then the Best
+ * release, then the rest in order (owner 2026-11-03: "it should be still Last used > Curated Best > Best", which replaces
+ * 2026-11-02's "Curated Best first"). A row that is two of these takes the first place it fits. Returns a new array.
  * @template T
  * @param {T[]} rows the arranged ladder, or the list in a sort the ladder does not arrange
  * @param {{ recent?: boolean }} [opts] `recent: false` when the ladder did not run: a row's `ladderSection` is then stale
@@ -530,7 +530,7 @@ export function leadRecommended (rows, opts = {}) {
   const rest = Array.isArray(rows) ? rows.slice() : []
   const recent = opts.recent !== false
   /** @type {T[]} */ const lead = []
-  for (const want of [(/** @type {any} */ r) => r?.seadex && r?.seadexBest, (/** @type {any} */ r) => recent && r?.ladderSection === 'recent', (/** @type {any} */ r) => r?.type === 'best']) {
+  for (const want of [(/** @type {any} */ r) => recent && r?.ladderSection === 'recent', (/** @type {any} */ r) => r?.seadex && r?.seadexBest, (/** @type {any} */ r) => r?.type === 'best']) {
     const at = rest.findIndex(want)
     if (at >= 0) lead.push(...rest.splice(at, 1))
   }
