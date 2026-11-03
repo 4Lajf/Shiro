@@ -34,7 +34,7 @@
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, ChevronUp, ChevronDown, RefreshCw, Radio, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
+  import { X, Search, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -388,7 +388,7 @@
    * moving a show thats in a set section to another"). Once a search has resolved, a re-sort caused by an action keeps every row
    * where it is (`holdSections`, modalView.js) and marks the ones that now belong elsewhere; they move on the next fresh render
    * only: a new search, reopening the modal, or a sort or resolution the user picks (the view key below). The actions it holds:
-   * Check seeders on a row (its button, its seeder badge) and for the whole list (`rowsTouched`), a queue, play or NZB download
+   * Check seeders on a row (its button, its seeder badge; `rowsTouched`), a queue, play or NZB download
    * that changes the learned group and "reset learned group" (`$groupAffinityVersion`), Find links on a row and the background
    * Anime Tosho enrichment (`$results` rows replaced in place).
    */
@@ -588,23 +588,6 @@
   /** Hashes measured this session: hash -> seeders. */
   let scrapedSeeders = {}
 
-  /**
-   * Ask the trackers how many peers these torrents actually have.
-   *
-   * Some feeds ship no seeder count at all (SeaDex), so those rows arrive with
-   * seeders === null — unknown, not zero. This measures them on demand rather than
-   * guessing, and re-checks rows already reported as 0 so a stale dead marker can be
-   * cleared. Only rows with an infoHash can be scraped; a magnet-less RSS row cannot.
-   */
-  async function scrapeSeeders () {
-    const pool = scrapePool()
-    const hashes = [...new Set(pool
-      .filter((r) => r.seeders == null || Number(r.seeders) === 0)
-      .map(scrapeableHash)
-      .filter(Boolean))]
-    await scrapeHashes(hashes, pool)
-  }
-
   function scrapePool () {
     return [
       ...(queryResults?.results || []),
@@ -676,14 +659,6 @@
     }
   }
 
-  /** How many rows are still unmeasured — drives the button label. */
-  $: unmeasured = [
-    ...(queryResults?.results || []),
-    ...(queryResults?.foreignResults || []),
-    ...(queryResults?.deadResults || [])
-  ].filter((r) => (r.seeders == null || Number(r.seeders) === 0) &&
-    scrapedSeeders[String(r.hash || r.infoHash || '').toLowerCase()] == null &&
-    String(r.hash || r.infoHash || '').length === 40).length
   $: if (!autoplayEnabled) clearTimeout(timeoutHandle)
   $: autoPlay(best, $results?.resolved, autoplayEnabled)
 
@@ -1239,13 +1214,6 @@
               aria-label='Reset group'
             >
               <RotateCcw size='1.8rem' />
-            </button>
-          </div>
-        {/if}
-        {#if unmeasured}
-          <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Check seeders'>
-            <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={scrapeSeeders} disabled={scraping}>
-              {#if scraping}<Spinner size='1.8rem' />{:else}<Radio size='1.8rem' />{/if}
             </button>
           </div>
         {/if}
