@@ -683,6 +683,28 @@ export function spanHoldsOtherWork (r, target) {
   return !(filmsCoveredFromTitle(title) > 1 || /\b(?:movies?|films?|gekijou?ban|ova|oad|specials?)\b/i.test(title))
 }
 
+const STATED_FILM_COUNT = /\b(?:movies?|films?)\s*0*\d+\s*(?:-|~|–|&|to)\s*0*\d+|\b\d+\s*(?:movies|films)\b/i
+
+/** A pack's title naming more than one part: seasons together, a complete series, or OVAs, films or specials added. */
+const HOLDS_MORE = /\bS\d{1,2}\s*[+&]\s*S?\d{1,2}\b|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bcomplete\s+(?:series|collection|franchise)\b|[+&]\s*(?:ovas?|oads?|movies?|films?|specials?)\b|\bmovies?\s*\d+\s*[-~–]\s*\d+/i
+
+/**
+ * Size per episode is a guess for this pack (`packHoldsTarget`): it holds more than the target (`spanExceedsTarget`, or its
+ * title names more than one part) and states no count of its own, so its whole size was divided by the target's length, or by
+ * nothing. A stated episode range or film count (`01 ~ 24`, `Movies 1-17`) gives a real size per episode.
+ * @param {any} r
+ * @param {any} target
+ */
+function packSizeUnknownPerEpisode (r, target) {
+  if (sizeMeasuresOneFile(r) || spanHoldsOtherWork(r, target)) return false
+  const title = String(r?.title || '')
+  if (!spanExceedsTarget(r, target) && !HOLDS_MORE.test(title)) return false
+  // A film count the title states (`Movies 1-17`, `8 Films`); a bare plural is the size guess's floor of two, not a count.
+  if (isFilmTarget(target)) return !STATED_FILM_COUNT.test(title)
+  const covered = Number(r?.episodesCovered) || 1
+  return covered <= 1 || covered === Number(target?.latestAired ?? target?.episodes)
+}
+
 /**
  * Line coverage as the standing order reads it (`compareStandingOrder` step 2), for every rule that weighs standing: a release
  * whose group carries the show first; a span holding another work counts as a lone release. 0 unless both rows are marked.
@@ -702,9 +724,10 @@ export function compareLineFit (a, b, target) {
  * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
  * 4. a span holding another work instead of a film or one-episode target (`spanHoldsOtherWork`: a TV season or episode);
  * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot. A pack holding more than
- *    the target that states no episode range is judged as in band: only the target's files download, and the walk weighs
- *    those (owner 2026-11-03: "it could and should have done that becuase we are picking only one file from the pack", of a
- *    387 GiB Dragon Ball Z series pack for one film);
+ *    the target whose size per episode is only a guess (`packSizeUnknownPerEpisode`: seasons together, a series with its
+ *    films, no stated count) is judged as in band: only the target's files download, and the walk weighs those (owner
+ *    2026-11-03: "it could and should have done that becuase we are picking only one file from the pack", of a 387 GiB
+ *    Dragon Ball Z series pack for one film);
  * 6. within a size class, a group carrying every episode of the entry before a partial line (`lineCoversEntry`), a pack
  *    holding the target and more included;
  * 7. a known group before a named one.
@@ -755,9 +778,9 @@ export function compareStandingOrder (a, b, opts = {}) {
  *
  * @param {any} a
  * @param {any} b
- * `packHoldsTarget` (AutoGrab's order, `compareStandingOrder`): a pack holding more than the target (`spanExceedsTarget`, not
- * `spanHoldsOtherWork`) that states no episode range counts as in band: its size is the whole pack's, only the target's files
- * download, and the walk weighs those. A stated range (`01 ~ 24`) already gives a size per episode.
+ * `packHoldsTarget` (AutoGrab's order, `compareStandingOrder`): a pack holding more than the target whose size per episode is
+ * only a guess (`packSizeUnknownPerEpisode`) counts as in band: only the target's files download, and the walk weighs those.
+ * A pack of the target alone keeps its size per episode (a 58 GiB remux of 12 episodes is 4.8 GiB an episode).
  *
  * @param {any} a
  * @param {any} b
@@ -768,8 +791,7 @@ export function compareSizeOrder (a, b, opts = {}) {
   if (want < 0) return 0
   const minutes = episodeMinutesForSize(opts.target)
   const sizeClass = (/** @type {any} */ r) => {
-    if (opts.packHoldsTarget && opts.target && !sizeMeasuresOneFile(r) && !(Number(r?.episodesCovered) > 1) &&
-      spanExceedsTarget(r, opts.target) && !spanHoldsOtherWork(r, opts.target)) return 0
+    if (opts.packHoldsTarget && opts.target && packSizeUnknownPerEpisode(r, opts.target)) return 0
     const i = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeBand(bytesPerEpisode(r), minutes, opts.sizeBandUnits)))
     return i < 0 ? 1 : i <= want ? 0 : 2
   }

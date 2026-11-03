@@ -104,6 +104,14 @@ ok('a pack stating its episode range is sized per episode; one stating none is j
   const inBand = row('Someone', '[Someone] Show - 01 ~ 12 [1080p]', 14 * GIB, { episodesCovered: 12 })
   assert.equal(compareSizeOrder(tooBig, inBand, { target, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
   assert.equal(compareSizeOrder(ranged, inBand, { target, preferredSizeBand: 'standard', packHoldsTarget: true }), 0)
+  // Sora no Otoshimono Forte: 50.5 GiB of both seasons, the OVA and the films, divided by Forte's 12 episodes only as a guess.
+  const franchise = row('KH', '[KH] Sora no Otoshimono S1+S2+OVA+Movies [BD 1080p]', 50.5 * GIB, { episodesCovered: 12 })
+  const sav = row('Sav1or', '[Sav1or] Sora no Otoshimono Forte [BD][1080p][AV1]', 10.7 * GIB, { episodesCovered: 12 })
+  assert.equal(compareSizeOrder(franchise, sav, { target, preferredSizeBand: 'standard', packHoldsTarget: true }), 0)
+  assert.equal(compareSizeOrder(franchise, sav, { target, preferredSizeBand: 'standard' }) > 0, true, 'v94/v96: the whole pack')
+  // A remux of the season alone keeps its size per episode.
+  const remux = row('TTGA', '[TTGA] Shigurui (BD Remux 1080p)', 57.9 * GIB, { episodesCovered: 12 })
+  assert.equal(compareSizeOrder(remux, sav, { target, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
 })
 
 ok('009 RE:CYBORG: a TV season pack (`Call of Justice S01`) goes behind the film\'s own release', () => {
