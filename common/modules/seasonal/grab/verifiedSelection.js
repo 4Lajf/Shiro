@@ -143,7 +143,17 @@ import { releaseIndexFacts } from './releaseIndexSearch.js'
 // Owner 2026-11-01, "so you should use the proven entries more": every proven release the walk set aside competes so, whatever set
 // it aside: its size, or a stronger release still unsettled (`stronger_release_pending`, held proven releases included). The hold
 // itself stands: a walk that delivers nothing still ends `stronger_release_pending`; only a weaker delivery yields to them.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v20'
+// Benchmark profile v81 (`ledger.walkPastCountLast`, same walk version): every re-pick of the walk takes last the rows whose listing
+// states an episode past a movie's, OVA's or special's own count (pick.js `pastCountLast`), so the inspections reach the target's own
+// names and packs first. Nothing is refused; the first pick (the caller's) is unchanged.
+// v21 (`ledger.heldReturn`, benchmark profile v79; owner 2026-11-01: nothing waits on a source that does not answer): the mid-walk
+// hold of v19 stands, but a walk that would end delivering nothing (the attempt limit, the pool or the picker running out) while
+// it holds proven releases (files verified, swarm counted live) back for a stronger one that never settled delivers the best of
+// them instead (`bestHeldRelease`): the English pass's before the RAW / non-English pass's (the picker's pass order), then by the
+// picker's own comparator (identity, standing, size order, MKV, score), then v20's
+// clearly-outranks rule (standing, trust, a clearly healthier counted swarm). Size only orders them. The result is
+// `verified_delivery` with `continuationReason` the ending it replaced. An uncounted swarm is no proven release and still waits.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v21'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -283,20 +293,35 @@ export function inspectionFileSelection (inspection) {
 }
 
 /**
+ * The reason of an attempt whose release passed every check and was set aside only for its size (benchmark profile v85,
+ * `sizeSetAsideMark`): not delivered on this attempt, never refused. The walk re-picks it as the oversized tier, and a proven one
+ * competes with every delivery (v16, v20).
+ */
+export const SIZE_SET_ASIDE_REASON = 'size_set_aside'
+
+/**
  * The attempt outcome once the selected-files size verdict is applied: above the ceiling, or
  * a pack-tier pick nobody could measure, is refused `over_size_band` unless a stronger
  * refusal already stands. Shared by the walk and the strict report.
+ *
+ * `sizeRefused` is the set-aside mark the walk's `sizeRefused` set and the report's replay read. With `keepOwnReason` (profile v85,
+ * `sizeSetAsideMark`, under `sizeOrdersOnly`; owner 2026-10-31: size is never a refusal) the attempt keeps its own decision and
+ * reason (`delivery_unproven`, `availability_unproven`, `delivery_unavailable`), and a release that passed every check reads
+ * `unproven` / `size_set_aside`: only the mark says it was set aside for size. Older profiles keep `over_size_band`, so their
+ * recorded runs still replay.
  *
  * @param {string} decision
  * @param {string} reason
  * @param {ReturnType<typeof selectedFilesSizeVerdict>} verdict
  * @param {boolean} [unmeasuredRefuses] false from verified-selection-v17 (`sizeOrdersOnly`)
+ * @param {boolean} [keepOwnReason] true under profile v85's `sizeSetAsideMark`
  * @returns {{ decision: string, reason: string, sizeRefused: boolean }}
  */
-export function applySelectedFilesSize (decision, reason, verdict, unmeasuredRefuses = true) {
+export function applySelectedFilesSize (decision, reason, verdict, unmeasuredRefuses = true, keepOwnReason = false) {
   // From v17 (`sizeOrdersOnly`) a selection nobody could measure is no size refusal: the attempt keeps its own outcome.
   const refuses = !!verdict && (verdict.status === 'over_band' || (unmeasuredRefuses && verdict.status === 'unmeasured' && verdict.pending))
   if (!refuses || SIZE_REFUSAL_PRECEDENCE.includes(reason)) return { decision, reason, sizeRefused: false }
+  if (keepOwnReason) return decision === 'accepted' ? { decision: 'unproven', reason: SIZE_SET_ASIDE_REASON, sizeRefused: true } : { decision, reason, sizeRefused: true }
   return { decision: 'rejected', reason: 'over_size_band', sizeRefused: true }
 }
 
@@ -568,6 +593,29 @@ export function outrankingSetAside (candidates, other, opts) {
   return best
 }
 
+/**
+ * v21 (`heldReturn`): of the proven releases a walk held back (`{ index, bytes, view, row }`, `row` the `rankRow` of its pick), the
+ * one it delivers when it would otherwise end with nothing, or null. The picker's pass order comes first: a release of the RAW /
+ * non-English pass (`fallbackLanguage`) only when the English pass held none, since the comparator does not read the pass. Within
+ * the pass the picker's comparator orders them (a tie keeps the earliest attempt); one that clearly outranks that best on
+ * standing, trust or health (`outrankingSetAside`) is delivered instead. The one definition the walk and the strict report's
+ * replay both call.
+ * @param {Array<{ index: number, bytes: number, view: ReturnType<typeof healthView>, row: any }>} candidates
+ * @param {any} rankOpts `rankOptions` @param {any} standingOpts `standingOptions`
+ */
+export function bestHeldRelease (candidates, rankOpts, standingOpts) {
+  const english = candidates.filter(candidate => !candidate.row?.item?.fallbackLanguage)
+  const pass = english.length ? english : candidates
+  /** @type {any} */
+  let best = null
+  for (const candidate of pass) {
+    const order = best ? compareReleaseCandidates(candidate.row, best.row, rankOpts) : -1
+    if (order < 0 || (order === 0 && candidate.index < best.index)) best = candidate
+  }
+  if (!best) return null
+  return outrankingSetAside(pass, best.view, standingOpts) || best
+}
+
 const candidateHash = item => {
   const hash = String(item?.infoHash || '').trim().toLowerCase()
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
@@ -780,6 +828,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // delivery when it would otherwise end without one. Never when the caller shut the oversized tier.
   // v17: size orders the walk and never ends it (see VERIFIED_SELECTION_VERSION).
   const sizeOrdersOnly = ledger.sizeOrdersOnly === true
+  // v85: a release set aside for its size keeps its own outcome and carries the mark (`applySelectedFilesSize`).
+  const sizeSetAsideMark = sizeOrdersOnly && ledger.sizeSetAsideMark === true
   const provenReturn = (ledger.oversizeProvenReturn === true || sizeOrdersOnly) && ledger.oversizeFallback !== false
   /** @type {Map<string, { index: number, bytes: number }>} */
   const sizeRefusedProven = new Map()
@@ -851,6 +901,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const proven = provenSetAside()
     return proven ? setAsideDelivery(proven, continuationReason, terminal) : null
   }
+  // v21: a walk that would end with nothing delivers the best proven release it held back (see VERIFIED_SELECTION_VERSION).
+  const heldReturn = holdEveryWeaker && healthOverSize && ledger.heldReturn === true
+  const bestHeld = () => heldReturn
+    ? bestHeldRelease(provenCompetitors().map(entry => ({ ...entry, row: rankRow(attempts[entry.index].result, target) })), rankOpts, standingOpts)
+    : null
   /** Releases refused as private_tracker_only: never delivered, but kept (hosts only, never the announce URL). */
   /** @type {any[]} */
   const privatelyAvailable = []
@@ -881,11 +936,13 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         if (holdSizeBand) sizeBandHold = 'undeliverable'
       }
       const narrowed = attempts.length > 0 || undeliverable.length > 0
-      const pickLedger = repickLedger(ledger, { ...learnt, holdSizeBand, narrowed, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
+      const repicked = repickLedger(ledger, { ...learnt, holdSizeBand, narrowed, fullPoolFallbackLanguage, autoGrabSize: settings?.autoGrabSize })
+      // v81: rows stating an episode past the target's own count go to the back of this re-pick (pick.js `pastCountLast`).
+      const pickLedger = ledger.walkPastCountLast === true ? { ...repicked, pastCountLast: true } : repicked
       try {
         result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
-        if (!unknownFallback && !provenSetAside()) throw error
+        if (!unknownFallback && !provenSetAside() && !bestHeld()) throw error
         reason = 'picker_unavailable'
         break
       }
@@ -1009,7 +1066,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
               : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     // v11: a pack is judged by the files this delivery selects, once they are known.
     const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, inspectionFileSelection(inspection))
-    const sized = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict, !sizeOrdersOnly)
+    const sized = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict, !sizeOrdersOnly, sizeSetAsideMark)
     const refusedForSize = sized.sizeRefused
     // v17: a verified release weaker than one still unsettled is not delivered this poll.
     const holdForStronger = sized.decision === 'accepted' && weakerThanPending(result)
@@ -1023,7 +1080,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const attemptReason = holdForStronger ? STRONGER_RELEASE_PENDING : holdForUncounted ? STRONGER_RELEASE_UNCOUNTED
       : outranked ? STRONGER_SET_ASIDE : sized.reason
     attempts.push({ result, inspection, decision, reason: attemptReason, availability, ...(confirmExists ? { existence } : {}),
-      ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}) })
+      ...(sizeVerdict ? { selectedFilesSize: sizeVerdict } : {}), ...(sizeSetAsideMark && refusedForSize ? { sizeSetAside: true } : {}) })
     if (attemptReason === 'private_tracker_only') {
       const record = privatelyAvailableRecord({ item: result.item, pick: result.pick, inspection, target })
       if (record && !privatelyAvailable.some(prior => prior.infoHash === record.infoHash)) privatelyAvailable.push(record)
@@ -1069,7 +1126,8 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
           [inspection?.seederScrape, result.item?.seederScrape], inspection?.preparedPayload ?? null)
       }
     }
-    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured) pendingStronger.push(pendingRowOf(result))
+    // A release set aside for its size holds nothing back (before v85 its reason read `over_size_band`, never a transient one).
+    if (sizeOrdersOnly && TRANSIENT_ATTEMPT_REASONS.includes(attemptReason) && !remeasured && !refusedForSize) pendingStronger.push(pendingRowOf(result))
     if (decision === 'accepted') return { version: VERIFIED_SELECTION_VERSION, ok: true, reason: 'verified_delivery', result, inspection, attempts, initialResult: firstResult, terminalResult: null, finalAttemptIndex: attempts.length - 1, continuationReason: null, sizeBandHold, privatelyAvailable }
     // Only an inspected manifest teaches us about naming similarity. Missing metadata and a measured dead swarm do not implicate a
     // different torrent's file identity, so those failures retain the ordinary ranking order.
@@ -1088,6 +1146,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
     initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold, privatelyAvailable }
+  // v21: nothing else delivers, so the best proven release held back for a stronger one that never settled does.
+  const held = bestHeld()
+  if (held) return setAsideDelivery(held, reason, terminalResult)
   return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: heldBack ? STRONGER_RELEASE_PENDING : reason, result: null, inspection: null, attempts,
     initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: heldBack ? reason : null, sizeBandHold, privatelyAvailable }
 }
@@ -1188,12 +1249,15 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
     // The selection a proven post downloads, measured as the walk measures a pack's (`selectedFilesSizeVerdict`).
     const sizeVerdict = files && !refusal ? nzbSelectionSizeVerdict(result.pick?.selectedFilesSize, files) : null
     // Under `sizeOrdersOnly` a selection nobody could measure keeps the post's own outcome, as in the walk.
-    const sized = sizeVerdict ? applySelectedFilesSize('accepted', 'nzb_delivery', sizeVerdict, ledger?.sizeOrdersOnly !== true) : null
+    // v85 (`sizeSetAsideMark`): a post set aside for its size reads `unproven` / `size_set_aside` and carries the mark.
+    const sizeSetAsideMark = ledger?.sizeOrdersOnly === true && ledger?.sizeSetAsideMark === true
+    const sized = sizeVerdict ? applySelectedFilesSize('accepted', 'nzb_delivery', sizeVerdict, ledger?.sizeOrdersOnly !== true, sizeSetAsideMark) : null
     if (sized?.sizeRefused) {
       // Never excluded for size: a post measured above the ceiling once is offered again only by the oversized tiers.
       if (sizeRefused.has(key)) refusal = 'repeated_candidate'
       else {
-        attempts.push({ result, decision: 'rejected', reason: 'over_size_band', existence: null, files: nzbFilesRecord(files), selectedFilesSize: sizeVerdict })
+        attempts.push({ result, decision: sized.decision, reason: sized.reason, existence: null, files: nzbFilesRecord(files), selectedFilesSize: sizeVerdict,
+          ...(sizeSetAsideMark ? { sizeSetAside: true } : {}) })
         sizeRefused.set(key, sizeVerdict.status === 'over_band' ? sizeVerdict.bytesPerEpisode ?? null : null)
         if (files.verdict === 'accepted') sizeRefusedVerified.add(key)
         result = await repick()
@@ -1219,7 +1283,10 @@ export async function screenNzbDelivery ({ items, target, settings, initialResul
   }
   if (!result?.ok || !result.item) {
     const last = attempts.at(-1)
-    return { ok: false, reason: !attempts.length ? (result?.reason || 'no_acceptable_release') : last.existence ? 'candidate_pool_exhausted' : last.reason,
+    // A screen whose last post was set aside for its size ends as it did before v85 (`over_size_band`, worded by reasons.js as
+    // nothing provable left, never as size), so its fallback endings replay unchanged.
+    return { ok: false, reason: !attempts.length ? (result?.reason || 'no_acceptable_release') : last.existence ? 'candidate_pool_exhausted'
+      : last.sizeSetAside ? 'over_size_band' : last.reason,
       result: null, items: pool, attempts, terminalResult: result ?? null }
   }
   return { ok: true, reason: null, result, items: pool, attempts, terminalResult: null }
