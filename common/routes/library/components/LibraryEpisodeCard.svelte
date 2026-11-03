@@ -84,18 +84,9 @@
   $: progressPct = Math.min(100, Math.max(0, (Number(progress) || 0) * 100))
   $: notAired = blank || !aired
   $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Grabbing…')
-  // The torrent modal's chip palette: green good (on disk), amber in progress, red missing; watched in the
-  // progress bar's blue.
-  /** @type {Array<{ text: string, kind: string }>} */
-  $: chips = notAired
-    ? [{ text: 'Not aired', kind: 'neutral' }]
-    : downloading
-      ? [{ text: downloadLabel, kind: 'warn' }]
-      : [
-          ...(watched ? [{ text: 'Watched', kind: 'watched' }] : []),
-          ...(onDisk ? [{ text: 'On disk', kind: 'good' }] : []),
-          ...(!watched && !onDisk ? [{ text: 'Missing', kind: 'bad' }] : [])
-        ]
+  // One quiet cue per row in the progress bar's two lanes (owner 2026-11-03: not two badges): the number turns blue when
+  // watched; the dot is filled amber when the episode is on disk and an empty ring when it is still to get.
+  $: missing = !notAired && !downloading && !watched && !onDisk
 </script>
 
 <div
@@ -128,11 +119,15 @@
         </div>
       {/if}
     </div>
-    <div class='ep-chips d-flex align-items-center flex-shrink-0'>
-      {#each chips as chip (chip.text)}
-        <span class='chip chip-{chip.kind} rounded'>{chip.text}</span>
-      {/each}
-    </div>
+    {#if notAired}
+      <span class='ep-note flex-shrink-0'>Not aired</span>
+    {:else if downloading}
+      <span class='ep-note ep-note-warn flex-shrink-0'>{downloadLabel}</span>
+    {:else if onDisk}
+      <span class='ep-dot flex-shrink-0' role='img' aria-label='On disk' title='On disk'></span>
+    {:else if missing}
+      <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not on disk' title='Not on disk'></span>
+    {/if}
   </button>
   {#if canDelete}
     <button
@@ -203,15 +198,12 @@
     color: rgba(255, 255, 255, 0.6);
   }
   .ep-card.watched .ep-num {
-    color: color-mix(in srgb, var(--current-color, #3db4f2) 70%, #ffffff);
+    color: #3db4f2;
   }
   .ep-title {
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1.25;
-  }
-  .ep-chips {
-    gap: 0.35rem;
   }
   .ep-delete {
     width: 2.8rem;
@@ -233,19 +225,25 @@
     background: #fbbf24;
     transition: width 0.25s ease;
   }
-  /* The torrent modal's label chip (TorrentCard .chip); each kind sets only `--chip`. */
-  .chip {
-    padding: 0.3rem 0.6rem;
-    font-size: 1.1rem;
-    font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
+  /* The progress bar's colours (EpisodeBar): amber on disk, the aired track's grey for an empty slot. */
+  .ep-dot {
+    width: 0.9rem;
+    height: 0.9rem;
+    margin: 0 0.5rem;
+    border-radius: 50%;
+    background: #f2c12e;
   }
-  .chip-good { --chip: #4ade80; }
-  .chip-warn { --chip: #fbbf24; }
-  .chip-bad { --chip: #f87171; }
-  .chip-neutral { --chip: #94a3b8; }
-  .chip-watched { --chip: var(--current-color, #3db4f2); }
+  .ep-dot-empty {
+    background: transparent;
+    box-shadow: inset 0 0 0 0.15rem rgba(255, 255, 255, 0.24);
+  }
+  .ep-note {
+    font-size: 1.1rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .ep-note-warn {
+    color: #fbbf24;
+  }
 </style>
