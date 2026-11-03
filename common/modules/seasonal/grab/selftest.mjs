@@ -2349,13 +2349,16 @@ ok('no group name decides a ripper role: an unlisted group with the most languag
 ok('a dub-only or hardsubbed row takes no ripper role, unless the viewer wants dubbed audio', () => {
   const mk = (group, title) => ({ title, parseObject: { release_group: group }, size: 1.4e9 })
   const rows = () => [
-    mk('Golumpa', '[Golumpa] Show - 04 [English Dub] [FuniDub 1080p x264 AAC]'),
+    mk('Yameii', '[Yameii] Show - 04 [English Dub] [CR WEB-DL 1080p]'),
     mk('Erai-raws', '[Erai-raws] Show - 04 [1080p][HardSub]'),
     mk('Someone', '[Someone] Show - 04 [1080p]')
   ]
   assert.deepEqual(arrangeLadder(rows(), { topN: 5, fansubSlots: 0 }).filter((r) => r.ladderSection === 'ripper'), [])
   const dub = arrangeLadder(rows(), { topN: 5, fansubSlots: 0, audioLanguage: 'eng' }).filter((r) => r.ladderSection === 'ripper')
-  assert.deepEqual(dub.map((r) => r.parseObject.release_group), ['Golumpa'])
+  assert.deepEqual(dub.map((r) => r.parseObject.release_group), ['Yameii'])
+  // A fansub's dub (Golumpa is on the fansub list) is not a known group's release: it takes no ripper role (owner 2026-11-03).
+  const fansubDub = [mk('Golumpa', '[Golumpa] Show - 04 [English Dub] [FuniDub 1080p x264 AAC]'), mk('Someone', '[Someone] Show - 04 [1080p]')]
+  assert.deepEqual(arrangeLadder(fansubDub, { topN: 5, fansubSlots: 0, audioLanguage: 'eng' }).filter((r) => r.ladderSection === 'ripper'), [])
 })
 
 ok('a ripper role nothing fits leaves its slot to the rest of the list', () => {
