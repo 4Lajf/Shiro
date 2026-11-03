@@ -146,7 +146,14 @@ import { releaseIndexFacts } from './releaseIndexSearch.js'
 // Benchmark profile v81 (`ledger.walkPastCountLast`, same walk version): every re-pick of the walk takes last the rows whose listing
 // states an episode past a movie's, OVA's or special's own count (pick.js `pastCountLast`), so the inspections reach the target's own
 // names and packs first. Nothing is refused; the first pick (the caller's) is unchanged.
-export const VERIFIED_SELECTION_VERSION = 'verified-selection-v20'
+// v21 (`ledger.heldReturn`, benchmark profile v79; owner 2026-11-01: nothing waits on a source that does not answer): the mid-walk
+// hold of v19 stands, but a walk that would end delivering nothing (the attempt limit, the pool or the picker running out) while
+// it holds proven releases (files verified, swarm counted live) back for a stronger one that never settled delivers the best of
+// them instead (`bestHeldRelease`): the English pass's before the RAW / non-English pass's (the picker's pass order), then by the
+// picker's own comparator (identity, standing, size order, MKV, score), then v20's
+// clearly-outranks rule (standing, trust, a clearly healthier counted swarm). Size only orders them. The result is
+// `verified_delivery` with `continuationReason` the ending it replaced. An uncounted swarm is no proven release and still waits.
+export const VERIFIED_SELECTION_VERSION = 'verified-selection-v21'
 /**
  * The NZB fallback a walk that delivered nothing hands to (`screenNzbFallback`), as the strict benchmark records it: v1 is the
  * screen as of profile v17 (Anime Tosho's file list or the listing proves the episode, nyaa's deletion check of the listing the
@@ -586,6 +593,29 @@ export function outrankingSetAside (candidates, other, opts) {
   return best
 }
 
+/**
+ * v21 (`heldReturn`): of the proven releases a walk held back (`{ index, bytes, view, row }`, `row` the `rankRow` of its pick), the
+ * one it delivers when it would otherwise end with nothing, or null. The picker's pass order comes first: a release of the RAW /
+ * non-English pass (`fallbackLanguage`) only when the English pass held none, since the comparator does not read the pass. Within
+ * the pass the picker's comparator orders them (a tie keeps the earliest attempt); one that clearly outranks that best on
+ * standing, trust or health (`outrankingSetAside`) is delivered instead. The one definition the walk and the strict report's
+ * replay both call.
+ * @param {Array<{ index: number, bytes: number, view: ReturnType<typeof healthView>, row: any }>} candidates
+ * @param {any} rankOpts `rankOptions` @param {any} standingOpts `standingOptions`
+ */
+export function bestHeldRelease (candidates, rankOpts, standingOpts) {
+  const english = candidates.filter(candidate => !candidate.row?.item?.fallbackLanguage)
+  const pass = english.length ? english : candidates
+  /** @type {any} */
+  let best = null
+  for (const candidate of pass) {
+    const order = best ? compareReleaseCandidates(candidate.row, best.row, rankOpts) : -1
+    if (order < 0 || (order === 0 && candidate.index < best.index)) best = candidate
+  }
+  if (!best) return null
+  return outrankingSetAside(pass, best.view, standingOpts) || best
+}
+
 const candidateHash = item => {
   const hash = String(item?.infoHash || '').trim().toLowerCase()
   return /^[a-f0-9]{40}$/.test(hash) ? hash : null
@@ -871,6 +901,11 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const proven = provenSetAside()
     return proven ? setAsideDelivery(proven, continuationReason, terminal) : null
   }
+  // v21: a walk that would end with nothing delivers the best proven release it held back (see VERIFIED_SELECTION_VERSION).
+  const heldReturn = holdEveryWeaker && healthOverSize && ledger.heldReturn === true
+  const bestHeld = () => heldReturn
+    ? bestHeldRelease(provenCompetitors().map(entry => ({ ...entry, row: rankRow(attempts[entry.index].result, target) })), rankOpts, standingOpts)
+    : null
   /** Releases refused as private_tracker_only: never delivered, but kept (hosts only, never the announce URL). */
   /** @type {any[]} */
   const privatelyAvailable = []
@@ -907,7 +942,7 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
       try {
         result = await picker(remaining, target, settings, pickLedger)
       } catch (error) {
-        if (!unknownFallback && !provenSetAside()) throw error
+        if (!unknownFallback && !provenSetAside() && !bestHeld()) throw error
         reason = 'picker_unavailable'
         break
       }
@@ -1111,6 +1146,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   if (unknownFallback) return { version: VERIFIED_SELECTION_VERSION, ok: true,
     reason: 'verified_delivery_availability_unknown', ...unknownFallback, attempts,
     initialResult: firstResult ?? null, terminalResult, continuationReason: reason, sizeBandHold, privatelyAvailable }
+  // v21: nothing else delivers, so the best proven release held back for a stronger one that never settled does.
+  const held = bestHeld()
+  if (held) return setAsideDelivery(held, reason, terminalResult)
   return { version: VERIFIED_SELECTION_VERSION, ok: false, reason: heldBack ? STRONGER_RELEASE_PENDING : reason, result: null, inspection: null, attempts,
     initialResult: firstResult ?? null, terminalResult, finalAttemptIndex: null, continuationReason: heldBack ? reason : null, sizeBandHold, privatelyAvailable }
 }
