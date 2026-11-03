@@ -439,4 +439,22 @@ ok('Best is crowned on merit, so a better release stands below the last-used one
   assert.equal(view[1].type, 'best', view.map((r) => r.parseObject.release_group).join(','))
 })
 
+console.log('One order, always crowned (owner 2026-11-03: "maybe the sort menu is useless entirely"; review of 6acc1528)')
+const { sortModalResults } = await import('./modalList.js')
+ok('the list and its Best crown are the same whatever sort a caller passes; Batch used to crown nothing', () => {
+  const make = () => [
+    row('ASW', 'Show - 04 [1080p HEVC]', 400 * MIB, { seeders: 20 }),
+    row('Erai-raws', 'Show - 04 [1080p]', 1.4 * GIB, { seeders: 300 }),
+    row('SubsPlease', 'Show - 04 (1080p)', 1.4 * GIB, { seeders: 250 }),
+    row('Judas', 'Show (Season 1) [BD 1080p][HEVC x265 10bit] (Batch)', 8 * GIB, { seeders: 40, batch: true })
+  ]
+  const view = (sort) => {
+    const list = sortModalResults(make(), sort, true, '1080', { id: 1, episodes: 12 }, null, {}).results
+    return { order: list.map((r) => r.parseObject.release_group), crowned: list.filter((r) => r.type === 'best').map((r) => r.parseObject.release_group) }
+  }
+  const best = view('best')
+  assert.equal(best.crowned.length, 1, JSON.stringify(best))
+  for (const sort of ['batch', 'seeders', 'smallest', 'new', 'old', undefined]) assert.deepEqual(view(sort), best, String(sort))
+})
+
 console.log(`modal view selftest: ${passed} passed`)

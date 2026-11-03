@@ -9,7 +9,7 @@
  */
 import { scoreReleaseQuality } from './releaseQuality.js'
 import { aliveRank, totalReleaseScore } from './rankCandidates.js'
-import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from './sortEngine.js'
+import { enrichResultScores, sortEngineFromSettings } from './sortEngine.js'
 import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from './variety.js'
 import { compareModalCandidates } from './modalCompare.js'
 import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, readSeederChecks, applySeederCheck, mergeSeederChecks, meritRankContext, leadRecommended } from './modalView.js'
@@ -158,7 +158,7 @@ function asCandidate (result, media = null, seasonal = {}) {
 
 /**
  * @param {Result[]} results
- * @param {string} sort
+ * @param {string} sort no longer read: the list has one order (kept so the app, the web page and the parity test keep their call)
  * @param {boolean} [trustedFirst]
  * @param {string} [wantRes] the modal's effective resolution (`modalResolution`): '1080' | '720' | … | '' (Any)
  * @param {any} [media] the searched media: this module-scope function cannot read the instance's `search` prop
@@ -246,26 +246,10 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   const deadResults = unmeasured.rows.filter((r) => aliveRank(r) === 0)
   const deadKeys = new Set(deadResults.map((r) => r.hash || r.link || r.title))
   const visible = unmeasured.rows.filter((r) => !deadKeys.has(r.hash || r.link || r.title))
-  const ranked = [...visible].sort((a, b) => {
-    if (sort !== 'batch') return compareModal(a, b, rank)
-    // Dead last, then the group the show is being watched in, then SeaDex — the same
-    // gates the comparator applies above its score, called rather than restated. The
-    // copy that used to live here had already drifted: it ranked SeaDex without the
-    // alive gate and knew nothing about the group affinity, so two rows could order one
-    // way under "Best" and the other way under "Batch".
-    const prelude = compareSortPrelude(a, b, rank)
-    if (prelude) return prelude
-    // Trust stays here rather than moving into the prelude. The comparator scores it
-    // (60 points, weighable in the Sort Engine) instead of gating on it, and the axis
-    // sorts below never reach a score — so this is the only thing that reads
-    // `trustedFirst` at all. Folding it in would silently retire the setting.
-    if (trustedFirst) {
-      const trusted = (b.trusted ? 1 : 0) - (a.trusted ? 1 : 0)
-      if (trusted) return trusted
-    }
-    // Was `b.type === 'batch'`, which nothing assigned — the Batch sort did nothing at all.
-    return ((b.batch ? 1 : 0) - (a.batch ? 1 : 0)) || compareModal(a, b, rank)
-  })
+  // One order: the Best comparator. The Sort menu and its Batch / Seeders / Smallest / Newest / Oldest orders are gone (owner
+  // 2026-11-03: "maybe the sort menu is useless entirely"); a column order is the Raw list's job. With one order the Best
+  // crown below can never be skipped (the Batch sort used to leave the list with no crown at all).
+  const ranked = [...visible].sort((a, b) => compareModal(a, b, rank))
 
   /**
    * No release appears twice. Applied here, after ranking and before anything reads the
@@ -288,10 +272,8 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   // "Best Release" badge on the top sorted playable non-curated hit (matches CTRL+ALT Sum).
   // Shared with the audit probe so the two cannot disagree about which row is crowned.
   // Crowned on merit: the group last used leads `sorted` and gets its own row in front of Best (`leadRecommended`).
-  if (sort !== 'batch') {
-    const merit = meritRankContext(rank)
-    crownBestRelease(rank.lastPlayedGroup ? [...sorted].sort((a, b) => compareModal(a, b, merit)) : sorted)
-  }
+  const merit = meritRankContext(rank)
+  crownBestRelease(rank.lastPlayedGroup ? [...sorted].sort((a, b) => compareModal(a, b, merit)) : sorted)
 
   /**
    * Arrange the head of the list as the section ladder.
@@ -306,23 +288,18 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
    * the same pool with its own picker; the release it would take next for a show already
    * taken in a group heads section 1 ("Recently selected"), because both order that group by
    * the line the show was taken in (`releaseLine.js`).
-   *
-   * Only under Best. "Batch" is an explicit request for packs first, and reordering it
-   * would ignore what the user asked for.
    */
-  const diversified = sort !== 'batch'
-    ? arrangeLadder(sorted, {
-      // Scale the fansub section's size-band profile by this title's runtime.
-      episodeMinutes: episodeMinutesForSize(media),
-      // Section 1: the release last selected, else the group last actually taken from.
-      // Never the Fix-the-search pin: that is a standing wish, ranked by the comparator.
-      recent: typeof recent === 'function' ? recent : undefined,
-      lastGroup: rank.lastPlayedGroup,
-      // Section 2. Alive is part of the predicate, not an afterthought — a curated pick
-      // nobody is seeding is a recommendation the list cannot honour.
-      curated: (r) => !!r.seadex && aliveRank(r) > 0
-    })
-    : sorted
+  const diversified = arrangeLadder(sorted, {
+    // Scale the fansub section's size-band profile by this title's runtime.
+    episodeMinutes: episodeMinutesForSize(media),
+    // Section 1: the release last selected, else the group last actually taken from.
+    // Never the Fix-the-search pin: that is a standing wish, ranked by the comparator.
+    recent: typeof recent === 'function' ? recent : undefined,
+    lastGroup: rank.lastPlayedGroup,
+    // Section 2. Alive is part of the predicate, not an afterthought — a curated pick
+    // nobody is seeding is a recommendation the list cannot honour.
+    curated: (r) => !!r.seadex && aliveRank(r) > 0
+  })
 
   // The folded sections are deduped too — "no repeat" is about the modal, not the main
   // list. Deferred to here rather than done at the filter above, because the key sets that
@@ -331,7 +308,7 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   // The list opens with the release last used, SeaDex's Curated Best, then the Best release (owner 2026-11-03: "Last used >
   // Curated Best > Best"); the ladder's sections follow.
   return {
-    results: withUncountedCopies(leadRecommended(diversified, { recent: diversified !== sorted }), copies.unconfirmed),
+    results: withUncountedCopies(leadRecommended(diversified), copies.unconfirmed),
     usenetResults: dedupeByIdentity(usenetResults),
     deadResults: dedupeByIdentity(deadResults),
     unmeasuredResults: dedupeByIdentity(unmeasured.unmeasured),
