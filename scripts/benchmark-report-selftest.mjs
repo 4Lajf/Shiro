@@ -145,9 +145,10 @@ function fixtureRelationsSourceText () {
 }
 
 function strictPolicy (profileVersion = STRICT_POLICY_PROFILE) {
-  // Every fixture profile predates v94 (`continuityOrder`): it ran without the Fansub and Surround weights, and the report's
-  // canonical policy for it (`canonicalStrictAutograbPolicy(profileVersion)`) leaves them out.
-  const { fansub, surround, ...weights } = DEFAULT_SEASONAL.sortEngine.weights
+  // Every fixture profile predates v94 (`continuityOrder`) and the viewing rows (`viewingFactors`): it ran without the Fansub,
+  // Surround, Uncensored, Chapters, Hardsub and Dub only weights, and the report's canonical policy for it
+  // (`canonicalStrictAutograbPolicy(profileVersion)`) leaves them out.
+  const { fansub, surround, uncensored, chapters, hardsub, dubOnly, ...weights } = DEFAULT_SEASONAL.sortEngine.weights
   const settings = JSON.parse(JSON.stringify({
     ...DEFAULT_SEASONAL,
     sortEngine: { ...DEFAULT_SEASONAL.sortEngine, weights },
