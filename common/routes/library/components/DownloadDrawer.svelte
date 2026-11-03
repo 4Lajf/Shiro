@@ -158,7 +158,7 @@
     >
       <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
       <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {#if downloading || seeding}{downloading} downloading{#if seeding} &middot; {seeding} seeding{/if}{:else}No downloads{/if}
+        {#if downloading || seeding}{downloading} downloading{seeding ? ` · ${seeding} seeding` : ''}{:else}No downloads{/if}
       </span>
     </button>
     <div class='drawer-panel' class:open={expanded} aria-hidden={!expanded}>

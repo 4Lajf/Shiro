@@ -31,6 +31,8 @@
 
   /** @type {boolean} */
   $: expandableSidebar = sidebar && $settings.expandingSidebar
+  /** The label is on screen, so a tooltip would only repeat it (owner 2026-11-02: no labels that restate). */
+  $: labelShown = !!text && (expandableSidebar || $settings.showLabels)
   /** @type {boolean} */
   $: active = (!modal ? ((!$_modal || !_modal.length) && $_page === page) : modal === _modal.focused && (modal !== _modal.ANIME_DETAILS || ($_modal[_modal.ANIME_DETAILS]?.data?.id === $nowPlaying?.media?.id))) || $$restProps.class?.match('active')
 
@@ -53,7 +55,7 @@
       class:p-10={drawer && !$settings.showLabels}
       class:pb-0={!drawer && $settings.showLabels && !expandableSidebar}
       class:w-full={drawer || (expandableSidebar && center)}
-      title={text}
+      title={labelShown ? undefined : text}
       on:mouseenter={() => { if (useHover) hovering = true }}
       on:mouseleave={() => { if (useHover) hovering = false }}
       on:focus={(e) => { if (useHover && e.relatedTarget != null) hovering = true }}

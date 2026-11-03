@@ -84,9 +84,9 @@
       aria-expanded={open}
       use:click={() => { open = !open }}
     >
-      <span class='banner-count'>{count}</span>
-      <span class='banner-label flex-1 text-truncate'>
-        episode{count === 1 ? '' : 's'} AutoGrab could not download
+      <!-- The count reads as part of the sentence, so it sits beside it rather than at the far edge of the bar. -->
+      <span class='banner-label flex-1 text-truncate text-center'>
+        <span class='banner-count'>{count}</span>{` episode${count === 1 ? '' : 's'} AutoGrab could not download`}
       </span>
       <ChevronUp size='1.6rem' class={open ? 'banner-chevron flex-shrink-0 flipped' : 'banner-chevron flex-shrink-0'} />
     </button>
@@ -113,6 +113,8 @@
     color: #fff;
   }
   .banner-count {
+    display: inline-block;
+    margin-right: 0.2rem;
     min-width: 2.2rem;
     padding: 0.1rem 0.6rem;
     border-radius: 1rem;

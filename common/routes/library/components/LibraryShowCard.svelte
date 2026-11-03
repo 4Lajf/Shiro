@@ -138,9 +138,6 @@
       <div class='title-meta mw-0 flex-1'>
         <div class='title-line d-flex align-items-center mw-0'>
           <div class='title font-weight-semi-bold text-truncate'>{title}</div>
-          {#if hasDownloads}
-            <span class='chip chip-good rounded flex-shrink-0'>{card.onDisk} on disk</span>
-          {/if}
         </div>
         <div class='meta text-muted text-truncate'>
           <span>{formatMap[media?.format] || '—'}</span>
@@ -249,15 +246,4 @@
   .dot {
     margin: 0 0.4rem;
   }
-  /* The torrent modal's label chip (TorrentCard .chip): a soft fill of its colour, a light tint of it as text. */
-  .chip {
-    padding: 0.3rem 0.6rem;
-    font-size: 1.1rem;
-    font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
-  }
-  .chip-good { --chip: #4ade80; }
 </style>

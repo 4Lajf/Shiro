@@ -119,7 +119,7 @@
     </button>
   </div>
   <div class='input-group mt-10 px-20 h-40 flex-shrink-0' class:d-none={!$localNotifications?.length}>
-    <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 ml-20 pointer-events-none' />
+    <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
     <input
         type='search'
         class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'

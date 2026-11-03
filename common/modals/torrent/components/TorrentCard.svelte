@@ -253,6 +253,8 @@
 
     // Remove release group from fileName
     if (group) fileName = fileName.replace(new RegExp(String(group).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '')
+    // And the CRC32 checksum: the substring scan below read "[085BDB6D]" as BD and labelled a HIDIVE WEB-DL "Blu-ray".
+    if (fileName) fileName = fileName.replace(/[[(][0-9a-f]{8}[\])]/gi, '')
 
     let terms = [...new Set([...video, ...audio].map(term => {
       const key = term?.toUpperCase()

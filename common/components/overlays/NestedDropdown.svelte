@@ -168,7 +168,9 @@
     // A list taller than the panel scrolls, and its scrollbar takes room from the rows.
     const list = slide.querySelector('.nd-list')
     const scrollbar = list && toRem(list.scrollHeight) > panelHeight ? 1 : 0
-    contentWidth = Math.max(contentWidth, natural + scrollbar)
+    // The card's own border sits inside the panel width, and a two-row menu ("Best", "Batch") read at its bare text width
+    // truncated "Best" beside its check mark: room for the border, and a floor so short menus keep a sensible width.
+    contentWidth = Math.max(contentWidth, natural + scrollbar + 0.4, 9)
   }
 
   /**
