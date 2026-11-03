@@ -8,7 +8,8 @@
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
-  import { formatMap, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
+  import { formatMap, getEpisodeMetadataForMedia, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { getHash } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
@@ -108,10 +109,8 @@
       .catch(() => { if (metaForId === forId) epMeta = null })
   }
 
-  function episodeTitle (ep) {
-    const node = epMeta?.[ep]
-    return node?.title?.en || node?.title?.ja || node?.title || ''
-  }
+  $: epRows = aniListEpisodeRows(media, epMeta)
+  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
 
   function isAired (ep) {
     if (airedCount > 0) return ep <= airedCount
@@ -402,7 +401,7 @@
             {@const dl = downloadByEp.get(ep)}
             <LibraryEpisodeCard
               episode={ep}
-              title={episodeTitle(ep)}
+              title={episodeTitleOf(ep)}
               watched={ep <= (card.watched || 0)}
               onDisk={available.has(ep)}
               aired={isAired(ep)}

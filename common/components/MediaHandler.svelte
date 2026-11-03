@@ -11,10 +11,10 @@
   import { episodesList } from '@/modules/episodes.js'
   import { settings } from '@/modules/settings.js'
   import { getAniMappings, hasZeroEpisode } from '@/modules/anime/anime.js'
+  import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
 
-  const episodeRx = /Episode (\d+) - (.*)/
   const TYPE_EXCLUSIONS = ['ED', 'ENDING', 'NCED', 'NCOP', 'OP', 'OPENING', 'PREVIEW', 'PV', 'TRAILER']
 
   /**
@@ -139,38 +139,23 @@
       const { media, episode, episodeRange, parseObject } = opts
       const zeroEpisode = media && await checkForZero(media)
       const ep = (Number(episode || parseObject?.episode_number) === 0) || (zeroEpisode && !episode) ? 0 : (Number(episode || parseObject?.episode_number) || null)
-      const streamingTitle = media?.streamingEpisodes?.find(episode => episodeRx.exec(episode.title) && Number(episodeRx.exec(episode.title)?.[1]) === ep)
-      let streamingEpisode
-      if (!newPlaying && (!streamingEpisode || !episodeRx.exec(streamingEpisode.title) || episodeRx.exec(streamingEpisode.title)[2].toLowerCase()?.trim()?.startsWith('episode') || media?.streamingEpisodes?.find(episode => episodeRx.exec(episode.title) && Number(episodeRx.exec(episode.title)[1]) === (media?.episodes + 1)))) {
-        // better episode title fetching, especially for "two cour" anime releases like Dead Mount Play... shocker, the anilist database for streamingEpisodes can be wrong!
-        const mappings = await getAniMappings(media?.id) || {}
-          if (/episode\s*0/i.test(mappings?.episodes?.[1]?.title?.en || mappings?.episodes?.[1]?.title?.jp)) {
-            delete mappings?.episodes?.[1]
-            mappings.episodes = Object.keys(mappings.episodes).sort((a, b) => a - b).reduce((acc, key, index) => {
-                acc[index + 1] = mappings.episodes?.[key]
-                return acc
-            }, {})
-          }
-        const { episodes, specialCount, episodeCount } = mappings
-        let mappingsTitle = episode && episodes && episodes[Number(episode)]?.title?.en
-        // if (episode && (!mappingsTitle || mappingsTitle.length === 0)) {
-        //   const kitsuMappings = (await getKitsuMappings(media?.id))?.data?.find(ep => ep?.attributes?.number === Number(episode))?.attributes
-        //   mappingsTitle = kitsuMappings?.titles?.en_us || kitsuMappings?.titles?.en_jp || (episodes && episodes[Number(episode)]?.title?.jp)
-        // }
-        const needsValidation = !(!specialCount || (media?.episodes === episodeCount && episodes && episodes[Number(episode)]))
-        streamingEpisode = (!needsValidation && mappingsTitle && episodeRx.exec(`Episode ${Number(episode)} - ` + mappingsTitle)) ? {title: (`Episode ${Number(episode)} - ` + mappingsTitle)} : (needsValidation && media?.status === 'FINISHED') ? {title: (`Episode ${Number(episode)} - ` + (mappingsTitle || `Episode ${Number(episode)}`))} : streamingTitle
-        if (!streamingEpisode || !episodeRx.exec(streamingEpisode.title) || episodeRx.exec(streamingEpisode.title)[2].toLowerCase()?.trim()?.startsWith('episode')) {
-          const episodeTitle = await episodesList.getSingleEpisode(media?.idMal, Number(episode)) // animappings sometimes doesn't have all the data, so we can use an alternative api to fetch episode information.,
-          if (episodeTitle && episodeTitle?.title) streamingEpisode = {title: (`Episode ${Number(episode)} - ` + episodeTitle.title)}
-        }
+      // The episode's title (`episodeTitle`, the one every surface shows): ani.zip's row, AniList's streaming episodes, then
+      // MyAnimeList's, fetched only when the others name none.
+      let rows = null
+      if (!newPlaying && media?.id && ep != null) {
+        const episodes = (await getAniMappings(media.id) || {})?.episodes
+        // A first key titled `Episode 0` is the player's episode 0: its episode N is the key after N.
+        rows = episodes && /episode\s*0/i.test(episodes[1]?.title?.en || episodes[1]?.title?.jp)
+          ? Object.fromEntries(Object.entries(episodes).filter(([key]) => key !== '1').map(([key, row]) => [/^\d+$/.test(key) ? String(Number(key) - 1) : key, row]))
+          : episodes
       }
-      if (!streamingEpisode) streamingEpisode = streamingTitle
-      if (streamingEpisode?.title) {
-        const titleParts = streamingEpisode.title.split(' - ')
-        streamingEpisode.title = (titleParts?.[0]?.trim() === titleParts?.[1]?.trim()) ? titleParts?.[0]?.trim() : streamingEpisode.title
+      const titleSources = { row: rows?.[ep], media, episode: ep }
+      let foundEpisodeTitle = media && ep != null ? episodeTitle(titleSources, ['en']) : null
+      if (!foundEpisodeTitle && media && ep != null) {
+        const mal = !newPlaying && media.idMal && ep > 0 ? await episodesList.getSingleEpisode(media.idMal, ep).catch(() => null) : null
+        foundEpisodeTitle = episodeTitle({ ...titleSources, mal })
       }
-
-      const foundEpisodeTitle = (streamingEpisode && (episodeRx.exec(streamingEpisode.title)?.[2] || episodeRx.exec(streamingEpisode.title))) || ((media?.format === 'MOVIE' && (media?.episodes ?? 0) <= 1) ? 'The Movie' : '')
+      if (!foundEpisodeTitle) foundEpisodeTitle = (media?.format === 'MOVIE' && (media?.episodes ?? 0) <= 1) ? 'The Movie' : ''
       const details = {
         title: anilistClient.title(media) || parseObject?.anime_title || parseObject?.file_name,
         zeroEpisode,
