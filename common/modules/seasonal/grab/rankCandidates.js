@@ -381,7 +381,9 @@ export function compareReleaseCandidates (a, b, opts = {}) {
     standingOrder: opts.standingOrder,
     // A replay of a profile before v94 (pick.js `legacyStanding`): the order it ran. Forwarded like the rest, or the replay
     // ranks by the continuity order and every older row's recorded pick reads as a mismatch.
-    ...(opts.legacyStanding ? { legacyStanding: true } : {})
+    ...(opts.legacyStanding ? { legacyStanding: true } : {}),
+    // A replay of v94 or v96 (pick.js `spanBySize`): a pack's span and whole size as they ranked it.
+    ...(opts.spanBySize ? { spanBySize: true } : {})
   })
 }
 

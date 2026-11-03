@@ -761,7 +761,9 @@ const profilePickerSize = profileVersion => {
     // Every profile before v94 (`continuityOrder`) ranks and holds by the standing and group rules it ran (pick.js `legacyStanding`).
     ...(profile?.continuityOrder === true ? {} : { legacyStanding: true }),
     // Every profile before `knownByEvidence` ranks without the groups known only by their record (pick.js `withoutKnownEvidence`).
-    ...(profile?.knownByEvidence === true ? {} : { withoutKnownEvidence: true }) }
+    ...(profile?.knownByEvidence === true ? {} : { withoutKnownEvidence: true }),
+    // Every profile before `packHoldsTarget` ranks a pack by its span and whole size (pick.js `spanBySize`).
+    ...(profile?.packHoldsTarget === true ? {} : { spanBySize: true }) }
 }
 /** Tracker receipts bound to the raw torrent they were taken for (v3: one opentrackr exchange; v4: every announced public tracker). */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
@@ -4183,6 +4185,8 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
   const legacyStanding = sizePolicy?.legacyStanding === true
   // Before `knownByEvidence`: the groups known only by their record stand as named (pick.js `withoutKnownEvidence`).
   const withoutKnownEvidence = sizePolicy?.withoutKnownEvidence === true
+  // Before `packHoldsTarget`: a pack's span and whole size ranked as they ran (pick.js `spanBySize`).
+  const spanBySize = sizePolicy?.spanBySize === true
   const confirmListingZerosPublic = confirmListingZeros && sizePolicy?.confirmListingZerosPublic === true
   const selectedFilesOverBand = packSizeBySelectedFiles && Array.isArray(sizePolicy?.selectedFilesOverBand) && sizePolicy.selectedFilesOverBand.length
     ? [...sizePolicy.selectedFilesOverBand] : null
@@ -4208,6 +4212,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
     ...(pastCountLast ? ['pastCountLast'] : []),
     ...(legacyStanding ? ['legacyStanding'] : []),
     ...(withoutKnownEvidence ? ['withoutKnownEvidence'] : []),
+    ...(spanBySize ? ['spanBySize'] : []),
     ...(selectedFilesOverBand ? [{ selectedFilesOverBand, selectedFilesVerified, selectedFilesBytesPerEpisode }] : [])])
   // Only the already independently replayed first pick of this same row can be reused.
   // The full inputs, including tracker receipts and fallback-family state, must match.
@@ -4307,6 +4312,7 @@ async function replayStrictPicker (candidatePool, target, selection, cacheEviden
       ...(pastCountLast ? { pastCountLast: true } : {}),
       ...(legacyStanding ? { legacyStanding: true } : {}),
       ...(withoutKnownEvidence ? { withoutKnownEvidence: true } : {}),
+      ...(spanBySize ? { spanBySize: true } : {}),
       ...(selectedFilesOverBand ? { selectedFilesOverBand } : {}),
       ...(selectedFilesVerified ? { selectedFilesVerified } : {}),
       ...(selectedFilesBytesPerEpisode ? { selectedFilesBytesPerEpisode } : {}),
@@ -4560,7 +4566,9 @@ async function replayVerifiedDeliverySelection (selection, replay, target, cache
   let fallbackStands = false
   const canonicalSettings = canonicalStrictAutograbPolicy().settings
   // Before v94 (`pickerSize.legacyStanding`): the hold and set-aside rules that profile ran (verifiedSelection.js).
-  const legacyStanding = pickerSize.legacyStanding === true ? { legacyStanding: true } : {}
+  const legacyStanding = { ...(pickerSize.legacyStanding === true ? { legacyStanding: true } : {}),
+    // Before `packHoldsTarget`: the walk holds by a pack's span and whole size (verifiedSelection.js).
+    ...(pickerSize.spanBySize === true ? { spanBySize: true } : {}) }
   const standingOpts = sizeOrdersOnly || uncountedStands ? { ...standingOptions(target, canonicalSettings), ...legacyStanding } : null
   // verified-selection-v19 (`holdEveryWeaker`, v48/v61): every release ranked below an unsettled one is held, by the picker's comparator.
   const holdEveryWeaker = sizeOrdersOnly && profile?.holdEveryWeaker === true

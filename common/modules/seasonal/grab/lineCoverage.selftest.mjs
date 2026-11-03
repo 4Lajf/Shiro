@@ -3,7 +3,7 @@
 // Rows and sizes are the replay's own cases (fastloop/runs/rank-changed-d637756a.txt).
 import assert from 'node:assert/strict'
 import { recordLineEpisodes, markLineRuns, lineTier, lineCoverageApplies, lineCoversEntry } from './lineCoverage.js'
-import { compareSortPrelude, spanExceedsTarget } from './sortEngine.js'
+import { compareSortPrelude, compareSizeOrder, spanExceedsTarget, spanHoldsOtherWork } from './sortEngine.js'
 import { statedGroup, groupStandingRank } from './knownGroup.js'
 
 let passed = 0
@@ -73,15 +73,37 @@ ok('a film or one-episode entry has no line: the rule is inert', () => {
   assert.equal(r.lineRun, undefined)
 })
 
-ok('Dragon Ball Z film: the film\'s own release before a 387 GiB complete-series pack from a known group', () => {
+ok('Dragon Ball Z film: a known group\'s 387 GiB series pack that names the films is not set back for its size or span', () => {
+  // Owner 2026-11-03: "it could and should have done that becuase we are picking only one file from the pack".
   const target = { format: 'MOVIE', episodes: 1, duration: 41 }
   const pack = row('Anime Time', '[Anime Time] Dragon Ball Z Complete Series (Season 01 to 09+Movies+Specials+OVAs) [BD] [Dual Audio] [1080p]', 387.1 * GIB)
   const film = row('', 'Dragon Ball Z Ora no Gohan wo Kaese!! (1989) [BD 1080p]', 7.4 * GIB)
   const named = row('AnimeRG', '[AnimeRG] Dragon Ball Z Movie 01 Return My Gohan [1080p]', 3.0 * GIB)
-  assert.ok(spanExceedsTarget(pack, target) && !spanExceedsTarget(film, target) && !spanExceedsTarget(named, target))
-  assert.equal(order([pack, named], { target })[0], named)
-  // A named pack still beats a no-name film: the owner's rule that no name is never first stands above span.
-  assert.equal(order([pack, film], { target })[0], pack)
+  assert.ok(spanExceedsTarget(pack, target) && !spanHoldsOtherWork(pack, target))
+  assert.equal(order([named, pack], { target })[0], pack)
+  assert.equal(order([film, pack], { target })[0], pack)
+  // A replay of v94 or v96 (`spanBySize`) ranks as they did: the film's own release first.
+  assert.equal(order([pack, named], { target, spanBySize: true })[0], named)
+})
+
+ok('a span holding another work stays behind a film\'s own release: a TV season, a TV episode', () => {
+  const target = { format: 'MOVIE', episodes: 1, duration: 103 }
+  const coj = row('DragsterPS', '[DragsterPS] Cyborg 009 - Call of Justice S01 [1080p] [Multi-Audio] [Multi-Subs]', 16.7 * GIB)
+  const conan = row('VARYG', 'Detective Conan S01E1141 1080p AMZN WEB-DL DDP2.0 H 264-VARYG (Meitantei Conan Movie 14: Tenkuu no Lost Ship)', 1.4 * GIB)
+  const film = row('Quillrip', '[Quillrip] 009 Re:Cyborg (2012) (BD 1080p)', 6.0 * GIB)
+  assert.ok(spanHoldsOtherWork(coj, target) && spanHoldsOtherWork(conan, target) && !spanHoldsOtherWork(film, target))
+  assert.equal(order([coj, film], { target })[0], film)
+  assert.equal(order([conan, film], { target })[0], film)
+})
+
+ok('a pack stating its episode range is sized per episode; one stating none is judged by the files it delivers', () => {
+  const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
+  // 24 episodes in 31.8 GiB: 1.3 GiB an episode, a size class like any other.
+  const ranged = row('Quillrip', '[Quillrip] Show - 01 ~ 24 [1080p]', 31.8 * GIB, { episodesCovered: 24 })
+  const tooBig = row('Quillrip', '[Quillrip] Show - 01 ~ 24 [BD Remux]', 240 * GIB, { episodesCovered: 24 })
+  const inBand = row('Someone', '[Someone] Show - 01 ~ 12 [1080p]', 14 * GIB, { episodesCovered: 12 })
+  assert.equal(compareSizeOrder(tooBig, inBand, { target, preferredSizeBand: 'standard', packHoldsTarget: true }) > 0, true)
+  assert.equal(compareSizeOrder(ranged, inBand, { target, preferredSizeBand: 'standard', packHoldsTarget: true }), 0)
 })
 
 ok('009 RE:CYBORG: a TV season pack (`Call of Justice S01`) goes behind the film\'s own release', () => {

@@ -667,6 +667,23 @@ export function spanExceedsTarget (r, target) {
 }
 
 /**
+ * A span that holds another work or season instead of the target (`spanExceedsTarget`). For a series entry, a stated span
+ * longer than the entry (`Strike the Blood - 01 ~ 24`, the TV season, for the 12-episode IV OVA). For a film or one-episode
+ * target, a TV season or a TV episode (`Cyborg 009 - Call of Justice S01` for the 2012 film, `Detective Conan S01E1141 ...
+ * (Movie 14: Tenkuu no Lost Ship)`), or a span that names no film, OVA or special; a pack that names them (`Complete Series
+ * (Season 01 to 09+Movies+Specials+OVAs)`, `Movies 01-06`) may hold the target, and its file list decides.
+ * @param {any} r
+ * @param {any} target
+ */
+export function spanHoldsOtherWork (r, target) {
+  if (!spanExceedsTarget(r, target)) return false
+  if (!(isFilmTarget(target) || Number(target?.episodes) === 1)) return true
+  const title = String(r?.title || '')
+  if (/(?:^|[^A-Za-z0-9])S0*\d{1,2}E\d{1,4}(?![0-9])/i.test(title)) return true
+  return !(filmsCoveredFromTitle(title) > 1 || /\b(?:movies?|films?|gekijou?ban|ova|oad|specials?)\b/i.test(title))
+}
+
+/**
  * Line coverage as the standing order reads it (`compareStandingOrder` step 2), for every rule that weighs standing: a release
  * whose group carries the show first; a span holding another work counts as a lone release. 0 unless both rows are marked.
  * @param {any} a @param {any} b @param {any} [target]
@@ -683,16 +700,21 @@ export function compareLineFit (a, b, target) {
  * 2. line coverage (`lineCoverage.js`): a release whose group carries the show past the wanted episode before one that stands
  *    alone (owner rule "AutoGrab continuity first");
  * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
- * 4. a release holding the target alone before one holding other works too (`spanExceedsTarget`);
- * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot;
- * 6. within a size class, a group carrying every episode of the entry before a partial line (`lineCoversEntry`);
+ * 4. a span holding another work instead of a film or one-episode target (`spanHoldsOtherWork`: a TV season or episode);
+ * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot. A pack holding more than
+ *    the target that states no episode range is judged as in band: only the target's files download, and the walk weighs
+ *    those (owner 2026-11-03: "it could and should have done that becuase we are picking only one file from the pack", of a
+ *    387 GiB Dragon Ball Z series pack for one film);
+ * 6. within a size class, a group carrying every episode of the entry before a partial line (`lineCoversEntry`), a pack
+ *    holding the target and more included;
  * 7. a known group before a named one.
- * Known sits inside the size order, not over it (night-run coordinator gate 2026-11-03, after the pick-change replay of
- * d637756a): the known list had carried a 387 GiB Dragon Ball Z series pack over each film's own release, and 36-58 GiB packs
- * over in-band ones (Shigurui, Toradora SOS, Sora no Otoshimono Forte). Size still never refuses; it only orders.
+ * A pack holding the target never stands behind a smaller release for its size or its span; one holding another work, or a
+ * wrong season, still does (step 4, identity, and the line: `compareLineFit`). A replay of v94 or v96 (`spanBySize`) ranks as
+ * they ran: any span behind a release holding the target alone, the pack's whole size in the size order, and no span in the
+ * whole-entry step. Size still never refuses; it only orders.
  * @param {any} a
  * @param {any} b
- * @param {{ preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, target?: any }} [opts]
+ * @param {{ preferredGroup?: string, preferredSizeBand?: string, sizeBandUnits?: string, target?: any, spanBySize?: boolean }} [opts]
  */
 export function compareStandingOrder (a, b, opts = {}) {
   const seadexDelta = (aliveRank(b) > 0 ? seadexRank(b) : 0) - (aliveRank(a) > 0 ? seadexRank(a) : 0)
@@ -707,15 +729,18 @@ export function compareStandingOrder (a, b, opts = {}) {
   if (line) return line
   const named = (knownGroupRank(b) > 0 ? 1 : 0) - (knownGroupRank(a) > 0 ? 1 : 0)
   if (named) return named
+  const spanBySize = opts.spanBySize === true
+  // Before a pack's size or line: a span holding another work instead of the target (v94/v96: any span).
+  const otherWork = (/** @type {any} */ r) => spanBySize ? spanExceedsTarget(r, opts.target) : spanHoldsOtherWork(r, opts.target)
   if (opts.target) {
-    const sa = spanExceedsTarget(a, opts.target) ? 1 : 0
-    const sb = spanExceedsTarget(b, opts.target) ? 1 : 0
+    const sa = otherWork(a) ? 1 : 0
+    const sb = otherWork(b) ? 1 : 0
     if (sa !== sb) return sa - sb
   }
-  const size = compareSizeOrder(a, b, opts)
+  const size = compareSizeOrder(a, b, spanBySize ? opts : { ...opts, packHoldsTarget: true })
   if (size) return size
   if (opts.target) {
-    const whole = (/** @type {any} */ r) => !spanExceedsTarget(r, opts.target) && lineCoversEntry(r, opts.target) ? 1 : 0
+    const whole = (/** @type {any} */ r) => !otherWork(r) && lineCoversEntry(r, opts.target) ? 1 : 0
     const wa = whole(a)
     const wb = whole(b)
     if (wa !== wb) return wb - wa
@@ -730,13 +755,21 @@ export function compareStandingOrder (a, b, opts = {}) {
  *
  * @param {any} a
  * @param {any} b
- * @param {{ preferredSizeBand?: string, sizeBandUnits?: string, target?: any }} [opts]
+ * `packHoldsTarget` (AutoGrab's order, `compareStandingOrder`): a pack holding more than the target (`spanExceedsTarget`, not
+ * `spanHoldsOtherWork`) that states no episode range counts as in band: its size is the whole pack's, only the target's files
+ * download, and the walk weighs those. A stated range (`01 ~ 24`) already gives a size per episode.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {{ preferredSizeBand?: string, sizeBandUnits?: string, target?: any, packHoldsTarget?: boolean }} [opts]
  */
 export function compareSizeOrder (a, b, opts = {}) {
   const want = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (opts.preferredSizeBand))
   if (want < 0) return 0
   const minutes = episodeMinutesForSize(opts.target)
   const sizeClass = (/** @type {any} */ r) => {
+    if (opts.packHoldsTarget && opts.target && !sizeMeasuresOneFile(r) && !(Number(r?.episodesCovered) > 1) &&
+      spanExceedsTarget(r, opts.target) && !spanHoldsOtherWork(r, opts.target)) return 0
     const i = SIZE_BAND_NAMES.indexOf(/** @type {any} */ (sizeBand(bytesPerEpisode(r), minutes, opts.sizeBandUnits)))
     return i < 0 ? 1 : i <= want ? 0 : 2
   }

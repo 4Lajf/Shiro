@@ -736,6 +736,9 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   // A replay of v94 (`ledger.withoutKnownEvidence`, the strict report): the groups known only by their record
   // (knownGroupEvidence.js) stand as named, as v94 ranked them.
   const withoutKnownEvidence = ledger?.withoutKnownEvidence === true
+  // A replay of v94 or v96 (`ledger.spanBySize`, the strict report): a pack's span and whole size ranked as they ran
+  // (sortEngine.js `compareStandingOrder`).
+  const spanBySize = ledger?.spanBySize === true
 
   // Relaxed accept: no exclusive group×res hard slots. Blacklist / remake / trust still hard.
   const acceptSettings = rankingSettings(settings)
@@ -1515,7 +1518,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
        */
       oversizeSmallestFirst: sizeFallbackUsed,
       ...(sizeOrdersOnly ? { standingOrder: true } : {}),
-      ...(legacyStanding ? { legacyStanding: true } : {})
+      ...(legacyStanding ? { legacyStanding: true } : {}),
+      ...(spanBySize ? { spanBySize: true } : {})
     })
     if (cmp) return cmp
     return compareDelivery(a.kind, b.kind, preferDelivery, a, b)

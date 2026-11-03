@@ -861,7 +861,9 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // v18: a verified release nobody could count stands against weaker ones (see VERIFIED_SELECTION_VERSION).
   const uncountedStands = ledger.uncountedStands === true
   // A replay of a profile before v94 (`ledger.legacyStanding`, the strict report): the hold and set-aside rules it ran.
-  const legacyStanding = ledger.legacyStanding === true ? { legacyStanding: true } : {}
+  const legacyStanding = { ...(ledger.legacyStanding === true ? { legacyStanding: true } : {}),
+    // A replay of v94 or v96 (`ledger.spanBySize`): a pack's span and whole size as they held by it.
+    ...(ledger.spanBySize === true ? { spanBySize: true } : {}) }
   const standingOpts = sizeOrdersOnly || uncountedStands ? { ...standingOptions(target, settings), ...legacyStanding } : null
   // v19 (`holdEveryWeaker`): every release ranked below an unsettled one is held, not only one of lower standing.
   const holdEveryWeaker = sizeOrdersOnly && ledger.holdEveryWeaker === true
