@@ -123,9 +123,11 @@ const REASONS = {
       'Or adjust Quiet hours in Settings → Seasonal.'
     ]
   },
+  // The pool was empty: the release index listed nothing for the episode, its fallback found nothing, and no installed
+  // extension had a row. Not a Nyaa answer any more, so the words name no source.
   no_result: {
-    label: 'Nothing on Nyaa',
-    summary: 'Nyaa returned nothing for this show’s titles.',
+    label: 'No release found',
+    summary: 'No release of this episode was found.',
     steps: [
       'Pick a release in Fix the search → Find on Nyaa so AutoGrab learns the title.',
       'Hold Shift and choose Download best to see what the search found.',
@@ -137,7 +139,6 @@ const REASONS = {
     summary: 'Releases were found, but none has seeders.',
     steps: [
       'The search modal lists them in its Unseeded tab; you can still start one and wait for a peer.',
-      'Extended search in the search modal can find a seeded copy.',
       'Older shows are often on Usenet: set it up in Settings → Seasonal.'
     ]
   },
@@ -435,6 +436,29 @@ export function reasonInfo (code) {
  */
 export function reasonLabel (code) {
   return reasonInfo(code).label
+}
+
+/**
+ * Every row of the pending-decisions list is an episode AutoGrab took nothing for and has stopped waiting on
+ * (pendingDecisions.js), so a label written for a live hold or retry would be false there.
+ * @type {Record<string, string>}
+ */
+const DECISION_TEXT = {
+  wrong_group: 'Not released by your groups',
+  // Only the fallback's Anime Tosho lookup needs the AniDB episode id; the index answers by AniList id.
+  missing_anidb_eid: REASONS.no_result.label,
+  nyaa_unavailable: 'Search did not answer',
+  nyaa_existence_unconfirmed: 'Release could not be confirmed',
+  delivery_unverified: 'Downloaded file is not proven to be this episode'
+}
+
+/**
+ * The line the pending-decisions list shows for a reason.
+ * @param {string} [code]
+ * @returns {string}
+ */
+export function decisionReasonText (code) {
+  return (code && DECISION_TEXT[code]) || reasonLabel(code)
 }
 
 /**
