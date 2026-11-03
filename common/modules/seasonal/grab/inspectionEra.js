@@ -10,11 +10,14 @@
  *     aliasOwnership.js): a later part's numbers within its season (`seasonPartPriorEpisodes`), an own title then another own
  *     title's closing words (`ownTitleWithOwnSubtitle`), an own title's `&` word joined, a part in roman numerals, a film no
  *     numbered special, a numbered film's line naming no film of its own read as the film's index.
+ *   kindWordNoName (profile v95): an own title that is only a kind word (`Specials`, `OVA 2`, `The Movie`; episodeMapping.js
+ *     `namesOnlyAKind`) is no name of the work: not in the picker's title gate (resolve.js), not in the name checks of the
+ *     parent's file proofs (benchmarkVerifier.js `parentSlotFileIndex`, `parentPackKindTier`).
  */
-const ALL = Object.freeze({ extraFileProof: true, catalogPackSearch: true, identityFixes: true })
+const ALL = Object.freeze({ extraFileProof: true, catalogPackSearch: true, identityFixes: true, kindWordNoName: true })
 let era = ALL
 
-/** @param {{ extraFileProof?: boolean, catalogPackSearch?: boolean, identityFixes?: boolean } | null} next null restores every lever. */
+/** @param {{ extraFileProof?: boolean, catalogPackSearch?: boolean, identityFixes?: boolean, kindWordNoName?: boolean } | null} next null restores every lever. */
 export function setInspectionEra (next) {
   era = next ? Object.freeze({ ...ALL, ...next }) : ALL
 }

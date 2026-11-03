@@ -24,7 +24,7 @@ const verdict = (/** @type {string} */ name) => {
 }
 
 // Every lever by default (the app, the probe).
-assert.deepEqual({ ...inspectionEra() }, { extraFileProof: true, catalogPackSearch: true, identityFixes: true })
+assert.deepEqual({ ...inspectionEra() }, { extraFileProof: true, catalogPackSearch: true, identityFixes: true, kindWordNoName: true })
 
 // v80: an extra's own episode title (Vinland Saga's ONA), a film's place before its subtitle (Attack on Titan Movie 01).
 // v82: the lone named file of a pack Anime Tosho files under another work (Dragon Ball Z's `Movie 11 - Bio Broly`).
@@ -38,7 +38,7 @@ for (const [name, lever] of Object.entries(levers)) {
   assert.equal(verdict(name), 'verified', `${name} without the other lever`)
   setInspectionEra(null)
 }
-assert.deepEqual({ ...inspectionEra() }, { extraFileProof: true, catalogPackSearch: true, identityFixes: true }, 'null restores every lever')
+assert.deepEqual({ ...inspectionEra() }, { extraFileProof: true, catalogPackSearch: true, identityFixes: true, kindWordNoName: true }, 'null restores every lever')
 
 // v83's identity fixes (v92's live check), in the picker (resolve.js) and the listing verifier: a later part's numbers within its
 // season, an own title then another own title's closing words, an own title's `&` word, a film no numbered special, a numbered
@@ -94,12 +94,13 @@ setInspectionEra(null)
 const report = read('scripts/seasonal-benchmark-report.mjs')
 const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
 const withFlag = (/** @type {string} */ flag) => profiles.filter(([, , body]) => body.includes(`${flag}: true`)).map(([, name]) => name.replace('all_content_verified_selection_', ''))
-assert.deepEqual(withFlag('extraFileProof'), ['v80', 'v90', 'v93', 'v94'])
-assert.deepEqual(withFlag('catalogPackSearch'), ['v82', 'v89', 'v93', 'v94'])
-assert.deepEqual(withFlag('identityFixes').sort(), ['v83', 'v92', 'v93', 'v94'])
+assert.deepEqual(withFlag('extraFileProof'), ['v80', 'v90', 'v93', 'v94', 'v95'])
+assert.deepEqual(withFlag('catalogPackSearch'), ['v82', 'v89', 'v93', 'v94', 'v95'])
+assert.deepEqual(withFlag('identityFixes').sort(), ['v83', 'v92', 'v93', 'v94', 'v95'])
+assert.deepEqual(withFlag('kindWordNoName'), ['v95'])
 assert.ok(report.includes('setInspectionEra({ extraFileProof: eraProfile?.extraFileProof === true, catalogPackSearch: eraProfile?.catalogPackSearch === true,\n' +
-  '      identityFixes: eraProfile?.identityFixes === true })'))
-// The probe records under v94 (v93's flags and the continuity order), which has all three.
-assert.ok(read('.local/scripts/library-search-audit.mjs').includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v94'"))
+  '      identityFixes: eraProfile?.identityFixes === true, kindWordNoName: eraProfile?.kindWordNoName === true })'))
+// The probe records under v95 (v94 with the kind word that is no name), which has all four.
+assert.ok(read('.local/scripts/library-search-audit.mjs').includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v95'"))
 
 console.log('inspection-era selftest: ok')

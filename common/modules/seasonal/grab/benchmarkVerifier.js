@@ -21,7 +21,7 @@ import {
   stripReleaseNoise,
   stripSeasonWords
 } from './titleNormalize.js'
-import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, prologueOutsideCount, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
+import { AIRDATE_MARGIN_MS, STREAM_LEAD_MAX_MS, allowedSearchEpisodes, countsOn, isMultiEpisode, serialFormat, chainReadsOtherKey, prequelContinuousPackMapping, prologueFirstKey, prologueOutsideCount, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel, namesOnlyAKind } from './episodeMapping.js'
 import { canonicalTitle, claimKeys, ownTitleList, seasonPartPriorEpisodes, ownTitleWithOwnSubtitle, closingSymbol, competingOwners, countedKeyNumber, discSourced, sharedNameIndex, explicitTitleYears, latinProjection, mainTitle, nameSeasonOneCountsOn, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, nativeKey, ownershipKey, ownershipReadings, workNativeKey, premieredAfter, premiereStamp, premiereWindow, runEnd, publishedWhileAiring, releaseTitlePrefix, sameYearOpening, statesOwnSeason, weeklyAiringDoubt, workOwnershipKeys, yearNamesOwnLine, leafName, spacedLeaf } from './aliasOwnership.js'
 import { isVideoFilePath as isPlayableFilePath } from '../../anime/videoFiles.js'
 import { broadcastOrderEpisode, episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
@@ -32,6 +32,9 @@ import { catalogReferenceTarget, readCatalogReference, readPrequelBaseMapping, A
 import { extrasParentTitles } from './baselineOrSearch.js'
 import { sizeBandCeilingBytes, episodeMinutesForSize } from './variety.js'
 import { inspectionEra } from './inspectionEra.js'
+
+/** A title that names a work: not one that is only a kind word (`Specials`), where the era has it (inspectionEra.js `kindWordNoName`). */
+const namesAWork = (title) => !(inspectionEra().kindWordNoName && namesOnlyAKind(title))
 
 /** A video file, not an audio track the player also opens (`Commentary.m4a`): no episode is delivered as one. */
 export const isDeliveryVideoPath = (path) => isPlayableFilePath(path) && !/\.m4[abpr]$/i.test(String(path || ''))
@@ -638,7 +641,7 @@ function parentPackLoneExtra (target, verification, index, paths, published) {
   const own = base(paths[index])
   // The run names the parent, by one of its titles (edition words after it: `Show v3`), never a head of it (`Sekirei - 01` beside the
   // parent `Sekirei: Pure Engagement`: that run is the first season's).
-  const parentNames = (parents[0].titles || []).map(foldAlnum).filter((name) => name.length >= 3)
+  const parentNames = (parents[0].titles || []).filter(namesAWork).map(foldAlnum).filter((name) => name.length >= 3)
   if (runNames.size !== 1 || !runName || !parentNames.some((name) => runName.startsWith(name) &&
     /^(?:v\d|tv|bd|dvd|hd|remaster(?:ed)?)*$/.test(runName.slice(name.length)))) return null
   const others = run.flatMap(pack.plainNumbers)
@@ -688,7 +691,7 @@ function parentPackKindTier (target, verification, index, paths, published) {
   const run = pack.plain.filter((at) => !pack.tier.includes(at) && extraNotedPath(below(at), target) !== 'name')
   const runNames = new Set(run.map((at) => packFileBase(paths[at])))
   const runName = [...runNames][0]
-  const parentNames = (parents[0].titles || []).map(foldAlnum).filter((name) => name.length >= 3)
+  const parentNames = (parents[0].titles || []).filter(namesAWork).map(foldAlnum).filter((name) => name.length >= 3)
   if (runNames.size !== 1 || !runName || !parentNames.some((name) => runName.startsWith(name) &&
     /^(?:v\d|tv|bd|dvd|hd|remaster(?:ed)?)*$/.test(runName.slice(name.length)))) return null
   const readings = [verification.pathVerification, verification.basenameVerification, verification.contextualVerification].filter(Boolean)
@@ -4297,14 +4300,14 @@ export function parentSlotFileIndex (target, paths, packNames = []) {
   const key = foldAlnum(spacedLine(leafName(paths[index])))
   if ((target?.episodeTitles?.other || []).some((title) => title.length >= 8 && key.includes(title))) return -1
   // The path or the torrent names the parent or the extra by a whole title (`True Tears [BD]/Specials/...`): another series' season 0 is
-  // another list.
+  // another list. A title that is only a kind word (`Specials`) names neither (`[nekotan] Kobato. S00E01-E08 Specials` for Usagi Drop's).
   const parents = relatedOf(target).filter((relation) => relation?.relationType === 'PARENT')
-  const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].map(foldAlnum).filter((name) => name.length >= 5)
+  const names = [...parents.flatMap((relation) => relation.titles || []), ...allTargetTitles(target)].filter(namesAWork).map(foldAlnum).filter((name) => name.length >= 5)
   const parts = [...String(paths[index]).split('/'), ...[].concat(packNames)].filter(Boolean).map((part) => foldAlnum(ownSpelling(part, target)))
   if (!parts.some((part) => names.some((name) => part.includes(name)))) return -1
   if ([...listed].filter((n) => known.has(n)).length >= 2) return index
   const related = relatedTitleList(target).map(foldAlnum)
-  const ownNames = literalTitles(target).map(foldAlnum).filter((name) => name.length >= 10 && !related.some((title) => title.includes(name)))
+  const ownNames = literalTitles(target).filter(namesAWork).map(foldAlnum).filter((name) => name.length >= 10 && !related.some((title) => title.includes(name)))
   return videos.length === 1 && parts.some((part) => ownNames.some((name) => part.includes(name))) ? index : -1
 }
 

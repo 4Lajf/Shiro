@@ -629,9 +629,10 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // sukebei alone asks nyaa once its sukebei queries find nothing acceptable (final-run identity NOT PASS, 2026-11-02).
 // v92 (assigned by the coordinator): v86 + v83 together: v86's walk (held return, past-count re-picks last, size set-aside
 // mark; verified-selection-v21) with v83's identity fixes in the picker and the listing verifier. 2026-11-03.
-// v94 (continuity order; assigned by the coordinator): v93 where AutoGrab ranks by the continuity order (line coverage,
-// named, span fit, size, whole entry, known; sortEngine.js `compareStandingOrder`) and the group rules of 2026-11-03. 2026-11-03.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v94'
+// v95 (assigned by the coordinator): v94 where an own title that is only a kind word (`Specials`, `OVA 2`) is no name of
+// the work, in the picker's title gate and the parent-slot file proof's name checks (inspectionEra.js `kindWordNoName`; 11113
+// Usagi Drop Mini Story took `[nekotan] Kobato. S00E01-E08 Specials`). 2026-11-03.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v95'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5780,7 +5781,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v94')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v95')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

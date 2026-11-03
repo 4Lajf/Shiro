@@ -6,7 +6,7 @@ import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { extrasParentTitles, extrasKindFromTitles, releaseMatchesExtrasKind, releaseMatchesExtrasParent, targetCanUseExtrasParent } from './baselineOrSearch.js'
 import { mapEpisode, findSourceMappingTo } from './relations.js'
-import { allowedSearchEpisodes, countsOn, isMultiEpisode, prologueFirstKey, serialFormat, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel } from './episodeMapping.js'
+import { allowedSearchEpisodes, countsOn, isMultiEpisode, prologueFirstKey, serialFormat, formatOf, relatedOf, serialPrequel, titlesOf, serialSequel, namesOnlyAKind } from './episodeMapping.js'
 import { parseEpisodeField, episodeFieldCoversTarget, seadexAllowsMissingEpisode } from './episodeField.js'
 import { catalogOwnSeason, filmTypography, targetInstallment, ownDeclaredSeason, ownSpelling, releaseTypeset, statedEpisode, verifyBenchmarkCandidate } from './benchmarkVerifier.js'
 import { countedKeyNumber, discSourced, explicitTitleYears, ownTitleList, nameSeasonOneCountsOn, releaseTitlePrefix, sharedNameIndex, sharedOpening, titleOpenings, titleOpeningCuts, ownTitleSeasonOne, ownerNumberingRunsOn, ownerOffAirAt, premieredAfter, prequelNumberingContinues, publishedWhileAiring, weeklyAiringDoubt, spacedLeaf, seasonPartPriorEpisodes, ownTitleWithOwnSubtitle } from './aliasOwnership.js'
@@ -138,6 +138,28 @@ const bracketedRemake = (line, target) => !titlesOf(target).some((title) => REMA
 const RESOLVE_CACHE = new WeakMap()
 /** Set to compare cached vs uncached decisions — see the match-form cache for the same idea. */
 const RESOLVE_CACHE_OFF = typeof process !== 'undefined' && !!process.env?.SHIRU_NO_RESOLVE_CACHE
+
+/** @type {WeakMap<object, object>} */
+const KIND_WORDLESS_TARGETS = new WeakMap()
+const OWN_TITLE_LISTS = ['titles', 'rawSearchTitles', 'nativeTitles', 'mappingTitles']
+/**
+ * The target without its own titles that are only a kind word (`namesOnlyAKind`: AniList's `Specials` for Usagi Drop Mini Story),
+ * where the era has it (inspectionEra.js `kindWordNoName`, profile v95): such a title names no work, and read as one it let every
+ * other work's `... Specials` line through the title gate (`[nekotan] Kobato. S00E01-E08 Specials`). One view per target, so the
+ * per-target cache keys it like any other.
+ * @param {any} target
+ */
+function withoutKindWordTitles (target) {
+  if (!inspectionEra().kindWordNoName || !target || typeof target !== 'object') return target
+  const known = KIND_WORDLESS_TARGETS.get(target)
+  if (known) return known
+  const lists = OWN_TITLE_LISTS.filter((key) => Array.isArray(target[key]) && target[key].some((title) => typeof title === 'string' && namesOnlyAKind(title)))
+  const view = lists.length
+    ? { ...target, ...Object.fromEntries(lists.map((key) => [key, target[key].filter((title) => !(typeof title === 'string' && namesOnlyAKind(title)))])) }
+    : target
+  KIND_WORDLESS_TARGETS.set(target, view)
+  return view
+}
 
 /**
  * True when the target is a single-entry work in a format AniList never seasons, and states
@@ -487,6 +509,7 @@ function namesExactOwnTitle (release, target) {
  * @returns {Promise<{ ok: true, episode: number } | { ok: false, reason: import('./types.js').SkipReason }>}
  */
 export async function resolveReleaseToTarget (parsed, target, opts = {}) {
+  target = withoutKindWordTitles(target)
   // A line naming an own title in another romanization (`Prisma Ilya`, `Fundo no Shinpan`) that fails as written is read with that
   // title in its place; not one naming a film by an own title its film word splits (`filmTypography`), which the verifier reads so first.
   const asWritten = decodeHtmlEntities(opts.releaseTitle || '') || parsed?.raw?.file_name || ''

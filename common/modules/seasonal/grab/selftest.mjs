@@ -96,8 +96,9 @@ import {
   releaseAliasNamesTarget,
   releaseStatedPartAnyForm
 } from './titleNormalize.js'
-import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset, weeklyReleaseFacts } from './episodeMapping.js'
-import { aliasOwnershipIndex, aliasOwnersFor, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { allowedSearchEpisodes, extrasParentMedia, mappedEpisodeFromMappings, preferredSearchEpisode, resolveAbsoluteEpisodeForTarget, resolveExtrasParentSeasonHint, resolveSeasonHint, resolveTvSlotEpisodeForTarget, installmentAbsoluteRange, sumPrequelEpisodes, priorPartOffset, weeklyReleaseFacts, namesOnlyAKind } from './episodeMapping.js'
+import { aliasOwnershipIndex, aliasOwnersFor, parentSlotFileIndex, verifyBenchmarkAccepts, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest, verifySeasonalRuntimeFileMapping } from './benchmarkVerifier.js'
+import { setInspectionEra } from './inspectionEra.js'
 import { manifestFileIndexHintSelection, normalizeSeasonalRuntimeProof, normalizeSeasonalTargetReference, seasonalDeliveryPlan, seasonalManifestDeliverySelection, seasonalManifestIntentFileSelection, seasonalManifestTargetFileMappings, seasonalRuntimeProofForCandidate, seasonalWantedFileSelection, seasonalWholePackFallbackIsSafe } from './deliveryPlan.js'
 import { isHttpTorrentMetadataUrl } from './torrentId.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -16398,6 +16399,38 @@ await okAsync('a film is no numbered special of its franchise', async () => {
     assert.notEqual(await pickRefusal(title, deadZone), null, title)
   }
   assert.equal(await pickRefusal('Dragon Ball Z - Dead Zone (LaserDisc Pioneer - Ocean Group Dub) [ LDrip 480p MKV FLAC]', deadZone), null)
+})
+
+await okAsync('an own title that is only a kind word is no name of the work', async () => {
+  // AniList gives `Usagi Drop Mini Story` the bare synonym `Specials`; read as a name it let every other work's `... Specials` line
+  // through the title gate, and `[nekotan] Kobato. S00E01` passed the parent-slot file proof on it (night run, 11113, a wrong PASS).
+  const target = () => tgt({ anilistId: 11113, title: 'Usagi Drop Mini Story', english: 'Bunny Drop Specials', format: 'SPECIAL', episodes: 4,
+    nextEpisode: 1, latestAired: 4, allowedEpisodes: [1], year: 2011,
+    rawSearchTitles: ['Usagi Drop Mini Story', 'Bunny Drop Specials', 'Usagi Drop Specials'],
+    titles: ['Usagi Drop Mini Story', 'usagi drop mini story', 'Specials', 'specials', 'Bunny Drop Specials', 'bunny drop specials', 'Usagi Drop Specials', 'usagi drop specials'],
+    parentSpecialSlot: { version: 'parent-special-slot-v1', slot: 1, known: [1, 2, 4] },
+    relatedTitles: [{ id: 10162, relationType: 'PARENT', format: 'TV', episodes: 11, year: 2011, titles: ['Usagi Drop', 'Bunny Drop'] }] })
+  // A kind and a number name no work; a series named so (`Special A`, the OVA `Hen`), an abbreviation (`CM6`) and a name in a script
+  // the fold drops (`ผ่าพิภพไททัน OAD`) do.
+  for (const title of ['Specials', 'Picture Drama', 'OVA 2', 'The Movie', 'Movies', 'Tokubetsu-hen', '特別編']) assert.equal(namesOnlyAKind(title), true, title)
+  for (const title of ['Special A', 'Hen', 'CM6', 'Episode 0', 'ผ่าพิภพไททัน OAD', '에로망가 선생 OVA', 'Usagi Drop Specials']) assert.equal(namesOnlyAKind(title), false, title)
+  const kobato = '[nekotan] Kobato. S00E01-E08 Specials (BD Remux 1080p x264 8-bit FLAC) | Hajimete no Kobato.'
+  const paths = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `[nekotan] Kobato. Specials (BD Remux 1080p x264 8-bit FLAC)/[nekotan] Kobato. S00E0${n} (BD Remux 1080p x264 8-bit FLAC).mkv`)
+  try {
+    const v95 = target()
+    for (const title of [kobato, '[SubsPlease] Kamisama Kiss Specials (01-05)', '[Grp] Some Other Show Specials - 01']) {
+      assert.notEqual(await pickRefusal(title, v95), null, title)
+    }
+    assert.equal(await pickRefusal('[CyC-SCY] Usagi Drop Special 01', v95), null)
+    assert.equal(parentSlotFileIndex(v95, paths, [kobato]), -1)
+    // A row recorded before v95 replays as recorded (inspectionEra.js `kindWordNoName`).
+    setInspectionEra({ kindWordNoName: false })
+    const before = target()
+    assert.equal(await pickRefusal(kobato, before), null)
+    assert.equal(parentSlotFileIndex(before, paths, [kobato]), 0)
+  } finally {
+    setInspectionEra(null)
+  }
 })
 
 await okAsync('a later part searched by a name its prequel shares learns no AniDB id from AnimeTosho\'s vote', async () => {

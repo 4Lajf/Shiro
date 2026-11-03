@@ -1574,6 +1574,20 @@ function foldSpecialTitle (title) {
 // it names no special in particular.
 const KIND_ONLY = /^(?:(?:episode|ep|specials?|sp|ova|oad|oav|ona|extras?|bonus|omake|recap|summary|picturedrama|tokubetsuhen|tokubetsu|hen|movie|film|gekijouban|preview|trailers?|pv|cm|the|special(?:episode)?|特別編|総集編|特典|映像特典)+[a-z]?\d*)$/
 
+// A whole title that is a work's kind words and at most a number (`Specials`, `OVA 2`, `The Movie`, `Picture Drama`, `Tokubetsu-hen`).
+// Narrower than `KIND_ONLY`: no letter after the kind (`Special A` is a series), no `hen`, `cm` or `ep` alone (`Hen` is an OVA).
+const KIND_WORDS_ONLY = /^(?:the|specials?|sps?|ovas?|oads?|oavs?|onas?|movies?|films?|extras?|bonus|omake|recaps?|picturedramas?|tokubetsuhen|soushuuhen|gekijouban|specialepisodes?|特別編|総集編|特典|映像特典)+\d*$/
+
+/**
+ * Whether a title names only a work's kind and a number (`Specials`, `OVA 2`, `The Movie`, `Movies`): it is no name of any one work.
+ * Letters the fold drops (`ผ่าพิภพไททัน OAD`, `에로망가 선생 OVA`) are a name.
+ */
+export function namesOnlyAKind (title) {
+  const folded = foldSpecialTitle(title)
+  const letters = String(title || '').normalize('NFKC').toLowerCase().replace(/[`´’']/g, '').replace(/[^\p{L}\p{N}]+/gu, '')
+  return !!folded && folded === letters && KIND_WORDS_ONLY.test(folded)
+}
+
 /** A folded title past the parent's name it starts with (its longest), or the whole title. */
 function pastParent (title, parentNames) {
   const name = parentNames.filter((p) => p.length >= 3 && title.startsWith(p) && title.length > p.length).sort((a, b) => b.length - a.length)[0]
