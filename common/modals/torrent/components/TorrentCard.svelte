@@ -584,6 +584,7 @@
   $: clickAction = $settings.torrentClickAction || 'download'
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
+  $: trustTip = result?.kind === 'nzb' ? 'Trusted' : result?.trustedBy === 'listing' ? 'Trusted: Level 2 (Anime Tosho)' : 'Trusted: Level 1 (Nyaa)'
   /** @param {MouseEvent} e */
   async function openMenu (e) {
     if (type === 'error') return
@@ -761,9 +762,11 @@
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
-        <!-- One word for both kinds of trust (owner 2026-11-02: the check looks the same either way, so the kind is not worth a sentence). -->
-        <div class='d-flex align-items-center justify-content-center mr-10 text-success-light z-1' title='Trusted'>
-          <BadgeCheck size='2.5rem' />
+        <!-- Sized to the group name, in the chip palette's green (owner 2026-11-03: the loud green check did not fit the app).
+             The tooltip names the level, in the setting's words: the tracker's own flag is level 1, an Anime Tosho listing
+             (`trustedBy: 'listing'`) level 2. A Usenet post has no level of its own. -->
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 trust-mark' title={trustTip}>
+          <BadgeCheck size='2.2rem' />
         </div>
       {/if}
       <div class='font-size-22 font-weight-bold text-nowrap d-flex align-items-center' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
@@ -1044,6 +1047,7 @@
   .seadex-mark {
     color: var(--primary-color-light, #3db4f2);
   }
+  .trust-mark { color: color-mix(in srgb, #4ade80 55%, #ffffff); }
   .seadex-badge { --chip: #60a5fa; }
   .chip.seadex-badge-best { background: color-mix(in srgb, var(--chip) 32%, transparent); }
   .seeders-pill {
