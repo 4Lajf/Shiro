@@ -48,27 +48,34 @@ const walk = usenetFallbackWalk({ reason: 'no_seeders' })
 const PROFILE = 'all_content_verified_selection_v84'
 const noAnimetosho = async (url) => ({ status: 404, url, body: null, arrayBuffer: async () => new ArrayBuffer(0) })
 
+/**
+ * Post 8 is the same pack with French subtitles only, a language the app's tagger reads (`tagForeignReleases`; "Dual Audio" would
+ * name an English track beside it, so its title drops it); post 7 is English.
+ */
+const FRENCH = 8
+const frenchTitle = '[YakuboEncodes] Cowboy Bebop - 01 ~ 26 + Movie [BD 1080p 10bit][x265 HEVC][VOSTFR]'
+const titleOfPost = (n) => n === FRENCH ? frenchTitle : postTitle
 /** ameNZB's answer: the id knows no post, the first spelling finds the pack. Every link carries the caller's key, as ameNZB writes it. */
 const answerXml = (key, rows) => `<?xml version="1.0"?><rss><channel><newznab:response offset="0" total="${rows.length}"/>${rows.map((n) =>
-  `<item><title>${postTitle}</title><guid>https://amenzb.moe/details/${n}?apikey=${key}</guid><link>https://amenzb.moe/getnzb/${n}.nzb?id=${n}&amp;apikey=${key}</link>` +
-  `<enclosure url="https://amenzb.moe/getnzb/${n}.nzb?id=${n}&amp;apikey=${key}" length="10614521872" type="application/x-nzb"/></item>`).join('')}</channel></rss>`
-/** A fake ameNZB server behind `createAmenzbIndexer`'s `get`: answers only requests carrying the key. */
-function server (calls) {
+  `<item><title>${titleOfPost(n)}</title><guid>https://amenzb.moe/details/${n}?apikey=${key}</guid><link>https://amenzb.moe/getnzb/${n}.nzb?id=${n}&amp;apikey=${key}</link>` +
+  `<enclosure url="https://amenzb.moe/getnzb/${n}.nzb?id=${n}&amp;apikey=${key}" length="${n === FRENCH ? 1000000000 : 10614521872}" type="application/x-nzb"/></item>`).join('')}</channel></rss>`
+/** A fake ameNZB server behind `createAmenzbIndexer`'s `get`: answers only requests carrying the key; `posts` are the title search's rows. */
+function server (calls, posts = [7]) {
   return async (url) => {
     calls.push(url)
     const u = new URL(url)
     if (u.searchParams.get('apikey') !== KEY) return { status: 200, bytes: new TextEncoder().encode('<error code="100" description="Incorrect user credentials"/>') }
     if (u.pathname.startsWith('/getnzb/')) return { status: 200, bytes: new TextEncoder().encode(nzbXml) }
-    const rows = u.searchParams.get('q') === titleQueries(target)[0] ? [7] : []
+    const rows = u.searchParams.get('q') === titleQueries(target)[0] ? posts : []
     return { status: 200, bytes: new TextEncoder().encode(answerXml(KEY, rows)) }
   }
 }
-function client ({ withKey = true, apiStop = 100, nzbStop = 100 } = {}) {
+function client ({ withKey = true, apiStop = 100, nzbStop = 100, posts = [7] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amenzb-selftest-'))
   const keyFile = path.join(dir, 'amenzb.key')
   if (withKey) fs.writeFileSync(keyFile, KEY + '\n')
   const calls = []
-  const indexer = createAmenzbIndexer({ keyFile, usageFile: path.join(dir, 'usage.json'), get: server(calls), gapMs: 0, apiStop, nzbStop })
+  const indexer = createAmenzbIndexer({ keyFile, usageFile: path.join(dir, 'usage.json'), get: server(calls, posts), gapMs: 0, apiStop, nzbStop })
   return { indexer, calls, usage: () => JSON.parse(fs.readFileSync(path.join(dir, 'usage.json'), 'utf8')) }
 }
 const run = (profile, indexer, items = [torrent]) => runUsenetFallback({ walk, items, target, settings, ledger: base, confirmExists: nyaa(),
@@ -130,6 +137,21 @@ await ok('a dead torrent and no NZB in the pool: v84 finds the post on ameNZB, p
   assert.equal(Object.hasOwn(older, 'indexer'), false)
   assert.notEqual(older.certification.verdict, 'certified')
   assert.deepEqual((await replay(older, 'all_content_verified_selection_v77')).issues, [])
+})
+
+await ok('language order as the walk\'s: an English post before a foreign one listed first; a foreign post alone in the fallback pass', async () => {
+  // ameNZB lists the French copy first, and it is the one inside the size band (1 GB against the English pack's 10.6 GB): the English
+  // pass still screens and delivers the English post; without the app's tagging the French row read as English and won on size.
+  const both = await run(PROFILE, client({ posts: [FRENCH, 7] }).indexer)
+  assert.deepEqual(both.indexer.screen.attempts.map((a) => [a.index, a.decision]), [[1, 'accepted']])
+  assert.equal(both.indexer.searches[1].items[both.indexer.screen.attempts[0].index].title, postTitle)
+  assert.deepEqual(both.certification, { verdict: 'certified', reason: 'usenet_delivery' })
+  assert.deepEqual((await replay(both)).issues, [])
+  // Only the French copy: the fallback-language pass delivers it, as the walk would a foreign torrent with no English one.
+  const frenchOnly = await run(PROFILE, client({ posts: [FRENCH] }).indexer)
+  assert.equal(frenchOnly.indexer.searches[1].items[frenchOnly.indexer.screen.attempts[0].index].title, frenchTitle)
+  assert.deepEqual(frenchOnly.certification, { verdict: 'certified', reason: 'usenet_delivery' })
+  assert.deepEqual((await replay(frenchOnly)).issues, [])
 })
 
 await ok('no client or no key: the stage records its unavailable search and delivers nothing, and replays', async () => {

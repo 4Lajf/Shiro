@@ -47,7 +47,7 @@ import { nyaaExistenceIdentity, nyaaExistenceReceiptIssues, nyaaHashLookupApplie
 import { nyaaIdentity } from '../common/modules/seasonal/grab/nyaaCache.js'
 import { mapAnimetoshoRow } from '../electron/src/main/seasonal/animetoshoParse.js'
 import { parseNzb, nzbTitle, nzbManifest } from '../common/modules/seasonal/grab/nzbManifest.js'
-import { amenzbQueries } from '../common/modules/seasonal/grab/cascadeSearch.js'
+import { amenzbQueries, tagForeignReleases } from '../common/modules/seasonal/grab/cascadeSearch.js'
 import { mapNewznabItem } from '../electron/src/main/seasonal/newznabParse.js'
 import { USENET_INDEXER_SEARCH_RECEIPT_VERSION, indexerQueryOf } from './strict-usenet-indexer.mjs'
 
@@ -497,11 +497,15 @@ async function runIndexerStage ({ walk, screen, target, settings, ledger, screen
   return { searches, rows, screen: indexerScreenResult, nzbManifestFetches }
 }
 
-/** The NZB rows of a fetched search receipt, as the app maps an ameNZB answer (`mapNewznabItem`). */
+/**
+ * The NZB rows of a fetched search receipt, as the app maps an ameNZB answer (`mapNewznabItem`) and tags it before its pick
+ * (`tagForeignReleases`): a post its title states in another language is `fallbackLanguage`, so the picker takes it only after the
+ * English pass, as the walk does.
+ */
 export function indexerRowsOf (receipt) {
   if (receipt?.status !== 'fetched' || !Array.isArray(receipt.items)) return []
-  return receipt.items.map((/** @type {any} */ row) => mapNewznabItem({ title: row.title, guid: row.guid, link: row.link, nzbUrl: row.link, size: row.size,
-    pubDate: row.pubDate }, 'amenzb'))
+  return tagForeignReleases(receipt.items.map((/** @type {any} */ row) => mapNewznabItem({ title: row.title, guid: row.guid, link: row.link,
+    nzbUrl: row.link, size: row.size, pubDate: row.pubDate }, 'amenzb')))
 }
 
 /** The record with its v84 stage (`indexer`; null when it did not apply) and the row's certification. */
