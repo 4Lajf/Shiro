@@ -94,13 +94,13 @@ setInspectionEra(null)
 const report = read('scripts/seasonal-benchmark-report.mjs')
 const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
 const withFlag = (/** @type {string} */ flag) => profiles.filter(([, , body]) => body.includes(`${flag}: true`)).map(([, name]) => name.replace('all_content_verified_selection_', ''))
-assert.deepEqual(withFlag('extraFileProof'), ['v80', 'v90', 'v93', 'v94', 'v95'])
-assert.deepEqual(withFlag('catalogPackSearch'), ['v82', 'v89', 'v93', 'v94', 'v95'])
-assert.deepEqual(withFlag('identityFixes').sort(), ['v83', 'v92', 'v93', 'v94', 'v95'])
-assert.deepEqual(withFlag('kindWordNoName'), ['v95'])
+assert.deepEqual(withFlag('extraFileProof'), ['v80', 'v90', 'v93', 'v94', 'v95', 'v96'])
+assert.deepEqual(withFlag('catalogPackSearch'), ['v82', 'v89', 'v93', 'v94', 'v95', 'v96'])
+assert.deepEqual(withFlag('identityFixes').sort(), ['v83', 'v92', 'v93', 'v94', 'v95', 'v96'])
+assert.deepEqual(withFlag('kindWordNoName'), ['v95', 'v96'])
 assert.ok(report.includes('setInspectionEra({ extraFileProof: eraProfile?.extraFileProof === true, catalogPackSearch: eraProfile?.catalogPackSearch === true,\n' +
   '      identityFixes: eraProfile?.identityFixes === true, kindWordNoName: eraProfile?.kindWordNoName === true })'))
 // The probe records under v95 (v94 with the kind word that is no name), which has all four.
-assert.ok(read('.local/scripts/library-search-audit.mjs').includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v95'"))
+assert.ok(read('.local/scripts/library-search-audit.mjs').includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v96'"))
 
 console.log('inspection-era selftest: ok')
