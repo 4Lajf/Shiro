@@ -4,6 +4,7 @@
   import { fastPrettyBytes, since, matchPhrase, createListener } from '@/modules/util.js'
   import { getEpisodeMetadataForMedia, getKitsuMappings } from '@/modules/anime/anime.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { COMMON } from '@/modules/bridge.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
@@ -627,6 +628,13 @@
   /** @param {unknown} n */
   const rawCount = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? '–' : String(n))
 
+  /** The release's page on its listing site (nyaa, Anime Tosho, ...), in the system browser (owner 2026-11-03: "just open the listing page"). */
+  function openListing () {
+    if (!pageUrl) return
+    COMMON.openURI(pageUrl)
+    toast('Opened in your browser', { duration: 3_000 })
+  }
+
   function watchOnline () {
     toast.message('Watch online is coming soon', { description: 'Right-click a release to download or play it.' })
   }
@@ -679,6 +687,9 @@
       <div class='route-menu-sep' />
       {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Mirrors…</button>
+      {/if}
+      {#if pageUrl}
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}>Open listing page</button>
       {/if}
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'magnet link'))}>Copy magnet link</button>
