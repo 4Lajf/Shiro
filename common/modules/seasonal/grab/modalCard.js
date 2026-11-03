@@ -47,14 +47,14 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
  * and `crownBestRelease` re-asserts it, so Best and the Curated chip never meet on one card.
  * `cls`: the chip's class (TorrentCard.svelte's palette).
  * @param {any} result @param {ReturnType<typeof releaseCardFacts>} facts
- * @param {{ type?: string, reason?: { badge: string, why?: string } | null, preferredHit?: boolean,
+ * @param {{ type?: string, reason?: { badge: string, why?: string, cls?: string } | null, preferredHit?: boolean,
  *   groupPref?: { source?: string, episode?: number | null } | null }} [ctx] `preferredHit` / `groupPref`: the row's group is the
  *   one pinned in Fix the search (`source` 'override') or the one last used for the show (`effectivePreferredGroup`).
  * @returns {Array<{ text: string, cls: string, title?: string }>}
  */
 export function releaseCardLabels (result, facts, { type = 'default', reason = null, preferredHit = false, groupPref = null } = {}) {
   const out = []
-  if (reason?.badge) out.push({ text: reason.badge, cls: 'chip-warn', title: reason.why || undefined })
+  if (reason?.badge) out.push({ text: reason.badge, cls: reason.cls || 'chip-warn', title: reason.why || undefined })
   if (type === 'best') out.push({ text: 'Best', cls: 'chip-good' })
   // The group taken last time for this show, or pinned in Fix the search: a quiet chip in the section's place (owner
   // 2026-11-03: the green "LAST USED" badge beside the group sat off centre and "looks kinda ugly").

@@ -507,7 +507,7 @@
   export let type = 'default'
   /** Usenet can download (enabled and a download client set): only then is DIRECT offered. */
   export let usenetReady = false
-  /** `{ badge, why }` for a "Possibly inaccurate" row; null elsewhere. @type {{ badge: string, why?: string } | null} */
+  /** `{ badge, why, cls }` for a "Possibly inaccurate" row (`cls`: its chip colour); null elsewhere. @type {{ badge: string, why?: string, cls?: string } | null} */
   export let reason = null
   export let countdown = -1
 

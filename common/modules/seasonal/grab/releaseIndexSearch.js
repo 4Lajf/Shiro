@@ -87,6 +87,8 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
     const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
     if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
+    // A row the latest index run no longer finds is shown in Possibly inaccurate only; AutoGrab never takes it (owner 2026-11-03).
+    if (row?.stale === true) continue
     // A release only Anime Tosho NEW lists (no nyaa id): the row Anime Tosho's own parser makes (animetoshoParse.js
     // `mapAnimetoshoRow`) - a magnet, its listing page, Anime Tosho listed, no nyaa listing of its own. The rules after it are
     // the ones every Anime Tosho row meets: the deletion check reads Anime Tosho's record of the hash (`nyaaHashLookupApplies`),

@@ -17,6 +17,7 @@
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
+import { setReleaseIndexStaleSource } from './possiblyInaccurate.js'
 
 // The hosted index (owner 2026-11-02: "okay than do it", deployed on Cloudflare); the `releaseIndexUrl` setting overrides it, '' disconnects.
 export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkoziarz12.workers.dev'
@@ -154,13 +155,14 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         if (body) {
           const at = now()
           for (const [n, e] of Object.entries(body?.episodes || {})) {
-            answers.set(`${id}:${n}`, { at, releases: Array.isArray(e?.releases) ? e.releases : [] })
+            answers.set(`${id}:${n}`, { at, releases: Array.isArray(e?.releases) ? e.releases : [],
+              possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [] })
             failed.delete(`${id}:${n}`)
             if (n === ep) listed = true
           }
         }
         if (!listed) {
-          answers.set(key, { at: now(), releases: [] })
+          answers.set(key, { at: now(), releases: [], possiblyInaccurate: [] })
           failed.delete(key)
           requestEpisode(target, id, ep)
         }
@@ -200,9 +202,22 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       source: Array.isArray(r.source) ? r.source.map(String) : [],
       // Nyaa's trusted flag on the release's listing: true, false, or null when the index doesn't know.
       nyaaTrusted: typeof r.nyaaTrusted === 'boolean' ? r.nyaaTrusted : null,
+      // Listed by earlier runs, not by the latest: such a row belongs in Possibly inaccurate, never in AutoGrab's pool.
+      stale: r.stale === true,
       existence: r.existence ?? null,
       seedersShared: r.seedersShared ?? null
     })),
+    /**
+     * The episode's stale rows (`possiblyInaccurate[]` entries with `stale: true`): releases earlier monthly runs listed and the
+     * latest no longer finds, with when they were last seen (owner 2026-11-03). Shown first in Possibly inaccurate, never taken.
+     */
+    staleRows: (target) => {
+      const key = keyOf(target)
+      const list = (key && fresh(key)?.possiblyInaccurate) || []
+      return list.filter((r) => r?.stale === true)
+        .map((r) => ({ btih: r.btih, name: r.name, size: r.size ?? null, seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
+          lastSeenAt: typeof r.lastSeenAt === 'string' ? r.lastSeenAt : null }))
+    },
     /** `releaseIndexProof.js` rows: the index's tier 1-2 answers (a file AniDB identified by its hash), by file name only. */
     proofs: (target) => releases(target).filter((r) => (r.tier === 1 || r.tier === 2) && typeof r.file === 'string' && r.file)
       .map((r) => ({ btih: r.btih, file: r.file, size: null })),
@@ -330,11 +345,13 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   if (!base) {
     setReleaseIndexCandidateSource(null)
     setReleaseIndexProofSource(null)
+    setReleaseIndexStaleSource(null)
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
   setReleaseIndexProofSource(client.proofs)
+  setReleaseIndexStaleSource(client.staleRows)
   // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client

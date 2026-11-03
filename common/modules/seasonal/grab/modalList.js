@@ -14,6 +14,7 @@ import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSiz
 import { compareModalCandidates } from './modalCompare.js'
 import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, readSeederChecks, applySeederCheck, mergeSeederChecks, meritRankContext, leadRecommended } from './modalView.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
+import { STALE_REASON } from './possiblyInaccurate.js'
 import { lastGroupFor, lastLineFor } from './groupAffinity.js'
 import { anitomyscript } from '@/modules/anime/anitomyParse.js'
 import { applyInferredReleaseGroup, isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
@@ -207,7 +208,9 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   const deduped = revisions.visible
   // "Possibly inaccurate": releases nothing proves (AutoGrab's walk refused their files, title
   // near-misses). Their own section whenever there are any; never ranked, crowned or autoplayed.
-  const possibleResults = deduped.filter((r) => r.possibleMatch)
+  // The index's stale rows lead it (owner 2026-11-03: "put it in possibly inaccurate at the very top"), the rest keep their order.
+  const possibleResults = [...deduped.filter((r) => r.possibleMatch && r.rejectReason === STALE_REASON),
+    ...deduped.filter((r) => r.possibleMatch && r.rejectReason !== STALE_REASON)]
   const possibleKeys = new Set(possibleResults.map((r) => r.hash || r.link || r.title))
   // Three buckets, each rendered in its own section. Usenet is split out whether or
   // not it is configured — the difference is only whether its section starts open.

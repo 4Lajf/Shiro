@@ -77,7 +77,7 @@ const inspections = new Map([
     assert.doesNotMatch(read(`../common/modules/seasonal/grab/${rel}`), /possiblyInaccurate|possibly inaccurate/i, `${rel} never reads the section`)
   }
   // The modal shows each row's why line.
-  assert.match(read('../common/modals/torrent/components/TorrentResults.svelte'), /possiblyInaccurateWhy\(result\.rejectReason, result\.uncertainties\)/)
+  assert.match(read('../common/modals/torrent/components/TorrentResults.svelte'), /possiblyInaccurateWhy\(result\.rejectReason, result\.uncertainties, result\)/)
   // The report reads the bucket only off a walk its replay confirmed.
   const report = read('./seasonal-benchmark-report.mjs')
   assert.match(report, /if \(privateOut\.records\.length\) rowPrivatelyAvailable = privateOut\.records\r?\n\s+rowWalkConfirmed = true/)

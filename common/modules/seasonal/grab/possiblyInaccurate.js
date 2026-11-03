@@ -14,7 +14,9 @@
  *     API is hosted (`setReleaseIndexNameOnlySource`; nothing is connected until then);
  *   - the modal's own title near-misses (wrong season / episode, naming drift, fan re-dubs);
  *   - the modal's rows whose identity the shared judgement leaves undecided (`MODAL_IDENTITY_UNPROVEN`, modalJudge.js): the
- *     modal hides a release only when it is judged the wrong show or episode (owner, 2026-10-31).
+ *     modal hides a release only when it is judged the wrong show or episode (owner, 2026-10-31);
+ *   - the release index's stale rows: releases earlier monthly runs listed and the latest one no longer finds, kept at the top
+ *     of the section with their own chip instead of dropped (owner 2026-11-03, `setReleaseIndexStaleSource`).
  *
  * The walk-refusal rule is shared with the strict benchmark (`scripts/benchmark-verdict.mjs`),
  * which counts the same shows apart from PASS. Nothing here feeds a decision: the walk has
@@ -36,12 +38,29 @@ export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   unread_delivery_unverified: 'Episode not confirmed',
   wrong_episode: 'Other episode?',
   wrong_season: 'Other season?',
-  derivative_work: 'Fan re-dub'
+  derivative_work: 'Fan re-dub',
+  // Earlier index runs listed it, the latest doesn't (owner 2026-11-03: "a different colored label named stale").
+  stale: 'Stale'
 })
+
+/** The reason of the index's stale rows: first in the section, never taken by AutoGrab. */
+export const STALE_REASON = 'stale'
 
 /** The badge for a row of the section; any other title near-miss reads "Name differs". */
 export function possiblyInaccurateBadge (reason) {
   return Object.hasOwn(POSSIBLY_INACCURATE_BADGE, String(reason)) ? POSSIBLY_INACCURATE_BADGE[reason] : 'Name differs'
+}
+
+/** The badge's chip class in the card palette (TorrentCard.svelte): Stale in its own colour, every other reason the caution one. */
+export function possiblyInaccurateTone (reason) {
+  return reason === STALE_REASON ? 'chip-bad' : 'chip-warn'
+}
+
+/** "12 Oct", with the year when it isn't this one; '' for no date. @param {unknown} value @param {Date} [today] */
+export function lastSeenDay (value, today = new Date()) {
+  const d = new Date(/** @type {any} */ (value))
+  if (!value || !Number.isFinite(d.getTime())) return ''
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) }).format(d)
 }
 
 /** The walk's refusals the section shows (`walkUnprovenReason`). */
@@ -129,8 +148,13 @@ export function uncertaintyCodes (list) {
  * (`uncertainties`) and out of the words (owner 2026-11-02: no internals).
  * @param {string | undefined} reason the row's `rejectReason`
  * @param {string[] | undefined} [_uncertainties] the record's `uncertainties`, not worded
+ * @param {{ lastSeenAt?: string | null } | null} [row] a stale row's last sighting
  */
-export function possiblyInaccurateWhy (reason, _uncertainties = []) {
+export function possiblyInaccurateWhy (reason, _uncertainties = [], row = null) {
+  if (reason === STALE_REASON) {
+    const day = lastSeenDay(row?.lastSeenAt)
+    return day ? `Not seen since ${day}` : ''
+  }
   if (reason === 'files_unproven' || reason === 'oversized_unproven' || reason === 'unread_delivery_unverified') return 'Its files don\'t show which episode it is.'
   // Every other badge says it all (owner 2026-11-02: no tooltip repeats its label), so it carries no sentence.
   if (reason === 'adult_tracker_unproven') return 'From an adult site, and nothing confirms the show.'
@@ -194,6 +218,39 @@ export function releaseIndexNameOnlyAnswers (target) {
       if (!infoHash || out.some((prior) => prior.infoHash === infoHash)) continue
       out.push({ infoHash, title: typeof row?.name === 'string' && row.name.trim() ? row.name.trim().slice(0, 500) : null,
         size: typeof row?.size === 'number' || typeof row?.size === 'string' ? row.size : null })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | string | null, seeders?: number | null, lastSeenAt?: string | null }>) | null} */
+let staleSource = null
+
+/** Connect (or, with null, disconnect) the release index's stale rows for an episode (`releaseIndexClient.js` `staleRows`). */
+export function setReleaseIndexStaleSource (fn) {
+  staleSource = typeof fn === 'function' ? fn : null
+}
+
+/**
+ * The index's stale rows for the target's episode, as `{ infoHash, title, size, seeders, lastSeenAt }`: listed by earlier runs, not
+ * by the latest. Shown first in the section, never taken. None when nothing is connected, and none when the source fails.
+ */
+export function releaseIndexStaleAnswers (target) {
+  if (!staleSource || !target) return []
+  try {
+    /** @type {Array<{ infoHash: string, title: string | null, size: number | string | null, seeders: number | null, lastSeenAt: string | null }>} */
+    const out = []
+    const rows = staleSource(target)
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const infoHash = hashOf(row?.btih)
+      if (!infoHash || out.some((prior) => prior.infoHash === infoHash)) continue
+      const seeders = Number(row?.seeders)
+      out.push({ infoHash, title: typeof row?.name === 'string' && row.name.trim() ? row.name.trim().slice(0, 500) : null,
+        size: typeof row?.size === 'number' || typeof row?.size === 'string' ? row.size : null,
+        seeders: row?.seeders != null && Number.isFinite(seeders) && seeders >= 0 ? seeders : null,
+        lastSeenAt: typeof row?.lastSeenAt === 'string' ? row.lastSeenAt.slice(0, 40) : null })
     }
     return out
   } catch {

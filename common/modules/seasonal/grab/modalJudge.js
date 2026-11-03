@@ -18,7 +18,7 @@ import { ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
-import { releaseIndexNameOnlyAnswers, sanitizePossiblyInaccurate, SEEDERS_UNMEASURED } from './possiblyInaccurate.js'
+import { releaseIndexNameOnlyAnswers, releaseIndexStaleAnswers, sanitizePossiblyInaccurate, SEEDERS_UNMEASURED, STALE_REASON } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
 const POSSIBLE_MATCH_CAP = 24
@@ -104,7 +104,12 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   for (const answer of releaseIndexNameOnlyAnswers(target)) {
     if (!unprovenByHash.has(answer.infoHash)) unprovenByHash.set(answer.infoHash, { reason: 'index_name_only', record: answer.title ? answer : undefined })
   }
-  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string, uncertainties?: string[] }>} */
+  // The index's stale rows (earlier runs listed them, the latest doesn't): the newest fact about the release, so Stale wins over
+  // any other reason, and the section lists them first (modalList.js).
+  for (const answer of releaseIndexStaleAnswers(target)) {
+    unprovenByHash.set(answer.infoHash, { reason: STALE_REASON, record: answer })
+  }
+  /** @type {Array<{ item: import('./types.js').NyaaItem, parsed: any, reject: string, uncertainties?: string[], lastSeenAt?: string | null }>} */
   const unprovenRows = []
   const unprovenOf = (/** @type {any} */ item) => unprovenByHash.get(String(item?.infoHash || '').toLowerCase())
   /** @type {Record<string, number>} */
@@ -204,7 +209,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   for (const row of judged) {
     const unproven = unprovenOf(row.item)
     if (unproven) {
-      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason, uncertainties: unproven.record?.uncertainties })
+      unprovenRows.push({ item: row.item, parsed: row.parsed, reject: unproven.reason, uncertainties: unproven.record?.uncertainties, lastSeenAt: unproven.record?.lastSeenAt })
       continue
     }
     if (row.reject && MODAL_IDENTITY_UNPROVEN.has(row.reject)) {
@@ -280,7 +285,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
 
   /**
    * @param {{ item: import('./types.js').NyaaItem, parsed?: any, preferenceRank?: number, qualityScore?: number, totalScore?: number, isBatchRow?: boolean, superseded?: boolean, _breakdown?: any, _axis?: any, _codec?: any, _audio?: any, proof?: string, verifiedUnmeasured?: boolean }} row
-   * @param {{ possibleMatch?: boolean, rejectReason?: string, uncertainties?: string[], verifiedUnmeasured?: boolean }} [extra]
+   * @param {{ possibleMatch?: boolean, rejectReason?: string, uncertainties?: string[], verifiedUnmeasured?: boolean, lastSeenAt?: string | null }} [extra]
    */
   const toModalRow = (row, extra = {}) => {
     const { item, preferenceRank: rank = 99, qualityScore = 0, totalScore = 0 } = row
@@ -337,6 +342,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       rejectReason: extra.rejectReason || undefined,
       // What the walk's file check left open, for the section's why line (possiblyInaccurateWhy).
       uncertainties: extra.uncertainties?.length ? extra.uncertainties : undefined,
+      // A stale row's last sighting in the index (the Stale chip's hover).
+      lastSeenAt: extra.lastSeenAt || undefined,
       // Proof beyond the name, and AutoGrab's verified-but-uncounted delivery (see the judged rows above).
       proof: row.proof || undefined,
       verifiedUnmeasured: !!(row.verifiedUnmeasured || extra.verifiedUnmeasured)
@@ -374,7 +381,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
       if (parsed) parsed = { ...parsed, raw: { ...(parsed.raw || {}), file_name: item.title } }
     } catch {}
-    unprovenRows.push({ item, parsed, reject: reason, uncertainties: record.uncertainties })
+    unprovenRows.push({ item, parsed, reject: reason, uncertainties: record.uncertainties, lastSeenAt: record.lastSeenAt })
   }
   const nearMisses = [...possiblePool.filter((row) => row.reject === ALWAYS_SURFACED_REJECT),
     ...possiblePool.filter((row) => row.reject !== ALWAYS_SURFACED_REJECT)].slice(0, POSSIBLE_MATCH_CAP)
@@ -387,7 +394,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       seen.add(key)
       mapped.push(toModalRow(
         { item: row.item, parsed: row.parsed, preferenceRank: 99, qualityScore: 0, totalScore: 0 },
-        { possibleMatch: true, rejectReason: row.reject, uncertainties: row.uncertainties }
+        { possibleMatch: true, rejectReason: row.reject, uncertainties: row.uncertainties, lastSeenAt: row.lastSeenAt }
       ))
     }
   }

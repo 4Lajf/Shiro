@@ -10,6 +10,10 @@ import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRet
 import { createNyaaExistenceChecker, INDEX_EXISTENCE_MAX_AGE_S } from '../common/modules/seasonal/grab/nyaaExistence.js'
 import { ensureSeasonalSettings } from '../common/modules/seasonal/settings.js'
 import { settings } from '@/modules/settings.js'
+import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
+import { judgeModalResults } from '../common/modules/seasonal/grab/modalJudge.js'
+import { sortModalResults } from '../common/modules/seasonal/grab/modalList.js'
+import { possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, lastSeenDay, STALE_REASON } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 let passed = 0
 async function ok (name, fn) {
@@ -88,6 +92,32 @@ try {
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: releases.length, releases } } } } })
     const got = await shiruSourceItems(T)
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.trusted]), [['1', true], ['2', false], ['3', false], ['4', false], ['5', false]])
+  })
+
+  await ok('stale rows (owner 2026-11-03): never in AutoGrab\'s pool, first in Possibly inaccurate with a Stale chip and its last sighting', async () => {
+    const live = { btih: hex('1'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }
+    // A stale row in `releases[]` too (fail safe): still never a candidate.
+    const strayStale = { btih: hex('2'), name: '[J] Show - 05 (1080p)', size: 100, nyaa: 12, seeders: 40, source: ['nyaa'], stale: true }
+    const stale = { btih: hex('3'), name: '[K] Show - 05 (1080p)', size: 300, nyaa: 13, seeders: 2, stale: true, lastSeenAt: '2026-10-12T04:00:00Z' }
+    const nameOnly = { btih: hex('4'), name: '[L] Show - 05', size: 50, nyaa: 14 }
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [live, strayStale], possiblyInaccurate: [nameOnly, stale] } } } } })
+    const got = await shiruSourceItems(T)
+    assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'only the live row is a candidate')
+    const pool = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => got, installed: async () => [], ownEnabled: () => true } })
+    assert.ok(!pool.items.some((r) => [hex('2'), hex('3')].includes(r.infoHash)), 'AutoGrab never sees a stale row')
+    // The modal: the walk refused another release for lack of proof, so the section holds two rows; the stale one leads.
+    const walkRecord = { infoHash: hex('5'), title: '[M] Show - 05 (1080p)', reason: 'files_unproven', size: 200, seeders: 3, seenAt: '2026-11-01T00:00:00Z' }
+    const rows = await judgeModalResults([], { ...T, title: 'Show' }, { ...DEFAULT_SEASONAL }, { unproven: [walkRecord] })
+    const staleRow = rows.find((r) => r.hash === hex('3'))
+    assert.deepEqual([staleRow?.possibleMatch, staleRow?.rejectReason, staleRow?.lastSeenAt, staleRow?.title], [true, STALE_REASON, '2026-10-12T04:00:00Z', stale.name])
+    const list = sortModalResults(rows, 'best', true, '', { id: 70, episodes: 12 }, null, {})
+    assert.deepEqual(list.possibleResults.map((r) => r.hash[0]), ['3', '5'], 'Stale first, then the rest')
+    assert.ok(!list.results.some((r) => r.hash === hex('3')), 'never in the ranked list')
+    assert.deepEqual([possiblyInaccurateBadge(STALE_REASON), possiblyInaccurateTone(STALE_REASON), possiblyInaccurateTone('files_unproven')], ['Stale', 'chip-bad', 'chip-warn'])
+    assert.equal(possiblyInaccurateWhy(STALE_REASON, [], staleRow), `Not seen since ${lastSeenDay('2026-10-12T04:00:00Z')}`)
+    assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct')
+    assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct 2025')
+    assert.equal(possiblyInaccurateWhy(STALE_REASON, [], {}), '', 'no date, no hover')
   })
 
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
