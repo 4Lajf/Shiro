@@ -213,7 +213,7 @@ const { default: parseTorrent } = await import('parse-torrent')
 await import('./shiru-node-hooks.mjs')
 const { pickAcceptableRelease } = await import('../common/modules/seasonal/grab/pick.js')
 const { replaySeederScrapeReceipt, validateSeederScrapeReceipt, seederAvailability, privateTrackerOnly, OPENTRACKR_SCRAPE_VERSION, ANNOUNCE_SCRAPE_VERSION,
-  DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS } = await import('../common/modules/seasonal/grab/seederScrape.js')
+  DEFAULT_CLIENT_SCRAPE_TRACKERS, LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS, SCRAPE_TRACKER_RETIREMENTS, scrapeTrackerAllowlistAt } = await import('../common/modules/seasonal/grab/seederScrape.js')
 const { validateBenchmarkSeederTrace } = await import('./benchmark-seeder-trace.mjs')
 const { peerSeedAvailability } = await import('../common/modules/seasonal/grab/peerSeed.js')
 const { parseReleaseTitle } = await import('../common/modules/anime/anitomyParse.js')
@@ -569,14 +569,14 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
   all_content_verified_selection_v74: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true },
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true, scrapeTrackerRetirements: 1 },
   // v75 (final-wrong-fixes; assigned by the coordinator): v74's walk where an AniDB id learned from AnimeTosho's title search
   // proves no filing under it (`anidbAidLearned`), a file marking its number the run's close is no extra after the run, and a
   // prologue key ani.zip counts past AniList's count is no key (the final live run's four wrong deliveries, 2026-11-02).
   all_content_verified_selection_v75: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
-    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true },
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true, scrapeTrackerRetirements: 1 },
   // v76 (assigned by the coordinator): v75 where the picker records both id-lead passes' tracker receipts (pick.js
   // `pickAcceptableRelease`), so a pick replays as one call on every receipt; earlier profiles replay pass by pass
   // (`pickWithLeadSplit`).
@@ -584,7 +584,7 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true },
+    leadPassesRecorded: true, scrapeTrackerRetirements: 1 },
   // v77 (picker-refusals; assigned by the coordinator): v76's walk where a latin name beside its original-script alias spelling
   // an own title passes the title gate, a prologue keyed outside AniList's count shifts no number of the entry's own, and a
   // title code zero-padded to three digits or more is the title's number (final-run picker refusals, 2026-11-02).
@@ -592,7 +592,15 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true },
+    leadPassesRecorded: true, scrapeTrackerRetirements: 1 },
+  // v78 (owner 2026-11-02: "we shouldnt even consider anidex.moe", "drop the 100% failure rate ones"): v77 with
+  // anidex.moe, open.acgnxtracker.com and exodus.desync.com retired from the scrape trackers (seederScrape.js); receipts
+  // recorded before still name them and replay.
+  all_content_verified_selection_v78: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
+    leadPassesRecorded: true, scrapeTrackerRetirements: 2 },
   // v79 (held-release; assigned by the coordinator): v77 with verified-selection-v21: a walk that would end with nothing while it
   // holds proven releases back for a stronger one that never settled delivers the best of them (`heldReturn`; owner 2026-11-01:
   // nothing waits on a source that does not answer).
@@ -600,14 +608,14 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, heldReturn: true },
+    leadPassesRecorded: true, heldReturn: true, scrapeTrackerRetirements: 1 },
   // v81 (walk-impossible-rows; assigned by the coordinator): v77 where every walk re-pick takes last the rows whose listing states an
   // episode past a movie's, OVA's or special's own count (pick.js `statedNumberPastCount`, `pastCountLast`); nothing is refused.
   all_content_verified_selection_v81: { version: 'verified-selection-v20', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, pastCountLast: true },
+    leadPassesRecorded: true, pastCountLast: true, scrapeTrackerRetirements: 1 },
   // v85 (size-keeps-reason; assigned by the coordinator): v81 where an attempt set aside for its size keeps its own decision and
   // reason and carries a separate mark (`sizeSetAside`), never `over_size_band` (verifiedSelection.js `sizeSetAsideMark`; owner
   // 2026-10-31: size is never a refusal, and no failure page labels it one).
@@ -615,14 +623,21 @@ const VERIFIED_DELIVERY_PROFILES = Object.freeze({
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true },
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, scrapeTrackerRetirements: 1 },
   // v86 (assigned by the coordinator): v85 with v79's held return (verified-selection-v21, `heldReturn`): v81's past-count
   // re-picks, v85's size set-aside mark, and a walk that would end with nothing delivers the best proven release it held back.
   all_content_verified_selection_v86: { version: 'verified-selection-v21', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
     announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
     unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
     sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
-    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true }
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 1 },
+  // v87 (assigned by the coordinator, 2026-11-03): v86 with v78's tracker retirement: anidex.moe, open.acgnxtracker.com and
+  // exodus.desync.com are never asked (seederScrape.js), receipts recorded before still name them and replay.
+  all_content_verified_selection_v87: { version: 'verified-selection-v21', maxAttempts: 15, seederScrapes: true, availabilityContinuation: true, oversizeFallback: true, nyaaExistence: true,
+    announceScrape: true, privateTracker: true, maxPreflightRefusals: 8, confirmListingZeros: true, binarySizeBands: true, selectedFilesSize: true, answerDriven: true,
+    unprovenUnusable: true, holdExpiresAfterOne: true, usenetFallback: true, oversizeWalk: true, confirmListingZerosPublic: true, provenOversizeReturn: true,
+    sizeOrdersOnly: true, megabyteSizeBands: true, hashExistence: true, uncountedStands: true, holdEveryWeaker: true, usenetNzbRead: true, unknownSwarmUsenet: true, healthOverSize: true, trackerDeadline: true,
+    leadPassesRecorded: true, pastCountLast: true, sizeSetAsideMark: true, heldReturn: true, scrapeTrackerRetirements: 2 }
 })
 const profileNyaaExistence = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.nyaaExistence === true
 const profileOversizeFallback = profileVersion => VERIFIED_DELIVERY_PROFILES[profileVersion]?.oversizeFallback === true
@@ -710,10 +725,12 @@ const PROFILE_TRANSPORT_VERSIONS = Object.freeze({
   all_content_verified_selection_v75: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v76: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v77: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v78: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v79: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v81: STRICT_AUTOGRAB_TRANSPORT_V11,
   all_content_verified_selection_v85: STRICT_AUTOGRAB_TRANSPORT_V11,
-  all_content_verified_selection_v86: STRICT_AUTOGRAB_TRANSPORT_V11
+  all_content_verified_selection_v86: STRICT_AUTOGRAB_TRANSPORT_V11,
+  all_content_verified_selection_v87: STRICT_AUTOGRAB_TRANSPORT_V11
 })
 const transportVersionForProfile = profileVersion =>
   PROFILE_TRANSPORT_VERSIONS[profileVersion] || LEGACY_STRICT_AUTOGRAB_TRANSPORT_VERSION
@@ -4287,8 +4304,8 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
         (receipt.version === ANNOUNCE_SCRAPE_VERSION && (profile?.announceScrape !== true ||
           // The harness scrapes the client's default trackers (a receipt naming fewer would drop
           // live answers), and only after this run's search ended: never an older receipt.
-          // (or, recorded before a tracker retired, the defaults it was asked with then)
-          !(sameJson(receipt.clientTrackers, [...DEFAULT_CLIENT_SCRAPE_TRACKERS]) || sameJson(receipt.clientTrackers, [...LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS])) ||
+          // (or, recorded before a tracker retired, the defaults it was asked with then: one set per retirement)
+          !(sameJson(receipt.clientTrackers, [...DEFAULT_CLIENT_SCRAPE_TRACKERS]) || LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS.some(set => sameJson(receipt.clientTrackers, [...set]))) ||
           !(Date.parse(receipt.startedAt) >= Date.parse(replay?.transport?.endedAt) && Date.parse(receipt.finishedAt) <= Date.now()))) ||
         (reused && !alternate && !sameJson(receipt, reused))) return { issues: ['delivery_scrape_receipt_invalid'] }
     if (alternate && reused && !['unmeasured', 'measurement_missing', 'scrape_failed'].includes(
@@ -4337,7 +4354,7 @@ async function replayDeliveryInspection (record, selected, target, replay, progr
     ? proof.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery'
     : proof.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
   return { issues, decision, reason, delivery, proof, evidence, ordinaryDelivery, ordinaryProof,
-    privateOnly: profile?.privateTracker === true && evidence.ok && evidence.privateTrackerOnly === true }
+    privateOnly: profile?.privateTracker === true && evidence.ok && evidence.privateTrackerOnlyAt?.[profile.scrapeTrackerRetirements ?? 0] === true }
 }
 
 /**
@@ -5807,8 +5824,12 @@ async function replayTorrentEvidence (progressDir, fileRecord) {
   // Re-read from the exact saved bytes: a private torrent announcing no public tracker (v12 walks refuse it).
   // A private-only torrent's bytes ride along (in memory only, never written to the report) so the
   // replay can rebuild the walk's privatelyAvailable record with the production function.
-  const privateOnly = privateTrackerOnly(bytes)
-  return { ok: true, privateTrackerOnly: privateOnly, ...(privateOnly ? { privatePayload: new Uint8Array(bytes) } : {}) }
+  // Read once per tracker retirement (`privateTrackerOnlyAt[k]`: under the allowlist after k of them): a torrent whose only
+  // public tracker retired later was not private-only to the walk that recorded it (the profile's `scrapeTrackerRetirements`).
+  const privateTrackerOnlyAt = Array.from({ length: SCRAPE_TRACKER_RETIREMENTS + 1 },
+    (_, retirements) => privateTrackerOnly(bytes, { allowlist: scrapeTrackerAllowlistAt(retirements) }))
+  const evidence = { ok: true, privateTrackerOnly: privateTrackerOnlyAt.at(-1), privateTrackerOnlyAt }
+  return privateTrackerOnlyAt.some(Boolean) ? { ...evidence, privatePayload: new Uint8Array(bytes) } : evidence
 }
 
 function metadataUrlKey (value) {
@@ -7132,12 +7153,12 @@ for (const entry of rowEntries) {
     { torrentPayload: udpTorrentPayload(args.dir, row.productionSelection?.selectedFileVerification),
       listingZerosRemeasured: profileConfirmsListingZeros(row.productionSelection?.policy) })
   const degradedDelivery = !sourceHealthReplay.issues.length && !sourceFailureDeclared &&
-    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86'].includes(row.benchmarkPolicy?.profileVersion) &&
+    ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v78', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v87'].includes(row.benchmarkPolicy?.profileVersion) &&
     !requestDeferred && deliveryHealth.verdict === 'optional_source_degraded' && sameJson(row.productionSelection?.sourceDeliveryHealth, deliveryHealth)
   // v5 inspects available candidates even when discovery is incomplete. Unsuccessful
   // attempts remain deferred, but must pass the same independent replay as a delivery.
   const deferredDelivery = !sourceHealthReplay.issues.length && sourceFailureDeclared &&
-    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86'].includes(row.benchmarkPolicy?.profileVersion) &&
+    sourceHealthReplay.verdict === 'unproven' && ['all_content_verified_selection_v5', 'all_content_verified_selection_v6', 'all_content_verified_selection_v7', 'all_content_verified_selection_v8', 'all_content_verified_selection_v9', 'all_content_verified_selection_v10', 'all_content_verified_selection_v11', 'all_content_verified_selection_v12', 'all_content_verified_selection_v13', 'all_content_verified_selection_v14', 'all_content_verified_selection_v15', 'all_content_verified_selection_v16', 'all_content_verified_selection_v17', 'all_content_verified_selection_v18', 'all_content_verified_selection_v23', 'all_content_verified_selection_v24', 'all_content_verified_selection_v28', 'all_content_verified_selection_v30', 'all_content_verified_selection_v34', 'all_content_verified_selection_v43', 'all_content_verified_selection_v44', 'all_content_verified_selection_v46', 'all_content_verified_selection_v35', 'all_content_verified_selection_v47', 'all_content_verified_selection_v41', 'all_content_verified_selection_v52', 'all_content_verified_selection_v37', 'all_content_verified_selection_v59', 'all_content_verified_selection_v40', 'all_content_verified_selection_v49', 'all_content_verified_selection_v60', 'all_content_verified_selection_v36', 'all_content_verified_selection_v50', 'all_content_verified_selection_v62', 'all_content_verified_selection_v42', 'all_content_verified_selection_v54', 'all_content_verified_selection_v48', 'all_content_verified_selection_v61', 'all_content_verified_selection_v63', 'all_content_verified_selection_v38', 'all_content_verified_selection_v53', 'all_content_verified_selection_v64', 'all_content_verified_selection_v65', 'all_content_verified_selection_v66', 'all_content_verified_selection_v67', 'all_content_verified_selection_v69', 'all_content_verified_selection_v68', 'all_content_verified_selection_v73', 'all_content_verified_selection_v74', 'all_content_verified_selection_v75', 'all_content_verified_selection_v76', 'all_content_verified_selection_v77', 'all_content_verified_selection_v78', 'all_content_verified_selection_v79', 'all_content_verified_selection_v81', 'all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v87'].includes(row.benchmarkPolicy?.profileVersion) &&
     row.productionSelection?.ok === false && isRecord(row.productionSelection?.deliverySelection) &&
     deliveryHealth.verdict === 'unproven' && sameJson(row.productionSelection.sourceDeliveryHealth, deliveryHealth)
   // Deletion safety (v9): nyaa could not confirm the chosen torrent, so production delivered

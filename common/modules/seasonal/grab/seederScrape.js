@@ -26,12 +26,9 @@ export const ANNOUNCE_SCRAPE_MIN_ZERO_TRACKERS = 2
  * tracker (a passkey URL, BakaBT's announce.php) is never on this list.
  */
 export const PUBLIC_SCRAPE_TRACKERS = Object.freeze([
-  'http://anidex.moe:6969/announce',
   'http://nyaa.tracker.wf:7777/announce',
-  'http://open.acgnxtracker.com:80/announce',
   'http://sukebei.tracker.wf:8888/announce',
   'http://tracker.anirena.com:80/announce',
-  'udp://exodus.desync.com:6969/announce',
   'udp://open.stealth.si:80/announce',
   'udp://tracker.opentrackr.org:1337/announce',
   'udp://tracker.torrent.eu.org:451/announce'
@@ -39,17 +36,35 @@ export const PUBLIC_SCRAPE_TRACKERS = Object.freeze([
 /** The allowlisted trackers the client announces every torrent to under default settings. */
 export const DEFAULT_CLIENT_SCRAPE_TRACKERS = Object.freeze(PUBLIC_SCRAPE_TRACKERS.filter(url => url !== 'http://sukebei.tracker.wf:8888/announce'))
 /**
- * Trackers no longer asked (owner 2026-11-02: "tbh can you just drop the nekobt tracker that was so slow"; in the final live
- * run its requests took up to 872 s of wall time, 183,042 s over 600 probes). A receipt taken before may still name one: the
+ * Trackers no longer asked, by the profile that retired them, oldest first. A receipt taken before may still name one: the
  * validators accept it there, so recorded receipts replay as they were, and a receipt taken since leaves it out.
+ * - v74 (owner 2026-11-02: "tbh can you just drop the nekobt tracker that was so slow"): in the final live run its requests took
+ *   up to 872 s of wall time, 183,042 s over 600 probes.
+ * - v78 (owner 2026-11-02: "check if those trackets are providing anything of value if not drop them … and drop the 100% failure
+ *   rate ones"): over the final live run's 8,387 hashes re-checked on the client trackers, anidex.moe answered 0 % and
+ *   open.acgnxtracker.com 0 % (HTTP 404 on every scrape); exodus.desync.com answered 45 % in part A and 6.8 % in part B and was the
+ *   only tracker counting a seeder for 3 hashes, none of them delivered.
  */
-export const RETIRED_SCRAPE_TRACKERS = Object.freeze([
-  'https://tracker.nekobt.to:443/api/tracker/public/announce'
+const RETIRED_SCRAPE_TRACKER_GENERATIONS = Object.freeze([
+  Object.freeze(['https://tracker.nekobt.to:443/api/tracker/public/announce']),
+  Object.freeze(['http://anidex.moe:6969/announce', 'http://open.acgnxtracker.com:80/announce', 'udp://exodus.desync.com:6969/announce'])
 ])
+export const RETIRED_SCRAPE_TRACKERS = Object.freeze(RETIRED_SCRAPE_TRACKER_GENERATIONS.flat())
+/** How many retirements there have been: a profile's `scrapeTrackerRetirements` names how many were in force when it ran. */
+export const SCRAPE_TRACKER_RETIREMENTS = RETIRED_SCRAPE_TRACKER_GENERATIONS.length
+/** The allowlist in force after the first `retirements` retirements (0: before v74, 1: v74 to v77, all of them: today). */
+export const scrapeTrackerAllowlistAt = (/** @type {number} */ retirements) =>
+  Object.freeze([...PUBLIC_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKER_GENERATIONS.slice(retirements).flat()].sort())
 /** What a recorded receipt may name: the allowlist and the retired trackers. */
 const RECEIPT_SCRAPE_TRACKERS = Object.freeze([...PUBLIC_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
-/** The client trackers a receipt taken before a tracker retired names (the strict harness asks exactly these). */
-export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS = Object.freeze([...DEFAULT_CLIENT_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKERS].sort())
+/**
+ * The client tracker sets the strict harness asked before each retirement, newest first: a receipt taken before generation k
+ * retired names every tracker retired at k or later (before v74 all of them; from v74 to v77 the v78 ones).
+ */
+export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS = Object.freeze(RETIRED_SCRAPE_TRACKER_GENERATIONS
+  .map((_, k) => Object.freeze([...DEFAULT_CLIENT_SCRAPE_TRACKERS, ...RETIRED_SCRAPE_TRACKER_GENERATIONS.slice(k).flat()].sort())).reverse())
+/** The client trackers a receipt taken before every retirement names. */
+export const LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKERS = LEGACY_DEFAULT_CLIENT_SCRAPE_TRACKER_SETS.at(-1)
 /** A receipt's own tracker set without the retired trackers it does not name (one taken since they retired). */
 const asRecorded = (/** @type {string[]} */ urls, /** @type {Set<string>} */ named) =>
   urls.filter(url => !RETIRED_SCRAPE_TRACKERS.includes(url) || named.has(url))
@@ -353,8 +368,8 @@ export function privateTrackerHosts (payload) {
 }
 
 /** True when the torrent is private and announces no public tracker: it cannot be downloaded here. */
-export function privateTrackerOnly (payload) {
-  const facts = torrentAnnounceFacts(payload)
+export function privateTrackerOnly (payload, { allowlist = PUBLIC_SCRAPE_TRACKERS } = {}) {
+  const facts = torrentAnnounceFacts(payload, { allowlist })
   return !!facts?.private && facts.publicAnnounces.length === 0
 }
 
@@ -565,7 +580,9 @@ export async function ownTrackerMeasuredZero (item, receipts, torrentPayload = n
   const hash = String(item?.infoHash || '').trim().toLowerCase()
   if (!/^[a-f0-9]{40}$/.test(hash) || item?.seeders === 0) return true
   const payload = torrentPayload instanceof Uint8Array && torrentPayload.byteLength ? torrentPayload : null
-  const own = new Set(payload ? torrentAnnounceFacts(payload)?.publicAnnounces || [] : [])
+  // The torrent's own trackers as the receipt recorded them: a retired one counts where the receipt names it (asRecorded).
+  const ownAnnounces = payload ? torrentAnnounceFacts(payload, { allowlist: RECEIPT_SCRAPE_TRACKERS })?.publicAnnounces || [] : []
+  const ownIn = (/** @type {any[]} */ rows) => new Set(asRecorded(ownAnnounces, new Set(rows.map(row => row?.announce))))
   for (const receipt of new Set((Array.isArray(receipts) ? receipts : []).filter(Boolean))) {
     if (!Array.isArray(receipt.hashes) || !receipt.hashes.includes(hash)) continue
     if (receipt.version === ANNOUNCE_SCRAPE_VERSION || receipt.version === OPENTRACKR_SCRAPE_VERSION) {
@@ -576,11 +593,12 @@ export async function ownTrackerMeasuredZero (item, receipts, torrentPayload = n
       if (!result.ok) return true
       const zero = receipt.version === OPENTRACKR_SCRAPE_VERSION
         ? result.counts.get(hash) === 0
-        : [...result.trackerCounts].some(([url, value]) => value === 0 && own.has(url))
+        : [...result.trackerCounts].some(([url, value]) => value === 0 && ownIn(receipt.trackers).has(url))
       if (zero) return true
     } else if (receipt.version === PUBLIC_SCRAPE_VERSION) {
       const result = await validatePublicScrapeReceipt(receipt, receipt.hashes)
       if (!result.ok) return true
+      const own = ownIn(receipt.entries.find(entry => entry.hash === hash)?.trackers || [])
       if ([...(result.trackerCounts.get(hash) || new Map())].some(([url, value]) => value === 0 && own.has(url))) return true
     } else {
       const result = await validateSeederScrapeReceipt(receipt, receipt.hashes)

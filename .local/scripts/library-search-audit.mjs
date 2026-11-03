@@ -592,6 +592,8 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v77 (picker-refusals; assigned by the coordinator): v76 where a latin name beside its original-script alias spelling an own
 // title passes the title gate, a prologue keyed outside AniList's count shifts no number of the entry's own, and a title code
 // zero-padded to three digits or more is the title's number (final-run picker refusals, 2026-11-02).
+// v78: v77 with anidex.moe, open.acgnxtracker.com and exodus.desync.com retired from the scrape trackers (owner
+// 2026-11-02: "drop the 100% failure rate ones"); receipts recorded before still name them and replay.
 // v79 (held-release; assigned by the coordinator): v77 with verified-selection-v21: a walk that would end with nothing while it
 // holds proven releases back for a stronger one that never settled delivers the best of them (`heldReturn`; owner 2026-11-01:
 // nothing waits on a source that does not answer).
@@ -601,7 +603,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // reason and carries the `sizeSetAside` mark instead of reading `over_size_band` (`sizeSetAsideMark`). 2026-11-02.
 // v86 (assigned by the coordinator): v79 + v81 + v85 together: v85's walk (re-picks take past-count rows last, a size
 // set-aside keeps its own outcome and carries the mark) with v79's held return (verified-selection-v21). 2026-11-03.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v86'
+// v87 (assigned by the coordinator, 2026-11-03): v86 with v78's tracker retirement (anidex.moe, open.acgnxtracker.com,
+// exodus.desync.com never asked; scrapeTrackerRetirements 2).
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v87'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5749,7 +5753,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v86')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v87')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
