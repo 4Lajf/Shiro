@@ -87,6 +87,9 @@ await ok('only v84 asks ameNZB, in the app\'s order: the AniDB id with 100 rows,
   assert.equal(USENET_FALLBACK_PROFILES[PROFILE], NZB_FALLBACK_INDEXER_VERSION)
   assert.equal(usenetFallbackAsksIndexer(PROFILE), true)
   assert.equal(usenetFallbackAsksIndexer('all_content_verified_selection_v77'), false)
+  // v91 (v86 + this stage) and the v93 bundle ask it too.
+  assert.equal(usenetFallbackAsksIndexer('all_content_verified_selection_v91'), true)
+  assert.equal(usenetFallbackAsksIndexer('all_content_verified_selection_v93'), true)
   assert.deepEqual(amenzbQueries(target)[0], { animeId: 23, limit: 100 })
 })
 

@@ -621,7 +621,9 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // nothing, asks the owner's ameNZB as the app does (the AniDB id, then each spelling alone) and screens its posts by their own
 // NZBs (scripts/strict-usenet-fallback.mjs `indexer` stage, scripts/strict-usenet-indexer.mjs: key-free receipts, daily budget).
 // v91 (assigned by the coordinator): v86 + v84's ameNZB stage. 2026-11-03.
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v87'
+// v93 (bundle, assigned by the coordinator, 2026-11-03): v86 + v78's tracker retirement (v87) + v82's lone named file (v89)
+// + v80's extra file proof (v90) + v84's ameNZB stage (v91), walk verified-selection-v21.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v93'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5770,7 +5772,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v87')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v93')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
