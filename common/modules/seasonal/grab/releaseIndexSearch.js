@@ -112,8 +112,9 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
           }),
       infoHash,
       kind: 'torrent',
-      // Nyaa's own flags and the swarm are not part of the answer: untrusted and unmeasured until the walk's checks say otherwise.
-      trusted: false,
+      // Nyaa's trusted flag as the index read it (`nyaaTrusted`): only `true` on a nyaa listing counts, so `false`, `null` (unknown)
+      // and an index that doesn't serve the field yet stay untrusted until the walk's checks say otherwise. The swarm is unmeasured.
+      trusted: onNyaa && row?.nyaaTrusted === true,
       remake: false,
       seeders: null,
       leechers: null,

@@ -81,6 +81,15 @@ try {
     assert.ok(pool.items.some((r) => r.infoHash === hex('7') && r.trusted === false), 'it reaches the pool AutoGrab ranks')
   })
 
+  await ok('Nyaa\'s trusted flag from the index: only `nyaaTrusted: true` on a nyaa listing is trusted; false, null and absent fail closed', async () => {
+    const rel = (c, extra) => ({ btih: hex(c), name: `[G] Show - 05 (${c})`, size: 100, nyaa: c.charCodeAt(0), seeders: 1, source: ['nyaa', 'animetosho'], ...extra })
+    const releases = [rel('1', { nyaaTrusted: true }), rel('2', { nyaaTrusted: false }), rel('3', { nyaaTrusted: null }), rel('4', {}),
+      { ...rel('5', { nyaaTrusted: true }), nyaa: null, atId: 99 }]
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: releases.length, releases } } } } })
+    const got = await shiruSourceItems(T)
+    assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.trusted]), [['1', true], ['2', false], ['3', false], ['4', false], ['5', false]])
+  })
+
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
     const got = await shiruSourceItems(T)

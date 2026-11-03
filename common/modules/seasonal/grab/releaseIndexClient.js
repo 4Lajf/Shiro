@@ -198,6 +198,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
       // Where the index found the release (`['nyaa', 'animetosho']`).
       source: Array.isArray(r.source) ? r.source.map(String) : [],
+      // Nyaa's trusted flag on the release's listing: true, false, or null when the index doesn't know.
+      nyaaTrusted: typeof r.nyaaTrusted === 'boolean' ? r.nyaaTrusted : null,
       existence: r.existence ?? null,
       seedersShared: r.seedersShared ?? null
     })),

@@ -321,6 +321,35 @@ await ok('a last-played group that is absent: nothing else is taken; a hand grab
   }
 })
 
+console.log('AutoGrab poll: trust Level 1 over the release index')
+
+await ok('Level 1 (Nyaa-trusted only): the index\'s trusted row is taken over a better-seeded untrusted one', async () => {
+  const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
+  const { setTrustLevel, currentTrustLevel } = await import('../common/modules/seasonal/grab/listedTrust.js')
+  const TRUSTED = 'c'.repeat(40)
+  const UNTRUSTED = 'd'.repeat(40)
+  const release = (btih, nyaa, seeders, nyaaTrusted, group) => ({ btih, name: `[${group}] Boundary Show - 01 (1080p)`, size: 1_000_000_000, nyaa, seeders,
+    uploaded: '2026-04-30T20:46:07Z', source: ['nyaa', 'animetosho'], nyaaTrusted })
+  const file = { episodes: { 1: { count: 2, releases: [release(UNTRUSTED, 2104731, 90, null, 'Other'), release(TRUSTED, 2104730, 12, true, 'Group')] } } }
+  const indexFetch = async (url) => new URL(url).pathname === `/anime/anilist/${TARGET.anilistId}.json`
+    ? new Response(JSON.stringify(file), { status: 200, headers: { 'content-type': 'application/json' } })
+    : new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+  const before = currentTrustLevel()
+  try {
+    connectReleaseIndex({ url: 'http://index.test', fetch: indexFetch })
+    setTrustLevel('nyaa')
+    freshPoll()
+    scriptNyaa(0, null)
+    const out = await poll()
+    assert.equal(out.ok, true, String(out.error))
+    const why = JSON.stringify((out.debug?.targets || []).map(t => ({ outcome: t.outcome, reason: t.reason, skipReasons: t.skipReasons })))
+    assert.deepEqual(globalThis.__enqueued.map(e => [e.item.infoHash, e.item.trusted, e.item.releaseIndex]), [[TRUSTED, true, true]], why)
+  } finally {
+    setTrustLevel(before)
+    connectReleaseIndex({ url: '' })
+  }
+})
+
 assert.deepEqual(untraced.filter(url => /nyaa|animetosho/.test(url)), [], 'no nyaa or Anime Tosho request bypasses the scripted Electron net')
 console.log(`autograb poll selftest ok (${passed} checks)`)
 process.exit(0)
