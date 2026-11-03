@@ -1654,6 +1654,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
     item,
     parsed,
     kind: best.kind,
+    // The pool's line coverage of this release (`lineCoverage.js`), so a re-rank of pick results (`rankRow`) keeps it.
+    ...(Number.isFinite(best.lineRun) ? { lineRun: best.lineRun } : {}),
     event: /** @type {import('./types.js').GrabEvent} */ ({
       anilistId: target.anilistId,
       episode: target.nextEpisode,

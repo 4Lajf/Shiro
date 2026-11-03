@@ -441,7 +441,10 @@ export function standingBelowPending (pending, row, opts) {
  * @param {any} target
  */
 export function rankRow (result, target) {
-  return toRankCandidate(result?.item, result?.parsed, { target })
+  const row = toRankCandidate(result?.item, result?.parsed, { target })
+  // The line coverage the picker measured over the whole pool (`lineCoverage.js`): a rebuilt row cannot measure it again.
+  if (Number.isFinite(result?.lineRun)) row.lineRun = result.lineRun
+  return row
 }
 
 /**

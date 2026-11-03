@@ -638,15 +638,21 @@ export function compareStanding (a, b, opts = {}) {
 }
 
 /**
- * A release holding more than a film or one-episode target is: it states a season (`Call of Justice S01` for the 2012 film), a
- * film count or a span over one (`Movies 1-17`), or a whole series. False for every other target and for a single release.
+ * A release holding more than its target: a stated span longer than the entry's episode count, or, for a film or one-episode
+ * target, a season (`Call of Justice S01` for the 2012 film), a film count or a span over one (`Movies 1-17`), or a whole series.
  * @param {any} r
  * @param {any} target
  */
 export function spanExceedsTarget (r, target) {
-  if (!target || !(isFilmTarget(target) || Number(target.episodes) === 1)) return false
+  if (!target) return false
+  const count = Number(target.episodes)
+  const covered = Number(r?.episodesCovered) || 1
+  // Any entry with a known count: a stated span longer than the entry holds another work too (`Strike the Blood - 01 ~ 24`, the
+  // TV season, for the 12-episode IV OVA). Count, not the last number, so a continued `13 ~ 24` still fits a 12-episode part.
+  if (count > 0 && covered > count) return true
+  if (!(isFilmTarget(target) || count === 1)) return false
   const title = String(r?.title || '')
-  if ((Number(r?.episodesCovered) || 1) > 1) return true
+  if (covered > 1) return true
   if (isFilmTarget(target) && filmsCoveredFromTitle(title) > 1) return true
   if (releaseSeasonFromTitle(title) != null) return true
   return /complete\s+series|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bS\d+\s*[-+~]\s*S?\d+\b/i.test(title)
@@ -658,7 +664,7 @@ export function spanExceedsTarget (r, target) {
  * 2. line coverage (`lineCoverage.js`): a release whose group carries the show past the wanted episode before one that stands
  *    alone (owner rule "AutoGrab continuity first");
  * 3. a named group before no name (owner 2026-10-30: a no-name release is never put first for being smaller);
- * 4. for a film or one-episode target, a release holding that work alone before a pack of several (`spanExceedsTarget`);
+ * 4. a release holding the target alone before one holding other works too (`spanExceedsTarget`);
  * 5. the size preference (`compareSizeOrder`): in band, unknown, then over it by least overshoot;
  * 6. a known group before a named one.
  * Known sits inside the size order, not over it (night-run coordinator gate 2026-11-03, after the pick-change replay of
@@ -677,7 +683,9 @@ export function compareStandingOrder (a, b, opts = {}) {
     const pb = foldGroupFamily(releaseGroupKey(b)) === preferKey ? 1 : 0
     if (pa !== pb) return pb - pa
   }
-  const line = compareLineCoverage(a, b)
+  // A release holding another work too carries that work's line, not this one's.
+  const exceeds = (/** @type {any} */ r) => !!opts.target && spanExceedsTarget(r, opts.target)
+  const line = compareLineCoverage(exceeds(a) ? { lineRun: 1 } : a, exceeds(b) ? { lineRun: 1 } : b)
   if (line) return line
   const named = (knownGroupRank(b) > 0 ? 1 : 0) - (knownGroupRank(a) > 0 ? 1 : 0)
   if (named) return named

@@ -90,6 +90,17 @@ ok('009 RE:CYBORG: a TV season pack (`Call of Justice S01`) goes behind the film
   assert.equal(order([coj, film], { target })[0], film)
 })
 
+ok('Strike the Blood IV: a 24-episode TV batch holds another work for a 12-episode entry and carries no line for it', () => {
+  const target = { format: 'OVA', episodes: 12, nextEpisode: 1 }
+  const tv = row('Erai-raws', '[Erai-raws] Strike the Blood - 01 ~ 24 [1080p]', 31.8 * GIB, { episodesCovered: 24 })
+  const own = row('S-Sub', '[S-Sub] Strike the Blood IV - 01 [BD 1080p x265+FLAC].mkv', 368 * MIB, { releaseEpisode: 1 })
+  pool(target, [{ group: 'Erai-raws', episode: '01-24' }, { group: 'S-Sub', episode: '1' }], [tv, own])
+  assert.ok(spanExceedsTarget(tv, target) && !spanExceedsTarget(own, target))
+  assert.equal(order([tv, own], { target })[0], own)
+  // A continued numbering of the entry's own length fits: count, not the last number.
+  assert.ok(!spanExceedsTarget(row('X', '[X] Show S2 - 13 ~ 24', 1, { episodesCovered: 12 }), target))
+})
+
 ok('a known group sits inside the size order: an oversized known pack goes behind an in-band named one', () => {
   const target = { format: 'TV', episodes: 12, nextEpisode: 1 }
   const ttga = row('TTGA', '[TTGA] Shigurui (BD Remux 1080p)', 57.9 * GIB, { episodesCovered: 12 })
