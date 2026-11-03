@@ -53,6 +53,22 @@ const OWNER_KNOWN = new Set(OWNER_KNOWN_GROUPS.map((g) => String(g).toLowerCase(
  */
 const NO_NAME = new Set(['', 'nogroup', 'nogrp', 'unknown', 'anonymous', 'anon', 'none', 'na'])
 
+/**
+ * Release tags the title parser returns as the group when a name carries none (measured 2026-11-03 over 11,982 release-index
+ * names with no leading [Group]: `Dual-Audio`, `Multi-Subs`, `Multiple Subtitles`, `EngSub`, `Multi-Audio`, `High Quality`,
+ * `WEB-DL`, `HDrip`, `BDMV`, `MP4`, `AV1`, and the services `CR`, `AMZN`, `DSNP`, `HiDive`, `Hulu`, `YT`, `Amazon`). A tag
+ * names nobody: `Digimon Adventure tri. 1 Saikai (2015) [BDRip][1080p 10bit][Eng-Sub][Dual-Audio] FLAC` read as group
+ * `Eng-Sub` stood level with Judas (pick-change replay of c3f419c5). Matched against the whole folded name.
+ */
+const RELEASE_TAG = new RegExp('^(?:' + [
+  '(?:eng(?:lish)?|multi(?:ple)?|dual|jap|jpn)?(?:sub(?:s|bed|title|titles)?|dub(?:s|bed)?|audio|lang(?:uage)?s?)',
+  'eng(?:lish)?', 'dual', 'multi(?:ple)?', 'highquality', 'hq', 'uncensored', 'uncut', 'complete', 'batch',
+  'web', 'webdl', 'webrip', 'hdrip', 'hdtv', 'bdrip', 'bluray', 'bdmv', 'bdremux', 'remux', 'dvdrip', 'dvdremux',
+  'mp4', 'mkv', 'avi', 'av1', 'hevc', 'x264', 'x265', 'h264', 'h265', '10bit', '\\d{3,4}p',
+  'cr', 'crunchyroll', 'amzn', 'amazon', 'dsnp', 'netflix', 'hidive', 'hulu', 'yt', 'youtube', 'funidl', 'funimation',
+  'bglobal', 'bilibili', 'iqiyi'
+].join('|') + ')$')
+
 /** @param {any} name */
 export function foldGroupName (name) {
   return String(name ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -76,7 +92,8 @@ export function rowReleaseGroup (row) {
 
 /** @param {any} group */
 export function isNoNameGroup (group) {
-  return NO_NAME.has(foldGroupName(group))
+  const key = foldGroupName(group)
+  return NO_NAME.has(key) || RELEASE_TAG.test(key)
 }
 
 /** @param {any} group */

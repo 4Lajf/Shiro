@@ -138,6 +138,26 @@ ok('the hold agrees with the picker: no in-band or line-carrying release waits o
   assert.equal(standingBelowPending([lone], pack, opts), false)
 })
 
+ok('a release tag read as the group names nobody: a named multi-film pack stays ahead (Digimon tri., DBZ Bardock)', () => {
+  const target = { format: 'MOVIE', episodes: 1, duration: 100 }
+  const tagged = row('Eng-Sub', 'Digimon Adventure tri. 1 Saikai (2015) [BDRip][1080p 10bit][Eng-Sub][Dual-Audio] FLAC', 4 * GIB)
+  const pack = row('Judas', '[Judas] Digimon Tri - Movies 1-6 [BD 1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs]', 30 * GIB, { episodesCovered: 6 })
+  assert.equal(order([tagged, pack], { target })[0], pack)
+  for (const tag of ['High Quality', 'Multiple Subtitles', 'Dual.Audio', 'WEB-DL', 'AMZN', 'HiDive', '1080p']) {
+    assert.equal(order([row(tag, `Film (${tag})`, 4 * GIB), pack], { target })[0], pack, tag)
+  }
+  // A real group with a tag-like word inside its name keeps its name.
+  assert.equal(order([row('DragonTeam', '[DragonTeam] Film', 4 * GIB), pack], { target })[0].parsed.releaseGroup, 'DragonTeam')
+})
+
+ok('a TV episode past 999 holds another work for a film (Meitantei Conan: Tenkuu no Lost Ship, S01E1141)', () => {
+  const target = { format: 'MOVIE', episodes: 1, duration: 100 }
+  const tv = row('VARYG', 'Detective Conan S01E1141 The Mori Family House Sits 1080p CR WEB-DL AAC2.0 H 264-VARYG (Meitantei Conan Movie 14: Tenkuu no Lost Ship)', 1.4 * GIB)
+  const own = row('denisplay', '[denisplay] Detective Conan Movie 14 - The Lost Ship in the Sky (2010) [20th] [1080p] [AV1]', 1.5 * GIB)
+  assert.ok(spanExceedsTarget(tv, target) && !spanExceedsTarget(own, target))
+  assert.equal(order([tv, own], { target })[0], own)
+})
+
 // The walk's set-aside rules (v20 `setAsideOutranks`, v21's held return) weigh standing with line coverage below SeaDex and the pin.
 const { setAsideOutranks, healthView } = await import('./verifiedSelection.js')
 ok('a set-aside lone single never outranks a delivery that carries the show on group standing; SeaDex still does', () => {

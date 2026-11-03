@@ -660,6 +660,9 @@ export function spanExceedsTarget (r, target) {
   if (covered > 1) return true
   if (isFilmTarget(target) && filmsCoveredFromTitle(title) > 1) return true
   if (releaseSeasonFromTitle(title) != null) return true
+  // A TV episode past 999 (`Detective Conan S01E1141 ... (Meitantei Conan Movie 14: Tenkuu no Lost Ship)`), which the season
+  // reader's three-digit form does not take.
+  if (/(?:^|[^A-Za-z0-9])S0*[1-9]\d?E\d{4}(?![0-9])/i.test(title)) return true
   return /complete\s+series|\bseasons?\s*\d+\s*(?:to|-|–|~|&|\+)\s*(?:season\s*)?\d+|\bS\d+\s*[-+~]\s*S?\d+\b/i.test(title)
 }
 
