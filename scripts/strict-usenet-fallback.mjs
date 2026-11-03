@@ -119,6 +119,8 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   all_content_verified_selection_v77: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v78: v77's screen; three dead scrape trackers retired.
   all_content_verified_selection_v78: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
+  // v80: v77's screen.
+  all_content_verified_selection_v80: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v79: v77's screen; the walk delivers its best held proven release before it ends empty.
   all_content_verified_selection_v79: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v81: v77's screen; the torrent walk's re-picks take rows stating an episode past the target's count last.
@@ -132,7 +134,9 @@ export const USENET_FALLBACK_PROFILES = Object.freeze({ all_content_verified_sel
   // v82: v77's screen; the lone named file of a package Anime Tosho files under another work is proved past the row.
   all_content_verified_selection_v82: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
   // v89: v86's screen with v82's change.
-  all_content_verified_selection_v89: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
+  all_content_verified_selection_v89: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION,
+  // v90: v86's screen.
+  all_content_verified_selection_v90: NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION })
 /** Screens that ask about the pool's dead torrents (v2), and screens that read each post's files (`usenetFileProof`). */
 const deadHashScreen = (/** @type {any} */ version) => version === NZB_FALLBACK_DEAD_HASH_VERSION || version === NZB_FALLBACK_DEAD_HASH_FILES_VERSION ||
   version === NZB_FALLBACK_UNKNOWN_SWARM_VERSION || version === NZB_FALLBACK_NZB_READ_VERSION || version === NZB_FALLBACK_NZB_READ_UNKNOWN_SWARM_VERSION

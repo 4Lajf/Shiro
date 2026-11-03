@@ -112,7 +112,7 @@ assert.equal(labels(await walk(cases.unproven, ORDER))[0][1], 'over_size_band', 
   assert.ok(audit.includes('...(attempt.sizeSetAside ? { sizeSetAside: true } : {})'))
   const report = read('scripts/seasonal-benchmark-report.mjs')
   const profiles = [...report.matchAll(/^ {2}(all_content_verified_selection_v\d+): \{([^}]*)\}/gms)]
-  assert.deepEqual(profiles.filter(([, , body]) => body.includes('sizeSetAsideMark: true')).map(([, name]) => name), ['all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v89', 'all_content_verified_selection_v87'])
+  assert.deepEqual(profiles.filter(([, , body]) => body.includes('sizeSetAsideMark: true')).map(([, name]) => name), ['all_content_verified_selection_v85', 'all_content_verified_selection_v86', 'all_content_verified_selection_v90', 'all_content_verified_selection_v89', 'all_content_verified_selection_v87'])
   assert.ok(report.includes("return ['delivery_size_set_aside_mismatch']"))
   assert.ok(read('scripts/benchmark-verdict.mjs').includes('oversized: attemptOversized(attempt, attempt?.pick)'))
   assert.ok(read('scripts/strict-usenet-fallback.mjs').includes('...(attempt.sizeSetAside ? { sizeSetAside: true } : {})'))

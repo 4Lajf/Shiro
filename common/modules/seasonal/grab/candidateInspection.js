@@ -1,9 +1,10 @@
 import { deliveryFileIndexHintsForCandidate, parentSpecialPlaceSettles, seasonalManifestDeliverySelection } from './deliveryPlan.js'
-import { groupListing, ownSubtitleNamed, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
+import { filmPlaceDropped, groupListing, ownSubtitleNamed, verifyBenchmarkCandidate, verifyBenchmarkTorrentManifest } from './benchmarkVerifier.js'
 import { standaloneCatalogReferenceEligible, needsCatalogReference, fetchCatalogReference, enrichBaseSeriesMapping } from './catalogReference.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { episodesFromFileName, isJunkExtraTitle } from '../../anime/episodeFromName.js'
 import { sizeToBytes } from './rankCandidates.js'
+import { foldAlnum } from './titleNormalize.js'
 import { applyDurationVeto, fetchDurationReference, needsDurationReference } from './durationVeto.js'
 
 /**
@@ -65,7 +66,8 @@ function fileInspection (item, target, manifest, { matchedEpisode, catalogRefere
   const verification = !catalogReference && !standalone
     ? ordinaryProof
     : verifyBenchmarkTorrentManifest(item, target, manifest, { ...delivery, catalogReference })
-  const lone = loneNamedFile(item, target, manifest, delivery, verification, catalogReference)
+  const lone = loneNamedFile(item, target, manifest, delivery, verification, catalogReference) ||
+    episodeTitledFile(item, target, manifest, delivery, verification, catalogReference)
   // A one-episode extra's file read by its place among the parent's specials (`parentSpecialPlaceFile`): the place settles which work
   // the parent's name before its kind and number means. Where a file named as the target itself reads otherwise, neither decides.
   if (delivery.parentSpecialPlace && verification.verdict !== 'verified') {
@@ -139,6 +141,9 @@ function loneNamedFile (item, target, manifest, delivery, verification, catalogR
 // The doubts of a year the package's name states, settled for its subtitle-named file only where that name states the target's own year
 // among them (`Mushoku Tensei: Jobless Reincarnation (2021-2022)` for the 2022 special).
 const SUBTITLE_YEAR_DOUBTS = new Set(scoped(['title_year']))
+// A film's place number after its kind word (`Movie 01 - Guren no Yumiya`, `FILM_PLACE`), and the films' folder of a series box
+// (`Attack On Titan Movies/`): the doubts of how the number and the folder read, settled for a film's subtitle-named file only.
+const SUBTITLE_FILM_PLACE_DOUBTS = new Set(scoped(['stated_numbering', 'path_season_context']))
 
 /**
  * A one-work target's package (`[EMBER] Mushoku Tensei: Jobless Reincarnation (2021-2022) (Season 1 Part 02 + Special)`) whose one video
@@ -161,7 +166,9 @@ function subtitleNamedFile (item, target, manifest, delivery, catalogReference) 
   if (subtitled.length !== 1) return null
   const [{ index, path }] = subtitled
   const numbers = (file) => episodesFromFileName(file.split('/').at(-1), { allowContentExtras: true })
-  const stated = numbers(path)
+  // A film's place among its franchise's films (`FILM_PLACE`) states no episode of the film's.
+  const filmPlace = filmPlaceDropped(path, target) !== path
+  const stated = numbers(filmPlaceDropped(path, target))
   const others = videos.filter((video) => video.index !== index).flatMap((video) => numbers(video.path))
   const slot = stated.length === 1 && stated[0] !== 1 && others.length > 0 && stated[0] > Math.max(...others)
   if (stated.length > 1 || (stated.length === 1 && stated[0] !== 1 && !slot)) return null
@@ -171,10 +178,86 @@ function subtitleNamedFile (item, target, manifest, delivery, catalogReference) 
   const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
   if (proof.verdict === 'verified') return { delivery: { ...selection, loneNamedFile: true }, verification: proof }
   if (proof.torrentSafety?.verdict === 'rejected' || !(proof.conflicts || []).every((conflict) => slot && conflict === 'selected_file_wrong_episode') ||
-    !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt) || (ownYear && SUBTITLE_YEAR_DOUBTS.has(doubt)))) return null
+    !(proof.uncertainties || []).every((doubt) => LONE_FILE_SETTLES.has(doubt) || (ownYear && SUBTITLE_YEAR_DOUBTS.has(doubt)) ||
+      (filmPlace && SUBTITLE_FILM_PLACE_DOUBTS.has(doubt)))) return null
   return { delivery: { ...selection, loneNamedFile: true },
     verification: { ...proof, verdict: 'verified', conflicts: [], uncertainties: [], loneNamedFile: true, ownSubtitle: true,
       settledConflicts: proof.conflicts, settledUncertainties: proof.uncertainties } }
+}
+
+// The doubts an extra's own episode title settles for the one file that states it (`episodeTitledFile`): whose name the package bears and
+// which extra of the franchise the file is (its kind mark among them: `ONA6.5`). Never a conflict, nor a numbering, season-run, year,
+// catalog, safety or selection doubt.
+const EPISODE_TITLE_SETTLES = new Set([...LONE_FILE_SETTLES, ...scoped(['alias_ownership', 'unqualified_head', 'extra_marker'])])
+// A title AniDB or TVDB gives a key that names no one episode: its kind or place (`Complete Movie`, `OVA`, `Special 2`, `Episode 1`,
+// `Pre-Air Special`, `Picture Drama 10`).
+const PLACEHOLDER_EPISODE_TITLE = /^(?:(?:the)?complete(?:movie|film)|(?:the)?(?:movie|film)|(?:pre|post)?(?:air|broadcast)?(?:episode|ep|ova|oad|ona|special|sp|recap|prologue|epilogue|preview|part|volume|vol|bonus|extra|omake|picturedrama|short|shorts|music(?:video|clip)|pv|cm|trailer|opening|ending)s?\d*)$/
+// A file's name that marks it as an extra: its kind, season zero, a half number (`ONA6.5`).
+const EXTRA_MARK = /(?:^|[^a-z])(?:ova|oad|ona|sp|specials?|extras?|bonus|omake|movies?|films?|picture[\s._-]*drama|s0{1,2}e\d|season[\s._-]*0{1,2}(?!\d))(?![a-z])|\d\.5(?!\d)/i
+
+/**
+ * An extra's file inside its franchise's package (`[Cerberus] Angel Beats! + Special/Angel Beats! Special 1 Stairway to Heaven.mkv` for
+ * `Angel Beats! Tokubetsu-hen` episode 1, `[kmplx] Angel Beats!/OVA/OVA 01 - Stairway to Heaven.mkv`) whose own name states the wanted
+ * key's own episode title from its AniDB or TVDB listing (`episodeTitles.own`, ani.zip), where no file proves the target by a name of
+ * the work: that title says which extra the file is, where the package's name only says the franchise. The title is a name of that one
+ * episode: ten letters or more, no placeholder (`Complete Movie`, `Special 2`), no part of a related work's name (`Arslan Senki` of the
+ * TV series) and no part of another key's title (`Chimi Chara Theater` inside `Chimi Chara Theater 2`). Exactly one video states it, and it
+ * states no other key's title; a number it states is the wanted key's, or it is marked as an extra (`OVA`, `S00E01`, `6.5`): the parent's
+ * regular episode of the same title is not the extra. The package proved again with that file selected keeps no conflict and no doubt
+ * but whose name it bears and which extra it is (`EPISODE_TITLE_SETTLES`). Returns `{ delivery, verification }`, else null.
+ */
+function episodeTitledFile (item, target, manifest, delivery, verification, catalogReference) {
+  if (verification?.verdict !== 'ambiguous' || verification.conflicts?.length || verification.torrentSafety?.verdict === 'rejected') return null
+  // An extra's own: a series' episode title in its own run proves nothing its number does not (none of the final run's failing series
+  // gained by it, 2026-11-02).
+  if (!['OVA', 'SPECIAL', 'ONA', 'MOVIE', 'TV_SHORT'].includes(String(target?.format || '').toUpperCase())) return null
+  const titles = target?.episodeTitles
+  const others = (Array.isArray(titles?.other) ? titles.other : []).map(String).filter(Boolean)
+  const works = (Array.isArray(target?.relatedTitles) ? target.relatedTitles : []).flatMap((related) => related?.titles || []).map(foldAlnum).filter(Boolean)
+  const own = (Array.isArray(titles?.own) ? titles.own : []).map(String).filter((title) => title.length >= 10 && !PLACEHOLDER_EPISODE_TITLE.test(title) &&
+    !works.some((work) => work.includes(title)) && !others.some((other) => other.includes(title) || title.includes(other)))
+  if (!own.length) return null
+  const wanted = Number(target?.nextEpisode) || 1
+  const files = Array.isArray(manifest?.files) ? manifest.files : []
+  // Every video stating the title, before any number or bonus mark is read: a title another key's title opens with (`Mission: Impossible
+  // Baka`, the preview `EX02 - Mission Impossible Baka - Baka Preview`, inside `EX03 - Mission Impossible Baka 01`) or a copy beside it
+  // leaves which file it is open.
+  const named = files.flatMap((file, index) => {
+    const path = String(file?.path || file?.name || '')
+    return isVideoFilePath(path) && own.some((title) => foldAlnum(path.split('/').at(-1)).includes(title)) ? [index] : []
+  })
+  if (named.length !== 1) return null
+  const path = String(files[named[0]]?.path || files[named[0]]?.name || '')
+  const leaf = path.split('/').at(-1)
+  if (isJunkExtraTitle(leaf) || LONE_FILE_CREDITS.test(leaf.replace(/_/g, ' ')) ||
+    others.some((other) => other.length >= 8 && foldAlnum(leaf).includes(other))) return null
+  const stated = episodesFromFileName(leaf, { allowContentExtras: true })
+  if (stated.some((episode) => episode !== wanted) && !EXTRA_MARK.test(path.replace(/_/g, ' '))) return null
+  // The package names the franchise apart from the title: a title of the target's or of a related work, or its head before a colon, six
+  // letters or more, in the torrent's name, its folders or the file's name with the title cut out (`Other Worlds` inside `Isekai Office
+  // Worker The Other Worlds Books...` names no `Tooi Sekai`).
+  const heads = [target?.title, target?.english, ...(target?.titles || []),
+    ...(Array.isArray(target?.relatedTitles) ? target.relatedTitles : []).flatMap((related) => related?.titles || [])]
+    .flatMap((title) => [title, /^(.*?\p{L}.*?)\s*[:：]\s+(?=\S)/u.exec(String(title || ''))?.[1]])
+    .map(foldAlnum).filter((name) => name && name.length >= 6 && !own.some((title) => title.includes(name) || name.includes(title)))
+  const rest = own.reduce((text, title) => text.split(title).join(' '), foldAlnum([manifest?.name, item?.title, path].filter(Boolean).join(' ')))
+  if (!heads.some((name) => rest.includes(name))) return null
+  // Another version of the story bears the same episode titles (`Die Neue These - S01E01 - In the Eternal Night`, the 2018 remake's, for
+  // the 1988 Ginga Eiyuu Densetsu OVA's `In the Eternal Night`): a file whose path states two words of an alternative version's name
+  // the target's own names lack is that version's.
+  const words = (text) => String(text || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []
+  const ownWords = new Set([target?.title, target?.english, ...(target?.titles || [])].flatMap(words))
+  const pathWords = new Set(words(path))
+  const alternatives = (Array.isArray(target?.relatedTitles) ? target.relatedTitles : []).filter((related) => related?.relationType === 'ALTERNATIVE')
+  if (alternatives.some((related) => (related?.titles || []).some((title) =>
+    [...new Set(words(title))].filter((word) => !ownWords.has(word) && pathWords.has(word)).length >= 2))) return null
+  const selection = { ...delivery, selectedFileIndexes: named, wholePackFallback: false, usedFileIndexHint: false, fileIndexHintStatus: null }
+  const proof = verifyBenchmarkTorrentManifest(item, target, manifest, { ...selection, ...(catalogReference ? { catalogReference } : {}) })
+  if (proof.verdict === 'verified') return { delivery: { ...selection, episodeTitledFile: true }, verification: proof }
+  if (proof.verdict !== 'ambiguous' || proof.conflicts?.length || proof.torrentSafety?.verdict === 'rejected' ||
+    !(proof.uncertainties || []).every((doubt) => EPISODE_TITLE_SETTLES.has(doubt))) return null
+  return { delivery: { ...selection, episodeTitledFile: true },
+    verification: { ...proof, verdict: 'verified', uncertainties: [], episodeTitledFile: true, settledUncertainties: proof.uncertainties } }
 }
 
 /** Inspectors provide the actual manifest oracle result, never a title-only verdict. */

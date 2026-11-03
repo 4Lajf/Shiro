@@ -609,6 +609,8 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // reason to skip the lone named file (candidateInspection.js `loneNamedFile`): the package proved again with that file selected
 // says whether the row stands (`multi_video_catalog_mismatch`), so a franchise pack's own film is no longer refused by its filing.
 // v89 (assigned by the coordinator): v86 + v82 together.
+// v90 (combined, assigned by the coordinator): v86 with v80's file proof (an extra's own episode title in its franchise's
+// package, a film's place after its kind word; candidateInspection.js `episodeTitledFile`).
 const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v87'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
