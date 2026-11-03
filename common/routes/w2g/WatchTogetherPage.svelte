@@ -21,12 +21,8 @@
     Plug,
     DoorOpen,
     UserPlus,
-    Users,
-    CircleCheck,
     CircleAlert,
-    ClipboardPaste,
-    Info,
-    Play
+    ClipboardPaste
   } from 'lucide-svelte'
   import SyncplayCombobox from '@/routes/w2g/components/SyncplayCombobox.svelte'
   import {
@@ -80,7 +76,15 @@
   )
   $: torrentName = $loadedTorrent?.name || $loadedTorrent?.files?.[0]?.name || ''
   $: connected = !!$syncplayState?.connected
-  $: users = Object.keys($syncplayState?.users || {})
+  // A List entry carries the room as a string, a Set update as { name }; users of other rooms on the server are left out.
+  $: users = Object.entries($syncplayState?.users || {})
+    .filter(([, info]) => {
+      const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
+      return !userRoom || userRoom === $syncplayState.room
+    })
+    .map(([name, info]) => ({ name, file: info?.file?.name || '' }))
+    .sort((a, b) => (b.name === $syncplayState?.username) - (a.name === $syncplayState?.username) || a.name.localeCompare(b.name))
+  $: ownFile = $syncplayState?.file?.name || ''
 
   function persistLists ({ serverValue, roomValue, userValue, customServer = false, passwordValue } = {}) {
     const parsed = parseServerAddress(serverValue ?? server)
@@ -313,6 +317,7 @@
       server = short[1].includes(':') ? short[1] : `${short[1]}:8999`
       room = short[2]
       joinText = ''
+      toast.message('Invite fields filled in')
     }
   }
 
@@ -320,360 +325,307 @@
   $: if (connected && complete) maybeAnnounceFile()
 </script>
 
-<div class="wt-page bg-dark d-flex flex-column h-full w-full overflow-y-auto overflow-x-hidden">
-  <div
-    class="wt-header w-full position-sticky top-0 bg-dark z-20 px-20 px-xl-40 pb-10"
-    class:pt-28px={!$status.match(/offline/i)}
-    class:pt-15={$status.match(/offline/i)}
-  >
-    <h4 class="font-weight-bold m-0">Watch Together</h4>
-    <div class="text-muted font-size-13 mt-5">Watch the same episode in sync — with Shiru friends or anyone on Syncplay</div>
+<div class='wt-page bg-dark d-flex flex-column h-full w-full overflow-hidden'>
+  <!-- One toolbar row, as on the Library page: title, then the room (connected) or the invite paste field. -->
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+    <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>
+    {#if connected}
+      <div class='room-status flex-1 mw-0 d-flex align-items-center'>
+        <span class='live-dot flex-shrink-0' />
+        <span class='room-name font-weight-semi-bold text-truncate'>{$syncplayState.room}</span>
+        <span class='text-muted font-size-13 text-truncate'>{$syncplayState.host}:{$syncplayState.port}</span>
+      </div>
+      <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn' use:click={invite}>
+        <UserPlus size='1.6rem' /><span>Copy invite</span>
+      </button>
+      <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center tool-btn' use:click={disconnect}>
+        <DoorOpen size='1.6rem' /><span>Leave</span>
+      </button>
+    {:else if !SUPPORTS.isAndroid}
+      <div class='flex-1' />
+      <div class='input-group paste-input h-40 flex-shrink-0'>
+        <ClipboardPaste size='2.6rem' strokeWidth='2' class='position-absolute z-10 text-dark-light h-full pl-10 pointer-events-none' />
+        <input
+          class='form-control bg-dark-very-light pl-40 rounded-3 h-40 text-truncate'
+          bind:value={joinText}
+          placeholder='Paste an invite'
+          autocomplete='off'
+          spellcheck='false' />
+      </div>
+    {/if}
   </div>
 
-  <div class="wt-body px-20 px-xl-40 pb-40 flex-grow-1">
+  <div class='content flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-20 pb-20'>
     {#if SUPPORTS.isAndroid}
-      <div class="bg-dark-light rounded px-20 py-20 text-muted font-size-14">
-        Syncplay is available on the desktop app only.
-      </div>
+      <div class='text-muted py-40 text-center'>Watch Together is available on the desktop app only.</div>
     {:else if !connected}
-      <section class="bg-dark-light rounded px-20 px-lg-30 py-20 wt-card mb-15">
-        <div class="font-size-18 font-weight-bold mb-5">Connection</div>
-        <div class="text-muted font-size-12 mb-15">
-          Pick a public Syncplay server or type your own <code class="wt-code">host:port</code>. Custom servers, rooms, and nicknames are saved when you connect.
-        </div>
-
-        <div class="wt-fields-grid">
+      <!-- The whole connect flow in one framed row; the button sits on the inputs' line. -->
+      <section class='frame connect'>
+        <div class='connect-row'>
           <SyncplayCombobox
-            id="sp-server"
-            label="Server"
+            id='sp-server'
+            label='Server'
             bind:value={server}
-            placeholder="syncplay.pl:8997"
+            placeholder='syncplay.pl:8997'
             options={serverOptions}
             onDelete={deleteServer}
             onSelect={onServerSelect}
-            onCommit={rememberServer}
-            hint="Defaults are official syncplay.pl public servers — trash removes saved customs"
-          />
-
+            onCommit={rememberServer} />
           <SyncplayCombobox
-            id="sp-room"
-            label="Room"
+            id='sp-room'
+            label='Room'
             bind:value={room}
-            placeholder="MyRoom"
+            placeholder='Room name'
             options={roomOptions}
             onDelete={deleteRoom}
             onSelect={rememberRoom}
-            onCommit={rememberRoom}
-            hint="Case-sensitive — saved rooms can be deleted from the list"
-          />
-
+            onCommit={rememberRoom} />
           <SyncplayCombobox
-            id="sp-user"
-            label="Nickname"
+            id='sp-user'
+            label='Nickname'
             bind:value={username}
             placeholder={defaultUsername()}
             options={userOptions}
             onDelete={deleteUsername}
             onSelect={rememberUsername}
-            onCommit={rememberUsername}
-          />
-
-          <div class="wt-field">
-            <label class="wt-label" for="sp-pass">
-              Server password <span class="text-muted font-weight-medium">(optional)</span>
-            </label>
+            onCommit={rememberUsername} />
+          <div class='field'>
+            <label class='field-label' for='sp-pass'>Password</label>
             <input
-              id="sp-pass"
-              class="form-control bg-dark-very-light rounded-1 h-40 border long-input"
-              type="password"
+              id='sp-pass'
+              class='form-control bg-dark-very-light rounded-1 h-40 border'
+              type='password'
+              placeholder='Optional'
               bind:value={password}
-              autocomplete="off"
+              autocomplete='off'
               on:blur={() => {
                 const parsed = parseServerAddress(server)
                 if (parsed) {
                   persistLists({ serverValue: parsed.value, customServer: !mergeServerList([]).some((x) => x.value === parsed.value), passwordValue: password })
                 }
-              }}
-            />
+              }} />
           </div>
+          <button
+            class='btn btn-primary d-flex align-items-center justify-content-center h-40 connect-btn'
+            type='button'
+            disabled={busy || !server.trim() || !room.trim()}
+            use:click={connect}>
+            <Plug size='1.6rem' />
+            <span class='font-weight-semi-bold'>{busy ? 'Connecting…' : 'Connect'}</span>
+          </button>
         </div>
-
-        <div class="wt-field">
-          <label class="wt-label" for="sp-paste">
-            <ClipboardPaste size="1.2rem" class="mr-5" /> Paste invite
-          </label>
-          <input
-            id="sp-paste"
-            class="form-control bg-dark-very-light rounded-1 h-40 border text-truncate long-input"
-            bind:value={joinText}
-            placeholder="shiru://syncplay/… or host:port/room"
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </div>
-
-        <button
-          class="btn btn-primary btn-lg d-flex align-items-center justify-content-center w-full h-45 mt-10 long-button"
-          type="button"
-          disabled={busy || !server.trim() || !room.trim()}
-          use:click={connect}
-        >
-          <Plug size="1.6rem" class="mr-8" />
-          <span class="font-weight-semi-bold">{busy ? 'Connecting…' : 'Connect'}</span>
-        </button>
+        <div class='hint text-muted font-size-12'>Friends without Shiru can join from any Syncplay app. Everyone needs the same episode downloaded.</div>
       </section>
-
-      <aside class="bg-dark-light rounded px-20 px-lg-30 py-20 wt-card wt-info">
-        <div class="d-flex align-items-center mb-10">
-          <div class="wt-info-icon d-flex align-items-center justify-content-center mr-10">
-            <Info size="1.6rem" />
-          </div>
-          <div class="font-size-18 font-weight-bold">What is Syncplay?</div>
-        </div>
-        <p class="font-size-13 text-muted mb-15">
-          Syncplay keeps everyone’s player in sync — when someone pauses, seeks, or resumes, the others follow.
-          It works across apps: friends can use the official Syncplay client with mpv/VLC, or Shiru.
-        </p>
-        <ul class="wt-info-list font-size-13 mb-0">
-          <li>
-            <Play size="1.25rem" class="wt-li-icon" />
-            <span><strong>With Shiru friends</strong> — finish the episode in Shiru (AutoGrab / torrents). No separate Syncplay install or extra download steps.</span>
-          </li>
-          <li>
-            <Users size="1.25rem" class="wt-li-icon" />
-            <span><strong>With Syncplay users</strong> — join the same server and room; they play the same file in their own player. Shiru only syncs playback, not the video file.</span>
-          </li>
-          <li>
-            <CircleCheck size="1.25rem" class="wt-li-icon" />
-            <span><strong>Same episode</strong> — everyone needs a completed copy of that release before sync feels right.</span>
-          </li>
-        </ul>
-      </aside>
     {:else}
-      <section class="bg-dark-light rounded px-20 px-lg-30 py-20 wt-card mb-15">
-        <div class="d-flex align-items-start justify-content-between gap-10 mb-15">
-          <div class="min-w-0">
-            <div class="d-flex align-items-center mb-5">
-              <span class="wt-live-dot mr-8"></span>
-              <span class="font-weight-bold font-size-20 text-truncate">{$syncplayState.room}</span>
-            </div>
-            <div class="text-muted font-size-12 text-truncate">
-              {$syncplayState.host}:{$syncplayState.port} · {$syncplayState.username}
-            </div>
+      <div class='room-split d-flex'>
+        <!-- People: the Library list's frame and shaded header, dense rows. -->
+        <section class='frame people-pane flex-1 mw-0'>
+          <div class='pane-head'>In room<span class='head-count'>{users.length}</span></div>
+          {#if users.length}
+            {#each users as user (user.name)}
+              <div class='person d-flex align-items-center'>
+                <span class='avatar flex-shrink-0'>{user.name.slice(0, 1).toUpperCase()}</span>
+                <div class='mw-0 flex-1'>
+                  <div class='d-flex align-items-center'>
+                    <span class='font-weight-semi-bold text-white text-truncate'>{user.name}</span>
+                    {#if user.name === $syncplayState.username}<span class='chip chip-neutral rounded-1 ml-8'>You</span>{/if}
+                    {#if user.file && ownFile && user.file !== ownFile}<span class='chip chip-amber rounded-1 ml-8'>Different file</span>{/if}
+                  </div>
+                  <div class='text-muted font-size-12 text-truncate'>{user.file || 'No episode open'}</div>
+                </div>
+              </div>
+            {/each}
+          {:else}
+            <div class='text-muted font-size-13 px-15 py-12'>Waiting for the room list…</div>
+          {/if}
+        </section>
+
+        <section class='frame episode-pane flex-shrink-0'>
+          <div class='pane-head'>Your episode</div>
+          <div class='px-15 py-12'>
+            {#if complete}
+              <span class='chip chip-green rounded-1'>Ready</span>
+              <div class='font-size-13 text-white text-truncate mt-8'>{torrentName || '—'}</div>
+            {:else if $loadedTorrent?.infoHash}
+              <span class='chip chip-amber rounded-1'>Downloading</span>
+              <div class='font-size-13 text-white text-truncate mt-8'>{torrentName || '—'}</div>
+              <div class='font-size-12 text-muted mt-5'>The room sees it once the download finishes.</div>
+            {:else}
+              <span class='chip chip-neutral rounded-1'>None open</span>
+              <div class='font-size-12 text-muted mt-8'>Open a downloaded episode in the player.</div>
+            {/if}
             {#if $syncplayState.motd}
-              <div class="font-size-12 mt-8 text-muted">{$syncplayState.motd}</div>
+              <div class='motd font-size-12 text-muted'>{$syncplayState.motd}</div>
+            {/if}
+            {#if $syncplayState.lastError}
+              <div class='error-line d-flex align-items-center font-size-13 rounded-1'>
+                <CircleAlert class='flex-shrink-0' size='1.6rem' />
+                <span>{$syncplayState.lastError}</span>
+              </div>
             {/if}
           </div>
-          <div class="d-flex flex-shrink-0">
-            <button
-              class="btn btn-square bg-dark-very-light border d-flex align-items-center justify-content-center mr-5"
-              type="button"
-              title="Copy invite"
-              use:click={invite}
-            >
-              <UserPlus size="1.5rem" />
-            </button>
-            <button
-              class="btn btn-square bg-dark-very-light border text-danger d-flex align-items-center justify-content-center"
-              type="button"
-              title="Disconnect"
-              use:click={disconnect}
-            >
-              <DoorOpen size="1.5rem" />
-            </button>
-          </div>
-        </div>
-
-        <div class="font-size-16 font-weight-semi-bold d-flex align-items-center mb-10">
-          <Users size="1.4rem" class="mr-5" /> In room
-          <span class="badge bg-dark-very-light border ml-8 px-8 py-2">{users.length}</span>
-        </div>
-        {#if users.length}
-          <div class="wt-user-chips mb-15">
-            {#each users as name}
-              <span class="wt-chip" class:wt-chip-you={name === $syncplayState.username}>
-                {name}{#if name === $syncplayState.username}<span class="text-muted"> · you</span>{/if}
-              </span>
-            {/each}
-          </div>
-        {:else}
-          <div class="text-muted font-size-13 mb-15">Waiting for the Syncplay user list…</div>
-        {/if}
-
-        <div
-          class="rounded px-15 py-12 border"
-          class:wt-ready={complete}
-          class:wt-blocked={!complete}
-        >
-          {#if complete}
-            <div class="font-weight-semi-bold d-flex align-items-center text-success">
-              <CircleCheck size="1.5rem" class="mr-5" /> Ready for Syncplay
-            </div>
-            <div class="font-size-12 text-muted text-truncate mt-5">{torrentName || 'Completed episode loaded'}</div>
-          {:else if $loadedTorrent?.infoHash}
-            <div class="font-weight-semi-bold d-flex align-items-center text-warning">
-              <CircleAlert size="1.5rem" class="mr-5" /> Episode still downloading
-            </div>
-            <div class="font-size-12 mt-5">Finish the download before Syncplay announces your file.</div>
-          {:else}
-            <div class="font-weight-semi-bold d-flex align-items-center">
-              <CircleAlert size="1.5rem" class="mr-5" /> No episode loaded
-            </div>
-            <div class="font-size-12 text-muted mt-5">Open a completed episode in the player, then come back here.</div>
-          {/if}
-        </div>
-
-        {#if $syncplayState.lastError}
-          <div class="alert bg-danger border-danger-dim text-danger-very-dim p-10 pl-15 mt-15 d-flex mb-0">
-            <CircleAlert class="flex-shrink-0" size="1.6rem" />
-            <span class="ml-10 font-size-13">{$syncplayState.lastError}</span>
-          </div>
-        {/if}
-      </section>
-
-      <aside class="bg-dark-light rounded px-20 px-lg-30 py-20 wt-card wt-info">
-        <div class="d-flex align-items-center mb-10">
-          <div class="wt-info-icon d-flex align-items-center justify-content-center mr-10">
-            <Info size="1.6rem" />
-          </div>
-          <div class="font-size-18 font-weight-bold">What is Syncplay?</div>
-        </div>
-        <p class="font-size-13 text-muted mb-15">
-          You’re connected. Playback stays aligned with everyone in this room. Friends on Shiru don’t need a separate Syncplay install — just the same completed episode.
-        </p>
-        <ul class="wt-info-list font-size-13 mb-0">
-          <li>
-            <Play size="1.25rem" class="wt-li-icon" />
-            <span>Open the episode in the player — play, pause, and seek sync automatically.</span>
-          </li>
-          <li>
-            <UserPlus size="1.25rem" class="wt-li-icon" />
-            <span>Share the invite so others can join this server and room.</span>
-          </li>
-        </ul>
-      </aside>
+        </section>
+      </div>
     {/if}
   </div>
 </div>
 
 <style>
-  .wt-body {
-    width: 100%;
-    max-width: min(96rem, 100%);
-    margin: 0 auto;
+  .toolbar {
+    gap: 1.6rem;
   }
-  .wt-fields-grid {
+  .paste-input {
+    width: min(30rem, 30vw);
+  }
+  .room-status {
+    gap: 0.8rem;
+    min-width: 0;
+  }
+  .room-name {
+    font-size: 1.6rem;
+  }
+  .live-dot {
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 50%;
+    background: #4ade80;
+  }
+  .tool-btn {
+    gap: 0.6rem;
+    width: auto;
+    flex-shrink: 0;
+    padding: 0 1.4rem;
+  }
+  /* The Library list's frame (LibraryPage .list-pane). */
+  .frame {
+    background: var(--dark-color, #17191c);
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    border-radius: 0.4rem;
+  }
+  .connect {
+    padding: 1.4rem 1.6rem 1.2rem;
+  }
+  .connect-row {
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 0 1rem;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 1rem;
+    align-items: end;
   }
-  @media (min-width: 720px) {
-    .wt-fields-grid {
-      grid-template-columns: 1fr 1fr;
+  @media (max-width: 1100px) {
+    .connect-row {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .connect-btn {
+      grid-column: 1 / -1;
     }
   }
-  .wt-card {
-    min-height: 0;
-  }
-  .wt-body :global(button:hover),
-  .wt-body :global(button.btn-square:hover),
-  .wt-body :global(input:hover),
-  .wt-body :global(.form-control:hover),
-  .wt-body :global(.long-input:hover),
-  .wt-body :global(.long-button:hover) {
-    scale: 1 !important;
-  }
-  .mt-10 { margin-top: 0.75rem; }
-  .wt-field {
-    margin-bottom: 0.9rem;
-  }
-  .wt-label {
-    display: flex;
-    align-items: center;
-    font-size: 1.15rem;
+  .field-label {
+    display: block;
+    font-size: 1.2rem;
     font-weight: 600;
+    color: var(--dm-muted-text-color);
     margin-bottom: 0.4rem;
   }
-  .wt-code {
-    font-size: 0.95em;
-    padding: 0.1rem 0.35rem;
-    border-radius: 0.25rem;
-    background: rgba(255, 255, 255, 0.06);
+  .connect-btn {
+    gap: 0.6rem;
+    padding: 0 2rem;
   }
-  .wt-info-icon {
-    width: 2.4rem;
-    height: 2.4rem;
-    border-radius: 0.5rem;
-    background: hsla(var(--primary-color-hsl, 350, 80%, 50%), 0.15);
-    color: hsl(var(--primary-color-hsl, 350, 80%, 60%));
-    flex-shrink: 0;
+  .hint {
+    margin-top: 1rem;
   }
-  .wt-info-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
-  .wt-info-list li {
-    display: flex;
-    gap: 0.65rem;
+  .room-split {
+    gap: 1.5rem;
     align-items: flex-start;
   }
-  .wt-li-icon {
-    flex-shrink: 0;
-    margin-top: 0.15rem;
-    opacity: 0.85;
+  .episode-pane {
+    width: min(38rem, 40%);
   }
-  .wt-live-dot {
-    width: 0.55rem;
-    height: 0.55rem;
-    border-radius: 50%;
-    background: var(--success-color, #28a745);
-    box-shadow: 0 0 0 0.25rem rgba(40, 167, 69, 0.2);
-    flex-shrink: 0;
+  .people-pane,
+  .episode-pane {
+    overflow: hidden;
   }
-  .wt-user-chips {
+  /* The Library list's sticky shaded header. */
+  .pane-head {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.8rem 1.5rem;
+    font-size: 1.3rem;
+    font-weight: 600;
+    background: hsla(0, 0%, 100%, 0.03);
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
   }
-  .wt-chip {
+  .head-count {
+    font-size: 1.15rem;
+    opacity: 0.75;
+    font-variant-numeric: tabular-nums;
+  }
+  .person {
+    gap: 1rem;
+    padding: 0.8rem 1.5rem;
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
+  }
+  .person:last-child {
+    border-bottom: 0;
+  }
+  .avatar {
     display: inline-flex;
     align-items: center;
-    padding: 0.35rem 0.7rem;
-    border-radius: 999px;
+    justify-content: center;
+    width: 3.2rem;
+    height: 3.2rem;
+    border-radius: 50%;
+    font-weight: 700;
+    background: hsla(0, 0%, 100%, 0.08);
+  }
+  /* The torrent modal's label chip (TorrentCard .chip). */
+  .chip {
+    display: inline-block;
+    padding: 0.35rem 0.65rem;
     font-size: 1.15rem;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
+    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
-  .wt-chip-you {
-    border-color: hsla(var(--primary-color-hsl, 350, 80%, 50%), 0.45);
-    background: hsla(var(--primary-color-hsl, 350, 80%, 50%), 0.12);
+  .chip-neutral { --chip: #94a3b8; }
+  .chip-green { --chip: #4ade80; }
+  .chip-amber { --chip: #fbbf24; }
+  /* A plain red fill, no stripe (owner 2026-11-02: plain highlights only). */
+  .error-line {
+    gap: 0.8rem;
+    margin-top: 1.2rem;
+    padding: 0.8rem 1rem;
+    background: color-mix(in srgb, #f87171 15%, transparent);
+    color: color-mix(in srgb, #f87171 55%, #ffffff);
   }
-  .wt-ready {
-    background: rgba(40, 167, 69, 0.1);
-    border-color: rgba(40, 167, 69, 0.35) !important;
+  @media (max-width: 800px) {
+    .room-split {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .episode-pane {
+      width: auto;
+    }
   }
-  .wt-blocked {
-    background: rgba(255, 193, 7, 0.08);
-    border-color: rgba(255, 193, 7, 0.3) !important;
+  .motd {
+    margin-top: 1.2rem;
+    padding-top: 1rem;
+    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.06);
+    white-space: pre-line;
   }
-  .mr-5 { margin-right: 0.45rem; }
-  .mr-8 { margin-right: 0.6rem; }
-  .mr-10 { margin-right: 0.75rem; }
+  .content :global(button:hover),
+  .content :global(input:hover),
+  .content :global(.form-control:hover),
+  .toolbar :global(button:hover),
+  .toolbar :global(input:hover) {
+    scale: 1 !important;
+  }
   .ml-8 { margin-left: 0.55rem; }
   .mt-5 { margin-top: 0.4rem; }
   .mt-8 { margin-top: 0.55rem; }
-  .mt-20 { margin-top: 1.25rem; }
-  .mb-0 { margin-bottom: 0; }
-  .px-8 { padding-left: 0.55rem; padding-right: 0.55rem; }
-  .py-2 { padding-top: 0.1rem; padding-bottom: 0.1rem; }
-  .px-15 { padding-left: 1rem; padding-right: 1rem; }
-  .py-12 { padding-top: 0.85rem; padding-bottom: 0.85rem; }
-  .min-w-0 { min-width: 0; }
-  .gap-10 { gap: 0.75rem; }
-  .h-45 { height: 3.2rem !important; }
-  .flex-grow-1 { flex-grow: 1; }
+  .px-15 { padding-left: 1.5rem; padding-right: 1.5rem; }
+  .py-12 { padding-top: 1.2rem; padding-bottom: 1.2rem; }
+  .min-h-0 { min-height: 0; }
 </style>

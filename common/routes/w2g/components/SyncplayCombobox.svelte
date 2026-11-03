@@ -126,7 +126,7 @@
   {/if}
   {#if open && options.length}
     <div
-      class="sp-combo-menu bg-dark-light border rounded shadow"
+      class="sp-combo-menu"
       role="listbox"
       on:mousedown|preventDefault={keepOpenForMenu}
     >
@@ -158,12 +158,12 @@
 <style>
   .sp-combo {
     position: relative;
-    margin-bottom: 0.9rem;
   }
   .sp-combo-label {
     display: block;
-    font-size: 1.15rem;
+    font-size: 1.2rem;
     font-weight: 600;
+    color: var(--dm-muted-text-color);
     margin-bottom: 0.4rem;
   }
   .sp-combo-row {
@@ -184,6 +184,11 @@
     max-height: 14rem;
     overflow-y: auto;
     padding: 0.25rem;
+    /* The app's dropdown panel (common/css.css --tip-*). */
+    background: var(--tip-bg);
+    border: var(--tip-border);
+    border-radius: var(--tip-radius);
+    box-shadow: var(--tip-shadow);
   }
   .sp-combo-item {
     display: flex;
