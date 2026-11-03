@@ -145,8 +145,12 @@ function fixtureRelationsSourceText () {
 }
 
 function strictPolicy (profileVersion = STRICT_POLICY_PROFILE) {
+  // Every fixture profile predates v94 (`continuityOrder`): it ran without the Fansub and Surround weights, and the report's
+  // canonical policy for it (`canonicalStrictAutograbPolicy(profileVersion)`) leaves them out.
+  const { fansub, surround, ...weights } = DEFAULT_SEASONAL.sortEngine.weights
   const settings = JSON.parse(JSON.stringify({
     ...DEFAULT_SEASONAL,
+    sortEngine: { ...DEFAULT_SEASONAL.sortEngine, weights },
     enabled: true,
     autoGrab: true,
     allowUntrustedDownloads: false,
