@@ -1236,6 +1236,11 @@ async function resolveReleaseToTargetUncached (parsed, target, opts = {}) {
 
   let ep = epField.single
   if (ep != null) {
+    // A numbered extra (`Dragon Ball Z - SP1 - Bardock The Father Of Goku` for a DBZ film) says which special the file is, and a film
+    // is none, unless its own name carries that extra or the number is a slot the catalog gives the film besides its key.
+    const extraToken = new RegExp(String.raw`(?:^|[^\p{L}\d])(?:SP|Specials?|OVA|OAD)[\s._-]*0*${ep}(?![\p{L}\d])`, 'iu')
+    if (formatOf(target) === 'MOVIE' && extraToken.test(String(release)) && !titles.some((t) => extraToken.test(String(t || ''))) &&
+        !(allowed.includes(ep) && ep !== seasonEp)) return { ok: false, reason: 'wrong_episode' }
     // Numbered film series: anitomy may report the movie index as the episode (`Towanoquon Movie 1-6` → range; some groups ship `Movie
     // 3` as ep 3). Prefer that over relations when the target is a single-entry installment.
     if (Number(target.latestAired) <= 1 && abs > 0) {

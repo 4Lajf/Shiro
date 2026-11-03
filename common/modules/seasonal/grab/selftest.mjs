@@ -16358,6 +16358,20 @@ await okAsync('a numbered film\'s line naming no film of its own takes its numbe
   }
 })
 
+await okAsync('a film is no numbered special of its franchise', async () => {
+  // `Dragon Ball Z: Ora no Gohan wo Kaese!!` took the TV specials `SP1 - Bardock` and `SP2 - The History Of Trunks` (ranking-v2 replay,
+  // 894 and 901): `SP1` read as the film's key 1, `SP2` passed the single-entry waiver.
+  const deadZone = tgt({ anilistId: 894, title: 'Dragon Ball Z: Ora no Gohan wo Kaese!!', english: 'Dragon Ball Z: Dead Zone',
+    rawSearchTitles: ['Dragon Ball Z: Ora no Gohan wo Kaese!!', 'Dragon Ball Z: Dead Zone'], titles: ['Dragon Ball Z: Ora no Gohan wo Kaese!!', 'Dragon Ball Z: Dead Zone', 'Dragon Ball Z'],
+    format: 'MOVIE', episodes: 1, nextEpisode: 1, latestAired: 1, absoluteEpisode: 1, mappedEpisode: 1, allowedEpisodes: [1], year: 1989 })
+  for (const title of ['Dragon Ball Z - SP1 - Bardock The Father Of Goku (High Quality)(Multi Audio) [1080p] Blu-Ray Rip',
+    'Dragon Ball Z - SP2 - The History Of Trunks (High Quality)(Multi Audio) [1080p] Blu-Ray Rip',
+    '[BNDR] Dragon Ball Z - Special 01 - Bardock, the Father of Goku [Dual Audio] [1080p] [x265] [AAC]']) {
+    assert.notEqual(await pickRefusal(title, deadZone), null, title)
+  }
+  assert.equal(await pickRefusal('Dragon Ball Z - Dead Zone (LaserDisc Pioneer - Ocean Group Dub) [ LDrip 480p MKV FLAC]', deadZone), null)
+})
+
 await okAsync('a later part searched by a name its prequel shares learns no AniDB id from AnimeTosho\'s vote', async () => {
   const original = SEASONAL.searchAnimetosho
   const s1Batch = { title: '[DBD-Raws] Record of Ragnarok 01-12', infoHash: 'e'.repeat(40), host: 'animetosho' }
