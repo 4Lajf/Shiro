@@ -87,6 +87,16 @@ const top = rel(1, '[Zxqvw] Show - 01 [1080p][BD]', { seeders: 30, group: 'Zxqvw
   assert.equal(on.result.item.infoHash, big.infoHash)
   assert.equal(on.finalAttemptIndex, 2)
   assert.equal((await walk([top, big], V20)).reason, STRONGER_RELEASE_PENDING)
+  // v86 (v85's mark and v81's past-count re-picks with the held return): the set-aside attempt keeps its own outcome and
+  // carries the mark, and the same release is delivered by its held attempt.
+  const all = await walk([top, big], { ...V21, sizeSetAsideMark: true, walkPastCountLast: true })
+  assert.deepEqual(all.attempts.map(attempt => attempt.reason), ['delivery_unavailable', 'size_set_aside', STRONGER_RELEASE_PENDING])
+  assert.deepEqual(all.attempts.map(attempt => attempt.sizeSetAside === true), [false, true, false])
+  assert.equal(all.ok, true)
+  assert.equal(all.result.item.infoHash, big.infoHash)
+  assert.equal(all.finalAttemptIndex, 2)
+  const papa = [top, rel(3, '[Wxqz] Show - 01 [720p]', { seeders: 3, group: 'Wxqz' }), rel(2, '[Qwzx] Show - 01 [720p]', { seeders: 16, group: 'Qwzx' })]
+  assert.equal((await walk(papa, { ...V21, sizeSetAsideMark: true, walkPastCountLast: true })).result.item.infoHash, papa[2].infoHash)
 }
 // The picker's pass order stands: an English release held in the walk comes before a better-ranked one of the RAW / non-English
 // pass (the comparator does not read the pass). With only that pass's releases held, the comparator picks among them (Bakumatsu
@@ -143,10 +153,14 @@ const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}
 assert.equal(read('common/modules/seasonal/grab/client.js').match(/heldReturn: true/g)?.length, 1)
 const audit = read('.local/scripts/library-search-audit.mjs')
 assert.equal(audit.match(/heldReturn: true/g)?.length, 1)
-assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v79'"))
+assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v86'"))
 const report = read('scripts/seasonal-benchmark-report.mjs')
 assert.ok(/all_content_verified_selection_v79: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*heldReturn: true \}/.test(report))
-assert.equal(report.match(/heldReturn: true/g)?.length, 1, 'only v79 replays the held return')
+// v86 is v85 (v81's past-count re-picks, the size set-aside mark) with the held return.
+assert.ok(/all_content_verified_selection_v86: \{ version: 'verified-selection-v21',[^}]*healthOverSize: true[^}]*pastCountLast: true, sizeSetAsideMark: true, heldReturn: true \}/.test(report))
+assert.equal(report.match(/heldReturn: true/g)?.length, 2, 'only v79 and v86 replay the held return')
+// The audit's walk ledger carries all three.
+assert.ok(/heldReturn: true,[^}]*walkPastCountLast: true,[^}]*sizeSetAsideMark: true,/.test(audit))
 assert.ok(report.includes('const heldReturn = holdEveryWeaker && healthOverSize && profile?.heldReturn === true'))
 assert.ok(report.includes('bestHeldRelease(provenCompetitorsUpTo(count).map(entry => ({ ...entry, row: rankRow(replayedResults[entry.index], target) })), rankOpts, standingOpts)'))
 assert.ok(report.includes('const finalIndex = accepted ?? proven?.index ?? fallback ?? held?.index ?? null'))

@@ -595,7 +595,13 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v79 (held-release; assigned by the coordinator): v77 with verified-selection-v21: a walk that would end with nothing while it
 // holds proven releases back for a stronger one that never settled delivers the best of them (`heldReturn`; owner 2026-11-01:
 // nothing waits on a source that does not answer).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v79'
+// v81 (walk-impossible-rows; assigned by the coordinator): v77 where every walk re-pick takes last the rows whose listing states
+// an episode past a movie's, OVA's or special's own count (`walkPastCountLast`; pick.js `statedNumberPastCount`). 2026-11-02.
+// v85 (size-keeps-reason; assigned by the coordinator): v81 where an attempt set aside for its size keeps its own decision and
+// reason and carries the `sizeSetAside` mark instead of reading `over_size_band` (`sizeSetAsideMark`). 2026-11-02.
+// v86 (assigned by the coordinator): v79 + v81 + v85 together: v85's walk (re-picks take past-count rows last, a size
+// set-aside keeps its own outcome and carries the mark) with v79's held return (verified-selection-v21). 2026-11-03.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v86'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -5573,6 +5579,10 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     healthOverSize: true,
     // v79: a walk that would end with nothing delivers the best proven release it held back (walk v21).
     heldReturn: true,
+    // v81: the walk's re-picks take rows stating an episode past a movie's, OVA's or special's own count last (pick.js `pastCountLast`).
+    walkPastCountLast: true,
+    // v85: a release set aside for its size keeps its own attempt outcome and carries the mark (verifiedSelection.js `sizeSetAsideMark`).
+    sizeSetAsideMark: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
   // v17: a walk that delivered nothing hands the pool's NZBs to the app's own fallback (scripts/strict-usenet-fallback.mjs), and so
@@ -5651,6 +5661,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
       pick: frozenJson(attempt.result.pick || null), skips: frozenJson(attempt.result.skips || []),
       selectedFileVerification: frozenJson((({ preparedPayload, ...record }) => record)(attempt.inspection || {})),
       decision: attempt.decision, reason: attempt.reason,
+      // v85: set aside for its size, its own outcome kept (verifiedSelection.js `sizeSetAsideMark`).
+      ...(attempt.sizeSetAside ? { sizeSetAside: true } : {}),
       ...(Object.hasOwn(attempt, 'existence') ? { nyaaExistence: frozenJson(attempt.existence ?? null) } : {})
     }
   })
@@ -5737,7 +5749,7 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v79')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v86')
   assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.

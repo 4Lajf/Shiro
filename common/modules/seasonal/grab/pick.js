@@ -617,6 +617,37 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
  */
 export async function pickAcceptableRelease (items, target, settings = getSeasonalSettings(), ledger = {}) {
   /**
+   * A walk's re-pick (`ledger.pastCountLast`, verifiedSelection.js, benchmark profile v81) picks from the rows whose listing
+   * states an episode past a movie's, OVA's or special's own count (`statedNumberPastCount`: TV episodes, runs past the count)
+   * only when the other rows give nothing, in its own pass, as the id leads below. Nothing is refused: once the walk has
+   * attempted or refused every other row, they are picked from alone, in the comparator's order. One Piece Movie 4 spent 12 of
+   * its 15 inspections on `[ToonsHub] One Piece EP1156`-`EP1180`. Both passes' skips and tracker receipts are reported, in order.
+   */
+  if (ledger?.pastCountLast === true) {
+    const pool = Array.isArray(items) ? items : []
+    const pastCount = pool.filter((item) => statedNumberPastCount(item?.title, target) != null)
+    if (pastCount.length && pastCount.length < pool.length) {
+      const own = await pickListedThenLeads(pool.filter((item) => !pastCount.includes(item)), target, settings, ledger)
+      if (own.ok) return own
+      const past = await pickListedThenLeads(pastCount, target, settings, ledger)
+      const skips = [...(own.skips || []), ...(past.skips || [])]
+      const chosen = past.ok ? past : own
+      const seederScrapes = [...(own.pick?.seederScrapes || []), ...(past.pick?.seederScrapes || [])]
+      return { ...chosen, skips, ...(seederScrapes.length ? { pick: { ...chosen.pick, seederScrapes } } : {}) }
+    }
+  }
+  return pickListedThenLeads(items, target, settings, ledger)
+}
+
+/**
+ * `pickAcceptableRelease` without the past-count split.
+ * @param {import('./types.js').NyaaItem[]} items
+ * @param {import('./types.js').GrabTarget} target
+ * @param {any} settings
+ * @param {any} ledger
+ */
+async function pickListedThenLeads (items, target, settings, ledger) {
+  /**
    * Rows only an id lead found (`idLead`: the parent's AniDB id, the release index) are picked from only when the rows the
    * target's own routes and hosts listed give nothing: not in the same pool, where they would change what the listed rows are
    * judged against (an English lead ends the fallback-language pass that took a listed RAW, a lead `v2` supersedes a listed
@@ -2003,6 +2034,50 @@ export function numberingContradictedRows (candidates, target) {
     if (key && ownNumbers.get(key)?.has(ep)) out.add(c)
   }
   return out
+}
+
+/** Entries numbered on their own: a movie, OVA or special, or a one-episode ONA (a longer ONA is a series that may count on). */
+const OWN_COUNT_FORMATS = new Set(['MOVIE', 'OVA', 'SPECIAL'])
+/**
+ * A word that numbers a release in some other order than the entry's episodes: the franchise's films, OVAs or specials (`Movie 4`,
+ * `OVA 10`, `SP 2`), a volume, part, cour or season, a collection. A number beside one may be the target's own place there.
+ */
+const OTHER_ORDER_WORD = /\b(?:movies?|films?|gekijou?ban|ova|oad|ona|ovas|oads|specials?|sp|recaps?|vol(?:ume)?s?|parts?|cour|seasons?|saison|collection)\b|劇場版|特別編/i
+
+/**
+ * The episode a listing states that the target cannot have, or null. Only for an entry with its own known count (`OWN_COUNT_FORMATS`,
+ * `target.episodes`): a single episode past that count (`EP1179`, `S01E1157`, `- 08` for a one-episode film), or a run that starts
+ * past it, unless a number the target's mapping offers (`allowedSearchEpisodes`: an absolute number, a TV slot) is among them. Never
+ * when a word numbers the release in another order (`OTHER_ORDER_WORD`), nor for TVDB's season 0, where an extra has its own place.
+ * Read for order only (`pastCountLast`); it refuses nothing.
+ *
+ * @param {string | null | undefined} title
+ * @param {any} target
+ * @returns {number | null}
+ */
+export function statedNumberPastCount (title, target) {
+  const format = String(target?.format || '').toUpperCase()
+  const count = Number(target?.episodes)
+  if (!Number.isInteger(count) || count < 1) return null
+  if (!OWN_COUNT_FORMATS.has(format) && !(format === 'ONA' && count === 1)) return null
+  const line = String(title || '')
+  // A file name spaces its words with `_` or `.` (`One_Piece_Movie_04`); the kind words count inside brackets too (`- 26 (Special)`).
+  const spaced = line.replace(/[_.]+/g, ' ')
+  // Outside the brackets, which carry the group, resolution, checksum and alternative names.
+  const bare = spaced.replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】/g, ' ')
+  if (!bare.trim() || OTHER_ORDER_WORD.test(spaced) || /(?:^|[^A-Za-z0-9])S0+E\d/i.test(spaced)) return null
+  const offered = new Set(allowedSearchEpisodes(target))
+  const span = releaseEpisodeSpan(line, Array.isArray(target?.titles) ? target.titles : [])
+  if (span) {
+    if (span.lo <= count) return null
+    for (const n of offered) if (span.lo <= n && n <= span.hi) return null
+    return span.lo
+  }
+  // `statedEpisode` reads up to three digits after a label; a long-running parent's four-digit `EP1179` / `S01E1157` is read here.
+  const long = /(?:^|[^A-Za-z0-9])(?:EP?|S\d{1,2}E)\.?\s?0*(\d{4})(?![0-9]|[.,]5)/i.exec(bare)
+  const stated = statedEpisode(line, target, false) ?? (long ? Number(long[1]) : null)
+  if (stated == null || !Number.isFinite(stated) || stated <= count || offered.has(stated)) return null
+  return stated
 }
 
 /**
