@@ -149,14 +149,13 @@ assert.equal(airing.idMal, 52991)
 assert.deepEqual(airing.airingSchedule.nodes.map(node => node.episode), [1, 2])
 assert.equal(airing.nextAiringEpisode.episode, 2, 'next unaired episode drives the countdown')
 assert.ok(airing.nextAiringEpisode.timeUntilAiring > 0)
-// The thumbnail is kept; ani.zip's title is never shown nor passed off as AniList's (coordinator ruling 2026-11-04).
-assert.deepEqual(airing.streamingEpisodes, [{ title: 'Episode 1 - ', thumbnail: 'https://artworks.thetvdb.com/ep1.jpg' }])
+// The AniList-outage fallback shows ani.zip's title as the streaming episode's (the app fetches its own titles again, owner
+// 2026-11-04 ~15:45: the app relies on the index server only for episode release search).
+assert.deepEqual(airing.streamingEpisodes, [{ title: 'Episode 1 - The Journey\'s End', thumbnail: 'https://artworks.thetvdb.com/ep1.jpg' }])
 {
-  const { streamingEpisodeTitle } = await import('../../anime/episodeTitle.js')
-  assert.equal(streamingEpisodeTitle(airing, 1), null, 'no title reaches the episode title')
-  assert.ok(/Episode (\d+) - (.*)/.test(airing.streamingEpisodes[0].title), 'EpisodeList still finds the thumbnail')
+  const { episodeTitle, streamingEpisodeTitle, usableEpisodeTitle } = await import('../../anime/episodeTitle.js')
+  assert.equal(streamingEpisodeTitle(airing, 1), 'The Journey\'s End')
   // What a surface renders for any episode of the outage media never ends in a dangling separator (coordinator 2026-11-04).
-  const { episodeTitle, usableEpisodeTitle } = await import('../../anime/episodeTitle.js')
   for (const episode of [0, 1, 2, 3]) {
     const shown = episodeTitle({ media: airing, episode })
     assert.ok(shown === null || !/\s[-–:|]\s*$/.test(shown), `episode ${episode}: ${shown}`)

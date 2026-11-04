@@ -156,8 +156,7 @@ class FallbackClient {
     if (cachedEntry) return cachedEntry
     if ((this.#unmapped.get(key) || 0) > Date.now()) return null
     return this.#once(`mappings:${key}`, async () => {
-      // Numbering, air dates and artwork while AniList is down; moves to the index's /anime/mappings once it is served.
-      const json = await this.#get(this.#anizip, `${ANIZIP_API}/mappings?${param}=${id}`)  // N7-anizip-until-served
+      const json = await this.#get(this.#anizip, `${ANIZIP_API}/mappings?${param}=${id}`)
       if (!json?.mappings) {
         this.#unmapped.set(key, Date.now() + UNMAPPED_COOLDOWN)
         return (await cache.cachedEntry(caches.QUERY_MAPPINGS, key, true)) || null

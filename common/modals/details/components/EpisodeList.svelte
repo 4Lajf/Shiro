@@ -47,8 +47,11 @@
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { getHash } from '@/modules/anime/animehash.js'
   import { getAniMappings, hasZeroEpisode, durationMap } from '@/modules/anime/anime.js'
-  import { episodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
+  import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
+  import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
+  import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
+  import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -77,6 +80,7 @@
   let mobileWaiting = null
 
   $: id = media.id
+  $: idMal = media.idMal
   $: duration = media.duration
   $: animeProgress = liveAnimeProgress(id)
 
@@ -93,18 +97,24 @@
   }
 
   let requestId = 0
-  // Episode titles are precomputed on the index server (its show file, read once); the app never asks a title source per
-  // episode (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests").
-  /** The credit line of each source whose titles the list shows (the file's `titleCredits`). */
+  // The app sources episode titles itself (owner 2026-11-04 ~15:45; `episodeTitle.js`): ani.zip's row, TVmaze's title (one cached
+  // show list), the index server's precomputed title when the index is on, AniList's streaming title, MyAnimeList's row. Filler and
+  // recap marks are MyAnimeList's (Jikan, one page per 100 episodes, cached); a card waits for it at most MAL_WAIT_MS.
+  /** The credit line of each source whose titles the list shows (TVmaze's CC BY-SA credit, the index file's `titleCredits`). */
   let titleCredits = []
+  const malRow = (episode) => malEpisode(idMal, episode)
   async function load () {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
 
     const [mappings, served] = await Promise.all([getAniMappings(id).then((m) => m || {}), loadServedEpisodeTitles(id)])
     if (cancelled()) return null
-    titleCredits = served?.credits || []
-    const { episodes, specialCount, episodeCount: newEpisodeCount } = mappings
+    const tvmaze = await loadTvmazeEpisodeTitles(id, mappings)
+    if (cancelled()) return null
+    let usedTvmaze = false
+    const { specialCount, episodeCount: newEpisodeCount } = mappings
+    // TVmaze's titles ride on ani.zip's rows, so each follows its row wherever the list places it (air-date matching, episode 0).
+    const episodes = withTvmazeTitles(mappings.episodes, tvmaze)
     const getEpisode = (episode) => {
       const keys = Object.keys(episodes || {})
       const episodeData = episodes?.[episode] || episodes?.[`O${episode}`]
@@ -117,7 +127,7 @@
 
     /** @type {{ zeroEpisode: object; airingAt: number; episode: number; filler?: boolean; dubAiring?: object; }[]} */
     let result = Array.from({ length: (newEpisodeCount > episodeCount ? newEpisodeCount : episodeCount) }, (_, i) => ({
-      episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: null, dubAiring: dubbedEpisode(i, media)
+      episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: malRow(i + 1), dubAiring: dubbedEpisode(i, media)
     }))
     let alEpisodes = result
 
@@ -126,7 +136,7 @@
       const settled = media.airingSchedule
       if (settled?.length >= newEpisodeCount) {
         alEpisodes = settled.map((episode, i) => ({
-          ...episode, airingAt: episode.airingAt, episode: episode.episode, filler: null, dubAiring: dubbedEpisode(i, media)
+          ...episode, airingAt: episode.airingAt, episode: episode.episode, filler: malRow(i + 1), dubAiring: dubbedEpisode(i, media)
         }))
       } else if (settled?.length) {
         const settledMap = settled.reduce((acc, { airingAt, episode }) => {
@@ -135,16 +145,31 @@
         }, {})
         alEpisodes = alEpisodes.map((episode, i) => {
           const settledData = settledMap?.[episode.episode]
-          if (settledData) return { ...episode, airingAt: settledData.airingAt ?? episode.airingAt, episode: settledData.episode ?? episode.episode, filler: null, dubAiring: dubbedEpisode(i, media)}
+          if (settledData) return { ...episode, airingAt: settledData.airingAt ?? episode.airingAt, episode: settledData.episode ?? episode.episode, filler: malRow(i + 1), dubAiring: dubbedEpisode(i, media)}
           return episode
         })
       }
     }
 
-    if (((alEpisodes.length < episodeCount) || (!alEpisodes.length && !episodeCount)) && (media?.status === 'RELEASING' || media?.status === 'FINISHED')) {
-      alEpisodes = Array.from({ length: (media?.mediaListEntry?.progress > 0 ? media?.mediaListEntry?.progress : 1) }, (_, i) => ({
-        episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: null, dubAiring: dubbedEpisode(i, media)
-      }))
+    // AniList's count short of the list's: MyAnimeList's episode count fills it (its last page; its titles and air dates where that
+    // page holds the episode). A slow or down Jikan waits at most MAL_WAIT_MS and falls back to the watched progress.
+    if ((alEpisodes.length < episodeCount) || (!alEpisodes.length && !episodeCount)) {
+      const eps = await Promise.race([
+        Promise.resolve(episodesList.getEpisodeData(idMal)).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), MAL_WAIT_MS))
+      ])
+      if (cancelled()) return null
+      if (eps?.length > 0) {
+        const lastId = eps[eps.length - 1].episode_id
+        alEpisodes = Array.from({ length: (lastId) }, (_, i) => {
+          const row = eps.find(e => e.episode_id === (i + 1))
+          return { episode: i + 1, image: null, summary: null, rating: null, title: row?.title ?? null, length: null, airdate: null, airingAt: row?.aired ?? null, filler: row || malRow(i + 1), dubAiring: dubbedEpisode(i, media) }
+        })
+      } else if ((media?.status === 'RELEASING' || media?.status === 'FINISHED')) {
+        alEpisodes = Array.from({ length: (media?.mediaListEntry?.progress > 0 ? media?.mediaListEntry?.progress : 1) }, (_, i) => ({
+          episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: malRow(i + 1), dubAiring: dubbedEpisode(i, media)
+        }))
+      }
     }
 
     let lastValidAirDate = null
@@ -152,7 +177,7 @@
     let zeroAsFirstEpisode
     const zeroEpisode = await hasZeroEpisode(media, mappings)
     if (cancelled()) return null
-    if (zeroEpisode) alEpisodes.unshift({ episode: 0, title: zeroEpisode[0].title, airingAt: media.airingSchedule?.nodes?.find(node => node.episode === 1)?.airingAt || zeroEpisode[0].airingAt, filler: null, dubAiring: dubbedEpisode(0, media)})
+    if (zeroEpisode) alEpisodes.unshift({ episode: 0, title: zeroEpisode[0].title, airingAt: media.airingSchedule?.nodes?.find(node => node.episode === 1)?.airingAt || zeroEpisode[0].airingAt, filler: malRow(0), dubAiring: dubbedEpisode(0, media)})
     for (const { episode, title: oldTitle, airingAt, filler, dubAiring } of alEpisodes?.length ? alEpisodes : [{ episode: 1, title: null, airingAt: null, filler: null, dubAiring: null }]) {
       if (cancelled()) return null
       const airingPromise = await airingAt
@@ -160,10 +185,13 @@
 
       // validate by air date if the anime has specials AND doesn't have matching episode count
       const needsValidation = !(!specialCount || (media.episodes && media.episodes === newEpisodeCount && episodes && getEpisode(Number(episode))))
-      const { image, summary, overview, rating, title: newTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
+      const { image, summary, overview, rating, title: newTitle, tvmazeTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
-      // Shown: the index server's title, then AniList's own; ani.zip's titles below only place episode 0 (numbering), never shown.
-      const title = episode === 0 ? (zeroEpisode?.[0]?.titleFromAniList ? oldTitle : null) : episodeTitle({ index: served?.titles?.[episode], media, episode })
+      // MyAnimeList's row is awaited only when no other source has an English title (its request is already under way for the mark).
+      const titleSources = { row: { title: newTitle }, tvmaze: tvmazeTitle, index: served?.titles?.[episode], media, episode }
+      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: await filler }) || pickEpisodeTitle([oldTitle])
+      // TVmaze is credited when one of its titles is shown that no other source gives.
+      if (title && episode !== 0 && title === usableEpisodeTitle(tvmazeTitle) && title !== episodeTitle({ ...titleSources, tvmaze: null })) usedTvmaze = true
       lastDuration = length || duration || lastDuration
 
       // fix any weird dates when maintainers are lazy.
@@ -193,7 +221,7 @@
           for (const route in data) if (matchPhrase(data[route]?.title?.en, title, 0.4)) return data[route]
           return null
         }
-        const zeroEpisode = findZeroEpisode(oldTitle, mappings?.episodes)
+        const zeroEpisode = findZeroEpisode(title, mappings?.episodes)
         zeroSummary = zeroEpisode?.summary || zeroEpisode?.[0]?.summary || zeroEpisode?.overview || zeroEpisode?.[0]?.overview || 'This is a zero episode which means a prequel, prologue or a teaser which may be important to the story.'
         lastDuration = zeroEpisode?.length || zeroEpisode?.[0]?.length || lastDuration
       }
@@ -208,6 +236,7 @@
     }
 
     if (cancelled()) return null
+    titleCredits = [...(usedTvmaze ? [TVMAZE_CREDIT] : []), ...(served?.credits || [])]
     if (zeroEpisode && result.length === alEpisodes.length) result = result.slice(0, -1)
     if (media?.bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: media?.bannerImage })
     currentEpisodes = result?.slice(0, maxEpisodes)

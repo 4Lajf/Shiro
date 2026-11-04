@@ -6,6 +6,7 @@
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
+  import { malEpisode } from '@/modules/episodes.js'
   import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { writable } from 'simple-store-svelte'
   import { createEventDispatcher } from 'svelte'
@@ -458,10 +459,10 @@
   }
   async function promptFiller () {
     emit('duration', { current, duration })
-    // Filler and recap marks come precomputed from the index server (owner 2026-11-04: clients never ask a source per episode);
-    // until the server serves them no episode is marked.
-    filler = null
-    recap = null
+    // MyAnimeList's filler and recap marks (Jikan, the episode's cached page); a slow or down Jikan waits at most 3 s and marks nothing.
+    const fillerEpisode = media?.media?.idMal && Number(media?.episode) > 0 ? await malEpisode(media.media.idMal, Number(media.episode)) : null
+    filler = fillerEpisode?.filler && 'Filler'
+    recap = fillerEpisode?.recap && 'Recap'
     resolvePrompt = current?.failed || current?.media?.failed || current?.parseObject?.failed
     skipPrompt = filler || recap
   }
