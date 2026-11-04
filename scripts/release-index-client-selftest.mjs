@@ -340,4 +340,36 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(idx.calls.length, 3)
 }
 
+// 9. The server's whole answer per episode (port audit 6 N2): kept as served, its pool read from the pool file once per bucket.
+{
+  const now = Date.parse('2026-11-01T12:00:00Z')
+  const served = {
+    v: 3, pass: true, kind: 'torrent', delivered: { hash: hex('a'), attempt: 0, via: 'torrent' },
+    pick: { ok: true, winner: { hash: hex('a'), group: 'G' }, ranked: [{ hash: hex('a') }, { hash: hex('b') }] },
+    attempts: [{ index: 0, hash: hex('a'), decision: 'accepted', reason: 'verified_delivery', selectedFiles: [{ index: 0, path: 'a.mkv' }] }],
+    handoff: { torrentUrl: 'https://nyaa.si/download/11.torrent', mirrors: [] },
+    privatelyAvailable: [],
+    pool: { file: '/anime/pool/7.json', key: '70:5', count: 2 }
+  }
+  const idx = fakeIndex({
+    '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: answer.releases, answer: served }, 4: { count: 0, releases: [] } } } },
+    '/anime/pool/7.json': { status: 200, body: { v: 1, buckets: 64, bucket: 7, pools: { '70:5': [{ hash: hex('a'), title: 'A' }, { hash: hex('b'), title: 'B', refused: { reason: 'wrong_group' } }] } } }
+  })
+  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, now: () => now, schedule: () => {} })
+  assert.equal(client.answer(T), null, 'nothing before the read')
+  await client.prefetch(T)
+  assert.deepEqual(client.answer(T), served)
+  assert.equal(client.answer(T).handoff.torrentUrl, 'https://nyaa.si/download/11.torrent')
+  assert.equal(client.answer({ anilistId: 70, nextEpisode: 4 }), null, 'an episode without an answer has none')
+  const [pool, again] = await Promise.all([client.loadPool(T), client.loadPool(T)])
+  assert.deepEqual(pool.map((r) => r.title), ['A', 'B'])
+  assert.deepEqual(again, pool)
+  assert.equal(idx.calls.filter((c) => new URL(c.url).pathname === '/anime/pool/7.json').length, 1, 'one read of the pool file')
+  assert.deepEqual(await client.loadPool({ anilistId: 70, nextEpisode: 4 }), [], 'no answer, no pool')
+  const down = createReleaseIndexClient({ base: 'http://index.test', schedule: () => {}, now: () => now,
+    fetch: async (url, init) => new URL(url).pathname.startsWith('/anime/pool/') ? Promise.reject(new Error('down')) : idx.fetch(url, init) })
+  await down.prefetch(T)
+  assert.equal(await down.loadPool(T), null, 'an unreachable pool file is null, never a throw')
+}
+
 console.log('release-index-client selftest: ok')

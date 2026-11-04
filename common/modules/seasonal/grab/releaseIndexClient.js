@@ -73,7 +73,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     // (`episodes[n].answer.privatelyAvailable`, src/live/answer-detail.mjs privateRow on index master).
     answers.set(`${id}:${n}`, { at: now(), releases: Array.isArray(e?.releases) ? e.releases : [],
       possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [],
-      privatelyAvailable: Array.isArray(e?.answer?.privatelyAvailable) ? e.answer.privatelyAvailable : [] })
+      privatelyAvailable: Array.isArray(e?.answer?.privatelyAvailable) ? e.answer.privatelyAvailable : [],
+      // The pipeline's whole answer for the episode (index master src/live/answer-detail.mjs + answer-verdict.mjs): pass, delivered,
+      // pick{winner,ranked}, attempts, selectedFiles, deliveryPlan, handoff{torrentUrl,...}, usenet, failureReason, retry, flags, pool ref.
+      answer: e?.answer && typeof e.answer === 'object' ? e.answer : null })
     failed.delete(`${id}:${n}`)
     queued.delete(`${id}:${n}`)
   }
@@ -216,10 +219,43 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   /** @type {Map<string, Promise<any>>} by AniList id: a titles-only read of the id file */
   const titleReads = new Map()
+  /** @type {Map<string, { at: number, pools: Record<string, any[]> } | Promise<any>>} by pool file path */
+  const poolFiles = new Map()
+
+  /** The served answer of the target's episode in hand now, or null. */
+  const answerOf = (target) => { const key = keyOf(target); return (key && fresh(key)?.answer) || null }
 
   return {
     prefetch,
     releases,
+    /**
+     * The server's answer for the target's episode (what its pipeline picked, walked and delivered), or null when none is in hand.
+     * The download hand-off is `handoff` (`torrentUrl`: the listing's public .torrent), the delivered release `delivered.hash`.
+     */
+    answer: answerOf,
+    /**
+     * The answer's candidate pool (served apart, `answer.pool.file` keyed by `answer.pool.key`): each row's hash, title, group, host,
+     * kind, size, seeders, trusted, SeaDex marks and why the pick refused it. [] when the answer has none; null when unreachable.
+     * Never rejects.
+     */
+    async loadPool (target) {
+      const ref = answerOf(target)?.pool
+      if (!ref?.file || !ref.key || !String(ref.file).startsWith('/anime/pool/')) return []
+      let entry = poolFiles.get(ref.file)
+      if (entry && !(entry instanceof Promise) && now() - entry.at >= ttlMs) entry = undefined
+      if (!entry) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), timeoutMs)
+        entry = getJson(ref.file, controller.signal)
+          .then((body) => { const kept = { at: now(), pools: body?.pools && typeof body.pools === 'object' ? body.pools : {} }; poolFiles.set(ref.file, kept); return kept })
+          .catch(() => { poolFiles.delete(ref.file); return null })
+          .finally(() => clearTimeout(timer))
+        poolFiles.set(ref.file, entry)
+      }
+      const kept = await entry
+      if (!kept) return null
+      return Array.isArray(kept.pools[ref.key]) ? kept.pools[ref.key] : []
+    },
     /**
      * The show's served episode titles in hand now, without a request: `{ titles: { [episode]: { text, ja } }, credits }`, or
      * null. Surfaces that show many shows at once (cards) read only this.
