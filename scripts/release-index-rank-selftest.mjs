@@ -142,4 +142,29 @@ const check = (prefs) => {
   assert.ok(RELEASE_INDEX_RANK_TIMEOUT_MS > 60_000, 'the client outwaits the server\'s own 60 s cap, so a slow list is the server\'s 504')
 }
 
+// 6. Title overrides reach the server (the Fix-the-search names). The app's override titles were only ever the show's own
+// (`perShow[id].titleOverrides`, read by 7204aa49's titleOverrides.js `overrideTitlesFor`, which client.js merged into the search as
+// "per-show / global override titles"): there is no global list in the settings. They go as `show.titleOverrides`, within the
+// server's limits (src/live/prefs.mjs: at most 10, each 1-200 characters, no control characters), and the server lays them onto
+// AutoGrab's target as the app's run did (`settingsFor`, `withTitleOverrides`).
+{
+  assert.equal('titleOverrides' in DEFAULT_SEASONAL, false, 'no global title override setting exists')
+  const names = ['Alt One', ' Alt One ', '', 'Alt Two', 'x'.repeat(201), 'bad\u0007name', ...Array.from({ length: 10 }, (_, i) => `Alt ${i + 3}`)]
+  const seasonal = { ...DEFAULT_SEASONAL, perShow: { 31: { titleOverrides: names } } }
+  const prefs = rankPrefsFor({ anilistId: 31, seasonal, app: {} })
+  const sent = prefs.show?.titleOverrides
+  assert.deepEqual(sent, ['Alt One', 'Alt Two', 'Alt 3', 'Alt 4', 'Alt 5', 'Alt 6', 'Alt 7', 'Alt 8', 'Alt 9', 'Alt 10'], 'trimmed, deduplicated, invalid ones left out, at most 10')
+  assert.deepEqual(check(prefs), { ok: true, prefs }, 'the server accepts them')
+  if (server) {
+    assert.ok(server.changesTarget(prefs), 'titles change the server\'s target, so it runs its pipeline again for them')
+    const settings = server.settingsFor({ perShow: {} }, prefs, 31)
+    assert.deepEqual(settings.perShow['31'].titleOverrides, sent)
+    const target = server.withTitleOverrides({ titles: ['Show'], searchQueries: ['Show'], seasonHint: 2 }, settings.perShow['31'].titleOverrides)
+    assert.ok(sent.every((t) => target.titles.includes(t)), 'every override is one of the target\'s titles')
+    assert.ok(target.searchQueries.includes('Alt One S2'), 'and searched with the season the target knows')
+    // A value the server would refuse is never sent: 11 titles are cut to 10 by the app, and the server refuses 11.
+    assert.equal(server.checkPrefs({ show: { titleOverrides: Array.from({ length: 11 }, (_, i) => `T${i}`) } }, { sizeBands: SIZE_BAND_NAMES }).ok, false)
+  }
+}
+
 console.log('release-index-rank selftest: ok')
