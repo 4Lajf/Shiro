@@ -123,7 +123,12 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
  * Stage a candidate into Shiru torrents (or SABnzbd/NZBGet for NZB) and claim ledger on success.
  * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
  */
-export async function enqueueCandidate ({ item, target, event, matchedEpisode, preparedPayload } = {}) {
+/**
+ * @param {{ item?: any, target?: any, event?: any, matchedEpisode?: number | null, preparedPayload?: any,
+ *   served?: { handoff: any, selectedFiles: Array<{ index: number, path: string | null }> } | null }} [o]
+ *   `served`: the index server's hand-off for a release AutoGrab took from its answer (servedDelivery.js).
+ */
+export async function enqueueCandidate ({ item, target, event, matchedEpisode, preparedPayload, served = null } = {}) {
   if (!item || !target?.anilistId) {
     const detail = {
       cause: 'missing_candidate',
@@ -298,15 +303,29 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
     // The benchmark reuses this exact plan against a parsed torrent manifest. Keeping the
     // arithmetic in one pure helper prevents an audit from certifying a different set of
     // files than the client is actually asked to download.
-    const deliveryPlan = seasonalDeliveryPlan(target, item.title || '', {
-      format: media?.format,
-      resolvedEpisode: matchedEpisode,
-      fileIndexHints: deliveryFileIndexHintsForCandidate(item)
-    })
-    const runtimeProof = seasonalRuntimeProofForCandidate({
-      ...target,
-      ...(target.format || media?.format ? { format: target.format || media?.format } : {})
-    }, item)
+    // A served release (servedDelivery.js) brings the server's plan: its episodes, season, extras, runtime proof, and the files its
+    // walk proved (`answer.selectedFiles`) as the file hints. Otherwise the app plans it itself. G1-local-until-rank
+    const deliveryPlan = served
+      ? {
+          wantedEpisodes: served.handoff?.wantedEpisodes ?? served.handoff?.deliveryPlan?.wantedEpisodes ?? [matchedEpisode ?? target.nextEpisode],
+          seasonHint: served.handoff?.seasonHint ?? null,
+          extrasTarget: !!served.handoff?.extrasTarget,
+          extrasKind: served.handoff?.extrasKind ?? null,
+          fileIndexHints: served.selectedFiles?.length
+            ? served.selectedFiles.map((f) => f.index).filter((i) => Number.isSafeInteger(i))
+            : (served.handoff?.fileIndexHints || [])
+        }
+      : seasonalDeliveryPlan(target, item.title || '', {
+          format: media?.format,
+          resolvedEpisode: matchedEpisode,
+          fileIndexHints: deliveryFileIndexHintsForCandidate(item)
+        })
+    const runtimeProof = served
+      ? served.handoff?.runtimeProof ?? null
+      : seasonalRuntimeProofForCandidate({
+          ...target,
+          ...(target.format || media?.format ? { format: target.format || media?.format } : {})
+        }, item)
     await api.stage(
       stageId,
       { media, episode: target.nextEpisode },
