@@ -5,8 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
-import { seasonalManifestDeliverySelection } from '../common/modules/seasonal/grab/deliveryPlan.js'
-import { verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
+import { intentFileSelection, servedFileIndexHints, servedTargetFileMappings } from '../common/modules/torrentDelivery.js'
 
 const root = await mkdtemp(path.join(tmpdir(), 'shiru-delivery-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
@@ -35,16 +34,15 @@ try {
     torrent.on('error', rejectFailure)
     // No peer is connected until the actual shared delivery selector has run.
     torrent.deselect(0, torrent.pieces.length - 1, 0)
-    const target = {
-      anilistId: 1, nextEpisode: 1, episodes: 12, latestAired: 12,
-      seasonHint: 1, format: 'TV', titles: ['Boundary Show'], rawSearchTitles: ['Boundary Show']
-    }
-    const candidate = { title: 'Boundary Show S01-S02 Complete', infoHash: torrent.infoHash }
-    const selection = seasonalManifestDeliverySelection(target, candidate.title, torrent)
-    assert.deepEqual(selection.selectedFileIndexes, [0])
-    assert.equal(selection.wholePackFallback, false)
-    assert.equal(verifyBenchmarkTorrentManifest(candidate, target, torrent, selection).verdict, 'verified')
-    assert.equal(verifyBenchmarkTorrentManifest(candidate, target, torrent, { selectedFileIndexes: [1] }).verdict, 'contradicted')
+    // The server's hand-off: its walk proved file 0 for the target (`answer.selectedFiles`), which the worker takes as served.
+    const intent = { wantedEpisodes: [1], targetMediaId: 1, targetEpisode: 1, seasonHint: 1,
+      fileIndexHints: servedFileIndexHints([{ index: 0, path: torrent.files[0].path }]) }
+    const selection = intentFileSelection(torrent.files, intent)
+    assert.deepEqual([selection.selectedFileIndexes, selection.fileIndexHintStatus], [[0], 'used'])
+    assert.deepEqual(servedTargetFileMappings(torrent.files, [intent], selection.selectedFileIndexes), [{ fileIndex: 0, targetMediaId: 1, targetEpisode: 1 }])
+    const wrongPath = { ...intent, fileIndexHints: servedFileIndexHints([{ index: 0, path: torrent.files[1].path }]) }
+    assert.equal(intentFileSelection(torrent.files, wrongPath).fileIndexHintStatus, 'path_mismatch', 'a hint the manifest contradicts is not taken')
+    assert.deepEqual(servedTargetFileMappings(torrent.files, [wrongPath], [0, 1]), [], 'and claims nothing')
 
     const selected = torrent.files[0]
     const completed = once(selected, 'done')

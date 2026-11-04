@@ -153,19 +153,18 @@ contextBridge.exposeInMainWorld('torrent', {
   }),
   stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
   stage: (id, hash, path, episodes, opts) => {
-    // Do not let `null` coerce to zero across the bridge. A numeric provider index is not
-    // enough to select anything: the worker also requires this literal inner path to map to
-    // exactly one video file in the torrent manifest.
+    // Do not let `null` coerce to zero across the bridge. A served index is not enough to
+    // select anything: the worker also requires the file at it to sit under the same path.
     const fileIndexHints = Array.isArray(opts?.fileIndexHints)
       ? [...new Map(opts.fileIndexHints.flatMap((value) => {
           if (!value || typeof value !== 'object') return []
-          const source = String(value.source || value.fileIdxSource || '').trim().toLowerCase()
-          if (source !== 'torrentio') return []
-          const rawIndex = value.index ?? value.fileIdx
+          const source = String(value.source || '').trim().toLowerCase()
+          if (source !== 'index') return []
+          const rawIndex = value.index
           if (rawIndex == null || (typeof rawIndex === 'string' && !rawIndex.trim())) return []
           const index = Number(rawIndex)
           if (!Number.isInteger(index) || index < 0) return []
-          const filePath = String(value.path ?? value.fileIdxPath ?? '').trim()
+          const filePath = String(value.path ?? '').trim()
           return [[`${source}\u0000${index}\u0000${filePath.toLocaleLowerCase()}`, { index, path: filePath, source }]]
         })).entries()].map(([, value]) => value)
       : []
@@ -174,12 +173,8 @@ contextBridge.exposeInMainWorld('torrent', {
     const hasTargetReference = Number.isInteger(targetMediaId) && targetMediaId > 0 &&
       Number.isInteger(targetEpisode) && targetEpisode >= 0
     const seasonHint = Number(opts?.seasonHint)
-    // The background worker performs the authoritative whitelist/identity normalization.
-    // Keep this bridge permissive enough for a frozen evidence snapshot, but never invent a
-    // target reference through Number(null) or a missing stage field.
-    const runtimeProof = opts?.runtimeProof && typeof opts.runtimeProof === 'object'
-      ? opts.runtimeProof
-      : null
+    // The background worker performs the authoritative whitelist/identity normalization; never
+    // invent a target reference through Number(null) or a missing stage field.
     const normalizeProofToken = (value) => {
       const token = String(value || '').trim()
       return /^[A-Za-z0-9._:-]{8,160}$/.test(token) ? token : ''
@@ -196,7 +191,6 @@ contextBridge.exposeInMainWorld('torrent', {
       ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
       ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
       ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
-      ...(runtimeProof ? { runtimeProof } : {}),
       ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
       ...(fileIndexHints.length ? { fileIndexHints } : {})
     })

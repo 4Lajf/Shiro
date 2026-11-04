@@ -11,6 +11,7 @@ import clipboard from '@/modules/lib/clipboard.js'
 import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
+import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
@@ -313,7 +314,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  * @param {string} [downloadPath] Optional per-stage download folder (AutoGrab seasonal path).
  * @param {number[]} [episodes] Wanted episodes. A batch downloads only these files;
  *   omit to take the whole torrent (manual adds, session restore).
- * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, targetMediaId?: number, targetEpisode?: number, runtimeProof?: unknown, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
+ * @param {{ extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number, targetMediaId?: number, targetEpisode?: number, fileIndexHints?: Array<{ index: number, path?: string, source?: string }> }} [opts]
  *   Prefer OVA/Special files inside a parent pack. The worker validates a provider hint
  *   against the actual manifest path before it can select anything.
  */
@@ -338,45 +339,23 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // after the picker answered for a pack whose derived hint matched no file
     // (`restageAfterChoice`): deriving the same hint again would veto it again.
     if (search?.media?.format && !opts?.skipDeliveryHints && (opts == null || !Object.values(opts).some(value => value !== undefined))) {
-      try {
-        const { manualDeliveryOpts } = await import('@/modules/torrentDelivery.js')
-        opts = manualDeliveryOpts(search, opts)
-      } catch (e) {
-        debug('Manual delivery hints unavailable', e)
-      }
+      opts = manualDeliveryOpts(search, opts)
     }
-    const fileIndexHints = Array.isArray(opts?.fileIndexHints)
-      ? [...new Map(opts.fileIndexHints.flatMap((value) => {
-          if (!value || typeof value !== 'object') return []
-          const source = String(value.source || value.fileIdxSource || '').trim().toLowerCase()
-          if (source !== 'torrentio') return []
-          const rawIndex = value.index ?? value.fileIdx
-          if (rawIndex == null || (typeof rawIndex === 'string' && !rawIndex.trim())) return []
-          const index = Number(rawIndex)
-          if (!Number.isInteger(index) || index < 0) return []
-          const path = String(value.path ?? value.fileIdxPath ?? '').trim()
-          return [[`${source}\u0000${index}\u0000${path.toLocaleLowerCase()}`, { index, path, source }]]
-        })).entries()].map(([, value]) => value)
-      : []
+    // The index server's proven files (`source: 'index'`, torrentDelivery.js); anything else never selects a file.
+    const fileIndexHints = normalizeFileIndexHints(opts?.fileIndexHints)
     const targetMediaId = Number(opts?.targetMediaId)
     const targetEpisode = Number(opts?.targetEpisode)
     const hasTargetReference = Number.isInteger(targetMediaId) && targetMediaId > 0 &&
       Number.isInteger(targetEpisode) && targetEpisode >= 0
     const seasonHint = Number(opts?.seasonHint)
-    const runtimeProof = opts?.runtimeProof && typeof opts.runtimeProof === 'object'
-      ? opts.runtimeProof
-      : null
     // A known infohash is essential for automatic delivery credit. Hashless URLs may still
     // download, but they cannot bind a later File#done event to this ledger row.
-    const proofRun = (hasTargetReference || runtimeProof)
-      ? beginSeasonalProofRun(hash)
-      : null
-    const stageOpts = opts?.extrasTarget || fileIndexHints.length || hasTargetReference || runtimeProof || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0)
+    const proofRun = hasTargetReference ? beginSeasonalProofRun(hash) : null
+    const stageOpts = opts?.extrasTarget || fileIndexHints.length || hasTargetReference || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0)
       ? {
           ...(opts?.extrasTarget ? { extrasTarget: true, ...(opts.extrasKind ? { extrasKind: opts.extrasKind } : {}) } : {}),
           ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
           ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
-          ...(runtimeProof ? { runtimeProof } : {}),
           ...(proofRun ? { seasonalProofSessionId: proofRun.sessionId, seasonalProofRunId: proofRun.runId } : {}),
           ...(fileIndexHints.length ? { fileIndexHints } : {})
         }

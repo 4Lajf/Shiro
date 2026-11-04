@@ -8,8 +8,8 @@ import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash, servedTorrentMetadataUrl } from './torrentId.js'
-import { resolveVerifiedTorrentStagePayload, validateTorrentPayloadInfoHash } from './torrentPayload.js'
-import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
+import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
+import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth, servedNzbUrl } from './usenetIndexers.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { toast } from 'svelte-sonner'
@@ -120,25 +120,24 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
 }
 
 /**
- * Stage a candidate into Shiru torrents (or SABnzbd/NZBGet for NZB) and claim ledger on success.
- * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
- */
-/**
- * @param {{ item?: any, target?: any, event?: any, matchedEpisode?: number | null, preparedPayload?: any,
+ * Stage the release the index server delivered (or POST /rank picked) into Shiru torrents, or SABnzbd/NZBGet for an NZB, and claim
+ * the ledger on success. The server's hand-off is the plan: its episodes, season, extras and the files its walk proved
+ * (`selectedFiles`); the app plans no delivery of its own (port audit 6 N8).
+ * @param {{ item?: any, target?: any, event?: any, matchedEpisode?: number | null,
  *   served?: { handoff: any, selectedFiles: Array<{ index: number, path: string | null }> } | null }} [o]
- *   `served`: the index server's hand-off for a release AutoGrab took from its answer (servedDelivery.js).
+ *   `served`: the server's hand-off for the release (servedDelivery.js `servedDeliveryFor` / `rankedDeliveryFor`).
  */
-export async function enqueueCandidate ({ item, target, event, matchedEpisode, preparedPayload, served = null } = {}) {
-  if (!item || !target?.anilistId) {
+export async function enqueueCandidate ({ item, target, event, matchedEpisode, served = null } = {}) {
+  if (!item || !target?.anilistId || !served) {
     const detail = {
       cause: 'missing_candidate',
-      message: 'Enqueue called without a Nyaa item or AniList target.'
+      message: 'Enqueue called without a served release or an AniList target.'
     }
     return { ok: false, reason: /** @type {const} */ ('enqueue_failed'), detail }
   }
 
   if (item.kind === 'nzb') {
-    return enqueueNzbCandidate({ item, target, event })
+    return enqueueNzbCandidate({ item, target, event, served })
   }
 
   // Keep the enqueue identity rule identical to the benchmark and payload resolver. A
@@ -256,12 +255,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
       return { ok: false, reason: 'enqueue_failed', detail }
     }
 
-    // Reuse the inspected bytes, not a mutable URL. Recheck their swarm identity at
-    // this boundary; the worker still independently verifies the selected child files.
-    const preparedIdentity = preparedPayload == null ? null : await validateTorrentPayloadInfoHash(preparedPayload, hash)
-    const resolved = preparedIdentity
-      ? { ...preparedIdentity, payload: preparedIdentity.ok ? preparedPayload : '', kind: 'prepared_metadata', error: preparedIdentity.reason }
-      : await resolveStagePayload(torrentID, hash, {
+    // The metadata's swarm identity is proven at this boundary (the bytes' hash is the selected one); the worker checks it again.
+    const resolved = await resolveStagePayload(torrentID, hash, {
       directUrls: directMetadataUrls,
       trackers,
       title: item.title
@@ -300,33 +295,15 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
     const stageLink = typeof stageId === 'string' ? stageId : torrentID
     const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
     const downloadPath = seasonalPath || undefined
-    // The benchmark reuses this exact plan against a parsed torrent manifest. Keeping the
-    // arithmetic in one pure helper prevents an audit from certifying a different set of
-    // files than the client is actually asked to download.
-    // A served release (servedDelivery.js) brings the server's plan: its episodes, season, extras, runtime proof, and the files its
-    // walk proved (`answer.selectedFiles`) as the file hints. AutoGrab always passes `served` since G1 (the served answer or POST /rank's
-    // pick); the app's own plan below has no caller left and goes in phase 2.
-    const deliveryPlan = served
-      ? {
-          wantedEpisodes: served.handoff?.wantedEpisodes ?? served.handoff?.deliveryPlan?.wantedEpisodes ?? [matchedEpisode ?? target.nextEpisode],
-          seasonHint: served.handoff?.seasonHint ?? null,
-          extrasTarget: !!served.handoff?.extrasTarget,
-          extrasKind: served.handoff?.extrasKind ?? null,
-          fileIndexHints: served.selectedFiles?.length
-            ? served.selectedFiles.map((f) => f.index).filter((i) => Number.isSafeInteger(i))
-            : (served.handoff?.fileIndexHints || [])
-        }
-      : seasonalDeliveryPlan(target, item.title || '', {
-          format: media?.format,
-          resolvedEpisode: matchedEpisode,
-          fileIndexHints: deliveryFileIndexHintsForCandidate(item)
-        })
-    const runtimeProof = served
-      ? served.handoff?.runtimeProof ?? null
-      : seasonalRuntimeProofForCandidate({
-          ...target,
-          ...(target.format || media?.format ? { format: target.format || media?.format } : {})
-        }, item)
+    // The server's plan (servedDelivery.js): its episodes, season, extras, and the files its walk proved as the file hints, which the
+    // worker takes only while each sits at its index under the same path (torrentDelivery.js).
+    const deliveryPlan = {
+      wantedEpisodes: served.handoff?.wantedEpisodes ?? served.handoff?.deliveryPlan?.wantedEpisodes ?? [matchedEpisode ?? target.nextEpisode],
+      seasonHint: served.handoff?.seasonHint ?? null,
+      extrasTarget: !!served.handoff?.extrasTarget,
+      extrasKind: served.handoff?.extrasKind ?? null,
+      fileIndexHints: servedFileIndexHints(served.selectedFiles)
+    }
     await api.stage(
       stageId,
       { media, episode: target.nextEpisode },
@@ -337,7 +314,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
         targetMediaId: target.anilistId,
         targetEpisode: target.nextEpisode,
         ...(deliveryPlan.seasonHint ? { seasonHint: deliveryPlan.seasonHint } : {}),
-        ...(runtimeProof ? { runtimeProof } : {}),
         ...(deliveryPlan.extrasTarget || deliveryPlan.fileIndexHints?.length
           ? {
               ...(deliveryPlan.extrasTarget ? { extrasTarget: true, extrasKind: deliveryPlan.extrasKind } : {}),
@@ -419,10 +395,20 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
 }
 
 /**
- * Hand NZB to SABnzbd / NZBGet.
- * @param {{ item: import('./types.js').NyaaItem, target: import('./types.js').GrabTarget, event?: import('./types.js').GrabEvent }} opts
+ * The served NZB selection by its files' leaf names (`nzbManifest.js` `nzbSelectionByNames`), when the server named every file; else
+ * none (the whole post).
+ * @param {Array<{ index: number, path: string | null }> | null | undefined} selectedFiles
  */
-async function enqueueNzbCandidate ({ item, target, event }) {
+function servedNzbSelection (selectedFiles) {
+  const names = (selectedFiles || []).map((f) => String(f?.path || '').split('/').at(-1) || '')
+  return names.length && names.every(Boolean) ? { files: names, archive: false } : null
+}
+
+/**
+ * Hand NZB to SABnzbd / NZBGet.
+ * @param {{ item: any, target: any, event?: any, served: { selectedFiles?: Array<{ index: number, path: string | null }> } }} opts
+ */
+async function enqueueNzbCandidate ({ item, target, event, served }) {
   const usenet = getSeasonalSettings().usenet || {}
   if (!usenet.enabled) {
     const detail = {
@@ -474,8 +460,8 @@ async function enqueueNzbCandidate ({ item, target, event }) {
     // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.
     ...nzbFetchAuth(nzbUrl, usenet),
     name: item.title || target.displayTitle,
-    // The files AutoGrab's screen proved (verifiedSelection.js `nzbSelection`): the client is handed an NZB of those alone.
-    ...(item.nzbSelection ? { selection: { files: [...(item.nzbSelection.files || [])], archive: item.nzbSelection.archive === true } } : {})
+    // The files the server's Usenet screen proved: the client is handed an NZB of those alone.
+    ...(servedNzbSelection(served?.selectedFiles) ? { selection: servedNzbSelection(served.selectedFiles) } : {})
   })
 
   if (!res?.ok) {
