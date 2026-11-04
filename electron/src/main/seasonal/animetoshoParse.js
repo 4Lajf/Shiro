@@ -58,56 +58,6 @@ export function animetoshoRows (data) {
  * @returns {import('../../../../common/modules/seasonal/grab/types.js').NyaaItem | null}
  */
 /**
- * How much checking a release has actually had, 0–3.
- *
- * A boolean could not carry this. Measured across 91 releases on five episodes,
- * AnimeTosho reports two sources — `Nyaa` (89) and `nBT`/nekoBT (2) — and **no release
- * ever appears under both**, so cross-source corroboration is not available as a signal.
- * What is available forms a clear ladder:
- *
- *   3  archived — AnimeTosho pulled the file down, stored it and published its own copies
- *      and screenshots. The mirror row ("AkiraBox | GoFile | ZeroFS | …") is the visible
- *      proof. This is the strongest evidence a release is what it claims to be, and it is
- *      independent of Usenet: a fresh torrent with mirrors but no NZB still qualifies,
- *      which the previous `nzb_url` test got wrong.
- *   2  the source's own trusted badge — Nyaa's, inherited rather than invented.
- *   1  identity-verified source. nekoBT has open registration and named accounts, so a
- *      release posted under a group's account is real evidence the group name is genuine.
- *      It carries no trusted badge to inherit, so it cannot rank as high as one — but it
- *      is plainly better than an anonymous upload, which is the distinction a boolean lost.
- *   0  nothing known.
- *
- * @param {any} row
- * @returns {0|1|2|3}
- */
-export function animetoshoTrustLevel (row) {
-  const mirrors = Array.isArray(row?.ddl_mirrors)
-    ? row.ddl_mirrors.filter((m) => m && m.url && String(m.provider || '').toLowerCase() !== 'usenet')
-    : []
-  if (mirrors.length) return 3
-  // Nyaa's own uploader badge, when a caller supplies a row that has one. AnimeTosho does
-  // not: measured across every documented endpoint, no response carries a `trusted` field,
-  // so this level is reachable only from a tracker row fetched directly.
-  if (row?.trusted === true) return 2
-  const source = String(row?.source || row?.source_label || '').toLowerCase()
-  if (source.includes('nbt') || source.includes('neko') || row?.nekobt_id) return 1
-  /**
-   * `status: complete` and `metadata_fetched` both mean AnimeTosho processed the torrent
-   * and read its file list — not that it re-hosted or screened it.
-   *
-   * This used to award level 3, on the assumption that `status` was the flat API's way of
-   * saying what the mirror list says. It is not: the two endpoints disagree outright. Death
-   * Note reports 33 of 75 rows `complete` on the flat API while the v1 endpoint shows *zero*
-   * of its 100 rows carrying a mirror. Level 3 is supposed to mean somebody published a
-   * re-hosted copy — evidence about the file — so processing status belongs down here with
-   * the other weak signals.
-   */
-  if (String(row?.status || '').toLowerCase() === 'complete') return 1
-  if (row?.metadata_fetched === true) return 1
-  return 0
-}
-
-/**
  * Upload date as something `Date.parse` accepts.
  *
  * The two endpoints disagree: `/json/v1/*` sends an ISO string, the flat `?q=`/`?eid=`
@@ -169,7 +119,6 @@ export function mapAnimetoshoRow (row) {
     // The ladder ranks a row; only the tracker's own badge (level 2) makes it `trusted`. A published
     // mirror (level 3) is not that: Anime Tosho keeps mirroring torrents nyaa deleted, so an Anime Tosho
     // row is trusted only through its listing (`listedTrust.js`: nyaa still has it, its files are safe).
-    trustLevel: animetoshoTrustLevel(row),
     trusted: row?.trusted === true,
     /** Listing page. Also the fallback source of mirrors when a row arrives without them. */
     toshoUrl: row.urls?.view

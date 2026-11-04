@@ -1096,7 +1096,6 @@ await ok('Torznab enclosures: only a bittorrent enclosure is a torrent link; NZB
     ddl_mirrors: [{ provider: 'GoFile', url: 'https://gofile.io/d/x' }] })])
   const merged = mergeByHash(rows.slice(0, 2), json)
   assert.equal(merged.length, 2)
-  assert.equal(merged.find(row => row.kind === 'torrent').trustLevel, 3, 'the JSON copy\'s mirror rank survives the merge')
   assert.equal(merged.find(row => row.kind === 'torrent').trusted, false, 'a mirror is no trust: only the listing check makes a row trusted')
 })
 

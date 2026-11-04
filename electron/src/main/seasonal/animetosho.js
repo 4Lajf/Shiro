@@ -183,11 +183,9 @@ export async function fetchAnimetoshoByHash (infoHash) {
       const rich = (await searchAnimetoshoByEid(mapped.anidbEid, { breaker: false }))
         .find((r) => r.kind !== 'nzb' && String(r.infoHash || '').toLowerCase() === hash)
       if (rich) {
-        // The episode endpoint knows this row is that episode; the flat lookup did not.
-        // Trust takes the higher of the two, for the same reason `mergeByHash` does: a
-        // field the flat endpoint never sends is unreported, not absent.
-        const trustLevel = Math.max(Number(mapped.trustLevel) || 0, Number(rich.trustLevel) || 0)
-        mapped = { ...mapped, ...rich, trustLevel, trusted: !!(mapped.trusted || rich.trusted) }
+        // The episode endpoint knows this row is that episode; the flat lookup did not. A tracker's trusted flag either route
+        // reports is kept.
+        mapped = { ...mapped, ...rich, trusted: !!(mapped.trusted || rich.trusted) }
       }
     }
     cache.set(cacheKey, mapped)

@@ -148,7 +148,6 @@ export function parseAnimetoshoTorznab (xml) {
       pubDate: tagText(block, 'pubDate'),
       seeders: null,
       seedersHint: measuredSeederCount(attrs.get('seeders')),
-      trustLevel: 0,
       trusted: false,
       ...(/^https?:\/\//i.test(view) ? { toshoUrl: view } : {}),
       remake: false,

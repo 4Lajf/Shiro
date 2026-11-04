@@ -176,7 +176,6 @@
  * @property {boolean} [episodeAddressed] the index tied this row to the wanted episode, so
  *   the resolver may tolerate numbering drift on it. Set per row, never per host — the same
  *   host serves episode-filtered, series-wide and free-text results.
- * @property {number} [trustLevel]
  * @property {Array<{ label: string, url: string }>} [mirrors]
  */
 

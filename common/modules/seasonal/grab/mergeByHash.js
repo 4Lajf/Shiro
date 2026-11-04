@@ -210,19 +210,7 @@ export function mergeByHash (a, b) {
       seeders,
       size,
       ...(queryRoles.length ? { queryRoles } : {}),
-      /**
-       * Trust is a property of the release, never of the route that found it.
-       *
-       * Only `/json/v1/*` publishes `ddl_mirrors`; the flat `?q=`/`?eid=` API omits the
-       * field entirely, so the same release scores 3 from one endpoint and 1 from the
-       * other. Without the max, whichever row happened to be merged second decided — and
-       * since `trusted` below is OR'd, a row could come out `trusted: true` carrying
-       * `trustLevel: 1`, which is incoherent for anything reading the ladder.
-       *
-       * Taking the highest is sound because absence of the field means the endpoint did
-       * not report mirrors, not that the release has none.
-       */
-      trustLevel: Math.max(Number(prev.trustLevel) || 0, Number(it.trustLevel) || 0),
+      // A tracker's trusted flag is a property of the release, never of the route that found it.
       trusted: !!(prev.trusted || it.trusted),
       seadex: !!(prev.seadex || it.seadex),
       seadexBest: !!(prev.seadexBest || it.seadexBest),

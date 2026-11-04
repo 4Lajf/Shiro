@@ -101,7 +101,6 @@ import {
   animetoshoRows,
   mapAnimetoshoRow,
   withNzbVariants,
-  animetoshoTrustLevel,
   dominantAid
 } from '../../../../electron/src/main/seasonal/animetoshoParse.js'
 import { countOnDiskEpisodes, countBehindDisk, localDiskKey } from './localDisk.js'
@@ -2158,7 +2157,6 @@ ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by
   const row = (extra) => mapAnimetoshoRow({ title: '[Judas] Show - 05 [1080p]', info_hash: 'AA', ...extra })
 
   const mirrored = row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }] })
-  assert.equal(mirrored.trustLevel, 3)
   assert.equal(mirrored.trusted, false)
   // One trust rule (owner 2026-11-03): an Anime Tosho listing is no trust signal; the tracker's flag is.
   assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).reason, 'not_trusted', 'mirrors + no nyaa listing + strict settings')
@@ -2343,22 +2341,20 @@ ok('the grid hydrates finished shows only for windows their run overlaps', () =>
   assert.equal(finishedCouldAirIn(show, NaN, NaN), false, 'no window means no decision')
 })
 
-ok('merging keeps the highest trust, whichever route found the release', () => {
+ok('merging keeps a tracker\'s trusted flag, whichever route found the release', () => {
   // Measured across 403 releases matched by hash: every mirrored release also reports
   // `status: complete`, but 163 complete releases published nothing. Mirrors are a strict
   // subset, so only the endpoint that reports them can establish trust — and only
   // `/json/v1/*` does. Merging a flat row over a v1 row must not erase that.
-  const rich = { infoHash: 'aa', kind: 'torrent', trustLevel: 3, trusted: true, seeders: 4 }
-  const flat = { infoHash: 'aa', kind: 'torrent', trustLevel: 1, trusted: false, seeders: 9 }
+  const rich = { infoHash: 'aa', kind: 'torrent', trusted: true, seeders: 4 }
+  const flat = { infoHash: 'aa', kind: 'torrent', trusted: false, seeders: 9 }
   for (const [a, b] of [[rich, flat], [flat, rich]]) {
     const [merged] = mergeByHash([a], [b])
-    assert.equal(merged.trustLevel, 3, 'highest level survives in either merge order')
     assert.equal(merged.trusted, true)
     assert.equal(merged.seeders, 9)
   }
   // A release nobody vouched for stays untrusted no matter how many routes returned it.
   const [plain] = mergeByHash([{ infoHash: 'bb', kind: 'torrent' }], [{ infoHash: 'bb', kind: 'torrent' }])
-  assert.equal(plain.trustLevel, 0)
   assert.equal(plain.trusted, false)
 
   const [roles] = mergeByHash(
@@ -2486,22 +2482,8 @@ ok('Usenet is download-ready only with a client or NNTP provider', () => {
   assert.equal(usenetDownloadReady({ enabled: true, provider: { host: 'news.example' } }), false)
 })
 
-ok('trust level 3 means a published copy, not a processed torrent', () => {
+ok('a mirror or a processed torrent is no trust: only the tracker\'s flag is', () => {
   const mirrored = { ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x', label: 'GoFile' }] }
-  assert.equal(animetoshoTrustLevel(mirrored), 3)
-  // A Usenet entry is not a re-hosted copy — `nzbUrl` already carries it, and counting it
-  // here would have made every Usenet-indexed row look archived.
-  assert.equal(animetoshoTrustLevel({ ddl_mirrors: [{ provider: 'usenet', url: 'https://x/nzb' }] }), 0)
-
-  // `status: complete` says AnimeTosho processed the torrent, not that it published one.
-  // The endpoints disagree outright — Death Note reports 33/75 rows complete on the flat
-  // API while zero of its 100 v1 rows carry a mirror — so it cannot mean the same thing.
-  assert.equal(animetoshoTrustLevel({ status: 'complete' }), 1)
-  assert.equal(animetoshoTrustLevel({ metadata_fetched: true }), 1)
-  assert.equal(animetoshoTrustLevel({ nekobt_id: 42 }), 1)
-  assert.equal(animetoshoTrustLevel({ trusted: true }), 2)
-  assert.equal(animetoshoTrustLevel({}), 0)
-
   // The boolean is the tracker's badge only: a mirror ranks a row, the listing check (listedTrust.js) trusts it.
   assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', status: 'complete' }).trusted, false)
   assert.equal(mapAnimetoshoRow({ title: 'A', info_hash: 'AA', ...mirrored }).trusted, false)
