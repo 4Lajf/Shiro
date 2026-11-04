@@ -74,6 +74,10 @@ assert.equal(episodeTitle(), null)
   }
   const fetches = readFileSync(join(commonDir, 'modules/anime/anime.js'), 'utf8').split('\n').filter((l) => l.includes('api.ani.zip/mappings'))
   assert.ok(fetches.length && fetches.every((l) => l.includes('N7-anizip-until-served')), 'the ani.zip fetch is tagged')
+  const fallback = readFileSync(join(commonDir, 'modules/providers/fallback/fallback.js'), 'utf8').split('\n').filter((l) => l.includes('${ANIZIP_API}/mappings'))
+  assert.ok(fallback.length && fallback.every((l) => l.includes('N7-anizip-until-served')), 'the fallback provider\'s ani.zip fetch is tagged')
+  // The fallback provider never writes an ani.zip title into AniList's streaming episodes (coordinator ruling 2026-11-04).
+  assert.doesNotMatch(readFileSync(join(commonDir, 'modules/providers/fallback/normalize.js'), 'utf8'), /episode\?\.title\?\.(en|\['x-jat'\])/)
 }
 
 console.log('episodeTitle.selftest: ok')

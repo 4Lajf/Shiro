@@ -340,8 +340,10 @@ export function applyAniZip(media, mappings) {
     if (!Number.isFinite(number)) continue
     const airingAt = episode?.airDate ? Math.floor(new Date(episode.airDate).getTime() / 1_000) : null
     if (airingAt && Number.isFinite(airingAt)) nodes.push({ episode: number, airingAt })
-    const title = episode?.title?.en || episode?.title?.['x-jat']
-    if (title && episode?.image) streaming.push({ title: `Episode ${number} - ${title}`, thumbnail: episode.image })
+    // The thumbnail only: an ani.zip title is never shown, nor passed off as AniList's (coordinator ruling, 2026-11-04; owner
+    // 11-04 "all pre-computed"). `Episode N - ` with no title keeps the thumbnail lookups (EpisodeList, hover preview) and gives
+    // episodeTitle.js nothing to show.  N7-anizip-until-served
+    if (episode?.image) streaming.push({ title: `Episode ${number} - `, thumbnail: episode.image })
   }
   if (nodes.length) {
     nodes.sort((a, b) => a.episode - b.episode)
