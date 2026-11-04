@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow } from './servedDelivery.js'
+import { takenLineOf } from './releaseLine.js'
 
 const hex = (c) => c.repeat(40)
 const row = (c, title, extra = {}) => ({ infoHash: hex(c), title, kind: 'torrent', link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`, ...extra })
@@ -113,6 +114,43 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
     answer, rows: [...rows, nzbRow] })
   assert.deepEqual([usenet.decision, usenet.item, usenet.selectedFiles, usenet.handoff], ['take', nzbRow, [{ index: 0, path: 'Show - 05.mkv' }], null])
   assert.deepEqual(itemOfRankRow({ kind: 'nzb', title: 'T', nzb: { indexer: 'AmeNZB', id: 7 } }).guid, 'nzb:amenzb:7')
+}
+
+// AutoGrab's continuity keeps the size per episode of what it took (owner: "AutoGrab's continuity line drops the size per episode
+// when the release's episode span is unknown (phase 1)"). The served rows (the index's id file) state no span; the /rank row and
+// the served answer's own line do. An unknown span leaves the size out, never the whole pack's.
+{
+  const GB = 1_000_000_000
+  const listed = [row('c', '[SubsPlease] Show - 05 (1080p) [ABCD].mkv', { size: 1.4 * GB }), row('d', '[Judas] Show (01-12) [1080p].mkv', { size: 12 * GB }),
+    row('e', '[Judas] Show Season 1 [1080p].mkv', { size: 12 * GB })]
+  const rankRow = (r, extra = {}) => ({ key: `torrent:${r.infoHash}`, hash: r.infoHash, title: r.title, kind: 'torrent', host: 'nyaa', size: r.size, seeders: 3,
+    group: r.title.slice(1, r.title.indexOf(']')), stale: false, ...extra })
+  const body = (r, extra) => ({ pick: { btih: r.infoHash, pass: true, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] },
+    sections: { recommended: [rankRow(r, extra)] } })
+  const take = (r, extra) => rankedDeliveryFor({ body: body(r, extra), answer: null, rows: listed })
+
+  const single = take(listed[0], { episodesCovered: 1 })
+  assert.equal(single.item, listed[0], 'the served row, which states no span')
+  assert.deepEqual(takenLineOf(single.item, single), { resolution: '1080', bytesPerEpisode: 1.4 * GB }, 'a single episode keeps its size line')
+  const pack = take(listed[1], { episodesCovered: 12 })
+  assert.deepEqual(takenLineOf(pack.item, pack), { resolution: '1080', bytesPerEpisode: 1 * GB }, 'a pack: its size over the episodes its /rank row states')
+  const unknown = take(listed[2], { episodesCovered: null })
+  assert.deepEqual(takenLineOf(unknown.item, unknown), { resolution: '1080' }, 'no span anywhere: no size, never the whole pack\'s')
+
+  // The served delivery: the answer's own line for the release it delivered (the server's `releaseLineOf` over the span it read).
+  const servedAnswer = { ...answer, delivered: { hash: listed[0].infoHash, via: 'torrent' }, pick: { ok: true, winner: { hash: listed[0].infoHash, group: 'SubsPlease' }, ranked: [] },
+    releaseLine: { resolution: '1080', bytesPerEpisode: 1.4 * GB } }
+  const served = servedDeliveryFor({ answer: servedAnswer, rows: listed })
+  assert.equal(served.decision, 'take')
+  assert.deepEqual(takenLineOf(served.item, served), { resolution: '1080', bytesPerEpisode: 1.4 * GB }, 'the served answer\'s line is remembered')
+  const junk = servedDeliveryFor({ answer: { ...servedAnswer, releaseLine: { resolution: '<b>', bytesPerEpisode: 'x' } }, rows: listed })
+  assert.deepEqual(takenLineOf(junk.item, junk), { resolution: '1080' }, 'a malformed served line adds nothing')
+  // /rank's pick of the served release: its row's span first, the served line when the row states none.
+  const sameRank = rankedDeliveryFor({ body: body(listed[0], { episodesCovered: null }), answer: servedAnswer, rows: listed })
+  assert.deepEqual(takenLineOf(sameRank.item, sameRank), { resolution: '1080', bytesPerEpisode: 1.4 * GB })
+
+  const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
+  assert.match(client, /rememberGroup\(target\.anilistId, served\.group, target\.nextEpisode, takenLineOf\(item, served\)\)/, 'AutoGrab remembers that line')
 }
 
 // AutoGrab: the served answer first, then POST /rank; no pick, walk or search of its own (scripts/no-local-ranking-selftest.mjs holds

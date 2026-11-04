@@ -14,7 +14,7 @@ import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup, lastGroupFor } from './groupAffinity.js'
-import { releaseLineOf } from './releaseLine.js'
+import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
@@ -392,16 +392,6 @@ async function recordIndexUnavailable (target, stats, dbg, detail) {
 }
 
 /**
- * The release line a taken release was in, for the next episode's continuity: its resolution, and its size per episode when the
- * episodes it covers are known (a /rank row states them); an unknown size is left out, never the whole pack's.
- * @param {any} item
- */
-function takenLine (item) {
-  const span = Number(item?.episodesCovered)
-  return releaseLineOf(Number.isFinite(span) && span >= 1 ? item : { title: item?.title, parseObject: item?.parseObject })
-}
-
-/**
  * Enqueue the release the index server delivered for the target's episode (`servedDeliveryFor` `take`): its own row, the server's
  * hand-off (.torrent URL, plan) and the files its walk proved. The worker's unsafe-file guard still screens it. The episode's
  * private-tracker-only copies the server lists are kept on the record (`privatelyAvailable`).
@@ -429,7 +419,9 @@ async function takeServedDelivery (target, served, stats, dbg, { privatelyAvaila
     stats.enqueued++
     if (served.group) {
       stats.group = served.group
-      rememberGroup(target.anilistId, served.group, target.nextEpisode, takenLine(item))
+      // The line it was taken in, for the next episode's continuity: its resolution, and its size per episode when the episodes it
+      // covers are known (its /rank row's span, or the served answer's own line); an unknown size is left out, never the whole pack's.
+      rememberGroup(target.anilistId, served.group, target.nextEpisode, takenLineOf(item, served))
     }
   }
   if (dbg) {

@@ -28,6 +28,25 @@ export function releaseLineOf (row) {
 }
 
 /**
+ * The line AutoGrab remembers for a release it took from the index (servedDelivery.js `take`): its resolution, and its size per
+ * episode over the episodes it covers: the item's own span, else the span its /rank row states (`taken.episodesCovered`), else the
+ * served answer's line for that same release (`taken.releaseLine`, the server's `releaseLineOf` over the span it read). With no
+ * span from any of them the size is left out, never the whole pack's.
+ * @param {any} item the taken row @param {{ episodesCovered?: number | null, releaseLine?: ReleaseLine | null } | null} [taken]
+ * @returns {ReleaseLine}
+ */
+export function takenLineOf (item, taken = null) {
+  const own = Number(item?.episodesCovered)
+  const stated = Number(taken?.episodesCovered)
+  const span = Number.isFinite(own) && own >= 1 ? own : Number.isFinite(stated) && stated >= 1 ? stated : null
+  if (span) return releaseLineOf({ ...item, episodesCovered: span })
+  const resolutionOnly = releaseLineOf({ title: item?.title, parseObject: item?.parseObject })
+  const served = taken?.releaseLine
+  const bytes = Number(served?.bytesPerEpisode)
+  return { ...(served?.resolution ? { resolution: served.resolution } : {}), ...resolutionOnly, ...(bytes > 0 ? { bytesPerEpisode: Math.round(bytes) } : {}) }
+}
+
+/**
  * How far a row of the last-played group sits from the line it was taken in: 0 the same resolution and size band (or nothing
  * remembered to differ from), 1 the same resolution in another band, 2 another resolution. Per row, so the order it feeds stays
  * transitive. An unmeasured size or resolution is no difference.
