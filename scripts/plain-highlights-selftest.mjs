@@ -43,4 +43,8 @@ for (const f of styleFiles(join(root, 'common'))) {
   for (const sel of hoverUnderlines(readFileSync(f, 'utf8'))) found.push(`${relative(root, f).split(sep).join('/')}: ${sel}`)
 }
 assert.deepEqual(found, [], 'no hover state underlines (plain highlights only)')
+
+// The UI library (quartermoon) underlines every `a:hover`; the app's own stylesheet, loaded after it, must take that back.
+const appCss = readFileSync(join(root, 'common/css.css'), 'utf8')
+assert.match(appCss, /(^|\})\s*(\/\*[\s\S]*?\*\/\s*)?a:hover\s*\{[^}]*text-decoration\s*:\s*none/m, 'common/css.css resets the library\'s a:hover underline')
 console.log('plain-highlights selftest: ok')
