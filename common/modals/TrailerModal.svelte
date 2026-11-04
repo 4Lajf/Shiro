@@ -16,11 +16,14 @@
 
   /** @type {Array<{ id: string, title: string }>} */
   let malTrailers = []
+  /** AniList's trailer and links when the page's copy has neither (it may come from the app's fallback provider). */
+  let full = null
   let mediaId = null
   let selected = 0
   let loading = true
   $: if (staticMedia?.id !== mediaId) reset(staticMedia)
-  $: sources = showVideoSources(staticMedia, malTrailers)
+  $: sources = showVideoSources({ trailer: staticMedia?.trailer?.id ? staticMedia.trailer : full?.trailer,
+    externalLinks: staticMedia?.externalLinks?.length ? staticMedia.externalLinks : full?.externalLinks }, malTrailers)
   $: current = sources[Math.min(selected, Math.max(0, sources.length - 1))]
 
   /** @param {any} media */
@@ -29,6 +32,17 @@
     selected = 0
     loading = true
     malTrailers = []
+    full = null
+    if (media?.id && (!media.trailer?.id || !media.externalLinks?.length)) {
+      // Just these two fields, from AniList itself: the app's copy may come from its fallback provider, which has neither.
+      fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ query: 'query ($id: Int) { Media(id: $id, type: ANIME) { trailer { id site } externalLinks { site type url } } }', variables: { id: media.id } })
+      }).then((res) => res.ok ? res.json() : null).then((body) => {
+        if (mediaId === media.id) full = body?.data?.Media || null
+      }).catch(() => {})
+    }
     const id = media?.idMal
     if (!id) return
     // One read of MAL's video page per opened info page (the main process keeps it 6 hours).
@@ -81,7 +95,7 @@
               <iframe
                 class='position-absolute w-full h-full top-0 left-0 border-0 rounded-bottom-5'
                 class:d-none={loading}
-                title={current.label}
+                aria-label={current.label}
                 allow='autoplay'
                 allowfullscreen
                 on:load={() => { loading = false }}
