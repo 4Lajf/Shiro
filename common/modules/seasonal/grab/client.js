@@ -18,7 +18,6 @@ import { rememberGroup } from './groupAffinity.js'
 import { releaseLineOf } from './releaseLine.js'
 import { episodesCovered } from './sortEngine.js'
 import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
-import { identifyRelease, appIdentityDeps } from './identityService.js'
 import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome, deadHashNzbRows, deadTorrentHashes } from './verifiedSelection.js'
 import { usenetDownloadReady } from './usenetReady.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
@@ -1029,8 +1028,6 @@ export function startGrabClient () {
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
   })
-  // The identity service answers the main process (IPC, and the local HTTP endpoint when the user turns it on) with this matcher.
-  SEASONAL.onIdentityRequest?.((request) => identifyRelease(request, appIdentityDeps()))
 
   seasonalSettings.subscribe((s) => {
     setTrustedGroups(s.trustedGroups)

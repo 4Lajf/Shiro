@@ -7,7 +7,7 @@ import { DEFAULT_SEASONAL } from './defaults.js'
  * removed cascade, the trust level (one trust rule now, listedTrust.js), and the retired aniNZB. The user's own indexer keys stay
  * (ameNZB, Newznab): they download an NZB the release index names (owner 2026-11-03, R15).
  */
-const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel']
+const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel', 'identityApi']
 const RETIRED_USENET_KEYS = ['aninzb', 'aninzbApiKey']
 
 /**

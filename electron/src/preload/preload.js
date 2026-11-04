@@ -407,22 +407,6 @@ contextBridge.exposeInMainWorld('seasonal', {
   undeclineGrab: (opts) => ipcRenderer.invoke('seasonal:undeclineGrab', opts),
   pruneByProgress: (map) => ipcRenderer.invoke('seasonal:pruneByProgress', map),
   settingsUpdated: (settings) => ipcRenderer.send('seasonal:settingsUpdated', settings),
-  // The identity service (identityService.js): judge a release for an anime's episode, and answer the main process's requests
-  // (IPC `identity:identify`, the opt-in local HTTP endpoint) with the renderer's matcher.
-  identify: (request) => ipcRenderer.invoke('identity:identify', request),
-  onIdentityRequest: (callback) => {
-    const handler = async (_event, id, request) => {
-      let answer
-      try {
-        answer = await callback(request)
-      } catch (error) {
-        answer = { verdict: 'error', error: String(error?.message || error) }
-      }
-      ipcRenderer.send('identity:answer', id, answer)
-    }
-    ipcRenderer.on('identity:request', handler)
-    return () => ipcRenderer.removeListener('identity:request', handler)
-  },
   onQueueUpdated: (callback) => {
     const handler = (_event, queue) => callback(queue)
     ipcRenderer.on('seasonal:queueUpdated', handler)

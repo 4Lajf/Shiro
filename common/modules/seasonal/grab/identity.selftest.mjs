@@ -1,16 +1,14 @@
-// The one identity judgement (identity.js), the identity service (identityService.js) and its HTTP handler (identityHttp.js).
+// The one identity judgement (identity.js) and the identity service (identityService.js); the local HTTP server is deleted (owner 2026-11-03).
 //
 // Fixture: Chou Denji Robo Combattler V (AniList 1068) as the full-d4dac591 run recorded it: the probe's target, the library
 // entry, and the delivered release `Chou Denji Robo Combattler V (1976)(480p BD)[scs]` with its 54-file torrent manifest.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { Readable } from 'node:stream'
 import { parseReleaseTitle, applyIndexerMetadata } from '@/modules/anime/anitomyParse.js'
 import { judgeRelease, seasonEvidence, resolveOptionsFor } from './identity.js'
 import { identifyRelease, normalizeIdentityRequest } from './identityService.js'
 import { resolveReleaseToTarget } from './resolve.js'
 import { listingContradiction, listingRefusal, rowProof } from './pick.js'
-import { handleHttp } from '../../../../electron/src/main/seasonal/identityHttp.js'
 
 const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/identity.fixtures.json', import.meta.url), 'utf8'))
 const target = fx.target
@@ -109,28 +107,5 @@ assert.notEqual(unbound.verdict, 'match')
 // Files of another work under the same name are refused or unproven, never a match.
 const voltes = fx.manifest.files.map((file) => ({ ...file, path: file.path.replace(/Combattler V/g, 'Voltes V') }))
 assert.notEqual((await identifyRelease({ idKind: 'anilist', id: 1068, episode: 1, title: fx.selected.title, infoHash: fx.manifest.infoHash, files: voltes }, deps)).verdict, 'match')
-
-// 5. The HTTP handler: routes, the cross-origin refusal, GET and POST.
-const call = (method, url, { body = '', headers = {} } = {}) => new Promise((resolve) => {
-  const req = Readable.from(body ? [Buffer.from(body)] : [])
-  Object.assign(req, { method, url, headers })
-  const res = {
-    writableEnded: false,
-    status: 0,
-    writeHead (status) { this.status = status },
-    end (text) { this.writableEnded = true; resolve({ status: this.status, body: JSON.parse(text) }) }
-  }
-  handleHttp(req, res, async (request) => ({ verdict: 'unproven', echo: request }))
-})
-assert.equal((await call('GET', '/nope')).status, 404)
-assert.equal((await call('GET', '/identity?id=1', { headers: { origin: 'https://example.com' } })).status, 403)
-assert.equal((await call('PUT', '/identity')).status, 405)
-const got = await call('GET', '/identity?idKind=mal&id=1068&episode=1&title=x')
-assert.equal(got.status, 200)
-assert.deepEqual([got.body.echo.idKind, got.body.echo.id, got.body.echo.episode], ['mal', '1068', '1'])
-const posted = await call('POST', '/identity', { body: JSON.stringify({ idKind: 'anidb', id: 1814, episode: 2, title: 'y' }) })
-assert.equal(posted.status, 200)
-assert.equal(posted.body.echo.idKind, 'anidb')
-assert.equal((await call('POST', '/identity', { body: '{not json' })).status, 400)
 
 console.log('identity selftest: ok')

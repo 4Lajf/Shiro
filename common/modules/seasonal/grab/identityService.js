@@ -7,8 +7,8 @@
  * with the catalog's literal titles AutoGrab's target carries (`oversizeIdentityFromMedia`); the files by the delivery walk's own
  * selection (`seasonalManifestDeliverySelection`) and file verifier (`verifyBenchmarkTorrentManifest`).
  *
- * Reached over Electron IPC (`identity:identify`, answered by the main window's renderer) and, when the user turns it on in the
- * Seasonal settings (`identityApi.enabled`, off by default), a local HTTP endpoint on 127.0.0.1 (electron/src/main/seasonal/identityApi.js).
+ * A plain function for the offline tools (scripts/identity-offline.mjs). The local server that answered other apps over IPC and
+ * HTTP is deleted (owner 2026-11-03: "Delete it").
  *
  * Verdicts: `match` (the name passes and the files verify, or a proof outside the name holds), `refused` (the name or the files
  * are another work, season or episode), `unproven` (the name passes; no files were given, or they do not prove the episode).

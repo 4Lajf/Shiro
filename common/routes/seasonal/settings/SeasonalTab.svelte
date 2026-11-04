@@ -170,23 +170,6 @@
   </div>
 </SettingCard>
 
-{#if !SUPPORTS.isAndroid}
-  <SettingCard title="Identity API" description="Let other apps on this computer ask Shiru which episode a release is.">
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-identity-api"
-        checked={!!settings.seasonal.identityApi?.enabled}
-        on:change={(e) => {
-          settings.seasonal.identityApi = { ...(settings.seasonal.identityApi || {}), enabled: e.currentTarget.checked }
-          persist()
-        }}
-      />
-      <label for="seasonal-identity-api">{settings.seasonal.identityApi?.enabled ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-{/if}
-
 {#if settings.seasonal.enabled}
   <SettingCard title="Home Mode" description="Seasonal shows your airing and unwatched shows as posters. Stock keeps the normal home sections.">
     <select
