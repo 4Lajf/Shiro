@@ -49,6 +49,11 @@
   function updateIndexer (/** @type {number} */ index, /** @type {any} */ patch) {
     setIndexers((settings.seasonal.usenet.indexers || []).map((entry, i) => i === index ? { ...entry, ...patch } : entry))
   }
+  /** The built-in downloader's news-server account (`usenet.provider`). @param {Record<string, any>} patch */
+  function setProvider (patch) {
+    settings.seasonal.usenet = { ...settings.seasonal.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider, ...(settings.seasonal.usenet.provider || {}), ...patch } }
+    persist()
+  }
   function removeIndexer (/** @type {number} */ index) {
     setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
     toast('Indexer removed', { duration: 3_000 })
@@ -749,7 +754,38 @@
       </select>
     </SettingCard>
 
-    <SettingCard title="Download client" description="SABnzbd or NZBGet URL + API key. Provider credentials stay in that client.">
+    <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
+         these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
+    <SettingCard title="Usenet provider" description="The paid news-server account your NZB downloads come from. With one, Shiru downloads them itself; without, they go to SABnzbd or NZBGet below.">
+      <div class="d-flex flex-column gap-10 w-full">
+        <div class="d-flex flex-wrap align-items-center gap-5">
+          <input type="text" class="form-control bg-dark w-250 mw-full" placeholder="news.example.com" aria-label="Server" autocomplete="off"
+            value={settings.seasonal.usenet.provider?.host || ''}
+            on:change={(e) => setProvider({ host: e.currentTarget.value.trim() })} />
+          <input type="number" min="1" max="65535" class="form-control bg-dark w-100" placeholder="563" aria-label="Port"
+            value={settings.seasonal.usenet.provider?.port ?? 563}
+            on:change={(e) => setProvider({ port: Number(e.currentTarget.value) || 563 })} />
+          <div class="custom-switch fit-content ml-5">
+            <input type="checkbox" id="seasonal-usenet-tls" checked={settings.seasonal.usenet.provider?.tls !== false}
+              on:change={(e) => setProvider({ tls: e.currentTarget.checked })} />
+            <label for="seasonal-usenet-tls">Secure</label>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-5">
+          <input type="text" class="form-control bg-dark w-200 mw-full" placeholder="Username" aria-label="Username" autocomplete="off"
+            value={settings.seasonal.usenet.provider?.user || ''}
+            on:change={(e) => setProvider({ user: e.currentTarget.value.trim() })} />
+          <input type="password" class="form-control bg-dark w-200 mw-full" placeholder="Password" aria-label="Password" autocomplete="off"
+            value={settings.seasonal.usenet.provider?.pass || ''}
+            on:change={(e) => setProvider({ pass: e.currentTarget.value })} />
+          <input type="number" min="1" max="50" class="form-control bg-dark w-100" placeholder="8" aria-label="Connections"
+            value={settings.seasonal.usenet.provider?.connections ?? 8}
+            on:change={(e) => setProvider({ connections: Math.max(1, Math.min(50, Number(e.currentTarget.value) || 8)) })} />
+        </div>
+      </div>
+    </SettingCard>
+
+    <SettingCard title="Download client" description="SABnzbd or NZBGet: its address and API key. Used when no provider is set, or for releases that need repair.">
       <div class="d-flex flex-column gap-10 w-full">
         <select
           class="form-control bg-dark w-200 mw-full text-truncate"
