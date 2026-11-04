@@ -53,7 +53,8 @@ ok('a no-name 280 MiB release never outranks Erai-raws and SubsPlease', () => {
 })
 ok('the standing: known > named > no name, and SeaDex / last played still lead it', () => {
   assert.equal(groupStandingRank(row('Erai-raws', 'x', 1)), 2)
-  assert.equal(groupStandingRank(row('Commie', 'x', 1)), 2, 'fansub list')
+  assert.equal(groupStandingRank(row('Commie', 'x', 1)), 2, 'a fansub keeps the known standing')
+  assert.equal(isKnownGroup('Commie'), false, 'but is not a known group: fansubs are their own category (owner 2026-11-03)')
   assert.equal(groupStandingRank(row('VARYG', 'x', 1)), 2, 'owner list')
   assert.equal(groupStandingRank(row('Quillrip', 'x', 1)), 1, 'a named group on no list')
   for (const g of ['No Group', 'Anonymous', 'unknown', '']) assert.equal(groupStandingRank(row(g, 'x', 1)), 0, g)

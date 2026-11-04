@@ -11,9 +11,11 @@
  * applies it above the score today, and `compareSortPrelude` is meant to call the same
  * function rather than restate it.
  *
- * "Known" is the fansub list (`isFansubGroup`, refreshed at startup) plus the named simulcast
- * rippers the ladder already guarantees a slot. A group outside both is still a *name* — a
- * person or crew who stands behind the upload — and ranks above a release with none.
+ * "Known" is the named simulcast rippers the ladder already guarantees a slot plus the groups the owner named. A fansub on the
+ * fansub list (`isFansubGroup`, refreshed at startup) is not "known": fansubs are their own category (owner 2026-11-03: "treat
+ * fansubs as not known groups but just that fansubs they have their own category anyway"); it keeps the known standing, so no
+ * order moves (the coordinator's default, not owner-stated). A group outside all of these is still a *name* — a person or crew who
+ * stands behind the upload — and ranks above a release with none.
  *
  * Plain-Node loadable: `fansubTier.js` and this file import nothing that touches the app.
  */
@@ -84,10 +86,15 @@ export function isNamedRipper (group) {
   return NAMED_RIPPERS.has(foldGroupName(group))
 }
 
-/** A fansub on the list, one of the named rippers, or a group the owner named. @param {any} group */
+/** One of the named rippers or a group the owner named; a fansub is its own category, not known. @param {any} group */
 export function isKnownGroup (group) {
   if (isNoNameGroup(group)) return false
-  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group)) || isFansubGroup(String(group))
+  return isNamedRipper(group) || OWNER_KNOWN.has(foldGroupName(group))
+}
+
+/** A group on the fansub list (its own category: the Fansub label, section and score row). @param {any} group */
+export function isFansubCategory (group) {
+  return !isNoNameGroup(group) && isFansubGroup(String(group))
 }
 
 /** @type {Readonly<{ known: 2, named: 1, noName: 0 }>} */
@@ -102,7 +109,8 @@ export const GROUP_STANDING = Object.freeze({ known: 2, named: 1, noName: 0 })
 export function groupStandingRank (row) {
   const group = rowReleaseGroup(row)
   if (isNoNameGroup(group)) return GROUP_STANDING.noName
-  return isKnownGroup(group) ? GROUP_STANDING.known : GROUP_STANDING.named
+  // A fansub stands with the known groups, though it is not one (see the header).
+  return isKnownGroup(group) || isFansubCategory(group) ? GROUP_STANDING.known : GROUP_STANDING.named
 }
 
 /**

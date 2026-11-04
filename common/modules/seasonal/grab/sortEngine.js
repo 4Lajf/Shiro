@@ -603,7 +603,7 @@ export function compareIdentityPrelude (a, b, opts = {}) {
 
 /**
  * Group standing, the search modal's definition (`groupStandingRank`, knownGroup.js, the one list both read): 2 = a known group
- * (the fansub list, or a named simulcast ripper), 1 = any other named group, 0 = no name (no group, No Group, Anonymous,
+ * (a named simulcast ripper or an owner-named group) or a fansub (its own category, same standing), 1 = any other named group, 0 = no name (no group, No Group, Anonymous,
  * Unknown, none, N/A). The middle level keeps a named encoder (VARYG, a BD remuxer nobody lists) above an anonymous upload. A
  * row may state it itself: `knownGroup: true` is 2, `false` is 0. Per row, so the order it feeds stays transitive.
  *
