@@ -179,10 +179,7 @@
                 </button>
               </div>
 
-              <div class="sub-label">Step 1 — Nyaa search</div>
-              <div class="font-size-11 text-muted mb-5">
-                Queries only collect candidates. Group names in a query are search hints — the match step (below) picks from Preferred Groups.
-              </div>
+              <div class="sub-label">Searches</div>
               {#each t.queries || [] as q}
                 <div class="query-block {queryRoleClass(q)}">
                   <div class="query-meta">
@@ -351,7 +348,7 @@
                 {/if}
               {/if}
 
-              <div class="sub-label mt-8">Step 1 — Nyaa search</div>
+              <div class="sub-label mt-8">Searches</div>
               {#each t.queries || [] as q}
                 <div class="query-block {queryRoleClass(q)}">
                   <div class="query-meta">

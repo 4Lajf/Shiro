@@ -1352,7 +1352,7 @@
         <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
       {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Looking for mirrors&hellip;</p>
+        <p class='text-white-50 font-size-13'>Loading&hellip;</p>
       {:else if !mirrors.length}
         <p class='text-white-50 font-size-13'>No mirrors found.</p>
       {:else}

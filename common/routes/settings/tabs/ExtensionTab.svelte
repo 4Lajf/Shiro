@@ -129,15 +129,6 @@
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Torrent Quality' description='Resolution to look for first. Others can still appear.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.rssQuality}>
-    <option value='1080' selected>1080p</option>
-    <option value='720'>720p</option>
-    <option value='540'>540p</option>
-    <option value='480'>480p</option>
-    <option value=''>Any</option>
-  </select>
-</SettingCard>
 <SettingCard title='Click on a Release' description='What clicking a release in the torrent search does.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>

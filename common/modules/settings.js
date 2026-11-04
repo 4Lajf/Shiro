@@ -58,6 +58,8 @@ const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
   delete initialSettings.rssFeedsNew
   delete initialSettings.rssNotify
 }
+// "Torrent Quality" (rssQuality) set nothing: the modal and AutoGrab read the AutoGrab resolution (modalView.js modalResolution).
+delete initialSettings.rssQuality
 // Migrate legacy Watch Together toggle → Syncplay
 if (initialSettings.w2g && storedSettings?.syncplay == null) {
   initialSettings.syncplay = true

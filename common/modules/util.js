@@ -655,7 +655,6 @@ export const defaults = {
   hentaiBanner: false,
   rssAutoplay: true,
   rssAutofile: true,
-  rssQuality: '1080',
   systemNotify: true,
   aniNotify: 'all',
   releasesNotify: [],

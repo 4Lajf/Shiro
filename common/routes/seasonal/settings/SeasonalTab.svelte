@@ -1,12 +1,11 @@
 <script>
-  import { Eraser, ChevronUp, ChevronDown, Info } from 'lucide-svelte'
+  import { Eraser, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
-  import { SORT_FACTOR_LABELS, EDITABLE_ADVANCED_WEIGHTS, ADVANCED_WEIGHT_HELP, defaultSortEngine, weightsFromSimpleOrder } from '@/modules/seasonal/grab/sortEngine.js'
   import { COMMON, SEASONAL } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
@@ -19,16 +18,6 @@
 
   $: if (!settings.seasonal) settings.seasonal = { ...DEFAULT_SEASONAL }
   $: if (!settings.seasonal.usenet) settings.seasonal.usenet = { ...DEFAULT_SEASONAL.usenet }
-  $: if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine, weights: { ...DEFAULT_SEASONAL.sortEngine.weights }, simpleOrder: [...DEFAULT_SEASONAL.sortEngine.simpleOrder], preferredCodecs: [...DEFAULT_SEASONAL.sortEngine.preferredCodecs] }
-  // Drop legacy resolution/seeders/source/disc/web from editable order (Blu-ray-over-WEB is implicit)
-  $: if (settings.seasonal.sortEngine?.simpleOrder?.some((k) => ['resolution', 'seeders', 'source', 'disc', 'web'].includes(k))) {
-    const next = settings.seasonal.sortEngine.simpleOrder.filter((k) => SORT_FACTOR_LABELS[k])
-    for (const k of DEFAULT_SEASONAL.sortEngine.simpleOrder) {
-      if (!next.includes(k)) next.push(k)
-    }
-    settings.seasonal.sortEngine.simpleOrder = next
-    settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(next, settings.seasonal.sortEngine.weights || {})
-  }
   $: quiet = settings.seasonal.quietHours || { start: '01:00', end: '08:00' }
   $: quietEnabled = !!settings.seasonal.quietHours
 
@@ -58,23 +47,6 @@
     setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
     toast('Indexer removed', { duration: 3_000 })
   }
-  let codecInfoOpen = false
-  /** Plain names for the Advanced weight keys. */
-  const WEIGHT_LABELS = {
-    seadexBest: 'SeaDex best',
-    seadex: 'SeaDex',
-    trusted: 'Trusted upload',
-    groupHit: 'Preferred group',
-    groupMiss: 'Other group',
-    source: 'WEB-DL over WEBRip',
-    codec: 'Video codec',
-    audio: 'Audio quality',
-    fansub: 'Fansub',
-    surround: 'Surround audio',
-    sizeEfficiency: 'Smaller size',
-    deadPenalty: 'No seeders',
-    supersededPenalty: 'Older revision'
-  }
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
     settingsStore.value = {
@@ -82,13 +54,7 @@
       seasonal: {
         ...settings.seasonal,
         perShow: { ...(settings.seasonal.perShow || {}) },
-        usenet: { ...(settings.seasonal.usenet || {}) },
-        sortEngine: {
-          ...(settings.seasonal.sortEngine || DEFAULT_SEASONAL.sortEngine),
-          weights: { ...(settings.seasonal.sortEngine?.weights || DEFAULT_SEASONAL.sortEngine.weights) },
-          simpleOrder: [...(settings.seasonal.sortEngine?.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder)],
-          preferredCodecs: [...(settings.seasonal.sortEngine?.preferredCodecs || DEFAULT_SEASONAL.sortEngine.preferredCodecs)]
-        }
+        usenet: { ...(settings.seasonal.usenet || {}) }
       }
     }
     try {
@@ -530,151 +496,6 @@
       <option value="huge">Highest quality — over 1500 MB / 24-min episode</option>
       <option value="">No preference</option>
     </select>
-  </SettingCard>
-
-  <SettingCard
-    title="Torrent Sort Engine"
-    description="How search results and AutoGrab rank releases. Simple reorders priorities, Advanced edits the weights."
-  >
-    <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
-      <div class="d-flex align-items-center" style="gap: 1rem;">
-        <label class="mb-0 font-size-13 text-muted" for="sort-engine-mode">Mode</label>
-        <select
-          id="sort-engine-mode"
-          class="form-control bg-dark w-160"
-          value={settings.seasonal.sortEngine?.mode || 'simple'}
-          on:change={(e) => {
-            if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine }
-            const mode = /** @type {'simple'|'advanced'} */ (e.currentTarget.value)
-            settings.seasonal.sortEngine.mode = mode
-            if (mode === 'simple') {
-              settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(
-                settings.seasonal.sortEngine.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder,
-                settings.seasonal.sortEngine.weights || {}
-              )
-            }
-            persist()
-          }}
-        >
-          <option value="simple">Simple</option>
-          <option value="advanced">Advanced</option>
-        </select>
-      </div>
-
-      <div>
-        <div class="font-size-13 text-muted mb-5">Preferred codecs (earlier = higher priority)</div>
-        <input
-          class="form-control bg-dark w-full"
-          type="text"
-          value={(settings.seasonal.sortEngine?.preferredCodecs || ['av1', 'hevc', 'avc', 'mpeg']).join(', ')}
-          placeholder="av1, hevc, avc, mpeg"
-          on:change={(e) => {
-            if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine }
-            settings.seasonal.sortEngine.preferredCodecs = e.currentTarget.value
-              .split(',')
-              .map((g) => g.trim().toLowerCase())
-              .filter(Boolean)
-            persist()
-          }}
-        />
-        <div class="d-flex align-items-center mt-5" style="gap: 0.5rem;">
-          <div class="text-muted font-size-12">Newer codecs make smaller files.</div>
-          <button
-            type="button"
-            class="btn btn-sm btn-square bg-dark-very-light d-inline-flex align-items-center justify-content-center"
-            use:click={() => { codecInfoOpen = !codecInfoOpen }}
-            title="Codec details"
-            aria-label="Codec details"
-          >
-            <Info size="1.35rem" />
-          </button>
-        </div>
-        {#if codecInfoOpen}
-          <div class="text-muted font-size-12 mt-5 bg-dark rounded px-10 py-10">
-            Default is <strong>AV1 → HEVC → AVC</strong>. Newer codecs are more efficient, so the same episode is usually much smaller (e.g. ~400&nbsp;MB HEVC vs ~1.4&nbsp;GB AVC at 1080p). Missing tags (e.g. SubsPlease) default to AVC/AAC.
-          </div>
-        {/if}
-      </div>
-
-      {#if (settings.seasonal.sortEngine?.mode || 'simple') === 'simple'}
-        <div>
-          <div class="font-size-13 text-muted mb-5">Priority order (top = stronger weight)</div>
-          <div class="d-flex flex-column" style="gap: 0.35rem;">
-            {#each (settings.seasonal.sortEngine?.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder) as factor, i}
-              <div class="d-flex align-items-center bg-dark rounded px-10 py-5" style="gap: 0.5rem;">
-                <span class="flex-grow-1 font-size-13">{SORT_FACTOR_LABELS[factor] || factor}</span>
-                <button
-                  type="button"
-                  class="btn btn-sm bg-dark-very-light"
-                  disabled={i === 0}
-                  on:click={() => {
-                    const order = [...(settings.seasonal.sortEngine.simpleOrder || [])]
-                    const prev = order[i - 1]
-                    order[i - 1] = order[i]
-                    order[i] = prev
-                    settings.seasonal.sortEngine.simpleOrder = order
-                    settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(order, settings.seasonal.sortEngine.weights || {})
-                    persist()
-                  }}
-                >↑</button>
-                <button
-                  type="button"
-                  class="btn btn-sm bg-dark-very-light"
-                  disabled={i >= (settings.seasonal.sortEngine?.simpleOrder?.length || 1) - 1}
-                  on:click={() => {
-                    const order = [...(settings.seasonal.sortEngine.simpleOrder || [])]
-                    const next = order[i + 1]
-                    order[i + 1] = order[i]
-                    order[i] = next
-                    settings.seasonal.sortEngine.simpleOrder = order
-                    settings.seasonal.sortEngine.weights = weightsFromSimpleOrder(order, settings.seasonal.sortEngine.weights || {})
-                    persist()
-                  }}
-                >↓</button>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {:else}
-        <div class="d-flex flex-column" style="gap: 0.55rem;">
-          <div class="font-size-13 text-muted">Advanced weights (higher = stronger boost)</div>
-          <div class="text-muted font-size-12 mb-5">
-            Resolution, Blu-ray over web and seeders always count too.
-          </div>
-          {#each EDITABLE_ADVANCED_WEIGHTS as key}
-            <div class="d-flex align-items-center" style="gap: 0.75rem;">
-              <label class="mb-0 font-size-13" style="min-width: 9rem;" for="sort-w-{key}">{WEIGHT_LABELS[key] || key}</label>
-              <input
-                id="sort-w-{key}"
-                class="form-control bg-dark w-120 flex-shrink-0"
-                type="number"
-                step="1"
-                value={settings.seasonal.sortEngine?.weights?.[key] ?? DEFAULT_SEASONAL.sortEngine.weights[key]}
-                on:change={(e) => {
-                  if (!settings.seasonal.sortEngine) settings.seasonal.sortEngine = { ...DEFAULT_SEASONAL.sortEngine }
-                  if (!settings.seasonal.sortEngine.weights) settings.seasonal.sortEngine.weights = { ...DEFAULT_SEASONAL.sortEngine.weights }
-                  settings.seasonal.sortEngine.weights[key] = Number(e.currentTarget.value) || 0
-                  persist()
-                }}
-              />
-              <span class="text-muted font-size-12">{ADVANCED_WEIGHT_HELP[key] || ''}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-
-      <button
-        type="button"
-        class="btn btn-sm bg-dark-very-light fit-content"
-        use:click={() => {
-          settings.seasonal.sortEngine = defaultSortEngine()
-          persist()
-          toast.success('Defaults restored')
-        }}
-      >
-        Restore to defaults
-      </button>
-    </div>
   </SettingCard>
 
   <SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves files; empty uses Client → Download Location. Persist Files turns on when AutoGrab downloads.">

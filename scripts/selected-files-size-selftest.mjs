@@ -50,7 +50,8 @@ const settings = (patch = {}) => ({ ...DEFAULT_SEASONAL, enabled: true, autoGrab
     'Tiny encode — under 300 MB / 24-min episode', 'Highest quality — over 1500 MB / 24-min episode']) {
     assert.ok(ui.includes(label), `settings screen: ${label}`)
   }
-  assert.ok(!/GiB|MiB/.test(ui.slice(ui.indexOf('Preferred Download Size'), ui.indexOf('Torrent Sort Engine'))), 'the size setting states megabytes only')
+  assert.ok(!/GiB|MiB/.test(ui.slice(ui.indexOf('Preferred Download Size'), ui.indexOf('AutoGrab Download Location'))), 'the size setting states megabytes only')
+  assert.ok(ui.indexOf('AutoGrab Download Location') > ui.indexOf('Preferred Download Size'), 'the size card is followed by the download location')
   assert.ok(ui.includes('selected files'), 'the description says a pack is judged by its selected files')
 }
 
