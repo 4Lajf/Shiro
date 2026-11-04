@@ -32,7 +32,8 @@ if (switched) {
   const importers = []
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
-      if (name === 'node_modules' || name.startsWith('.')) continue
+      // Build output (`**/build/`, `dist/`: gitignored webpack bundles) is not source; a stale bundle names old modules.
+      if (name === 'node_modules' || name === 'build' || name === 'dist' || name.startsWith('.')) continue
       const full = join(dir, name)
       if (statSync(full).isDirectory()) walk(full)
       // The guards themselves name the finder modules to assert they are gone (this file, the UI branch's finder-moved and
