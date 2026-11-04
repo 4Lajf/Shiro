@@ -99,15 +99,15 @@
       {/if}
     </div>
     <div class='week-nav d-flex align-items-center flex-shrink-0'>
-      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Previous week' use:click={() => shiftWeek(-1)}>
+      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Previous week' use:click={() => shiftWeek(-1)}>
         <ChevronLeft size='1.8rem' />
       </button>
       <span class='week-label text-nowrap'>{weekLabel}</span>
-      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Next week' use:click={() => shiftWeek(1)}>
+      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Next week' use:click={() => shiftWeek(1)}>
         <ChevronRight size='1.8rem' />
       </button>
       <button type='button' class='form-control control pointer bg-dark-very-light text-nowrap today-btn' class:current={isThisWeek} use:click={goToThisWeek}>Today</button>
-      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' title='Refresh' use:click={refresh} disabled={loading}>
+      <button type='button' class='form-control control pointer bg-dark-very-light icon-control' aria-label='Refresh' use:click={refresh} disabled={loading}>
         {#if loading}
           <Spinner size='1.6rem' />
         {:else}
