@@ -60,13 +60,10 @@
     malTrailers = []
     full = null
     if (media?.id && (!media.trailer?.id || !media.externalLinks?.length)) {
-      // Just these two fields, from AniList itself: the app's copy may come from its fallback provider, which has neither.
-      fetch('https://graphql.anilist.co', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ query: 'query ($id: Int) { Media(id: $id, type: ANIME) { trailer { id site } externalLinks { site type url } } }', variables: { id: media.id } })
-      }).then((res) => res.ok ? res.json() : null).then((body) => {
-        if (mediaId === media.id) full = body?.data?.Media || null
+      // The page's copy may come from the fallback provider, which has neither field: the whole show through the app's AniList client
+      // (its limiter, sign-in, cache and outage fallback), as the details page loads a show missing its tags.
+      Promise.resolve(anilistClient.searchIDSingle({ id: media.id })).then((res) => {
+        if (mediaId === media.id) full = res?.data?.Media || null
       }).catch(() => {})
     }
     const id = media?.idMal
