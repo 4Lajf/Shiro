@@ -206,6 +206,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       downloads: Number.isSafeInteger(r.downloads) ? r.downloads : null,
       // The index's own scrape of nyaa's tracker; null when unknown, never 0.
       seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
+      // When the index measured that count (owner 2026-11-02: "the app should show an old count as old"); null when unknown.
+      scrapedAt: r.scrapedAt ?? null,
       // Where the index found the release (`['nyaa', 'animetosho']`).
       source: Array.isArray(r.source) ? r.source.map(String) : [],
       // Nyaa's trusted flag on the release's listing: true, false, or null when the index doesn't know.

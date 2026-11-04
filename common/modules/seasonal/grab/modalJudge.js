@@ -298,6 +298,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       title: item.title,
       link: item.kind === 'nzb' ? (item.nzbUrl || item.link || '') : normalizeTorrentId(item),
       seeders: item.seeders == null ? null : (Number(item.seeders) || 0),
+      // When the source counted them (the index's scrape); the card shows an old count as old.
+      seedersAt: item.seedersAt ?? null,
       leechers: 0,
       // What the source listed (Nyaa's completed count); null when it lists none, never an invented 0.
       downloads: item.downloads == null ? null : (Number(item.downloads) || 0),

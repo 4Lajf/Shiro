@@ -167,6 +167,16 @@ try {
     assert.ok(!/RSSManager|rssFeedsNew|getMediaForRSS\(page, perPage, url\)/.test(sectionsSrc), 'the home sections no longer read user RSS feeds')
   })
 
+  await ok('the index count carries when it was measured (owner 2026-11-02: show an old count as old); an unknown count has no time', async () => {
+    const rel = (c, extra) => ({ btih: hex(c), name: `[G] Show - 05 (${c})`, size: 100, nyaa: c.charCodeAt(0), source: ['nyaa', 'animetosho'], ...extra })
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [
+      rel('1', { seeders: 7, scrapedAt: '2026-10-01T00:00:00Z' }), rel('2', { seeders: null, scrapedAt: '2026-10-01T00:00:00Z' })] } } } } })
+    const got = await shiruSourceItems(T)
+    assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.seeders, r.seedersAt]), [['1', 7, '2026-10-01T00:00:00Z'], ['2', null, null]])
+    const rows = await judgeModalResults(got.items, { ...T, title: 'Show' }, { ...DEFAULT_SEASONAL }, {})
+    assert.equal(rows.find((r) => r.hash === hex('1'))?.seedersAt, '2026-10-01T00:00:00Z')
+  })
+
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
     const got = await shiruSourceItems(T)

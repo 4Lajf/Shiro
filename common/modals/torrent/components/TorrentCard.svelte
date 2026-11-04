@@ -502,6 +502,10 @@
   // What the card says about the row, and its labels: one function (`modalCard.js`) the web search's card renders too.
   $: facts = releaseCardFacts(result, { media, episode, type, preferredHit })
   $: ({ sectionLabel, groupName, pageUrl, packSize, seeds, seedInfo, showSeeders } = facts)
+  // The index's count with no live check after it, measured over a day ago: dimmed, its age on hover (owner 2026-11-02: "the app
+  // should show an old count as old"). An unknown count stays "Seeders unknown".
+  $: countAt = !result?.seedersCheckedAt && result?.seedersAt != null ? new Date(result.seedersAt) : null
+  $: oldCount = seeds != null && !!countAt && Number.isFinite(countAt.getTime()) && Date.now() - countAt.getTime() > 86_400_000
   $: labels = releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref })
 
   export let type = 'default'
@@ -854,7 +858,8 @@
               class:seed-ok={seedInfo.tier === 'ok'}
               class:seed-good={seedInfo.tier === 'good'}
               class:seed-button={canScrape}
-              title={canScrape ? 'Check seeders' : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
+              class:seed-old={oldCount}
+              title={oldCount ? `Seeders as of ${since(countAt)}` : canScrape ? 'Check seeders' : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
               on:click|stopPropagation={onSeederBadge}
             >
               {#if checkingSeeders}
@@ -1148,5 +1153,9 @@
       margin-left: 0 !important;
       justify-content: flex-start !important;
     }
+  }
+  /* An index count over a day old, with no live check since (its age is the hover). */
+  .seed-old {
+    opacity: 0.55;
   }
 </style>

@@ -128,6 +128,8 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
       ...(primary
         ? {
             seeders: Number.isSafeInteger(row?.seeders) ? row.seeders : null,
+            // When the index counted them: the card dims a count older than a day (`seedersAt`).
+            seedersAt: Number.isSafeInteger(row?.seeders) && row?.scrapedAt != null ? row.scrapedAt : null,
             ...(Array.isArray(row?.source) && row.source.includes('animetosho') ? { animetoshoListed: true } : {})
           }
         // Found by id only: taken after every row a host listed (`idLead` in pick.js).
