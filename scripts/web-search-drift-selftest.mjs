@@ -5,8 +5,9 @@
  * It builds the web page (web/webpack.config.cjs) into a scratch folder and reads webpack's module list, then checks, against the
  * shared modules (SHARED: common/modules/seasonal/grab, the modal's components, the AniList fields, the release-name cleaner):
  *   graph     the modules the page lists an episode with (REQUIRED) are bundled from common itself;
+ *   finder    no finder, judge or ranking module (scripts/finder-moved.json, port audit 6 G5) is bundled;
  *   hash      no bundled file outside common has the content of a shared module (whitespace ignored);
- *   name      no bundled file outside common is named like a shared module (web/src/sortEngine.js);
+ *   name      no bundled file outside common is named like a shared module (web/src/rankedModal.js);
  *   names     no web/src file declares a function or constant named like a shared export;
  *   lines     no web/src file holds a run of LINE_RUN consecutive code lines of a shared module;
  *   shell     web/src holds only the page shell (SHELL);
@@ -38,6 +39,8 @@ const SHARED = [GRAB, join(COMMON, 'modals', 'torrent', 'components'), join(COMM
 /** What the page lists an episode with: the app's /rank request, its client, the modal's mapping of the answer, the AniList fields. */
 const REQUIRED = ['rankPrefs.js', 'releaseIndexClient.js', 'rankedModal.js', 'modalView.js'].map((f) => join(GRAB, f))
   .concat([join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js')])
+/** The finder, judge and ranking modules deleted from the app (owner 2026-11-03 "Finder only in the API"): never in the page. */
+const FINDER = new Set(JSON.parse(readFileSync(join(here, 'finder-moved.json'), 'utf8')).files.map((f) => basename(f).toLowerCase()))
 /** The page shell: all web/src may hold. */
 const SHELL = ['main.js', 'App.svelte', 'ReleaseCard.svelte', 'pipeline.js', 'webSettings.js']
 
@@ -93,6 +96,7 @@ function findings ({ files, webSources, shared }) {
   const commonDir = norm(COMMON) + '/'
   const inGraph = new Set(files)
   for (const p of REQUIRED) if (!inGraph.has(norm(p))) out.push(`graph: ${rel(p)} is not bundled from common`)
+  for (const file of files) if (FINDER.has(basename(file).toLowerCase())) out.push(`finder: ${file} is bundled`)
   const byHash = new Map(shared.filter((s) => s.lines.length).map((s) => [s.hash, s.file]))
   const byName = new Map(shared.map((s) => [basename(s.file).toLowerCase(), s.file]))
   for (const file of files) {
@@ -179,10 +183,10 @@ const shared = sharedModules()
       ],
       shared
     })
-    for (const kind of ['graph', 'hash', 'name', 'names', 'lines', 'shell', 'order']) {
+    for (const kind of ['graph', 'finder', 'hash', 'name', 'names', 'lines', 'shell', 'order']) {
       if (!planted.some((f) => f.startsWith(`${kind}:`))) fail(`fault check: the ${kind} check missed a planted case`)
     }
-    if (!failed) console.log(`fault checks: ${planted.length} planted cases reported (graph, hash, name, names, lines, shell, order)`)
+    if (!failed) console.log(`fault checks: ${planted.length} planted cases reported (graph, finder, hash, name, names, lines, shell, order)`)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
