@@ -321,6 +321,8 @@ let events = null
 
 /** The connected client, or null. */
 export const releaseIndexClient = () => connected
+/** The leads the index's events brought (`createLeadStore`: the home feed reads `recent()`), or null when nothing is connected. */
+export const releaseIndexEventStore = () => events?.store || null
 
 /**
  * Share a seeder count the app measured, whatever measured it (owner 2026-11-02: "Can the app like always send the data if it has

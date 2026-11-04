@@ -106,8 +106,33 @@ export function createLeadStore ({ ttlMs = LEAD_TTL_MS, max = MAX_LEADS, now = D
       for (const [k, v] of leads) if (k.startsWith(prefix)) out.push(v.row)
       return out
     },
-    size: () => { prune(); return leads.size }
+    size: () => { prune(); return leads.size },
+    /** Every lead kept, newest first: `{ anilistId, episode, row, at }` (the home feed, releaseFeed.js). */
+    recent () {
+      prune()
+      return [...leads].reverse().map(([k, v]) => {
+        const [anilistId, episode] = k.split(':').map(Number)
+        return { anilistId, episode, row: v.row, at: v.at }
+      })
+    }
   }
+}
+
+/**
+ * The home feed's episodes (releaseFeed.js), newest upload first: one per (AniList id, episode), its newest release's name and upload time.
+ * @param {Array<{ anilistId: number, episode: number, row: { name?: string, uploaded?: string | null }, at: number }>} leads
+ * @returns {Array<{ anilistId: number, episode: number, name: string, date: Date }>}
+ */
+export function feedEpisodes (leads) {
+  const byEpisode = new Map()
+  for (const lead of Array.isArray(leads) ? leads : []) {
+    const uploaded = Date.parse(String(lead?.row?.uploaded || ''))
+    const at = Number.isFinite(uploaded) ? uploaded : Number(lead?.at) || 0
+    const key = `${lead?.anilistId}:${lead?.episode}`
+    const prior = byEpisode.get(key)
+    if (!prior || at > prior.at) byEpisode.set(key, { anilistId: lead.anilistId, episode: lead.episode, name: String(lead?.row?.name || ''), at })
+  }
+  return [...byEpisode.values()].sort((a, b) => b.at - a.at).map(({ at, ...rest }) => ({ ...rest, date: new Date(at) }))
 }
 
 const sleep = (ms, signal) => new Promise((resolve) => {

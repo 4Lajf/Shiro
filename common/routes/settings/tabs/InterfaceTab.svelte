@@ -209,25 +209,6 @@
     <button type='button' disabled={listStatus.every(option => settings.releasesNotify.includes(option[1]))} use:click={() => { settings.releasesNotify = [...settings.releasesNotify, ''] }} class='btn btn-primary mb-10 mr-10 d-flex align-items-center justify-content-center'><span>Add Status</span></button>
   </div>
 </SettingCard>
-<SettingCard title='RSS Feed' description='Notify about new RSS entries for shows with these statuses.'>
-  <div>
-    {#each settings.rssNotify as status, i}
-      <div class='input-group mb-10 w-210 mw-full'>
-        <select id='rss-notify-{i}' class='w-100 form-control mw-full bg-dark text-truncate' bind:value={settings.rssNotify[i]} >
-          <option disabled value=''>Select a status</option>
-          {#each listStatus.filter(option => !settings.rssNotify.includes(option[1]) || status === option[1]) as option}
-            <option value='{option[1]}'>{option[0]}</option>
-          {/each}
-        </select>
-        <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.rssNotify.splice(i, 1); settings.rssNotify = settings.rssNotify }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
-        </div>
-      </div>
-    {/each}
-    <button type='button' disabled={listStatus.every(option => settings.rssNotify.includes(option[1]))} use:click={() => { settings.rssNotify = [...settings.rssNotify, ''] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Status</span></button>
-  </div>
-</SettingCard>
-
 <h4 class='mb-10 font-weight-bold'>Home Screen Settings</h4>
 {#if Helper.isAuthorized()}
   <SettingCard title='Hide My Anime' description='Hide shows already on your list from the default home sections.'>
@@ -241,20 +222,6 @@
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='airing-time-one-line' bind:checked={settings.airingTimeOneLine} />
     <label for='airing-time-one-line'>{settings.airingTimeOneLine ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-<SettingCard title='RSS Feeds' description='RSS feeds of releases to show on the home screen. More than 5 may get rate limited.'>
-  <div>
-    {#each settings.rssFeedsNew as _, i}
-      <div class='input-group mb-10 w-500 mw-full'>
-        <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
-        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed URL' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
-        <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
-        </div>
-      </div>
-    {/each}
-    <button type='button' use:click={() => { settings.rssFeedsNew[settings.rssFeedsNew.length] = ['New Releases', null] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Feed</span></button>
   </div>
 </SettingCard>
 <SettingCard title='Custom Sections' description={'Create custom sections that can be added to the home screen.'}>

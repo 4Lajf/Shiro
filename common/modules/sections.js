@@ -4,7 +4,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
-import { RSSManager } from '@/modules/rss.js'
+import { getReleaseFeed, releaseFeedVersion, RELEASE_FEED_TITLE } from '@/modules/releaseFeed.js'
 import { debounce, uniqueStore } from '@/modules/util.js'
 import equal from 'fast-deep-equal/es6'
 import Helper from '@/modules/providers/helper.js'
@@ -94,8 +94,7 @@ export default class SectionsManager {
 export const sections = writable(createSections() || [])
 const updateStores = [
   { store: writable(structuredClone(settings.value.homeSections)), key: 'homeSections', canRemap: true },
-  { store: writable(structuredClone(settings.value.customSections)), key: 'customSections' },
-  { store: writable(structuredClone(settings.value.rssFeedsNew)), key: 'rssFeedsNew' }
+  { store: writable(structuredClone(settings.value.customSections)), key: 'customSections' }
 ]
 const debounceUpdate = debounce((value) => {
   let updated = false
@@ -117,31 +116,28 @@ function createSections () {
   const sectionFormat = (title) => (settings.value.homeSections.find(([t]) => t === title)?.[2] || [])
   const createSection = (section, variables = {}, staticSort) => ({ ...section, ...(section.sort && staticSort ? { sort: 'N/A' } : {}), variables: { ...variables, sort: settings.value.homeSections.find(([t]) => !staticSort && t === section.title)?.[1] ?? section.sort, ...(Array.isArray(sectionFormat(section.title)) && sectionFormat(section.title).length > 0 ? { format : sectionFormat(section.title) } : {}) } })
   return [
-    // RSS feeds
-    ...settings.value.rssFeedsNew.filter(([title, url]) => url).map(([title, url]) => {
+    // New releases: the index server's feed of episodes its judgement matched (owner 2026-11-03: "Take from the server API - remove":
+    // the user's own RSS feeds are gone). One card per episode; a click opens the episode's release search.
+    (() => {
       const section = {
-        title,
+        title: RELEASE_FEED_TITLE,
         sort: 'N/A',
         format: ['N/A'],
-        load: (page = 1, perPage = 12) => RSSManager.getMediaForRSS(page, perPage, url),
-        preview: writable(RSSManager.getMediaForRSS(1, 12, url)),
+        load: (page = 1, perPage = 12) => getReleaseFeed(page, perPage, (more) => { hasNextPage.value = more }),
+        preview: writable(getReleaseFeed(1, 12)),
         variables: { disableSearch: true },
         isRSS: true
       }
-
-      // update every 30 seconds
-      section.interval = setInterval(async () => {
-        try {
-          if (await RSSManager.getContentChanged(1, 12, url)) {
-            section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true)
-          }
-        } catch (error) {
-          debug(`Failed to update RSS feed for ${url} at the scheduled interval, this is likely a temporary connection issue:`, JSON.stringify(error))
-        }
+      // The feed fills from the index's latest.json (read every few minutes); the row is redrawn only when a new episode arrived.
+      let version = releaseFeedVersion()
+      section.interval = setInterval(() => {
+        const next = releaseFeedVersion()
+        if (next === version) return
+        version = next
+        section.preview.value = getReleaseFeed(1, 12)
       }, 30000)
-
       return section
-    }),
+    })(),
     // official episode releases section
     ...['Dubbed Releases', 'Subbed Releases', ...(settings.value.adult === 'hentai' ? ['Hentai Releases'] : [])].map((title) => {
       const type = title.includes('Subbed') ? 'Sub' : title.includes('Dubbed') ? 'Dub' : 'Hentai'
@@ -380,17 +376,3 @@ export function updateSections(updateFeeds, manifest) {
     }
   }
 }
-
-// force update RSS feed when the user adjusts a series in the FileManager.
-export async function updateRSS() {
-  for (const section of manager.sections) {
-    if (section.isRSS && !section.isSchedule) {
-      const url = settings.value.rssFeedsNew.find(([feedTitle]) => feedTitle === section.title)?.[1]
-      if (url) {
-        const loaded = RSSManager.getMediaForRSS(1, 12, url, false, true)
-        if (!section.preview.value || !equal(await resolveData(loaded), await resolveData(section.preview.value))) section.preview.value = loaded
-      }
-    }
-  }
-}
-window.addEventListener('fileEdit', async () => updateRSS)

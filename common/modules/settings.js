@@ -37,7 +37,7 @@ try {
 
 function setDefaults() {
   scopedDefaults = {
-    homeSections: [...(storedSettings.rssFeedsNew || defaults.rssFeedsNew).map(([title]) => [title, ['N/A'], ['N/A']]), ...(storedSettings.customSections || defaults.customSections).map(([title]) => [title, 'TRENDING_DESC', ['TV', 'MOVIE']]), ['Subbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Dubbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Continue Watching', 'UPDATED_TIME_DESC',  []], ['Sequels You Missed', 'POPULARITY_DESC',  []], ['Planning List', 'POPULARITY_DESC',  []], ['Popular This Season', 'N/A', ['TV', 'MOVIE']], ['Trending Now', 'N/A', ['TV', 'MOVIE']], ['All Time Popular', 'N/A', ['TV', 'MOVIE']]]
+    homeSections: [['New Releases', ['N/A'], ['N/A']], ...(storedSettings.customSections || defaults.customSections).map(([title]) => [title, 'TRENDING_DESC', ['TV', 'MOVIE']]), ['Subbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Dubbed Releases', 'N/A', ['TV', 'MOVIE', 'OVA', 'ONA']], ['Continue Watching', 'UPDATED_TIME_DESC',  []], ['Sequels You Missed', 'POPULARITY_DESC',  []], ['Planning List', 'POPULARITY_DESC',  []], ['Popular This Season', 'N/A', ['TV', 'MOVIE']], ['Trending Now', 'N/A', ['TV', 'MOVIE']], ['All Time Popular', 'N/A', ['TV', 'MOVIE']]]
   }
 }
 
@@ -49,6 +49,15 @@ sync.subscribe(value => {
 })
 
 const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
+// The home feed's "New Releases" is the index server's feed (owner 2026-11-03: "Take from the server API - remove"): the user's own
+// RSS feeds and their notification statuses are gone, a saved layout drops their rows and gains the server feed's row first.
+{
+  const feedTitles = new Set((initialSettings.rssFeedsNew || []).map(([title]) => title).filter((title) => title !== 'New Releases'))
+  const kept = (initialSettings.homeSections || []).filter(([title]) => !feedTitles.has(title))
+  initialSettings.homeSections = kept.some(([title]) => title === 'New Releases') ? kept : [['New Releases', ['N/A'], ['N/A']], ...kept]
+  delete initialSettings.rssFeedsNew
+  delete initialSettings.rssNotify
+}
 // Migrate legacy Watch Together toggle → Syncplay
 if (initialSettings.w2g && storedSettings?.syncplay == null) {
   initialSettings.syncplay = true

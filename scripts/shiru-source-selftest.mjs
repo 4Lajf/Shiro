@@ -148,6 +148,25 @@ try {
     assert.deepEqual(sortModalResults([], 'best', true, '', null, null, {}).privateResults, [])
   })
 
+  await ok('home feed (owner 2026-11-03: "Take from the server API - remove"): the server\'s events, one card per episode, newest first; no RSS search left', async () => {
+    const { createLeadStore, eventLead, feedEpisodes } = await import('../common/modules/seasonal/grab/releaseIndexEvents.js')
+    let now = 1000
+    const store = createLeadStore({ now: () => now })
+    const event = (id, ep, c, uploaded) => ({ anilistId: id, episode: ep, release: { btih: hex(c), name: `[G${c}] Show ${id} - ${ep}`, nyaa: 5, uploaded } })
+    store.add(eventLead(event(1, 3, 'a', '2026-11-03T10:00:00Z')))
+    now = 2000
+    store.add(eventLead(event(2, 7, 'b', '2026-11-03T12:00:00Z')))
+    store.add(eventLead(event(1, 3, 'c', '2026-11-03T11:00:00Z')))
+    assert.deepEqual(store.recent().map((r) => [r.anilistId, r.episode, r.row.btih[0]]), [[1, 3, 'c'], [2, 7, 'b'], [1, 3, 'a']], 'newest kept first')
+    const episodes = feedEpisodes(store.recent())
+    assert.deepEqual(episodes.map((e) => [e.anilistId, e.episode, e.name]), [[2, 7, '[Gb] Show 2 - 7'], [1, 3, '[Gc] Show 1 - 3']], 'one card per episode, by upload time')
+    const fs = await import('node:fs')
+    assert.match(fs.readFileSync(new URL('../common/modules/releaseFeed.js', import.meta.url), 'utf8'), /RELEASE_FEED_TITLE = 'New Releases'/)
+    assert.equal(fs.existsSync(new URL('../common/modules/rss.js', import.meta.url)), false, 'the RSS module is gone')
+    const sectionsSrc = fs.readFileSync(new URL('../common/modules/sections.js', import.meta.url), 'utf8')
+    assert.ok(!/RSSManager|rssFeedsNew|getMediaForRSS\(page, perPage, url\)/.test(sectionsSrc), 'the home sections no longer read user RSS feeds')
+  })
+
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
     const got = await shiruSourceItems(T)
