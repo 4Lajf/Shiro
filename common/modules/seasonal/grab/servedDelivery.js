@@ -43,7 +43,8 @@ function dangerousIn (files, extra = null) {
  *   (`releaseIndexSearchRows(target, { primary: true })`); `prefs`: `groupPreferencesFor(target, settings)`; `excludeHashes`: the
  *   releases this viewer already tried (the run ledger's seen hashes).
  * @returns {{ decision: 'take', item: any, handoff: any, selectedFiles: Array<{ index: number, path: string | null }>, group: string | null,
- *   matchedEpisode: number | null } | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
+ *   matchedEpisode: number | null, episodesCovered: number | null, releaseLine: import('./releaseLine.js').ReleaseLine | null }
+ *   | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
  */
 export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [] }) {
   if (!answer || typeof answer !== 'object') return { decision: 'rank', reason: 'no_served_answer' }
@@ -100,8 +101,23 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     handoff: answer.handoff || null,
     selectedFiles,
     group,
-    matchedEpisode: Number.isFinite(Number(answer.pick?.winner?.matchedEpisode)) ? Number(answer.pick.winner.matchedEpisode) : null
+    matchedEpisode: Number.isFinite(Number(answer.pick?.winner?.matchedEpisode)) ? Number(answer.pick.winner.matchedEpisode) : null,
+    episodesCovered: null,
+    // The line the server took it in (answer-verdict.mjs: `releaseLineOf` over the episodes the release covers, as client.js
+    // remembered it before the port): a torrent's only; the usenet delivery's answer serves none.
+    releaseLine: delivered.via === 'usenet' ? null : servedLineOf(answer.releaseLine)
   }
+}
+
+/**
+ * A served `releaseLine` ({ resolution, bytesPerEpisode }) with only well-formed facts kept, or null when it states none.
+ * @param {any} line @returns {import('./releaseLine.js').ReleaseLine | null}
+ */
+function servedLineOf (line) {
+  const resolution = typeof line?.resolution === 'string' && /^\d{3,4}p?$/i.test(line.resolution.trim()) ? line.resolution.trim() : null
+  const bytes = Number(line?.bytesPerEpisode)
+  const out = { ...(resolution ? { resolution } : {}), ...(Number.isFinite(bytes) && bytes > 0 ? { bytesPerEpisode: Math.round(bytes) } : {}) }
+  return Object.keys(out).length ? out : null
 }
 
 /** Every row of a `RankResponse`'s sections (Private apart), once by key. @param {any} body */
@@ -145,7 +161,8 @@ export function itemOfRankRow (row) {
  * @param {{ body: any, answer?: any, rows?: any[] }} o `body`: the RankResponse; `answer`: the served answer (`answer(target)`);
  *   `rows`: `releaseIndexSearchRows(target, { primary: true })`
  * @returns {{ decision: 'take', item: any, handoff: any, selectedFiles: Array<{ index: number, path: string | null }>, group: string | null,
- *   matchedEpisode: number | null } | { decision: 'refuse', reason: string, detail?: any }}
+ *   matchedEpisode: number | null, episodesCovered: number | null, releaseLine: import('./releaseLine.js').ReleaseLine | null }
+ *   | { decision: 'refuse', reason: string, detail?: any }}
  */
 export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
   const pick = body?.pick || null
@@ -193,7 +210,12 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     handoff: servedSame ? answer.handoff || null : null,
     selectedFiles,
     group: row?.group || item.releaseGroup || (servedSame ? answer.group ?? answer.pick?.winner?.group ?? null : null),
-    matchedEpisode: servedSame && Number.isFinite(matched) ? matched : null
+    matchedEpisode: servedSame && Number.isFinite(matched) ? matched : null,
+    // The episodes the release covers as its /rank row states them (the server's `modalPackSpan`: the stated range, an unranged
+    // batch's episode count, else 1), for the size per episode AutoGrab's continuity remembers. The item found in the served rows
+    // does not carry it, so it is passed beside the item.
+    episodesCovered: Number(row?.episodesCovered) > 0 ? Number(row.episodesCovered) : null,
+    releaseLine: servedSame ? servedLineOf(answer.releaseLine) : null
   }
 }
 
