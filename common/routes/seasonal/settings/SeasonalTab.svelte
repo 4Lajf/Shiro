@@ -47,6 +47,21 @@
     setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
     toast('Indexer removed', { duration: 3_000 })
   }
+  /** The Trusted Releases list. A group is trusted by the name in the release alone (owner 2026-11-04 asked whether adding one warns
+   * that anyone can upload under it): each change that adds a name says so once. @param {string} text */
+  function setTrustedGroups (text) {
+    const before = new Set((settings.seasonal.trustedGroups || []).map((g) => g.toLowerCase()))
+    const list = text.split(',').map((g) => g.trim()).filter(Boolean)
+    const added = list.filter((g) => !before.has(g.toLowerCase()))
+    settings.seasonal.trustedGroups = list
+    persist()
+    if (added.length) {
+      toast(added.length === 1 ? `${added[0]} is trusted by name` : `${added.length} groups are trusted by name`, {
+        description: 'Anyone can upload under that name. Safety checks still run.',
+        duration: 5_000
+      })
+    }
+  }
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
     settingsStore.value = {
@@ -406,7 +421,7 @@
 
   <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, plus the groups the user
        adds by name ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on both. -->
-  <SettingCard title="Trusted Releases" description="Nyaa's trusted uploaders, plus the groups you add here. A group is matched by the name in the release, not by a Nyaa account, and still goes through every safety check. Untrusted Downloads sets when AutoGrab takes the rest.">
+  <SettingCard title="Trusted Releases" description="Nyaa's trusted uploaders, plus the groups you add here. A group is matched only by the name in the release, so anyone can upload under it; safety checks still run. Untrusted Downloads sets when AutoGrab takes the rest.">
     <div class="d-flex flex-column gap-10 w-full">
       <input
         class="form-control bg-dark w-md-400 w-full"
@@ -415,13 +430,7 @@
         aria-label="Trusted groups"
         value={(settings.seasonal.trustedGroups || []).join(', ')}
         placeholder="Trusted groups, e.g. ASW, Judas"
-        on:change={(e) => {
-          settings.seasonal.trustedGroups = e.currentTarget.value
-            .split(',')
-            .map((g) => g.trim())
-            .filter(Boolean)
-          persist()
-        }}
+        on:change={(e) => setTrustedGroups(e.currentTarget.value)}
       />
       <div class="d-flex align-items-center gap-10">
         <label class="mb-0 text-nowrap" for="seasonal-allow-untrusted">Untrusted Downloads</label>
