@@ -386,21 +386,10 @@ contextBridge.exposeInMainWorld('electron', {
 })
 
 contextBridge.exposeInMainWorld('seasonal', {
-  getStatus: () => ipcRenderer.invoke('seasonal:getStatus'),
   getQueue: () => ipcRenderer.invoke('seasonal:getQueue'),
-  getLedger: () => ipcRenderer.invoke('seasonal:getLedger'),
-  searchNyaa: (query, opts) => ipcRenderer.invoke('seasonal:searchNyaa', query, opts),
-  searchAnimetosho: (opts) => ipcRenderer.invoke('seasonal:searchAnimetosho', opts),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),
   downloadNzbDirect: (opts) => ipcRenderer.invoke('seasonal:downloadNzbDirect', opts),
-  nzbManifest: (opts) => ipcRenderer.invoke('seasonal:nzbManifest', opts),
-  toshoMirrors: (url) => ipcRenderer.invoke('seasonal:toshoMirrors', url),
-  toshoByHash: (hashes) => ipcRenderer.invoke('seasonal:toshoByHash', hashes),
-  toshoHashRecord: (url) => ipcRenderer.invoke('seasonal:toshoHashRecord', url),
-  toshoFind: (opts) => ipcRenderer.invoke('seasonal:toshoFind', opts),
-  nyaaExists: (url) => ipcRenderer.invoke('seasonal:nyaaExists', url),
   ledgerFlags: (opts) => ipcRenderer.invoke('seasonal:ledgerFlags', opts),
-  possiblyInaccurate: (opts) => ipcRenderer.invoke('seasonal:possiblyInaccurate', opts),
   markSeen: (item) => ipcRenderer.invoke('seasonal:markSeen', item),
   upsertGrab: (event) => ipcRenderer.invoke('seasonal:upsertGrab', event),
   dismissGrab: (opts) => ipcRenderer.invoke('seasonal:dismissGrab', opts),

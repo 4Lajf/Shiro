@@ -42,6 +42,8 @@ export function modalRowOf (row, { episode = null } = {}) {
     nzb: row?.nzb && typeof row.nzb === 'object' ? row.nzb : null,
     pageUrl: str(row?.pageUrl),
     toshoUrl: str(row?.toshoUrl),
+    // The Mirrors dialog lists these as served; the app looks no mirror up itself (port audit 6 G3).
+    mirrors: Array.isArray(row?.mirrors) ? row.mirrors.filter((m) => m && typeof m.url === 'string') : [],
     host: str(row?.host),
     // Unknown values are null: the card shows "–" for them, never 0.
     size: Number(row?.size) > 0 ? Number(row.size) : null,

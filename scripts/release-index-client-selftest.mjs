@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows, releaseIndexFacts } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { releaseIndexProofs } from '../common/modules/seasonal/grab/releaseIndexProof.js'
-import { indexExistenceStandIn, RELEASE_INDEX_EXISTENCE_FRESH_MS } from '../common/modules/seasonal/grab/verifiedSelection.js'
 import { mergeSeederChecks, applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
 const hex = (c) => c.repeat(40)
@@ -230,23 +229,10 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(client4.status(T), 'outage')
 }
 
-// 5. The index's existence check stands in only when nyaa cannot answer, only for a recent "present", never over nyaa's verdict.
+// 5. Existence is the server's (port audit 6 G3): the app checks no listing itself, and its main process has no channel for it.
 {
-  const now = Date.parse('2026-11-01T12:00:00Z')
-  const unknown = { verdict: 'unknown', error: 'timeout' }
-  const fresh = { status: 'present', checkedAt: new Date(now - 3600000).toISOString() }
-  const stood = indexExistenceStandIn(unknown, fresh, now)
-  assert.deepEqual(stood, { verdict: 'exists', vouchedBy: 'release-index', checkedAt: fresh.checkedAt, nyaa: unknown })
-  assert.equal(indexExistenceStandIn(unknown, { status: 'present', checkedAt: new Date(now - RELEASE_INDEX_EXISTENCE_FRESH_MS - 1).toISOString() }, now), unknown, 'a stale check does not')
-  assert.equal(indexExistenceStandIn(unknown, { status: 'deleted', checkedAt: fresh.checkedAt }, now), unknown)
-  assert.equal(indexExistenceStandIn(unknown, null, now), unknown)
-  assert.equal(indexExistenceStandIn(unknown, { status: 'present', checkedAt: new Date(now + 3600000).toISOString() }, now), unknown, 'a check from the future does not')
-  for (const verdict of ['exists', 'deleted', 'unlisted']) {
-    const r = { verdict }
-    assert.equal(indexExistenceStandIn(r, fresh, now), r, `nyaa's ${verdict} stands`)
-  }
-  const walk = readFileSync(new URL('../common/modules/seasonal/grab/verifiedSelection.js', import.meta.url), 'utf8')
-  assert.match(walk, /existence = await existenceOf\(confirmExists, result\.item, target\)/, 'the torrent walk passes its target')
+  const ipc = readFileSync(new URL('../electron/src/main/seasonal/ipc.js', import.meta.url), 'utf8')
+  for (const channel of ['nyaaExists', 'toshoHashRecord', 'toshoFind', 'toshoMirrors']) assert.doesNotMatch(ipc, new RegExp(`seasonal:${channel}`), `no ${channel} channel`)
 }
 
 // 6. The modal's counts: the user's own check or a shared one, the more recent wins; a listing's own count above zero stands.
@@ -269,13 +255,13 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
 }
 
-// 7. App start connects it from the setting; the built-in Shiru source waits for its answer and falls back only without rows.
+// 7. App start connects it from the setting; the built-in Shiru source waits for its answer and has no fallback.
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
   assert.match(client, /connectReleaseIndex\(\{ url: appSettings\.value\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent \}\)/)
   const source = readFileSync(new URL('../common/modules/extensions/shiruSource.js', import.meta.url), 'utf8')
-  assert.ok(source.indexOf('await client.prefetch(target)') < source.indexOf('await fallbackItems(target)'), 'the index is asked before the fallback')
-  assert.match(source, /if \(rows\.length\) \{/, 'rows from the index end the search')
+  assert.match(source, /await client\.prefetch\(target\)/, 'the built-in source waits for the index')
+  assert.doesNotMatch(source, /SEASONAL\.|searchNyaa|searchAnimetosho|fallbackItems/, 'and searches nothing of its own (port audit 6 G4)')
 }
 
 // 8. Episode titles are the server's (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests"):

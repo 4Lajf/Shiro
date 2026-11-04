@@ -15,7 +15,6 @@
   import { status } from '@/modules/networking.js'
   import { TORRENT } from '@/modules/bridge.js'
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
-  import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { getTorrentResults } from '@/modules/extensions/handler.js'
   import { getId, getHash } from '@/modules/anime/animehash.js'
@@ -622,75 +621,6 @@
     else toast.success('Group reset')
   }
 
-  /**
-   * The AniDB episode id for what is being searched.
-   *
-   * AnimeTosho indexes by it, and `?eid=` is filtered to exactly one episode — so it
-   * finds releases the 75-row search never returns. Resolved lazily and cached per
-   * search, because it costs an ani.zip lookup and most searches never need it.
-   */
-  let anidbEid = null
-  let anidbEidFor = ''
-  async function resolveAnidbEid () {
-    const key = searchFoldKey
-    if (anidbEidFor === key) return anidbEid
-    anidbEidFor = key
-    anidbEid = null
-    try {
-      const mappings = await getAniMappings(search?.media?.id)
-      anidbEid = anidbEidFromMappings(mappings, search?.episode) ?? null
-    } catch (e) {
-      debug('anidb eid lookup failed', e)
-    }
-    return anidbEid
-  }
-
-  /**
-   * Ask AnimeTosho about one specific release, on request.
-   *
-   * The automatic pass is bounded to a dozen rows and both indexes cap at 75, so a
-   * release AnimeTosho holds can be missing from the merge *and* from the enrichment.
-   * This is the manual escape hatch for a row the user cares about: exact by info hash
-   * where possible, otherwise by episode id, which returns everything AnimeTosho has for
-   * that episode including the mirrors the flat search omits.
-   * @param {any} result
-   */
-  /**
-   * Ask AnimeTosho about this one release: its listing and mirrors, written onto the row. The list's enrichment pass is
-   * bounded and AnimeTosho's search caps at 75 rows, so a release it holds can be absent from both. Returns the row found,
-   * or null. Quiet: the Mirrors dialog says what it found.
-   * @param {any} result
-   */
-  async function findLinks (result) {
-    const eid = await resolveAnidbEid()
-    let res
-    try {
-      res = await SEASONAL.toshoFind({ hash: result.hash, eid, title: result.title })
-    } catch (e) {
-      debug('toshoFind failed', e)
-      res = null
-    }
-    if (!res?.ok || !res.row) return null
-    const row = res.row
-    if (rankMode) {
-      // A served row is written in place (it stays where it is listed).
-      for (const r of scrapePool()) {
-        if ((r.hash && r.hash === result.hash) || r.title === result.title) Object.assign(r, { toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors })
-      }
-      rowsTouched++
-      return row
-    }
-    results.update((state) => ({
-      ...state,
-      torrents: (state.torrents || []).map((r) => (
-        (r.hash && r.hash === result.hash) || r.title === result.title
-          ? { ...r, toshoUrl: row.toshoUrl || r.toshoUrl, nzbUrl: r.nzbUrl || row.nzbUrl, mirrors: row.mirrors }
-          : r
-      ))
-    }))
-    return row
-  }
-
   /** @param {import('../../../../extensions').TorrentResult} result */
   function play (result) {
     if (result?.usenetUnconfigured || (result?.kind === 'nzb' && !$settings.seasonal?.usenet?.enabled)) {
@@ -850,49 +780,18 @@
   /** Set when a Usenet result could not be downloaded by any configured route. */
   let directFailure = null
 
-  /** Release whose third-party mirrors are being shown, plus the fetched links. */
+  /** Release whose third-party mirrors are being shown, and its links. */
   let mirrorFor = null
   let mirrors = []
-  let mirrorsLoading = false
 
   /**
-   * Mirror links live on the AnimeTosho listing page, not in its API, so they cost one
-   * page fetch per release — far too much to do while building the list. Fetched here,
-   * when the user asks for them.
+   * The release's mirrors as the server lists them on its row (port audit 6 G3: the app looks nothing up itself). A row with
+   * none still offers its listing page, where the host lists them.
    * @param {any} result
    */
-  async function openMirrors (result) {
+  function openMirrors (result) {
     mirrorFor = result
-    // Rows that came from the episode endpoint already carry their mirrors — no fetch.
-    if (result.mirrors?.length) {
-      mirrors = result.mirrors
-      mirrorsLoading = false
-      return
-    }
-    mirrors = []
-    mirrorsLoading = true
-    try {
-      // Nothing known about this release yet: look it up first (what FIND LINKS used to do as a separate step).
-      let toshoUrl = result.toshoUrl
-      if (!toshoUrl) {
-        const row = await findLinks(result)
-        if (mirrorFor !== result) return
-        if (row?.mirrors?.length) {
-          mirrors = row.mirrors
-          return
-        }
-        toshoUrl = row?.toshoUrl
-        if (row?.toshoUrl) mirrorFor = { ...result, toshoUrl: row.toshoUrl }
-      }
-      if (!toshoUrl) return
-      const res = await SEASONAL.toshoMirrors(toshoUrl)
-      if (mirrorFor?.hash === result.hash || mirrorFor === result) mirrors = res?.mirrors || []
-    } catch (e) {
-      debug('mirror fetch failed', e)
-      mirrors = []
-    } finally {
-      mirrorsLoading = false
-    }
+    mirrors = Array.isArray(result?.mirrors) ? result.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))) : []
   }
 
   /**
@@ -1225,9 +1124,7 @@
         </div>
         <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
-      {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Loading&hellip;</p>
-      {:else if !mirrors.length}
+      {#if !mirrors.length}
         <p class='text-white-50 font-size-13'>No mirrors found.</p>
       {:else}
         <div class='mirror-list'>

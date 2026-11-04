@@ -1,13 +1,7 @@
 /**
  * Wiring check for the seasonal IPC surface.
  *
- * Loads the real `ipc.js` against a stub `electron` module, registers its handlers, and
- * invokes every provider handler with the network answering 404. Each one must come back
- * with that transport error, not with a ReferenceError: a handler that calls a provider
- * it never imported fails exactly the same way in the packaged app, and its `catch`
- * hides the cause behind `{ ok: false }`. A provider once shipped like that.
- *
- * It also checks that every channel the preload bridge invokes has a handler here.
+ * Loads the real `ipc.js` against a stub `electron` module and registers its handlers. It checks that every channel the preload bridge invokes has a handler here.
  *
  * Run: node --experimental-default-type=module electron/src/main/seasonal/ipc.selftest.mjs
  */
@@ -73,46 +67,24 @@ try {
   // Every channel the renderer can invoke must be registered.
   const preload = readFileSync(join(here, '..', '..', 'preload', 'preload.js'), 'utf8')
   const invoked = [...preload.matchAll(/ipcRenderer\.invoke\('(seasonal:[^']+)'/g)].map(m => m[1])
-  assert.ok(invoked.length > 10, 'preload seasonal channels were found')
+  assert.ok(invoked.length > 5, 'preload seasonal channels were found')
   const missing = invoked.filter(channel => !electron.handlers.has(channel))
   assert.deepEqual(missing, [], 'preload invokes channels with no handler')
 
-  /** Provider handlers with arguments that reach the network. */
-  const calls = {
-    'seasonal:searchNyaa': ['Frieren', {}],
-    'seasonal:searchAnimetosho': [{ eid: 271296 }],
-    'seasonal:toshoMirrors': ['https://animetosho.org/view/selftest'],
-    'seasonal:toshoByHash': [['0123456789abcdef0123456789abcdef01234567']],
-    'seasonal:toshoHashRecord': ['https://feed.animetosho.net/json?show=torrent&hash=0123456789abcdef0123456789abcdef01234567'],
-    'seasonal:nyaaExists': ['https://nyaa.si/view/1']
+  // The app searches nothing and checks no listing itself (owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder
+  // only in the API"): the main process has no search, existence, Anime Tosho or ledger-dump channel left.
+  for (const channel of ['seasonal:searchNyaa', 'seasonal:searchAnimetosho', 'seasonal:nyaaExists', 'seasonal:toshoFind', 'seasonal:nzbManifest',
+    'seasonal:toshoByHash', 'seasonal:toshoHashRecord', 'seasonal:toshoMirrors', 'seasonal:possiblyInaccurate', 'seasonal:getStatus', 'seasonal:getLedger']) {
+    assert.equal(electron.handlers.has(channel), false, `the removed ${channel} channel stays unregistered`)
+    assert.ok(!invoked.includes(channel), `the preload no longer invokes ${channel}`)
   }
-  for (const [channel, args] of Object.entries(calls)) {
-    const handler = electron.handlers.get(channel)
-    assert.ok(handler, `${channel} is registered`)
-    let result
-    try {
-      result = await handler({}, ...args)
-    } catch (error) {
-      result = { thrown: error }
-    }
-    const message = String(result?.thrown?.message || result?.error || '')
-    assert.doesNotMatch(message, /is not defined|ReferenceError|is not a function/, `${channel} handler is wired: ${message}`)
-    assert.ok(!result?.thrown, `${channel} handler resolves instead of throwing`)
-  }
-
-  // Anime Tosho by episode id and the deletion check reach their hosts through electron.net too.
-  assert.ok(electron.requests.some(url => url.startsWith('https://feed.animetosho.net/json/v1/episodes/271296')), 'the episode-id route requested its host')
-  const exists = await electron.handlers.get('seasonal:nyaaExists')({}, 'https://nyaa.si/view/1')
-  assert.deepEqual(exists, { ok: true, status: 404, error: null }, 'the deletion check reports the status nyaa answered')
 
   // The dropped extended sources (TsukiHime, Torrentio) and the app's own searches (owner 2026-11-02) are gone the same way.
   for (const channel of ['seasonal:searchTorrentio', 'seasonal:searchTsukihime', 'seasonal:searchNyaaTop', 'seasonal:searchNyaaFirstHit', 'seasonal:fetchNyaaRss', 'seasonal:newznabCaps', 'seasonal:searchNewznab']) {
     assert.equal(electron.handlers.has(channel), false, `the removed ${channel} channel stays unregistered`)
   }
-  assert.ok(!electron.requests.some(url => /torrentio|tsukihime/i.test(url)), 'nothing asks TsukiHime or Torrentio')
   // Tokyo Toshokan is no longer a source: nothing may register or invoke its channel.
   assert.equal(electron.handlers.has('seasonal:searchTokyoTosho'), false, 'the removed Tokyo Toshokan channel stays unregistered')
-  assert.ok(!electron.requests.some(url => /tokyotosho/i.test(url)), 'nothing asks Tokyo Toshokan')
 
   console.log(`ipc selftest ok (${electron.handlers.size} handlers, ${invoked.length} preload channels)`)
 } finally {

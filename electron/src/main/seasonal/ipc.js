@@ -1,6 +1,4 @@
 import { ipcMain } from 'electron'
-import { searchNyaa, nyaaViewStatus } from './nyaa.js'
-import { searchAnimetoshoByEid, fetchAnimetoshoMirrors, fetchAnimetoshoByHash, fetchAnimetoshoHashRecord, findAnimetoshoRelease } from './animetosho.js'
 import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
@@ -9,7 +7,6 @@ import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
   loadLedger,
   getGrabs,
-  getLedgerSnapshot,
   isSeenHash,
   isClaimed,
   getGrab,
@@ -21,7 +18,6 @@ import {
   isDeclined,
   pruneGrabsByProgress
 } from './ledger.js'
-import { sanitizePossiblyInaccurate } from '../../../../common/modules/seasonal/grab/possiblyInaccurate.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:ipc')
 
@@ -31,48 +27,7 @@ const debug = Debug('ui:seasonal:ipc')
 export function registerSeasonalIpc (appCtx) {
   loadLedger()
 
-  ipcMain.handle('seasonal:getStatus', () => ({
-    running: !!appCtx?.seasonal?.running,
-    lastPollAt: appCtx?.seasonal?.lastPollAt || null,
-    nextPollAt: appCtx?.seasonal?.nextPollAt || null,
-    quiet: !!appCtx?.seasonal?.quiet,
-    queueSize: getGrabs().length
-  }))
-
   ipcMain.handle('seasonal:getQueue', () => getGrabs().slice(0, 100))
-
-  ipcMain.handle('seasonal:getLedger', () => getLedgerSnapshot())
-
-  ipcMain.handle('seasonal:searchNyaa', async (_e, query, opts = {}) => {
-    try {
-      return { ok: true, items: await searchNyaa(query, opts) }
-    } catch (error) {
-      debug('search failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
-  ipcMain.handle('seasonal:searchAnimetosho', async (_e, opts = {}) => {
-    try {
-      // Anime Tosho NEW by AniDB episode id: the built-in Shiru source's fallback (shiruSource.js). Its rows are candidates
-      // (AT's AniDB tagging is imperfect), never proof.
-      return { ok: true, items: await searchAnimetoshoByEid(opts.eid, { deadlineAt: opts.deadlineAt }) }
-    } catch (error) {
-      debug('animetosho failed', error)
-      return { ok: false, error: error?.message || String(error), items: [] }
-    }
-  })
-
-  // Deletion safety: the status nyaa answers for one canonical view URL. Never throws; a
-  // missing status reads as "cannot confirm", which fails the delivery closed.
-  ipcMain.handle('seasonal:nyaaExists', async (_e, url) => {
-    try {
-      return await nyaaViewStatus(String(url || ''))
-    } catch (error) {
-      debug('nyaaExists failed', error)
-      return { ok: false, status: null, error: error?.message || String(error) }
-    }
-  })
 
   ipcMain.handle('seasonal:enqueueNzb', async (_e, opts = {}) => {
     try {
@@ -149,70 +104,6 @@ export function registerSeasonalIpc (appCtx) {
     }
   })
 
-  ipcMain.handle('seasonal:toshoFind', async (_e, opts = {}) => {
-    try {
-      const row = await findAnimetoshoRelease(opts)
-      if (!row) return { ok: false, reason: 'not_found' }
-      // Mirrors come inline from the episode endpoint; scrape the listing only when the
-      // row arrived from an endpoint that does not carry them.
-      const mirrors = row.mirrors?.length
-        ? row.mirrors
-        : (row.toshoUrl ? await fetchAnimetoshoMirrors(row.toshoUrl) : [])
-      return { ok: true, row: { ...row, mirrors } }
-    } catch (error) {
-      debug('toshoFind failed', error)
-      return { ok: false, reason: 'error', error: error?.message || String(error) }
-    }
-  })
-
-  /**
-   * An NZB's manifest (nzbManifest.js): every posted file's name and decoded size, PAR2 and archive sets apart. AutoGrab's NZB
-   * screen proves and selects a Usenet post by these files before anything downloads. `{ ok: false }` when the NZB cannot be read.
-   */
-  ipcMain.handle('seasonal:nzbManifest', async (_e, opts = {}) => {
-    try {
-      if (!opts.nzbUrl) return { ok: false, error: 'missing nzb url' }
-      const manifest = nzbManifestFromXml(await fetchNzbContent(opts.nzbUrl, opts.apikey, opts.indexer), opts.name)
-      return manifest ? { ok: true, manifest } : { ok: false, error: 'The NZB holds no files.' }
-    } catch (error) {
-      debug('nzbManifest failed', error)
-      return { ok: false, error: error?.message || String(error) }
-    }
-  })
-
-  ipcMain.handle('seasonal:toshoByHash', async (_e, hashes) => {
-    try {
-      // Matches the renderer's own ceiling; a lower cap here would silently drop the
-      // SeaDex rows it deliberately added on top of the ranked ones.
-      const list = (Array.isArray(hashes) ? hashes : [hashes]).filter(Boolean).slice(0, 12)
-      const rows = await Promise.all(list.map((h) => fetchAnimetoshoByHash(h)))
-      return { ok: true, rows: rows.filter(Boolean) }
-    } catch (error) {
-      debug('toshoByHash failed', error)
-      return { ok: false, rows: [] }
-    }
-  })
-
-  // Deletion safety for a torrent with no nyaa listing of its own: Anime Tosho's raw record of its
-  // hash. Never throws; no answer reads as "cannot confirm", which fails the delivery closed.
-  ipcMain.handle('seasonal:toshoHashRecord', async (_e, url) => {
-    try {
-      return await fetchAnimetoshoHashRecord(String(url || ''))
-    } catch (error) {
-      debug('toshoHashRecord failed', error)
-      return { status: null, error: error?.message || String(error) }
-    }
-  })
-
-  ipcMain.handle('seasonal:toshoMirrors', async (_e, url) => {
-    try {
-      return { ok: true, mirrors: await fetchAnimetoshoMirrors(url) }
-    } catch (error) {
-      debug('toshoMirrors failed', error)
-      return { ok: false, mirrors: [], error: error?.message || String(error) }
-    }
-  })
-
   ipcMain.handle('seasonal:ledgerFlags', (_e, { infoHash, anilistId, episode } = {}) => {
     const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
     return {
@@ -224,13 +115,6 @@ export function registerSeasonalIpc (appCtx) {
       grabReason: grab?.reason || null,
       deadRetries: Number(grab?.deadRetries) || 0
     }
-  })
-
-  // What AutoGrab's last walk for this episode refused only for lack of proof (the torrent modal's
-  // "Possibly inaccurate" section).
-  ipcMain.handle('seasonal:possiblyInaccurate', (_e, { anilistId, episode } = {}) => {
-    const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
-    return sanitizePossiblyInaccurate(grab?.possiblyInaccurate)
   })
 
   ipcMain.handle('seasonal:markSeen', (_e, item) => {

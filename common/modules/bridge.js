@@ -114,24 +114,10 @@ const electronDefaults = {
   getYouTube: async () => 'https://www.youtube-nocookie.com'
 }
 const seasonalDefaults = {
-  getStatus: async () => ({ running: false, lastPollAt: null, nextPollAt: null, quiet: false, queueSize: 0 }),
   getQueue: async () => [],
-  getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: {} }),
-  searchNyaa: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
-  searchAnimetosho: async () => ({ ok: false, items: [], error: 'seasonal IPC unavailable' }),
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
-  // No manifest: the NZB screen falls back to Anime Tosho's file list of the torrent the post mirrors.
-  nzbManifest: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
-  toshoMirrors: async () => ({ ok: false, mirrors: [] }),
-  toshoByHash: async () => ({ ok: false, rows: [] }),
-  // No answer from Anime Tosho: a torrent naming no nyaa listing is not delivered (fail closed).
-  toshoHashRecord: async () => ({ status: null, error: 'seasonal IPC unavailable' }),
-  toshoFind: async () => ({ ok: false, reason: 'unavailable' }),
-  // No answer from nyaa: the deletion check fails closed and nothing nyaa-sourced is delivered.
-  nyaaExists: async () => ({ ok: false, status: null, error: 'seasonal IPC unavailable' }),
   ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, deadRetries: 0 }),
-  possiblyInaccurate: async () => [],
   markSeen: noopAsyncVoid,
   upsertGrab: noopAsyncVoid,
   dismissGrab: noopAsyncVoid,

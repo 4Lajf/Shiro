@@ -207,12 +207,3 @@ export function getGrabs () {
   loadLedger()
   return Object.values(cache.grabs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
 }
-
-export function getLedgerSnapshot () {
-  loadLedger()
-  return {
-    seenHashes: { ...cache.seenHashes },
-    seenGuids: { ...cache.seenGuids },
-    grabs: { ...cache.grabs }
-  }
-}
