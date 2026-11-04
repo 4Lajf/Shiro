@@ -1021,8 +1021,19 @@ img[src=''], img[src=' '] {
 .cover-img {
   object-fit: cover;
 }
-.cover-color {
-  background-color: var(--color) !important;
+/* .skeloader for an <img>, which cannot hold the ::before sweep: the same base and band, drawn as a background three times the
+   image's width so the band crosses it exactly as the sweep does. */
+.skeleton-img {
+  background-color: var(--skeleton-swipe-background) !important;
+  background-image: linear-gradient(to right, transparent 33.333%, hsla(var(--dark-color-hsl), 0.5) 50%, transparent 66.667%);
+  background-size: 300% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-img-swipe 1s infinite;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+@keyframes skeleton-img-swipe {
+  0% { background-position: 100% 0 }
+  100% { background-position: 0% 0 }
 }
 .cover-ratio {
   width: 100%;

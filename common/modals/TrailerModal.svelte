@@ -1,9 +1,10 @@
 <script>
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import { TvMinimalPlay, X, ExternalLink } from 'lucide-svelte'
+  import { TvMinimalPlay, X, ExternalLink, ChevronDown } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -25,6 +26,31 @@
   $: sources = showVideoSources({ trailer: staticMedia?.trailer?.id ? staticMedia.trailer : full?.trailer,
     externalLinks: staticMedia?.externalLinks?.length ? staticMedia.externalLinks : full?.externalLinks }, malTrailers)
   $: current = sources[Math.min(selected, Math.max(0, sources.length - 1))]
+  // One dropdown instead of a row of tabs, which ran off the header once MAL listed a handful of PVs (owner 2026-11-04). Trailers
+  // first, then the official streams; the menu keys its rows by label, so a repeated title gets a number.
+  $: videoMenuItems = menuItems(sources, selected)
+
+  /** @param {typeof sources} list @param {number} chosen */
+  function menuItems (list, chosen) {
+    const seen = new Map()
+    const row = (source, i) => {
+      const base = source.label || '–'
+      const count = (seen.get(base) || 0) + 1
+      seen.set(base, count)
+      return {
+        label: count > 1 ? `${base} (${count})` : base,
+        icon: source.url ? ExternalLink : undefined,
+        value: i === chosen ? '✓' : undefined,
+        valueCSS: 'text-primary font-weight-very-bold',
+        close: true,
+        onSelect: () => choose(i)
+      }
+    }
+    const rows = list.map(row)
+    const streamsAt = list.findIndex((source) => source.source === 'stream')
+    if (streamsAt > 0) rows.splice(streamsAt, 0, { type: 'separator' })
+    return rows
+  }
 
   /** @param {any} media */
   function reset (media) {
@@ -34,13 +60,10 @@
     malTrailers = []
     full = null
     if (media?.id && (!media.trailer?.id || !media.externalLinks?.length)) {
-      // Just these two fields, from AniList itself: the app's copy may come from its fallback provider, which has neither.
-      fetch('https://graphql.anilist.co', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ query: 'query ($id: Int) { Media(id: $id, type: ANIME) { trailer { id site } externalLinks { site type url } } }', variables: { id: media.id } })
-      }).then((res) => res.ok ? res.json() : null).then((body) => {
-        if (mediaId === media.id) full = body?.data?.Media || null
+      // The page's copy may come from the fallback provider, which has neither field: the whole show through the app's AniList client
+      // (its limiter, sign-in, cache and outage fallback), as the details page loads a show missing its tags.
+      Promise.resolve(anilistClient.searchIDSingle({ id: media.id })).then((res) => {
+        if (mediaId === media.id) full = res?.data?.Media || null
       }).catch(() => {})
     }
     const id = media?.idMal
@@ -75,12 +98,13 @@
   <div class='pointer-events-auto d-flex align-items-center rounded-top-5 w-full wm-calc bg-dark py-5'>
     <span class='title ml-20 font-weight-very-bold text-muted select-all mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
-      <div class='video-switcher d-flex align-items-center gap-5 ml-auto mr-5' role='tablist'>
-        {#each sources as source, i (source.key)}
-          <button type='button' role='tab' aria-selected={i === selected} class='btn btn-sm switch-option text-nowrap border-0 shadow-none' class:active={i === selected} use:click={() => choose(i)}>
-            {source.label}{#if source.url}<ExternalLink size='1.2rem' class='ml-5' />{/if}
-          </button>
-        {/each}
+      <div class='d-flex align-items-center ml-auto mr-5 mw-0 flex-shrink-0'>
+        <NestedDropdown direction='bottom' compact items={videoMenuItems}>
+          <span class='form-control video-select bg-dark-very-light d-flex align-items-center text-nowrap text-start pointer'>
+            <span class='text-truncate mw-0'>{current?.label || '–'}</span>
+            <ChevronDown size='1.4rem' class='ml-5 flex-shrink-0 text-muted' />
+          </span>
+        </NestedDropdown>
       </div>
     {/if}
     <button type='button' class='btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center mr-5' class:ml-auto={sources.length <= 1} aria-label='Close' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
@@ -133,23 +157,8 @@
     text-overflow: ellipsis;
     max-width: 100%;
   }
-  .video-switcher {
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  /* Plain highlights (owner 2026-11-02): the chosen video is a lighter fill and brighter text, nothing else. */
-  .switch-option {
-    background: transparent;
-    color: inherit;
-    opacity: 0.65;
-  }
-  .switch-option:hover {
-    background: hsl(var(--dark-color-very-light-hsl));
-    opacity: 0.85;
-  }
-  .switch-option.active {
-    background: hsl(var(--dark-color-very-light-hsl));
-    opacity: 1;
+  .video-select {
+    max-width: 28rem;
   }
   .stream-panel {
     position: relative;

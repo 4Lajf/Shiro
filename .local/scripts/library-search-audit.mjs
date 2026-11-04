@@ -126,7 +126,8 @@ const {
   isUnansweredOutcome,
   strictSearchSourceHealth
 } = await import('./strict-autograb-transport.mjs')
-const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus, SERVED_RETRY_POLICY } = await import('../../scripts/strict-transport-v11.mjs')
+const { STRICT_UNANSWERED_WINDOWS, answerDrivenRowDeferred, isServedRetryableStatus, SERVED_RETRY_POLICY,
+  STRICT_TRACKER_ATTEMPT_MS: STRICT_TRACKER_ATTEMPT_CAP_MS } = await import('../../scripts/strict-transport-v11.mjs')
 const {
   STRICT_REEXECUTION_VERSION,
   announceScrapeStoreRequest,
@@ -253,8 +254,14 @@ if (process.env.SHIRU_RELEASE_INDEX_SNAPSHOT) {
 const { createNyaaExistenceChecker, NYAA_EXISTENCE_TIMEOUT_MS, NYAA_EXISTENCE_UNCONFIRMED_REASON } =
   await import('../../common/modules/seasonal/grab/nyaaExistence.js')
 const { runUsenetFallback, usenetFallbackWalk, usenetFallbackProfile, usenetFallbackDeadHashLookups, usenetFallbackCertified,
-  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES, unknownSwarmDelivery } =
+  usenetFallbackUnconfirmed, USENET_FALLBACK_PROFILES, unknownSwarmDelivery, usenetFallbackAsksIndexer } =
   await import('../../scripts/strict-usenet-fallback.mjs')
+const { createAmenzbIndexer } = await import('../../scripts/strict-usenet-indexer.mjs')
+// v84: one ameNZB client for the whole process (its pacing and the day's count are shared by every row), in a probe run only
+// (`strictAmenzbLive`, set by main); anywhere else the stage gets no client and records an unavailable search (`no_client`).
+let strictAmenzbLive = false
+let strictAmenzbIndexer = null
+const strictAmenzb = () => strictAmenzbLive ? (strictAmenzbIndexer ||= createAmenzbIndexer()) : null
 const { inspectCandidateManifest, inspectedCandidate, listedCandidate } = await import('../../common/modules/seasonal/grab/candidateInspection.js')
 const { needsRuntimeOwnershipCatalogReference, fetchRuntimeOwnershipCatalogReference, enrichBaseSeriesMapping } =
   await import('../../common/modules/seasonal/grab/catalogReference.js')
@@ -580,7 +587,68 @@ const STRICT_AUTOGRAB_SCOPE = 'episode_one_catalog_stress_replay_v1'
 // v66: v64 whose NZB fallback reads each post's own NZB, as AutoGrab does (`nzbManifestPending`); every NZB read is a receipt the
 // report rebuilds the post's manifest from (scripts/strict-usenet-fallback.mjs `nzbManifestFetches`, spec audit item 10).
 // v67: v66 + v65 (one screen that reads each post's own NZB and follows an unmeasured-swarm delivery).
-const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'
+// v68 (assigned by the coordinator): v67 with verified-selection-v20: a proven release set aside for its size outranks a
+// weaker delivery when it is clearly higher on standing or trust or clearly healthier (`healthOverSize`; owner 2026-11-01).
+// v69: v67 with no source outage holding the pick (owner 2026-11-01).
+// v73: v69 + v68 (walk v20, `healthOverSize`: every proven set-aside release competes with a weaker delivery).
+// v74 (seeder-checks): v73 where no tracker scrape is a wait: a wall-clock deadline per tracker check and a breaker that skips a
+// tracker that keeps missing it (scripts/strict-transport-v11.mjs `STRICT_TRACKER_DEADLINE_MS`; owner 2026-11-01).
+// v75 (final-wrong-fixes; assigned by the coordinator): v74 where an AniDB id learned from AnimeTosho's title search proves no
+// filing under it, a file marking its number the run's close is no extra after the run, and a prologue key ani.zip counts past
+// AniList's count is no key (the four wrong deliveries of the final live run, 2026-11-02).
+// v76: v75 where the picker records both id-lead passes' tracker receipts (pick.js `pickAcceptableRelease`): the listed pass
+// that picked nothing keeps its scrapes in `pick.seederScrapes`, before the lead pass's.
+// v77 (picker-refusals; assigned by the coordinator): v76 where a latin name beside its original-script alias spelling an own
+// title passes the title gate, a prologue keyed outside AniList's count shifts no number of the entry's own, and a title code
+// zero-padded to three digits or more is the title's number (final-run picker refusals, 2026-11-02).
+// v78: v77 with anidex.moe, open.acgnxtracker.com and exodus.desync.com retired from the scrape trackers (owner
+// 2026-11-02: "drop the 100% failure rate ones"); receipts recorded before still name them and replay.
+// v79 (held-release; assigned by the coordinator): v77 with verified-selection-v21: a walk that would end with nothing while it
+// holds proven releases back for a stronger one that never settled delivers the best of them (`heldReturn`; owner 2026-11-01:
+// nothing waits on a source that does not answer).
+// v81 (walk-impossible-rows; assigned by the coordinator): v77 where every walk re-pick takes last the rows whose listing states
+// an episode past a movie's, OVA's or special's own count (`walkPastCountLast`; pick.js `statedNumberPastCount`). 2026-11-02.
+// v85 (size-keeps-reason; assigned by the coordinator): v81 where an attempt set aside for its size keeps its own decision and
+// reason and carries the `sizeSetAside` mark instead of reading `over_size_band` (`sizeSetAsideMark`). 2026-11-02.
+// v86 (assigned by the coordinator): v79 + v81 + v85 together: v85's walk (re-picks take past-count rows last, a size
+// set-aside keeps its own outcome and carries the mark) with v79's held return (verified-selection-v21). 2026-11-03.
+// v87 (assigned by the coordinator, 2026-11-03): v86 with v78's tracker retirement (anidex.moe, open.acgnxtracker.com,
+// exodus.desync.com never asked; scrapeTrackerRetirements 2).
+// v82 (at-parent-filing; assigned by the coordinator): v77 where Anime Tosho's row against a package of several videos is no
+// reason to skip the lone named file (candidateInspection.js `loneNamedFile`): the package proved again with that file selected
+// says whether the row stands (`multi_video_catalog_mismatch`), so a franchise pack's own film is no longer refused by its filing.
+// v89 (assigned by the coordinator): v86 + v82 together.
+// v90 (combined, assigned by the coordinator): v86 with v80's file proof (an extra's own episode title in its franchise's
+// package, a film's place after its kind word; candidateInspection.js `episodeTitledFile`).
+// v84 (dead-swarm-usenet; assigned by the coordinator): v77 whose Usenet fallback, after a walk and a screen that delivered
+// nothing, asks the owner's ameNZB as the app does (the AniDB id, then each spelling alone) and screens its posts by their own
+// NZBs (scripts/strict-usenet-fallback.mjs `indexer` stage, scripts/strict-usenet-indexer.mjs: key-free receipts, daily budget).
+// v91 (assigned by the coordinator): v86 + v84's ameNZB stage. 2026-11-03.
+// v93 (bundle, assigned by the coordinator, 2026-11-03): v86 + v78's tracker retirement (v87) + v82's lone named file (v89)
+// + v80's extra file proof (v90) + v84's ameNZB stage (v91), walk verified-selection-v21.
+// v83 (identity-fixes; assigned by the coordinator): v77 where a later part of one season numbers on from its earlier part
+// within the season (`seasonPartPriorEpisodes`), an own title's word glued with `&` matches the title another own name writes
+// joined, a later installment learns no AniDB id from AnimeTosho's title vote by a name its prequel shares, and a show routed to
+// sukebei alone asks nyaa once its sukebei queries find nothing acceptable (final-run identity NOT PASS, 2026-11-02).
+// v92 (assigned by the coordinator): v86 + v83 together: v86's walk (held return, past-count re-picks last, size set-aside
+// mark; verified-selection-v21) with v83's identity fixes in the picker and the listing verifier. 2026-11-03.
+// v95 (assigned by the coordinator): v94 where an own title that is only a kind word (`Specials`, `OVA 2`) is no name of
+// the work, in the picker's title gate and the parent-slot file proof's name checks (inspectionEra.js `kindWordNoName`; 11113
+// Usagi Drop Mini Story took `[nekotan] Kobato. S00E01-E08 Specials`). 2026-11-03.
+// v96 (known groups by evidence; assigned by the coordinator, owner-signed-off 2026-11-03): v95 where a group is known by its
+// record too (`knownByEvidence`: SeaDex, Nyaa-trusted, track record, Blu-ray encoder; knownGroupEvidence.js), and a fansub is its
+// own category, standing level with known (knownGroup.js `groupCategory`). Every profile without the flag replays with the
+// record-only groups as named (`withoutKnownEvidence`).
+// v97 (the pack rule; assigned by the coordinator, owner 2026-11-03: "it could and should have done that becuase we are picking
+// only one file from the pack"): v96 where a pack holding the target is never set back for its size or span (`packHoldsTarget`):
+// only a span holding another work or season stays behind, a pack holding more than the target whose size per episode is a
+// guess counts as in band, and a phrase the parser took for the group names nobody (sortEngine.js `compareStandingOrder`,
+// knownGroup.js `groupStatedInTitle`). Every profile without the flag replays with the old span and size rules (`spanBySize`).
+// v98 (viewing rows; assigned by the coordinator, owner answers 2026-11-03): v97 where the score adds Uncensored, Hardsub and
+// Dub only (`viewingFactors`; sortEngine.js `viewingFactorRows`, viewingFactors.js), Chapters off (weight 0), no subtitle-language
+// row. Every profile without the flag replays without the viewing rows (`withoutViewingFactors`) and its canonical settings
+// leave their weights out.
+const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v98'
 /** A v3 / v4 receipt is bound to the raw torrent it was taken for. */
 const torrentBoundReceipt = receipt => receipt?.version === OPENTRACKR_SCRAPE_VERSION || receipt?.version === ANNOUNCE_SCRAPE_VERSION
 const STRICT_AUTOGRAB_REPLAY_VERSION = 'strict-autograb-replay-v8'
@@ -3054,10 +3122,11 @@ function useStrictAnswerStore (store, hostPacer = null) {
  */
 const STRICT_TRACKER_UNANSWERED_MS = STRICT_UNANSWERED_WINDOWS.announce_scrape
 /**
- * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for
- * the reply: 16x the slowest definitive answer recorded (608 ms), and two of them fit the wait.
+ * One tracker attempt (a UDP connect + scrape exchange, or an HTTP scrape) waits this long for the reply (v74: the transport's
+ * own cap, scripts/strict-transport-v11.mjs `STRICT_TRACKER_ATTEMPT_MS`, from the final live run's measured latencies; the
+ * transport also ends the whole check at `STRICT_TRACKER_DEADLINE_MS`, waits included).
  */
-const STRICT_TRACKER_ATTEMPT_MS = 10_000
+const STRICT_TRACKER_ATTEMPT_MS = STRICT_TRACKER_ATTEMPT_CAP_MS
 
 /** A tracker row of a seeder-scrape-v4 receipt that is a definitive answer: counted, a definitive HTTP refusal, or a host that does not exist. */
 function definitiveAnnounceRow (row) {
@@ -5553,6 +5622,14 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
     uncountedStands: true,
     // v48/v61: a transient failure holds back every weaker release (walk v19).
     holdEveryWeaker: true,
+    // v68: a proven set-aside release that clearly outranks a delivery is delivered instead (walk v20).
+    healthOverSize: true,
+    // v79: a walk that would end with nothing delivers the best proven release it held back (walk v21).
+    heldReturn: true,
+    // v81: the walk's re-picks take rows stating an episode past a movie's, OVA's or special's own count last (pick.js `pastCountLast`).
+    walkPastCountLast: true,
+    // v85: a release set aside for its size keeps its own attempt outcome and carries the mark (verifiedSelection.js `sizeSetAsideMark`).
+    sizeSetAsideMark: true,
     scrapeSeeders: (hashes, { source } = {}) => strictSeederScrape(hashes, {
       source, fetchImpl: strictAutoGrabTransport.fetchPostCascadeVerification }) }
   // v17: a walk that delivered nothing hands the pool's NZBs to the app's own fallback (scripts/strict-usenet-fallback.mjs), and so
@@ -5561,7 +5638,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
   const fallback = walk => usenetFallback && !dry
     ? runUsenetFallback({ walk, items: cascade.items, target, settings: STRICT_AUTOGRAB_SETTINGS, ledger, confirmExists,
       fetchImpl: listedFilesFetch, fullPoolResult: cascade, deadHashes: usenetDeadHashLookups ? (cascade.skips || []) : null,
-      screenVersion: USENET_FALLBACK_PROFILES[STRICT_AUTOGRAB_PROFILE_VERSION] })
+      screenVersion: USENET_FALLBACK_PROFILES[STRICT_AUTOGRAB_PROFILE_VERSION],
+      ...(usenetFallbackAsksIndexer(STRICT_AUTOGRAB_PROFILE_VERSION) ? { indexer: strictAmenzb() } : {}) })
     : undefined
   // A failed optional search does not prevent inspecting an existing candidate. A corrupt
   // source receipt still does; only a fully proved live delivery may settle degraded search.
@@ -5631,6 +5709,8 @@ async function prepareStrictDeliverySelection (cascade, transport, target, {
       pick: frozenJson(attempt.result.pick || null), skips: frozenJson(attempt.result.skips || []),
       selectedFileVerification: frozenJson((({ preparedPayload, ...record }) => record)(attempt.inspection || {})),
       decision: attempt.decision, reason: attempt.reason,
+      // v85: set aside for its size, its own outcome kept (verifiedSelection.js `sizeSetAsideMark`).
+      ...(attempt.sizeSetAside ? { sizeSetAside: true } : {}),
       ...(Object.hasOwn(attempt, 'existence') ? { nyaaExistence: frozenJson(attempt.existence ?? null) } : {})
     }
   })
@@ -5717,8 +5797,8 @@ async function verifiedSelectionHarnessSelftest () {
   assert.equal(exhausted.ok, false)
   assert.equal(exhausted.deliverySelection.finalAttemptIndex, null)
   assert.equal(exhausted.selected.infoHash, items[1].infoHash)
-  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v67')
-  assert.equal(prepared.deliverySelection.version, 'verified-selection-v19')
+  assert.equal(STRICT_AUTOGRAB_PROFILE_VERSION, 'all_content_verified_selection_v98')
+  assert.equal(prepared.deliverySelection.version, 'verified-selection-v21')
   // Deletion safety in the harness: a 404 refuses that candidate and the walk moves on; a
   // failed request ends the walk unconfirmed, which the probe files as a retryable hole.
   const deleted = await prepareStrictDeliverySelection(cascade, transport, target, {
@@ -6016,9 +6096,10 @@ async function probeEntryStrictAutograbInShow (entry, {
   const outOfRun = strictAutoGrabTransport.takeOutOfRunTrace()
   if (outOfRun && transport && typeof transport === 'object') transport.outOfRun = outOfRun
   const requestDeferred = answerDrivenRowDeferred(transport)
-  // The shared cascade's `nyaa_unavailable` (a nyaa search failed, so it picked nothing; the app
-  // waits for its next poll) is, here, a request the transport could not get served: the row is
-  // retried and then deferred like any unserved request, never given a verdict.
+  // A cascade recorded before 2026-11-01 that ended `nyaa_unavailable` (a nyaa search failed, so it picked nothing) is, here, a
+  // request the transport could not get served: the row is retried and then deferred like any unserved request. Since then no
+  // source outage holds the app's pick ("dont wait on any source"), so a failed source counts as no rows here too and the pick is
+  // judged as the app makes it.
   const nyaaUnavailable = cascadeNyaaUnavailable(cascade)
   const verifiedDegradedDelivery = !requestDeferred && !nyaaUnavailable && JSON.stringify(transport?.sourceHealth) === JSON.stringify(sourceHealth) &&
     discovery.verdict === 'optional_source_degraded'
@@ -8439,6 +8520,8 @@ async function assertBenchmarkNetworking () {
 async function main () {
   installTrackerAbortGuard()
   const args = parseArgs(process.argv.slice(2))
+  // v84: only a probe run asks ameNZB; selftests and the offline re-execution (`--strict-replay-probes`) never spend the account's calls.
+  strictAmenzbLive = !args.strictReplayOut && !!(args.probeAll || args.probeBatch > 0 || args.probeNext || args.probeId || args.probeIds || args.certifiedProbeIds)
   if (args.strictReplayOut) {
     if (!args.progress || !args.library) throw new Error('--strict-replay-probes needs --progress and --library')
     const raw = args.replayIds == null ? null
