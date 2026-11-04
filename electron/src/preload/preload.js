@@ -325,6 +325,7 @@ contextBridge.exposeInMainWorld('common', {
   notify: (opts) => ipcRenderer.send('common:notify', opts),
   windowReady: () => ipcRenderer.send('common:windowReady'),
   openURI: (uri) => ipcRenderer.invoke('common:openURI', uri),
+  malTrailers: (idMal) => ipcRenderer.invoke('common:malTrailers', idMal),
   pickFile: (title) => ipcRenderer.invoke('common:pickFile', title),
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),

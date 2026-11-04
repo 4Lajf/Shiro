@@ -58,6 +58,8 @@ const commonDefaults = {
   notify: noopVoid,
   windowReady: noopVoid,
   openURI: noopAsyncVoid,
+  /** MyAnimeList's trailers for an anime (`showVideos.js` `parseMalTrailers`, read by the main process); none without one. */
+  malTrailers: async () => [],
   pickFile: noopAsyncString,
   pickFolder: noopAsyncString,
   listVideoFiles: async () => ({ files: [], errors: [] }),

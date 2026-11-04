@@ -22,7 +22,6 @@
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { TORRENT } from '@/modules/bridge.js'
-  import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
   import { anidbEidFromMappings } from '@/modules/anime/aniIds.js'
   import { applyInferredReleaseGroup, isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
@@ -35,9 +34,8 @@
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, TvMinimalPlay, ExternalLink, Lock } from 'lucide-svelte'
+  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import { confirmOfficialUpload } from '@/modules/seasonal/grab/officialUpload.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
@@ -361,7 +359,6 @@
 
   /** The official-upload embed only mounts on click — an autoplaying iframe under an
       empty result list would start talking at someone who came here to download. */
-  let playOfficialUpload = false
 
   // Resolution is a display filter — changing the dropdown must not wipe/refetch results.
   $: queries = queryExtensions({ ...search })
@@ -664,33 +661,6 @@
     tab = 'main'
   }
 
-  // A one-minute commercial or a two-minute web short has no torrent because it was
-  // never ripped — the studio's own upload is the distribution, and AniList files that
-  // link under `trailer`. Offered only once the search has actually come up empty, so a
-  // show with both a trailer and real releases never sees it. `lastResort` also covers
-  // entries AniList left without a duration — still better than a dead end.
-  // Confirm fetches YouTube title+duration so a 30-second 予告 of a short is not embedded.
-  let officialUpload = null
-  let officialUploadSeq = 0
-  $: {
-    const ready = $results?.resolved && !$results?.torrents?.length
-    const media = search?.media
-    const seq = ++officialUploadSeq
-    if (!ready) {
-      officialUpload = null
-    } else {
-      confirmOfficialUpload(media, { lastResort: true }).then((got) => {
-        if (seq !== officialUploadSeq) return
-        officialUpload = got
-      }).catch(() => {
-        if (seq !== officialUploadSeq) return
-        officialUpload = null
-      })
-    }
-  }
-  $: officialUploadIsLinkOut = !!officialUpload?.url && !officialUpload?.id
-  // Reset when the modal moves to another show, or the old video stays on screen.
-  $: { search?.media?.id; playOfficialUpload = false }
   function refreshSearch () {
     queries = queryExtensions({ ...search })
   }
@@ -1214,55 +1184,6 @@
           target='_blank'
           rel='noreferrer noopener'
         >Get SABnzbd</a>
-      </div>
-    {/if}
-    <!-- Nothing was indexed because nothing was ever ripped: the studio's own upload is
-         how this one shipped. YouTube embeds; Bilibili / iQIYI / Tencent /
-         Youku open in the system browser — those platforms cannot be played in-app. -->
-    {#if officialUpload}
-      <div class='extended-cta mb-15 px-15 py-12 rounded-3'>
-        <div class='d-flex flex-column flex-sm-row align-items-sm-center'>
-          <div class='flex-grow-1 text-white font-size-14 mb-10 mb-sm-0 mr-sm-15'>
-            <div class='font-weight-bold' class:mb-5={officialUploadIsLinkOut}>Official upload only</div>
-            {#if officialUploadIsLinkOut}
-              <div class='text-white-50'>Opens in your browser.</div>
-            {/if}
-          </div>
-          {#if officialUploadIsLinkOut}
-            <button
-              type='button'
-              class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center'
-              use:click={() => openExternal(officialUpload.url)}
-            >
-              <ExternalLink size='1.5rem' class='mr-5' />
-              Watch on {officialUpload.label}
-            </button>
-          {:else}
-            <button
-              type='button'
-              class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center'
-              use:click={() => { playOfficialUpload = !playOfficialUpload }}
-            >
-              <TvMinimalPlay size='1.5rem' class='mr-5' />
-              {playOfficialUpload ? 'Hide video' : 'Watch on YouTube'}
-            </button>
-          {/if}
-        </div>
-        {#if playOfficialUpload && officialUpload.id}
-          {#await youTubeEmbedOrigin() then youtubeServer}
-            <div class='ratio-16-9 position-relative w-full mt-12 rounded-3 overflow-hidden bg-black'>
-              <iframe
-                class='position-absolute top-0 left-0 w-full h-full border-0'
-                title={anilistClient.title(search?.media) || 'Official upload'}
-                allow='autoplay; fullscreen'
-                allowfullscreen
-                referrerpolicy='strict-origin-when-cross-origin'
-                use:youTubeFallback
-                src={`${youtubeServer}/embed/${officialUpload.id}?autoplay=1&vq=medium`}
-              />
-            </div>
-          {/await}
-        {/if}
       </div>
     {/if}
     {#await errors then errorResult}

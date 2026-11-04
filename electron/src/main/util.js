@@ -1,4 +1,5 @@
-import { app, ipcMain, shell, screen } from 'electron'
+import { app, ipcMain, shell, screen, net as electronNet } from 'electron'
+import { parseMalTrailers } from '@/modules/anime/showVideos.js'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import net from 'node:net'
@@ -69,6 +70,26 @@ app.commandLine.appendSwitch('use-angle', store.get('angle') || 'default')
 
 ipcMain.handle('common:getAppVersion', () => getAppVersion())
 ipcMain.handle('common:openURI', (event, uri) => shell.openExternal(uri))
+/**
+ * MyAnimeList's trailers for the info page's videos (owner 2026-11-03: "combine them with trailers from MAL"), read from MAL itself
+ * (Jikan fails on its own): one page per opened info page, kept 6 hours. The renderer cannot read MAL (no CORS), so this does.
+ */
+const malTrailerCache = new Map()
+ipcMain.handle('common:malTrailers', async (event, idMal) => {
+  const id = Number(idMal)
+  if (!Number.isSafeInteger(id) || id <= 0) return []
+  const hit = malTrailerCache.get(id)
+  if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.trailers
+  try {
+    const res = await electronNet.fetch(`https://myanimelist.net/anime/${id}/_/video`, { headers: { accept: 'text/html' } })
+    if (!res.ok) return []
+    const trailers = parseMalTrailers(await res.text())
+    malTrailerCache.set(id, { at: Date.now(), trailers })
+    return trailers
+  } catch {
+    return []
+  }
+})
 ipcMain.handle('electron:getAngle', () => store.get('angle') || 'default')
 ipcMain.on('electron:setAngle', (event, angle) => store.set('angle', angle))
 ipcMain.on('electron:setDoH', (event, dns) => {
