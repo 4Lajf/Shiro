@@ -6,9 +6,9 @@ import Debug from 'debug'
 const debug = Debug('ui:episodes')
 
 /*
- * Episode ranges, and MyAnimeList's show record (its trailer, for a preview card AniList gave none) from api.jikan.moe.
- * Episode titles, filler and recap marks are precomputed on the index server: the app never asks a source per episode
- * (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests").
+ * MyAnimeList episode information from api.jikan.moe: filler and recap marks, the episode count and air dates when AniList's and
+ * ani.zip's fall short, and the show record (its trailer, for a preview card AniList gave none). One page per 100 episodes, cached
+ * 1-3 days. Episode titles are not read from it (MyAnimeList's terms, .local/episode-title-sources-2026-11-04.md).
  */
 class Episodes {
     limiter = new Bottleneck({
@@ -34,9 +34,56 @@ class Episodes {
         })
     }
 
+    async getEpisodeData(idMal) {
+        if (!idMal) return []
+        let page = 1
+        const res = await this.requestEpisodes(idMal, page)
+        if (res && res.pagination?.has_next_page && res.pagination?.last_visible_page) {
+            const lastRes = await this.requestEpisodes(idMal, res.pagination.last_visible_page * 100)
+            const arr = lastRes?.data?.map(e => ({
+                filler: e.filler,
+                recap: e.recap,
+                episode_id: e.mal_id, // mal_id is the episode_id in the v4 API very stupid
+                title: e.title || e.title_romanji || e.title_japanese,
+                aired: e.aired,
+            }))
+            return arr || []
+        } else {
+            return res?.data?.map(e => ({
+                filler: e.filler,
+                recap: e.recap,
+                episode_id: e.mal_id, // mal_id is the episode_id in the v4 API very stupid
+                title: e.title || e.title_romanji || e.title_japanese,
+                aired: e.aired,
+            })) || []
+        }
+    }
+
+    async getSingleEpisode(idMal, episode) {
+        if (!idMal) return []
+        const res = await this.requestEpisodes(idMal, Number(episode || 1) !== 0 ? (episode || 1) : 1)
+        const singleEpisode = res?.data?.find(e => (e.mal_id === episode) || (e.mal_id === Number(episode || 1)))
+        return singleEpisode ? {
+            filler: singleEpisode.filler,
+            recap: singleEpisode.recap,
+            episode_id: singleEpisode.mal_id, // mal_id is the episode_id in the v4 API very stupid
+            title: singleEpisode.title || singleEpisode.title_romanji || singleEpisode.title_japanese,
+            aired: singleEpisode.aired
+        } : []
+    }
+
+    // async getKitsuEpisodes(id) {
+    //     const mappings = await getKitsuMappings(id)
+    //     const kitsuId = mappings?.data?.[0]?.relationships?.data?.id || mappings?.included?.[0]?.id
+    //     if (kitsuId) {
+    //         return this.requestEpisodes(false, kitsuId, 1)
+    //     }
+    //     return null
+    // }
+
     async getMedia(idMal) {
         if (!idMal) return []
-        return this.requestAnime(idMal)
+        return this.requestEpisodes(idMal, 1, true)
     }
 
     handleArray(episodes, fileName) {
@@ -47,18 +94,19 @@ class Episodes {
         return null
     }
 
-    async requestAnime(id) {
-        const key = `${id}:1:true`
-        const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, key, status.value === 'offline')
+    async requestEpisodes(id, episode, root) {
+        const page = Math.ceil(episode / 100)
+        const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, status.value === 'offline')
         if (cachedEntry) return cachedEntry
         else if (status.value === 'offline') return
-        if (this.concurrentRequests.has(key)) return this.concurrentRequests.get(key)
+        if (this.concurrentRequests.has(`${id}:${page}:${root}`)) return this.concurrentRequests.get(`${id}:${page}:${root}`)
         const requestPromise = this.limiter.wrap(async () => {
             await this.rateLimitPromise
-            debug(`Fetching MyAnimeList record for ${id}`)
+            debug(`Fetching Episode ${episode} for ${id} with Page ${page}`)
             let res = {}
             try {
-                res = await fetch(`https://api.jikan.moe/v4/anime/${id}`)
+                res = await fetch(`https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}`)
+                // res = await fetch(jikan ? `https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}` : `https://kitsu.app/api/edge/anime/${id}/episodes`)
             } catch (e) {
                 if (!res || res.status !== 404) throw e
             }
@@ -80,17 +128,17 @@ class Episodes {
                     this.checkError(res)
                 }
             }
-            return cache.cacheEntry(caches.QUERY_EPISODES, key, {}, json, Date.now() + getRandomInt(1, 3) * 24 * 60 * 60 * 1000)
+            return cache.cacheEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, {}, json, Date.now() + getRandomInt(1, 3) * 24 * 60 * 60 * 1000)
         })().catch((error) => {
             if (status.value === 'offline') {
-                debug(`Network offline, returning cached record if available`, error)
-                const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, key, true)
+                debug(`Network offline, returning cached episode data if available`, error)
+                const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true)
                 if (cachedEntry) return cachedEntry
             } else throw new Error(error)
         }).finally(() => {
-            this.concurrentRequests.delete(key)
+            this.concurrentRequests.delete(`${id}:${page}:${root}`)
         })
-        this.concurrentRequests.set(key, requestPromise)
+        this.concurrentRequests.set(`${id}:${page}:${root}`, requestPromise)
         return requestPromise
     }
 
@@ -99,8 +147,24 @@ class Episodes {
             debug(`Error (API Down): ${error.status || 429} - ${error.message || codes[error.status || 429]}`)
             return
         }
-        if (!silent) printError('MyAnimeList Fetching Failed', `Failed to fetch the MyAnimeList record!`, error)
+        if (!silent) printError('Episode Fetching Failed', `Failed to fetch jikan anime episodes!`, error)
     }
 }
 
 export const episodesList = new Episodes()
+
+/** How long a surface waits for MyAnimeList's episode row: a slow or down Jikan costs the filler mark, never the list or the player. */
+export const MAL_WAIT_MS = 3000
+
+/**
+ * MyAnimeList's row for an episode (`{ filler, recap, episode_id, title, aired }`), or null on an outage, a miss or after `waitMs`
+ * (the request goes on and lands in the cache).
+ * @param {number} idMal
+ * @param {number} episode
+ */
+export function malEpisode (idMal, episode, waitMs = MAL_WAIT_MS) {
+  return Promise.race([
+    Promise.resolve(episodesList.getSingleEpisode(idMal, episode)).then((row) => (row && !Array.isArray(row) ? row : null)).catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(null), waitMs))
+  ])
+}
