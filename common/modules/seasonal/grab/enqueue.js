@@ -7,10 +7,11 @@ import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings } from '../settings.js'
-import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash } from './torrentId.js'
+import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash, servedTorrentMetadataUrl } from './torrentId.js'
 import { resolveVerifiedTorrentStagePayload, validateTorrentPayloadInfoHash } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
+import { releaseIndexClient } from './releaseIndexClient.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
@@ -143,7 +144,10 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
   // A merged index row can retain more than one direct .torrent mirror for the same hash.
   // Keep their order here so the resolver exhausts every hash-bound direct option before it
   // falls back to a magnet for that exact selected hash.
-  const directMetadataUrls = directTorrentMetadataUrls(item)
+  // The index server's hand-off comes first: the listing's public .torrent its pipeline delivered (`answer.handoff.torrentUrl`,
+  // port audit 6 G9), used only when that answer delivered this same hash. The resolver still proves the bytes' hash.
+  const servedUrl = servedTorrentMetadataUrl(releaseIndexClient()?.answer(target), hash)
+  const directMetadataUrls = [...new Set([servedUrl, ...directTorrentMetadataUrls(item)].filter(Boolean))]
   const torrentID = directMetadataUrls[0] || normalizeTorrentId(item, trackers)
 
   if (!torrentID) {
@@ -255,11 +259,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
       : await resolveStagePayload(torrentID, hash, {
       directUrls: directMetadataUrls,
       trackers,
-      title: item.title,
-      // This IPC route is an exact hash lookup, not a title search. `torrentPayload` still
-      // rejects rows that do not repeat `hash`, and still parses any returned bytes before
-      // staging them, so the main-process response cannot substitute another swarm.
-      indexLookup: (expectedInfoHash) => SEASONAL.toshoByHash([expectedInfoHash])
+      title: item.title
     })
     const stageId = resolved.payload
     if (!stageId) {

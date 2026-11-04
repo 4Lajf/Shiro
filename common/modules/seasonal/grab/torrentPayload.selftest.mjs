@@ -7,7 +7,8 @@ import {
   validateTorrentMagnetInfoHash,
   validateTorrentPayloadInfoHash
 } from './torrentPayload.js'
-import { directTorrentMetadataUrls, selectedTorrentV1InfoHash } from './torrentId.js'
+import { readFileSync } from 'node:fs'
+import { directTorrentMetadataUrls, selectedTorrentV1InfoHash, servedTorrentMetadataUrl } from './torrentId.js'
 
 const EXPECTED = '0123456789abcdef0123456789abcdef01234567'
 const OTHER = '89abcdef0123456789abcdef0123456789abcdef'
@@ -72,6 +73,17 @@ export async function torrentPayloadSelftest () {
     ['https://nyaa.si/download/43.torrent'],
     'a Nyaa view URL becomes its deterministic metadata endpoint before any index or magnet fallback'
   )
+  // Port audit 6 G9: the index server's hand-off (`answer.handoff.torrentUrl`) is used for the hash its answer delivered, only.
+  const served = { delivered: { hash: EXPECTED, via: 'torrent' }, handoff: { torrentUrl: 'https://nyaa.si/download/42.torrent' } }
+  assert.equal(servedTorrentMetadataUrl(served, EXPECTED), 'https://nyaa.si/download/42.torrent')
+  assert.equal(servedTorrentMetadataUrl(served, EXPECTED.toUpperCase()), 'https://nyaa.si/download/42.torrent', 'hash case does not matter')
+  assert.equal(servedTorrentMetadataUrl(served, 'b'.repeat(40)), null, 'another release than the delivered one gets no served URL')
+  assert.equal(servedTorrentMetadataUrl({ ...served, handoff: { torrentUrl: 'https://nyaa.si/view/42' } }, EXPECTED), null, 'a listing page is no .torrent')
+  assert.equal(servedTorrentMetadataUrl({ ...served, handoff: null }, EXPECTED), null)
+  assert.equal(servedTorrentMetadataUrl(null, EXPECTED), null)
+  const enqueueSource = readFileSync(new URL('./enqueue.js', import.meta.url), 'utf8')
+  assert.match(enqueueSource, /servedTorrentMetadataUrl\(releaseIndexClient\(\)\?\.answer\(target\), hash\)/, 'enqueue puts the served hand-off first')
+  assert.doesNotMatch(enqueueSource, /toshoByHash/, 'enqueue asks Anime Tosho for no hash itself')
   const direct = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
     fetchImpl: async (url, options) => {
       fetches++
