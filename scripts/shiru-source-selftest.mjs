@@ -163,6 +163,13 @@ try {
     assert.ok(rows.some((r) => r.infoHash === hex('1')), 'torrent rows unchanged')
     assert.equal(servedNzbUrl(nzbRow.nzb, { indexers: [], amenzbApiKey: '' }), '', 'no key, no link')
     assert.match(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), /\/api\?t=get&id=abc123$/, 'the key is added by the fetch, never in the link')
+    // N11 (coordinator ruling 2026-11-04): the fetch and the outcome report (electron newznab.js reportNzbDownload) use the user's own
+    // key; the app never calls the server's /usenet/nzb routes (the server's key is never used for users' downloads).
+    const { nzbFetchAuth } = await import('../common/modules/seasonal/grab/usenetIndexers.js')
+    const { readFileSync } = await import('node:fs')
+    assert.equal(nzbFetchAuth(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), { amenzbApiKey: 'k' }).apikey, 'k', 'the user\'s key fetches and reports it')
+    const appSources = ['../common/modules/seasonal/grab/enqueue.js', '../common/modals/torrent/components/TorrentResults.svelte', '../common/modules/seasonal/grab/releaseIndexClient.js']
+    for (const rel of appSources) assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /usenet\/nzb/, `${rel} calls no server NZB route`)
   })
 
   await ok('home feed (owner 2026-11-03: "Take from the server API - remove"): the server\'s events, one card per episode, newest first; no RSS search left', async () => {
