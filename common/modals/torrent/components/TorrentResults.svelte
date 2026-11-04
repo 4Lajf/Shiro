@@ -4,7 +4,7 @@
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
-  import { loadRankedModal, rankedViewIsEmpty } from '@/modules/seasonal/grab/rankedModal.js'
+  import { loadRankedModal, rankedViewIsEmpty, withLocalRows } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
@@ -200,8 +200,29 @@
     return ''
   }
 
-  async function addCachedHashes(cachedHashes) {
-    if (!cachedHashes?.length) return
+  /**
+   * The viewer's own copies of this episode in the torrent client (Completed, Seeding, Staging, Now Playing), as card rows. Both
+   * sources show them: the extensions' list lists them first, and the Shiru source's list puts them into the server's view
+   * (rankedModal.js `withLocalRows`).
+   * @param {{ media?: any, episode?: number }} request
+   */
+  async function localRowsFor (request) {
+    const cachedHashes = []
+    for (const resolvedHash of getHash(request?.media?.id, { episode: request?.episode, client: true, batchGuess: true }, false, true, true) ?? []) {
+      if (resolvedHash) {
+        const cachedFile = getId(resolvedHash, { fileHash: resolvedHash }, true)
+        if (cachedFile) cachedHashes.push(cachedFile)
+        else {
+          const cachedTorrent = getId(resolvedHash, {}, true)
+          if (cachedTorrent) cachedHashes.push(cachedTorrent)
+        }
+      }
+    }
+    return cachedRows(cachedHashes, request)
+  }
+
+  async function cachedRows(cachedHashes, search) {
+    if (!cachedHashes?.length) return []
     const cachedTorrents = []
     const torrents = [...completedTorrents.value, ...seedingTorrents.value, ...stagingTorrents.value, loadedTorrent.value].filter(Boolean)
     for (const cached of cachedHashes) {
@@ -228,23 +249,13 @@
         source: { managed: true, name: `Local (${torrent.staging ? 'Staging' : torrent.seeding ? 'Seeding' : torrent.current ? 'Now Playing' : 'Completed'})` }
       })
     }
-    if (cachedTorrents.length) results.update(result => ({ ...result, torrents: [...(result?.torrents ?? []), ...cachedTorrents] }))
+    return cachedTorrents
   }
 
   async function queryExtensions (request) {
     $results = {}
-    const cachedHashes = []
-    for (const resolvedHash of getHash(search?.media?.id, { episode: search?.episode, client: true, batchGuess: true }, false, true, true) ?? []) {
-      if (resolvedHash) {
-        const cachedFile = getId(resolvedHash, { fileHash: resolvedHash }, true)
-        if (cachedFile) cachedHashes.push(cachedFile)
-        else {
-          const cachedTorrent = getId(resolvedHash, {}, true)
-          if (cachedTorrent) cachedHashes.push(cachedTorrent)
-        }
-      }
-    }
-    await addCachedHashes(cachedHashes)
+    const cachedTorrents = await localRowsFor(request)
+    if (cachedTorrents.length) results.update(result => ({ ...result, torrents: [...(result?.torrents ?? []), ...cachedTorrents] }))
     debug(`Querying extensions for torrent sources for ${search?.media?.id}`)
     let promises
     try {
@@ -321,6 +332,8 @@
     const run = ++rankRun
     ranked = null
     results.set({})
+    // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
+    const local = localRowsFor(request).catch((error) => { debug('local copies', error); return [] })
     let got
     if ($status === 'offline') got = { status: 'unreachable', message: 'Shiru is unavailable offline.' }
     else {
@@ -336,16 +349,18 @@
         checks: readSeederChecks()
       })
     }
+    const localRows = await local
     if (run !== rankRun || search == null) return
-    debug(`POST /rank ${request.media.id}:${request.episode} ${got.status}`)
-    ranked = got
+    debug(`POST /rank ${request.media.id}:${request.episode} ${got.status}, ${localRows.length} local`)
+    // A local copy of a listed release marks the server's row; an unlisted one leads Recommended; with no list, they are the list.
+    ranked = localRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, localRows) } : got
     results.set({ resolved: true })
   }
 
   /** The modal's empty state for the server's answer: the episode not aired yet, nothing found, or the outage in plain words. */
   function rankErrors (got) {
     if (!got) return Promise.resolve(null)
-    if (got.status === 'ok' && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
+    if (got.view && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
     if (got.status === 'ok' || got.status === 'none') return Promise.resolve({ errors: [{ message: notAiredMessage() || 'found no results' }], errorCardOnly: true })
     return Promise.resolve({ errors: [{ message: got.message }], errorCardOnly: true })
   }
@@ -360,7 +375,7 @@
    * writes onto the row in place; `rowsTouched` redraws the cards.
    */
   let rowsTouched = 0
-  $: queryResults = (rowsTouched, rankMode ? (ranked?.status === 'ok' ? ranked.view : null) : extensionModalView($results?.torrents))
+  $: queryResults = (rowsTouched, rankMode ? (ranked?.view || null) : extensionModalView($results?.torrents))
   $: lookup = queryResults?.results
   // Private-tracker copies AutoGrab recorded for this episode (owner F5). Never offered for
   // download; the row only says they exist.

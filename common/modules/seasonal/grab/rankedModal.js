@@ -182,10 +182,48 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
   return view
 }
 
+/** The view's row lists, every one an array. */
+const VIEW_LISTS = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults', 'deadResults', 'rawResults']
+
+/**
+ * The viewer's own copies of this episode (the "Local (Completed / Seeding / Staging / Now Playing)" rows, built from the
+ * torrent client's lists as the extension view builds them) in the server's view, as Shiru showed them before the list came from
+ * the server: a local copy of a listed release keeps the server's row, which says it is local (`source`, the card's drive icon,
+ * in every section that lists it); a copy the server does not list leads Recommended, in the order given. Nothing else moves: the
+ * server's order, sections and autoplay row stay as served. With no view (nothing found, or the list unavailable), the local copies
+ * are the whole list.
+ * @template {{ hash?: string, source?: any }} L
+ * @param {ReturnType<typeof rankedModalView> | null | undefined} view @param {L[] | null | undefined} localRows
+ */
+export function withLocalRows (view, localRows) {
+  const base = view || rankedModalView(null)
+  if (!localRows?.length) return base
+  /** @type {Map<string, any[]>} */
+  const listed = new Map()
+  for (const k of VIEW_LISTS) {
+    for (const row of /** @type {any} */ (base)[k] || []) {
+      if (!row?.hash) continue
+      const rows = listed.get(row.hash) || []
+      if (!rows.includes(row)) rows.push(row)
+      listed.set(row.hash, rows)
+    }
+  }
+  const seen = new Set()
+  const extra = []
+  for (const local of localRows) {
+    const hash = str(local?.hash).toLowerCase()
+    if (!HEX40.test(hash) || seen.has(hash)) continue
+    seen.add(hash)
+    const served = listed.get(hash)
+    if (served) for (const row of served) row.source = local.source
+    else extra.push(local)
+  }
+  return extra.length ? { ...base, results: [...extra, ...base.results] } : base
+}
+
 /** Whether a view lists any release at all. @param {ReturnType<typeof rankedModalView> | null | undefined} view */
 export function rankedViewIsEmpty (view) {
-  return !view || !['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults', 'deadResults', 'rawResults']
-    .some((k) => /** @type {any} */ (view)[k]?.length)
+  return !view || !VIEW_LISTS.some((k) => /** @type {any} */ (view)[k]?.length)
 }
 
 /**
