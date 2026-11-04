@@ -159,9 +159,9 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
+    /* Plain highlight (owner 2026-11-02): hover is brighter text, never an underline. */
     .changelog :global(a):hover {
-      text-decoration: underline;
-      color: var(--tertiary-color-dim);
+      color: var(--tertiary-color-light);
     }
   }
 

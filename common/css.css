@@ -556,14 +556,20 @@ a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-to
   color: var(--gray-color-light);
 }
 
+/* Plain highlights only (owner 2026-11-02): quartermoon underlines every link on hover (`a:hover`); no link here does. A link's
+   hover is its brighter colour alone. */
+a:hover {
+    text-decoration: none;
+}
+
 .custom-link {
     color: var(--tertiary-color);
     cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
+  /* Plain highlight (owner 2026-11-02): hover is brighter text, never an underline. */
   .custom-link:hover {
-      text-decoration: underline;
-      color: var(--tertiary-color-dim);
+      color: var(--tertiary-color-light);
   }
 }
 

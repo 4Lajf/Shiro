@@ -1,11 +1,10 @@
 <script>
   // The one right-click menu of a show, wherever a show is shown (owner 2026-11-02: "unify the context menus so they are
   // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
-  // in the `extra` slot, and says through `hints` which items its own mouse clicks also do.
+  // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed, 7f5c7466).
   import { tick } from 'svelte'
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
-  import MouseHint from '@/components/MouseHint.svelte'
   import { modal } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
   import { grabShow, grabMissing, openGrabDebug } from '@/modules/seasonal/grab/client.js'
@@ -16,8 +15,6 @@
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
   export let card
-  /** @type {{ search?: string, downloadBest?: string, streamBest?: string, details?: string }} the card's own mouse action per item ('left' | 'dbl' | 'middle') */
-  export let hints = {}
   /** True while a download this menu started is being looked for (the card can show it too). */
   export let grabbing = false
   export let menuOpen = false
@@ -225,12 +222,10 @@
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || !hasAiredActions}>
         <Search size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Search episode ${grabTargetEp}` : 'Search'}</span>
-        {#if hints.search}<MouseHint button={hints.search} />{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || !hasAiredActions}>
         <Download size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download best'}</span>
-        {#if hints.downloadBest}<MouseHint button={hints.downloadBest} />{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || behindCount < 1}>
         <Download size='1.4rem' class='menu-icon' />
@@ -239,7 +234,6 @@
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || !hasAiredActions}>
         <Play size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play best'}</span>
-        {#if hints.streamBest}<MouseHint button={hints.streamBest} />{/if}
       </button>
       <button type='button' class='card-menu-item' disabled title='Coming soon'>
         <MonitorPlay size='1.4rem' class='menu-icon' />
@@ -248,7 +242,6 @@
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
-        {#if hints.details}<MouseHint button={hints.details} />{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
         {showEnabled ? 'Disable AutoGrab for this show' : 'Enable AutoGrab for this show'}
