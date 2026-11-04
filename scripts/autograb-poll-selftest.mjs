@@ -44,7 +44,10 @@ export async function getSeasonalListEntries () { return [] }`),
   '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } }'),
   '/common/modules/seasonal/grab/enqueue.js': stub(`
 export async function enqueueCandidate (args) { (globalThis.__enqueued ||= []).push(args); return { ok: true } }
-export async function isAlreadyLocal () { return false }`)
+export async function isAlreadyLocal () { return false }`),
+  '/common/modules/seasonal/grab/notify.js': stub(`
+export async function notifyGrabReady (ev) { (globalThis.__notified ||= []).push({ kind: 'ready', ...ev }) }
+export async function notifyForeignOnly (ev) { (globalThis.__notified ||= []).push({ kind: 'foreign', ...ev }) }`)
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -149,6 +152,7 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   index.rank = rank
   index.asked = []
   globalThis.__enqueued = []
+  globalThis.__notified = []
 }
 const poll = () => client.checkNow({ manual: false, debug: true })
 const taken = () => (globalThis.__enqueued || []).map((e) => e.item.infoHash)
@@ -285,6 +289,46 @@ await ok('a used-up dead-swarm cap: the automatic poll never asks the episode ag
   const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
   assert.equal(manual.ok, true, String(manual.error))
   assert.equal(taken().length, 1, 'a hand grab still runs')
+})
+
+await ok('foreign only (the app\'s rule until 7204aa49, now the server\'s word): recorded as foreign_only and notified once', async () => {
+  // The served answer says so: `failureReason: 'foreign_only'` with its `foreign[]`.
+  const foreign = [{ hash: hex('f'), title: '[Fan] Boundary Show - 01 [Spanish]', languageLabel: 'Spanish', seeders: 4 }, { hash: hex('9'), title: '[Raw] Boundary Show - 01', languageLabel: 'RAW', seeders: 1 }]
+  freshPoll({ answer: { v: 3, pass: false, delivered: null, failureReason: 'foreign_only', foreign, retry: { transient: false }, privatelyAvailable: [] } })
+  const out = await poll()
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([row.status, row.reason, row.title], ['skipped', 'foreign_only', foreign[0].title])
+  assert.deepEqual(globalThis.__notified.map((n) => [n.kind, n.episode, n.languageLabel, n.sampleTitle, n.count]), [['foreign', 1, 'Spanish', foreign[0].title, 2]])
+  assert.equal(out.debug?.targets?.[0]?.outcome, 'foreign_only')
+  assert.deepEqual(out.debug.targets[0].foreignOnly.map((m) => m.languageLabel), ['Spanish', 'RAW'])
+  assert.deepEqual(index.asked, [], 'the served answer stands')
+  // POST /rank says so: no pick, and its only rows are Other language.
+  const otherRow = rankRow(release(hex('8'), 2104799, 'Fan'), { language: { foreign: true, label: 'Portuguese (BR)' } })
+  freshPoll({ answer: null, rank: { status: 200, body: { ...rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_match' }), sections: { recommended: [], usenet: [], private: [], foreign: [otherRow], possible: [], unseeded: [], unconfirmed: [], raw: [otherRow] } } } })
+  await poll()
+  assert.deepEqual([ledger.grabs[`${TARGET.anilistId}:1`].reason, globalThis.__notified[0]?.languageLabel], ['foreign_only', 'Portuguese (BR)'])
+  // Foreign rows beside listed English ones are no foreign-only miss: the server's reason stands.
+  freshPoll({ answer: null, rank: { status: 200, body: { ...rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }), sections: { ...rankBody(null).sections, foreign: [otherRow] } } } })
+  await poll()
+  assert.deepEqual([ledger.grabs[`${TARGET.anilistId}:1`].reason, globalThis.__notified.length], ['no_seeders', 0])
+})
+
+await ok('private-tracker-only copies the server lists are kept on the grab record (the poster\'s and the modal\'s "Also on" note)', async () => {
+  const { privatelyAvailableFor, privatelyAvailableNote } = await import('../common/modules/seasonal/grab/privateAvailability.js')
+  const priv = { key: `private:${hex('6')}`, hash: hex('6'), title: '[Kametsu] Boundary Show - 01 (BD 1080p)', size: 900, episodes: [1], trackerHosts: ['bakabt.me'], private: true }
+  clearGroup(TARGET.anilistId)
+  freshPoll({ answer: { ...SERVED, privatelyAvailable: [priv] } })
+  const out = await poll()
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual(taken(), [HASH_A], JSON.stringify(out.debug?.targets?.[0] || out))
+  assert.deepEqual(row.privatelyAvailable.map((r) => [r.infoHash, r.trackerHosts, r.totalBytes, r.episodes]), [[hex('6'), ['bakabt.me'], 900, [1]]])
+  assert.equal(privatelyAvailableNote(privatelyAvailableFor(Object.values(ledger.grabs), TARGET.anilistId, 1)), 'Also on bakabt.me (private)')
+  // From POST /rank's Private section on a refusal too; no announce URL or passkey is ever kept.
+  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'private_tracker_only' }, { private: [{ ...priv, trackerHosts: ['tracker.example.org'] }] }) } })
+  await poll()
+  const refused = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([refused.reason, refused.privatelyAvailable[0].trackerHosts], ['private_tracker_only', ['tracker.example.org']])
+  assert.ok(!/announce|passkey/.test(JSON.stringify(refused)))
 })
 
 connectReleaseIndex({ url: '' })

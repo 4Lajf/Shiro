@@ -196,3 +196,52 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     matchedEpisode: servedSame && Number.isFinite(matched) ? matched : null
   }
 }
+
+/** No pick for these reasons: an episode whose only matches are other-language or RAW rows reads as `foreign_only` (7204aa49 client.js). */
+const FOREIGN_ONLY_FROM = new Set(['no_result', 'no_match', 'no_seeders', 'foreign_only'])
+
+/**
+ * The server's word that AutoGrab took nothing because only other-language / RAW releases matched (the old client's `foreign_only`):
+ * the served answer's `failureReason: 'foreign_only'` with its `foreign[]` ({ hash, title, languageLabel, seeders },
+ * src/live/answer-verdict.mjs on index master), else a /rank answer with no pick whose only listed rows are Other language
+ * (`sections.foreign`). The matches (most first, as served), or null.
+ * @param {{ answer?: any, body?: any }} o
+ * @returns {Array<{ hash: string | null, title: string | null, languageLabel: string | null, seeders: number | null }> | null}
+ */
+export function foreignOnlyMatches ({ answer = null, body = null } = {}) {
+  const row = (r) => ({ hash: HEX40.test(String(r?.hash || '').toLowerCase()) ? String(r.hash).toLowerCase() : null, title: typeof r?.title === 'string' ? r.title : null,
+    languageLabel: typeof r?.languageLabel === 'string' ? r.languageLabel : typeof r?.language?.label === 'string' ? r.language.label : null,
+    seeders: Number.isSafeInteger(r?.seeders) ? r.seeders : null })
+  if (body && typeof body === 'object') {
+    const pick = body.pick || {}
+    const s = body.sections || {}
+    const foreign = Array.isArray(s.foreign) ? s.foreign : []
+    const nothingElse = !['recommended', 'usenet', 'unconfirmed'].some((k) => Array.isArray(s[k]) && s[k].length)
+    if (!pick.btih && foreign.length && (pick.reason === 'foreign_only' || (nothingElse && FOREIGN_ONLY_FROM.has(pick.reason ?? 'no_match')))) return foreign.map(row)
+    return null
+  }
+  if (answer && typeof answer === 'object' && !answer.delivered && answer.failureReason === 'foreign_only' && Array.isArray(answer.foreign) && answer.foreign.length) {
+    return answer.foreign.map(row)
+  }
+  return null
+}
+
+/**
+ * The episode's private-tracker-only releases as the grab record keeps them (`privateAvailability.js` records: hosts only, never an
+ * announce URL), from the server: /rank's `sections.private` and the served answer's `privatelyAvailable` (both `PrivateRow`s). Read
+ * by the poster's and the modal's "Also on <tracker> (private)" note and the private_tracker_only reason text.
+ * @param {{ answer?: any, body?: any }} o
+ */
+export function servedPrivatelyAvailable ({ answer = null, body = null } = {}) {
+  const rows = [...(Array.isArray(body?.sections?.private) ? body.sections.private : []), ...(Array.isArray(answer?.privatelyAvailable) ? answer.privatelyAvailable : [])]
+  const seen = new Set()
+  const out = []
+  for (const r of rows) {
+    const infoHash = String(r?.hash || '').toLowerCase()
+    if (!HEX40.test(infoHash) || seen.has(infoHash)) continue
+    seen.add(infoHash)
+    out.push({ infoHash, trackerHosts: Array.isArray(r?.trackerHosts) ? r.trackerHosts : [], totalBytes: Number(r?.size) >= 0 ? Number(r.size) : null,
+      episodes: Array.isArray(r?.episodes) ? r.episodes : [], seenAt: typeof r?.seenAt === 'string' ? r.seenAt : null, source: typeof r?.source === 'string' ? r.source : null })
+  }
+  return out
+}

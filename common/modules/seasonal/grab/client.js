@@ -3,7 +3,7 @@ import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'
-import { servedDeliveryFor, rankedDeliveryFor } from './servedDelivery.js'
+import { servedDeliveryFor, rankedDeliveryFor, foreignOnlyMatches, servedPrivatelyAvailable } from './servedDelivery.js'
 import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
@@ -300,38 +300,67 @@ async function processTargetBody (target, settings, opts, stats) {
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried })
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
-  if (served.decision === 'take') return takeServedDelivery(target, served, stats, dbg)
-  if (served.decision === 'refuse') return recordRefusal(target, served, stats, dbg)
+  if (served.decision === 'take') return takeServedDelivery(target, served, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+  if (served.decision === 'refuse') {
+    return recordRefusal(target, served, stats, dbg, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+  }
 
   const ranked = await indexClient.rank(target, prefs)
   if (dbg) dbg.rank = { status: ranked.status, reason: served.reason, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
   if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
   if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
   const picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
-  if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg)
-  return takeServedDelivery(target, picked, stats, dbg)
+  const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
+  if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
+  return takeServedDelivery(target, picked, stats, dbg, { privatelyAvailable })
 }
 
 /**
  * The server's answer stands and nothing is taken (a served or ranked "nothing deliverable", a private-only or dangerous release).
+ *
+ * When the server says only other-language or RAW releases matched (`foreignOnlyMatches`: the served answer's `foreign_only`, or a
+ * /rank list of Other language rows and nothing else), the miss is recorded as `foreign_only` and notified once, so the poster and the
+ * debug panel do not say "nothing found" (the app's own rule until 7204aa49, now read off the server's answer). The episode's
+ * private-tracker-only copies the server lists are kept on the record (`privatelyAvailable`, hosts only).
  * @param {any} target @param {{ reason: string, detail?: any }} refusal @param {any} stats @param {any} dbg
+ * @param {{ foreign?: Array<{ hash: string | null, title: string | null, languageLabel: string | null, seeders: number | null }> | null, privatelyAvailable?: any[] }} [server]
  */
-async function recordRefusal (target, refusal, stats, dbg) {
+async function recordRefusal (target, refusal, stats, dbg, { foreign = null, privatelyAvailable = [] } = {}) {
   stats.skipped++
+  const foreignOnly = !!foreign?.length
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
     episode: target.nextEpisode,
-    status: 'failed',
-    reason: refusal.reason,
+    status: foreignOnly ? 'skipped' : 'failed',
+    reason: foreignOnly ? 'foreign_only' : refusal.reason,
+    ...(foreignOnly && foreign[0].title ? { title: foreign[0].title } : {}),
     detail: refusal.detail || { served: true },
     displayTitle: target.displayTitle,
     cover: target.cover,
+    ...(privatelyAvailable?.length ? { privatelyAvailable } : {}),
     ...airedAtField(target),
     updatedAt: Date.now()
   })
+  if (foreignOnly) {
+    try {
+      const { notifyForeignOnly } = await import('./notify.js')
+      await notifyForeignOnly({
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        languageLabel: foreign[0].languageLabel || undefined,
+        sampleTitle: foreign[0].title || undefined,
+        count: foreign.length
+      })
+    } catch (e) {
+      debug('foreign notify failed', e)
+    }
+  }
   if (dbg) {
-    dbg.outcome = refusal.reason
-    dbg.reason = refusal.reason
+    dbg.outcome = foreignOnly ? 'foreign_only' : refusal.reason
+    dbg.reason = foreignOnly ? `Only non-English / RAW match(es): ${foreign.map((m) => m.languageLabel || 'Non-English / RAW').join(', ')}` : refusal.reason
+    if (foreignOnly) dbg.foreignOnly = foreign.map((m) => ({ title: m.title, languageLabel: m.languageLabel, seeders: m.seeders }))
     activeDebugTargets?.push(dbg)
   }
 }
@@ -374,10 +403,11 @@ function takenLine (item) {
 
 /**
  * Enqueue the release the index server delivered for the target's episode (`servedDeliveryFor` `take`): its own row, the server's
- * hand-off (.torrent URL, plan, runtime proof) and the files its walk proved. The worker's unsafe-file guard still screens it.
- * @param {any} target @param {any} served @param {any} stats @param {any} dbg
+ * hand-off (.torrent URL, plan) and the files its walk proved. The worker's unsafe-file guard still screens it. The episode's
+ * private-tracker-only copies the server lists are kept on the record (`privatelyAvailable`).
+ * @param {any} target @param {any} served @param {any} stats @param {any} dbg @param {{ privatelyAvailable?: any[] }} [server]
  */
-async function takeServedDelivery (target, served, stats, dbg) {
+async function takeServedDelivery (target, served, stats, dbg, { privatelyAvailable = [] } = {}) {
   const item = served.item
   stats.matched++
   const event = {
@@ -389,6 +419,7 @@ async function takeServedDelivery (target, served, stats, dbg) {
     group: served.group || undefined,
     displayTitle: target.displayTitle,
     cover: target.cover,
+    ...(privatelyAvailable?.length ? { privatelyAvailable } : {}),
     ...airedAtField(target),
     updatedAt: Date.now()
   }
