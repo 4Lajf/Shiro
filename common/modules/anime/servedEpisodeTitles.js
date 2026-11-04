@@ -11,11 +11,19 @@ export function servedEpisodeTitles (anilistId) {
   return releaseIndexClient()?.episodeTitles(anilistId) || null
 }
 
-/** The titles, reading the show's file when none are in hand (one request per show). Never rejects. */
-export async function loadServedEpisodeTitles (anilistId) {
+/** How long a surface waits for the show's file: a slow or hung server costs the served titles, never the list. */
+export const SERVED_TITLES_WAIT_MS = 1500
+
+/**
+ * The titles, reading the show's file when none are in hand (one request per show). Never rejects. Waits at most `waitMs`: the read
+ * goes on and lands in the client's cache, so the next surface has the titles without a request.
+ */
+export async function loadServedEpisodeTitles (anilistId, { waitMs = SERVED_TITLES_WAIT_MS } = {}) {
   if (!anilistId) return null
   try {
-    return (await releaseIndexClient()?.loadEpisodeTitles(anilistId)) || null
+    const read = Promise.resolve(releaseIndexClient()?.loadEpisodeTitles(anilistId)).catch(() => null)
+    const capped = await Promise.race([read, new Promise((resolve) => setTimeout(() => resolve(null), waitMs))])
+    return capped || null
   } catch {
     return null
   }
