@@ -1,5 +1,5 @@
 <script>
-  import { Search, X, EllipsisVertical } from 'lucide-svelte'
+  import { Search, X } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { add, stage } from '@/modules/torrent.js'
   import ModalTorrentCard from '@/modals/torrent/components/TorrentCard.svelte'
@@ -105,11 +105,8 @@
           type='search'
           class='form-control pl-40 bg-dark-very-light rounded-1 h-40 text-truncate'
           bind:value={query}
-          placeholder='Search torrents'
+          placeholder='Filter, or paste a magnet link'
         />
-        <button type='button' class='btn btn-square ml-5 d-flex align-items-center justify-content-center rounded-2' title='Options'>
-          <EllipsisVertical size='1.8rem' strokeWidth='2.5' />
-        </button>
       </div>
 
       {#if showUsenetFold && usenetResults.length}

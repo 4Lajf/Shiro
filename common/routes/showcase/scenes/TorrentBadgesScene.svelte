@@ -3,7 +3,7 @@
   import ModalTorrentCard from '@/modals/torrent/components/TorrentCard.svelte'
   import SceneShell from '../SceneShell.svelte'
   import { media, makeTorrentResult } from '../fixtures.js'
-  import { possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
+  import { possiblyInaccurateBadge, possiblyInaccurateWhy, possiblyInaccurateTone } from '@/modules/seasonal/grab/possiblyInaccurate.js'
 
   /**
    * Every chip the torrent modal's card can show, in the combinations the search produces, drawn by the real card
@@ -21,6 +21,7 @@
     { id: 'seeders', label: 'Seeders' },
     { id: 'flags', label: 'Packs & flags' },
     { id: 'possible', label: 'Possibly inaccurate' },
+    { id: 'trust', label: 'Trust & private' },
     { id: 'terms', label: 'Quality terms' },
     { id: 'worst', label: 'Worst case' }
   ]
@@ -53,8 +54,9 @@
     })
   }
 
-  /** The reason chip a "Possibly inaccurate" row carries, as TorrentResults builds it. @param {string} why */
-  const reasonOf = (why) => ({ badge: possiblyInaccurateBadge(why), why: possiblyInaccurateWhy(why) })
+  /** The reason chip a "Possibly inaccurate" row carries, as TorrentResults builds it. @param {string} why @param {any} [row] */
+  const reasonOf = (why, row = null) => ({ badge: possiblyInaccurateBadge(why), why: possiblyInaccurateWhy(why, [], row), cls: possiblyInaccurateTone(why) })
+  const lastSeenAt = new Date(Date.now() - 23 * 86_400_000).toISOString()
 
   /** @type {Array<{ group: string, heading: string, chips: string, result: any, type?: string, reason?: any, findLinks?: boolean, defaultRoute?: string }>} */
   const CASES = [
@@ -82,6 +84,8 @@
     { group: 'seeders', heading: 'Low', chips: '2 Seeders', result: row('[Kotobuki] Showcase Anime 03 [1080p HEVC Multisub]', 'Kotobuki', { seeders: 2, nyaaUrl }) },
     { group: 'seeders', heading: 'OK', chips: '15 Seeders', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { seeders: 15, nyaaUrl }) },
     { group: 'seeders', heading: 'Good', chips: '261 Seeders', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEBRip HEVC AAC][MultiSub]', 'Erai-raws', { trusted: true, seeders: 261, nyaaUrl }) },
+    { group: 'seeders', heading: 'Old index count', chips: 'dimmed count, hover: Seeders as of 4 days ago', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [5EED0123].mkv', 'SubsPlease', { trusted: true, seeders: 77, seedersAt: new Date(Date.now() - 4 * 86_400_000).toISOString(), nyaaUrl }) },
+    { group: 'seeders', heading: 'Size unknown', chips: 'a dash for the size', result: row('[Doomdos] Showcase Anime - 03 [1080p]', 'Doomdos', { size: null, seeders: 12, nyaaUrl }) },
     // Packs & flags
     { group: 'flags', heading: 'Season pack', chips: 'batch icon, size of one episode (whole pack on hover)', result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit][Multi-Subs] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 58, nyaaUrl }) },
     { group: 'flags', heading: 'Re-encode (nyaa remake flag)', chips: 're-encode', result: row('[Anime Time] Showcase Anime - 03 [1080p][HEVC 10bit x265][AAC][Multi Sub]', 'Anime Time', { remake: true, seeders: 30, nyaaUrl }) },
@@ -93,6 +97,11 @@
     { group: 'possible', heading: 'Wrong season', chips: 'Other season?', reason: reasonOf('wrong_season'), result: row('[SubsPlease] Showcase Anime S2 - 03 (1080p) [AB12CD34].mkv', 'SubsPlease', { seeders: 140, nyaaUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Files did not prove it', chips: 'Episode not confirmed', reason: reasonOf('files_unproven'), result: row('[Judas] Showcase Anime (Season 1) [1080p][HEVC x265 10bit] (Batch)', 'Judas', { batch: true, episodesCovered: 12, size: 6_200_000_000, seeders: 22, nyaaUrl, possibleMatch: true }) },
     { group: 'possible', heading: 'Index name match only', chips: 'Name match only, unknown seeders', reason: reasonOf('index_name_only'), result: row('[Doomdos] Showcase Anime - 03 [1080p IQ WEB-DL]', 'Doomdos', { seeders: null, possibleMatch: true }) },
+    { group: 'possible', heading: 'Stale (the index no longer lists it)', chips: 'Stale in red, first in the section; hover: Not seen since <date>', reason: reasonOf('stale', { lastSeenAt }), result: row('[Judas] Showcase Anime - 03 [1080p][HEVC x265 10bit][Multi-Subs]', 'Judas', { seeders: 6, nyaaUrl, possibleMatch: true, rejectReason: 'stale', lastSeenAt }) },
+    // Trust & private
+    { group: 'trust', heading: 'Trusted on Nyaa', chips: 'green check (hover: Trusted on Nyaa)', result: row('[SubsPlease] Showcase Anime - 03 (1080p) [7A57E000].mkv', 'SubsPlease', { trusted: true, seeders: 210, nyaaUrl }) },
+    { group: 'trust', heading: 'A group you trust', chips: 'green check (hover: A group you trust)', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { trusted: true, trustedBy: 'group', seeders: 97, nyaaUrl }) },
+    { group: 'trust', heading: 'Private tracker only', chips: 'the tracker domain, unknown seeders; no click, no menu', reason: { badge: 'bakabt.me', cls: 'chip-neutral' }, result: row('[Kametsu] Showcase Anime - 03 (BD 1080p Hi10 FLAC) [5E6F7A8B].mkv', 'Kametsu', { link: '', seeders: null, privateTracker: 'bakabt.me', host: 'bakabt.me' }) },
     // Quality terms
     { group: 'terms', heading: 'Web release', chips: 'resolution, source, service, codec, audio, language — in that order', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Erai-raws', { seeders: 99, nyaaUrl }) },
     { group: 'terms', heading: 'Blu-ray encode', chips: 'BD, 10bit, HEVC, FLAC, dual audio', result: row('[Okay-Subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC) [Dual Audio]', 'Okay-Subs', { seeders: 33, nyaaUrl }) },
