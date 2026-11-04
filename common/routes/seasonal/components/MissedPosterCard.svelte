@@ -472,7 +472,7 @@
   }
 </script>
 
-<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} hints={{ search: 'left', downloadBest: 'dbl', streamBest: 'middle' }} />
+<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} />
 
 <div
   bind:this={container}

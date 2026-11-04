@@ -117,7 +117,7 @@
   })
 </script>
 
-{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} hints={{ details: 'left' }} />{/if}
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
 <div bind:this={container} class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[viewMedia, setHoverState, openMenu]} on:focus={handleFocus}>
   {#if preview}
     <PreviewCard {media} {type} {_variables} bind:element={previewCard}/>
