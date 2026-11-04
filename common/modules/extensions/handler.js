@@ -8,10 +8,8 @@ import { status } from '@/modules/networking.js'
 import { extensionManager } from '@/modules/extensions/manager.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
-import { dedupe, parseSourceResults } from '@/modules/seasonal/grab/modalList.js'
+import { parseExtensionResults } from './extensionResults.js'
 import { cache, caches } from '@/modules/cache.js'
-import { searchShiruTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
-import { SHIRU_SOURCE_KEY, SHIRU_SOURCE_NAME, shiruSourceEnabled } from './shiruSource.js'
 import { installedExtensionsMayRun } from './sourceConflict.js'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
@@ -33,6 +31,9 @@ if (!isDev) {
 video.remove()
 
 /**
+ * The installed extensions' results for the torrent modal. They run only while the built-in Shiru source is off
+ * (`installedExtensionsMayRun`, sourceConflict.js): the Shiru source's list is the index server's (`POST /rank`, rankedModal.js),
+ * which the modal asks itself.
  * @param {{media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, batch: boolean, movie: boolean, resolution: string}} opts
  * @returns {Promise<Map<string, { name: string, icon?: string, promise: Promise<any> }>>}
  * Returns a Map of extension results keyed by extension id, each containing metadata and a result promise.
@@ -73,8 +74,8 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
   }
 
   return queryExtensions('torrent', options, { movie, batch }, async (results) => {
-    // Deduped and parsed by the modal list's own step (`modalList.js`), which the web search runs too.
-    const deduped = await parseSourceResults(results)
+    // Deduped and parsed for the card (`extensionResults.js`).
+    const deduped = await parseExtensionResults(results)
     if (!deduped.length) return []
     // Nyaa (and most sources) already include seeder counts — don't block the UI on tracker scrape.
     // Only scrape when Auto-scrape is on and entries are missing peer data entirely.
@@ -96,29 +97,6 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
 async function queryExtensions(type, options, queryTypes, processResults) {
   await extensionManager.whenReady.promise
   const promises = new Map()
-
-  // The built-in Shiru source (shiruSource.js): the release index, then its small fallback. On unless turned off in
-  // Settings → Extensions; its rows are judged like AutoGrab's (`searchShiruTorrentResults`).
-  if (type === 'torrent' && shiruSourceEnabled()) {
-    promises.set(SHIRU_SOURCE_KEY, {
-      name: SHIRU_SOURCE_NAME,
-      promise: (async () => {
-        try {
-          if (status.value === 'offline') return { results: [], errors: [{ message: 'Shiru is unavailable offline' }] }
-          const results = await searchShiruTorrentResults(options)
-          if (!results?.length) return { results: [], errors: [{ message: 'found no results' }] }
-          const processed = await processResults(results)
-          if (!processed?.length) return { results: [], errors: [{ message: 'found no results' }] }
-          debug(`Shiru found ${processed.length} results`)
-          // Success shape matches other sources: a result array (see addResults in TorrentResults)
-          return processed
-        } catch (error) {
-          debug(`Shiru failed: ${error}`)
-          return { results: [], errors: [{ message: error?.message || String(error) }] }
-        }
-      })()
-    })
-  }
 
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
   // Never beside the built-in source (owner 2026-11-03: "don't let any other extensions run while the default one is on"), whatever
@@ -359,6 +337,3 @@ function createTitles (media) {
   }
   return titles
 }
-
-/** Same-release rows merged: the modal list's rule (`modalList.js`), re-exported for the callers that import it from here. */
-export { dedupe }

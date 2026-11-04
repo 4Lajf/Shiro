@@ -203,7 +203,7 @@ try {
 
   await ok('extensions (owner 2026-11-03): never beside the built-in source, either way; with it off their rows come unranked and AutoGrab never takes them', async () => {
     const { canEnableSource, installedExtensionsMayRun, enabledInstalledExtensions } = await import('../common/modules/extensions/sourceConflict.js')
-    const { unrankedModalResults } = await import('../common/modules/seasonal/grab/modalList.js')
+    const { extensionModalView } = await import('../common/modules/extensions/extensionResults.js')
     const fs = await import('node:fs')
     const on = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
     const both = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
@@ -226,9 +226,10 @@ try {
     // The modal with Shiru off: rows as they came, duplicates merged, no crown.
     const rows = [{ title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }, { title: '[A] Show - 05', hash: hex('a'), link: 'magnet:a', seeders: 90 },
       { title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }]
-    const list = unrankedModalResults(rows)
+    const list = extensionModalView(rows)
     assert.deepEqual(list.results.map((r) => [r.hash[0], r.type]), [['b', 'alt'], ['a', 'alt']], 'arrival order, never "best"')
     assert.deepEqual(list.privateResults, [])
+    assert.equal(list.autoplay, list.results[0], 'autoplay takes the first row as it came')
   })
 
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {

@@ -76,8 +76,11 @@ const inspections = new Map([
   for (const rel of ['pick.js', 'verifiedSelection.js', 'enqueue.js', 'filters.js', 'rankCandidates.js']) {
     assert.doesNotMatch(read(`../common/modules/seasonal/grab/${rel}`), /possiblyInaccurate|possibly inaccurate/i, `${rel} never reads the section`)
   }
-  // The modal shows each row's why line.
-  assert.match(read('../common/modals/torrent/components/TorrentResults.svelte'), /possiblyInaccurateWhy\(result\.rejectReason, result\.uncertainties, result\)/)
+  // The modal shows each row's reason as the index server worded it (POST /rank: the row's `possibleReason` and its labels, the
+  // server's possiblyInaccurate.js badge and why line); the app words nothing itself.
+  assert.match(read('../common/modules/seasonal/grab/rankedModal.js'), /rejectReason: row\?\.possibleReason \?\? null/)
+  assert.match(read('../common/modals/torrent/components/TorrentCard.svelte'), /\.\.\.result\.served\.labels\]/)
+  assert.doesNotMatch(read('../common/modals/torrent/components/TorrentResults.svelte'), /possiblyInaccurateWhy|possiblyInaccurateBadge/)
   // The report reads the bucket only off a walk its replay confirmed.
   const report = read('./seasonal-benchmark-report.mjs')
   assert.match(report, /if \(privateOut\.records\.length\) rowPrivatelyAvailable = privateOut\.records\r?\n\s+rowWalkConfirmed = true/)

@@ -342,20 +342,6 @@ export function totalReleaseScore (title, parsed = null, opts = {}) {
 }
 
 /**
- * @param {number} [seeders]
- * @returns {{ tier: 'dead' | 'low' | 'ok' | 'good', warn: boolean, label: string | null }}
- */
-export function seederTier (seeders) {
-  // Unmeasured — the UI offers a scrape rather than claiming a number.
-  if (seeders == null) return { tier: 'unknown', warn: false, label: 'Seeders unknown' }
-  const n = Number(seeders) || 0
-  if (n <= 0) return { tier: 'dead', warn: true, label: 'No seeders' }
-  if (n <= 3) return { tier: 'low', warn: true, label: 'Low speed' }
-  if (n <= 19) return { tier: 'ok', warn: false, label: null }
-  return { tier: 'good', warn: false, label: null }
-}
-
-/**
  * Full list / AutoGrab / "Best Release" comparison (seed health included in totalScore).
  * @param {CandidateLike} a
  * @param {CandidateLike} b

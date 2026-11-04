@@ -9,13 +9,11 @@
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
   import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert, Award } from 'lucide-svelte'
-  import { seederTier } from '@/modules/seasonal/grab/rankCandidates.js'
-  import { formatScoreBreakdown, sortEngineFromSettings } from '@/modules/seasonal/grab/sortEngine.js'
+  import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
   import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
-  import { isFansubGroup } from '@/modules/seasonal/grab/fansubTier.js'
-  import { ladderSectionLabel, packEpisodeSize, scrapeableHash, modalPackSpan, releasePageUrl, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
+  import { scrapeableHash, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
 
@@ -499,14 +497,37 @@
     try { await scrapeRow(result) } finally { checkingSeeders = false }
   }
 
-  // What the card says about the row, and its labels: one function (`modalCard.js`) the web search's card renders too.
-  $: facts = releaseCardFacts(result, { media, episode, type, preferredHit })
+  // What the card says about the row, and its labels. A row the index served (`POST /rank`, rankedModal.js `served`) says what the
+  // server worked out for it; an installed extension's row is described here (`modalCard.js`).
+  $: facts = result?.served ? servedCardFacts(result, type) : releaseCardFacts(result, { media, episode, type, preferredHit })
   $: ({ sectionLabel, groupName, pageUrl, packSize, seeds, seedInfo, showSeeders } = facts)
   // The index's count with no live check after it, measured over a day ago: dimmed, its age on hover (owner 2026-11-02: "the app
   // should show an old count as old"). An unknown count stays "Seeders unknown".
   $: countAt = !result?.seedersCheckedAt && result?.seedersAt != null ? new Date(result.seedersAt) : null
   $: oldCount = seeds != null && !!countAt && Number.isFinite(countAt.getTime()) && Date.now() - countAt.getTime() > 86_400_000
-  $: labels = releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref })
+  $: labels = result?.served
+    ? [...(reason?.badge ? [{ text: reason.badge, cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []), ...result.served.labels]
+    : releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref })
+
+  /**
+   * The facts of a served row: the server's group name, size per episode, page and seeder badge. A count the viewer checked by hand
+   * since (`seedersCheckedAt`) colours the badge by that count.
+   * @param {any} r @param {string} cardType
+   */
+  function servedCardFacts (r, cardType) {
+    const seeds = r.seeders == null ? null : (Number(r.seeders) || 0)
+    const tier = seederTier(seeds)
+    return {
+      sectionLabel: r.served.sectionLabel || '',
+      groupName: r.served.groupName || '',
+      pageUrl: cardType === 'error' ? '' : (r.pageUrl || r.toshoUrl || ''),
+      packSize: r.served.packSize,
+      seeds,
+      seedInfo: r.seedersCheckedAt || !r.served.seedTier ? tier : { ...tier, tier: r.served.seedTier },
+      showSeeders: !!r.served.showSeeders,
+      dropTerm: ''
+    }
+  }
 
   export let type = 'default'
   /** Usenet can download (enabled and a download client set): only then is DIRECT offered. */
@@ -533,13 +554,8 @@
 
   let scorePeek = false
   let cardHovered = false
-  $: scoreTable = scorePeek
-    ? formatScoreBreakdown({ ...result, episodesCovered: modalPackSpan(result, media) }, {
-      sortEngine: sortEngineFromSettings(settings.value?.seasonal),
-      // The same flags and pack span the list sorts with, so the peek's Sum is the list's.
-      settings: { ...(settings.value?.seasonal || {}), dualAudioBonus: true, healthOverSize: true }
-    })
-    : { rows: [], total: 0 }
+  // The score peek is the server's (the rows and the sum its list sorted by); an installed extension's row has no Shiru score.
+  $: scoreTable = scorePeek && result?.served?.scoreBreakdown ? result.served.scoreBreakdown : { rows: [], total: 0 }
 
   function formatPoints (n) {
     const v = Number(n) || 0
@@ -778,6 +794,8 @@
       <div class='font-size-22 font-weight-bold text-nowrap d-flex align-items-center' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
         {#if type === 'error'}
           {result.source?.name || '–'}
+        {:else if result.served}
+          {result.served.groupName || '–'}
         {:else}
           {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '–' : result.parseObject.release_group}
         {/if}
@@ -827,6 +845,8 @@
     >
       {#if type === 'error'}
         <span class='overflow-hidden text-truncate'>{result.title}</span>
+      {:else if result.served}
+        <span class='overflow-hidden text-truncate'>{result.served.displayName || '–'}</span>
       {:else}
         {#await simplifyFilename({ media, episode }, result.parseObject) then fileName}
           <span class='overflow-hidden text-truncate'>{fileName}</span>
@@ -885,11 +905,17 @@
           {#each labels as label}
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title}>{label.text}</div>
           {/each}
-          {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
-            {#each orderedTerms(termObjects, { drop: facts.dropTerm }) as term}
+          {#if result.served}
+            {#each result.served.terms as term}
               <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
             {/each}
-          {/await}
+          {:else}
+            {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
+              {#each orderedTerms(termObjects, { drop: facts.dropTerm }) as term}
+                <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip' style='--chip: {term.chip}'>{term.text}</div>
+              {/each}
+            {/await}
+          {/if}
         </div>
       </div>
     {/if}

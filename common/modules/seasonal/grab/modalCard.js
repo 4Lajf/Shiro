@@ -5,7 +5,7 @@
  */
 import { ladderSectionLabel, packEpisodeSize, releasePageUrl } from './modalView.js'
 import { isFansubGroup } from './fansubTier.js'
-import { seederTier } from './rankCandidates.js'
+import { seederTier } from './seedTier.js'
 import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
 
 /**

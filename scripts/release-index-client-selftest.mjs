@@ -258,10 +258,13 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual([row.seeders, row.seedersCheckedAt], [9, now])
   assert.equal(applySeederCheck({ infoHash: hex('a'), seeders: 40 }, { [hex('a')]: { seeders: 9, at: now } }, now).seeders, 40)
   const modal = readFileSync(new URL('../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
-  // The modal's list (and the web search's) is sorted in modalList.js.
-  const modalList = readFileSync(new URL('../common/modules/seasonal/grab/modalList.js', import.meta.url), 'utf8')
-  assert.match(modal, /sortModalResults\(/, 'the modal sorts through modalList.js')
-  assert.match(modalList, /mergeSeederChecks\(readSeederChecks\(\), releaseIndexClient\(\)\?\.sharedSeederChecks\(\) \|\| \{\}\)/, 'shared counts reach the modal')
+  // The modal's list is the index server's (POST /rank, rankedModal.js): the shared counts are in its rows; the viewer's own hand
+  // checks are laid on the rows that have no count of their own.
+  const ranked = readFileSync(new URL('../common/modules/seasonal/grab/rankedModal.js', import.meta.url), 'utf8')
+  assert.match(modal, /loadRankedModal\(\{/, 'the modal lists what the server ranked')
+  assert.doesNotMatch(modal, /sortModalResults\(/, 'the modal sorts nothing itself')
+  assert.match(modal, /checks: readSeederChecks\(\)/)
+  assert.match(ranked, /applySeederCheck\(row, checks, now\)/, 'hand checks reach the modal')
   assert.match(modal, /releaseIndexClient\(\)\?\.postSeeders\(h, /, 'a hand check is shared')
   assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
 }
