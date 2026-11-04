@@ -9,7 +9,7 @@ import clipboard from '@/modules/lib/clipboard.js'
 import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
-import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
+import { episodeTitle } from '@/modules/anime/episodeTitle.js'
 import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
@@ -232,7 +232,8 @@ export async function hasZeroEpisode(media, existingMappings) { // really wish t
     const title = hasZeroEpisode[0]?.title?.replace('Episode 0 - ', '')
     const prequel = title?.length > 4 && await AnimeResolver.getAnimeById(AnimeResolver.findEdge(media, 'PREQUEL', ['SPECIAL'])?.node?.id)
     if (!prequel || !Object.values(prequel.title).filter(Boolean).some(_title => _title.toLowerCase().includes(title.toLowerCase()))) {
-      return [{...hasZeroEpisode[0], title}]
+      // AniList's own streaming title: one the app may show (ani.zip's are not; coordinator ruling (a), 2026-11-04).
+      return [{...hasZeroEpisode[0], title, titleFromAniList: true}]
     }
   }
   if (!(media.episodes && media.episodes === mappings?.episodeCount && media.status === 'FINISHED')) {
@@ -773,20 +774,16 @@ export async function getEpisodeMetadataForMedia (media) {
 }
 
 /**
- * The episode's display title (`episodeTitle`): the index server's precomputed title, then ani.zip's row as AniList numbers the
- * entry, then AniList's streaming episodes. Null when none names it.
+ * The episode's display title (`episodeTitle`): the index server's precomputed title, then AniList's streaming episodes. Null when
+ * neither names it.
  * @param {any} media
  * @param {number | string} episode
  * @returns {Promise<string | null>}
  */
 export async function getEpisodeTitle (media, episode) {
   if (!media?.id || episode == null) return null
-  let rows = null
-  try {
-    rows = aniListEpisodeRows(media, await getEpisodeMetadataForMedia(media))
-  } catch {}
   const served = await loadServedEpisodeTitles(media.id)
-  return episodeTitle({ index: served?.titles?.[episode], row: rows?.[episode], media, episode })
+  return episodeTitle({ index: served?.titles?.[episode], media, episode })
 }
 
 // function kitsuToAniEpisodes(data) {
@@ -1023,7 +1020,9 @@ export async function getAniMappings(anilistID) {
     try {
       let res = {}
       try {
-        res = await fetch(`https://api.ani.zip/mappings?anilist_id=${anilistID}`)
+        // Numbering, zero-episode shift, thumbnails, summaries, air dates (never shown titles); dropped once the index serves these
+        // fields (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests").
+        res = await fetch(`https://api.ani.zip/mappings?anilist_id=${anilistID}`)  // N7-anizip-until-served
       } catch (e) {
         if (!res || res.status !== 404) throw e
       }

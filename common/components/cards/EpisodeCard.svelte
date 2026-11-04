@@ -46,7 +46,7 @@
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
   // The server's title only when its show file is already in hand: a page of cards never asks one file per show.
-  $: epTitle = episodeTitle({ index: isValidNumber(data?.episode) ? servedEpisodeTitles(media?.id)?.titles?.[Number(data.episode)] : null, row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null })
+  $: epTitle = episodeTitle({ index: isValidNumber(data?.episode) ? servedEpisodeTitles(media?.id)?.titles?.[Number(data.episode)] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null })
 
   function viewMedia () {
     modal.open(modal.ANIME_DETAILS, media)

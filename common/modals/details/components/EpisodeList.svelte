@@ -47,7 +47,7 @@
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { getHash } from '@/modules/anime/animehash.js'
   import { getAniMappings, hasZeroEpisode, durationMap } from '@/modules/anime/anime.js'
-  import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
+  import { episodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
@@ -162,7 +162,8 @@
       const needsValidation = !(!specialCount || (media.episodes && media.episodes === newEpisodeCount && episodes && getEpisode(Number(episode))))
       const { image, summary, overview, rating, title: newTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
-      const title = episode === 0 ? oldTitle : episodeTitle({ index: served?.titles?.[episode], row: { title: newTitle }, media, episode }) || pickEpisodeTitle([oldTitle])
+      // Shown: the index server's title, then AniList's own; ani.zip's titles below only place episode 0 (numbering), never shown.
+      const title = episode === 0 ? (zeroEpisode?.[0]?.titleFromAniList ? oldTitle : null) : episodeTitle({ index: served?.titles?.[episode], media, episode })
       lastDuration = length || duration || lastDuration
 
       // fix any weird dates when maintainers are lazy.
@@ -192,11 +193,11 @@
           for (const route in data) if (matchPhrase(data[route]?.title?.en, title, 0.4)) return data[route]
           return null
         }
-        const zeroEpisode = findZeroEpisode(title, mappings?.episodes)
+        const zeroEpisode = findZeroEpisode(oldTitle, mappings?.episodes)
         zeroSummary = zeroEpisode?.summary || zeroEpisode?.[0]?.summary || zeroEpisode?.overview || zeroEpisode?.[0]?.overview || 'This is a zero episode which means a prequel, prologue or a teaser which may be important to the story.'
         lastDuration = zeroEpisode?.length || zeroEpisode?.[0]?.length || lastDuration
       }
-      if (zeroEpisode && episode === 1 && /episode\s*0/i.test(newTitle?.en || title || newTitle?.jp || oldTitle?.jp)) {
+      if (zeroEpisode && episode === 1 && /episode\s*0/i.test(newTitle?.en || newTitle?.jp || oldTitle?.en || oldTitle?.jp || (typeof oldTitle === 'string' ? oldTitle : ''))) {
         zeroAsFirstEpisode = true
         continue // skip setting this episode as it's Episode 0
       }

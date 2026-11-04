@@ -3,13 +3,13 @@
  * the Library panel, episode cards, the player).
  *
  * First the index server's precomputed display title (`episodes[n].title`: AniList, ANN, Wikipedia, Bangumi; owner 2026-11-04,
- * "all pre-computed so all of the clients wont send hunderds of requests"). Then the titles the AutoGrab matcher reads
- * (`episodeTitleKeys`): ani.zip's episode rows (TVDB / AniDB titles), keyed as AniList numbers the entry
- * (`aniListKeyedMappings`), then AniList's streaming episodes (`Episode 5 - Title`).
+ * "all pre-computed so all of the clients wont send hunderds of requests"), then AniList's own streaming episodes
+ * (`Episode 5 - Title`, part of the media the app already holds). No title is read from a source the app fetches itself
+ * (ani.zip's rows are not shown; coordinator ruling (a), 2026-11-04).
  * English first across the sources, then romanised, then native. A placeholder (`Episode 5`, `TBA`) is no title: the
  * surface shows nothing.
  */
-import { aniListKeyedMappings, PLACEHOLDER_TITLE } from '../seasonal/grab/episodeMapping.js'
+import { PLACEHOLDER_TITLE } from '../seasonal/grab/episodeMapping.js'
 
 // A title the catalogues fill in before the real one is known.
 const UNKNOWN_TITLE = /^(?:tba|tbd|tbc|n\/?a|untitled|unknown|to be (?:announced|determined|confirmed)|未定)$/i
@@ -28,19 +28,14 @@ export function usableEpisodeTitle (text) {
 }
 
 /**
- * A source's titles by language: a plain string (English), an ani.zip row or its `title` object (`en`, `x-jat`, `ja`),
- * or a MyAnimeList episode (`title`, `title_romanji`, `title_japanese`).
+ * A source's titles by language: a plain string (English), or `{ en, 'x-jat', ja }`.
  * @param {any} source
  * @returns {{ en?: unknown, romaji?: unknown, native?: unknown }}
  */
 function languagesOf (source) {
   if (!source) return {}
   if (typeof source === 'string') return { en: source }
-  const title = source.title && typeof source.title === 'object' ? source.title : source
-  if (typeof title.title === 'string' || 'title_romanji' in title || 'title_japanese' in title) {
-    return { en: title.title, romaji: title.title_romanji, native: title.title_japanese }
-  }
-  return { en: title.en, romaji: title['x-jat'], native: title.ja ?? title.jp }
+  return { en: source.en, romaji: source['x-jat'], native: source.ja ?? source.jp }
 }
 
 const LANGUAGES = /** @type {const} */ (['en', 'romaji', 'native'])
@@ -79,36 +74,15 @@ export function streamingEpisodeTitle (media, episode) {
   return match ? usableEpisodeTitle(match[2]) : null
 }
 
-/** ani.zip rows keyed by AniList's numbering, per rows object and media id. */
-const keyedRows = new WeakMap()
-
-/**
- * ani.zip's episode rows keyed as AniList numbers the entry, as the matcher reads them (`aniListKeyedMappings`).
- * @param {any} media AniList media
- * @param {Record<string, any> | null | undefined} episodes ani.zip `episodes`
- * @returns {Record<string, any> | null}
- */
-export function aniListEpisodeRows (media, episodes) {
-  if (!episodes || typeof episodes !== 'object') return null
-  const cached = keyedRows.get(episodes)
-  if (cached && cached.id === media?.id) return cached.rows
-  let rows = episodes
-  try {
-    rows = aniListKeyedMappings(media, { episodes })?.episodes || episodes
-  } catch {}
-  keyedRows.set(episodes, { id: media?.id, rows })
-  return rows
-}
-
 /**
  * The episode's display title, or null when no source names it.
- * @param {{ index?: { text?: string | null, ja?: string | null } | null, row?: any, media?: any, episode?: number | string | null, mal?: any }} sources
+ * @param {{ index?: { text?: string | null, ja?: string | null } | null, media?: any, episode?: number | string | null }} sources
  *   `index`: the index server's precomputed display title for the episode (`episodes[n].title`, owner 2026-11-04), shown first;
- *   `row`: its ani.zip row; `mal`: a MyAnimeList-shaped episode row ({ title, title_romanji, title_japanese })
+ *   `media`: the AniList media whose streaming episodes name it otherwise
  * @param {readonly ('en' | 'romaji' | 'native')[]} [languages]
  * @returns {string | null}
  */
-export function episodeTitle ({ index, row, media, episode, mal } = {}, languages = LANGUAGES) {
+export function episodeTitle ({ index, media, episode } = {}, languages = LANGUAGES) {
   const served = index ? { en: index.text, ja: index.ja } : null
-  return pickEpisodeTitle([served, row, episode != null ? streamingEpisodeTitle(media, episode) : null, mal], languages)
+  return pickEpisodeTitle([served, episode != null ? streamingEpisodeTitle(media, episode) : null], languages)
 }

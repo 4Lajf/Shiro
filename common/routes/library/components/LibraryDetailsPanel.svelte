@@ -8,8 +8,8 @@
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
-  import { formatMap, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
-  import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
+  import { formatMap } from '@/modules/anime/anime.js'
+  import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import { getHash } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
@@ -32,7 +32,6 @@
   export let onRemoveEpisode = () => {}
   export let onClose = () => {}
 
-  let epMeta = null
   /** The index server's precomputed episode titles for the selected show, by episode. */
   let servedTitles = null
   let metaForId = null
@@ -105,17 +104,12 @@
   $: if (media?.id && media.id !== metaForId) {
     const forId = media.id
     metaForId = forId
-    epMeta = null
     grabbingEps = new Set()
     servedTitles = null
-    getEpisodeMetadataForMedia(media)
-      .then(meta => { if (metaForId === forId) epMeta = meta || null })
-      .catch(() => { if (metaForId === forId) epMeta = null })
     loadServedEpisodeTitles(forId).then(served => { if (metaForId === forId) servedTitles = served?.titles || null })
   }
 
-  $: epRows = aniListEpisodeRows(media, epMeta)
-  $: episodeTitleOf = (ep) => episodeTitle({ index: servedTitles?.[ep], row: epRows?.[ep], media, episode: ep }) || ''
+  $: episodeTitleOf = (ep) => episodeTitle({ index: servedTitles?.[ep], media, episode: ep }) || ''
 
   function isAired (ep) {
     if (airedCount > 0) return ep <= airedCount

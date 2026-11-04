@@ -139,20 +139,10 @@
       const { media, episode, episodeRange, parseObject } = opts
       const zeroEpisode = media && await checkForZero(media)
       const ep = (Number(episode || parseObject?.episode_number) === 0) || (zeroEpisode && !episode) ? 0 : (Number(episode || parseObject?.episode_number) || null)
-      // The episode's title (`episodeTitle`, the one every surface shows): the index server's precomputed title, ani.zip's row,
-      // then AniList's streaming episodes.
-      let rows = null
-      let served = null
-      if (!newPlaying && media?.id && ep != null) {
-        const [mappings, titles] = await Promise.all([getAniMappings(media.id), ep > 0 ? loadServedEpisodeTitles(media.id) : null])
-        served = titles
-        const episodes = (mappings || {})?.episodes
-        // A first key titled `Episode 0` is the player's episode 0: its episode N is the key after N.
-        rows = episodes && /episode\s*0/i.test(episodes[1]?.title?.en || episodes[1]?.title?.jp)
-          ? Object.fromEntries(Object.entries(episodes).filter(([key]) => key !== '1').map(([key, row]) => [/^\d+$/.test(key) ? String(Number(key) - 1) : key, row]))
-          : episodes
-      }
-      let foundEpisodeTitle = media && ep != null ? episodeTitle({ index: served?.titles?.[ep], row: rows?.[ep], media, episode: ep }) : null
+      // The episode's title (`episodeTitle`, the one every surface shows): the index server's precomputed title, then AniList's
+      // streaming episodes.
+      const served = !newPlaying && media?.id && ep > 0 ? await loadServedEpisodeTitles(media.id) : null
+      let foundEpisodeTitle = media && ep != null ? episodeTitle({ index: served?.titles?.[ep], media, episode: ep }) : null
       if (!foundEpisodeTitle) foundEpisodeTitle = (media?.format === 'MOVIE' && (media?.episodes ?? 0) <= 1) ? 'The Movie' : ''
       const details = {
         title: anilistClient.title(media) || parseObject?.anime_title || parseObject?.file_name,
