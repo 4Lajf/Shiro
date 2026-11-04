@@ -94,8 +94,15 @@
   }
 
   let requestId = 0
-  /** MyAnimeList's row for an episode (filler, title, air date) through Jikan; an outage gives null, never a failed list. */
-  const malEpisode = (episode) => Promise.resolve(episodesList.getSingleEpisode(idMal, episode)).catch(() => null)
+  /**
+   * MyAnimeList's row for an episode (filler, title, air date) through Jikan; an outage gives null, never a failed list. A card waits
+   * for it at most MAL_WAIT_MS: a slow or down Jikan costs the filler mark, not the card (the request still lands in the cache).
+   */
+  const MAL_WAIT_MS = 3000
+  const malEpisode = (episode) => Promise.race([
+    Promise.resolve(episodesList.getSingleEpisode(idMal, episode)).catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(null), MAL_WAIT_MS))
+  ])
   async function load () {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
