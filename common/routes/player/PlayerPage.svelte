@@ -5,7 +5,6 @@
   import { getAnimeProgress, setAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { episodesList } from '@/modules/episodes.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { writable } from 'simple-store-svelte'
@@ -459,9 +458,10 @@
   }
   async function promptFiller () {
     emit('duration', { current, duration })
-    const fillerEpisode = await episodesList.getSingleEpisode(media?.media?.idMal, media?.episode)
-    filler = fillerEpisode?.filler && 'Filler'
-    recap = fillerEpisode?.recap && 'Recap'
+    // Filler and recap marks come precomputed from the index server (owner 2026-11-04: clients never ask a source per episode);
+    // until the server serves them no episode is marked.
+    filler = null
+    recap = null
     resolvePrompt = current?.failed || current?.media?.failed || current?.parseObject?.failed
     skipPrompt = filler || recap
   }

@@ -25,11 +25,11 @@ assert.equal(episodeTitle({ row: { title: { en: 'Arrival (ani.zip)' } }, media, 
 assert.equal(episodeTitle({ media, episode: 2 }), null, 'a streaming placeholder is no title')
 assert.equal(episodeTitle({ media, episode: 4 }), null)
 
-// MyAnimeList: a Jikan row or an `episodesList.getSingleEpisode` result.
+// MyAnimeList-shaped rows (the index server's precomputed titles may carry them; the app fetches none).
 assert.equal(episodeTitle({ media, episode: 4, mal: { mal_id: 4, title: 'The Storm', title_romanji: 'Arashi' } }), 'The Storm')
 assert.equal(episodeTitle({ media, episode: 4, mal: { mal_id: 4, title: null, title_romanji: 'Arashi', title_japanese: '嵐' } }), 'Arashi')
 assert.equal(episodeTitle({ media, episode: 4, mal: { episode_id: 4, title: 'The Storm' } }), 'The Storm')
-assert.equal(episodeTitle({ media, episode: 4, mal: [] }), null, 'getSingleEpisode found nothing')
+assert.equal(episodeTitle({ media, episode: 4, mal: [] }), null, 'an empty row')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Arashi' } }, episode: 4, mal: { title: 'The Storm' } }), 'The Storm')
 
 // Streaming lists running past the entry's count belong to another cour: not this entry's titles.
@@ -38,7 +38,7 @@ assert.equal(streamingEpisodeTitle({ episodes: null, streamingEpisodes: [{ title
 assert.equal(streamingEpisodeTitle({}, 1), null)
 
 assert.equal(pickEpisodeTitle([null, undefined, 'Plain']), 'Plain')
-// English only: a surface asks this before fetching MyAnimeList's row.
+// English only.
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Arashi' } }, episode: 4 }, ['en']), null)
 assert.equal(episodeTitle({ row: { title: { en: 'The Storm', 'x-jat': 'Arashi' } }, episode: 4 }, ['en']), 'The Storm')
 assert.equal(episodeTitle(), null)
@@ -56,6 +56,26 @@ assert.equal(episodeTitle(), null)
   const plain = { id: 2, format: 'TV', episodes: 3, startDate: { year: 2015, month: 1, day: 9 } }
   assert.equal(aniListEpisodeRows(plain, episodes)[1].title.en, 'Regular 1', 'another media id re-keys')
   assert.equal(aniListEpisodeRows(plain, null), null)
+}
+
+// Owner 2026-11-04: episode titles are precomputed on the index server, "so all of the clients wont send hunderds of requests".
+// No app source may fetch a title source's per-episode list (Jikan's /episodes pages).
+{
+  const { readFileSync, readdirSync, statSync } = await import('node:fs')
+  const { join, dirname } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const commonDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const offenders = []
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name)
+      if (name === 'node_modules' || name === 'fixtures') continue
+      if (statSync(path).isDirectory()) walk(path)
+      else if (/\.(js|mjs|svelte)$/.test(name) && !name.includes('selftest') && /(api\.jikan\.moe|JIKAN_API).*\/episodes/.test(readFileSync(path, 'utf8'))) offenders.push(path)
+    }
+  }
+  walk(commonDir)
+  assert.deepEqual(offenders, [], 'the app fetches per-episode titles from Jikan')
 }
 
 console.log('episodeTitle.selftest: ok')

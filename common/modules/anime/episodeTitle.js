@@ -101,9 +101,9 @@ export function aniListEpisodeRows (media, episodes) {
 
 /**
  * The episode's display title, or null when no source names it.
- * A surface that must fetch MyAnimeList's row first asks for `['en']` without it, and fetches only when that is null.
  * @param {{ row?: any, media?: any, episode?: number | string | null, mal?: any }} sources `row`: its ani.zip row;
- *   `mal`: its MyAnimeList episode (Jikan row or `episodesList.getSingleEpisode` result)
+ *   `mal`: a MyAnimeList-shaped episode row ({ title, title_romanji, title_japanese }); the app no longer fetches one (titles
+ *   are precomputed on the index server, owner 2026-11-04)
  * @param {readonly ('en' | 'romaji' | 'native')[]} [languages]
  * @returns {string | null}
  */

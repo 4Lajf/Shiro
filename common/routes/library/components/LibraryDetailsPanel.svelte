@@ -8,7 +8,7 @@
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
-  import { formatMap, getEpisodeMetadataForMedia, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { formatMap, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
   import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { getHash } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
@@ -110,7 +110,7 @@
   }
 
   $: epRows = aniListEpisodeRows(media, epMeta)
-  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
+  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep }) || ''
 
   function isAired (ep) {
     if (airedCount > 0) return ep <= airedCount

@@ -9,7 +9,6 @@ import clipboard from '@/modules/lib/clipboard.js'
 import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
-import { episodesList } from '@/modules/episodes.js'
 import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
@@ -764,7 +763,7 @@ export async function getEpisodeMetadataForMedia (media) {
   if (episodeMetadataMap.has(`${media?.id}`)) return episodeMetadataMap.get(`${media?.id}`)
   const promiseData = (async () => {
     //const aniMappings = (await getAniMappings(media?.id) || {})?.episodes
-    //if (!aniMappings || !Object.keys(aniMappings).length) return kitsuToAniEpisodes(await episodesList.getKitsuEpisodes(media?.id))
+    //if (!aniMappings || !Object.keys(aniMappings).length) return kitsuToAniEpisodes(await getKitsuEpisodes(media?.id))
     //else return aniMappings
     return (await getAniMappings(media?.id) || {})?.episodes
   })()
@@ -773,23 +772,8 @@ export async function getEpisodeMetadataForMedia (media) {
 }
 
 /**
- * The episode's MyAnimeList row where the cache already holds its page (no request), or null.
- * @param {number} idMal
- * @param {number | string} episode
- */
-export function cachedMalEpisode (idMal, episode) {
-  const ep = Number(episode)
-  if (!idMal || !Number.isInteger(ep) || ep < 1) return null
-  try {
-    return cache.cachedEntry(caches.QUERY_EPISODES, `${idMal}:${Math.ceil(ep / 100)}:undefined`, true)?.data?.find?.((row) => row?.mal_id === ep) || null
-  } catch {
-    return null
-  }
-}
-
-/**
- * The episode's display title (`episodeTitle`): ani.zip's row as AniList numbers the entry, AniList's streaming episodes,
- * then MyAnimeList's row where it is cached. Null when none names it.
+ * The episode's display title (`episodeTitle`): ani.zip's row as AniList numbers the entry, then AniList's streaming episodes.
+ * Null when neither names it.
  * @param {any} media
  * @param {number | string} episode
  * @returns {Promise<string | null>}
@@ -800,7 +784,7 @@ export async function getEpisodeTitle (media, episode) {
   try {
     rows = aniListEpisodeRows(media, await getEpisodeMetadataForMedia(media))
   } catch {}
-  return episodeTitle({ row: rows?.[episode], media, episode, mal: cachedMalEpisode(media.idMal, episode) })
+  return episodeTitle({ row: rows?.[episode], media, episode })
 }
 
 // function kitsuToAniEpisodes(data) {

@@ -11,7 +11,7 @@
   init(true)
 </script>
 <script>
-  import { statusColorMap, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { statusColorMap } from '@/modules/anime/anime.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { episodesList } from '@/modules/episodes.js'
   import { hoverClick } from '@/modules/lib/click.js'
@@ -44,7 +44,7 @@
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
-  $: epTitle = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
+  $: epTitle = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null })
 
   function viewMedia () {
     modal.open(modal.ANIME_DETAILS, media)

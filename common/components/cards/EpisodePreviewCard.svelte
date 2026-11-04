@@ -5,7 +5,7 @@
   import { CalendarDays, Play, Tv, RefreshCwOff } from 'lucide-svelte'
 </script>
 <script>
-  import { statusColorMap, formatMap, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { statusColorMap, formatMap } from '@/modules/anime/anime.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { episodesList } from '@/modules/episodes.js'
   import { click } from '@/modules/lib/click.js'
@@ -31,7 +31,7 @@
   const watched = media?.mediaListEntry?.status === 'COMPLETED'
   const completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   const progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
-  const ep_title = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
+  const ep_title = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null })
   let hide = true
   let animating = true
 

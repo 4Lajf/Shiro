@@ -8,7 +8,6 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { files as _files } from '@/modules/navigation.js'
   import { mediaCache } from '@/modules/cache.js'
-  import { episodesList } from '@/modules/episodes.js'
   import { settings } from '@/modules/settings.js'
   import { getAniMappings, hasZeroEpisode } from '@/modules/anime/anime.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
@@ -149,12 +148,7 @@
           ? Object.fromEntries(Object.entries(episodes).filter(([key]) => key !== '1').map(([key, row]) => [/^\d+$/.test(key) ? String(Number(key) - 1) : key, row]))
           : episodes
       }
-      const titleSources = { row: rows?.[ep], media, episode: ep }
-      let foundEpisodeTitle = media && ep != null ? episodeTitle(titleSources, ['en']) : null
-      if (!foundEpisodeTitle && media && ep != null) {
-        const mal = !newPlaying && media.idMal && ep > 0 ? await episodesList.getSingleEpisode(media.idMal, ep).catch(() => null) : null
-        foundEpisodeTitle = episodeTitle({ ...titleSources, mal })
-      }
+      let foundEpisodeTitle = media && ep != null ? episodeTitle({ row: rows?.[ep], media, episode: ep }) : null
       if (!foundEpisodeTitle) foundEpisodeTitle = (media?.format === 'MOVIE' && (media?.episodes ?? 0) <= 1) ? 'The Movie' : ''
       const details = {
         title: anilistClient.title(media) || parseObject?.anime_title || parseObject?.file_name,
