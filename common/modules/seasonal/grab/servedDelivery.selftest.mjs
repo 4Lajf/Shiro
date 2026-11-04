@@ -127,7 +127,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
     assert.ok(!client.includes(call), `no ${call} in AutoGrab`)
   }
   const enqueue = readFileSync(new URL('./enqueue.js', import.meta.url), 'utf8')
-  assert.match(enqueue, /served\.selectedFiles\.map\(\(f\) => f\.index\)/, 'the served proven files are the worker\'s file hints')
+  assert.match(enqueue, /fileIndexHints: servedFileIndexHints\(served\.selectedFiles\)/, 'the served proven files are the worker\'s file hints')
 }
 
 console.log('servedDelivery selftest: ok')
