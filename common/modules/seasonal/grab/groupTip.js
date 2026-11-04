@@ -12,7 +12,7 @@
  * `perShow.autoGrabGroup`, and a tooltip that answers "what will AutoGrab take" using the
  * modal's rule was wrong in exactly the case it exists to explain.
  */
-import { configuredGroup } from './filters.js'
+import { configuredGroup } from './grabPrefs.js'
 import { getSeasonalSettings } from '../settings.js'
 
 /**

@@ -2,7 +2,7 @@ import { writable } from 'simple-store-svelte'
 import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
-import { inQuietHours, groupPreferencesFor } from './filters.js'
+import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'
 import { servedDeliveryFor, rankedDeliveryFor } from './servedDelivery.js'
 import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -10,8 +10,6 @@ import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
-import { ensureRelations, mapEpisode } from './relations.js'
-import { ensureFansubGroups } from './fansubTier.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
@@ -235,9 +233,6 @@ async function processTargetBody (target, settings, opts, stats) {
     return
   }
 
-  // Relations: if continuous numbering maps our nextEpisode elsewhere, still search local ep
-  await mapEpisode(target.anilistId, target.nextEpisode)
-
   const nsfwMode = classifyNsfwMode(
     { id: target.anilistId, isAdult: target.mediaIsAdult, genres: target.mediaGenres || [] },
     { adult: appSettings.value?.adult || 'none' }
@@ -455,13 +450,6 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
 
   try {
-    await ensureRelations()
-    // Settle one bounded refresh before building the queue. Ranking reads this table
-    // synchronously, so allowing it to change halfway through a sweep makes otherwise
-    // identical targets see different candidate tiers. The loader falls back to the bundled
-    // table on timeout or any invalid response.
-    await ensureFansubGroups()
-
     try {
       const entries = await getSeasonalListEntries()
       /** @type {Record<number, number>} */

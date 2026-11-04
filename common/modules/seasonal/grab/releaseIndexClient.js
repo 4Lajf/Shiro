@@ -1,8 +1,7 @@
 /**
  * The hosted release index's client (owner 2026-11-01, "yeah we would like to build that"; 2026-11-02, "The app should relay only
- * on our api"): the index's answer for a target's (AniList id, episode), read by the built-in Shiru source (`shiruSource.js`), which
- * waits for it (bounded by `RELEASE_INDEX_TIMEOUT_MS`) and runs its small fallback only when the index is down or has no rows. The
- * answer also feeds the identity hooks (`releaseIndexSearch.js` rows, `releaseIndexProof.js` proofs) from memory.
+ * on our api"): the index's answer for a target's (AniList id, episode), its `POST /rank` lists (the modal, AutoGrab) and its episode
+ * titles. The answer's rows are AutoGrab's served rows (`releaseIndexSearch.js`); the app searches nothing when the index is down.
  *
  * Reads are the index server's files: an AniList id's file `/anime/anilist/{id}.json` with every judged episode inside (404: the
  * index does not serve the id). An episode the file does not list was never judged: the app asks for it (`POST /requests`); the
@@ -14,7 +13,6 @@
  * The base URL comes from the seasonal settings (`releaseIndex.url`); empty: nothing is connected.
  */
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
-import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 import { setReleaseIndexStaleSource } from './possiblyInaccurate.js'
 import { setReleaseIndexPrivateSource } from './privateReleases.js'
@@ -397,9 +395,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         .map((r) => ({ btih: r.btih, name: r.name, size: r.size ?? null, seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
           lastSeenAt: typeof r.lastSeenAt === 'string' ? r.lastSeenAt : null, uploaded: typeof r.uploaded === 'string' ? r.uploaded : null }))
     },
-    /** `releaseIndexProof.js` rows: the index's tier 1-2 answers (a file AniDB identified by its hash), by file name only. */
-    proofs: (target) => releases(target).filter((r) => (r.tier === 1 || r.tier === 2) && typeof r.file === 'string' && r.file)
-      .map((r) => ({ btih: r.btih, file: r.file, size: null })),
     /** 'ok' (answered), 'pending' (asked, not answered yet), 'outage', or 'idle' (not asked). */
     status (target) {
       const key = keyOf(target)
@@ -528,14 +523,12 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   const base = releaseIndexBase(url)
   if (!base) {
     setReleaseIndexCandidateSource(null)
-    setReleaseIndexProofSource(null)
     setReleaseIndexStaleSource(null)
     setReleaseIndexPrivateSource(null)
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
-  setReleaseIndexProofSource(client.proofs)
   setReleaseIndexStaleSource(client.staleRows)
   setReleaseIndexPrivateSource(client.privateRows)
   // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.

@@ -1,4 +1,3 @@
-import { defaultSortEngine } from './grab/sortEngine.js'
 
 /** @typedef {import('./types.js').SeasonalSettings} SeasonalSettings */
 
@@ -87,27 +86,6 @@ export const DEFAULT_SEASONAL = {
    * @type {'' | 'tiny' | 'mini' | 'standard' | 'huge'}
    */
   autoGrabSize: 'standard',
-  /**
-   * Editable torrent sort engine (simple reorder or advanced weights).
-   * @type {import('./types.js').SortEngineSettings}
-   */
-  /**
-   * Derived, never hand-written.
-   *
-   * These values used to be copied out by hand and had drifted: the object listed the
-   * unscaled factor templates (seadexBest 200, codec 40) while `weightsFromSimpleOrder`
-   * scales every factor by its position in the order, so the engine actually ran 180 and 24.
-   * The advanced-settings form falls back to this object, so it displayed numbers the
-   * ranking was not using — and any future change to the factor order would have silently
-   * widened the gap again.
-   *
-   * Calling the engine's own constructor makes the two agree by construction. Safe: this
-   * module imports nothing else, and `sortEngine.js` does not import defaults, so there is
-   * no cycle.
-   *
-   * @type {import('./types.js').SortEngineSettings}
-   */
-  sortEngine: defaultSortEngine(),
   pollIntervalSec: 300,
   quietHours: null,
   autoGrab: true,

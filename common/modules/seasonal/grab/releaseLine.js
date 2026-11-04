@@ -10,7 +10,7 @@
  * takes. It only orders: a row out of the line is never refused, and a row outside the last group is untouched by it.
  */
 import { detectResolution } from './releaseQuality.js'
-import { sizeBand, bytesPerEpisode } from './variety.js'
+import { sizeBand, bytesPerEpisode } from './releaseFacts.js'
 
 /**
  * @typedef {{ resolution?: string | null, bytesPerEpisode?: number | null }} ReleaseLine

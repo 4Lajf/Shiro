@@ -20,7 +20,7 @@
  */
 import Debug from 'debug'
 import { FANSUB_GROUPS, FANSUB_SHOWS } from './fansubGroups.js'
-import { foldAlnum, foldedTitleKeys } from './titleNormalize.js'
+import { foldAlnum, foldedTitleKeys } from './titleFold.js'
 
 const debug = Debug('ui:seasonal:fansub')
 

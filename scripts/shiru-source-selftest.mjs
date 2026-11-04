@@ -1,10 +1,12 @@
-// The built-in Shiru source (shiruSource.js): the release index's rows and nothing else (port audit 6 G4: no fallback search of the
-// app's own), and the display helpers its rows feed.
+// The built-in Shiru source (shiruSource.js) and the index's rows AutoGrab's served path reads (client.js: the id file, then
+// `releaseIndexSearchRows(target, { primary: true })`): the release index's rows and nothing else (port audit 6 G4: no fallback
+// search of the app's own), and the display helpers its rows feed.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/shiru-source-selftest.mjs
 import assert from 'node:assert/strict'
 import { SEASONAL } from '../common/modules/bridge.js'
-import { connectReleaseIndex } from '../common/modules/seasonal/grab/releaseIndexClient.js'
-import { shiruSourceEnabled, shiruSourceItems, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
+import { connectReleaseIndex, releaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
+import { shiruSourceEnabled, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
 import { ensureSeasonalSettings } from '../common/modules/seasonal/settings.js'
 import { settings } from '@/modules/settings.js'
 import { possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, lastSeenDay, STALE_REASON } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
@@ -18,6 +20,15 @@ async function ok (name, fn) {
 
 const hex = (c) => c.repeat(40)
 const T = { anilistId: 70, nextEpisode: 5 }
+
+/** The index's rows for a target as AutoGrab reads them (client.js `processTargetBody`): the id file, then the served rows. */
+async function servedItems (target) {
+  const client = releaseIndexClient()
+  await client.prefetch(target)
+  const status = client.status(target)
+  const items = status === 'ok' ? releaseIndexSearchRows(target, { primary: true }) : []
+  return { items, via: 'index', indexStatus: status === 'ok' && !items.length ? 'empty' : status }
+}
 
 /** A scripted index (`routes[path]` -> { status, body } | 'throw'). */
 function world (routes) {
@@ -43,7 +54,7 @@ try {
 
   await ok('the index answered: its rows are the listing; the main process has no search to ask', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: answerFile } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     assert.equal(got.via, 'index')
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.idLead, r.seeders, r.animetoshoListed, r.trusted]), [['f', undefined, 7, true, false]])
     assert.deepEqual(calls.index.filter((c) => c !== 'GET /latest.json'), ['GET /anime/anilist/70.json'], 'only the index is asked')
@@ -53,7 +64,7 @@ try {
   await ok('an index file row only Anime Tosho lists is a candidate: an Anime Tosho row, untrusted, no nyaa listing', async () => {
     const tosho = { btih: hex('7'), name: '[AT] Show - 05 (1080p)', size: 200, nyaa: null, atId: 712345, seeders: null, source: ['animetosho'] }
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [...answerFile.episodes[5].releases, tosho] } } } } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     const row = got.items.find((r) => r.infoHash === hex('7'))
     assert.deepEqual([row.host, row.link, row.animetoshoListed, row.trusted, row.nyaaUrl, row.seeders, row.idLead],
       ['animetosho', `magnet:?xt=urn:btih:${hex('7')}`, true, false, undefined, null, undefined])
@@ -64,7 +75,7 @@ try {
     const releases = [rel('1', { nyaaTrusted: true }), rel('2', { nyaaTrusted: false }), rel('3', { nyaaTrusted: null }), rel('4', {}),
       { ...rel('5', { nyaaTrusted: true }), nyaa: null, atId: 99 }]
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: releases.length, releases } } } } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.trusted]), [['1', true], ['2', false], ['3', false], ['4', false], ['5', false]])
   })
 
@@ -75,7 +86,7 @@ try {
     const stale = { btih: hex('3'), name: '[K] Show - 05 (1080p)', size: 300, nyaa: 13, seeders: 2, stale: true, lastSeenAt: '2026-10-12T04:00:00Z' }
     const nameOnly = { btih: hex('4'), name: '[L] Show - 05', size: 50, nyaa: 14 }
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [live, strayStale], possiblyInaccurate: [nameOnly, stale] } } } } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'only the live row is a candidate')
     const staleRow = { lastSeenAt: '2026-10-12T04:00:00Z' }
     assert.deepEqual([possiblyInaccurateBadge(STALE_REASON), possiblyInaccurateTone(STALE_REASON), possiblyInaccurateTone('files_unproven')], ['Stale', 'chip-bad', 'chip-warn'])
@@ -96,7 +107,7 @@ try {
     const priv = { key: `private:${hex('6')}`, hash: hex('6'), title: '[Kametsu] Show - 05 (BD 1080p)', size: 900, trackerHosts: ['tracker.bakabt.me'], private: true }
     const noTracker = { key: `private:${hex('7')}`, hash: hex('7'), title: '[X] Show - 05', size: 1, trackerHosts: [], private: true }
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [live], answer: { privatelyAvailable: [priv, noTracker] } } } } } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'never a candidate')
   })
 
@@ -107,7 +118,7 @@ try {
     const post = { btih: null, name: '[G] Show - 05 (1080p) [NZB]', size: 120, source: ['amenzb'], nzb: { indexer: 'amenzb', id: 'abc123', guid: 'g' }, files: [{ name: 'a.mkv' }] }
     const bad = { btih: null, name: 'x', nzb: { indexer: 'amenzb', id: '../../etc' } }
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 3, releases: [live, post, bad] } } } } })
-    await shiruSourceItems(T)
+    await servedItems(T)
     const rows = releaseIndexSearchRows(T)
     const nzbRow = rows.find((r) => r.kind === 'nzb')
     assert.deepEqual([nzbRow?.guid, nzbRow?.host, nzbRow?.nzbUrl, nzbRow?.link, nzbRow?.nzb], ['nzb:amenzb:abc123', 'amenzb', '', '', { indexer: 'amenzb', id: 'abc123' }])
@@ -147,7 +158,7 @@ try {
     const rel = (c, extra) => ({ btih: hex(c), name: `[G] Show - 05 (${c})`, size: 100, nyaa: c.charCodeAt(0), source: ['nyaa', 'animetosho'], ...extra })
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [
       rel('1', { seeders: 7, scrapedAt: '2026-10-01T00:00:00Z' }), rel('2', { seeders: null, scrapedAt: '2026-10-01T00:00:00Z' })] } } } } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.seeders, r.seedersAt]), [['1', 7, '2026-10-01T00:00:00Z'], ['2', null, null]])
   })
 
@@ -180,7 +191,7 @@ try {
 
   await ok('the index lacks the episode: it is asked to judge it (POST /requests); no rows now, and no search of the app\'s own', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     await new Promise((resolve) => setTimeout(resolve, 0))
     assert.deepEqual([got.via, got.items.length], ['index', 0])
     assert.ok(calls.index.includes('POST /requests'), 'the miss request fired')
@@ -189,7 +200,7 @@ try {
 
   await ok('the index unreachable: the status says outage and nothing is listed (the server\'s error, never a local search)', async () => {
     world({ '/anime/anilist/70.json': 'throw' })
-    const got = await shiruSourceItems(T)
+    const got = await servedItems(T)
     assert.deepEqual([got.via, got.indexStatus, got.items.length], ['index', 'outage', 0])
   })
 

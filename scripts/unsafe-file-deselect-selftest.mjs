@@ -12,9 +12,8 @@
 //    from disk, and nothing dangerous appears.
 // 4. A torrent with no other video is still destroyed whole.
 //
-// The verifier side uses real targets and file lists from the full-9a17c728 live run (scripts/unsafe-file-deselect.fixture.json):
-// audit cases R227, R230, R394 and R395 are delivered with their dangerous file left out, and the right
-// refusals R226, R228, R231 stay undelivered.
+// Which releases are delivered beside a dangerous file is the index server's verdict now (its walk, port audit 6 G5); the worker's
+// guard here is the app's: a dangerous file is never written, whatever was staged (owner R32).
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises'
@@ -24,73 +23,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
 import UnsafeFileGuardStore from '../client/lib/unsafeFileStore.js'
-import { manifestInspection, classifyDeliveryInspection } from '../common/modules/seasonal/grab/candidateInspection.js'
-import { verifyBenchmarkTorrentManifest } from '../common/modules/seasonal/grab/benchmarkVerifier.js'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../common/modules/torrentSafety.js'
 
 register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))
 const { default: TorrentClient } = await import('../client/core/webtorrent.js')
-
-// --- Real cases: the verifier ---------------------------------------------------------------------------------------------
-const fixture = JSON.parse(readFileSync(new URL('./unsafe-file-deselect.fixture.json', import.meta.url), 'utf8'))
-const realCase = id => fixture.cases.find(entry => entry.audit === id)
-for (const entry of fixture.cases) {
-  const { target, item, manifest, recorded } = entry
-  const { verification, delivery } = manifestInspection({ ...item }, target, manifest)
-  // The walk's inspection record, as the inspector hands it to `classifyDeliveryInspection`.
-  entry.decision = classifyDeliveryInspection({ manifest, deliveryPlan: delivery.deliveryPlan, deliverySelectedFileIndexes: delivery.selectedFileIndexes,
-    deliveryWholePackFallback: delivery.wholePackFallback, verification })
-  entry.selectedPaths = delivery.selectedFileIndexes.map(index => manifest.files[index].path)
-  entry.uncertainties = verification.uncertainties
-  if (recorded.reason === 'verified_delivery') continue
-  assert.equal(recorded.reason, 'unsafe_torrent', `${entry.audit} was refused as unsafe live`)
-  // Alien Nine's walk selected the DVD-ROM extras live (9a17c728); at this code it selects `Episode 01` (below).
-  if (entry.audit !== 'R395') assert.deepEqual(delivery.selectedFileIndexes, recorded.selectedFileIndexes, `${entry.audit}: the live selection replays`)
-  assert.deepEqual(verification.torrentSafety.dangerousFiles, recorded.dangerousFiles, entry.audit)
-  const dangerous = new Set(dangerousTorrentFileIndexes(manifest.files))
-  assert.ok(dangerous.size > 0, entry.audit)
-  if (delivery.selectedFileIndexes.length && !delivery.wholePackFallback) {
-    assert.equal(verification.torrentSafety.verdict, 'deselected', `${entry.audit}: its dangerous files are left out`)
-    assert.ok(delivery.selectedFileIndexes.every(index => !dangerous.has(index)), entry.audit)
-    assert.ok(!verification.conflicts.includes('torrent_safety_dangerous_files'), entry.audit)
-  } else {
-    assert.equal(verification.torrentSafety.verdict, 'rejected', `${entry.audit}: no selection keeps the all-files veto`)
-  }
-}
-for (const id of ['R227', 'R230', 'R394', 'R395']) {
-  assert.equal(realCase(id).decision, 'accepted', `${id}: the episode is delivered with the dangerous file left out`)
-  assert.equal(realCase(id).recorded.verdict, 'contradicted', `${id}: refused only for the dangerous file live`)
-}
-assert.deepEqual(realCase('R395').selectedPaths, ['[Obscurerips] Alien Nine/[Obscurerips] Alien Nine Episode 01.mkv'], 'beside DVDROM.EXE')
-for (const id of ['R226', 'R228', 'R231']) assert.notEqual(realCase(id).decision, 'accepted', `${id} is a right refusal`)
-assert.equal(realCase('R228').decision, 'rejected', 'Food Wars: nothing selected, so the all-files veto stands')
-// The safety veto had been hiding an identity question: the 2019 remake's neoHEVC `Season 1-3` pack (its `Language Options/`
-// holds mkvmerge.exe and .bat files) names its files `Fruits Basket - S01E01` like the 2001 series'. Its `Season 1/` numbers
-// the remake's 25 episodes, not the 2001 series' 26.
-assert.equal(realCase('FB2019').decision, 'accepted', 'the remake\'s own pack for the remake')
-assert.notEqual(realCase('FB2001').decision, 'accepted', 'never for the 26-episode 2001 series')
-assert.ok(realCase('FB2001').uncertainties.includes('manifest_count_names_alternative_version'))
-// An alternative of another name says nothing: AniList links these OVAs to differently named works of that count.
-for (const id of ['MILK', 'GENMUKAN']) {
-  assert.equal(realCase(id).decision, 'accepted', `${id} is delivered as it was live`)
-  assert.ok(!realCase(id).uncertainties.includes('manifest_count_names_alternative_version'), id)
-}
-
-// Guards on a constructed manifest.
-{
-  const target = { anilistId: 1, nextEpisode: 1, episodes: 12, latestAired: 12, seasonHint: 1, format: 'TV', titles: ['Guard Show'],
-    rawSearchTitles: ['Guard Show'] }
-  const candidate = { title: '[Grp] Guard Show - 01', infoHash: 'a'.repeat(40) }
-  const manifest = { infoHash: 'a'.repeat(40), name: 'Guard Show', files: [
-    { path: 'Guard Show/[Grp] Guard Show - 01.mkv', length: 300_000_000 }, { path: 'Guard Show/setup.exe', length: 40_000 }] }
-  const verify = opts => verifyBenchmarkTorrentManifest(candidate, target, manifest, opts).torrentSafety.verdict
-  assert.equal(verify({ selectedFileIndexes: [0] }), 'deselected')
-  assert.equal(verify({ selectedFileIndexes: [0], wholePackFallback: true }), 'rejected', 'a whole-pack fallback keeps the veto')
-  assert.equal(verify({ selectedFileIndexes: [0, 1] }), 'rejected', 'a selection naming the executable keeps the veto')
-  assert.equal(verify({ selectedFileIndexes: [] }), 'rejected', 'no selection keeps the veto')
-  const clean = { ...manifest, files: manifest.files.slice(0, 1) }
-  assert.equal(verifyBenchmarkTorrentManifest(candidate, target, clean, { selectedFileIndexes: [0] }).torrentSafety.verdict, 'accepted')
-}
 
 // --- The worker wires the guard on its one media add -----------------------------------------------------------------------
 {

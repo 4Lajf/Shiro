@@ -10,8 +10,8 @@
  * Plain-Node loadable: only pure grab modules are imported.
  */
 import { matchesPreferredResolution, detectResolution, detectReleaseVersion } from './releaseQuality.js'
-import { bytesPerEpisode, sizeMeasuresOneFile, releaseIdentity } from './variety.js'
-import { foldAlnum } from './titleNormalize.js'
+import { bytesPerEpisode, sizeMeasuresOneFile, releaseIdentity } from './releaseFacts.js'
+import { foldAlnum } from './titleFold.js'
 
 /**
  * Below this many rows at the chosen resolution the modal shows every resolution instead.

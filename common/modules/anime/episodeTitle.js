@@ -9,7 +9,8 @@
  * English first across the sources, then romanised, then native. A placeholder (`Episode 5`, `TBA`) is no title: the
  * surface shows nothing.
  */
-import { PLACEHOLDER_TITLE } from '../seasonal/grab/episodeMapping.js'
+/** A catalog title that only numbers the episode (`Episode 5`, `OVA 2`, `Vol. 3`): no title to show. */
+export const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:ume)?)\s*[a-z]?\d+$/i
 
 // A title the catalogues fill in before the real one is known.
 const UNKNOWN_TITLE = /^(?:tba|tbd|tbc|n\/?a|untitled|unknown|to be (?:announced|determined|confirmed)|未定)$/i

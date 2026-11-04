@@ -54,6 +54,21 @@ function names (list, max, re = NAME) {
 const bool = (v) => (typeof v === 'boolean' ? v : undefined)
 const oneOf = (v, set) => (set.has(v) ? v : undefined)
 
+/**
+ * Normalize a show's episode-numbering fields when reading or writing its settings (the Fix-the-search panel).
+ * @param {any} cfg
+ * @returns {{ episodeNumbering?: 'seasonal' | 'absolute' | 'offset', episodeOffset?: number }}
+ */
+export function pickEpisodeRules (cfg) {
+  /** @type {{ episodeNumbering?: any, episodeOffset?: number }} */
+  const out = {}
+  const n = cfg?.episodeNumbering
+  if (NUMBERING.has(n)) out.episodeNumbering = n
+  const off = Number(cfg?.episodeOffset)
+  if (Number.isFinite(off)) out.episodeOffset = off
+  return out
+}
+
 /** The show's own rules (`perShow[anilistId]`), or undefined when it has none. @param {any} s */
 function showPrefs (s) {
   if (!s || typeof s !== 'object') return undefined

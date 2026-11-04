@@ -38,17 +38,6 @@ export function addReleaseIndexCandidateSource (fn) {
   return () => { extraSources.delete(fn) }
 }
 
-/**
- * What the index states about one of the target's releases: its last nyaa existence check (`{ status, checkedAt }`) and the latest
- * shared seeder count (`{ seeders, leechers, checkedAt, source }`), each null when the index states none.
- * @param {any} target @param {string} infoHash
- */
-export function releaseIndexFacts (target, infoHash) {
-  const hash = String(infoHash || '').trim().toLowerCase()
-  const row = source && target && hash ? sourceRows(target, [source]).find((r) => String(r?.btih || '').toLowerCase() === hash) : null
-  return { existence: row?.existence ?? null, seedersShared: row?.seedersShared ?? null }
-}
-
 /** @param {any} target @param {Array<((target: any) => any[]) | null>} [fns] */
 function sourceRows (target, fns = [source, ...extraSources]) {
   /** @type {any[]} */

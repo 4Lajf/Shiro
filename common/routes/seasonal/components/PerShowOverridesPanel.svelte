@@ -9,7 +9,7 @@
     overridesFocusId,
     overridesFocusEpisode
   } from '@/modules/seasonal/overridesPanel.js'
-  import { pickEpisodeRules } from '@/modules/seasonal/grab/episodeMapping.js'
+  import { pickEpisodeRules } from '@/modules/seasonal/grab/rankPrefs.js'
   import { toast } from 'svelte-sonner'
   import { lastGroupFor, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
 

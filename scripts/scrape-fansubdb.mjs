@@ -55,7 +55,7 @@ import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 // The app folds titles the same way to look a show up. Importing the real function rather
 // than copying it is what keeps the generated keys and the runtime lookup from drifting.
-import { foldedTitleKeys } from '../common/modules/seasonal/grab/titleNormalize.js'
+import { foldedTitleKeys } from '../common/modules/seasonal/grab/titleFold.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')

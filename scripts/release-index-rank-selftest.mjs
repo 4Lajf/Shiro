@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createReleaseIndexClient, RELEASE_INDEX_RANK_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { rankPrefsFor, lastUsedPref, excludeHashesPref, picksDifferently, PICK_PREF_KEYS, RANK_SIZE_BANDS, RANK_RESOLUTIONS } from '../common/modules/seasonal/grab/rankPrefs.js'
-import { SIZE_BAND_NAMES } from '../common/modules/seasonal/grab/variety.js'
+import { SIZE_BAND_NAMES } from '../common/modules/seasonal/grab/releaseFacts.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
 
 const hex = (c) => c.repeat(40)

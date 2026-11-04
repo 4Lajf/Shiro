@@ -38,11 +38,9 @@ export default { net, ipcMain, app }
 `)
 const stubs = {
   '/common/modules/seasonal/grab/workQueue.js': stub(`
-export async function buildGrabWorkQueue () { return (globalThis.__pollTargets || []).map(t => ({ ...t })) }
-export function collectMediaTitles () { return [] }`),
+export async function buildGrabWorkQueue () { return (globalThis.__pollTargets || []).map(t => ({ ...t })) }`),
   '/common/modules/seasonal/listTargets.js': stub(`
-export async function getSeasonalListEntries () { return [] }
-export async function getListLedgerMedia () { return [] }`),
+export async function getSeasonalListEntries () { return [] }`),
   '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } }'),
   '/common/modules/seasonal/grab/enqueue.js': stub(`
 export async function enqueueCandidate (args) { (globalThis.__enqueued ||= []).push(args); return { ok: true } }

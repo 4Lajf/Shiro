@@ -1,14 +1,9 @@
-import { nextAiring, getAniMappings } from '@/modules/anime/anime.js'
-import { getListLedgerMedia, getSeasonalListEntries } from '../listTargets.js'
+import { nextAiring } from '@/modules/anime/anime.js'
+import { getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
-import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule } from './airing.js'
-import { collectTitleSources } from './titleNormalize.js'
-import { extrasParentMedia, resolveSeasonHint, aniListKeyedMappings } from './episodeMapping.js'
-import { addCatalogAliases } from './catalogAliases.js'
-import { aliasOwnersFor, listAliasOwnershipIndex } from './aliasOwnership.js'
-import { buildGrabTarget } from './grabTarget.js'
+import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule, isAiringOrJustFinished, episodeAiredAt } from './airing.js'
 import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
 import Debug from 'debug'
 
@@ -16,37 +11,46 @@ const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * The newest aired episode, as AutoGrab reads it (airing.js, where node-side callers such as the release index's
- * scripts/identity-offline.mjs read it too), for a caller that builds its own target context.
+ * The newest aired episode, as AutoGrab reads it (airing.js).
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  */
 export const latestAiredEpisode = (media) => latestAiredFromSchedule(media)
 
 /**
- * The user's whole list as the targets read it: the alias-ownership ledger (`listAliasOwnershipIndex`, the same definition
- * the benchmark probe and report use), every entry whatever its status and every direct anime relation those carry. It
- * holds no ani.zip titles, which only the queued entries have fetched.
- * @param {any[]} fallbackMedia read when the list itself cannot be
- */
-export async function listLedger (fallbackMedia = []) {
-  let ledgerMedia = fallbackMedia
-  try {
-    ledgerMedia = await getListLedgerMedia()
-  } catch (e) {
-    debug('list ledger media failed; ledger falls back to the seasonal entries', e)
-  }
-  const aliasOwnership = listAliasOwnershipIndex(ledgerMedia)
-  return { media: ledgerMedia, aliasOwnership }
-}
-
-/**
- * Latin titles only (overrides → ani.zip/AniDB → AL romaji/english/synonyms). Never native/CJK for Nyaa.
+ * One AutoGrab work item: an episode of a show on the list, and what the app shows and records about it. Nothing here judges a
+ * release: the index server builds its own target from the AniList id and episode (`POST /rank`, the served answer), so the app sends
+ * those two alone and keeps the rest for its ledger rows, posters, the adult setting and the group it holds the show to
+ * (port audit 6 G5: the identity target, its titles, mappings and alias ledger, lives in the server).
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- * @param {{ titleOverrides?: string[] }} [perShow]
- * @param {{ mappingTitles?: string[] }} [opts]
+ * @param {{ episode: number, progress: number, latestAired: number, displayTitle: string, listStatus?: string, perShow?: Record<string, any>,
+ *   settings: import('../types.js').SeasonalSettings, preferredGroup?: string }} ctx
+ * @returns {import('./types.js').GrabTarget}
  */
-export function collectMediaTitles (media, perShow = {}, opts = {}) {
-  return collectTitleSources(media, perShow, opts)
+export function workTarget (media, ctx) {
+  const { episode, progress, latestAired, perShow = {}, settings } = ctx
+  return /** @type {any} */ ({
+    anilistId: media.id,
+    idMal: media.idMal,
+    nextEpisode: episode,
+    progress,
+    latestAired,
+    behind: Math.max(0, latestAired - progress),
+    displayTitle: ctx.displayTitle || media.title?.romaji || media.title?.english || media.title?.userPreferred || String(media.id),
+    cover: media.coverImage?.extraLarge || media.coverImage?.large || '',
+    format: media.format || undefined,
+    episodes: Number(media.episodes) > 0 ? Number(media.episodes) : undefined,
+    enabled: perShow.enabled !== false,
+    resolution: settings.resolution,
+    airing: isAiringOrJustFinished(media),
+    // When this episode aired: the pending-decisions banner's clock (`airedAtField`).
+    airedAt: episodeAiredAt(media, episode) ?? undefined,
+    mediaIsAdult: !!media.isAdult,
+    mediaGenres: Array.isArray(media.genres) ? media.genres.slice() : undefined,
+    listStatus: ctx.listStatus || undefined,
+    // A run-level group lock, else the unattended pin; `groupScope` says which stored preference applies (grabPrefs.js).
+    preferredGroup: ctx.preferredGroup,
+    groupScope: 'autograb'
+  })
 }
 
 /**
@@ -79,17 +83,10 @@ export async function buildGrabWorkQueue (opts = {}) {
   /** @type {import('./types.js').GrabTarget[]} */
   const targets = []
 
-  // List media keyed by id so Part 3+ can walk PREQUEL chains past the immediate edge.
-  const mediaById = new Map()
-  for (const { media } of entries) {
-    if (media?.id) mediaById.set(Number(media.id), media)
-  }
-  const resolveMedia = (id) => mediaById.get(Number(id)) || null
-
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
-    // Metadata from the outage fallback (Kitsu / Jikan) carries no relations and few synonyms, which the identity checks need
-    // to tell this entry from its sequels and siblings. The show waits for AniList's data rather than grab on less.
+    // Metadata from the outage fallback (Kitsu / Jikan) is not AniList's: the server's target is AniList's id, so the show waits
+    // for AniList's data.
     if (media[FALLBACK_SOURCE_KEY]) {
       debug('skipping fallback-only metadata', media.id, media[FALLBACK_SOURCE_KEY])
       continue
@@ -125,14 +122,6 @@ export async function buildGrabWorkQueue (opts = {}) {
     const upcoming = nextAiring(media?.airingSchedule?.nodes)
     const upcomingEp = upcoming?.episode
 
-    let mappings = null
-    try {
-      // Keyed as AniList numbers the entry: a counted prologue special is its episode 1 (`aniListKeyedMappings`).
-      mappings = aniListKeyedMappings(media, await getAniMappings(media.id))
-    } catch (e) {
-      debug('ani.zip mappings failed', media.id, e)
-    }
-
     /** @type {number[]} */
     const episodes = []
     if (forced != null) {
@@ -148,52 +137,20 @@ export async function buildGrabWorkQueue (opts = {}) {
       }
     }
 
-    const seasonHint = resolveSeasonHint(media, mappings, episodes[0])
-    // A one-entry OVA usually has no season in its own title. Its immediate parent mapping
-    // does: `One Punch Man OVA` belongs to the Season 1 parent, while Kaguya's OVA belongs
-    // to the Season 2 parent. Preserve that fact separately from `seasonHint` so queries
-    // remain broad, but the resolver cannot take an explicitly different-season OVA bundle.
-    const extrasParent = !seasonHint ? extrasParentMedia(media) : null
-    let extrasParentMappings = null
-    if (extrasParent?.id) {
-      try {
-        extrasParentMappings = await getAniMappings(extrasParent.id)
-      } catch (e) {
-        debug('ani.zip parent mappings failed', extrasParent.id, e)
-      }
-    }
-
     for (const nextEpisode of episodes) {
-      targets.push(buildGrabTarget(media, {
+      targets.push(workTarget(media, {
         episode: nextEpisode,
-        mappings,
-        extrasParentMappings,
         perShow,
         settings,
         progress,
         latestAired,
         displayTitle: anilistClient.title(media),
         listStatus,
-        resolveMedia,
-        seasonHint,
-        // An explicit run-level group wins: a multi-episode download locks to whatever the
-        // first episode settled on, so the season does not arrive as a patchwork of groups.
-        // Otherwise the unattended lock applies — never `perShow.preferredGroup`, which is
-        // the group the user browses the modal with and has nothing to say about what runs
-        // unattended.
-        preferredGroup: opts.preferredGroup || perShow.autoGrabGroup,
-        groupScope: 'autograb'
+        // An explicit run-level group wins: a multi-episode download locks to whatever the first episode settled on. Otherwise the
+        // unattended lock applies, never `perShow.preferredGroup` (the group the user browses the modal with).
+        preferredGroup: opts.preferredGroup || perShow.autoGrabGroup
       }))
     }
-  }
-
-  // It does not depend on which entries this pass queued (`listLedger`).
-  const { aliasOwnership } = await listLedger(entries.map((entry) => entry?.media))
-  for (const target of targets) {
-    target.aliasOwners = aliasOwnersFor(target.anilistId, target.rawSearchTitles.length ? target.rawSearchTitles : target.titles, aliasOwnership)
-    // Other catalogs' names that name this work and no other (`addCatalogAliases`), after the ledger as the benchmark probe adds
-    // them: matched and proven, never searched (`cascadeSearch` runs on `searchTargetOf`).
-    addCatalogAliases(target)
   }
 
   return targets.sort((a, b) => {

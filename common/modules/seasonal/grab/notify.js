@@ -6,7 +6,7 @@ import { queueNotification } from '@/modules/notification/manager.js'
 import { cache } from '@/modules/cache.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getSeasonalSettings } from '../settings.js'
-import { inQuietHours } from './filters.js'
+import { inQuietHours } from './grabPrefs.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:notify')

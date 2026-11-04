@@ -5,8 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
-import { releaseIndexSearchRows, releaseIndexFacts } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
-import { releaseIndexProofs } from '../common/modules/seasonal/grab/releaseIndexProof.js'
+import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { mergeSeederChecks, applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
 const hex = (c) => c.repeat(40)
@@ -62,7 +61,6 @@ function fakeIndex (routes) {
   await job
   assert.equal(client.status(T), 'ok')
   assert.deepEqual(client.rows(T).map((r) => [r.btih[0], r.nyaa, r.existence?.status ?? null]), [['a', 11, 'present'], ['b', 12, null]])
-  assert.deepEqual(client.proofs(T), [{ btih: hex('a'), file: '[G] Show - 05 (1080p).mkv', size: null }], 'only tier 1-2 answers prove a file, by its name')
   await client.prefetch(T)
   assert.equal(idx.calls.length, 1, 'a fresh answer is not asked again')
   now += 11 * 60 * 1000
@@ -166,9 +164,6 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   // The built-in Shiru source reads them as the listing itself: no lead, the index's tracker count, Anime Tosho's listing.
   assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => [r.infoHash[0], r.idLead, r.seeders, r.animetoshoListed]),
     [['a', undefined, 14, true], ['b', undefined, null, undefined]])
-  assert.deepEqual(releaseIndexProofs(T).map((r) => r.btih[0]), ['a'])
-  assert.deepEqual(releaseIndexFacts(T, hex('a').toUpperCase()), { existence: answer.releases[0].existence, seedersShared: answer.releases[0].seedersShared })
-  assert.deepEqual(releaseIndexFacts(T, hex('b')), { existence: null, seedersShared: null })
   assert.ok(idx.calls.some((c) => c.url === 'http://index.test/latest.json'), 'the events file is read from the same base')
   connectReleaseIndex({ url: '' })
   assert.deepEqual(releaseIndexSearchRows(T), [])
@@ -255,13 +250,13 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
 }
 
-// 7. App start connects it from the setting; the built-in Shiru source waits for its answer and has no fallback.
+// 7. App start connects it from the setting; the built-in Shiru source is a switch over the server's list, with no search of its own.
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
   assert.match(client, /connectReleaseIndex\(\{ url: appSettings\.value\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent \}\)/)
   const source = readFileSync(new URL('../common/modules/extensions/shiruSource.js', import.meta.url), 'utf8')
-  assert.match(source, /await client\.prefetch\(target\)/, 'the built-in source waits for the index')
-  assert.doesNotMatch(source, /SEASONAL\.|searchNyaa|searchAnimetosho|fallbackItems/, 'and searches nothing of its own (port audit 6 G4)')
+  assert.match(source, /export function shiruSourceEnabled/, 'the built-in source is the switch the modal reads')
+  assert.doesNotMatch(source, /SEASONAL\.|searchNyaa|searchAnimetosho|fallbackItems|^import .*grab\//m, 'and searches nothing of its own (port audit 6 G4)')
 }
 
 // 8. Episode titles are the server's (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests"):

@@ -4,10 +4,11 @@ import { DEFAULT_SEASONAL } from './defaults.js'
 
 /**
  * Saved keys nothing reads any more, dropped quietly on load (owner 2026-11-03: "delete leftovers"): the per-host timeout of the
- * removed cascade, the trust level (one trust rule now, listedTrust.js), and the retired aniNZB. The user's own indexer keys stay
- * (ameNZB, Newznab): they download an NZB the release index names (owner 2026-11-03, R15).
+ * removed cascade, the trust level (one trust rule now, listedTrust.js), the retired aniNZB, and the app's own sort engine (the
+ * server ranks; no setting edits it and `POST /rank` never received it). The user's own indexer keys stay (ameNZB, Newznab): they
+ * download an NZB the release index names (owner 2026-11-03, R15).
  */
-const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel', 'identityApi']
+const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel', 'identityApi', 'sortEngine']
 const RETIRED_USENET_KEYS = ['aninzb', 'aninzbApiKey']
 
 /**
@@ -20,17 +21,7 @@ export function ensureSeasonalSettings () {
     ...DEFAULT_SEASONAL,
     ...(current || {}),
     perShow: { ...DEFAULT_SEASONAL.perShow, ...(current?.perShow || {}) },
-    usenet: { ...DEFAULT_SEASONAL.usenet, ...(current?.usenet || {}) },
-    sortEngine: {
-      ...DEFAULT_SEASONAL.sortEngine,
-      ...(current?.sortEngine || {}),
-      weights: {
-        ...DEFAULT_SEASONAL.sortEngine.weights,
-        ...(current?.sortEngine?.weights || {})
-      },
-      simpleOrder: current?.sortEngine?.simpleOrder || DEFAULT_SEASONAL.sortEngine.simpleOrder,
-      preferredCodecs: current?.sortEngine?.preferredCodecs || DEFAULT_SEASONAL.sortEngine.preferredCodecs
-    }
+    usenet: { ...DEFAULT_SEASONAL.usenet, ...(current?.usenet || {}) }
   }
   if (merged.allowRemake == null) merged.allowRemake = true
   for (const key of RETIRED_KEYS) delete merged[key]
@@ -49,14 +40,6 @@ export function getSeasonalSettings () {
     usenet: {
       ...DEFAULT_SEASONAL.usenet,
       ...(settings.value?.seasonal?.usenet || {})
-    },
-    sortEngine: {
-      ...DEFAULT_SEASONAL.sortEngine,
-      ...(settings.value?.seasonal?.sortEngine || {}),
-      weights: {
-        ...DEFAULT_SEASONAL.sortEngine.weights,
-        ...(settings.value?.seasonal?.sortEngine?.weights || {})
-      }
     }
   }
   // Trusted releases always sort first: the one trust setting is Untrusted Downloads (owner 2026-11-03).
@@ -82,14 +65,6 @@ export const seasonalSettings = derived(settings, ($settings) => {
     usenet: {
       ...DEFAULT_SEASONAL.usenet,
       ...($settings?.seasonal?.usenet || {})
-    },
-    sortEngine: {
-      ...DEFAULT_SEASONAL.sortEngine,
-      ...($settings?.seasonal?.sortEngine || {}),
-      weights: {
-        ...DEFAULT_SEASONAL.sortEngine.weights,
-        ...($settings?.seasonal?.sortEngine?.weights || {})
-      }
     }
   }
   // Trusted releases always sort first: the one trust setting is Untrusted Downloads (owner 2026-11-03).
