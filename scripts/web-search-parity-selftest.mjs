@@ -222,8 +222,13 @@ async function webLists (shows, { dropFirstReleaseOf = null } = {}) {
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' })
   try {
     const portFile = join(profile, 'DevToolsActivePort')
-    for (let i = 0; i < 100 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100))
-    const [port, path] = readFileSync(portFile, 'utf8').trim().split(/\r?\n/)
+    // Chrome creates the file before it finishes writing it (EBUSY or one line on Windows): retry until both lines read
+    let port, path
+    for (let i = 0; i < 100 && !path; i++) {
+      try { [port, path] = readFileSync(portFile, 'utf8').trim().split(/\r?\n/) } catch {}
+      if (!path) await new Promise((r) => setTimeout(r, 100))
+    }
+    if (!path) throw new Error(`Chrome wrote no DevToolsActivePort in ${portFile}`)
     const c = await cdp(`ws://127.0.0.1:${port}${path}`)
     const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true })
