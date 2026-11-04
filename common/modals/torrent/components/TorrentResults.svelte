@@ -611,10 +611,14 @@
    * and this button exists to undo an accidental click, not to erase settings. When both
    * are present, clearing the learned one changes nothing visible — so say so instead of
    * leaving the user to wonder why the order did not move.
+   *
+   * The list is the server's, ranked with the group it was sent (`lastUsed`), so the reset asks again at once without it: the
+   * order changes on the click, as it did when the app ranked (before 90ee878a). A reset is a new request, so its list may re-sort.
    */
   function resetGroupPreference () {
     const had = clearGroup(search?.media?.id)
     if (!had) return
+    if (rankMode && search) rankList({ ...search }, wantRes)
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
     // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
     if (pinned) toast.message(`${pinned} is still pinned in Fix the search`)

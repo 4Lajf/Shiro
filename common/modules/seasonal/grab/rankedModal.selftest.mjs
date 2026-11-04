@@ -105,4 +105,23 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   for (const m of Object.values(RANK_OUTAGE_MESSAGES)) assert.doesNotMatch(m, /\b(50[34]|HTTP|POST|rank|index|server)\b/i, 'plain words, no technical detail')
 }
 
+// 4. "Reset group" re-ranks at once (as the app did before 90ee878a): the modal's reset clears the learned group and asks again in
+//    the same click, and that request goes out without `lastUsed`. The toast stays the click's feedback.
+{
+  const asked = []
+  const client = { rank: async (t, p) => { asked.push(p); return { status: 'ok', body: fixture.answers['4'].body } } }
+  await loadRankedModal({ client, anilistId: 154587, episode: 4, lastUsed: { group: 'Erai-raws', resolution: '1080', episode: 3 } })
+  await loadRankedModal({ client, anilistId: 154587, episode: 4, lastUsed: null })
+  assert.deepEqual(asked[0].lastUsed, { group: 'Erai-raws', resolution: '1080', episode: 3 })
+  assert.ok(!('lastUsed' in asked[1]), 'after the reset no group is sent')
+  const src = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+  const reset = src.slice(src.indexOf('function resetGroupPreference'), src.indexOf('\n  }\n', src.indexOf('function resetGroupPreference')))
+  assert.ok(reset.length > 0, 'the reset handler is found')
+  const cleared = reset.indexOf('clearGroup(')
+  const reasked = reset.indexOf('rankList({ ...search }, wantRes)')
+  assert.ok(cleared >= 0 && reasked > cleared, 'the reset asks /rank again right after clearing the group')
+  assert.match(reset, /toast\.success\('Group reset'\)/, 'the short click feedback stays')
+  assert.match(src, /lastUsed: lastGroupFor\(request\.media\.id\)/, 'each request reads the group as it is now')
+}
+
 console.log('rankedModal selftest: ok')
