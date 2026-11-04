@@ -66,6 +66,10 @@
   let renderPanelWidth = panelWidth
   /** Widest natural row width (rem) of the levels opened so far; 0 until measured or when not `compact`. */
   let contentWidth = 0
+  /** Whether `contentWidth` already holds a scrollbar's room (a level taller than `panelHeight`). */
+  let scrollbarCounted = false
+  /** The list's scrollbar width (rem), measured on open: a fixed pixel width, so a rem guess ran short at small zoom. */
+  let scrollbarWidth = 0
   let panelStyle = ''
   let caretStyle = ''
   let caretTop = false
@@ -102,6 +106,8 @@
     listHeight = 0
     headerHeight = 0
     contentWidth = 0
+    scrollbarCounted = false
+    scrollbarWidth = 0
     isOpen = true
 
     const observer = new MutationObserver(() => {
@@ -163,14 +169,35 @@
     if (!slide) return
     const prior = slide.style.width
     slide.style.width = 'max-content'
-    const natural = toRem(Math.ceil(slide.getBoundingClientRect().width) + 1)
+    // The layout width, not the on-screen one: the panel opens scaled to .95 (fadeIn), and the scaled width cut the longest rows.
+    const natural = toRem(slide.offsetWidth + 1)
     slide.style.width = prior
     // A list taller than the panel scrolls, and its scrollbar takes room from the rows.
     const list = slide.querySelector('.nd-list')
-    const scrollbar = list && toRem(list.scrollHeight) > panelHeight ? 1 : 0
+    if (list && !scrollbarWidth) scrollbarWidth = measureScrollbar(list)
+    const scrollbar = list && toRem(list.scrollHeight) > panelHeight ? scrollbarWidth : 0
+    if (scrollbar) scrollbarCounted = true
     // The card's own border sits inside the panel width, and a two-row menu ("Best", "Batch") read at its bare text width
     // truncated "Best" beside its check mark: room for the border, and a floor so short menus keep a sensible width.
     contentWidth = Math.max(contentWidth, natural + scrollbar + 0.4, 9)
+  }
+
+  /**
+   * The width (rem) a scrollbar takes from `list`, read off a hidden copy of it (same classes, so the same scrollbar styles) holding
+   * more than it can show: its `overflow-y-auto` class outranks an inline `scroll`.
+   *
+   * @param {HTMLElement} list
+   * @returns {number}
+   */
+  function measureScrollbar(list) {
+    const probe = document.createElement('div')
+    probe.className = list.className
+    probe.style.cssText = 'position: absolute; visibility: hidden; width: 5rem; height: 1rem; max-height: 1rem; padding: 0;'
+    probe.appendChild(document.createElement('div')).style.height = '3rem'
+    list.parentElement?.appendChild(probe)
+    const width = probe.offsetWidth - probe.clientWidth
+    probe.remove()
+    return toRem(width)
   }
 
   /**
@@ -212,7 +239,11 @@
     const spaceRight = viewportWidth - triggerRect.right - CARET_HEIGHT - CARET_GAP - panelWidthPadding
     const spaceTopRaw = triggerRect.top - CARET_HEIGHT - CARET_GAP - panelHeightPadding
     const spaceBottomRaw = viewportHeight - triggerRect.bottom - CARET_HEIGHT - CARET_GAP - panelHeightPadding
-    const widthCap = contentWidth ? Math.min(panelWidth, contentWidth) : panelWidth
+    // A short window caps the panel below `panelHeight` too, and the list then scrolls: the scrollbar needs the same room, or the
+    // longest rows lose their ends ("Character PV (Wirbel V…" in the info page's video menu, owner 2026-11-04).
+    const widthCapFor = (/** @type {number} */ height) => contentWidth
+      ? Math.min(panelWidth, contentWidth + (compact && !scrollbarCounted && listHeight - height > .01 ? scrollbarWidth : 0))
+      : panelWidth
 
     let openLeft, openTop
     if (direction === 'left' || direction === 'right') {
@@ -220,11 +251,11 @@
       caretVertical = false
       caretLeft = openLeft
 
-      const sideSpace = openLeft ? spaceLeft : spaceRight
-      renderPanelWidth = Math.max(0, Math.min(widthCap, capWidth - 2 * panelWidthPadding, sideSpace))
-
       const maxTotalHeight = capHeight - CARET_HEIGHT - CARET_GAP - 2 * panelHeightPadding
       renderPanelHeight = Math.max(0, Math.min(listHeight, maxTotalHeight - headerHeight))
+
+      const sideSpace = openLeft ? spaceLeft : spaceRight
+      renderPanelWidth = Math.max(0, Math.min(widthCapFor(renderPanelHeight), capWidth - 2 * panelWidthPadding, sideSpace))
       const totalPanelHeight = renderPanelHeight + headerHeight
 
       let left = openLeft ? triggerRect.left - renderPanelWidth - CARET_HEIGHT - CARET_GAP : triggerRect.right + CARET_HEIGHT + CARET_GAP
@@ -246,11 +277,10 @@
       openTop = direction === 'top' ? true : direction === 'bottom' ? false : spaceBottomRaw < spaceTopRaw
       caretVertical = true
       caretTop = openTop
-      renderPanelWidth = Math.max(0, Math.min(widthCap, capWidth - 2 * panelWidthPadding))
-
       const sideSpace = openTop ? spaceTopRaw : spaceBottomRaw
       const maxTotalHeight = Math.min(capHeight - CARET_HEIGHT - CARET_GAP - 2 * panelHeightPadding, sideSpace)
       renderPanelHeight = Math.max(0, Math.min(listHeight, maxTotalHeight - headerHeight))
+      renderPanelWidth = Math.max(0, Math.min(widthCapFor(renderPanelHeight), capWidth - 2 * panelWidthPadding))
       const totalPanelHeight = renderPanelHeight + headerHeight
 
       let top = openTop ? triggerRect.top - totalPanelHeight - CARET_HEIGHT - CARET_GAP : triggerRect.bottom + CARET_HEIGHT + CARET_GAP

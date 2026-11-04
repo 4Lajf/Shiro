@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, RANK_OUTAGE_MESSAGES } from './rankedModal.js'
+import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, RANK_OUTAGE_MESSAGES } from './rankedModal.js'
 
 const fixture = JSON.parse(gunzipSync(readFileSync(new URL('../../../../scripts/rank-stub.fixture.json.gz', import.meta.url))).toString('utf8'))
 const hex = (c) => c.repeat(40)
@@ -86,6 +86,45 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.equal(modalRowOf({ key: 'k', title: 'Pack', episodesCovered: 12 }, { episode: 3 }).parseObject.episode_number, undefined, 'a pack is remembered as the show\'s batch')
   assert.equal(privateModalRowOf({ hash: hex('z') }).privateTracker, '–')
   assert.deepEqual(underTheirRelease([{ copyKey: 'x' }], []), [{ copyKey: 'x' }])
+}
+
+// 2. The viewer's own copies (the "Local (…)" rows, UI main 2026-11-04: nothing Shiru showed may go away in rank mode): a copy of a
+// listed release marks the server's row local wherever it is listed; an unlisted copy leads Recommended; nothing else moves.
+{
+  const local = (c, name = 'Completed', extra = {}) => ({ title: `[Grp] Show - 04 [${c}]`, hash: hex(c), link: `magnet:?xt=urn:btih:${hex(c)}`, seeders: 0, accuracy: 'high', source: { managed: true, name: `Local (${name})` }, ...extra })
+  const body = fixture.answers['4'].body
+  const served = rankedModalView(body, { episode: 4 })
+  const before = (v) => VIEW.map((k) => v[k].map((r) => r.key))
+  const VIEW = ['results', 'unmeasuredResults', 'usenetResults', 'foreignResults', 'possibleResults', 'deadResults', 'rawResults']
+  const order = before(served)
+  const listedRow = served.rawResults.find((r) => r.hash && served.results.includes(r))
+  assert.ok(listedRow, 'the fixture lists a Recommended row with a hash')
+  const unlisted = [local('1', 'Seeding'), local('2', 'Now Playing')]
+  const view = withLocalRows(rankedModalView(body, { episode: 4 }), [unlisted[0], local('3'),{ ...local('x'), hash: listedRow.hash.toUpperCase(), source: { managed: true, name: 'Local (Staging)' } }, unlisted[1], local('1', 'Completed')])
+  // Unlisted copies first in Recommended, in the order given, once per hash; then the server's rows in its order.
+  assert.deepEqual(view.results.slice(0, 3).map((r) => r.hash), [hex('1'), hex('3'), hex('2')], 'unlisted local copies lead Recommended, once each')
+  assert.equal(view.results[0].source.name, 'Local (Seeding)')
+  assert.deepEqual(view.results.slice(3).map((r) => r.key), order[0], "the server's Recommended order is untouched")
+  assert.deepEqual(VIEW.slice(1).map((k) => view[k].map((r) => r.key)), order.slice(1), 'no other section changes')
+  // A copy of a listed release: the server's row stays (same key, its served facts) and says it is local, in every list holding it.
+  const marked = view.rawResults.find((r) => r.hash === listedRow.hash)
+  assert.deepEqual(marked.source, { managed: true, name: 'Local (Staging)' }, 'the listed row says it is local')
+  assert.ok(marked.served && marked.key === listedRow.key, 'the listed row keeps its served fields')
+  assert.equal(view.results.filter((r) => r.hash === listedRow.hash).length, 1, 'no second card for a listed release')
+  assert.ok(view.results.includes(marked), 'one object in every list')
+  assert.equal(view.autoplay?.key, body.autoplay, "the server's autoplay row stays")
+  // No list from the server (nothing found, or unavailable): the local copies are the list.
+  const alone = withLocalRows(null, [local('5')])
+  assert.deepEqual(alone.results.map((r) => r.hash), [hex('5')])
+  assert.equal(rankedViewIsEmpty(alone), false, 'a local copy keeps the modal from its empty state')
+  assert.equal(rankedViewIsEmpty(withLocalRows(null, [])), true)
+  assert.equal(withLocalRows(served, []), served, 'no local copies, the view as served')
+  assert.deepEqual(withLocalRows(rankedModalView(null), [{ hash: 'nothex', source: {} }]).results, [], 'a row without a hash is not a release')
+  // The modal runs the same lookup in rank mode: the local rows are built for both paths and merged into the server's view.
+  const modal = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+  const rankBody = modal.slice(modal.indexOf('async function rankList'), modal.indexOf('function rankErrors'))
+  assert.match(rankBody, /localRowsFor\(/, 'rankList looks up the local copies')
+  assert.match(rankBody, /withLocalRows\(/, 'rankList merges them into the served view')
 }
 
 // 3. The modal's request and its empty states: the viewer's preferences go out; every non-answer is plain words, no list of its own.
