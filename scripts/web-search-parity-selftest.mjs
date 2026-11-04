@@ -20,6 +20,7 @@
  * Exit 0 = parity, 1 = a difference or a broken run.
  */
 import 'fake-indexeddb/auto'
+import { RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
@@ -58,7 +59,9 @@ function keyOf (url, method = 'GET', body = null) {
     const id = v?.variables?.id
     return /Media\s*\(\s*id/.test(String(v?.query || '')) && id ? `POST anilist media ${id}` : `POST anilist ${String(v?.query || '').slice(0, 40)}`
   }
-  return `${String(method).toUpperCase()} ${u.replace(/[?&]cacheBust=\d+/, '')}`
+  // The release index by path (`index:/anime/...`): the recording's host and today's index server are the same index.
+  const indexed = u.startsWith(RELEASE_INDEX_DEFAULT_URL) ? `index:${u.slice(RELEASE_INDEX_DEFAULT_URL.length)}` : u
+  return `${String(method).toUpperCase()} ${indexed.replace(/[?&]cacheBust=\d+/, '')}`
 }
 
 /** The index's file cut to the one episode under test (the rest of the file is never read for it). */
@@ -76,7 +79,7 @@ function trimIndexAnswer (url, text) {
  * anime-relations file. Everything else (the app renderer's own background polling under Node, the dub list behind one chip) is
  * answered 404 on both sides alike.
  */
-const RECORDED = /^POST anilist media |api\.ani\.zip\/mappings|anime-release-index|anime-relations/
+const RECORDED = /^POST anilist media |api\.ani\.zip\/mappings| index:\/|anime-relations/
 
 /** Answer a request from the recording (or, recording, from the network). */
 async function answer (url, method = 'GET', body = null) {
@@ -130,7 +133,7 @@ await cacheReady()
 const { ensureSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
 ensureSeasonalSettings()
 const { searchShiruTorrentResults } = await import('../common/modules/seasonal/grab/torrentSearch.js')
-const { connectReleaseIndex, RELEASE_INDEX_DEFAULT_URL } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
+const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
 const { parseSourceResults, sortModalResults } = await import('../common/modules/seasonal/grab/modalList.js')
 const { modalResolution, displayCardType } = await import('../common/modules/seasonal/grab/modalView.js')
 const { queryObjects } = await import('../common/modules/providers/anilist/mediaQuery.js')
