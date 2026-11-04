@@ -70,6 +70,8 @@
   }
 
   function filterResults(results, searchText) {
+    // No list yet (the server's answer still on its way): an empty one, never undefined to an {#each}.
+    if (!Array.isArray(results)) return []
     if (!searchText?.length) return results
     return results.filter(({ title }) => matchPhrase(searchText, title, 0.4, false, true)) || []
   }
