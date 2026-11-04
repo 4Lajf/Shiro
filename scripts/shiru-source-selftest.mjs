@@ -177,6 +177,36 @@ try {
     assert.equal(rows.find((r) => r.hash === hex('1'))?.seedersAt, '2026-10-01T00:00:00Z')
   })
 
+  await ok('extensions (owner 2026-11-03): never beside the built-in source, either way; with it off their rows come unranked and AutoGrab never takes them', async () => {
+    const { canEnableSource, installedExtensionsMayRun, enabledInstalledExtensions } = await import('../common/modules/extensions/sourceConflict.js')
+    const { unrankedModalResults } = await import('../common/modules/seasonal/grab/modalList.js')
+    const fs = await import('node:fs')
+    const on = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
+    const both = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
+    const off = { extensionsNew: { shiru: { enabled: false }, 'ext/one': { enabled: true } } }
+    assert.equal(canEnableSource('ext/one', on).ok, false, 'an extension is refused while Shiru is on')
+    assert.equal(canEnableSource('ext/one', on).blockedBy, 'shiru')
+    assert.equal(canEnableSource('shiru', off).ok, false, 'and Shiru is refused while an extension is on')
+    assert.equal(canEnableSource('shiru', { extensionsNew: { shiru: { enabled: false } } }).ok, true)
+    assert.equal(canEnableSource('ext/one', off).ok, true)
+    assert.deepEqual([installedExtensionsMayRun(on), installedExtensionsMayRun(both), installedExtensionsMayRun(off)], [false, false, true], 'a saved switch beside Shiru never runs')
+    assert.deepEqual(enabledInstalledExtensions(both), ['ext/one'])
+    // The handler reads the same rule before it asks any installed extension.
+    const handlerSrc = fs.readFileSync(new URL('../common/modules/extensions/handler.js', import.meta.url), 'utf8')
+    assert.match(handlerSrc, /const allExtensionKeys = type === 'torrent' && !installedExtensionsMayRun\(\) \? \[\]/)
+    assert.ok(!/installedExtensionResults/.test(handlerSrc), 'nothing hands installed rows to AutoGrab')
+    // AutoGrab: the built-in source only; off, nothing.
+    let asked = 0
+    const offPool = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => { asked++; return { items: [], via: 'index', failures: [] } }, ownEnabled: () => false } })
+    assert.deepEqual([asked, offPool.items.length, offPool.debug.extensionRows], [0, 0, 0])
+    // The modal with Shiru off: rows as they came, duplicates merged, no crown.
+    const rows = [{ title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }, { title: '[A] Show - 05', hash: hex('a'), link: 'magnet:a', seeders: 90 },
+      { title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }]
+    const list = unrankedModalResults(rows)
+    assert.deepEqual(list.results.map((r) => [r.hash[0], r.type]), [['b', 'alt'], ['a', 'alt']], 'arrival order, never "best"')
+    assert.deepEqual(list.privateResults, [])
+  })
+
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
     const got = await shiruSourceItems(T)

@@ -6,6 +6,8 @@
   import { stringToHex, capitalize, debounce } from '@/modules/util.js'
   import { getKey, normalizeUrl, VALID_SCHEMES, extensionManager } from '@/modules/extensions/manager.js'
   import { SHIRU_SOURCE_KEY, SHIRU_SOURCE_NAME, shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { canEnableSource } from '@/modules/extensions/sourceConflict.js'
+  import { toast } from 'svelte-sonner'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { slide } from 'svelte/transition'
@@ -85,9 +87,20 @@
     updateExtensionSettings(key)
   }
 
-  /** The built-in source has no worker: its switch is the setting alone. @param {boolean} enabled */
-  function setShiruSource(enabled) {
-    settings.extensionsNew = { ...settings.extensionsNew, [SHIRU_SOURCE_KEY]: { ...(settings.extensionsNew?.[SHIRU_SOURCE_KEY] || {}), enabled } }
+  /**
+   * The built-in source has no worker: its switch is the setting alone. It never runs beside other extensions (owner 2026-11-03,
+   * sourceConflict.js): switching it on while one is on is refused with the conflict.
+   * @param {Event} event
+   */
+  function setShiruSource(event) {
+    const input = /** @type {HTMLInputElement} */ (event.target)
+    const conflict = input.checked ? canEnableSource(SHIRU_SOURCE_KEY, settings) : { ok: true }
+    if (!conflict.ok) {
+      input.checked = false
+      toast.error(conflict.message, { duration: 5_000 })
+      return
+    }
+    settings.extensionsNew = { ...settings.extensionsNew, [SHIRU_SOURCE_KEY]: { ...(settings.extensionsNew?.[SHIRU_SOURCE_KEY] || {}), enabled: input.checked } }
   }
 
   function toggleSettings(key) {
@@ -191,7 +204,7 @@
               <div class='font-size-18 font-weight-bold d-flex align-items-center text-break-word'>{SHIRU_SOURCE_NAME}</div>
               <div class='d-flex ml-auto pl-10 align-items-center gap-10 h-20'>
                 <div class='custom-switch fit-content'>
-                  <input type='checkbox' id='extension-{SHIRU_SOURCE_KEY}' checked={shiruSourceEnabled(settings)} on:change={(event) => setShiruSource(event.target.checked)} />
+                  <input type='checkbox' id='extension-{SHIRU_SOURCE_KEY}' checked={shiruSourceEnabled(settings)} on:change={setShiruSource} />
                   <label for='extension-{SHIRU_SOURCE_KEY}'><br/></label>
                 </div>
               </div>
@@ -241,6 +254,13 @@
                           <input type='checkbox' id={`extension-${key}`} bind:checked={settings.extensionsNew[key].enabled}
                             on:change={(event) => {
                               viewSettings = {}
+                              // Never beside the built-in source (owner 2026-11-03): switching one on while Shiru is on is refused.
+                              const conflict = event.target.checked ? canEnableSource(key, settings) : { ok: true }
+                              if (!conflict.ok) {
+                                settings.extensionsNew[key].enabled = false
+                                toast.error(conflict.message, { duration: 5_000 })
+                                return
+                              }
                               if (event.target.checked) extensionManager.enableExtension(key)
                               else extensionManager.disableExtension(key)
                             }}
@@ -250,6 +270,9 @@
                       {/if}
                     </div>
                   </div>
+                  {#if enabled && shiruSourceEnabled(settings)}
+                    <div class='text-warning-dim font-size-12 mb-5'>Not running while Shiru is on.</div>
+                  {/if}
                   {#if extension?.description}
                     <div class='text-muted pre-wrap text-break-word'>
                       {@html parseSafeMarkdown(extension.description.slice(0, 500) + (extension.description.length > 500 ? '...' : ''))}

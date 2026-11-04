@@ -174,6 +174,17 @@ export function sortModalResults (results, sort, trustedFirst = true, wantRes = 
   return { ...sortListedResults(list && list.filter((r) => !r?.privateTracker), sort, trustedFirst, wantRes, media, recent, seasonal), privateResults }
 }
 
+/**
+ * The installed extensions' rows while the built-in source is off (owner 2026-11-03: "If the defualt extension if off than the other
+ * extensions can do whatever they want"): as they came, duplicates merged only; no ranking, sections, crown or Shiru verdict.
+ * @param {Result[]} results
+ */
+export function unrankedModalResults (results) {
+  const rows = dedupeByIdentity(Array.from(dedupe(Array.isArray(results) ? results : []))).map((r) => ({ ...r, type: 'alt' }))
+  return { results: rows, usenetResults: [], deadResults: [], unmeasuredResults: [], foreignResults: [], possibleResults: [], privateResults: [],
+    unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: rows.length, wanted: '' } }
+}
+
 /** `sortModalResults` over every row a public tracker or Usenet lists. */
 function sortListedResults (results, sort, trustedFirst = true, wantRes = '', media = null, recent = null, seasonal = {}) {
   const empty = { results: [], usenetResults: [], deadResults: [], unmeasuredResults: [], foreignResults: [], possibleResults: [], unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: 0, wanted: '' } }

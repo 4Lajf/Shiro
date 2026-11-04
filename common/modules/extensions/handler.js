@@ -12,6 +12,7 @@ import { dedupe, parseSourceResults } from '@/modules/seasonal/grab/modalList.js
 import { cache, caches } from '@/modules/cache.js'
 import { searchShiruTorrentResults } from '@/modules/seasonal/grab/torrentSearch.js'
 import { SHIRU_SOURCE_KEY, SHIRU_SOURCE_NAME, shiruSourceEnabled } from './shiruSource.js'
+import { installedExtensionsMayRun } from './sourceConflict.js'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
 
@@ -87,35 +88,18 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
 }
 
 /**
- * Every enabled installed extension's results for one query, flat, each with its extension's key: AutoGrab's share of the
- * extension results (`candidatePool.js`), which asks the built-in Shiru source itself. Failed or empty sources give none.
- * @param {Options} options
- * @returns {Promise<Array<{ key: string, result: Result }>>}
- */
-export async function installedExtensionResults (options) {
-  const sources = await queryExtensions('torrent', options, {}, async (results) => results, { builtin: false })
-  const out = []
-  for (const [key, { promise }] of sources) {
-    const answer = await promise
-    if (Array.isArray(answer)) for (const result of answer) out.push({ key, result })
-  }
-  return out
-}
-
-/**
  * @param {'torrent'} type
  * @param {object} options
  * @param {object} queryTypes
  * @param {function} processResults
- * @param {{ builtin?: boolean }} [opts] `builtin: false` asks the installed extensions only
  */
-async function queryExtensions(type, options, queryTypes, processResults, { builtin = true } = {}) {
+async function queryExtensions(type, options, queryTypes, processResults) {
   await extensionManager.whenReady.promise
   const promises = new Map()
 
   // The built-in Shiru source (shiruSource.js): the release index, then its small fallback. On unless turned off in
   // Settings → Extensions; its rows are judged like AutoGrab's (`searchShiruTorrentResults`).
-  if (type === 'torrent' && builtin && shiruSourceEnabled()) {
+  if (type === 'torrent' && shiruSourceEnabled()) {
     promises.set(SHIRU_SOURCE_KEY, {
       name: SHIRU_SOURCE_NAME,
       promise: (async () => {
@@ -137,7 +121,9 @@ async function queryExtensions(type, options, queryTypes, processResults, { buil
   }
 
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-  const allExtensionKeys = Object.keys(extensionSources)
+  // Never beside the built-in source (owner 2026-11-03: "don't let any other extensions run while the default one is on"), whatever
+  // their saved switches say (sourceConflict.js).
+  const allExtensionKeys = type === 'torrent' && !installedExtensionsMayRun() ? [] : Object.keys(extensionSources)
 
   for (const key of allExtensionKeys) {
     const source = extensionSources[key]

@@ -105,37 +105,21 @@ export function extensionPoolRow (result, key) {
 }
 
 /**
- * Every enabled installed extension's rows for the target (the handler, imported late: it is renderer-only).
- * @param {import('./types.js').GrabTarget} target
- */
-async function installedExtensionRows (target) {
-  try {
-    const { installedExtensionResults } = await import('@/modules/extensions/handler.js')
-    const results = await installedExtensionResults(extensionQueryOf(target))
-    return results.map(({ result, key }) => extensionPoolRow(result, key)).filter(Boolean)
-  } catch (e) {
-    debug('installed extensions failed', e)
-    return []
-  }
-}
-
-/**
  * AutoGrab's search: the pool from the extension results, and the picker's answer over it. The shape the picker returns, plus
  * `items` and `debug`; a fresh episode whose built-in fallback could not ask nyaa is deferred (`nyaaFailures`, the next poll asks
  * again) unless Anime Tosho answered rows for an older one.
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ ledger?: any, now?: number, sources?: { own?: (t: any) => Promise<any>, installed?: (t: any) => Promise<any[]>, ownEnabled?: () => boolean } }} [opts]
- *   `sources` (tests): stand-ins for the built-in source and the installed extensions
+ * @param {{ ledger?: any, now?: number, sources?: { own?: (t: any) => Promise<any>, ownEnabled?: () => boolean } }} [opts]
+ *   `sources` (tests): stand-ins for the built-in source and its switch
  */
 export async function searchCandidatePool (target, settings, opts = {}) {
   const own = opts.sources?.own || shiruSourceItems
-  const installed = opts.sources?.installed || installedExtensionRows
   const ownEnabled = opts.sources?.ownEnabled || shiruSourceEnabled
-  const [ownAnswer, extensionRows] = await Promise.all([
-    ownEnabled() ? own(target) : Promise.resolve(null),
-    installed(target)
-  ])
+  // AutoGrab takes from the built-in source only (owner 2026-11-03): other extensions never run beside it, and with it off their rows
+  // are shown as they come in the search, never judged or taken automatically.
+  const ownAnswer = ownEnabled() ? await own(target) : null
+  const extensionRows = []
   const debugInfo = {
     shiru: ownAnswer ? { via: ownAnswer.via, indexStatus: ownAnswer.indexStatus, rows: ownAnswer.items.length, failures: ownAnswer.failures } : { off: true },
     extensionRows: extensionRows.length,

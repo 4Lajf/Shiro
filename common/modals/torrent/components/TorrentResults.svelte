@@ -11,7 +11,8 @@
   } from '@/modules/seasonal/grab/rankCandidates.js'
   import { enrichResultScores, sortEngineFromSettings, compareSortPrelude } from '@/modules/seasonal/grab/sortEngine.js'
   import { arrangeLadder, crownBestRelease, dedupeByIdentity, episodeMinutesForSize } from '@/modules/seasonal/grab/variety.js'
-  import { sortModalResults, rankContext as rankContextOf, compareModal } from '@/modules/seasonal/grab/modalList.js'
+  import { sortModalResults, unrankedModalResults, rankContext as rankContextOf, compareModal } from '@/modules/seasonal/grab/modalList.js'
+  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections, meritRankContext, leadRecommended, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
@@ -81,6 +82,8 @@
    */
   async function getBest(search, results, audioLang, torrentProvider = [], wantRes = '') {
     if (!results || !results.length) return null
+    // Other extensions' rows (the built-in source off) get no Shiru verdict: the first as they came (owner 2026-11-03).
+    if (!shiruSourceEnabled()) return results[0]
     /** @type {Result[]} */
     let pool = results.filter((r) => r.type === 'best' || r.type === 'alt')
     if (!pool.length) pool = results
@@ -113,8 +116,12 @@
     return [...pool].sort((x, y) => compareModal(x, y, rank))[0] || results[0]
   }
 
-  /** The modal's sort (`modalList.js`, shared with the web search) over this app's settings. */
+  /**
+   * The modal's sort (`modalList.js`, shared with the web search) over this app's settings; with the built-in source off, the other
+   * extensions' rows as they came (owner 2026-11-03: "the other extensions can do whatever they want").
+   */
   function sortResults (results, sort, trustedFirst = true, wantRes = '', media = null, recent = null) {
+    if (!shiruSourceEnabled()) return unrankedModalResults(results)
     return sortModalResults(results, sort, trustedFirst, wantRes, media, recent, settings.value?.seasonal)
   }
   /** @param {any} media @param {boolean} trustedFirst @param {string} wantRes */
