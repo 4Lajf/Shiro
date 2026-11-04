@@ -8,9 +8,11 @@
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
-  import { formatMap } from '@/modules/anime/anime.js'
-  import { episodeTitle } from '@/modules/anime/episodeTitle.js'
+  import { formatMap, getEpisodeMetadataForMedia, getAniMappings, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
+  import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
+  import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { getHash } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
@@ -32,8 +34,11 @@
   export let onRemoveEpisode = () => {}
   export let onClose = () => {}
 
+  let epMeta = null
   /** The index server's precomputed episode titles for the selected show, by episode. */
   let servedTitles = null
+  /** TVmaze's titles for the selected show, by ani.zip key (`tvmazeTitles.js`). */
+  let tvmazeTitles = null
   let metaForId = null
   /** @type {Set<number>} */
   let grabbingEps = new Set()
@@ -104,12 +109,22 @@
   $: if (media?.id && media.id !== metaForId) {
     const forId = media.id
     metaForId = forId
+    epMeta = null
     grabbingEps = new Set()
     servedTitles = null
+    tvmazeTitles = null
+    getAniMappings(forId)
+      .then(mappings => mappings && loadTvmazeEpisodeTitles(forId, mappings))
+      .then(titles => { if (metaForId === forId) tvmazeTitles = titles || null })
+      .catch(() => {})
+    getEpisodeMetadataForMedia(media)
+      .then(meta => { if (metaForId === forId) epMeta = meta || null })
+      .catch(() => { if (metaForId === forId) epMeta = null })
     loadServedEpisodeTitles(forId).then(served => { if (metaForId === forId) servedTitles = served?.titles || null })
   }
 
-  $: episodeTitleOf = (ep) => episodeTitle({ index: servedTitles?.[ep], media, episode: ep }) || ''
+  $: epRows = aniListEpisodeRows(media, withTvmazeTitles(epMeta, tvmazeTitles))
+  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], index: servedTitles?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
 
   function isAired (ep) {
     if (airedCount > 0) return ep <= airedCount

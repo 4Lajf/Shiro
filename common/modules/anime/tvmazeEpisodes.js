@@ -45,6 +45,28 @@ export function mapTvmazeEpisodes (anizip, tvmazeEpisodes, { maxDays = 2 } = {})
   return out
 }
 
+/** ani.zip `episodes` with TVmaze's titles on their rows, per episodes object and titles object. */
+const merged = new WeakMap()
+
+/**
+ * ani.zip's `episodes` with each row carrying TVmaze's title as `tvmazeTitle` (`mapTvmazeEpisodes` keys), so the title follows its
+ * row wherever a surface renumbers the rows (a prologue special, an episode 0, a match by air date). The same object comes back for
+ * the same inputs; the input is returned as it is when there are no titles.
+ * @param {Record<string, any> | null | undefined} episodes ani.zip `episodes`
+ * @param {Record<string, string> | null | undefined} titles TVmaze titles by ani.zip key
+ * @returns {Record<string, any> | null | undefined}
+ */
+export function withTvmazeTitles (episodes, titles) {
+  if (!episodes || typeof episodes !== 'object' || !titles || !Object.keys(titles).length) return episodes
+  const byTitles = merged.get(episodes)
+  if (byTitles?.titles === titles) return byTitles.out
+  /** @type {Record<string, any>} */
+  const out = {}
+  for (const [key, row] of Object.entries(episodes)) out[key] = titles[key] && row && typeof row === 'object' ? { ...row, tvmazeTitle: titles[key] } : row
+  merged.set(episodes, { titles, out })
+  return out
+}
+
 /**
  * The TVmaze show id for ani.zip's mappings, or null when TVmaze has none (404) or ani.zip names neither id.
  * @param {(url: string) => Promise<Response>} fetch

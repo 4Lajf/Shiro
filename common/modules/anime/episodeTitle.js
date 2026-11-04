@@ -2,13 +2,19 @@
  * An episode's display title, one source for every surface that shows one (Seasonal posters, the details episode list,
  * the Library panel, episode cards, the player).
  *
- * First the index server's precomputed display title (`episodes[n].title`: AniList, ANN, Wikipedia, Bangumi; owner 2026-11-04,
- * "all pre-computed so all of the clients wont send hunderds of requests"), then AniList's own streaming episodes
- * (`Episode 5 - Title`, part of the media the app already holds). No title is read from a source the app fetches itself
- * (ani.zip's rows are not shown; coordinator ruling (a), 2026-11-04).
+ * The app fetches its titles itself (owner 2026-11-04 ~15:45: the app relies on the index server only for episode release search).
+ * Sources, in order, picked by the measurement on 601 episodes (.local/episode-title-sources-2026-11-04.md) and request cost:
+ *   1. ani.zip's episode row (TVDB / AniDB titles; 541 titled, 387 exact, 0 wrong), keyed as AniList numbers the entry
+ *      (`aniListKeyedMappings`); the per-show ani.zip request the app makes anyway (numbering, images, air dates).
+ *   2. TVmaze (`tvmazeTitles.js`; 471 / 322 / 2 wrong, the fastest for airing shows), two requests per show, cached.
+ *   3. The index server's precomputed display title when the index is on (ANN, Wikipedia, Bangumi: sources too costly for a client).
+ *   4. AniList's own streaming episodes (`Episode 5 - Title`; 255 / 164 / 13 wrong), part of the media the app holds.
+ *   5. MyAnimeList's row where the filler/recap fetch already holds it (no request of its own).
  * English first across the sources, then romanised, then native. A placeholder (`Episode 5`, `TBA`) is no title: the
  * surface shows nothing.
  */
+import { aniListKeyedMappings } from './anizipKeys.js'
+
 /** A catalog title that only numbers the episode (`Episode 5`, `OVA 2`, `Vol. 3`): no title to show. */
 export const PLACEHOLDER_TITLE = /^(?:episode|special|sp|ova|oad|ona|recap|part|vol(?:ume)?)\s*[a-z]?\d+$/i
 
@@ -30,14 +36,19 @@ export function usableEpisodeTitle (text) {
 }
 
 /**
- * A source's titles by language: a plain string (English), or `{ en, 'x-jat', ja }`.
+ * A source's titles by language: a plain string (English), an ani.zip row or its `title` object (`en`, `x-jat`, `ja`),
+ * or a MyAnimeList episode (`title`, `title_romanji`, `title_japanese`).
  * @param {any} source
  * @returns {{ en?: unknown, romaji?: unknown, native?: unknown }}
  */
 function languagesOf (source) {
   if (!source) return {}
   if (typeof source === 'string') return { en: source }
-  return { en: source.en, romaji: source['x-jat'], native: source.ja ?? source.jp }
+  const title = source.title && typeof source.title === 'object' ? source.title : source
+  if (typeof title.title === 'string' || 'title_romanji' in title || 'title_japanese' in title) {
+    return { en: title.title, romaji: title.title_romanji, native: title.title_japanese }
+  }
+  return { en: title.en, romaji: title['x-jat'], native: title.ja ?? title.jp }
 }
 
 const LANGUAGES = /** @type {const} */ (['en', 'romaji', 'native'])
@@ -76,15 +87,39 @@ export function streamingEpisodeTitle (media, episode) {
   return match ? usableEpisodeTitle(match[2]) : null
 }
 
+/** ani.zip rows keyed by AniList's numbering, per rows object and media id. */
+const keyedRows = new WeakMap()
+
+/**
+ * ani.zip's episode rows keyed as AniList numbers the entry (`aniListKeyedMappings`); a moved row keeps its ani.zip key as `anizipKey`.
+ * @param {any} media AniList media
+ * @param {Record<string, any> | null | undefined} episodes ani.zip `episodes`
+ * @returns {Record<string, any> | null}
+ */
+export function aniListEpisodeRows (media, episodes) {
+  if (!episodes || typeof episodes !== 'object') return null
+  const cached = keyedRows.get(episodes)
+  if (cached && cached.id === media?.id) return cached.rows
+  let rows = episodes
+  try {
+    rows = aniListKeyedMappings(media, { episodes })?.episodes || episodes
+  } catch {}
+  keyedRows.set(episodes, { id: media?.id, rows })
+  return rows
+}
+
 /**
  * The episode's display title, or null when no source names it.
- * @param {{ index?: { text?: string | null, ja?: string | null } | null, media?: any, episode?: number | string | null }} sources
- *   `index`: the index server's precomputed display title for the episode (`episodes[n].title`, owner 2026-11-04), shown first;
- *   `media`: the AniList media whose streaming episodes name it otherwise
+ * @param {{ row?: any, tvmaze?: string | null, index?: { text?: string | null, ja?: string | null } | null, media?: any, episode?: number | string | null, mal?: any }} sources
+ *   `row`: its ani.zip row; `tvmaze`: TVmaze's title, else the row's own (`withTvmazeTitles` puts it on the row as `tvmazeTitle`, so
+ *   it follows the row through any renumbering); `index`: the index server's precomputed display title (`episodes[n].title`);
+ *   `media`: the AniList media whose streaming episodes name it; `mal`: MyAnimeList's episode row ({ title, title_romanji,
+ *   title_japanese }) where the filler fetch already holds it
  * @param {readonly ('en' | 'romaji' | 'native')[]} [languages]
  * @returns {string | null}
  */
-export function episodeTitle ({ index, media, episode } = {}, languages = LANGUAGES) {
+export function episodeTitle ({ row, tvmaze, index, media, episode, mal } = {}, languages = LANGUAGES) {
   const served = index ? { en: index.text, ja: index.ja } : null
-  return pickEpisodeTitle([served, episode != null ? streamingEpisodeTitle(media, episode) : null], languages)
+  const tv = tvmaze ?? (typeof row?.tvmazeTitle === 'string' ? row.tvmazeTitle : null)
+  return pickEpisodeTitle([row, tv, served, episode != null ? streamingEpisodeTitle(media, episode) : null, mal], languages)
 }
