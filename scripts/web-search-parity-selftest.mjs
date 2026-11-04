@@ -33,7 +33,6 @@ const root = resolve(here, '..')
 const FIXTURE = join(here, 'web-search-parity.fixture.json.gz')
 const DIST = join(root, 'web', 'dist')
 const RECORD = process.argv.includes('--record')
-const INDEX = 'https://anime-release-index.szymonkoziarz12.workers.dev'
 const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium']
   .find((p) => p && existsSync(p))
 

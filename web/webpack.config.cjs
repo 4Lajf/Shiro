@@ -6,7 +6,7 @@
  * TorrentCard.svelte's `@/modules/anime/anime.js` (two image lookups for a component the web never renders) goes to
  * src/adapters/anime.js. `scripts/web-search-drift-selftest.mjs` checks the built module list against common/.
  *
- * Build: `pnpm build:web` (output in web/dist, static files for Cloudflare Pages). Serve locally: `pnpm dev:web`.
+ * Build: `pnpm build:web` (output in web/dist, static files the index server serves at /). Serve locally: `pnpm dev:web`.
  */
 const { join, resolve } = require('path')
 const { existsSync, realpathSync } = require('fs')

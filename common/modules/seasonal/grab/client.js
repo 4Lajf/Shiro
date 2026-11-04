@@ -1048,7 +1048,7 @@ export function startGrabClient () {
  * The hosted release index (`releaseIndexClient.js`): its answers asked first by every search, its stored rows while nyaa is down,
  * the shared seeder counts, and its instant events (each a lead of its episode; an event of a show on the list whose episode is not
  * watched yet asks AutoGrab to look at that episode now). The base URL is `releaseIndexUrl` (default RELEASE_INDEX_DEFAULT_URL:
- * the hosted index on Cloudflare).
+ * the index server).
  */
 function connectReleaseIndexEventStream () {
   // Once, at start; the built-in Shiru source may have connected the index first, without AutoGrab's wake.

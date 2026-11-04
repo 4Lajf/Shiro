@@ -4,10 +4,9 @@
  * waits for it (bounded by `RELEASE_INDEX_TIMEOUT_MS`) and runs its small fallback only when the index is down or has no rows. The
  * answer also feeds the identity hooks (`releaseIndexSearch.js` rows, `releaseIndexProof.js` proofs) from memory.
  *
- * Reads are the index's static files (worker/README.md in the index repo: free and unlimited on Cloudflare): an AniList id's file,
- * every judged episode inside, read through its bucket `/anime/bucket/{id % 2048}.json` (inline, or naming its own path), and
- * `/anime/anilist/{id}.json` while the bucket layout is not deployed. An episode the file does not list was never judged: the app
- * asks for it (`POST /requests`) and reads the file again after the index's `retryAfterSeconds`.
+ * Reads are the index server's files: an AniList id's file `/anime/anilist/{id}.json` with every judged episode inside (404: the
+ * index does not serve the id). An episode the file does not list was never judged: the app asks for it (`POST /requests`); the
+ * server answers it at once (200) or queues it and names the file to read again and when (202 `poll`, `retryAfterSeconds`).
  *
  * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and the shared seeder counts: a count the app measured
  * is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
@@ -20,19 +19,18 @@ import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 import { setReleaseIndexStaleSource } from './possiblyInaccurate.js'
 import { setReleaseIndexPrivateSource } from './privateReleases.js'
 
-// The hosted index (owner 2026-11-02: "okay than do it", deployed on Cloudflare); the `releaseIndexUrl` setting overrides it, '' disconnects.
-export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkoziarz12.workers.dev'
+// The index server (owner 2026-11-03: the Cloudflare index is deleted; no fallback, no backwards compatibility). Its address until a
+// real domain exists; the `releaseIndexUrl` setting overrides it, '' disconnects.
+export const RELEASE_INDEX_DEFAULT_URL = 'http://ebl2u8cobyrxce0fkvj11nss.13.140.153.84.sslip.io'
 // The built-in source waits at most this long before its fallback runs: ONE PIECE's id file is 4.5 MB (0.55 MB compressed), and
 // NARUTO Shippuuden's 2.5 MB file took 850 ms on the index's own line (index-deploy session, 2026-11-02).
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
-// Ids are read through `/anime/bucket/{id % RELEASE_INDEX_BUCKETS}.json` (index worker/README.md, Layout).
-export const RELEASE_INDEX_BUCKETS = 2048
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
 // An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
 export const RELEASE_INDEX_REQUEST_GAP_MS = 10 * 60 * 1000
 // Every seeder count the app measures is sent (owner 2026-11-02: "always send the data if it has it already"; the index moves to
-// the owner's VPS, so no per-day request cap applies): gathered for a moment so one scrape's counts leave together.
+// the owner's server, so no per-day request cap applies): gathered for a moment so one scrape's counts leave together.
 export const RELEASE_INDEX_SHARE_EVERY_MS = 2000
 export const RELEASE_INDEX_SHARE_MAX = Infinity
 
@@ -66,8 +64,34 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
 
+  /** @type {Map<string, any>} `${id}:${ep}` -> the server's queue for an asked episode (position, wait), while it is queued */
+  const queued = new Map()
+
+  /** Keep one episode's answer. @param {string} id @param {string} n @param {any} e */
+  function storeEpisode (id, n, e) {
+    answers.set(`${id}:${n}`, { at: now(), releases: Array.isArray(e?.releases) ? e.releases : [],
+      possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [],
+      privatelyAvailable: Array.isArray(e?.privatelyAvailable) ? e.privatelyAvailable : [] })
+    failed.delete(`${id}:${n}`)
+    queued.delete(`${id}:${n}`)
+  }
+
+  /** Keep every episode an id file lists; the episode numbers kept. @param {string} id @param {any} body */
+  function storeIdFile (id, body) {
+    const kept = new Set()
+    for (const [n, e] of Object.entries(body?.episodes || {})) {
+      storeEpisode(id, n, e)
+      kept.add(n)
+    }
+    return kept
+  }
+
   /**
-   * Ask the index to judge an episode its file does not list, then read the file again once (after its `retryAfterSeconds`).
+   * Ask the index server to judge an episode its file does not list (`POST /requests`, docs/coolify.md in the index repo):
+   * - 200 `{ episode }`: the answer itself, kept at once;
+   * - 202 `{ queued, retryAfterSeconds, poll, queue }`: queued; `poll` (the id file for that episode) is read once after
+   *   `retryAfterSeconds` (5-300 s), and `queue` (position, wait) is kept for the screen;
+   * - 503 `{ reasons }`: the server's publish guard refuses; not asked again before its `retry-after` (an hour).
    * @param {any} target @param {string} id @param {string} ep
    */
   async function requestEpisode (target, id, ep) {
@@ -83,10 +107,23 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ anilistId: Number(id), episode: Number(ep) })
       })
-      if (!res.ok) return
       const body = await res.json().catch(() => null)
-      const wait = Math.min(15 * 60, Math.max(5, Number(body?.retryAfterSeconds) || 90))
-      schedule(() => { answers.delete(key); prefetch(target) }, wait * 1000)
+      if (res.status === 200 && body?.episode) {
+        storeEpisode(id, ep, body.episode)
+        return
+      }
+      if (res.status === 202) {
+        if (body?.queue) queued.set(key, body.queue)
+        const seconds = Number(body?.retryAfterSeconds)
+        const wait = Math.min(300, Math.max(5, Number.isFinite(seconds) ? seconds : 5))
+        const poll = typeof body?.poll === 'string' && body.poll.startsWith('/') ? body.poll : `/anime/anilist/${id}.json?episode=${ep}`
+        schedule(() => { pollEpisode(id, poll) }, wait * 1000)
+        return
+      }
+      if (res.status === 503) {
+        const after = Number(res.headers?.get?.('retry-after'))
+        requested.set(key, now() + (Number.isFinite(after) && after > 0 ? after : 3600) * 1000 - RELEASE_INDEX_REQUEST_GAP_MS)
+      }
     } catch {
       // The next search asks again after the gap.
     } finally {
@@ -94,10 +131,19 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     }
   }
 
-  /** @type {Map<number, { at: number, body: any }>} by bucket number: a bucket read, reused like an answer (`ttlMs`) */
-  const buckets = new Map()
-  // The bucket count (index worker/README.md, Layout): 2048 unless a bucket or `health.json` `layout.buckets` says otherwise.
-  let bucketCount = RELEASE_INDEX_BUCKETS
+  /** Read a queued episode's `poll` file once; an episode still missing is asked again by the next search after the gap. */
+  async function pollEpisode (id, poll) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const body = await getJson(poll, controller.signal)
+      if (body) storeIdFile(id, body)
+    } catch {
+      // As above: the next search asks again.
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   /** GET a JSON path of the index: the body, null on 404; throws on any other failure. @param {string} path @param {AbortSignal} signal */
   async function getJson (path, signal) {
@@ -107,38 +153,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     return res.json()
   }
 
-  /** The bucket holding `n`, from memory while fresh. null: no bucket at that path (404). @param {number} n @param {AbortSignal} signal */
-  async function readBucket (n, signal) {
-    const hit = buckets.get(n)
-    if (hit && now() - hit.at < ttlMs) return hit.body
-    const body = await getJson(`/anime/bucket/${n}.json`, signal)
-    if (body) buckets.set(n, { at: now(), body })
-    return body
-  }
-
-  /**
-   * An id's file (the index's per-id answer), or null when the index does not serve the id. Read through its bucket
-   * (`/anime/bucket/{id % buckets}.json`: the file inline, or `{ file }` naming its own path); a bucket that names the id as
-   * missing means not served. While a bucket path answers 404 (the layout not deployed yet, or that bucket absent), the per-id
-   * file `/anime/anilist/{id}.json` answers instead, as before the bucket layout.
-   * @param {string} id @param {AbortSignal} signal
-   */
-  async function readIdFile (id, signal) {
-    let bucket = await readBucket(Number(id) % bucketCount, signal)
-    if (bucket && Number.isSafeInteger(bucket.buckets) && bucket.buckets > 0 && bucket.buckets !== bucketCount) {
-      const health = await getJson('/health.json', signal).catch(() => null)
-      const count = Number(health?.layout?.buckets) || bucket.buckets
-      if (count !== bucketCount) {
-        bucketCount = count
-        bucket = await readBucket(Number(id) % bucketCount, signal)
-      }
-    }
-    if (!bucket) return getJson(`/anime/anilist/${id}.json`, signal)
-    const entry = bucket.ids?.[String(id)]
-    if (!entry) return null
-    if (typeof entry.file === 'string' && entry.file.startsWith('/') && !entry.episodes) return getJson(entry.file, signal)
-    return entry
-  }
+  /** An id's file (the index's per-id answer), or null when the index does not serve the id (404). @param {string} id @param {AbortSignal} signal */
+  const readIdFile = (id, signal) => getJson(`/anime/anilist/${id}.json`, signal)
 
   /** Read the target's id file, unless a fresh answer is in hand; never rejects. */
   function prefetch (target) {
@@ -152,17 +168,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       try {
         // null: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
         const body = await readIdFile(id, controller.signal)
-        let listed = false
-        if (body) {
-          const at = now()
-          for (const [n, e] of Object.entries(body?.episodes || {})) {
-            answers.set(`${id}:${n}`, { at, releases: Array.isArray(e?.releases) ? e.releases : [],
-              possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [],
-              privatelyAvailable: Array.isArray(e?.privatelyAvailable) ? e.privatelyAvailable : [] })
-            failed.delete(`${id}:${n}`)
-            if (n === ep) listed = true
-          }
-        }
+        const listed = body ? storeIdFile(id, body).has(ep) : false
         if (!listed) {
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
           failed.delete(key)
@@ -240,9 +246,12 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),
+    /** The server's queue for an asked episode (position, estimated wait), or null once answered or never queued. */
+    queue: (target) => { const key = keyOf(target); return (key && queued.get(key)) || null },
     /**
      * The index's check of a release's nyaa listing (`GET /releases/{btih}/existence?maxAge=`): `{ nyaa, status: 'present' |
-     * 'deleted' | null, checkedAt, stale? }`; a stale answer queues a recheck at the index. Null when the index does not serve
+     * 'deleted' | null, checkedAt, stale? }`: the server rechecks Nyaa within the request; `stale: true` means it could not ask
+     * Nyaa, and the caller then asks Nyaa itself (fail closed). Null when the index does not serve
      * the release or cannot be reached. Never rejects.
      * @param {string} btih @param {number} [maxAgeSeconds]
      */
