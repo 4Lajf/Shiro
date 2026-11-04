@@ -9,7 +9,8 @@ import { shiruSourceItems } from '@/modules/extensions/shiruSource.js'
 import { buildModalTargetWith } from './modalTarget.js'
 import { addCatalogAliases } from './catalogAliases.js'
 import { judgeModalResults } from './modalJudge.js'
-import { releaseIndexNameOnlyAnswers } from './possiblyInaccurate.js'
+import { releaseIndexNameOnlyAnswers, releaseIndexStaleAnswers } from './possiblyInaccurate.js'
+import { releaseIndexPrivateAnswers } from './privateReleases.js'
 import { nyaaLog } from './searchLog.js'
 import { lastGroupFor, lastLineFor } from './groupAffinity.js'
 import { tagForeignReleases } from './candidatePool.js'
@@ -55,9 +56,11 @@ export async function searchModalWith (options, readers) {
     failures: own.failures
   })
   if (!own.items.length) {
-    // Nothing listed, but AutoGrab's walk (or the index, by name) may have found something: the
-    // "Possibly inaccurate" section stands on those records alone, which is the case it exists for.
-    return unproven.length || releaseIndexNameOnlyAnswers(target).length ? buildResults([]) : []
+    // Nothing listed, but AutoGrab's walk (or the index: by name, a stale listing, a private tracker) may have found something: the
+    // "Possibly inaccurate" and private sections stand on those records alone, which is the case they exist for.
+    const recorded = unproven.length || releaseIndexNameOnlyAnswers(target).length || releaseIndexStaleAnswers(target).length ||
+      releaseIndexPrivateAnswers(target).length
+    return recorded ? buildResults([]) : []
   }
   return buildResults(tagForeignReleases(own.items))
 }

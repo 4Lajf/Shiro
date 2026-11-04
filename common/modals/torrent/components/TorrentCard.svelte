@@ -579,7 +579,8 @@
   $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
   /** @param {MouseEvent} e */
   async function openMenu (e) {
-    if (type === 'error') return
+    // A private-tracker-only release has nothing the app can do with it (owner 2026-11-03: never downloaded).
+    if (type === 'error' || result?.privateTracker) return
     menuX = e.clientX
     menuY = e.clientY
     menuOpen = true
@@ -601,7 +602,7 @@
   }
 
   function onCardActivate () {
-    if (type === 'error') return
+    if (type === 'error' || result?.privateTracker) return
     // The click action setting (owner 2026-11-01). Watch online is not built yet: it says so and does nothing.
     const action = settings.value?.torrentClickAction
     if (action === 'online') return watchOnline()
@@ -695,7 +696,7 @@
     <span class='raw-cell raw-source'>{releaseHostLabel(result) || '–'}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
-    <span class='raw-cell raw-num' title={result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{rawDate(result.date)}</span>
+    <span class='raw-cell raw-num' title={result.dateKnown !== false && result.date && Number.isFinite(new Date(result.date).getTime()) ? since(new Date(result.date)) : undefined}>{result.dateKnown === false ? '–' : rawDate(result.date) || '–'}</span>
     <span class='raw-cell raw-num raw-seed'>{rawCount(result.seeders)}</span>
     <span class='raw-cell raw-num'>{rawCount(result.downloads)}</span>
   </div>
@@ -866,7 +867,7 @@
             </svelte:element>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-          <div class='text-light d-flex align-items-center text-nowrap' title={rawDate(result.date) || undefined}>{since(new Date(result.date))}</div>
+          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : rawDate(result.date) || undefined}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it

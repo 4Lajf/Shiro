@@ -225,7 +225,7 @@ export function releaseIndexNameOnlyAnswers (target) {
   }
 }
 
-/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | string | null, seeders?: number | null, lastSeenAt?: string | null }>) | null} */
+/** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | string | null, seeders?: number | null, lastSeenAt?: string | null, uploaded?: string | null }>) | null} */
 let staleSource = null
 
 /** Connect (or, with null, disconnect) the release index's stale rows for an episode (`releaseIndexClient.js` `staleRows`). */
@@ -240,7 +240,7 @@ export function setReleaseIndexStaleSource (fn) {
 export function releaseIndexStaleAnswers (target) {
   if (!staleSource || !target) return []
   try {
-    /** @type {Array<{ infoHash: string, title: string | null, size: number | string | null, seeders: number | null, lastSeenAt: string | null }>} */
+    /** @type {Array<{ infoHash: string, title: string | null, size: number | string | null, seeders: number | null, lastSeenAt: string | null, pubDate: string }>} */
     const out = []
     const rows = staleSource(target)
     for (const row of Array.isArray(rows) ? rows : []) {
@@ -250,7 +250,8 @@ export function releaseIndexStaleAnswers (target) {
       out.push({ infoHash, title: typeof row?.name === 'string' && row.name.trim() ? row.name.trim().slice(0, 500) : null,
         size: typeof row?.size === 'number' || typeof row?.size === 'string' ? row.size : null,
         seeders: row?.seeders != null && Number.isFinite(seeders) && seeders >= 0 ? seeders : null,
-        lastSeenAt: typeof row?.lastSeenAt === 'string' ? row.lastSeenAt.slice(0, 40) : null })
+        lastSeenAt: typeof row?.lastSeenAt === 'string' ? row.lastSeenAt.slice(0, 40) : null,
+        pubDate: typeof row?.uploaded === 'string' ? row.uploaded.slice(0, 40) : '' })
     }
     return out
   } catch {

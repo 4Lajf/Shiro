@@ -19,6 +19,7 @@ import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
 import { groupTrusted, isTrusted } from './listedTrust.js'
+import { releaseIndexPrivateAnswers } from './privateReleases.js'
 import { releaseIndexNameOnlyAnswers, releaseIndexStaleAnswers, sanitizePossiblyInaccurate, SEEDERS_UNMEASURED, STALE_REASON } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
@@ -303,6 +304,8 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       hash: item.infoHash || '',
       size: sizeToBytes(item.size),
       date: item.pubDate ? new Date(item.pubDate) : new Date(),
+      // An undated release keeps `date` for the order (unchanged), but the card shows a dash, never an invented "now".
+      dateKnown: !!item.pubDate,
       accuracy: extra.possibleMatch ? 'low' : (rank <= 5 ? 'high' : 'medium'),
       type: !extra.possibleMatch && bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
       // The tracker's flag on the uploader, or a group the user trusts by name (`trustedBy: 'group'`, the card's tooltip).
@@ -377,7 +380,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
   const inPool = new Set(unprovenRows.map((row) => String(row.item.infoHash || '').toLowerCase()))
   for (const [infoHash, { reason, record }] of unprovenByHash) {
     if (!record || inPool.has(infoHash)) continue
-    const item = { title: record.title || infoHash, infoHash, size: record.size, seeders: record.seeders }
+    const item = { title: record.title || infoHash, infoHash, size: record.size, seeders: record.seeders, pubDate: record.pubDate || '' }
     // Parsed like every search row: the card and the resolution filter read the parse.
     let parsed = null
     try {
@@ -400,6 +403,21 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
         { possibleMatch: true, rejectReason: row.reject, uncertainties: row.uncertainties, lastSeenAt: row.lastSeenAt }
       ))
     }
+  }
+
+  // Private-tracker-only releases (owner 2026-11-03: "kept anyways but displayed in its own section that is shown after usenet"): no
+  // magnet, no NZB, so nothing in the app can download them; the tracker's domain is all that is shown (`privateTracker`).
+  const listedHashes = new Set(mapped.map((r) => String(r.hash || '').toLowerCase()).filter(Boolean))
+  for (const answer of releaseIndexPrivateAnswers(target)) {
+    if (listedHashes.has(answer.infoHash)) continue
+    const item = { title: answer.title, infoHash: answer.infoHash, size: answer.size, seeders: null, pubDate: answer.pubDate, kind: 'torrent' }
+    let parsed = null
+    try {
+      parsed = applyIndexerMetadata(await parseReleaseTitle(item.title), item)
+      if (parsed) parsed = { ...parsed, raw: { ...(parsed.raw || {}), file_name: item.title } }
+    } catch {}
+    mapped.push({ ...toModalRow({ item, parsed, preferenceRank: 99, qualityScore: 0, totalScore: 0 }), link: '', nzbUrl: undefined, trusted: false,
+      trustedBy: undefined, host: answer.tracker, privateTracker: answer.tracker })
   }
 
   return mapped.filter((r) => r.link || r.hash || r.nzbUrl)

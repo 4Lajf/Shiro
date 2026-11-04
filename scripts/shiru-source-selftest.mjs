@@ -110,6 +110,8 @@ try {
     const rows = await judgeModalResults([], { ...T, title: 'Show' }, { ...DEFAULT_SEASONAL }, { unproven: [walkRecord] })
     const staleRow = rows.find((r) => r.hash === hex('3'))
     assert.deepEqual([staleRow?.possibleMatch, staleRow?.rejectReason, staleRow?.lastSeenAt, staleRow?.title], [true, STALE_REASON, '2026-10-12T04:00:00Z', stale.name])
+    assert.equal(staleRow?.dateKnown, false, 'no upload date: the card shows a dash, never an invented "now"')
+    assert.equal(rows.find((r) => r.hash === hex('5'))?.dateKnown, false, 'a walk record has no date either')
     const list = sortModalResults(rows, 'best', true, '', { id: 70, episodes: 12 }, null, {})
     assert.deepEqual(list.possibleResults.map((r) => r.hash[0]), ['3', '5'], 'Stale first, then the rest')
     assert.ok(!list.results.some((r) => r.hash === hex('3')), 'never in the ranked list')
@@ -118,6 +120,32 @@ try {
     assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct')
     assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct 2025')
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], {}), '', 'no date, no hover')
+  })
+
+  await ok('private-tracker-only releases (owner 2026-11-03): their own section, the tracker\'s domain only, never downloadable, never AutoGrab', async () => {
+    const { trackerDomain } = await import('../common/modules/seasonal/grab/privateReleases.js')
+    assert.equal(trackerDomain('https://tracker.bakabt.me:2710/announce?passkey=SECRET'), 'bakabt.me')
+    assert.equal(trackerDomain('bakabt.me'), 'bakabt.me')
+    assert.equal(trackerDomain('udp://user:pw@tracker.example.co.uk:80/announce'), 'example.co.uk')
+    assert.equal(trackerDomain('not a host'), '')
+    const live = { btih: hex('1'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }
+    const priv = { btih: hex('6'), name: '[Kametsu] Show - 05 (BD 1080p)', size: 900, tracker: 'https://tracker.bakabt.me:2710/announce?passkey=SECRET' }
+    const noTracker = { btih: hex('7'), name: '[X] Show - 05', size: 1 }
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [live], privatelyAvailable: [priv, noTracker] } } } } })
+    const got = await shiruSourceItems(T)
+    assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'never a candidate')
+    const rows = await judgeModalResults([], { ...T, title: 'Show' }, { ...DEFAULT_SEASONAL }, {})
+    const row = rows.find((r) => r.hash === hex('6'))
+    assert.deepEqual([row?.privateTracker, row?.host, row?.link, row?.nzbUrl, row?.trusted], ['bakabt.me', 'bakabt.me', '', undefined, false])
+    assert.ok(!rows.some((r) => r.hash === hex('7')), 'a row with no tracker domain is left out')
+    assert.ok(!/passkey|announce|SECRET/.test(JSON.stringify(rows)), 'no announce URL or passkey reaches the modal')
+    const list = sortModalResults(rows, 'best', true, '', { id: 70, episodes: 12 }, null, {})
+    assert.deepEqual(list.privateResults.map((r) => r.hash[0]), ['6'])
+    for (const key of ['results', 'usenetResults', 'deadResults', 'unmeasuredResults', 'foreignResults', 'possibleResults']) {
+      assert.ok(!list[key].some((r) => r.hash === hex('6')), `not in ${key}`)
+    }
+    // No private row in the pool: the section is absent.
+    assert.deepEqual(sortModalResults([], 'best', true, '', null, null, {}).privateResults, [])
   })
 
   await ok('the index lacks the episode: it is asked to judge it (POST /requests), and the fallback answers now', async () => {

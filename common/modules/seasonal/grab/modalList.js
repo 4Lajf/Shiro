@@ -167,6 +167,15 @@ function asCandidate (result, media = null, seasonal = {}) {
  * @param {any} [seasonal] the app's `settings.seasonal` (the web search passes its own copy of the same settings)
  */
 export function sortModalResults (results, sort, trustedFirst = true, wantRes = '', media = null, recent = null, seasonal = {}) {
+  // Private-tracker-only releases (`privateTracker`, modalJudge.js) are their own section and take no part in anything else: no
+  // ranking, merging or crown (owner 2026-11-03: "displayed in its own section that is shown after usenet").
+  const list = Array.isArray(results) ? results : null
+  const privateResults = dedupeByIdentity((list || []).filter((r) => r?.privateTracker))
+  return { ...sortListedResults(list && list.filter((r) => !r?.privateTracker), sort, trustedFirst, wantRes, media, recent, seasonal), privateResults }
+}
+
+/** `sortModalResults` over every row a public tracker or Usenet lists. */
+function sortListedResults (results, sort, trustedFirst = true, wantRes = '', media = null, recent = null, seasonal = {}) {
   const empty = { results: [], usenetResults: [], deadResults: [], unmeasuredResults: [], foreignResults: [], possibleResults: [], unconfirmedResults: [], hiddenRevisions: 0, resolution: { relaxed: false, matched: 0, wanted: '' } }
   if (!results) return empty
   const engine = sortEngineFromSettings(seasonal)

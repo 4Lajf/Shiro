@@ -18,6 +18,7 @@ import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { setReleaseIndexProofSource } from './releaseIndexProof.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 import { setReleaseIndexStaleSource } from './possiblyInaccurate.js'
+import { setReleaseIndexPrivateSource } from './privateReleases.js'
 
 // The hosted index (owner 2026-11-02: "okay than do it", deployed on Cloudflare); the `releaseIndexUrl` setting overrides it, '' disconnects.
 export const RELEASE_INDEX_DEFAULT_URL = 'https://anime-release-index.szymonkoziarz12.workers.dev'
@@ -156,13 +157,14 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
           const at = now()
           for (const [n, e] of Object.entries(body?.episodes || {})) {
             answers.set(`${id}:${n}`, { at, releases: Array.isArray(e?.releases) ? e.releases : [],
-              possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [] })
+              possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [],
+              privatelyAvailable: Array.isArray(e?.privatelyAvailable) ? e.privatelyAvailable : [] })
             failed.delete(`${id}:${n}`)
             if (n === ep) listed = true
           }
         }
         if (!listed) {
-          answers.set(key, { at: now(), releases: [], possiblyInaccurate: [] })
+          answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
           failed.delete(key)
           requestEpisode(target, id, ep)
         }
@@ -211,12 +213,21 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * The episode's stale rows (`possiblyInaccurate[]` entries with `stale: true`): releases earlier monthly runs listed and the
      * latest no longer finds, with when they were last seen (owner 2026-11-03). Shown first in Possibly inaccurate, never taken.
      */
+    /**
+     * The episode's private-tracker-only releases (`privatelyAvailable[]`, owner 2026-11-03): their own section after Usenet, never
+     * downloaded. Only the tracker's domain is kept (`privateReleases.js` `trackerDomain`), never an announce URL.
+     */
+    privateRows: (target) => {
+      const key = keyOf(target)
+      return ((key && fresh(key)?.privatelyAvailable) || [])
+        .map((r) => ({ btih: r?.btih, name: r?.name, size: r?.size ?? null, tracker: r?.tracker ?? r?.domain ?? null, uploaded: r?.uploaded ?? null }))
+    },
     staleRows: (target) => {
       const key = keyOf(target)
       const list = (key && fresh(key)?.possiblyInaccurate) || []
       return list.filter((r) => r?.stale === true)
         .map((r) => ({ btih: r.btih, name: r.name, size: r.size ?? null, seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
-          lastSeenAt: typeof r.lastSeenAt === 'string' ? r.lastSeenAt : null }))
+          lastSeenAt: typeof r.lastSeenAt === 'string' ? r.lastSeenAt : null, uploaded: typeof r.uploaded === 'string' ? r.uploaded : null }))
     },
     /** `releaseIndexProof.js` rows: the index's tier 1-2 answers (a file AniDB identified by its hash), by file name only. */
     proofs: (target) => releases(target).filter((r) => (r.tier === 1 || r.tier === 2) && typeof r.file === 'string' && r.file)
@@ -346,12 +357,14 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
     setReleaseIndexCandidateSource(null)
     setReleaseIndexProofSource(null)
     setReleaseIndexStaleSource(null)
+    setReleaseIndexPrivateSource(null)
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
   setReleaseIndexProofSource(client.proofs)
   setReleaseIndexStaleSource(client.staleRows)
+  setReleaseIndexPrivateSource(client.privateRows)
   // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client

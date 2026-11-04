@@ -418,6 +418,7 @@
   $: lookupUnmeasured = queryResults?.unmeasuredResults
   $: lookupForeign = queryResults?.foreignResults
   $: lookupPossible = queryResults?.possibleResults
+  $: lookupPrivate = queryResults?.privateResults
   /**
    * Enabled *and* configured — the same predicate AutoGrab uses to decide an NZB is
    * downloadable at all. `enabled` alone was letting the section present rows as available
@@ -432,10 +433,12 @@
    * to the ladder. Sections still re-bucket only on a fresh render (`settleView`), so a row acted on stays in its tab.
    */
   let tab = 'main'
-  $: rawRows = uniqueRows([lookup, lookupUnmeasured, lookupUsenet, lookupForeign, lookupPossible, lookupUnconfirmed, lookupDead])
+  $: rawRows = uniqueRows([lookup, lookupUnmeasured, lookupUsenet, lookupPrivate, lookupForeign, lookupPossible, lookupUnconfirmed, lookupDead])
   $: sectionTabs = [
     { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
     { id: 'usenet', label: 'Usenet', rows: lookupUsenet },
+    // Shown only when the episode has some (owner 2026-11-03: "shown after usenet if such torrents exist").
+    { id: 'private', label: 'Private trackers', rows: lookupPrivate },
     { id: 'foreign', label: 'Other language', rows: lookupForeign },
     { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, rows: lookupPossible },
     { id: 'dead', label: 'Unseeded', rows: lookupDead },
@@ -1341,6 +1344,11 @@
         {:else}
           <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
         {/if}
+      {/each}
+    {:else if tab === 'private'}
+      <p class='section-note text-muted font-size-12 px-20 mb-10'>Only on private trackers. Shiru can't download these.</p>
+      {#each filterResults(lookupPrivate, searchText) as result}
+        <div class='unavailable'><TorrentCard {result} reason={{ badge: result.privateTracker, cls: 'chip-neutral' }} {play} {queue} openMirrors={null} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
       {/each}
     {:else if tab === 'foreign'}
       {#if !queryResults?.results?.length}
