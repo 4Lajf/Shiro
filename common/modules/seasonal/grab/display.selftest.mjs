@@ -80,7 +80,7 @@ ok('the Fix-the-search panel\'s numbering rules', () => {
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/anime/anime.js': stub('export function nextAiring () { return null }'),
-  '/common/modules/seasonal/listTargets.js': stub('export async function getSeasonalListEntries () { return [] }'),
+  '/common/modules/seasonal/listTargets.js': stub('export async function getSeasonalListEntries () { return globalThis.__grabEntries || [] }'),
   '/common/modules/providers/anilist/anilist.js': stub('export const anilistClient = { title: (m) => m?.title?.romaji || "" }'),
   '/common/modules/seasonal/weekSchedule.js': stub('export async function collectScheduleEntries () { return [] }; export function startOfLocalDay (d) { return new Date(d) }')
 }
@@ -91,14 +91,39 @@ export async function resolve (specifier, context, next) {
   for (const [suffix, url] of Object.entries(stubs)) if (resolved.url.endsWith(suffix)) return { shortCircuit: true, url }
   return resolved
 }`))
-const { workTarget } = await import('./workQueue.js')
+const { workTarget, buildGrabWorkQueue } = await import('./workQueue.js')
 ok('an AutoGrab work item carries the ids, what the posters show and the group scope, and no identity target', () => {
   const media = { id: 5, idMal: 6, format: 'TV', episodes: 12, isAdult: false, genres: ['Action'], title: { romaji: 'Show' }, coverImage: { large: 'c.png' },
     airingSchedule: { nodes: [{ episode: 3, airingAt: 1_700_000_000 }] } }
   const t = workTarget(media, { episode: 3, progress: 1, latestAired: 3, displayTitle: 'Show', settings: { resolution: '1080' }, preferredGroup: 'G' })
   assert.deepEqual([t.anilistId, t.nextEpisode, t.behind, t.cover, t.groupScope, t.preferredGroup, t.airedAt], [5, 3, 2, 'c.png', 'autograb', 'G', 1_700_000_000_000])
   for (const k of ['titles', 'searchQueries', 'rawSearchTitles', 'aliasOwners', 'seasonHint', 'absoluteEpisode', 'oversizeIdentity']) assert.equal(k in t, false, k)
+  assert.equal(t.metadataSource, undefined, 'AniList\'s own data is not marked')
 })
+
+// AutoGrab keeps running during an AniList outage, on the fallback's metadata (owner 2026-11-01, E7): a fallback-only entry (its
+// AniList id kept, its aired episodes from ani.zip) becomes a target like any other, marked as the fallback's. An entry with no id
+// stays out.
+{
+  const now = Math.floor(Date.now() / 1000)
+  const schedule = { nodes: [{ episode: 1, airingAt: now - 8 * 86400 }, { episode: 2, airingAt: now - 3600 }, { episode: 3, airingAt: now + 6 * 86400 }] }
+  const show = (id, extra = {}) => ({ id, format: 'TV', status: 'RELEASING', episodes: 12, title: { romaji: `Show ${id}` }, coverImage: {}, airingSchedule: schedule,
+    nextAiringEpisode: { episode: 3, airingAt: now + 6 * 86400, timeUntilAiring: 6 * 86400 }, ...extra })
+  globalThis.__grabEntries = [
+    { media: show(11, { metaSource: 'kitsu' }), progress: 1, status: 'CURRENT' },
+    { media: show(12), progress: 1, status: 'CURRENT' },
+    { media: show(undefined, { metaSource: 'jikan' }), progress: 0, status: 'CURRENT' }
+  ]
+  const queue = await buildGrabWorkQueue()
+  delete globalThis.__grabEntries
+  ok('an AniList outage: a fallback-only entry with an aired episode becomes a target, marked as the fallback\'s', () => {
+    const fallback = queue.find((t) => t.anilistId === 11)
+    assert.ok(fallback, 'the fallback-only show is queued')
+    assert.deepEqual([fallback.nextEpisode, fallback.metadataSource], [2, 'kitsu'])
+    assert.equal(queue.find((t) => t.anilistId === 12)?.metadataSource, undefined, 'the AniList show beside it is queued unmarked')
+    assert.equal(queue.length, 2, 'an entry with no AniList id stays out')
+  })
+}
 
 console.log(`display selftest ok (${passed} checks)`)
 process.exit(0)
