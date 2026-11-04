@@ -561,9 +561,9 @@ a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-to
     cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
+  /* Plain highlight (owner 2026-11-02): hover is brighter text, never an underline. */
   .custom-link:hover {
-      text-decoration: underline;
-      color: var(--tertiary-color-dim);
+      color: var(--tertiary-color-light);
   }
 }
 
