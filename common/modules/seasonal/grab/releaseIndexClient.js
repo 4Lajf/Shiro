@@ -14,8 +14,6 @@
  */
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
-import { setReleaseIndexStaleSource } from './possiblyInaccurate.js'
-import { setReleaseIndexPrivateSource } from './privateReleases.js'
 
 // The index server (owner 2026-11-03: the Cloudflare index is deleted; no fallback, no backwards compatibility). Its address until a
 // real domain exists; the `releaseIndexUrl` setting overrides it, '' disconnects.
@@ -374,27 +372,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       nzb: r.nzb && typeof r.nzb === 'object' ? { indexer: r.nzb.indexer ?? null, id: r.nzb.id ?? null } : null,
       files: Array.isArray(r.files) ? r.files : []
     })),
-    /**
-     * The episode's stale rows (`possiblyInaccurate[]` entries with `stale: true`): releases earlier monthly runs listed and the
-     * latest no longer finds, with when they were last seen (owner 2026-11-03). Shown first in Possibly inaccurate, never taken.
-     */
-    /**
-     * The episode's private-tracker-only releases (`privatelyAvailable[]`, owner 2026-11-03): their own section after Usenet, never
-     * downloaded. Only the tracker's domain is kept (`privateReleases.js` `trackerDomain`), never an announce URL.
-     */
-    privateRows: (target) => {
-      const key = keyOf(target)
-      return ((key && fresh(key)?.privatelyAvailable) || [])
-        // The served PrivateRow: `hash`, `title`, `size`, `trackerHosts` (hosts only, never an announce URL). It states no upload date.
-        .map((r) => ({ btih: r?.hash, name: r?.title, size: r?.size ?? null, tracker: Array.isArray(r?.trackerHosts) ? r.trackerHosts[0] ?? null : null, uploaded: null }))
-    },
-    staleRows: (target) => {
-      const key = keyOf(target)
-      const list = (key && fresh(key)?.possiblyInaccurate) || []
-      return list.filter((r) => r?.stale === true)
-        .map((r) => ({ btih: r.btih, name: r.name, size: r.size ?? null, seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
-          lastSeenAt: typeof r.lastSeenAt === 'string' ? r.lastSeenAt : null, uploaded: typeof r.uploaded === 'string' ? r.uploaded : null }))
-    },
     /** 'ok' (answered), 'pending' (asked, not answered yet), 'outage', or 'idle' (not asked). */
     status (target) {
       const key = keyOf(target)
@@ -523,14 +500,10 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   const base = releaseIndexBase(url)
   if (!base) {
     setReleaseIndexCandidateSource(null)
-    setReleaseIndexStaleSource(null)
-    setReleaseIndexPrivateSource(null)
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
-  setReleaseIndexStaleSource(client.staleRows)
-  setReleaseIndexPrivateSource(client.privateRows)
   // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client

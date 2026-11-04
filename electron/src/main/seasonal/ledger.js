@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import Debug from 'debug'
 import { mergePrivatelyAvailable } from '../../../../common/modules/seasonal/grab/privateAvailability.js'
-import { sanitizePossiblyInaccurate } from '../../../../common/modules/seasonal/grab/possiblyInaccurate.js'
 const debug = Debug('ui:seasonal:ledger')
 
 const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
@@ -123,13 +122,8 @@ export function upsertGrab (event) {
     if (merged.length) next.privatelyAvailable = merged
     else delete next.privatelyAvailable
   }
-  // The latest walk's "possibly inaccurate" releases replace the last walk's, re-sanitized here
-  // like privatelyAvailable; an empty list clears them.
-  if (event.possiblyInaccurate !== undefined) {
-    const unproven = sanitizePossiblyInaccurate(event.possiblyInaccurate)
-    if (unproven.length) next.possiblyInaccurate = unproven
-    else delete next.possiblyInaccurate
-  }
+  // The walk's "possibly inaccurate" records are the server's now (POST /rank `sections.possible`): an old row's are dropped.
+  delete next.possiblyInaccurate
   // Allow callers to clear reason (e.g. resume after pause)
   if (event.reason == null || event.reason === '') delete next.reason
   cache.grabs[key] = next

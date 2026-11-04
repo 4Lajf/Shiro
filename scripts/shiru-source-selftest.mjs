@@ -97,11 +97,6 @@ try {
   })
 
   await ok('private-tracker-only releases (owner 2026-11-03): their own section, the tracker\'s domain only, never downloadable, never AutoGrab', async () => {
-    const { trackerDomain } = await import('../common/modules/seasonal/grab/privateReleases.js')
-    assert.equal(trackerDomain('https://tracker.bakabt.me:2710/announce?passkey=SECRET'), 'bakabt.me')
-    assert.equal(trackerDomain('bakabt.me'), 'bakabt.me')
-    assert.equal(trackerDomain('udp://user:pw@tracker.example.co.uk:80/announce'), 'example.co.uk')
-    assert.equal(trackerDomain('not a host'), '')
     const live = { btih: hex('1'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }
     // The served shape (index master src/live/answer-detail.mjs privateRow, under episodes[n].answer).
     const priv = { key: `private:${hex('6')}`, hash: hex('6'), title: '[Kametsu] Show - 05 (BD 1080p)', size: 900, trackerHosts: ['tracker.bakabt.me'], private: true }
