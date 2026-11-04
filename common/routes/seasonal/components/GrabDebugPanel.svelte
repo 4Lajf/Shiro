@@ -77,6 +77,15 @@
     return outcomeInfo(t.outcome).label
   }
 
+  /** What the index server's answer did for the episode (client.js `dbg.served`, servedDelivery.js). */
+  function servedLine (t) {
+    const s = t?.served
+    if (s?.decision === 'take') return "Taken from the server's answer"
+    if (s?.decision === 'refuse') return "The server's answer: nothing to download"
+    if (s?.decision === 'local') return s.reason === 'continuity_elsewhere' ? 'Searched here to keep your usual group' : 'Searched here: the server had no answer'
+    return ''
+  }
+
   function queryRoleClass (q) {
     if (q.role === 'group_hint') return 'role-hint'
     if (q.role === 'alt_episode' || q.role === 'alt_title') return 'role-alt'
@@ -281,6 +290,9 @@
                   Ep {t.episode} · {outcomeLabel(t)}
                 </span>
               </div>
+              {#if servedLine(t)}
+                <div class="font-size-12 text-muted mt-5">{servedLine(t)}</div>
+              {/if}
 
               {#if story.length}
                 <div class="match-box mt-8">
