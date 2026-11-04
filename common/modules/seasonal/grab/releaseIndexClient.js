@@ -33,6 +33,9 @@ export const RELEASE_INDEX_REQUEST_GAP_MS = 10 * 60 * 1000
 // the owner's server, so no per-day request cap applies): gathered for a moment so one scrape's counts leave together.
 export const RELEASE_INDEX_SHARE_EVERY_MS = 2000
 export const RELEASE_INDEX_SHARE_MAX = Infinity
+// `POST /rank` runs the server's cascade and walk for the request: it answers within its own 60 s cap (504 past it), so the app waits
+// a little longer than that before it calls the server unreachable.
+export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
 
 /** The base URL of a setting, or '' (only http(s), no trailing slash). */
 export function releaseIndexBase (url) {
@@ -225,8 +228,60 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /** The served answer of the target's episode in hand now, or null. */
   const answerOf = (target) => { const key = keyOf(target); return (key && fresh(key)?.answer) || null }
 
+  /**
+   * The modal's list and AutoGrab's pick for the target's episode with one viewer's preferences (`POST /rank`, index master
+   * scripts/vps-server.mjs; the body is docs/api-schema.json `RankResponse`: `sections`, `pick`, `autoplay`, `hiddenRevisions`,
+   * `resolution`, `shiru`). Computed per request on the server, never stored there. Never rejects:
+   *   200 `{ status: 'ok', body }`;
+   *   404 `{ status: 'none' }`: the index has no grab target for the episode;
+   *   503 `{ status: 'refused', retryAfterSeconds }`: the server's publish guard refuses to rank (retry-after an hour);
+   *   504 / 429 `{ status: 'busy', retryAfterSeconds }`: past the server's cap, or too many requests;
+   *   anything else, a timeout or no connection `{ status: 'unreachable' }`.
+   * A 400 (preferences the server refuses: an app bug, never a viewer's) is `refused` with the server's `error`.
+   * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
+   * @param {Record<string, any>} [prefs] `rankPrefs.js` `rankPrefsFor`
+   * @param {{ timeoutMs?: number }} [o]
+   * @returns {Promise<{ status: 'ok', body: any } | { status: 'none' | 'refused' | 'busy' | 'unreachable', retryAfterSeconds?: number, error?: string }>}
+   */
+  async function rank (target, prefs, { timeoutMs: rankTimeoutMs = RELEASE_INDEX_RANK_TIMEOUT_MS } = {}) {
+    const id = Number(target?.anilistId)
+    const ep = Number(target?.episode ?? target?.nextEpisode)
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return { status: 'none' }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), rankTimeoutMs)
+    try {
+      const res = await fetchImpl(`${base}/rank`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(prefs && typeof prefs === 'object' && Object.keys(prefs).length ? { anilistId: id, episode: ep, prefs } : { anilistId: id, episode: ep })
+      })
+      const body = await res.json().catch(() => null)
+      const header = Number(res.headers?.get?.('retry-after'))
+      const stated = Number(body?.retryAfterSeconds)
+      const after = (d) => (Number.isFinite(header) && header > 0 ? header : Number.isFinite(stated) && stated > 0 ? stated : d)
+      if (res.status === 200) {
+        if (body && typeof body === 'object' && body.sections && typeof body.sections === 'object') return { status: 'ok', body }
+        return { status: 'unreachable' }
+      }
+      if (res.status === 404) return { status: 'none' }
+      if (res.status === 503) return { status: 'refused', retryAfterSeconds: after(3600) }
+      if (res.status === 504 || res.status === 429) return { status: 'busy', retryAfterSeconds: after(30) }
+      if (res.status === 400) return { status: 'refused', error: typeof body?.error === 'string' ? body.error : 'bad request' }
+      return { status: 'unreachable' }
+    } catch (e) {
+      outages.count++
+      outages.lastError = controller.signal.aborted ? `rank timeout ${rankTimeoutMs}ms` : String(/** @type {any} */ (e)?.message || e)
+      outages.lastAt = now()
+      return { status: 'unreachable' }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   return {
     prefetch,
+    rank,
     releases,
     /**
      * The server's answer for the target's episode (what its pipeline picked, walked and delivered), or null when none is in hand.

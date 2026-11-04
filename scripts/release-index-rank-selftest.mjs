@@ -1,0 +1,145 @@
+// The index server's POST /rank as the app asks it (port audit G1/G2): the client's status mapping (it never rejects), and the
+// preferences built from the app's settings (rankPrefs.js), each of which the server's own `checkPrefs` accepts.
+// The server's checker is imported from the index checkout (index master src/live/prefs.mjs, no imports of its own) when that file
+// is on this machine; elsewhere the test uses the key list copied below from it (master e2e96e4) and says so.
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-rank-selftest.mjs
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { createReleaseIndexClient, RELEASE_INDEX_RANK_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { rankPrefsFor, lastUsedPref, excludeHashesPref, picksDifferently, PICK_PREF_KEYS, RANK_SIZE_BANDS, RANK_RESOLUTIONS } from '../common/modules/seasonal/grab/rankPrefs.js'
+import { SIZE_BAND_NAMES } from '../common/modules/seasonal/grab/variety.js'
+import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
+
+const hex = (c) => c.repeat(40)
+const INDEX_PREFS = 'file:///D:/Projekty/anime-release-index/src/live/prefs.mjs'
+// index master e2e96e4 src/live/prefs.mjs KEYS / SHOW_KEYS, for a machine without the index checkout.
+const COPIED_KEYS = ['trustedGroups', 'torrentProvider', 'resolution', 'allowUntrusted', 'untrustedDownloads', 'groups', 'groupPriority', 'groupLadderStepMins', 'blacklist',
+  'size', 'allowRemake', 'sortEngine', 'usenet', 'show', 'adult', 'audioLanguage', 'subtitleLanguage', 'preferDubs', 'torrentStreamedDownload', 'userInitiated',
+  'lastUsed', 'lastSelected', 'excludeHashes']
+const COPIED_SHOW_KEYS = ['preferredGroup', 'autoGrabGroup', 'allowUntrusted', 'enabled', 'titleOverrides', 'episodeNumbering', 'episodeOffset']
+
+let server = null
+if (existsSync(fileURLToPath(INDEX_PREFS))) {
+  try { server = await import(INDEX_PREFS) } catch (e) { console.log(`index prefs.mjs did not import (${e?.message || e}); using the copied key list`) }
+}
+console.log(server ? `checking against ${INDEX_PREFS}` : 'checking against the key list copied from index master e2e96e4')
+/** The server's verdict on a prefs object: its own `checkPrefs`, or the copied keys' shape check. */
+const check = (prefs) => {
+  if (server) return server.checkPrefs(prefs, { sizeBands: SIZE_BAND_NAMES })
+  const bad = Object.keys(prefs).find((k) => !COPIED_KEYS.includes(k)) || Object.keys(prefs.show || {}).find((k) => !COPIED_SHOW_KEYS.includes(k))
+  return bad ? { ok: false, error: `unknown preference: ${bad}` } : { ok: true, prefs }
+}
+
+// 1. The size bands and keys are the server's.
+{
+  assert.deepEqual([...RANK_SIZE_BANDS], [...SIZE_BAND_NAMES], 'the size bands the server checks against (its variety.js)')
+  const keys = server ? [...server.PREF_KEYS] : COPIED_KEYS
+  for (const k of PICK_PREF_KEYS) assert.ok(keys.includes(k), `${k} is a server key`)
+  assert.deepEqual([...RANK_RESOLUTIONS], ['2160', '1080', '720', '540', '480', ''])
+}
+
+// 2. The defaults and a fully set-up viewer: every value the server accepts, mapped key by key.
+{
+  const app = { adult: 'none', audioLanguage: 'jpn', subtitleLanguage: 'eng', preferDubs: false, torrentStreamedDownload: true, torrentProvider: [] }
+  const base = rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app })
+  assert.deepEqual(check(base), { ok: true, prefs: base })
+  assert.deepEqual(base, {
+    resolution: '1080', allowUntrusted: false, trustedGroups: [], groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'], groupPriority: 'equivalent',
+    groupLadderStepMins: 180, blacklist: [], size: 'standard', allowRemake: true, usenet: { enabled: false, preferDelivery: 'auto' },
+    adult: 'none', audioLanguage: 'jpn', subtitleLanguage: 'eng', preferDubs: false, torrentStreamedDownload: true
+  })
+  const seasonal = {
+    ...DEFAULT_SEASONAL, resolution: '720', allowUntrustedDownloads: true, untrustedDownloads: 'never', trustedGroups: [' Judas ', 'Judas', ''], groups: ['A'],
+    groupPriority: 'ladder', groupLadderStepMins: 60, blacklistGroups: ['B'], autoGrabSize: 'mini', allowRemake: false,
+    usenet: { ...DEFAULT_SEASONAL.usenet, enabled: true, preferDelivery: 'usenet', clientApiKey: 'secret' },
+    perShow: { 7: { preferredGroup: 'P', autoGrabGroup: 'Q', allowUntrusted: false, enabled: true, titleOverrides: ['Other Name', ''], episodeNumbering: 'offset', episodeOffset: -12 }, 8: { preferredGroup: 'X' } }
+  }
+  const full = rankPrefsFor({ anilistId: 7, seasonal, app: { adult: 'hentai', audioLanguage: 'eng', subtitleLanguage: 'por', preferDubs: true, torrentStreamedDownload: false, torrentProvider: ['SubsPlease', ''] },
+    userInitiated: true, lastUsed: { group: 'L', at: 5, episode: 3, resolution: '1080', bytesPerEpisode: 734003200.4 }, lastSelected: hex('A'), excludeHashes: [hex('b'), hex('B'), 'nothex'] })
+  assert.deepEqual(check(full), { ok: true, prefs: full })
+  assert.deepEqual(full, {
+    resolution: '720', allowUntrusted: true, untrustedDownloads: 'never', trustedGroups: ['Judas'], groups: ['A'], groupPriority: 'ladder', groupLadderStepMins: 60,
+    blacklist: ['B'], size: 'mini', allowRemake: false, usenet: { enabled: true, preferDelivery: 'usenet' },
+    show: { preferredGroup: 'P', autoGrabGroup: 'Q', allowUntrusted: false, enabled: true, titleOverrides: ['Other Name'], episodeNumbering: 'offset', episodeOffset: -12 },
+    adult: 'hentai', audioLanguage: 'eng', subtitleLanguage: 'por', preferDubs: true, torrentStreamedDownload: false, torrentProvider: ['SubsPlease'],
+    userInitiated: true, lastUsed: { group: 'L', resolution: '1080', bytesPerEpisode: 734003200, episode: 3 }, lastSelected: { hash: hex('a') }, excludeHashes: [hex('b')]
+  })
+  assert.ok(!JSON.stringify(full).includes('secret'), 'no Usenet key or client setting leaves')
+  // The modal's own resolution choice replaces the seasonal one; '' is "any".
+  assert.equal(rankPrefsFor({ anilistId: 7, seasonal, resolution: '' }).resolution, '')
+  assert.equal(rankPrefsFor({ anilistId: 7, seasonal, resolution: '1080' }).resolution, '1080')
+}
+
+// 3. A value the server would refuse is left out, never guessed or sent.
+{
+  const odd = rankPrefsFor({ anilistId: 9, seasonal: { resolution: '900', untrustedDownloads: 'maybe', groupPriority: 'ordered', groupLadderStepMins: -5, autoGrabSize: '',
+    groups: Array.from({ length: 30 }, (_, i) => `G${i}`), usenet: { enabled: 1, preferDelivery: 'fax' }, perShow: { 9: { episodeNumbering: 'auto', episodeOffset: 99999, titleOverrides: 'x' } } },
+  app: { adult: 'all', audioLanguage: 'Japanese', torrentProvider: 'SubsPlease' }, lastUsed: { resolution: '1080' }, lastSelected: 'xyz', excludeHashes: Array.from({ length: 60 }, (_, i) => i.toString(16).padStart(40, '0')) })
+  assert.deepEqual(check(odd), { ok: true, prefs: odd })
+  assert.deepEqual(Object.keys(odd).sort(), ['excludeHashes', 'groups'])
+  assert.equal(odd.groups.length, 20, 'at most 20 groups')
+  assert.equal(odd.excludeHashes.length, 50, 'at most 50 hashes')
+  assert.equal(lastUsedPref({ group: 'G', resolution: 576 }).resolution, undefined, 'a resolution the server does not list is left out')
+  assert.equal(lastUsedPref(null), undefined)
+  assert.deepEqual(excludeHashesPref([hex('C'), hex('c')]), [hex('c')])
+  assert.deepEqual(rankPrefsFor({ anilistId: 1 }), {}, 'no settings: nothing sent, the unattended profile')
+}
+
+// 4. Whether the served answer is this viewer's pick: only the keys that decide AutoGrab's release count.
+{
+  const app = { adult: 'none', audioLanguage: 'jpn', subtitleLanguage: 'eng', torrentStreamedDownload: true }
+  const profile = rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app })
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app: { ...app, audioLanguage: 'eng', adult: 'hentai' }, lastUsed: { group: 'L' } }), profile), false,
+    'languages, adult and continuity do not change the pick the served answer made')
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: { ...DEFAULT_SEASONAL, resolution: '720' }, app }), profile), true)
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: { ...DEFAULT_SEASONAL, trustedGroups: ['Judas'] }, app }), profile), true)
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: { ...DEFAULT_SEASONAL, perShow: { 7: { preferredGroup: 'P' } } }, app }), profile), true)
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: { ...DEFAULT_SEASONAL, perShow: { 8: { preferredGroup: 'P' } } }, app }), profile), false, 'another show\'s rules')
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app, userInitiated: true }), profile), true, 'a hand pick')
+  assert.equal(picksDifferently(rankPrefsFor({ anilistId: 7, seasonal: { ...DEFAULT_SEASONAL, usenet: { ...DEFAULT_SEASONAL.usenet, preferDelivery: 'auto' } }, app }), profile), false)
+}
+
+// 5. The client: one POST /rank, every answer mapped to a status, never a rejection.
+{
+  const calls = []
+  const reply = (status, body, headers = {}) => async (url, init) => {
+    calls.push({ url, init })
+    return new Response(body === undefined ? 'not json' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
+  }
+  const okBody = { anilistId: 70, episode: 5, sections: { recommended: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] },
+    pick: { btih: null, pass: false, unknownSwarm: false, reason: 'no_match' }, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' } }
+  const client = (fetch) => createReleaseIndexClient({ base: 'http://index.test', fetch })
+  const T = { anilistId: 70, nextEpisode: 5 }
+
+  assert.deepEqual(await client(reply(200, okBody)).rank(T, { resolution: '720' }), { status: 'ok', body: okBody })
+  assert.equal(calls[0].url, 'http://index.test/rank')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { anilistId: 70, episode: 5, prefs: { resolution: '720' } })
+  await client(reply(200, okBody)).rank({ anilistId: 70, episode: 6 }, {})
+  assert.deepEqual(JSON.parse(calls[1].init.body), { anilistId: 70, episode: 6 }, 'no preferences: the unattended profile, no prefs key')
+  assert.deepEqual(await client(reply(200, { anilistId: 70 })).rank(T), { status: 'unreachable' }, 'a 200 without sections is no list')
+  assert.deepEqual(await client(reply(200, undefined)).rank(T), { status: 'unreachable' })
+  assert.deepEqual(await client(reply(404, { error: 'no grab target' })).rank(T), { status: 'none' })
+  assert.deepEqual(await client(reply(503, { error: 'refused' }, { 'retry-after': '3600' })).rank(T), { status: 'refused', retryAfterSeconds: 3600 })
+  assert.deepEqual(await client(reply(503, { error: 'refused' })).rank(T), { status: 'refused', retryAfterSeconds: 3600 })
+  assert.deepEqual(await client(reply(504, { error: 'cap', retryAfterSeconds: 30 }, { 'retry-after': '30' })).rank(T), { status: 'busy', retryAfterSeconds: 30 })
+  assert.deepEqual(await client(reply(504, { error: 'cap', retryAfterSeconds: 45 })).rank(T), { status: 'busy', retryAfterSeconds: 45 })
+  assert.deepEqual(await client(reply(429, {}, { 'retry-after': '12' })).rank(T), { status: 'busy', retryAfterSeconds: 12 })
+  assert.deepEqual(await client(reply(400, { error: 'unknown preference: x' })).rank(T), { status: 'refused', error: 'unknown preference: x' })
+  assert.deepEqual(await client(reply(500, {})).rank(T), { status: 'unreachable' })
+  assert.deepEqual(await client(async () => { throw new Error('connect ECONNREFUSED') }).rank(T), { status: 'unreachable' })
+  const before = calls.length
+  assert.deepEqual(await client(reply(200, okBody)).rank({ anilistId: 70 }), { status: 'none' }, 'no episode: nothing asked')
+  assert.deepEqual(await client(reply(200, okBody)).rank({ anilistId: -1, nextEpisode: 1 }), { status: 'none' })
+  assert.equal(calls.length, before)
+  // A server that never answers: aborted at the client's cap, `unreachable`, and counted as an outage.
+  const hang = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
+  const c = client(hang)
+  assert.deepEqual(await c.rank(T, {}, { timeoutMs: 20 }), { status: 'unreachable' })
+  assert.equal(c.outages().count, 1)
+  assert.match(c.outages().lastError, /rank timeout 20ms/)
+  assert.ok(RELEASE_INDEX_RANK_TIMEOUT_MS > 60_000, 'the client outwaits the server\'s own 60 s cap, so a slow list is the server\'s 504')
+}
+
+console.log('release-index-rank selftest: ok')
