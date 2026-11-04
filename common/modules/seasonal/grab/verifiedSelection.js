@@ -839,8 +839,10 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const deadSwarm = !privateOnly && availability.status === 'measured_zero'
     const fileVerdict = classifyDeliveryInspection(inspection)
     // Every release's file list is screened here as well, trusted or not (owner 2026-11-03: trust never bypasses the file
-    // scanners): an inspection that left out its safety verdict still cannot deliver a dangerous file.
-    const unscreenedDanger = fileVerdict === 'accepted' &&
+    // scanners): an inspection that left out its safety verdict (or could not scan) still cannot deliver a dangerous file. The
+    // scanner's own 'accepted' or 'deselected' stands: 'deselected' downloads the episode with the flagged files left out (owner,
+    // refusal audit N2: "deselect flagged files, only once provably safe"; unsafe-file-deselect-selftest).
+    const unscreenedDanger = fileVerdict === 'accepted' && !['accepted', 'deselected'].includes(inspection?.verification?.torrentSafety?.verdict) &&
       findDangerousTorrentFiles((inspection?.manifest?.files || []).map((/** @type {any} */ file) => file?.path || file?.name || '')).length > 0
     const fileDecision = unscreenedDanger ? 'rejected' : fileVerdict
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)

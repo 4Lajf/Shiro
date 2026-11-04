@@ -1505,6 +1505,15 @@ await ok('trust: a dangerous file is blocked for every release, trusted group in
       inspectCandidate: async () => ({ ...verifiedFiles(['Example - 01.mkv', 'setup.exe']), verification: { verdict: 'verified' } }) })
     assert.equal(unscreened.ok, false)
     assert.deepEqual(unscreened.attempts.map(a => a.reason), ['unsafe_torrent'])
+    // The scanner's own verdict stands: 'deselected' (the flagged file left out, the episode kept; owner, refusal audit N2) is
+    // delivered, trusted or not; the walk's screen is only the backstop for an inspection without that verdict.
+    for (const item of [{ ...listedRow(6), trusted: true }, listedRow(6)]) {
+      const deselected = await strictWalk(item, { confirmExists: existenceFrom({ 6: 200 }),
+        inspectCandidate: async () => ({ ...verifiedFiles(['Example - 01.mkv', 'setup.exe']),
+          verification: { verdict: 'verified', torrentSafety: { verdict: 'deselected', dangerousFiles: ['setup.exe'] } } }) })
+      assert.equal(deselected.ok, true)
+      assert.deepEqual(deselected.attempts.map(a => a.reason), ['verified_delivery'])
+    }
   } finally {
     setTrustedGroups([])
   }
