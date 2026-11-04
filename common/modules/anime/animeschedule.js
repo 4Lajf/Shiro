@@ -224,7 +224,8 @@ class AnimeSchedule {
                 for (const error of json?.errors || []) printError('Search Failed', 'Failed to fetch the anime schedule(s)!', error)
             } else printError('Search Failed', 'Failed to fetch the anime schedule(s)!', res)
         }
-        if (!json) throw res
+        // An error answer's JSON body (e.g. {"error":"..."} on a 404) is not a feed: stored as one, the lists' .map/.filter throw.
+        if (!json || !res.ok) throw res
         return json
     }
 
