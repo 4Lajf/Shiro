@@ -16,7 +16,7 @@
   import { relaxResolution, hideSupersededRevisions, splitUnconfirmedCopies, releaseCopyKey, displayCardType, isAutoplayRow, modalResolution, sameRelease, scrapeableHash, releasePageUrl, modalPackSpan, splitUnmeasuredProven, splitUsenetRows, modalDeliveryRoute, readSeederChecks, saveSeederChecks, applySeederCheck, mergeSeederChecks, snapshotView, holdSections, meritRankContext, leadRecommended, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
-  import { nzbFetchAuth } from '@/modules/seasonal/grab/usenetIndexers.js'
+  import { nzbFetchAuth, servedNzbUrl } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -690,77 +690,6 @@
     else toast.success('Group reset')
   }
 
-  /** Which search the last enrichment pass ran for, so it runs once per result set. */
-  let enrichedFor = ''
-  /** Bounded: this is one HTTP request per release, so only the rows a user will look at. */
-  const ENRICH_TOP_N = 8
-  /** Hard ceiling once SeaDex rows are added on top of the ranked ones. */
-  const ENRICH_MAX = 12
-
-  /**
-   * Ask AnimeTosho about the top-ranked rows it did not already tell us about.
-   *
-   * Merging by info hash only connects a Nyaa row to an AnimeTosho one when AnimeTosho
-   * happened to return that release in its 75. Measured, the two indexes overlap on as
-   * few as 28 of 75 — so a release can rank first from Nyaa while AnimeTosho has it and
-   * simply did not hand it back. Asking directly is the only way to see that, and it is
-   * worth doing for the rows near the top: it is what turns on the direct-download and
-   * mirror-link controls, and confirms the release was archived.
-   *
-   * Runs after the list is on screen and never blocks it — the rows just gain controls.
-   */
-  async function enrichTopResults (key, rows) {
-    if (!rows?.length || enrichedFor === key) return
-    enrichedFor = key
-    const eligible = (r) => !r.toshoUrl && /^[0-9a-f]{40}$/i.test(String(r.hash || ''))
-    // SeaDex rows are asked about wherever they landed, not only if they reached the top
-    // slice. They are the curated pick for the show — the release most worth having a
-    // direct download and a mirror list for — and there are rarely more than two or three,
-    // so covering all of them costs almost nothing. Ranking already floats them high, but
-    // "high" is not "in the first eight" once a show has several curated entries.
-    const seadexRows = rows.filter((r) => r.seadex && eligible(r))
-    const topRows = rows.filter(eligible).slice(0, ENRICH_TOP_N)
-    const seen = new Set()
-    const need = [...seadexRows, ...topRows]
-      .filter((r) => {
-        const h = String(r.hash).toLowerCase()
-        if (seen.has(h)) return false
-        seen.add(h)
-        return true
-      })
-      .slice(0, ENRICH_MAX)
-    if (!need.length) return
-    try {
-      const res = await SEASONAL.toshoByHash(need.map((r) => String(r.hash).toLowerCase()))
-      const byHash = new Map((res?.rows || []).map((r) => [String(r.infoHash || '').toLowerCase(), r]))
-      if (!byHash.size) return
-      results.update((state) => ({
-        ...state,
-        torrents: (state.torrents || []).map((r) => {
-          const hit = byHash.get(String(r.hash || '').toLowerCase())
-          if (!hit) return r
-          return {
-            ...r,
-            toshoUrl: hit.toshoUrl || r.toshoUrl,
-            nzbUrl: r.nzbUrl || hit.nzbUrl
-          }
-        })
-      }))
-    } catch (e) {
-      debug('animetosho enrichment failed', e)
-    }
-  }
-
-  // Unseeded rows are included on purpose: a curated SeaDex release with a dead swarm is
-  // the single case where a direct download or a mirror link is worth most, and folding
-  // it away is not a reason to stop asking about it.
-  $: if ($results?.resolved) {
-    enrichTopResults(
-      `${searchFoldKey}:${$results.torrents?.length || 0}`,
-      [...(lookup || []), ...(lookupDead || []), ...(lookupUnmeasured || [])]
-    )
-  }
-
   /**
    * The AniDB episode id for what is being searched.
    *
@@ -909,7 +838,12 @@
    */
   async function queueNzb (result) {
     const usenet = $settings.seasonal?.usenet || {}
-    const nzbUrl = result.nzbUrl || result.link
+    // An index-served post carries its identity only: the indexer's own link, keyed with the user's key at fetch time.
+    const nzbUrl = result.nzbUrl || result.link || servedNzbUrl(result.nzb, usenet)
+    if (!nzbUrl) {
+      toast.error('Add your own key for this indexer', { description: `${result.nzb?.indexer || 'This indexer'} needs your key in Seasonal settings.` })
+      return
+    }
 
     let direct = { ok: false, reason: 'no_provider' }
     if (usenet.provider?.host) {

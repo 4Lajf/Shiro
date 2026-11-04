@@ -316,7 +316,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       // Listed by earlier runs, not by the latest: such a row belongs in Possibly inaccurate, never in AutoGrab's pool.
       stale: r.stale === true,
       existence: r.existence ?? null,
-      seedersShared: r.seedersShared ?? null
+      seedersShared: r.seedersShared ?? null,
+      // A Usenet post's identity (`{ indexer, id }`, never a link or key) and the files its own NZB proved.
+      nzb: r.nzb && typeof r.nzb === 'object' ? { indexer: r.nzb.indexer ?? null, id: r.nzb.id ?? null } : null,
+      files: Array.isArray(r.files) ? r.files : []
     })),
     /**
      * The episode's stale rows (`possiblyInaccurate[]` entries with `stale: true`): releases earlier monthly runs listed and the

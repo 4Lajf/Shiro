@@ -148,6 +148,23 @@ try {
     assert.deepEqual(sortModalResults([], 'best', true, '', null, null, {}).privateResults, [])
   })
 
+  await ok('index-served Usenet posts (port audit 6 U9): kept by identity, no link served, the user\'s key builds the link at fetch time', async () => {
+    const { releaseIndexSearchRows } = await import('../common/modules/seasonal/grab/releaseIndexSearch.js')
+    const { servedNzbUrl } = await import('../common/modules/seasonal/grab/usenetIndexers.js')
+    const live = { btih: hex('1'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa'] }
+    const post = { btih: null, name: '[G] Show - 05 (1080p) [NZB]', size: 120, source: ['amenzb'], nzb: { indexer: 'amenzb', id: 'abc123', guid: 'g' }, files: [{ name: 'a.mkv' }] }
+    const bad = { btih: null, name: 'x', nzb: { indexer: 'amenzb', id: '../../etc' } }
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 3, releases: [live, post, bad] } } } } })
+    await shiruSourceItems(T)
+    const rows = releaseIndexSearchRows(T)
+    const nzbRow = rows.find((r) => r.kind === 'nzb')
+    assert.deepEqual([nzbRow?.guid, nzbRow?.host, nzbRow?.nzbUrl, nzbRow?.link, nzbRow?.nzb], ['nzb:amenzb:abc123', 'amenzb', '', '', { indexer: 'amenzb', id: 'abc123' }])
+    assert.equal(rows.filter((r) => r.kind === 'nzb').length, 1, 'a post id that is not a plain id is dropped')
+    assert.ok(rows.some((r) => r.infoHash === hex('1')), 'torrent rows unchanged')
+    assert.equal(servedNzbUrl(nzbRow.nzb, { indexers: [], amenzbApiKey: '' }), '', 'no key, no link')
+    assert.match(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), /\/api\?t=get&id=abc123$/, 'the key is added by the fetch, never in the link')
+  })
+
   await ok('home feed (owner 2026-11-03: "Take from the server API - remove"): the server\'s events, one card per episode, newest first; no RSS search left', async () => {
     const { createLeadStore, eventLead, feedEpisodes } = await import('../common/modules/seasonal/grab/releaseIndexEvents.js')
     let now = 1000

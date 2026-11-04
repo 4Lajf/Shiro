@@ -10,7 +10,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash, servedTorrentMetadataUrl } from './torrentId.js'
 import { resolveVerifiedTorrentStagePayload, validateTorrentPayloadInfoHash } from './torrentPayload.js'
 import { deliveryFileIndexHintsForCandidate, seasonalDeliveryPlan, seasonalRuntimeProofForCandidate } from './deliveryPlan.js'
-import { nzbFetchAuth } from './usenetIndexers.js'
+import { nzbFetchAuth, servedNzbUrl } from './usenetIndexers.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
@@ -423,7 +423,26 @@ async function enqueueNzbCandidate ({ item, target, event }) {
     return { ok: false, reason: 'enqueue_failed', detail }
   }
 
-  const nzbUrl = item.nzbUrl || item.link
+  // An index-served post carries its identity only: the link is the indexer's own, keyed with the user's key at fetch time.
+  const nzbUrl = item.nzbUrl || item.link || servedNzbUrl(item.nzb, usenet)
+  if (!nzbUrl) {
+    const detail = {
+      cause: 'usenet_key_missing',
+      message: `This NZB is on ${item.nzb?.indexer || 'an indexer'}; add your own key for it in Seasonal settings to download it.`
+    }
+    await SEASONAL.upsertGrab({
+      ...(event || {}),
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'failed',
+      reason: 'enqueue_failed',
+      detail,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now()
+    })
+    return { ok: false, reason: 'enqueue_failed', detail }
+  }
   const res = await SEASONAL.enqueueNzb({
     client: usenet.client || 'sabnzbd',
     url: usenet.clientUrl,

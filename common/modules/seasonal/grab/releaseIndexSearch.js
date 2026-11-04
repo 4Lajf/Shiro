@@ -86,9 +86,30 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
     const atId = Number(row?.atId)
     const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
-    if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
     // A row the latest index run no longer finds is shown in Possibly inaccurate only; AutoGrab never takes it (owner 2026-11-03).
     if (row?.stale === true) continue
+    // A Usenet post the index serves by identity (`nzb: { indexer, id }`, port audit 6 U9): no link and no key are served; the
+    // fetch builds the indexer's own link with the user's key (usenetIndexers.js `servedNzbUrl`). Its torrent hash may be unknown.
+    const post = row?.nzb && typeof row.nzb === 'object' ? row.nzb : null
+    const postId = String(post?.id ?? '').trim()
+    const postIndexer = String(post?.indexer || '').trim().toLowerCase()
+    if (post && title && /^[\w.-]{1,128}$/.test(postId) && /^[\w.-]{1,40}$/.test(postIndexer)) {
+      const guid = `nzb:${postIndexer}:${postId}`
+      if (out.some((prior) => prior.guid === guid)) continue
+      const postSize = Number(row?.size)
+      out.push(/** @type {any} */ ({
+        title, kind: 'nzb', host: postIndexer, guid, link: '', nzbUrl: '',
+        nzb: { indexer: postIndexer, id: postId },
+        infoHash: /^[a-f0-9]{40}$/.test(infoHash) ? infoHash : '',
+        nzbFiles: Array.isArray(row?.files) ? row.files : [],
+        trusted: false, remake: false, seeders: null, leechers: null, downloads: null,
+        size: Number.isFinite(postSize) && postSize > 0 ? postSize : '',
+        pubDate: typeof row?.uploaded === 'string' ? row.uploaded : '',
+        releaseIndex: true
+      }))
+      continue
+    }
+    if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
     // A release only Anime Tosho NEW lists (no nyaa id): the row Anime Tosho's own parser makes (animetoshoParse.js
     // `mapAnimetoshoRow`) - a magnet, its listing page, Anime Tosho listed, no nyaa listing of its own. The rules after it are
     // the ones every Anime Tosho row meets: the deletion check reads Anime Tosho's record of the hash (`nyaaHashLookupApplies`),
