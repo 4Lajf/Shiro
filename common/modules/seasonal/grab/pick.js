@@ -26,7 +26,7 @@ import { episodeTitleProof, episodeTitleProofIndexes, isDeliveryVideoPath, multi
 import { hashProvenRow } from './releaseIndexProof.js'
 import { shareMeasuredSeeders } from './releaseIndexClient.js'
 import { listedFilesVerdict } from './candidateInspection.js'
-import { mayBeTrusted } from './listedTrust.js'
+import { isTrusted } from './listedTrust.js'
 import { explicitEpisodeFromTitle } from '../../anime/episodeFromName.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 
@@ -530,7 +530,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
   const requireSingle = !!opts.requireSingle && Number(target.latestAired) > 1
   /**
    * Stop only on a deliverable release (`ledger.stopOnDeliverable`, AutoGrab and the benchmark from profile v34): one that
-   * passes identity, is alive, is trusted (tracker-trusted, or at level 2 listed by Anime Tosho, its listing checked at delivery: `mayBeTrusted`),
+   * passes identity, is alive, is trusted (the tracker's flag, or a group the user trusts by name: `isTrusted`),
    * is at the preferred resolution, and passes the user's own filters (`settings`, not the ranking relaxation, and never
    * the caller's trust waiver). A lower resolution, an untrusted copy or a filtered group is a lead that keeps the search
    * going, not a find.
@@ -579,7 +579,7 @@ export async function hasAcceptableRelease (items, target, settings = getSeasona
     // An untrusted row taken only after every trusted one never ends discovery: a later query may still find a trusted copy. Nor
     // does a row only an id lead found (`idLead`), which the picker takes after every listed one.
     if (verdict.untrustedLast || item.idLead === true) continue
-    if (deliverableOnly && (!mayBeTrusted(item) || (preferredRes && !matchesPreferredResolution(item.title, parsed, preferredRes)))) continue
+    if (deliverableOnly && (!isTrusted(item, parsed) || (preferredRes && !matchesPreferredResolution(item.title, parsed, preferredRes)))) continue
     if (liveInBandOnly && !(kind === 'torrent' && Number.isFinite(Number(item.seeders)) && item.seeders != null && Number(item.seeders) > 0)) continue
     // Built as the picker builds it (`collectAccepted`), so the pack test reads the same fields.
     const candidate = toRankCandidate(item, parsedForFilter, {
@@ -1392,8 +1392,8 @@ async function pickRelease (items, target, settings, ledger, seederScrapes) {
   }
 
   if (sizeOrdersOnly) {
-    // B10: an Anime Tosho listing counts as trusted in the order at level 2 (`mayBeTrusted`), as it does at the walk.
-    for (const c of accepted) if (!c.trusted && mayBeTrusted(c.item)) c.trusted = true
+    // A group the user trusts by name counts as trusted in the order (`isTrusted`), as it does at the gate.
+    for (const c of accepted) if (!c.trusted && isTrusted(c.item, c.parsed)) c.trusted = true
     // B8: an earlier revision is hidden while its group's later one is still in the pool alive; the only live copy stays.
     const revisionKey = (/** @type {any} */ c) => {
       const group = String(c?.parsed?.releaseGroup || c?.parseObject?.release_group || '').trim().toLowerCase()

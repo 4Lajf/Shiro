@@ -37,12 +37,11 @@ export const DEFAULT_SEASONAL = {
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
   blacklistGroups: [],
   /**
-   * What counts as trusted (listedTrust.js): 'nyaa' = only uploads Nyaa / nekoBT mark trusted (level 1); 'verified' = those, or
-   * an Anime Tosho listing Nyaa has not deleted (still on Nyaa, or never on it) with no dangerous files (level 2, the default).
-   * SeaDex picks count at both levels.
+   * The groups the user trusts by name (listedTrust.js, owner 2026-11-03): a release whose group, read from its name, is on this
+   * list counts as trusted like one Nyaa marks trusted. Not a Nyaa account; the safety checks still run on it.
    */
-  trustLevel: 'verified',
-  /** Sort trusted uploads (trustLevel) ahead of untrusted (search + AutoGrab preference). Not a hard filter. */
+  trustedGroups: [],
+  /** Trusted releases sort ahead of untrusted ones (search + AutoGrab). Always on: the Settings card is gone (one trust setting). */
   trustedFirst: true,
   /**
    * When true, automatic AutoGrab of airing shows ranks untrusted torrents with trusted ones
@@ -122,6 +121,9 @@ export const DEFAULT_SEASONAL = {
   grabNotify: true,
   /**
    * Usenet / NZB archives (optional): the NZBs Anime Tosho posts of a release, downloaded by a provider or a client.
+   * The user's own indexer keys (ameNZB, Newznab indexers) download an NZB the release index names; the app never searches with
+   * them and never sends them anywhere but that indexer (owner 2026-11-03: "user still needs their own NZB keys to download the
+   * episodes tho we wont share ours").
    * @type {{
    *   enabled: boolean,
    *   preferDelivery: 'auto' | 'torrent' | 'usenet',
@@ -129,7 +131,9 @@ export const DEFAULT_SEASONAL = {
    *   clientUrl: string,
    *   clientApiKey: string,
    *   clientUsername?: string,
-   *   category: string
+   *   category: string,
+   *   amenzbApiKey: string,
+   *   indexers: Array<{ preset?: string, name?: string, baseUrl?: string, apiKey?: string, apiPerDay?: number | null, nzbPerDay?: number | null, enabled?: boolean }>
    * }}
    */
   usenet: {
@@ -142,6 +146,13 @@ export const DEFAULT_SEASONAL = {
     clientApiKey: '',
     clientUsername: '',
     category: '',
+    // The user's ameNZB key, sent to ameNZB only (grab/usenetIndexers.js), which caps a day's use: the app counts its own and stops first.
+    amenzbApiKey: '',
+    /**
+     * The user's own Newznab indexers (grab/usenetIndexers.js `userIndexers`): `{ preset?, name, baseUrl, apiKey, apiPerDay,
+     * nzbPerDay, enabled }`. Each key goes to its own https base only; each indexer's daily use is counted and stopped below its caps.
+     */
+    indexers: [],
     /**
      * NNTP account for the built-in downloader.
      *

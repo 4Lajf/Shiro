@@ -1,67 +1,51 @@
 /**
- * When a release counts as trusted.
+ * When a release counts as trusted: one rule, no levels (owner 2026-11-03: "i would make it only one level and one setting in the
+ * app").
  *
- * A release is trusted when its tracker (nyaa / nekoBT) marks it trusted (SeaDex rows are marked so), OR, at trust level
- * 'verified' (the default; Settings → Seasonal → What counts as trusted), when all three hold:
+ * A release is trusted when its tracker marks the uploader's account trusted (Nyaa's green row, the index's `nyaaTrusted`; SeaDex
+ * rows are marked so), OR its release group, read from the release name, is on the user's own trusted-groups list (owner
+ * 2026-11-03: "add option to add explicitly groups to the trusted zone ... this is a derived from name release group not like a
+ * trusted nyaa flag on an account").
  *
- *   1. Anime Tosho NEW lists it (`animetoshoListed`, set by the Anime Tosho parsers);
- *   2. its listing stands (`listingStands`): nyaa confirms the listing it came from still exists, or, for a torrent that
- *      names no nyaa listing, Anime Tosho's record of its hash names another tracker as its source (never on nyaa; owner
- *      2026-11-02: "For things that are only on animetosho they should be level 2 trusted since they are on animetosho").
- *      A listing nyaa deleted (404/410) is not trusted, and neither is one nyaa or Anime Tosho cannot answer for (fail
- *      closed: Anime Tosho keeps serving torrents nyaa deleted, which can be malware);
- *   3. torrentSafety finds no dangerous file in its file list (an unknown list is not trusted).
- *
- * AutoGrab's `not_trusted` gate (`acceptCandidate`) runs before anything is fetched, so it admits
- * a listed row on `mayBeTrusted` and the delivery walk (`selectVerifiedRelease`) proves 2 and 3
- * before the row is delivered. The manual search asks `listingTrusted` with both answers in hand.
+ * Trust only orders and gates (`untrustedPolicy`, filters.js). It never skips a safety step: the deletion check, the dangerous-file
+ * scan and every other check run on a trusted release exactly as on any other (owner: "but stil not bypasisng the file scanners or
+ * any other security mesarues").
  */
-import { findDangerousTorrentFiles } from '../../torrentSafety.js'
-import { NYAA_UNLISTED_VERDICT, nyaaExistenceApplies } from './nyaaExistence.js'
+import { groupsMatch } from './groupFold.js'
+
+/** @type {string[]} */
+let trustedGroups = []
 
 /**
- * What counts as trusted (owner 2026-11-02: "make another setting to allow only nyaa trusted like idk level 1, level 2"):
- * 'nyaa' (level 1) is the tracker's own trusted flag only; 'verified' (level 2, the default) adds a verified Anime Tosho listing.
- * The app sets it from the seasonal settings (client.js); anything that never sets it (benchmarks, replays) keeps 'verified'.
+ * The user's trusted groups (`settings.seasonal.trustedGroups`). The app sets it from the seasonal settings (client.js); anything
+ * that never sets it (benchmarks, replays) trusts by the tracker's flag alone.
+ * @param {unknown} list
  */
-export const TRUST_LEVELS = Object.freeze(['nyaa', 'verified'])
-let trustLevel = 'verified'
-/** @param {unknown} level */
-export function setTrustLevel (level) { trustLevel = level === 'nyaa' ? 'nyaa' : 'verified' }
-export const currentTrustLevel = () => trustLevel
+export function setTrustedGroups (list) {
+  trustedGroups = (Array.isArray(list) ? list : []).map((g) => String(g ?? '').trim()).filter(Boolean)
+}
+export const currentTrustedGroups = () => [...trustedGroups]
 
-/** Anime Tosho NEW lists this torrent (an NZB is a Usenet post, not the listed torrent). */
+/** Anime Tosho NEW lists this torrent (an NZB is a Usenet post, not the listed torrent). Not a trust signal. */
 export function animetoshoListed (item) {
   return item?.animetoshoListed === true && item?.kind !== 'nzb'
 }
 
-/** The tracker itself trusts the release, or (level 'verified') Anime Tosho lists it: its listing is checked at delivery. */
-export function mayBeTrusted (item, level = trustLevel) {
-  return !!item?.trusted || (level !== 'nyaa' && animetoshoListed(item))
+/** The group the release name gives: the parse's when known, else the leading `[Group]` of the title. */
+function releaseGroupOf (item, parsed) {
+  const fromParse = String(parsed?.releaseGroup || parsed?.release_group || '').trim()
+  if (fromParse) return fromParse
+  return /^\s*\[([^\]]+)\]/.exec(String(item?.title || ''))?.[1]?.trim() || ''
 }
 
-/**
- * Whether the existence receipt says the listing stands: nyaa still has it, or (level 'verified') the torrent names no nyaa
- * listing and Anime Tosho's record of its hash names another tracker (`lookup: 'unlisted'`). A hash Anime Tosho has no
- * record of says nothing.
- * @param {any} item
- * @param {{ verdict?: string, lookup?: string } | null | undefined} existence
- * @param {'nyaa' | 'verified'} [level]
- */
-export function listingStands (item, existence, level = trustLevel) {
-  if (existence?.verdict === 'exists') return true
-  return level !== 'nyaa' && existence?.verdict === NYAA_UNLISTED_VERDICT && existence.lookup === 'unlisted' && !nyaaExistenceApplies(item)
+/** The release's group, read from its name, is one the user trusts. An NZB counts as its post's name says. */
+export function groupTrusted (item, parsed = null, groups = trustedGroups) {
+  if (!groups.length) return false
+  const group = releaseGroupOf(item, parsed)
+  return !!group && groups.some((g) => groupsMatch(g, group))
 }
 
-/**
- * Whether an Anime Tosho listing makes the release trusted, given its existence receipt
- * (`listingStands`) and its file names.
- * @param {any} item
- * @param {{ verdict?: string, lookup?: string } | null | undefined} existence
- * @param {Array<string | { name?: string }> | null | undefined} files
- * @param {'nyaa' | 'verified'} [level] at 'nyaa' a listing never makes a release trusted
- */
-export function listingTrusted (item, existence, files, level = trustLevel) {
-  return level !== 'nyaa' && animetoshoListed(item) && listingStands(item, existence, level) &&
-    Array.isArray(files) && files.length > 0 && findDangerousTorrentFiles(files).length === 0
+/** Trusted: the tracker's flag on the uploader, or a group the user trusts by name. */
+export function isTrusted (item, parsed = null, groups = trustedGroups) {
+  return !!item?.trusted || groupTrusted(item, parsed, groups)
 }

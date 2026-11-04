@@ -23,6 +23,7 @@
  *   ladder rung joins the admissible set. Only read when `groupPriority` is `ladder`.
  * @property {string[]} [blacklistGroups]
  * @property {boolean} trustedFirst Sort trusted Nyaa uploads first (not a hard filter)
+ * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (listedTrust.js); not a Nyaa account
  * @property {boolean} [allowUntrustedDownloads] When true, AutoGrab ranks untrusted Nyaa torrents with the rest (`untrustedDownloads: 'allow'`)
  * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Automatic AutoGrab of an airing show: 'last' (default) takes an untrusted
  *   torrent only after every trusted one, 'never' refuses it (per-show allowUntrusted overrides; `filters.js` untrustedPolicy)
@@ -44,7 +45,9 @@
  *   clientUrl?: string,
  *   clientApiKey?: string,
  *   clientUsername?: string,
- *   category?: string
+ *   category?: string,
+ *   amenzbApiKey?: string,
+ *   indexers?: Array<{ preset?: string, name?: string, baseUrl?: string, apiKey?: string, apiPerDay?: number | null, nzbPerDay?: number | null, enabled?: boolean }>
  * }} [usenet]
  * @property {Record<number, {
  *   preferredGroup?: string,

@@ -135,7 +135,7 @@ const { connectReleaseIndex, RELEASE_INDEX_DEFAULT_URL } = await import('../comm
 const { parseSourceResults, sortModalResults } = await import('../common/modules/seasonal/grab/modalList.js')
 const { modalResolution, displayCardType } = await import('../common/modules/seasonal/grab/modalView.js')
 const { queryObjects } = await import('../common/modules/providers/anilist/mediaQuery.js')
-const { setTrustLevel } = await import('../common/modules/seasonal/grab/listedTrust.js')
+const { setTrustedGroups } = await import('../common/modules/seasonal/grab/listedTrust.js')
 
 // The app connects the index at start (client.js); the built-in source reads it.
 connectReleaseIndex({ url: RELEASE_INDEX_DEFAULT_URL })
@@ -149,7 +149,7 @@ async function mediaOf (id) {
 
 /** The modal's list for one episode, through the app's own entry points. */
 async function appList (media, episode) {
-  setTrustLevel(settings.value.seasonal?.trustLevel)
+  setTrustedGroups(settings.value.seasonal?.trustedGroups)
   // The built-in Shiru source as the extension handler asks it (handler.js: `resolution: ''`, every resolution fetched).
   const judged = await searchShiruTorrentResults({ media, episode, resolution: '' })
   // handler.js getTorrentResults' processResults, then TorrentResults.svelte's sortResults under the default sort.

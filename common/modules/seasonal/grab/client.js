@@ -31,7 +31,7 @@ import { deadRetriesExhausted } from './hashRematch.js'
 import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
-import { setTrustLevel } from './listedTrust.js'
+import { setTrustedGroups } from './listedTrust.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -1033,7 +1033,7 @@ export function startGrabClient () {
   SEASONAL.onIdentityRequest?.((request) => identifyRelease(request, appIdentityDeps()))
 
   seasonalSettings.subscribe((s) => {
-    setTrustLevel(s.trustLevel)
+    setTrustedGroups(s.trustedGroups)
     syncSettingsToMain(s)
     if (s.autoGrab && s.enabled) scheduleNextPoll()
     else {

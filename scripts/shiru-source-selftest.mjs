@@ -181,7 +181,9 @@ try {
         usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [{ name: 'X' }] } } }
       const merged = ensureSeasonalSettings()
       assert.equal('hostTimeoutMs' in merged, false)
-      for (const key of ['amenzbApiKey', 'aninzb', 'aninzbApiKey', 'indexers']) assert.equal(key in merged.usenet, false, key)
+      for (const key of ['aninzb', 'aninzbApiKey']) assert.equal(key in merged.usenet, false, key)
+      // The user's own indexer keys stay (owner 2026-11-03, R15): they download an NZB the index names.
+      assert.deepEqual([merged.usenet.amenzbApiKey, merged.usenet.indexers], ['K', [{ name: 'X' }]])
       assert.deepEqual([merged.resolution, merged.usenet.enabled, merged.usenet.clientUrl], ['720', true, 'http://sab.test'])
       assert.equal('hostTimeoutMs' in settings.value.seasonal, false, 'and saved without them')
     } finally {

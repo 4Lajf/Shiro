@@ -11,6 +11,7 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { INDEXER_PRESETS, normalizeIndexerBase } from '@/modules/seasonal/grab/usenetIndexers.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
@@ -32,6 +33,26 @@
   $: quietEnabled = !!settings.seasonal.quietHours
 
   let usenetSetupOpen = false
+  /** The preset the next added indexer starts from ('' = any other Newznab indexer). */
+  let newIndexerPreset = 'nzbfinder'
+  /** The user's own Newznab indexers (`usenet.indexers`, usenetIndexers.js `userIndexers`): a name, an https base and a key each. */
+  function setIndexers (/** @type {any[]} */ list) {
+    settings.seasonal.usenet = { ...settings.seasonal.usenet, indexers: list }
+    persist()
+  }
+  function addIndexer () {
+    const preset = INDEXER_PRESETS[newIndexerPreset]
+    setIndexers([...(settings.seasonal.usenet.indexers || []), preset
+      ? { preset: newIndexerPreset, name: preset.name, baseUrl: preset.base, apiKey: '', apiPerDay: preset.limits.api, nzbPerDay: preset.limits.nzb, enabled: true }
+      : { name: '', baseUrl: '', apiKey: '', apiPerDay: 100, nzbPerDay: 5, enabled: true }])
+  }
+  function updateIndexer (/** @type {number} */ index, /** @type {any} */ patch) {
+    setIndexers((settings.seasonal.usenet.indexers || []).map((entry, i) => i === index ? { ...entry, ...patch } : entry))
+  }
+  function removeIndexer (/** @type {number} */ index) {
+    setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
+    toast('Indexer removed', { duration: 3_000 })
+  }
   let codecInfoOpen = false
   /** Plain names for the Advanced weight keys. */
   const WEIGHT_LABELS = {
@@ -429,55 +450,44 @@
     />
   </SettingCard>
 
-  <SettingCard title="What counts as trusted" description="Level 1: uploads Nyaa or nekoBT marks trusted. Level 2: also uploads Anime Tosho lists, unless Nyaa removed them or they hold dangerous files. SeaDex picks count at both. Sets the green check, Trusted First and Untrusted Downloads.">
-    <select
-      class="form-control bg-dark w-200 mw-full text-truncate"
-      id="seasonal-trust-level"
-      value={settings.seasonal.trustLevel === 'nyaa' ? 'nyaa' : 'verified'}
-      on:change={(e) => {
-        settings.seasonal.trustLevel = e.currentTarget.value === 'nyaa' ? 'nyaa' : 'verified'
-        persist()
-      }}
-    >
-      <option value="nyaa">Level 1: Nyaa only</option>
-      <option value="verified">Level 2: Nyaa or Anime Tosho</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard title="Trusted First" description="Show trusted uploads ahead of the rest in search results and AutoGrab. Untrusted ones are still listed.">
-    <div class="custom-switch fit-content">
+  <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, plus the groups the user
+       adds by name ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on both. -->
+  <SettingCard title="Trusted Releases" description="Nyaa's trusted uploaders, plus the groups you add here. A group is matched by the name in the release, not by a Nyaa account, and still goes through every safety check. Untrusted Downloads sets when AutoGrab takes the rest.">
+    <div class="d-flex flex-column gap-10 w-full">
       <input
-        type="checkbox"
-        id="seasonal-trusted"
-        checked={settings.seasonal.trustedFirst !== false}
+        class="form-control bg-dark w-md-400 w-full"
+        type="text"
+        id="seasonal-trusted-groups"
+        aria-label="Trusted groups"
+        value={(settings.seasonal.trustedGroups || []).join(', ')}
+        placeholder="Trusted groups, e.g. ASW, Judas"
         on:change={(e) => {
-          settings.seasonal.trustedFirst = e.currentTarget.checked
+          settings.seasonal.trustedGroups = e.currentTarget.value
+            .split(',')
+            .map((g) => g.trim())
+            .filter(Boolean)
           persist()
         }}
       />
-      <label for="seasonal-trusted">{settings.seasonal.trustedFirst !== false ? 'On' : 'Off'}</label>
+      <div class="d-flex align-items-center gap-10">
+        <label class="mb-0 text-nowrap" for="seasonal-allow-untrusted">Untrusted Downloads</label>
+        <select
+          class="form-control bg-dark w-200 mw-full text-truncate"
+          id="seasonal-allow-untrusted"
+          value={settings.seasonal.allowUntrustedDownloads ? 'allow' : settings.seasonal.untrustedDownloads === 'never' ? 'never' : 'last'}
+          on:change={(e) => {
+            const value = /** @type {'allow' | 'last' | 'never'} */ (e.currentTarget.value)
+            settings.seasonal.allowUntrustedDownloads = value === 'allow'
+            settings.seasonal.untrustedDownloads = value
+            persist()
+          }}
+        >
+          <option value="last">Last resort</option>
+          <option value="never">Never</option>
+          <option value="allow">Allowed</option>
+        </select>
+      </div>
     </div>
-  </SettingCard>
-
-  <SettingCard
-    title="Untrusted Downloads"
-    description="Last resort takes untrusted only when nothing trusted works. Never skips them. Allowed ranks them normally."
-  >
-    <select
-      class="form-control bg-dark w-200 mw-full text-truncate"
-      id="seasonal-allow-untrusted"
-      value={settings.seasonal.allowUntrustedDownloads ? 'allow' : settings.seasonal.untrustedDownloads === 'never' ? 'never' : 'last'}
-      on:change={(e) => {
-        const value = /** @type {'allow' | 'last' | 'never'} */ (e.currentTarget.value)
-        settings.seasonal.allowUntrustedDownloads = value === 'allow'
-        settings.seasonal.untrustedDownloads = value
-        persist()
-      }}
-    >
-      <option value="last">Last resort</option>
-      <option value="never">Never</option>
-      <option value="allow">Allowed</option>
-    </select>
   </SettingCard>
 
   <SettingCard
@@ -802,6 +812,54 @@
             persist()
           }}
         />
+      </div>
+    </SettingCard>
+
+    <!-- The user's own NZB indexer keys (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont
+         share ours"). The app never searches with them: a key downloads the NZB the release index names, from that indexer only. -->
+    <SettingCard title="Your NZB indexers" description="Your own keys. Shiru uses one only to download an NZB its release list points to on that indexer, and never sends it anywhere else.">
+      <div class="d-flex flex-column gap-10 w-full">
+        <input
+          type="password"
+          class="form-control bg-dark w-400 mw-full text-truncate"
+          placeholder="ameNZB API key"
+          aria-label="ameNZB API key"
+          value={settings.seasonal.usenet.amenzbApiKey || ''}
+          on:change={(e) => {
+            settings.seasonal.usenet = { ...settings.seasonal.usenet, amenzbApiKey: e.currentTarget.value.trim() }
+            persist()
+          }}
+        />
+        {#each settings.seasonal.usenet.indexers || [] as entry, i (i)}
+          <div class="d-flex flex-wrap align-items-center gap-5">
+            <input type="text" class="form-control bg-dark w-150" placeholder="Name" aria-label="Indexer name" value={entry.name || ''}
+              on:change={(e) => updateIndexer(i, { name: e.currentTarget.value.trim() })} />
+            <input type="url" class="form-control bg-dark w-250" placeholder="https://indexer.example" aria-label="Indexer address" value={entry.baseUrl || ''}
+              on:change={(e) => updateIndexer(i, { baseUrl: e.currentTarget.value.trim() })} />
+            <input type="password" class="form-control bg-dark w-200" placeholder="API key" aria-label="Indexer API key" value={entry.apiKey || ''}
+              on:change={(e) => updateIndexer(i, { apiKey: e.currentTarget.value.trim() })} />
+            <input type="number" min="0" class="form-control bg-dark w-100" placeholder="NZBs a day" aria-label="NZBs a day" value={entry.nzbPerDay ?? ''}
+              on:change={(e) => updateIndexer(i, { nzbPerDay: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })} />
+            <div class="custom-switch fit-content">
+              <input type="checkbox" id="seasonal-indexer-{i}" checked={entry.enabled !== false}
+                on:change={(e) => updateIndexer(i, { enabled: e.currentTarget.checked })} />
+              <label for="seasonal-indexer-{i}">{entry.enabled !== false ? 'On' : 'Off'}</label>
+            </div>
+            <button type="button" class="btn btn-sm fit-content" use:click={() => removeIndexer(i)}>Remove</button>
+            {#if entry.baseUrl && !normalizeIndexerBase(entry.baseUrl)}
+              <span class="text-danger font-size-12">The address must start with https://</span>
+            {/if}
+          </div>
+        {/each}
+        <div class="d-flex flex-wrap align-items-center gap-5">
+          <select class="form-control bg-dark w-200" aria-label="Indexer to add" bind:value={newIndexerPreset}>
+            {#each Object.entries(INDEXER_PRESETS) as [id, preset]}
+              <option value={id}>{preset.name}</option>
+            {/each}
+            <option value="">Other (Newznab)</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-primary fit-content" use:click={addIndexer}>Add indexer</button>
+        </div>
       </div>
     </SettingCard>
 

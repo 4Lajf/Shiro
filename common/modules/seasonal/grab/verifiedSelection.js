@@ -5,11 +5,11 @@ import { sanitizePrivatelyAvailable } from './privateAvailability.js'
 import { deliveryAttemptFamily, sizeBand, SIZE_BAND_NAMES } from './variety.js'
 import { isVideoFilePath } from '../../anime/videoFiles.js'
 import { NYAA_DELETED_REASON, NYAA_EXISTENCE_UNCONFIRMED_REASON, nyaaExistenceAttemptOutcome, nyaaExistenceIdentity } from './nyaaExistence.js'
-import { allowsUntrustedDownloads, groupPreferencesFor } from './filters.js'
+import { groupPreferencesFor } from './filters.js'
+import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { compareIdentityPrelude, compareStanding, sortEngineFromSettings } from './sortEngine.js'
 import { detectResolution, resolutionLadder } from './releaseQuality.js'
 import { compareReleaseCandidates, toRankCandidate } from './rankCandidates.js'
-import { animetoshoListed, listingStands, listingTrusted } from './listedTrust.js'
 import { classifyDeliveryInspection, listedCandidate, listedFilesManifest, nzbFilesInspection } from './candidateInspection.js'
 import { nzbVariant } from './nzbVariant.js'
 import { isUsenetIndexer } from './usenetIndexers.js'
@@ -34,10 +34,8 @@ import { releaseIndexFacts } from './releaseIndexSearch.js'
 // the next poll retries it and no oversized release is ever taken in its place. Every attempt then carries its `existence` receipt
 // (null when the candidate has no nyaa identity). An unconfirmed candidate after an earlier files-verified, availability-unknown one
 // ends the walk on that earlier one (`continuationReason: 'existence_unconfirmed'`), as running out of candidates would. A deleted
-// listing leaves the pool in every form (its NZBs too), so it never holds the band. Where AutoGrab requires trust, a torrent its
-// tracker does not mark trusted got past the gate on its Anime Tosho listing alone (listedTrust.js): it is delivered only with nyaa's
-// `exists` receipt and a file list torrentSafety passes, else the attempt ends `not_trusted`. Every walk recorded under v8 ran with
-// untrusted downloads allowed, so the version is unchanged. v10: liveness and walk budget.
+// listing leaves the pool in every form (its NZBs too), so it never holds the band. Trust is decided before the walk (the gate, filters.js); an Anime Tosho
+// listing is no trust signal (owner 2026-11-03: one trust rule, listedTrust.js), and every candidate gets the same safety checks. v10: liveness and walk budget.
 // - A torrent whose `private` flag is set and that announces no public tracker (an Anime Tosho
 //   mirror of a BakaBT upload, its announce URL a personal passkey) is refused as
 //   `private_tracker_only`, which proves it unusable: nobody outside that tracker can download
@@ -655,7 +653,6 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
   // the whole pool (no undeliverable rows), else it holds.
   const reference = fullPoolResult !== undefined ? fullPoolResult : initialResult
   let fullPoolFallbackLanguage = reference ? !!(reference.ok && reference.item?.fallbackLanguage) : null
-  const trustRequired = !!target && !!settings && !allowsUntrustedDownloads(target, settings)
   let inspected = 0
   let refusedBeforeFetch = 0
   // v11: releases refused for their selected files' size, with the inspection that measured
@@ -804,15 +801,6 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
         continue
       }
     }
-    // Admitted on its Anime Tosho listing alone: without word that the listing stands (nyaa still has it, or Anime Tosho's
-    // record names another tracker: `listingStands`; no checker, or no receipt) it is not trusted, and nothing about it is fetched.
-    const listedOnly = trustRequired && !result.item.trusted && animetoshoListed(result.item)
-    if (listedOnly && !listingStands(result.item, existence)) {
-      attempts.push({ result, inspection: null, decision: 'rejected', reason: 'not_trusted', availability: null, existence })
-      refusedBeforeFetch++
-      result = null
-      continue
-    }
     // A release refused for its selected files' size and re-picked by the oversized fallback
     // was inspected already: that inspection stands, and no second one is spent.
     const remeasured = sizeRefused.has(hash)
@@ -850,19 +838,20 @@ export async function selectVerifiedRelease ({ items, target, settings, initialR
     const privateOnly = inspection?.preparedPayload instanceof Uint8Array && privateTrackerOnly(inspection.preparedPayload)
     const deadSwarm = !privateOnly && availability.status === 'measured_zero'
     const fileVerdict = classifyDeliveryInspection(inspection)
-    const untrustedFiles = listedOnly && fileVerdict === 'accepted' &&
-      !listingTrusted(result.item, existence, inspection.manifest.files.map((/** @type {any} */ file) => file?.path || file?.name || ''))
-    const fileDecision = untrustedFiles ? 'unproven' : fileVerdict
+    // Every release's file list is screened here as well, trusted or not (owner 2026-11-03: trust never bypasses the file
+    // scanners): an inspection that left out its safety verdict still cannot deliver a dangerous file.
+    const unscreenedDanger = fileVerdict === 'accepted' &&
+      findDangerousTorrentFiles((inspection?.manifest?.files || []).map((/** @type {any} */ file) => file?.path || file?.name || '')).length > 0
+    const fileDecision = unscreenedDanger ? 'rejected' : fileVerdict
     const availabilityUnknown = ['unmeasured', 'measurement_missing', 'scrape_failed'].includes(availability.status)
     const pendingAvailability = !privateOnly && fileDecision === 'accepted' && availabilityUnknown
     const baseDecision = privateOnly || deadSwarm ? 'rejected'
       : pendingAvailability || availability.status === 'invalid_evidence' ? 'unproven' : fileDecision
     const baseReason = privateOnly ? 'private_tracker_only' : deadSwarm ? 'dead_swarm' : pendingAvailability ? 'availability_unproven'
       : availability.status === 'invalid_evidence' ? 'availability_invalid'
-        : untrustedFiles ? 'not_trusted'
-          : baseDecision === 'accepted' ? 'verified_delivery'
-            : baseDecision === 'rejected' ? (inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
-              : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
+        : baseDecision === 'accepted' ? 'verified_delivery'
+          : baseDecision === 'rejected' ? (unscreenedDanger || inspection?.verification?.torrentSafety?.verdict === 'rejected' ? 'unsafe_torrent' : 'contradicted_delivery')
+            : inspection?.verification?.verdict === 'unavailable' ? 'delivery_unavailable' : 'delivery_unproven'
     // v11: a pack is judged by the files this delivery selects, once they are known.
     const sizeVerdict = selectedFilesSizeVerdict(result.pick?.selectedFilesSize, inspectionFileSelection(inspection))
     const sized = applySelectedFilesSize(baseDecision, baseReason, sizeVerdict, !sizeOrdersOnly)

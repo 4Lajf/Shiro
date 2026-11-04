@@ -576,7 +576,7 @@
   $: clickAction = $settings.torrentClickAction || 'download'
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
-  $: trustTip = result?.kind === 'nzb' ? 'Trusted' : result?.trustedBy === 'listing' ? 'Trusted: Level 2 (Anime Tosho)' : 'Trusted: Level 1 (Nyaa)'
+  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
   /** @param {MouseEvent} e */
   async function openMenu (e) {
     if (type === 'error') return
@@ -765,8 +765,7 @@
         </div>
       {:else if result.trusted}
         <!-- Sized to the group name, in the chip palette's green (owner 2026-11-03: the loud green check did not fit the app).
-             The tooltip names the level, in the setting's words: the tracker's own flag is level 1, an Anime Tosho listing
-             (`trustedBy: 'listing'`) level 2. A Usenet post has no level of its own. -->
+             The tooltip says why: Nyaa's flag on the uploader, or a group the user trusts by name (`trustedBy: 'group'`). -->
         <div class='d-flex align-items-center justify-content-center mr-10 z-1 trust-mark' title={trustTip}>
           <BadgeCheck size='2.2rem' />
         </div>

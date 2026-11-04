@@ -10,7 +10,7 @@
  * through the `@/` alias. They also polyfill `window`/`localStorage` for renderer modules.
  */
 import assert from 'node:assert/strict'
-import { setTrustLevel } from './listedTrust.js'
+import { setTrustedGroups } from './listedTrust.js'
 import { acceptCandidate, inQuietHours, groupLadder, configuredGroup, groupLadderRungs, groupLadderAt, groupAdmissibleNow, heldForGroupDetail } from './filters.js'
 import { isAiringOrJustFinished, airingWindowState, finishedCouldAirIn } from './airing.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
@@ -2161,17 +2161,18 @@ ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by
   const mirrored = row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }] })
   assert.equal(mirrored.trustLevel, 3)
   assert.equal(mirrored.trusted, false)
-  // Level 2: the gate admits a listed row, with or without the nyaa listing it came from, for the delivery walk to prove.
-  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).ok, true, 'mirrors + no nyaa listing, level 2')
-  assert.equal(acceptCandidate(row({ ddl_mirrors: [{ provider: 'gofile', url: 'https://gofile.io/x' }], source: 'nyaa', nyaa_id: 5 }),
-    parsed, target, settings, {}).ok, true)
+  // One trust rule (owner 2026-11-03): an Anime Tosho listing is no trust signal; the tracker's flag is.
+  assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).reason, 'not_trusted', 'mirrors + no nyaa listing + strict settings')
   assert.equal(acceptCandidate({ title: 'x', infoHash: 'DD', trusted: true }, parsed, target, settings, {}).ok, true)
-  // Level 1 counts the tracker's flag only: the listed row is untrusted, and the untrusted-download policy below decides.
-  setTrustLevel('nyaa')
+  // A group the user trusts by its name counts as trusted; one off the list does not (listedTrust.js).
+  setTrustedGroups(['ASW'])
   try {
-    assert.equal(acceptCandidate(mirrored, parsed, target, settings, {}).reason, 'not_trusted', 'mirrors + no nyaa listing + strict settings')
-    assert.equal(acceptCandidate({ title: 'x', infoHash: 'DD', trusted: true }, parsed, target, settings, {}).ok, true)
-
+    assert.equal(acceptCandidate({ title: '[ASW] Show - 05 [1080p]', infoHash: 'EE', trusted: false }, { ...parsed, releaseGroup: 'ASW' }, target, settings, {}).ok, true, 'a trusted group by name')
+    assert.equal(acceptCandidate({ title: '[Judas] Show - 05 [1080p]', infoHash: 'EF', trusted: false }, parsed, target, settings, {}).reason, 'not_trusted', 'a group off the list')
+  } finally {
+    setTrustedGroups([])
+  }
+  {
     // `status: complete` is not the same claim: matched by hash over 403 releases, mirrors
     // are a strict subset of complete — 163 complete releases published nothing at all.
     assert.equal(acceptCandidate(row({ status: 'complete' }), parsed, target, settings, {}).reason, 'not_trusted')
@@ -2196,8 +2197,6 @@ ok('a published AnimeTosho mirror ranks a row but never clears the trust gate by
     // By default (refusal audit N3) the mirrored row is still untrusted: taken only after every trusted release.
     assert.deepEqual(acceptCandidate(row({}), parsed, { ...target, airing: true }, { ...settings, untrustedDownloads: undefined }, {}),
       { ok: true, untrustedLast: true })
-  } finally {
-    setTrustLevel('verified')
   }
 })
 

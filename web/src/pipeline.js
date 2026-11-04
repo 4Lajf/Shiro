@@ -16,7 +16,7 @@
 import { settings } from '@/modules/settings.js'
 import { getSeasonalSettings } from '@/modules/seasonal/settings.js'
 import { queryObjects, mediaTitle } from '@/modules/providers/anilist/mediaQuery.js'
-import { setTrustLevel } from '@/modules/seasonal/grab/listedTrust.js'
+import { setTrustedGroups } from '@/modules/seasonal/grab/listedTrust.js'
 import { searchModalWith } from '@/modules/seasonal/grab/modalSearch.js'
 import { listAliasOwnershipIndex } from '@/modules/seasonal/grab/aliasOwnership.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
@@ -116,7 +116,7 @@ function indexClient () {
  */
 export async function episodeReleases (media, episode, o = {}) {
   const seasonal = getSeasonalSettings()
-  setTrustLevel(seasonal.trustLevel)
+  setTrustedGroups(seasonal.trustedGroups)
   const client = indexClient()
   const judged = await searchModalWith({ media, episode }, {
     settings: seasonal,

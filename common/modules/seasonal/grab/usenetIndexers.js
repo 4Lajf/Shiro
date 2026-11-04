@@ -420,3 +420,20 @@ export function keyedNzbUrl (url, apikey, spec) {
   if (!apikey || !indexerForUrl(text, spec) || /[?&]apikey=/.test(text)) return text
   return text + (text.includes('?') ? '&' : '?') + `apikey=${encodeURIComponent(apikey)}`
 }
+
+/**
+ * The download link of an NZB the release index names by identity (`{ indexer, id }`; the index serves no link and no key): that
+ * indexer's own `t=get` link, without a key. The fetch adds the user's key for that host only (`nzbFetchAuth` / `keyedNzbUrl`), so
+ * the key never leaves the user's settings for anywhere else and the app never searches with it (owner 2026-11-03, R15: "user still
+ * needs their own NZB keys to download the episodes tho we wont share ours"). '' when the user has no key for that indexer.
+ * @param {{ indexer?: string, id?: string | number } | null | undefined} nzb
+ * @param {any} usenet `settings.seasonal.usenet`
+ */
+export function servedNzbUrl (nzb, usenet) {
+  const id = String(nzb?.id ?? '').trim()
+  if (!/^[\w.-]{1,128}$/.test(id)) return ''
+  const indexer = String(nzb?.indexer || '').trim().toLowerCase()
+  if (indexer === 'amenzb') return indexerApiKey(usenet, 'amenzb') ? `${AMENZB_BASE}/api?t=get&id=${encodeURIComponent(id)}` : ''
+  const spec = userIndexers(usenet).find((own) => own.id === indexer || own.host === indexer)
+  return spec ? `${spec.base}/api?t=get&id=${encodeURIComponent(id)}` : ''
+}

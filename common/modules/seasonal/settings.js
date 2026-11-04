@@ -4,10 +4,11 @@ import { DEFAULT_SEASONAL } from './defaults.js'
 
 /**
  * Saved keys nothing reads any more, dropped quietly on load (owner 2026-11-03: "delete leftovers"): the per-host timeout of the
- * removed cascade, and the Newznab indexers it searched (ameNZB, aniNZB, the user's own).
+ * removed cascade, the trust level (one trust rule now, listedTrust.js), and the retired aniNZB. The user's own indexer keys stay
+ * (ameNZB, Newznab): they download an NZB the release index names (owner 2026-11-03, R15).
  */
-const RETIRED_KEYS = ['hostTimeoutMs']
-const RETIRED_USENET_KEYS = ['amenzbApiKey', 'aninzb', 'aninzbApiKey', 'indexers']
+const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel']
+const RETIRED_USENET_KEYS = ['aninzb', 'aninzbApiKey']
 
 /**
  * Ensures `settings.seasonal` exists and is merged with defaults.
@@ -58,7 +59,8 @@ export function getSeasonalSettings () {
       }
     }
   }
-  if (raw.trustedFirst == null) raw.trustedFirst = true
+  // Trusted releases always sort first: the one trust setting is Untrusted Downloads (owner 2026-11-03).
+  raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
   return raw
 }
@@ -90,7 +92,8 @@ export const seasonalSettings = derived(settings, ($settings) => {
       }
     }
   }
-  if (raw.trustedFirst == null) raw.trustedFirst = true
+  // Trusted releases always sort first: the one trust setting is Untrusted Downloads (owner 2026-11-03).
+  raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
   return raw
 })

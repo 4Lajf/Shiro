@@ -321,11 +321,10 @@ await ok('a last-played group that is absent: nothing else is taken; a hand grab
   }
 })
 
-console.log('AutoGrab poll: trust Level 1 over the release index')
+console.log('AutoGrab poll: trust over the release index')
 
-await ok('Level 1 (Nyaa-trusted only): the index\'s trusted row is taken over a better-seeded untrusted one', async () => {
+await ok('trust: the index\'s Nyaa-trusted row is taken over a better-seeded untrusted one', async () => {
   const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
-  const { setTrustLevel, currentTrustLevel } = await import('../common/modules/seasonal/grab/listedTrust.js')
   const TRUSTED = 'c'.repeat(40)
   const UNTRUSTED = 'd'.repeat(40)
   const release = (btih, nyaa, seeders, nyaaTrusted, group) => ({ btih, name: `[${group}] Boundary Show - 01 (1080p)`, size: 1_000_000_000, nyaa, seeders,
@@ -334,10 +333,8 @@ await ok('Level 1 (Nyaa-trusted only): the index\'s trusted row is taken over a 
   const indexFetch = async (url) => new URL(url).pathname === `/anime/anilist/${TARGET.anilistId}.json`
     ? new Response(JSON.stringify(file), { status: 200, headers: { 'content-type': 'application/json' } })
     : new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
-  const before = currentTrustLevel()
   try {
     connectReleaseIndex({ url: 'http://index.test', fetch: indexFetch })
-    setTrustLevel('nyaa')
     freshPoll()
     scriptNyaa(0, null)
     const out = await poll()
@@ -345,7 +342,6 @@ await ok('Level 1 (Nyaa-trusted only): the index\'s trusted row is taken over a 
     const why = JSON.stringify((out.debug?.targets || []).map(t => ({ outcome: t.outcome, reason: t.reason, skipReasons: t.skipReasons })))
     assert.deepEqual(globalThis.__enqueued.map(e => [e.item.infoHash, e.item.trusted, e.item.releaseIndex]), [[TRUSTED, true, true]], why)
   } finally {
-    setTrustLevel(before)
     connectReleaseIndex({ url: '' })
   }
 })

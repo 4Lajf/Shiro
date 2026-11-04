@@ -248,9 +248,19 @@ console.log('PASS size orders only: standing before size, health and resolution 
   const listed = item('[Zxqvw] Cobalt Journey - 01 [1080p]', 1200 * MB, 40, { trusted: false, host: 'nyaa',
     animetoshoListed: true, guid: 'https://nyaa.si/view/123', link: 'https://nyaa.si/download/123.torrent' })
   const plain = item('[Qwzxv] Cobalt Journey - 01 [1080p]', 1200 * MB, 40, { trusted: false })
-  const trustRanked = await pick([plain, listed])
-  assert.equal(trustRanked.pick.ranked.find(row => row.hash === listed.infoHash)?.trusted, true, 'the listed row counts as trusted')
-  console.log('PASS B7/B8/B10: MKV over MP4, earlier revisions hidden while a live later one exists, AT listings trusted in the order')
+  // One trust rule (owner 2026-11-03): an Anime Tosho listing is no trust signal; a group the user trusts by name is.
+  const { setTrustedGroups } = await import('../common/modules/seasonal/grab/listedTrust.js')
+  const untrustedRanked = await pick([plain, listed])
+  assert.equal(untrustedRanked.pick.ranked.find(row => row.hash === listed.infoHash)?.trusted, false, 'a listing alone is not trusted')
+  setTrustedGroups(['Zxqvw'])
+  try {
+    const trustRanked = await pick([plain, listed])
+    assert.equal(trustRanked.pick.ranked.find(row => row.hash === listed.infoHash)?.trusted, true, 'a trusted group counts as trusted in the order')
+    assert.equal(trustRanked.pick.ranked.find(row => row.hash === plain.infoHash)?.trusted, false)
+  } finally {
+    setTrustedGroups([])
+  }
+  console.log('PASS B7/B8/B10: MKV over MP4, earlier revisions hidden while a live later one exists, trusted groups trusted in the order')
 }
 
 // --- A pack measured above the ceiling whose files did not verify is not set aside (it can never be delivered), so it never keeps

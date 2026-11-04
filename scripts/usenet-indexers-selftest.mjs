@@ -108,8 +108,9 @@ await ok('rows never keep the key: ameNZB\'s answer is decoded and every link st
   assert.equal(stripApiKey('https://x/nzb/1'), 'https://x/nzb/1')
 })
 
-await ok('aniNZB is retired and the indexer settings are gone (owner 2026-11-03); old saved fields still read', async () => {
-  for (const key of ['aninzb', 'amenzbApiKey', 'indexers']) assert.equal(key in DEFAULT_SEASONAL.usenet, false, key)
+await ok('aniNZB is retired; the user\'s own indexer keys are settings again (owner 2026-11-03, R15); old saved fields still read', async () => {
+  assert.equal('aninzb' in DEFAULT_SEASONAL.usenet, false)
+  assert.deepEqual([DEFAULT_SEASONAL.usenet.amenzbApiKey, DEFAULT_SEASONAL.usenet.indexers], ['', []])
   assert.deepEqual(configuredIndexers(DEFAULT_SEASONAL.usenet), [], 'nothing configured by default')
   assert.deepEqual(configuredIndexers({ ...usenet, aninzb: true, aninzbApiKey: 'x' }), ['amenzb'])
   assert.deepEqual(configuredIndexers({ ...usenet, amenzbApiKey: '' }), [])
@@ -387,6 +388,37 @@ await ok('screen: a user indexer\'s post is proven by its own NZB\'s files, neve
   const unread = await screenWith(null)
   assert.equal(unread.ok, false)
   assert.equal(unread.attempts[0].reason, 'unread_delivery_unverified')
+})
+
+await ok('R15: the index names an NZB by identity; the user\'s own key downloads it from that indexer only, and saved keys load', async () => {
+  const { servedNzbUrl, keyedNzbUrl, nzbFetchAuth } = generic
+  const usenet = { enabled: true, amenzbApiKey: 'USERKEY', indexers: [{ preset: 'nzbfinder', name: 'NZBFinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'FINDERKEY', nzbPerDay: 5, enabled: true }] }
+  const ame = servedNzbUrl({ indexer: 'amenzb', id: '12345' }, usenet)
+  assert.equal(ame, 'https://amenzb.moe/api?t=get&id=12345', 'the served link carries no key')
+  assert.deepEqual(nzbFetchAuth(ame, usenet).apikey, 'USERKEY', 'the fetch takes the user\'s ameNZB key')
+  assert.equal(keyedNzbUrl(ame, 'USERKEY'), 'https://amenzb.moe/api?t=get&id=12345&apikey=USERKEY')
+  const own = servedNzbUrl({ indexer: 'nzbfinder', id: 'ab-1' }, usenet)
+  assert.equal(own, 'https://nzbfinder.ws/api?t=get&id=ab-1')
+  assert.equal(nzbFetchAuth(own, usenet).apikey, 'FINDERKEY')
+  // No key of the user's for that indexer: no link at all (the app never uses a key of ours).
+  assert.equal(servedNzbUrl({ indexer: 'amenzb', id: '12345' }, { ...usenet, amenzbApiKey: '' }), '')
+  assert.equal(servedNzbUrl({ indexer: 'unknown', id: '1' }, usenet), '')
+  assert.equal(servedNzbUrl({ indexer: 'amenzb', id: '1&apikey=x' }, usenet), '', 'an id that would smuggle a parameter is refused')
+  // A key is never added for another host.
+  assert.equal(keyedNzbUrl('https://animetosho.org/storage/nzb/1.nzb', 'USERKEY'), 'https://animetosho.org/storage/nzb/1.nzb')
+  // Saved keys survive settings load (b175a7ad deleted them on every load).
+  const { settings } = await import('@/modules/settings.js')
+  const { ensureSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
+  const before = settings.value
+  try {
+    settings.value = { ...before, seasonal: { enabled: true, usenet: { ...usenet, aninzb: true, aninzbApiKey: 'old' } } }
+    const merged = ensureSeasonalSettings()
+    assert.equal(merged.usenet.amenzbApiKey, 'USERKEY')
+    assert.equal(merged.usenet.indexers.length, 1)
+    assert.equal('aninzbApiKey' in merged.usenet, false, 'the retired aniNZB key still goes')
+  } finally {
+    settings.value = before
+  }
 })
 
 console.log(`usenet-indexers: ${checks} checks passed`)

@@ -5,6 +5,7 @@
  * `type: 'best'` marks the same Sort Engine winner as the top list / AutoGrab pick.
  */
 import { groupLadder } from './filters.js'
+import { isTrusted } from './listedTrust.js'
 import { foldGroupFamily } from './groupFold.js'
 import { scoreReleaseQuality, scoreSeedHealth } from './releaseQuality.js'
 import { compareWithSortEngine, sortEngineFromSettings, aliveRank, enrichResultScores, detectReleaseVersion } from './sortEngine.js'
@@ -259,7 +260,8 @@ export function toRankCandidate (item, parsed, opts = {}) {
     // both read the candidate, and a nested-only flag is how a Torrentio pack's 322 MB
     // file size got divided by 25 episodes on any path that did not keep `item`.
     sizeIsPerFile: !!item?.sizeIsPerFile,
-    trusted: !!item?.trusted,
+    // The tracker's flag on the uploader, or a group the user trusts by name (`isTrusted`).
+    trusted: isTrusted(item, parsed),
     seadex: !!item?.seadex,
     seadexBest: !!item?.seadexBest,
     kind,

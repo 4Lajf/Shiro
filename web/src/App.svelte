@@ -3,16 +3,14 @@
   import { settings } from '@/modules/settings.js'
   import { getSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
-  import { TRUST_LEVELS } from '@/modules/seasonal/grab/listedTrust.js'
   import { displayCardType } from '@/modules/seasonal/grab/modalView.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import { searchShows, fetchMedia, displayTitle, episodeReleases } from './pipeline.js'
   import { saveWebSettings } from './webSettings.js'
   import ReleaseCard from './ReleaseCard.svelte'
 
-  // The modal's resolution menu (TorrentResults.svelte QUALITY_OPTIONS) and trust levels (Settings → Seasonal).
+  // The modal's resolution menu (TorrentResults.svelte QUALITY_OPTIONS).
   const RESOLUTIONS = [['1080', '1080p'], ['720', '720p'], ['540', '540p'], ['480', '480p'], ['', 'Any']]
-  const TRUST_LABELS = { nyaa: 'Level 1: Nyaa only', verified: 'Level 2: Nyaa or verified' }
 
   let query = ''
   let shows = []
@@ -145,9 +143,6 @@
   <div class='row settings'>
     <select value={seasonal.resolution ?? '1080'} on:change={(e) => changeSetting({ resolution: e.currentTarget.value })} aria-label='Resolution'>
       {#each RESOLUTIONS as [value, label]}<option {value}>{label}</option>{/each}
-    </select>
-    <select value={seasonal.trustLevel === 'nyaa' ? 'nyaa' : 'verified'} on:change={(e) => changeSetting({ trustLevel: e.currentTarget.value })} aria-label='What counts as trusted'>
-      {#each TRUST_LEVELS as value}<option {value}>{TRUST_LABELS[value]}</option>{/each}
     </select>
     <input class='groups' type='text' bind:value={groupsText} on:change={onGroups} placeholder='Preferred groups, comma separated' aria-label='Preferred groups' />
   </div>

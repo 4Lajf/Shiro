@@ -18,6 +18,7 @@ import { ADULT_TRACKER_UNPROVEN, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
 import { nyaaLog } from './searchLog.js'
 import { hasPossibleTitleOverlap } from './titleNormalize.js'
 import { isRawDiscImage } from './releaseQuality.js'
+import { groupTrusted, isTrusted } from './listedTrust.js'
 import { releaseIndexNameOnlyAnswers, releaseIndexStaleAnswers, sanitizePossiblyInaccurate, SEEDERS_UNMEASURED, STALE_REASON } from './possiblyInaccurate.js'
 
 const LOG_REJECT_SAMPLES = 12
@@ -304,7 +305,9 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       date: item.pubDate ? new Date(item.pubDate) : new Date(),
       accuracy: extra.possibleMatch ? 'low' : (rank <= 5 ? 'high' : 'medium'),
       type: !extra.possibleMatch && bestPref && item.infoHash && bestPref.item.infoHash === item.infoHash ? 'best' : 'alt',
-      trusted: !!item.trusted,
+      // The tracker's flag on the uploader, or a group the user trusts by name (`trustedBy: 'group'`, the card's tooltip).
+      trusted: isTrusted(item, row.parsed),
+      trustedBy: !item.trusted && groupTrusted(item, row.parsed) ? 'group' : undefined,
       remake: !!item.remake,
       /**
        * Whole-disc image rather than a playable encode. Still listed (AutoGrab refuses it

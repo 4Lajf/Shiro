@@ -17,7 +17,7 @@ import { matchesPreferredResolution } from './releaseQuality.js'
 import { lastGroupFor, foldGroup, foldGroupFamily } from './groupAffinity.js'
 import { maskLiteralTargetTitles } from '../../anime/titleOwnedTokens.js'
 import { foldAlnum } from './titleNormalize.js'
-import { mayBeTrusted } from './listedTrust.js'
+import { isTrusted } from './listedTrust.js'
 import { DECISION_DELAY_MS } from './pendingDecisions.js'
 
 /**
@@ -301,10 +301,10 @@ export function acceptCandidate (item, parsed, target, settings, ledgerFlags = {
 
   if (!settings.allowRemake && item.remake) return { ok: false, reason: 'remake' }
 
-  // NZB / Usenet hits are not Nyaa-trusted flags — skip this gate for them. A row trusted only
-  // through its Anime Tosho listing passes here and is proven at delivery (listedTrust.js).
+  // NZB / Usenet hits are not Nyaa-trusted flags — skip this gate for them. Trusted: the tracker's flag on the uploader, or a
+  // group the user trusts by its name (listedTrust.js); the safety checks run either way.
   // An untrusted row under the 'last' policy passes, marked so the picker ranks it after every trusted one.
-  const untrusted = item.kind !== 'nzb' && !mayBeTrusted(item)
+  const untrusted = item.kind !== 'nzb' && !isTrusted(item, parsed)
   const trustPolicy = untrusted ? untrustedPolicy(target, settings) : 'allow'
   if (trustPolicy === 'never') {
     return { ok: false, reason: 'not_trusted' }
