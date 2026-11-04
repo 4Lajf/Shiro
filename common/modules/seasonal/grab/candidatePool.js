@@ -10,7 +10,6 @@ import { detectReleaseLanguage, releaseLanguageLabel } from '@/modules/anime/rel
 import { shiruSourceEnabled, shiruSourceItems } from '@/modules/extensions/shiruSource.js'
 import { pickAcceptableRelease } from './pick.js'
 import { mergeByHash } from './mergeByHash.js'
-import { NYAA_UNAVAILABLE_REASON } from './nyaaRetry.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:candidatePool')
@@ -27,31 +26,6 @@ export function tagForeignReleases (list) {
     if (!lang) return it
     return { ...it, fallbackLanguage: true, languageLabel: releaseLanguageLabel(it.title) }
   })
-}
-
-/**
- * How long nyaa.si stays the source a release must come from (owner rule F1): an episode aired within this window is fresh, and
- * its pick waits for nyaa when the built-in fallback's nyaa search failed; anything older takes Anime Tosho NEW's answer.
- */
-export const NYAA_FRESH_WINDOW_MS = 48 * 60 * 60 * 1000
-
-/** @param {unknown} value an epoch (ms or s) or a date string */
-function instantMs (value) {
-  if (value == null || value === '') return null
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? (value < 1e11 ? value * 1000 : value) : null
-  const ms = Date.parse(String(value))
-  return Number.isFinite(ms) ? ms : null
-}
-
-/**
- * Whether the target episode is past nyaa's fresh window: it aired (AniList's broadcast instant, else ani.zip's air date) at least
- * that long ago, or nothing dates it and the show is known not to be airing.
- * @param {import('./types.js').GrabTarget} target @param {number} [now]
- */
-export function pastNyaaFreshWindow (target, now = Date.now()) {
-  const aired = instantMs(target?.airedAt) ?? instantMs(target?.episodeAirDate)
-  if (aired != null) return now - aired >= NYAA_FRESH_WINDOW_MS
-  return target?.airing === false
 }
 
 /**
@@ -106,8 +80,8 @@ export function extensionPoolRow (result, key) {
 
 /**
  * AutoGrab's search: the pool from the extension results, and the picker's answer over it. The shape the picker returns, plus
- * `items` and `debug`; a fresh episode whose built-in fallback could not ask nyaa is deferred (`nyaaFailures`, the next poll asks
- * again) unless Anime Tosho answered rows for an older one.
+ * `items`, `outages` and `debug`. A source that failed is noted (`outages`) and counts as 0 rows: nothing waits for it (owner
+ * 2026-11-01: "dont wait, dont wait on any source just note the outage and return 0"; it supersedes F1's wait for nyaa).
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
  * @param {{ ledger?: any, now?: number, sources?: { own?: (t: any) => Promise<any>, ownEnabled?: () => boolean } }} [opts]
@@ -126,20 +100,7 @@ export async function searchCandidatePool (target, settings, opts = {}) {
     missingAnidbEid: !target.anidbEid && !!target.anilistId
   }
   const items = tagForeignReleases(mergeByHash(ownAnswer?.items || [], extensionRows))
-  const nyaaFailures = (ownAnswer?.failures || []).filter((f) => f.host === 'nyaa')
-  const olderAnswered = pastNyaaFreshWindow(target, typeof opts.now === 'number' ? opts.now : Date.now()) && ownAnswer?.toshoRows > 0
-  if (nyaaFailures.length && !olderAnswered) {
-    return {
-      ok: false,
-      item: null,
-      event: null,
-      skips: [],
-      reason: NYAA_UNAVAILABLE_REASON,
-      nyaaFailures,
-      items,
-      debug: { ...debugInfo, itemCount: items.length, deferred: NYAA_UNAVAILABLE_REASON }
-    }
-  }
+  const outages = (ownAnswer?.failures || []).slice(0, 6).map((f) => ({ host: String(f?.host || 'source'), role: String(f?.role || 'search'), error: String(f?.error || '').slice(0, 200) }))
   const pick = await pickAcceptableRelease(items, target, settings, { ...opts.ledger, preferDelivery: settings?.usenet?.preferDelivery || 'auto' })
-  return { ...pick, items, debug: { ...debugInfo, itemCount: items.length, pickKind: pick.ok ? (pick.kind || pick.pick?.winner?.kind || 'torrent') : null } }
+  return { ...pick, items, outages, debug: { ...debugInfo, itemCount: items.length, pickKind: pick.ok ? (pick.kind || pick.pick?.winner?.kind || 'torrent') : null, ...(outages.length ? { outages } : {}) } }
 }

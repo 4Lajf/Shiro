@@ -22,7 +22,6 @@ import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTra
 import { usenetDownloadReady } from './usenetReady.js'
 import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
 import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
-import { NYAA_UNAVAILABLE_REASON, nyaaUnavailable } from './nyaaRetry.js'
 import { deliveryWalkFailureReason } from './reasons.js'
 import { hydrateSeeders } from './hydrateSeeders.js'
 import { aliveRank } from './rankCandidates.js'
@@ -219,45 +218,16 @@ async function processTarget (target, settings, opts, stats) {
 }
 
 /**
- * Record a show whose nyaa search failed after its retries (`NYAA_UNAVAILABLE_REASON`).
- *
- * Nothing was picked, and nothing may be: the pool is missing nyaa's answer, so neither a
- * partial-pool pick, the oversized tier nor "no release exists" is true. The event is a
- * `failed` grab with the reason, like `nyaa_existence_unconfirmed`, so the next poll runs the
- * show again and the poster says why it is waiting.
- *
+ * Note a source that failed during this show's search (owner 2026-11-01: "dont wait, dont wait on any source just note the outage
+ * and return 0"): the search went on with what answered; the outage is logged and kept in the debug view.
  * @param {import('./types.js').GrabTarget} target
- * @param {{ nyaaFailures?: Array<{ host?: string, role?: string, error?: string }>, debug?: any }} found
- * @param {{ skipped: number }} stats
+ * @param {Array<{ host: string, role: string, error: string }>} outages
  * @param {any} dbg
  */
-async function deferNyaaUnavailable (target, found, stats, dbg) {
-  stats.skipped++
-  const failures = (found.nyaaFailures || []).slice(0, 6).map(f => ({
-    host: f.host || 'nyaa', role: f.role || 'search', error: String(f.error || '').slice(0, 200)
-  }))
-  console.warn(`[AutoGrab] nyaa unavailable for ${target.anilistId}:${target.nextEpisode}, retrying next check`,
-    failures.map(f => `${f.role}: ${f.error}`).join('; '))
-  await SEASONAL.upsertGrab({
-    anilistId: target.anilistId,
-    episode: target.nextEpisode,
-    status: 'failed',
-    reason: NYAA_UNAVAILABLE_REASON,
-    detail: { cause: NYAA_UNAVAILABLE_REASON, message: 'Nyaa unavailable, retrying next check', failures },
-    // Nothing was picked: an earlier attempt's release must not read as this one's.
-    title: undefined,
-    hash: undefined,
-    displayTitle: target.displayTitle,
-    cover: target.cover,
-    updatedAt: Date.now()
-  })
-  if (dbg) {
-    dbg.outcome = NYAA_UNAVAILABLE_REASON
-    dbg.reason = 'Nyaa unavailable, retrying next check'
-    dbg.nyaaFailures = failures
-    if (found.debug) dbg.search = found.debug
-    activeDebugTargets?.push(dbg)
-  }
+function noteSourceOutage (target, outages, dbg) {
+  console.warn(`[AutoGrab] source outage for ${target.anilistId}:${target.nextEpisode}, counted as no rows`,
+    outages.map((o) => `${o.host} ${o.role}: ${o.error}`).join('; '))
+  if (dbg) dbg.outages = outages
 }
 
 /**
@@ -432,12 +402,8 @@ async function processTargetBody (target, settings, opts, stats) {
   // The extension results (the built-in Shiru source and every enabled installed extension), ranked by AutoGrab's picker.
   const found = await searchCandidatePool(target, settings, poolOpts)
 
-  // The built-in source's fallback could not ask nyaa (the index was unreachable or empty): nothing is picked from the rest of
-  // the pool, and the show waits for the next poll (the same retry-next-check state as an unconfirmed nyaa listing).
-  if (nyaaUnavailable(found)) {
-    await deferNyaaUnavailable(target, found, stats, dbg)
-    return
-  }
+  // A source that failed (the index's fallback could not ask nyaa, say) counts as no rows; the pick goes on with what answered.
+  if (found.outages?.length) noteSourceOutage(target, found.outages, dbg)
 
   for (const it of found.items || []) {
     if (!it.infoHash || seenSet.has(it.infoHash)) continue

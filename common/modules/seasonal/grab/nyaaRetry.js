@@ -6,8 +6,8 @@
  * search that times out, errors, or answers 429/5xx is retried with exponential backoff and
  * jitter (1 s, 2 s, 4 s), never sooner than a `Retry-After` the server sent, within a bounded
  * number of attempts and within the caller's `deadlineAt`. When it still fails, the error is
- * thrown, and AutoGrab picks nothing for that show this poll (`NYAA_UNAVAILABLE_REASON`): the
- * next poll asks again.
+ * thrown; AutoGrab notes the outage and counts nyaa as no rows, picking from what answered (owner
+ * 2026-11-01: "dont wait on any source just note the outage and return 0").
  *
  * Every search at one nyaa host also shares one pacing gate per process (`createNyaaHostGate`):
  * retries keep the ladder's start gap, a `Retry-After` holds back every search, and once a
@@ -22,15 +22,11 @@
  * for tests.
  */
 
-/**
- * Grab-event reason (and `searchCandidatePool` `reason`) for a show whose nyaa search failed after
- * its retries. Nothing is picked; the show waits for the next poll.
- */
+/** The reason a nyaa search failed after its retries (the main process's checks and the benchmark harness read it). */
 export const NYAA_UNAVAILABLE_REASON = 'nyaa_unavailable'
 
 /**
- * Whether AutoGrab's search (`candidatePool.js`) saw the built-in source's nyaa search fail after
- * its retries. AutoGrab then picks nothing for the show this poll.
+ * Whether a search answer says nyaa failed after its retries (a reason, or nyaa failures listed).
  * @param {any} found
  */
 export function nyaaUnavailable (found) {

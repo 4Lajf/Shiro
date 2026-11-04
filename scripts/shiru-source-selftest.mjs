@@ -5,8 +5,7 @@ import assert from 'node:assert/strict'
 import { SEASONAL } from '../common/modules/bridge.js'
 import { connectReleaseIndex } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { fallbackNyaaQuery, sameEpisodeRows, shiruSourceEnabled, shiruSourceItems, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
-import { extensionPoolRow, searchCandidatePool, pastNyaaFreshWindow, NYAA_FRESH_WINDOW_MS } from '../common/modules/seasonal/grab/candidatePool.js'
-import { NYAA_UNAVAILABLE_REASON } from '../common/modules/seasonal/grab/nyaaRetry.js'
+import { extensionPoolRow, searchCandidatePool } from '../common/modules/seasonal/grab/candidatePool.js'
 import { createNyaaExistenceChecker, INDEX_EXISTENCE_MAX_AGE_S } from '../common/modules/seasonal/grab/nyaaExistence.js'
 import { ensureSeasonalSettings } from '../common/modules/seasonal/settings.js'
 import { settings } from '@/modules/settings.js'
@@ -278,19 +277,20 @@ try {
     }
   })
 
-  await ok('AutoGrab: a fresh episode whose fallback could not ask nyaa waits for the next poll; an older one takes Anime Tosho\'s rows', async () => {
+  await ok('AutoGrab: a source that failed is noted and counts as no rows; the pick never waits for it (owner 2026-11-01)', async () => {
     const failed = { items: [nyaaRow('[AT] Show - 05', 'e')], via: 'fallback', indexStatus: 'outage', failures: [{ host: 'nyaa', role: 'fallback', error: 'HTTP 503' }], toshoRows: 1 }
     const now = Date.parse('2026-11-02T12:00:00Z')
-    const sources = { own: async () => failed, installed: async () => [], ownEnabled: () => true }
-    const fresh = await searchCandidatePool({ ...T, airedAt: now - 3_600_000 }, { groups: [] }, { sources, now })
-    assert.equal(fresh.reason, NYAA_UNAVAILABLE_REASON)
-    assert.equal(fresh.ok, false)
-    assert.equal(pastNyaaFreshWindow({ airedAt: now - NYAA_FRESH_WINDOW_MS }, now), true)
-    const older = await searchCandidatePool({ ...T, airedAt: now - NYAA_FRESH_WINDOW_MS - 1 }, { groups: [] }, { sources, now })
-    assert.notEqual(older.reason, NYAA_UNAVAILABLE_REASON, 'past the fresh window the pick is not held back')
+    const sources = { own: async () => failed, ownEnabled: () => true }
+    // A fresh episode as much as an older one: the pool is picked from what answered, and the outage is kept for the log.
+    for (const airedAt of [now - 3_600_000, now - 72 * 3_600_000]) {
+      const found = await searchCandidatePool({ ...T, airedAt }, { groups: [] }, { sources, now })
+      assert.equal(found.reason === 'nyaa_unavailable', false, 'never deferred')
+      assert.deepEqual(found.outages, [{ host: 'nyaa', role: 'fallback', error: 'HTTP 503' }])
+      assert.deepEqual(found.items.map((r) => r.infoHash[0]), ['e'], 'the rows that answered stay in the pool')
+    }
     // Turned off: only the installed extensions are asked.
     let asked = 0
-    const off = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => { asked++; return failed }, installed: async () => [], ownEnabled: () => false }, now })
+    const off = await searchCandidatePool(T, { groups: [] }, { sources: { own: async () => { asked++; return failed }, ownEnabled: () => false }, now })
     assert.equal(asked, 0)
     assert.deepEqual(off.items, [])
     assert.equal(off.debug.shiru.off, true)
