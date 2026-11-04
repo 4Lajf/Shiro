@@ -777,9 +777,9 @@
       {/if}
       <div class='font-size-22 font-weight-bold text-nowrap d-flex align-items-center' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
         {#if type === 'error'}
-          {result.source?.name || '—'}
+          {result.source?.name || '–'}
         {:else}
-          {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '—' : result.parseObject.release_group}
+          {isWeakReleaseGroup(result.parseObject?.release_group, result.title || result.parseObject?.file_name) ? '–' : result.parseObject.release_group}
         {/if}
         {#if countdown > -1}
           <div class='ml-10'>[{countdown}]</div>
@@ -842,7 +842,8 @@
           {#if packSize?.perEpisode}
             <div class='text-light d-flex align-items-center text-nowrap' title='Whole pack: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
-            <div class='text-light d-flex align-items-center text-nowrap'>{fastPrettyBytes(result.size)}</div>
+            <!-- A size nobody stated is a dash, never "0 B" (owner: unknown values show "–"). -->
+            <div class='text-light d-flex align-items-center text-nowrap'>{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
           {/if}
           {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>

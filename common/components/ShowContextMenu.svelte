@@ -104,6 +104,14 @@
     menuOpen = false
   }
 
+  /** Esc closes the menu, as the release card's menu does (owner 2026-11-01: "the context meni doesnt close on ESC"). */
+  function onWindowKey (/** @type {KeyboardEvent} */ e) {
+    if (menuOpen && e.key === 'Escape') {
+      e.stopPropagation()
+      close()
+    }
+  }
+
   /** Episode to search / grab / watch for this card. */
   function targetEpisode () {
     if (grabTargetEp != null) return grabTargetEp
@@ -209,6 +217,7 @@
   }
 </script>
 
+<svelte:window on:keydown={onWindowKey} />
 {#if menuOpen}
   <div class='menu-layer' bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>

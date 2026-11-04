@@ -1209,7 +1209,8 @@
         </span>
       </div>
     {/if}
-    {#if privateNote && $results?.resolved}
+    <!-- AutoGrab's own record of private copies; the index's private rows have their own tab, so the note gives way to it. -->
+    {#if privateNote && $results?.resolved && !lookupPrivate?.length}
       <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' title={privateCopies.map((r) => r.name).filter(Boolean).join('\n')}>
         <Lock size='1.6rem' class='mr-10 flex-shrink-0' />
         <span class='text-truncate'>
@@ -1371,7 +1372,7 @@
         {#if releasePageUrl(mirrorFor)}
           <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
             <ExternalLink size='1.5rem' class='mr-5' />
-            Open release page
+            Open listing page
           </button>
         {/if}
         <button type='button' class='btn btn-secondary' use:click={() => { mirrorFor = null }}>Close</button>

@@ -450,7 +450,7 @@ export function modalPackSpan (row, media = {}) {
 }
 
 /**
- * The release's own listing page, for "Open release page" (owner C12). Any http(s) page the
+ * The release's own listing page, for "Open listing page" (owner C12). Any http(s) page the
  * row carries, most informative first: AnimeTosho (it lists the mirrors), then the nyaa
  * listing, then the feed's guid when that is a page.
  * @param {any} row

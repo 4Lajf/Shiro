@@ -324,7 +324,7 @@ export async function judgeModalResults (sourceItems, target, settings, opts = {
       // modal comparator's size term divide by these, as AutoGrab's do.
       episodesCovered: row.episodesCovered,
       sizeIsPerFile: !!item.sizeIsPerFile,
-      // The listing page for "Open release page" (releasePageUrl reads these).
+      // The listing page for "Open listing page" (releasePageUrl reads these).
       nyaaUrl: item.nyaaUrl,
       guid: /^https?:\/\//i.test(String(item.guid || '')) ? item.guid : undefined,
       qualityScore,
