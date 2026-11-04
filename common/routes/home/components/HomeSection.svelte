@@ -108,7 +108,11 @@
 </span>
 <div class='position-relative' class:isRSS={opts.isRSS}>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery {!opts.isRSS ? `pl-15 pl-sm-10 pl-md-0` : ``}' class:pt-10={!opts.isRSS && $settings.cards === `full`} use:dragScroll use:trackSectionWidth bind:this={scrollContainer}>
-    <Card card={($preview || fakecards)[0]} variables={{...opts.variables, section: true}} />
+    <!-- A section whose list came back empty (the server's feed before its first release) shows no card: an undefined card
+         stopped the whole app from mounting. -->
+    {#if ($preview || fakecards)[0]}
+      <Card card={($preview || fakecards)[0]} variables={{...opts.variables, section: true}} />
+    {/if}
     {#if sectionVisible}
       {#each ($preview || fakecards).slice(1, visibleLength || previewLength) as card}
         <Card {card} variables={{...opts.variables, section: true}} />
