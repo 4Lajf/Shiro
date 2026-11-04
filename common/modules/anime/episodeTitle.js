@@ -22,7 +22,8 @@ const STREAMING_TITLE = /^Episode\s+(\d+(?:\.\d+)?)\s*[-–:]\s*(.+)$/i
  */
 export function usableEpisodeTitle (text) {
   if (typeof text !== 'string') return null
-  const title = text.replace(/\s+/g, ' ').trim()
+  // A dangling separator ("Episode 3 - " once its title is dropped, coordinator ruling 2026-11-04) is never shown.
+  const title = text.replace(/\s+/g, ' ').trim().replace(/\s*[-–:|]+$/, '').trim()
   if (!title || PLACEHOLDER_TITLE.test(title) || UNKNOWN_TITLE.test(title)) return null
   return title
 }

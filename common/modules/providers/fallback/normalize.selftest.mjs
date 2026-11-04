@@ -155,6 +155,16 @@ assert.deepEqual(airing.streamingEpisodes, [{ title: 'Episode 1 - ', thumbnail: 
   const { streamingEpisodeTitle } = await import('../../anime/episodeTitle.js')
   assert.equal(streamingEpisodeTitle(airing, 1), null, 'no title reaches the episode title')
   assert.ok(/Episode (\d+) - (.*)/.test(airing.streamingEpisodes[0].title), 'EpisodeList still finds the thumbnail')
+  // What a surface renders for any episode of the outage media never ends in a dangling separator (coordinator 2026-11-04).
+  const { episodeTitle, usableEpisodeTitle } = await import('../../anime/episodeTitle.js')
+  for (const episode of [0, 1, 2, 3]) {
+    const shown = episodeTitle({ media: airing, episode })
+    assert.ok(shown === null || !/\s[-–:|]\s*$/.test(shown), `episode ${episode}: ${shown}`)
+  }
+  assert.equal(usableEpisodeTitle('Episode 3 - '), null)
+  assert.equal(usableEpisodeTitle('The Journey - '), 'The Journey')
+  assert.equal(usableEpisodeTitle(' - '), null)
+  assert.equal(usableEpisodeTitle('Re:Zero'), 'Re:Zero', 'a separator inside a title stays')
 }
 
 // A finished show must never claim a next episode, or getMediaMaxEp over-counts.
