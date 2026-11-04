@@ -9,11 +9,12 @@
   let resolvedImages = []
   let failed = false
   let loading = false
-  // The cover colour is a placeholder while the image loads. Once the real image paints it is dropped: under a hover zoom the
-  // scaled image's edge let it show through as a thin outline (owner 2026-11-04, Seasonal poster at a narrow window).
+  // A caller that passes `color` gets the app's skeleton while the image loads: the pulsing gray of every other skeleton, never the
+  // show's cover colour (owner 2026-11-04). Once the real image paints it is dropped: under a hover zoom the scaled image's edge
+  // let it show through as a thin outline (owner 2026-11-04, Seasonal poster at a narrow window).
   let painted = false
   // Callers pass a fresh array literal on every render (`images={[a, b]}`): starting over only when the list itself changes keeps a
-  // poster from dropping back to the placeholder (and its colour) each time its card re-renders. A list holding functions or
+  // poster from dropping back to the skeleton each time its card re-renders. A list holding functions or
   // promises cannot be compared, so it starts over as before.
   let listKey = null
   let filteredImages = []
@@ -53,13 +54,13 @@
   function validate(event) {
     const image = event.target
     if (/ytimg\.com|youtube\.com|youtube-nocookie\.com|youtu\.be/i.test(image.currentSrc || image.src) && image.naturalWidth === 120 && image.naturalHeight === 90) return handleError()
-    // The 1x1 loading placeholder fires load too; only a real image ends the cover colour.
+    // The 1x1 loading placeholder fires load too; only a real image ends the skeleton.
     if (!String(image.currentSrc || image.src).startsWith('data:')) painted = true
   }
 </script>
 <img
-    class={($$restProps.class ? $$restProps.class.split(' ').filter(_class => (_class !== 'cover-rotated' && _class !== 'cr-380' && _class !== 'cr-400') || !resolvedImages[index]?.includes('404')).join(' ') : '') + (color && !painted ? ' cover-color' : '')}
-    style={(color && !painted ? `--color: ${color};` : '') + (style ? `${style}` : '')}
+    class={($$restProps.class ? $$restProps.class.split(' ').filter(_class => (_class !== 'cover-rotated' && _class !== 'cr-380' && _class !== 'cr-400') || !resolvedImages[index]?.includes('404')).join(' ') : '') + (color && !painted ? ' skeleton-img' : '')}
+    style={style || null}
     class:d-none={hidden || failed}
     on:error={handleError}
     on:load={validate}
