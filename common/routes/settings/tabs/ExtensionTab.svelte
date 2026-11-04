@@ -223,7 +223,7 @@
             {@const extensionName = `${(extension?.name || extension?.id).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
             <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' style='border-color: {stringToHex(extension?.locale || [extension?.update].flat()[0])} !important' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={enabled && isInactive}>
               {#if enabled && isInactive}
-                <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Failed to load – retry' use:click={() => validateExtension(key)}>
+                <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} title='Failed to load – retry' use:click={() => validateExtension(key)}>
                   <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-color)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
                 </button>
               {:else if enabled && !isActive}
@@ -244,10 +244,10 @@
                     </div>
                     <div class='d-flex ml-auto pl-10 align-items-center gap-10 h-20'>
                       {#if extension?.settings?.length}
-                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} data-toggle='tooltip' data-placement='top' data-title='Configure Extension Settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
+                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} title='Settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
                       {/if}
                       {#if extension?.deprecated}
-                        <div class='d-flex align-items-center' data-toggle='tooltip' data-placement='top' data-title='This extension is deprecated and no longer maintained' style='color: var(--warning-color)'><CircleAlert size='2rem'/></div>
+                        <div class='d-flex align-items-center' title='No longer maintained' style='color: var(--warning-color)'><CircleAlert size='2rem'/></div>
                       {/if}
                       {#if settings.extensionsNew[key]}
                         <div class='custom-switch fit-content'>
@@ -283,8 +283,8 @@
               <div class='d-flex flex-wrap align-items-end'>
                 <span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{extension?.version}</span>
                 {#if extension?.type}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{capitalize(extension?.type)}</span>{/if}
-                {#if extension?.speed}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16' data-toggle='tooltip' data-placement='top' data-title='How quickly query results are received'>{capitalize(extension?.speed)}</span>{/if}
-                {#if extension?.accuracy}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'  data-toggle='tooltip' data-placement='top' data-title='How accurate the query results are'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
+                {#if extension?.speed}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16' title='Speed'>{capitalize(extension?.speed)}</span>{/if}
+                {#if extension?.accuracy}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'  title='Accuracy'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
                 {#if extension?.nsfw} <div class='d-flex align-items-center' title='Query results include adult content'><Adult class='mt-10' size='2.2rem' /></div>{/if}
               </div>
               {#if extension?.settings?.length && viewSettings[key]}

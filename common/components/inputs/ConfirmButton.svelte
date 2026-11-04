@@ -15,8 +15,6 @@
   export let actionClass = ''
   export let timeout = 5_000
   export let disabled = false
-  export let dataToggle = ''
-  export let dataPlacement = ''
   export let dataTitle = ''
   export let title = ''
 
@@ -69,7 +67,7 @@
 </script>
 
 <div class='d-contents'>
-  <button type='button' class='{$$restProps.class} {primaryClass} animate' class:hidden={timeoutId !== null} data-toggle={timeoutId === null && dataToggle || ''} data-placement={timeoutId === null && dataPlacement || ''} {title} data-title={timeoutId === null && dataTitle || ''} {disabled} use:click={() => confirm()}>
+  <button type='button' class='{$$restProps.class} {primaryClass} animate' class:hidden={timeoutId !== null} title={title || (timeoutId === null && dataTitle) || undefined} {disabled} use:click={() => confirm()}>
     <slot />
   </button>
 </div>

@@ -181,7 +181,7 @@
           </div>
           <div class="d-flex align-items-center day-header-right">
             {#if !autoOn}
-              <span class="status-chip muted" title="Enable AutoGrab in Settings → Seasonal">AutoGrab off</span>
+              <span class="status-chip muted">AutoGrab off</span>
             {:else if $grabMeta.quiet}
               <span class="status-chip muted">Quiet hours</span>
             {:else if grabBusy}

@@ -586,10 +586,10 @@
                 {/if}
               {/if}
               {#if grabEvent.title}
-                <div class="grab-hover-file text-muted" title={grabEvent.title}>{grabEvent.title}</div>
+                <div class="grab-hover-file text-muted">{grabEvent.title}</div>
               {/if}
               {#if grabReason?.detailMessage && showFailActions}
-                <div class="grab-hover-meta text-muted" title={grabReason.detailMessage}>{grabReason.detailMessage}</div>
+                <div class="grab-hover-meta text-muted">{grabReason.detailMessage}</div>
               {/if}
               {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
                 <div class="grab-hover-meta text-muted d-flex align-items-center">

@@ -1149,7 +1149,7 @@
             </button>
           </div>
         {/if}
-        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Refresh Search Results'>
+        <div class='d-flex align-items-center mr-5' title='Refresh'>
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
         </div>
         <div class='d-flex align-items-center position-relative'>

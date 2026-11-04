@@ -914,38 +914,6 @@ img[src=''], img[src=' '] {
   background-color: var(--dm-button-secondary-bg-color-hover) !important;
 }
 
-/* Dark-mode tooltips: match app surfaces (Quartermoon dm-* vars + slightly elevated fill). */
-.dark-mode [data-toggle="tooltip"]::before {
-  color: var(--dm-tooltip-text-color, #e8e8ea);
-  background-color: var(--dark-color-very-light, #222327);
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 0.4rem 1.2rem rgba(0, 0, 0, 0.45);
-}
-
-@media (hover: none), (pointer: coarse) {
-  [data-toggle="tooltip"]:focus::before {
-    visibility: visible !important;
-    opacity: 1 !important;
-    transition: opacity 0.2s !important;
-  }
-  [data-toggle="tooltip"]:hover::before {
-    visibility: hidden;
-    opacity: 0;
-  }
-}
-@media (hover: hover) and (pointer: fine) {
-  [data-toggle="tooltip"]:focus-visible::before {
-    visibility: visible !important;
-    opacity: 1 !important;
-    transition: opacity 0.2s !important;
-  }
-  [data-toggle="tooltip"]:focus::before {
-    visibility: visible;
-    opacity: 0;
-    transition: opacity 0.2s;
-  }
-}
-
 .modal-soft-ellipse {
   background: radial-gradient(ellipse at center, transparent 0%, hsla(var(--black-color-hsl), 0.85) 100%), hsla(var(--black-color-hsl), 0.65) !important;
   backdrop-filter: blur(8px) !important;

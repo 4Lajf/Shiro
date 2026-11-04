@@ -68,7 +68,7 @@
     toast('Opened in your browser', { duration: 3_000 })
   }
 </script>
-<button class='btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0 mr-10' class:d-flex={sources.length} data-toggle='tooltip' data-placement='top' data-target-breakpoint='md' data-title='Videos' use:click={() => modal.toggle(modal.TRAILER)}>
+<button class='btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0 mr-10' class:d-flex={sources.length} title='Videos' use:click={() => modal.toggle(modal.TRAILER)}>
   <TvMinimalPlay size='1.7rem' />
 </button>
 <SoftModal class='pointer-events-none w-full scrollbar-none align-items-center mb-30' css={`top-0 left-0 position-fixed`} bind:showModal={$modal[modal.TRAILER]} shouldRender={true} {close} id={modal.TRAILER}>
