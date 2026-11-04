@@ -32,6 +32,13 @@ assert.equal(episodeTitle({ media, episode: 4, mal: { episode_id: 4, title: 'The
 assert.equal(episodeTitle({ media, episode: 4, mal: [] }), null, 'an empty row')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Arashi' } }, episode: 4, mal: { title: 'The Storm' } }), 'The Storm')
 
+// The index server's precomputed title is shown first; without English it falls back to the others' English before its Japanese.
+assert.equal(episodeTitle({ index: { text: 'From the Server', ja: null }, row: { title: { en: 'Arrival (ani.zip)' } }, media, episode: 1 }), 'From the Server')
+assert.equal(episodeTitle({ index: { text: null, ja: '嵐' }, row: { title: { en: 'The Storm' } }, episode: 4 }), 'The Storm')
+assert.equal(episodeTitle({ index: { text: null, ja: '嵐' }, episode: 4 }), '嵐')
+assert.equal(episodeTitle({ index: { text: 'Episode 4', ja: null }, row: { title: { en: 'The Storm' } }, episode: 4 }), 'The Storm', 'a placeholder from the server is no title')
+assert.equal(episodeTitle({ index: null, row: { title: { en: 'The Storm' } }, episode: 4 }), 'The Storm')
+
 // Streaming lists running past the entry's count belong to another cour: not this entry's titles.
 assert.equal(streamingEpisodeTitle({ episodes: 12, streamingEpisodes: [{ title: 'Episode 1 - A' }, { title: 'Episode 13 - B' }] }, 1), null)
 assert.equal(streamingEpisodeTitle({ episodes: null, streamingEpisodes: [{ title: 'Episode 13 - B' }] }, 13), 'B')
@@ -76,6 +83,12 @@ assert.equal(episodeTitle(), null)
   }
   walk(commonDir)
   assert.deepEqual(offenders, [], 'the app fetches per-episode titles from Jikan')
+  // Cards read the server's titles already in hand only: a page of cards never asks one show file per card.
+  for (const card of ['components/cards/EpisodeCard.svelte', 'components/cards/EpisodePreviewCard.svelte']) {
+    const text = readFileSync(join(commonDir, card), 'utf8')
+    assert.match(text, /servedEpisodeTitles\(media\?\.id\)/, card)
+    assert.doesNotMatch(text, /loadServedEpisodeTitles|loadEpisodeTitles/, card)
+  }
 }
 
 console.log('episodeTitle.selftest: ok')

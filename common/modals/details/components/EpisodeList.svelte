@@ -48,6 +48,7 @@
   import { getHash } from '@/modules/anime/animehash.js'
   import { getAniMappings, hasZeroEpisode, durationMap } from '@/modules/anime/anime.js'
   import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
+  import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -92,14 +93,17 @@
   }
 
   let requestId = 0
-  // Episode titles, filler and recap marks are precomputed on the index server; the app never asks a title source per episode
-  // (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests").
+  // Episode titles are precomputed on the index server (its show file, read once); the app never asks a title source per
+  // episode (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests").
+  /** The credit line of each source whose titles the list shows (the file's `titleCredits`). */
+  let titleCredits = []
   async function load () {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
 
-    const mappings = await getAniMappings(id) || {}
+    const [mappings, served] = await Promise.all([getAniMappings(id).then((m) => m || {}), loadServedEpisodeTitles(id)])
     if (cancelled()) return null
+    titleCredits = served?.credits || []
     const { episodes, specialCount, episodeCount: newEpisodeCount } = mappings
     const getEpisode = (episode) => {
       const keys = Object.keys(episodes || {})
@@ -158,7 +162,7 @@
       const needsValidation = !(!specialCount || (media.episodes && media.episodes === newEpisodeCount && episodes && getEpisode(Number(episode))))
       const { image, summary, overview, rating, title: newTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
-      const title = episode === 0 ? oldTitle : episodeTitle({ row: { title: newTitle }, media, episode }) || pickEpisodeTitle([oldTitle])
+      const title = episode === 0 ? oldTitle : episodeTitle({ index: served?.titles?.[episode], row: { title: newTitle }, media, episode }) || pickEpisodeTitle([oldTitle])
       lastDuration = length || duration || lastDuration
 
       // fix any weird dates when maintainers are lazy.
@@ -396,6 +400,9 @@
           {/if}
         {/await}
       {/each}
+      {#if titleCredits.length && currentEpisodes.length === episodeList.length}
+        <div class='px-20 pb-20 font-size-12 text-muted'>Episode titles: {titleCredits.join(' · ')}</div>
+      {/if}
     {/if}
   {/await}
 </div>

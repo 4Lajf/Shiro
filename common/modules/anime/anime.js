@@ -10,6 +10,7 @@ import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
+import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { COMMON, ELECTRON } from '@/modules/bridge.js'
@@ -772,8 +773,8 @@ export async function getEpisodeMetadataForMedia (media) {
 }
 
 /**
- * The episode's display title (`episodeTitle`): ani.zip's row as AniList numbers the entry, then AniList's streaming episodes.
- * Null when neither names it.
+ * The episode's display title (`episodeTitle`): the index server's precomputed title, then ani.zip's row as AniList numbers the
+ * entry, then AniList's streaming episodes. Null when none names it.
  * @param {any} media
  * @param {number | string} episode
  * @returns {Promise<string | null>}
@@ -784,7 +785,8 @@ export async function getEpisodeTitle (media, episode) {
   try {
     rows = aniListEpisodeRows(media, await getEpisodeMetadataForMedia(media))
   } catch {}
-  return episodeTitle({ row: rows?.[episode], media, episode })
+  const served = await loadServedEpisodeTitles(media.id)
+  return episodeTitle({ index: served?.titles?.[episode], row: rows?.[episode], media, episode })
 }
 
 // function kitsuToAniEpisodes(data) {

@@ -275,4 +275,69 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.match(source, /if \(rows\.length\) \{/, 'rows from the index end the search')
 }
 
+// 8. Episode titles are the server's (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests"):
+// kept from the show file the search reads, read once per show for a surface that needs them, merged from a poll file.
+{
+  let now = Date.parse('2026-11-01T12:00:00Z')
+  const titled = {
+    work: { title: 'Show' },
+    titleCredits: ['AniList (anilist.co)', 'Wikipedia (en.wikipedia.org), CC BY-SA 4.0'],
+    episodes: {
+      4: { count: 0, releases: [], title: { text: 'The Storm', source: 'wikipedia', ja: '嵐', jaSource: 'anizip' } },
+      5: { count: 2, releases: answer.releases, title: { text: 'Arrival', source: 'anilist' } },
+      6: { count: 0, releases: [] }
+    }
+  }
+  const idx = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: titled } })
+  const client = createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, now: () => now, schedule: () => {} })
+  assert.equal(client.episodeTitles(70), null, 'nothing in hand before any read, and no request for it')
+  assert.equal(idx.calls.length, 0)
+  const [a, b] = await Promise.all([client.loadEpisodeTitles(70), client.loadEpisodeTitles('70')])
+  assert.equal(idx.calls.length, 1, 'two surfaces at once share one read')
+  assert.deepEqual(a, b)
+  assert.deepEqual(a.titles, { 4: { text: 'The Storm', ja: '嵐' }, 5: { text: 'Arrival', ja: null } })
+  assert.deepEqual(a.credits, titled.titleCredits)
+  assert.equal(client.status(T), 'ok', 'the titles read also answers the release search')
+  await client.prefetch(T)
+  assert.equal(idx.calls.length, 1)
+  assert.deepEqual(client.episodeTitles(70).titles[5], { text: 'Arrival', ja: null })
+  // The release search's own read keeps them too.
+  const idx2 = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: titled } })
+  const client2 = createReleaseIndexClient({ base: 'http://index.test', fetch: idx2.fetch, now: () => now, schedule: () => {} })
+  await client2.prefetch(T)
+  assert.equal((await client2.loadEpisodeTitles(70)).titles[4].text, 'The Storm')
+  assert.equal(idx2.calls.length, 1)
+  // A show the index does not serve: no titles, one read, not repeated within the TTL.
+  const missing = await client.loadEpisodeTitles(99)
+  assert.deepEqual(missing, { at: now, titles: {}, credits: [] })
+  await client.loadEpisodeTitles(99)
+  assert.equal(idx.calls.length, 2)
+  // An unreachable index: null, and the next surface asks again.
+  const down = createReleaseIndexClient({ base: 'http://index.test', fetch: fakeIndex({ '/anime/anilist/70.json': 'throw' }).fetch, schedule: () => {} })
+  assert.equal(await down.loadEpisodeTitles(70), null)
+  assert.equal(await down.loadEpisodeTitles('x'), null, 'no id, no request')
+  // A queued episode's poll file listing that episode alone adds to the titles in hand.
+  const timers = []
+  const idx3 = fakeIndex({
+    '/anime/anilist/70.json': { status: 200, body: titled },
+    '/requests': { status: 202, body: { retryAfterSeconds: 5, poll: '/anime/anilist/70.json?episode=7' } }
+  })
+  const poll = { titleCredits: ['Bangumi (bgm.tv)'], episodes: { 7: { count: 0, releases: [], title: { text: null, source: null, ja: '七', jaSource: 'bangumi' } } } }
+  const pollFetch = async (url, init) => new URL(url).search === '?episode=7' ? new Response(JSON.stringify(poll), { status: 200 }) : idx3.fetch(url, init)
+  const client4 = createReleaseIndexClient({ base: 'http://index.test', fetch: pollFetch, now: () => now, schedule: (fn) => timers.push(fn) })
+  await client4.prefetch({ anilistId: 70, nextEpisode: 7 })
+  await settle()
+  for (const fn of timers.splice(0)) fn()
+  await settle(); await settle()
+  const merged = client4.episodeTitles(70)
+  assert.deepEqual(Object.keys(merged.titles).sort(), ['4', '5', '7'], 'the poll file adds episode 7, keeping 4 and 5')
+  assert.deepEqual(merged.titles[7], { text: null, ja: '七' })
+  assert.deepEqual(merged.credits, [...titled.titleCredits, 'Bangumi (bgm.tv)'])
+  // Past the TTL the titles are not used; the next load reads the file again.
+  now += 11 * 60 * 1000
+  assert.equal(client.episodeTitles(70), null)
+  await client.loadEpisodeTitles(70)
+  assert.equal(idx.calls.length, 3)
+}
+
 console.log('release-index-client selftest: ok')

@@ -7,6 +7,7 @@
 <script>
   import { statusColorMap, formatMap } from '@/modules/anime/anime.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
+  import { servedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import { episodesList } from '@/modules/episodes.js'
   import { click } from '@/modules/lib/click.js'
   import { getHash } from '@/modules/anime/animehash.js'
@@ -31,7 +32,8 @@
   const watched = media?.mediaListEntry?.status === 'COMPLETED'
   const completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   const progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
-  const ep_title = episodeTitle({ row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null })
+  // The server's title only when its show file is already in hand: a page of cards never asks one file per show.
+  const ep_title = episodeTitle({ index: isValidNumber(data?.episode) ? servedEpisodeTitles(media?.id)?.titles?.[Number(data.episode)] : null, row: data.episodeData, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null })
   let hide = true
   let animating = true
 

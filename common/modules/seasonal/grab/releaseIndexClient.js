@@ -76,15 +76,35 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     queued.delete(`${id}:${n}`)
   }
 
-  /** Keep every episode an id file lists; the episode numbers kept. @param {string} id @param {any} body */
+  /**
+   * By AniList id: the episode titles its file serves (`episodes[n].title`: `{ text, source, ja?, jaSource? }`, the server's
+   * precomputed display titles, owner 2026-11-04) and the file's `titleCredits` (one credit line per source shown).
+   * @type {Map<string, { at: number, titles: Record<string, { text: string | null, ja: string | null }>, credits: string[] }>}
+   */
+  const titleFiles = new Map()
+
+  /** Keep every episode an id file lists, and its episode titles; the episode numbers kept. @param {string} id @param {any} body */
   function storeIdFile (id, body) {
     const kept = new Set()
+    /** @type {Record<string, { text: string | null, ja: string | null }>} */
+    const titles = {}
     for (const [n, e] of Object.entries(body?.episodes || {})) {
       storeEpisode(id, n, e)
       kept.add(n)
+      const t = e?.title
+      if (t && (typeof t.text === 'string' || typeof t.ja === 'string')) {
+        titles[n] = { text: typeof t.text === 'string' ? t.text : null, ja: typeof t.ja === 'string' ? t.ja : null }
+      }
     }
+    // A queued episode's poll file may list that episode alone: its titles join the ones in hand.
+    const had = freshTitles(id)
+    const credits = Array.isArray(body?.titleCredits) ? body.titleCredits.filter((c) => typeof c === 'string' && c) : []
+    titleFiles.set(id, { at: now(), titles: { ...(had?.titles || {}), ...titles }, credits: [...new Set([...(had?.credits || []), ...credits])] })
     return kept
   }
+
+  /** The id's served titles in hand now (fresh), or null. @param {string} id */
+  const freshTitles = (id) => { const t = titleFiles.get(id); return t && now() - t.at < ttlMs ? t : null }
 
   /**
    * Ask the index server to judge an episode its file does not list (`POST /requests`, docs/coolify.md in the index repo):
@@ -168,6 +188,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       try {
         // null: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
         const body = await readIdFile(id, controller.signal)
+        if (!body) titleFiles.set(id, { at: now(), titles: {}, credits: [] })
         const listed = body ? storeIdFile(id, body).has(ep) : false
         if (!listed) {
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
@@ -191,9 +212,51 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /** The releases of the target's episode in hand now (none while pending or after an outage). */
   const releases = (target) => { const key = keyOf(target); return (key && fresh(key)?.releases) || [] }
 
+  /** @type {Map<string, Promise<any>>} by AniList id: a titles-only read of the id file */
+  const titleReads = new Map()
+
   return {
     prefetch,
     releases,
+    /**
+     * The show's served episode titles in hand now, without a request: `{ titles: { [episode]: { text, ja } }, credits }`, or
+     * null. Surfaces that show many shows at once (cards) read only this.
+     * @param {number | string} anilistId
+     */
+    episodeTitles: (anilistId) => freshTitles(String(anilistId)),
+    /**
+     * The show's served episode titles, reading its id file (one request per show, shared with the release search's) when none
+     * are in hand. Null when the index cannot be reached; never rejects.
+     * @param {number | string} anilistId
+     */
+    async loadEpisodeTitles (anilistId) {
+      const id = String(anilistId)
+      if (!/^\d+$/.test(id)) return null
+      const have = freshTitles(id)
+      if (have) return have
+      if (inFlight.has(id)) {
+        await inFlight.get(id)
+        return freshTitles(id)
+      }
+      if (!titleReads.has(id)) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), timeoutMs)
+        titleReads.set(id, (async () => {
+          try {
+            const body = await readIdFile(id, controller.signal)
+            if (body) storeIdFile(id, body)
+            else titleFiles.set(id, { at: now(), titles: {}, credits: [] })
+          } catch {
+            // No titles this time; the next surface asks again.
+          } finally {
+            clearTimeout(timer)
+            titleReads.delete(id)
+          }
+        })())
+      }
+      await titleReads.get(id)
+      return freshTitles(id)
+    },
     /** `releaseIndexSearch.js` rows: what the search's name stage and the walk read, plus the index's checks of the release. */
     rows: (target) => releases(target).map((r) => ({
       btih: r.btih,
