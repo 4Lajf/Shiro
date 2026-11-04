@@ -128,9 +128,10 @@ try {
     assert.equal(trackerDomain('udp://user:pw@tracker.example.co.uk:80/announce'), 'example.co.uk')
     assert.equal(trackerDomain('not a host'), '')
     const live = { btih: hex('1'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }
-    const priv = { btih: hex('6'), name: '[Kametsu] Show - 05 (BD 1080p)', size: 900, tracker: 'https://tracker.bakabt.me:2710/announce?passkey=SECRET' }
-    const noTracker = { btih: hex('7'), name: '[X] Show - 05', size: 1 }
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [live], privatelyAvailable: [priv, noTracker] } } } } })
+    // The served shape (index master src/live/answer-detail.mjs privateRow, under episodes[n].answer).
+    const priv = { key: `private:${hex('6')}`, hash: hex('6'), title: '[Kametsu] Show - 05 (BD 1080p)', size: 900, trackerHosts: ['tracker.bakabt.me'], private: true }
+    const noTracker = { key: `private:${hex('7')}`, hash: hex('7'), title: '[X] Show - 05', size: 1, trackerHosts: [], private: true }
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [live], answer: { privatelyAvailable: [priv, noTracker] } } } } } })
     const got = await shiruSourceItems(T)
     assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'never a candidate')
     const rows = await judgeModalResults([], { ...T, title: 'Show' }, { ...DEFAULT_SEASONAL }, {})

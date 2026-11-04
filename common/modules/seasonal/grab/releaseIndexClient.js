@@ -69,9 +69,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   /** Keep one episode's answer. @param {string} id @param {string} n @param {any} e */
   function storeEpisode (id, n, e) {
+    // Stale rows are the episode's own (`episodes[n].possiblyInaccurate`); private-tracker-only rows are the pipeline answer's
+    // (`episodes[n].answer.privatelyAvailable`, src/live/answer-detail.mjs privateRow on index master).
     answers.set(`${id}:${n}`, { at: now(), releases: Array.isArray(e?.releases) ? e.releases : [],
       possiblyInaccurate: Array.isArray(e?.possiblyInaccurate) ? e.possiblyInaccurate : [],
-      privatelyAvailable: Array.isArray(e?.privatelyAvailable) ? e.privatelyAvailable : [] })
+      privatelyAvailable: Array.isArray(e?.answer?.privatelyAvailable) ? e.answer.privatelyAvailable : [] })
     failed.delete(`${id}:${n}`)
     queued.delete(`${id}:${n}`)
   }
@@ -291,7 +293,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     privateRows: (target) => {
       const key = keyOf(target)
       return ((key && fresh(key)?.privatelyAvailable) || [])
-        .map((r) => ({ btih: r?.btih, name: r?.name, size: r?.size ?? null, tracker: r?.tracker ?? r?.domain ?? null, uploaded: r?.uploaded ?? null }))
+        // The served PrivateRow: `hash`, `title`, `size`, `trackerHosts` (hosts only, never an announce URL). It states no upload date.
+        .map((r) => ({ btih: r?.hash, name: r?.title, size: r?.size ?? null, tracker: Array.isArray(r?.trackerHosts) ? r.trackerHosts[0] ?? null : null, uploaded: null }))
     },
     staleRows: (target) => {
       const key = keyOf(target)
