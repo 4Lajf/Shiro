@@ -1,6 +1,6 @@
 /**
  * The web search holds no ranking, identity or view logic of its own (owner 2026-11-02: "no drift - used from the same codebase";
- * "the end goal is to have shared code that the shiru app can use and the website can use"). web/ is the page shell and adapters.
+ * "the end goal is to have shared code that the shiru app can use and the website can use"). web/ is the page shell.
  *
  * It builds the web page (web/webpack.config.cjs) into a scratch folder and reads webpack's module list, then checks, against the
  * shared modules (SHARED: common/modules/seasonal/grab, the modal's components, the AniList fields, the release-name cleaner):
@@ -9,7 +9,7 @@
  *   name      no bundled file outside common is named like a shared module (web/src/sortEngine.js);
  *   names     no web/src file declares a function or constant named like a shared export;
  *   lines     no web/src file holds a run of LINE_RUN consecutive code lines of a shared module;
- *   shell     web/src holds only the page shell (SHELL) and adapters (web/src/adapters/);
+ *   shell     web/src holds only the page shell (SHELL);
  *   order     no web/src file sorts, reverses or compares ladder sections: the list's order and labels are common's.
  * Fault checks first: each check is shown a planted case and must report it, or this test cannot fail.
  *
@@ -35,12 +35,10 @@ const LINE_RUN = 6
 const SHIRU_SOURCE = join(COMMON, 'modules', 'extensions', 'shiruSource.js')
 const SHARED = [GRAB, join(COMMON, 'modals', 'torrent', 'components'), join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js'),
   join(COMMON, 'modules', 'anime', 'cleanFileName.js'), SHIRU_SOURCE]
-/** What the page lists an episode with: the listing step, target, index rows, identity judging, ranking, sections, card labels. */
-const REQUIRED = ['modalSearch.js', 'modalTarget.js', 'grabTarget.js', 'episodeMapping.js', 'titleNormalize.js', 'releaseIndexClient.js',
-  'releaseIndexSearch.js', 'modalJudge.js', 'identity.js', 'resolve.js', 'filters.js', 'pick.js', 'rankCandidates.js', 'sortEngine.js',
-  'variety.js', 'knownGroup.js', 'modalCompare.js', 'modalView.js', 'modalList.js', 'modalCard.js'].map((f) => join(GRAB, f))
-  .concat([SHIRU_SOURCE, join(COMMON, 'modals', 'torrent', 'components', 'TorrentCard.svelte'), join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js')])
-/** The page shell: what web/src may hold besides adapters/. */
+/** What the page lists an episode with: the app's /rank request, its client, the modal's mapping of the answer, the AniList fields. */
+const REQUIRED = ['rankPrefs.js', 'releaseIndexClient.js', 'rankedModal.js', 'modalView.js'].map((f) => join(GRAB, f))
+  .concat([join(COMMON, 'modules', 'providers', 'anilist', 'mediaQuery.js')])
+/** The page shell: all web/src may hold. */
 const SHELL = ['main.js', 'App.svelte', 'ReleaseCard.svelte', 'pipeline.js', 'webSettings.js']
 
 const norm = (p) => resolve(p).split(sep).join('/').toLowerCase()
@@ -112,7 +110,7 @@ function findings ({ files, webSources, shared }) {
   for (const s of shared) for (let i = 0; i + LINE_RUN <= s.lines.length; i++) runs.set(s.lines.slice(i, i + LINE_RUN).join('\n'), s.file)
   for (const { path, text } of webSources) {
     const inSrc = path.startsWith('web/src/') ? path.slice('web/src/'.length) : path
-    if (!SHELL.includes(inSrc) && !inSrc.startsWith('adapters/')) out.push(`shell: ${path} is neither the page shell nor an adapter`)
+    if (!SHELL.includes(inSrc)) out.push(`shell: ${path} is not the page shell`)
     for (const m of text.matchAll(/(?:^|[\s;{(])(?:async\s+)?(?:function\s*\*?\s*|const\s+|let\s+|var\s+|class\s+)([A-Za-z_$][\w$]*)/g)) {
       const from = exported.get(m[1])
       if (from) out.push(`names: ${path} declares ${m[1]}, which ${from} exports`)
@@ -168,14 +166,14 @@ const shared = sharedModules()
 {
   const scratch = mkdtempSync(join(tmpdir(), 'shiru-web-drift-fault-'))
   try {
-    const copy = join(scratch, 'sortEngine.js')
-    writeFileSync(copy, readFileSync(join(GRAB, 'sortEngine.js'), 'utf8').replace(/\n/g, '\n  '))
-    const modalList = codeLines(readFileSync(join(GRAB, 'modalList.js'), 'utf8'))
+    const copy = join(scratch, 'rankedModal.js')
+    writeFileSync(copy, readFileSync(join(GRAB, 'rankedModal.js'), 'utf8').replace(/\n/g, '\n  '))
+    const rankPrefs = codeLines(readFileSync(join(GRAB, 'rankPrefs.js'), 'utf8'))
     const planted = findings({
-      files: [...REQUIRED.map(norm).filter((f) => !f.endsWith('/modallist.js')), norm(copy)],
+      files: [...REQUIRED.map(norm).filter((f) => !f.endsWith('/rankprefs.js')), norm(copy), norm(join(scratch, 'sortEngine.js'))],
       webSources: [
-        { path: 'web/src/pipeline.js', text: 'export function sortModalResults (rows) { return rows }' },
-        { path: 'web/src/App.svelte', text: modalList.slice(20, 20 + LINE_RUN + 2).join('\n') },
+        { path: 'web/src/pipeline.js', text: 'export function rankedModalView (rows) { return rows }' },
+        { path: 'web/src/App.svelte', text: rankPrefs.slice(10, 10 + LINE_RUN + 2).join('\n') },
         { path: 'web/src/ranking.js', text: 'export const top = (rows) => rows' },
         { path: 'web/src/ReleaseCard.svelte', text: '$: show = result.ladderSection !== "seadex"' }
       ],
@@ -195,7 +193,7 @@ const files = bundledFiles(stats)
 const fromGrab = files.filter((f) => f.startsWith(norm(GRAB) + '/'))
 const fromWeb = files.filter((f) => f.startsWith(norm(WEB_SRC) + '/'))
 console.log(`bundled files ${files.length}: ${fromGrab.length} from common/modules/seasonal/grab, ${fromWeb.length} from web/src (${fromWeb.map((f) => f.slice(norm(WEB_SRC).length + 1)).join(', ')})`)
-if (fromGrab.length < REQUIRED.length - 2) fail(`only ${fromGrab.length} grab modules bundled: the module list was not read`)
+if (fromGrab.length < 4) fail(`only ${fromGrab.length} grab modules bundled: the module list was not read`)
 for (const f of findings({ files, webSources: webSources(), shared })) fail(f)
-console.log(failed ? 'web-search drift: FAIL' : `web-search drift: ok (${shared.length} shared modules checked, ${REQUIRED.length} required in the graph, web/src = shell + adapters)`)
+console.log(failed ? 'web-search drift: FAIL' : `web-search drift: ok (${shared.length} shared modules checked, ${REQUIRED.length} required in the graph, web/src = shell)`)
 process.exit(failed ? 1 : 0)

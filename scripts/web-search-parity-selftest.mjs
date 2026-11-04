@@ -1,117 +1,104 @@
 /**
  * The web search lists an episode exactly as the app's release modal does (owner 2026-11-02: "a web version of the same search
- * engine shiru uses - no drift").
+ * engine shiru uses - no drift"; 2026-11-03 "Finder only in the API": both list what the index server's POST /rank ranks).
  *
- * For each recorded show (scripts/web-search-parity.fixture.json.gz: the release index's answer for one episode, AniList's media,
- * ani.zip's mappings, the anime-relations file), two lists are built from the same recorded answers:
- *   app  in Node, through the app's own entry points: `searchShiruTorrentResults` (torrentSearch.js: the built-in Shiru source
- *        with the app's ani.zip client, its list ledger and display title), the extension handler's `parseSourceResults`, and
- *        TorrentResults.svelte's sort (`sortModalResults` with the app's `settings.seasonal`). Fresh install, signed out,
- *        default settings.
- *   web  the built page (web/dist) in headless Chrome, every outside request answered from the recording, read from its DOM.
- * Every section (Recommended, Seeders not confirmed, Usenet, Other language, Possibly inaccurate, Unseeded) is compared row by
- * row: the release (hash), Best or not, and the ladder section. Any difference fails.
+ * Both sides are served the same recorded /rank answers (scripts/rank-stub.fixture.json.gz: real answers of index master e2e96e4's
+ * server for Sousou no Frieren, AniList 154587, episodes 1 and 4, and episode 4 ranked at 720p), and each case is listed twice:
+ *   app  in Node, through the modal's own call (`loadRankedModal`, as TorrentResults.svelte `rankList` makes it: the app's /rank
+ *        client, `rankPrefsFor` over the app's settings, the modal's resolution, no group last used, no release last selected, no
+ *        hand checks). Fresh install, signed out, default settings, the case's resolution.
+ *   web  the built page (web/dist) in headless Chrome with the same resolution saved in its own settings, every outside request
+ *        answered from the recording, read from its DOM.
+ * What it proves: the page sends the same POST /rank request as the modal (the body, preferences included, compared as JSON), and
+ * renders the same answer into the same sections with the same rows in the same order (each row's release hash, Best or not, and
+ * ladder section; Recommended, Seeders not confirmed, Usenet, Other language, Possibly inaccurate, Unseeded). Neither side ranks:
+ * the order is the server's, so a difference is a mapping or a request that drifted.
  *
- * Fault checks (they must fail, or this test cannot fail): the comparator on a reordered list, and one show served to the page
- * with one release removed from the index answer.
+ * Fault checks (they must fail, or this test cannot fail): the comparator on a reordered list; the page served one recommended row
+ * fewer; the page asked with another resolution than the modal.
  *
- *   node --import ./scripts/shiru-node-hooks.mjs scripts/web-search-parity-selftest.mjs            (needs web/dist: pnpm build:web)
- *   node --import ./scripts/shiru-node-hooks.mjs scripts/web-search-parity-selftest.mjs --record   (re-records from the live APIs)
+ *   node --import ./scripts/shiru-node-hooks.mjs scripts/web-search-parity-selftest.mjs   (needs web/dist: pnpm build:web)
  * Exit 0 = parity, 1 = a difference or a broken run.
  */
 import 'fake-indexeddb/auto'
 import { RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
-import { gzipSync, gunzipSync } from 'node:zlib'
+import { readFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { join, dirname, extname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
-const FIXTURE = join(here, 'web-search-parity.fixture.json.gz')
+const FIXTURE = join(here, 'rank-stub.fixture.json.gz')
 const DIST = join(root, 'web', 'dist')
-const RECORD = process.argv.includes('--record')
 const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium']
   .find((p) => p && existsSync(p))
 
-/** The sample: shows and episodes picked from the live index on 2026-11-03 (files under ~420 KB, the episode not in latest.json). */
-const SAMPLE = [
-  [1, 10], [5, 1], [30, 16], [199, 1], [6547, 9], [127230, 9], [166531, 4], [20958, 10], [108632, 7], [116589, 8],
-  [131681, 8], [142838, 7], [151807, 8], [153518, 16], [171018, 4], [176496, 4], [178788, 1], [182255, 3], [21459, 3], [140960, 4]
-]
+const fixture = JSON.parse(gunzipSync(readFileSync(FIXTURE)).toString('utf8'))
+const ID = fixture.anilistId
+/** [episode, resolution]: the recorded answers. */
+const CASES = [[1, '1080'], [4, '1080'], [4, '720']]
 const GROUPS = ['results', 'unmeasuredResults', 'usenetResults', 'foreignResults', 'possibleResults', 'deadResults']
 
-// ---------------------------------------------------------------- recorded answers
-/** @type {Record<string, { status: number, type: string, body: string }>} */
-const recorded = RECORD ? {} : JSON.parse(gunzipSync(readFileSync(FIXTURE)).toString('utf8'))
+// ---------------------------------------------------------------- the recorded server
+/** The recorded /rank answer for a request body (as scripts/rank-stub-server.mjs answers it), or null. @param {any} b */
+function rankAnswer (b) {
+  if (Number(b?.anilistId) !== ID) return null
+  const ep = Number(b?.episode)
+  const want = String(b?.prefs?.resolution ?? '1080')
+  return (want === '720' && fixture.answers[`${ep}:720`]?.body) || fixture.answers[String(ep)]?.body || null
+}
+
+/** The show's media as AniList would answer the page's picker and title: only what the page reads (the list is /rank's). */
+const MEDIA = { id: ID, idMal: 52991, title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", native: '葬送のフリーレン', userPreferred: 'Sousou no Frieren' },
+  format: 'TV', episodes: 28, status: 'FINISHED', seasonYear: 2023, synonyms: [], coverImage: { medium: '', large: '', extraLarge: '', color: null },
+  nextAiringEpisode: null, airingSchedule: { nodes: [] }, relations: { edges: [] }, genres: [], isAdult: false }
+
+/** @type {Array<{ side: string, body: any }>} the /rank requests, by side */
+const rankRequests = []
 const misses = new Set()
-const realFetch = globalThis.fetch
-
-/** The recording's key for a request: method and URL; AniList's media query by its id. */
-function keyOf (url, method = 'GET', body = null) {
-  const u = String(url)
-  if (/^https:\/\/graphql\.anilist\.co/.test(u)) {
-    let v = null
-    try { v = JSON.parse(String(body || '{}')) } catch {}
-    const id = v?.variables?.id
-    return /Media\s*\(\s*id/.test(String(v?.query || '')) && id ? `POST anilist media ${id}` : `POST anilist ${String(v?.query || '').slice(0, 40)}`
-  }
-  // The release index by path (`index:/anime/...`): the recording's host and today's index server are the same index.
-  const indexed = u.startsWith(RELEASE_INDEX_DEFAULT_URL) ? `index:${u.slice(RELEASE_INDEX_DEFAULT_URL.length)}` : u
-  return `${String(method).toUpperCase()} ${indexed.replace(/[?&]cacheBust=\d+/, '')}`
-}
-
-/** The index's file cut to the one episode under test (the rest of the file is never read for it). */
-function trimIndexAnswer (url, text) {
-  const m = /\/anime\/anilist\/(\d+)\.json$/.exec(url)
-  const pick = m && SAMPLE.find(([id]) => id === Number(m[1]))
-  if (!pick) return text
-  const body = JSON.parse(text)
-  body.episodes = Object.fromEntries(Object.entries(body.episodes || {}).filter(([n]) => Number(n) === pick[1]))
-  return JSON.stringify(body)
-}
 
 /**
- * What the list depends on, and so what is recorded: AniList's media by id, ani.zip's mappings, the release index, the
- * anime-relations file. Everything else (the app renderer's own background polling under Node, the dub list behind one chip) is
- * answered 404 on both sides alike.
+ * Answer one outside request: POST /rank from the recording, AniList's media, anything else 404 (the index's id files, latest.json,
+ * the app's background pollers: not read by the list).
+ * @param {string} url @param {string} method @param {string | null} body @param {{ side: string, dropFirstRecommended?: boolean }} o
  */
-const RECORDED = /^POST anilist media |api\.ani\.zip\/mappings| index:\/|anime-relations/
-
-/** Answer a request from the recording (or, recording, from the network). */
-async function answer (url, method = 'GET', body = null) {
-  const key = keyOf(url, method, body)
-  if (/cp\.cloudflare\.com\/generate_204/.test(url)) return { status: 204, type: 'text/plain', body: '' }
-  if (!RECORDED.test(key)) { misses.add(key.replace(/([?&]timestamp=)\d+/, '$1…')); return { status: 404, type: 'application/json', body: '{"error":"not recorded"}' } }
-  if (!recorded[key] && RECORD && method !== 'OPTIONS') {
-    const res = await realFetch(url, { method, body: body ?? undefined, headers: body ? { 'content-type': 'application/json', accept: 'application/json' } : {} })
-    const text = await res.text()
-    recorded[key] = { status: res.status, type: res.headers.get('content-type') || 'application/json', body: res.ok ? trimIndexAnswer(String(url), text) : text }
+function answer (url, method, body, { side, dropFirstRecommended = false }) {
+  const u = String(url)
+  if (/cp\.cloudflare\.com\/generate_204/.test(u)) return { status: 204, type: 'text/plain', body: '' }
+  if (method === 'OPTIONS') return { status: 204, type: 'text/plain', body: '' }
+  if (u === `${RELEASE_INDEX_DEFAULT_URL}/rank` && method === 'POST') {
+    let b = null
+    try { b = JSON.parse(String(body || '')) } catch {}
+    rankRequests.push({ side, body: b })
+    let got = rankAnswer(b)
+    if (!got) return { status: 404, type: 'application/json', body: '{"error":"no grab target"}' }
+    if (dropFirstRecommended) got = { ...got, sections: { ...got.sections, recommended: got.sections.recommended.slice(1) } }
+    return { status: 200, type: 'application/json', body: JSON.stringify(got) }
   }
-  const hit = recorded[key]
-  if (!hit) { misses.add(key); return { status: 404, type: 'application/json', body: '{"error":"not recorded"}' } }
-  return hit
+  if (/^https:\/\/graphql\.anilist\.co/.test(u)) return { status: 200, type: 'application/json', body: JSON.stringify({ data: { Media: MEDIA } }) }
+  misses.add(`${method} ${u.replace(/([?&]timestamp=)\d+/, '$1…')}`)
+  return { status: 404, type: 'application/json', body: '{"error":"not recorded"}' }
 }
 
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input?.url
-  const got = await answer(url, init.method || 'GET', init.body ?? null)
+  const got = answer(url, init.method || 'GET', init.body ?? null, { side: 'app' })
   return new Response(got.status === 204 ? null : got.body, { status: got.status, headers: { 'content-type': got.type } })
 }
 
 // ---------------------------------------------------------------- the app's list (Node)
-// The renderer's background pollers, loaded with torrentSearch.js, reject on their 404 answers. In the app (a browser) that is a
-// console line; under Node it would end the process. Counted and printed, never read by the list.
+// The renderer's background pollers reject on their 404 answers. In the app (a browser) that is a console line; under Node it would
+// end the process. Counted and printed, never read by the list.
 const backgroundRejections = new Map()
 const countRejection = (e) => {
   const k = String(/** @type {any} */ (e)?.message || e).slice(0, 80)
   backgroundRejections.set(k, (backgroundRejections.get(k) || 0) + 1)
 }
 process.on('unhandledRejection', countRejection)
-// Anitomy's Emscripten glue adds an `unhandledRejection` listener that rethrows; this run keeps only its own.
 const processOn = process.on.bind(process)
 process.on = /** @type {any} */ ((event, fn) => event === 'unhandledRejection' && fn !== countRejection ? process : processOn(event, fn))
 
@@ -130,38 +117,37 @@ const { settings } = await import('@/modules/settings.js')
 settings.value = { ...defaults, homeSections: [] }
 const { cacheReady } = await import('../common/modules/cache.js')
 await cacheReady()
-const { ensureSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
+const { ensureSeasonalSettings, updateSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
 ensureSeasonalSettings()
-const { searchShiruTorrentResults } = await import('../common/modules/seasonal/grab/torrentSearch.js')
-const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
-const { parseSourceResults, sortModalResults } = await import('../common/modules/seasonal/grab/modalList.js')
-const { modalResolution, displayCardType } = await import('../common/modules/seasonal/grab/modalView.js')
-const { queryObjects } = await import('../common/modules/providers/anilist/mediaQuery.js')
-const { setTrustedGroups } = await import('../common/modules/seasonal/grab/listedTrust.js')
+const { connectReleaseIndex, releaseIndexClient } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
+const { loadRankedModal } = await import('../common/modules/seasonal/grab/rankedModal.js')
+const { modalResolution, readSeederChecks } = await import('../common/modules/seasonal/grab/modalView.js')
+const { lastGroupFor } = await import('../common/modules/seasonal/grab/groupAffinity.js')
 
-// The app connects the index at start (client.js); the built-in source reads it.
+// The app connects the index at start (client.js).
 connectReleaseIndex({ url: RELEASE_INDEX_DEFAULT_URL })
 
-/** The media as the web page asks AniList for it (web/src/pipeline.js `fetchMedia`): the app's own field list. */
-async function mediaOf (id) {
-  const query = `query ($id: Int) { Media(id: $id, type: ANIME) { ${queryObjects} } }`
-  const res = await fetch('https://graphql.anilist.co', { method: 'POST', body: JSON.stringify({ query, variables: { id } }) })
-  return (await res.json())?.data?.Media || null
-}
-
-/** The modal's list for one episode, through the app's own entry points. */
-async function appList (media, episode) {
-  setTrustedGroups(settings.value.seasonal?.trustedGroups)
-  // The built-in Shiru source as the extension handler asks it (handler.js: `resolution: ''`, every resolution fetched).
-  const judged = await searchShiruTorrentResults({ media, episode, resolution: '' })
-  // handler.js getTorrentResults' processResults, then TorrentResults.svelte's sortResults under the default sort.
-  const rows = await parseSourceResults(judged)
-  return sortModalResults(rows, settings.value.torrentSort || 'best', settings.value.seasonal?.trustedFirst !== false, modalResolution(settings.value), media, null, settings.value.seasonal)
+/** The modal's list for one episode: TorrentResults.svelte `rankList`'s call, signed out. */
+async function appList (episode, resolution) {
+  updateSeasonalSettings({ resolution })
+  const got = await loadRankedModal({
+    client: releaseIndexClient(),
+    anilistId: ID,
+    episode,
+    resolution: modalResolution(settings.value),
+    seasonal: settings.value?.seasonal,
+    app: settings.value,
+    lastUsed: lastGroupFor(ID),
+    lastSelected: '',
+    checks: readSeederChecks()
+  })
+  if (got.status !== 'ok') throw new Error(`app: /rank ${got.status} for ${ID}:${episode} at ${resolution}`)
+  return got.view
 }
 
 /** The comparable view of a list: per section, each row as `hash|card type|ladder section`. */
 function rowsOf (list) {
-  return Object.fromEntries(GROUPS.map((g) => [g, (list?.[g] || []).map((r) => `${r.hash || ''}|${g === 'results' ? displayCardType(r) : 'default'}|${r.ladderSection || ''}`)]))
+  return Object.fromEntries(GROUPS.map((g) => [g, (list?.[g] || []).map((r) => `${r.hash || ''}|${g === 'results' && r.served?.cardType === 'best' ? 'best' : 'default'}|${r.ladderSection || ''}`)]))
 }
 
 /** Rows that differ, position by position, over every section. */
@@ -205,7 +191,11 @@ async function cdp (wsUrl) {
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.map': 'application/json' }
 
-async function webLists (shows, { dropFirstReleaseOf = null } = {}) {
+/**
+ * The page's lists for each case, its settings saved with the case's resolution (`webSettings.js`).
+ * @param {Array<[number, string]>} cases @param {{ dropFirstRecommended?: boolean, pageResolution?: string }} [o]
+ */
+async function webLists (cases, { dropFirstRecommended = false, pageResolution = null } = {}) {
   if (!existsSync(join(DIST, 'index.html'))) throw new Error('web/dist is missing: run pnpm build:web first')
   if (!CHROME) throw new Error('no Chrome or Edge found (set CHROME_PATH)')
   const server = createServer((req, res) => {
@@ -240,16 +230,11 @@ async function webLists (shows, { dropFirstReleaseOf = null } = {}) {
           await c.send('Fetch.continueRequest', { requestId }, sessionId)
           return
         }
-        let got = await answer(request.url, request.method, request.postData ?? null)
-        if (dropFirstReleaseOf && request.url.endsWith(`/anime/anilist/${dropFirstReleaseOf}.json`) && got.status === 200) {
-          const body = JSON.parse(got.body)
-          for (const e of Object.values(body.episodes || {})) e.releases = (e.releases || []).slice(1)
-          got = { ...got, body: JSON.stringify(body) }
-        }
+        const got = answer(request.url, request.method, request.postData ?? null, { side: 'web', dropFirstRecommended })
         await c.send('Fetch.fulfillRequest', {
           requestId,
           responseCode: got.status,
-          responseHeaders: [{ name: 'content-type', value: got.type }, { name: 'access-control-allow-origin', value: '*' }],
+          responseHeaders: [{ name: 'content-type', value: got.type }, { name: 'access-control-allow-origin', value: '*' }, { name: 'access-control-allow-headers', value: 'content-type' }],
           body: Buffer.from(got.body || '').toString('base64')
         }, sessionId)
       } catch (e) {
@@ -260,13 +245,17 @@ async function webLists (shows, { dropFirstReleaseOf = null } = {}) {
     await c.send('Runtime.enable', {}, sessionId)
     const evaluate = async (expression) => (await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result?.value
     const out = []
-    for (const [i, [id, episode]] of shows.entries()) {
+    for (const [i, [episode, resolution]] of cases.entries()) {
       const started = Date.now()
-      await c.send('Page.navigate', { url: `${origin}/?run=${i}#/${id}/${episode}` }, sessionId)
+      // The page's own saved choice (webSettings.js `shiru-web-search`), set before it loads.
+      await c.send('Page.navigate', { url: `${origin}/?blank` }, sessionId)
+      await new Promise((r) => setTimeout(r, 300))
+      await evaluate(`localStorage.setItem('shiru-web-search', ${JSON.stringify(JSON.stringify({ resolution: pageResolution ?? resolution }))}); true`)
+      await c.send('Page.navigate', { url: `${origin}/?run=${i}#/${ID}/${episode}` }, sessionId)
       let state = ''
       for (let t = 0; t < 600 && state !== 'done' && state !== 'error'; t++) {
         await new Promise((r) => setTimeout(r, 100))
-        state = await evaluate(`(() => { const m = document.querySelector('main'); return m && location.hash === '#/${id}/${episode}' ? m.dataset.state : '' })()`).catch(() => '')
+        state = await evaluate(`(() => { const m = document.querySelector('main'); return m && location.hash === '#/${ID}/${episode}' ? m.dataset.state : '' })()`).catch(() => '')
       }
       const lists = await evaluate(`(async () => {
         const read = () => Object.fromEntries([...document.querySelectorAll('[data-group]')].map((g) => [g.dataset.group,
@@ -280,7 +269,7 @@ async function webLists (shows, { dropFirstReleaseOf = null } = {}) {
         }
         return out
       })()`)
-      out.push({ id, episode, state, ms: Date.now() - started, lists: Object.fromEntries(GROUPS.map((g) => [g, lists?.[g] || []])) })
+      out.push({ episode, resolution, state, ms: Date.now() - started, lists: Object.fromEntries(GROUPS.map((g) => [g, lists?.[g] || []])) })
     }
     c.close()
     return out
@@ -295,6 +284,7 @@ async function webLists (shows, { dropFirstReleaseOf = null } = {}) {
 // ---------------------------------------------------------------- run
 let failed = false
 const fail = (msg) => { failed = true; console.log(`FAIL ${msg}`) }
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // Fault 1: the comparator sees a reordered list.
 {
@@ -303,50 +293,54 @@ const fail = (msg) => { failed = true; console.log(`FAIL ${msg}`) }
 }
 
 const app = []
-for (const [id, episode] of SAMPLE) {
-  const media = await mediaOf(id)
-  if (!media) { fail(`${id}: no recorded media`); continue }
-  const list = await appList(media, episode)
-  app.push({ id, episode, title: media.title?.romaji || String(id), rows: rowsOf(list) })
+for (const [episode, resolution] of CASES) {
+  const before = rankRequests.length
+  const list = await appList(episode, resolution)
+  app.push({ episode, resolution, rows: rowsOf(list), request: rankRequests.slice(before).find((r) => r.side === 'app')?.body ?? null })
 }
-const web = await webLists(SAMPLE)
-if (RECORD) {
-  writeFileSync(FIXTURE, gzipSync(JSON.stringify(recorded)))
-  console.log(`recorded ${Object.keys(recorded).length} answers -> ${FIXTURE} (${(statSync(FIXTURE).size / 1024).toFixed(0)} KB)`)
-}
+const beforeWeb = rankRequests.length
+const web = await webLists(CASES)
+const webRequests = rankRequests.slice(beforeWeb).filter((r) => r.side === 'web').map((r) => r.body)
 let totalRows = 0
 let totalDiffs = 0
-console.log('id       ep  rows  diffs  page ms  title')
-for (const a of app) {
-  const w = web.find((x) => x.id === a.id && x.episode === a.episode)
+console.log('case          rows  diffs  request  page ms')
+for (const [i, a] of app.entries()) {
+  const w = web[i]
   const rows = GROUPS.reduce((n, g) => n + a.rows[g].length, 0)
   const diffs = w?.state === 'done' ? diffCount(a.rows, w.lists) : rows || 1
+  const wreq = webRequests.find((b) => Number(b?.episode) === a.episode && String(b?.prefs?.resolution ?? '') === a.resolution) ?? webRequests[i]
+  const sameRequest = !!a.request && sameJson(a.request, wreq)
   totalRows += rows
   totalDiffs += diffs
-  console.log(`${String(a.id).padEnd(8)} ${String(a.episode).padStart(3)} ${String(rows).padStart(5)} ${String(diffs).padStart(6)}  ${String(w?.ms ?? '-').padStart(7)}  ${a.title}${w?.state === 'done' ? '' : ` (page state: ${w?.state || 'none'})`}`)
+  console.log(`${`${ID}:${a.episode}@${a.resolution}`.padEnd(13)} ${String(rows).padStart(5)} ${String(diffs).padStart(6)}  ${sameRequest ? 'same   ' : 'DIFFERS'}  ${String(w?.ms ?? '-').padStart(7)}${w?.state === 'done' ? '' : ` (page state: ${w?.state || 'none'})`}`)
+  if (!sameRequest) fail(`${ID}:${a.episode}@${a.resolution}: the page's /rank request differs from the modal's\n     app ${JSON.stringify(a.request)}\n     web ${JSON.stringify(wreq)}`)
   if (diffs) {
     for (const g of GROUPS) {
-      if (JSON.stringify(a.rows[g]) === JSON.stringify(w?.lists?.[g] || [])) continue
+      if (sameJson(a.rows[g], w?.lists?.[g] || [])) continue
       console.log(`   ${g}\n     app ${JSON.stringify(a.rows[g])}\n     web ${JSON.stringify(w?.lists?.[g] || [])}`)
     }
   }
-  if (!rows) fail(`${a.id}:${a.episode} lists nothing on the app side: the sample must exercise rows`)
+  if (!rows) fail(`${ID}:${a.episode}@${a.resolution} lists nothing on the app side: the case must exercise rows`)
 }
-console.log(`shows ${app.length}, rows ${totalRows}, rows that differ ${totalDiffs}`)
+console.log(`cases ${app.length}, rows ${totalRows}, rows that differ ${totalDiffs}`)
 if (totalDiffs) fail(`${totalDiffs} row(s) differ between the app and the web page`)
 
-// Fault 2: the page served one release fewer for one show must differ from the app.
+// Fault 2: the page served one recommended row fewer must differ from the app.
 {
-  const [id, episode] = SAMPLE.find(([sid]) => app.find((a) => a.id === sid && a.rows.results.length + a.rows.unmeasuredResults.length > 1)) || SAMPLE[0]
-  const [w] = await webLists([[id, episode]], { dropFirstReleaseOf: id })
-  const a = app.find((x) => x.id === id)
-  if (!w || w.state !== 'done' || diffCount(a.rows, w.lists) === 0) fail(`fault check: a release removed from ${id}'s answer went unnoticed`)
-  else console.log(`fault check: one release removed from ${id}'s answer -> ${diffCount(a.rows, w.lists)} row(s) differ (expected)`)
+  const [w] = await webLists([CASES[0]], { dropFirstRecommended: true })
+  if (!w || w.state !== 'done' || diffCount(app[0].rows, w.lists) === 0) fail('fault check: a row removed from the page\'s answer went unnoticed')
+  else console.log(`fault check: one recommended row removed from the page's answer -> ${diffCount(app[0].rows, w.lists)} row(s) differ (expected)`)
+}
+// Fault 3: the page asking with another resolution sends another request than the modal.
+{
+  const before = rankRequests.length
+  await webLists([CASES[1]], { pageResolution: '720' })
+  const asked = rankRequests.slice(before).find((r) => r.side === 'web')?.body
+  if (!asked || sameJson(asked, app[1].request)) fail('fault check: a page asking at 720p sent the modal\'s 1080p request')
+  else console.log('fault check: the page asking at 720p sends another request than the modal at 1080p (expected)')
 }
 
-const pipelineMisses = [...misses].filter((k) => RECORDED.test(k))
-if (misses.size) console.log(`answered 404 on both sides (not read by the list): ${[...misses].join(', ')}`)
+if (misses.size) console.log(`answered 404 (not read by the list): ${[...misses].slice(0, 12).join(', ')}${misses.size > 12 ? ` (+${misses.size - 12})` : ''}`)
 if (backgroundRejections.size) console.log(`app background rejections (not the list): ${[...backgroundRejections].map(([k, n]) => `${k} x${n}`).join('; ')}`)
-if (pipelineMisses.length) fail(`requests the list depends on were not recorded: ${pipelineMisses.join(', ')}`)
 console.log(failed ? 'web-search parity: FAIL' : 'web-search parity: ok')
 process.exit(failed ? 1 : 0)

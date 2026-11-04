@@ -1,26 +1,21 @@
 /**
- * One episode's release list, as Shiru's release modal builds it, from the app's own modules.
+ * One episode's release list, as Shiru's release modal lists it: the index server's `POST /rank` answer, asked and mapped by the app's
+ * own modules (owner 2026-11-02: "a web version of the same search engine shiru uses - no drift - used from the same codebase";
+ * 2026-11-03 "Finder only in the API"). Nothing is judged or ranked in the page:
  *
- * Every step is the app's code, imported from `common/` (owner 2026-11-02: "a web version of the same search engine shiru uses -
- * no drift - used from the same codebase"). Only the requests the app makes through its renderer clients are made here directly,
- * with the same fields and URLs: AniList's media (`mediaQuery.js`), ani.zip's mappings, the release index's id file.
+ *   request  rankPrefsFor   (rankPrefs.js: the viewer's settings as the server's preference keys; the app: the modal's rankList)
+ *   answer   rank           (releaseIndexClient.js: POST /rank, never rejects)
+ *   list     rankedModalView (rankedModal.js: the server's sections and order as the modal's card objects)
+ * all three through `loadRankedModal`, the call TorrentResults.svelte makes. Only AniList's media (`mediaQuery.js`) is asked
+ * directly, for the title and the episode count.
  *
- *   judged   searchModalWith   (modalSearch.js: the target, the built-in Shiru source over the index, the judge; the app:
- *            searchShiruTorrentResults, torrentSearch.js, with its own readers)
- *   parsed   parseSourceResults   (modalList.js; the app: the extension handler's step)
- *   list     sortModalResults   (modalList.js; the app: TorrentResults.svelte's sortResults)
- *
- * The web user is never signed in: no list (the alias ledger is empty, as the app's is signed out), no history of taken groups,
- * no AutoGrab walk records. `scripts/web-search-parity-selftest.mjs` holds this page's list equal to the app's, row by row.
+ * The web user is never signed in: no history of taken groups, no release last selected, no hand seeder checks.
+ * `scripts/web-search-parity-selftest.mjs` holds this page's request and list equal to the app modal's, row by row.
  */
 import { settings } from '@/modules/settings.js'
-import { getSeasonalSettings } from '@/modules/seasonal/settings.js'
 import { queryObjects, mediaTitle } from '@/modules/providers/anilist/mediaQuery.js'
-import { setTrustedGroups } from '@/modules/seasonal/grab/listedTrust.js'
-import { searchModalWith } from '@/modules/seasonal/grab/modalSearch.js'
-import { listAliasOwnershipIndex } from '@/modules/seasonal/grab/aliasOwnership.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
-import { parseSourceResults, sortModalResults } from '@/modules/seasonal/grab/modalList.js'
+import { loadRankedModal } from '@/modules/seasonal/grab/rankedModal.js'
 import { modalResolution } from '@/modules/seasonal/grab/modalView.js'
 
 const ANILIST = 'https://graphql.anilist.co'
@@ -78,56 +73,36 @@ export function fetchMedia (id) {
   return /** @type {Promise<any>} */ (mediaById.get(id))
 }
 
-/** ani.zip's mappings for an AniList id, undefined when the request fails (the app's `getAniMappings`). @param {number} id */
-async function aniMappings (id) {
-  try {
-    const res = await fetch(`https://api.ani.zip/mappings?anilist_id=${id}`)
-    if (!res.ok) return undefined
-    return await res.json()
-  } catch {
-    return undefined
-  }
-}
-
-/** The signed-out list: none (`getListLedgerMedia` answers [] when no account is connected). */
-async function signedOutLedger () {
-  return { media: [], aliasOwnership: listAliasOwnershipIndex([]) }
-}
-
 /** The display title, as the app names a media for a signed-out user. @param {any} media */
 export function displayTitle (media) {
   return mediaTitle(media, { signedIn: false, titleLang: settings.value?.titleLang })
 }
 
-/** Connect the release index once, as the app does at start (`connectReleaseIndex`); the built-in source reads it. */
+/** Connect the release index once, as the app does at start (`connectReleaseIndex`). */
 function indexClient () {
   return releaseIndexClient() || connectReleaseIndex({ url: settings.value?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL })
 }
 
 /**
- * The episode's release list, as the modal shows it under the "Best" sort.
+ * The episode's release list, as the modal lists it (TorrentResults.svelte `rankList`, signed out).
  *
- * `status`: the index's answer for the episode ('ok', 'outage', or 'idle' when it judged nothing yet and the episode was asked for:
- * the index answers a request in about a minute). With no index rows the app's small fallback runs; its Nyaa and Anime Tosho
- * requests go through the desktop app's main process, so on the web they answer nothing.
+ * `status`: 'ok'; 'none' when the server has no grab target for the episode; 'refused', 'busy' or 'unreachable' when it cannot rank
+ * now (`message`: the modal's plain words for it).
  * @param {any} media the AniList media (`fetchMedia`)
  * @param {number} episode
- * @param {{ sort?: string }} [o]
  */
-export async function episodeReleases (media, episode, o = {}) {
-  const seasonal = getSeasonalSettings()
-  setTrustedGroups(seasonal.trustedGroups)
-  const client = indexClient()
-  const judged = await searchModalWith({ media, episode }, {
-    settings: seasonal,
-    aniMappings,
-    listLedger: signedOutLedger,
-    displayTitle: displayTitle(media)
-  })
-  // The client's own state for the episode (the target's key: AniList id and episode).
-  const status = client?.status({ anilistId: media.id, nextEpisode: episode }) || 'off'
-  const rows = await parseSourceResults(judged)
+export async function episodeReleases (media, episode) {
   const wantRes = modalResolution(settings.value)
-  const list = sortModalResults(rows, o.sort || settings.value?.torrentSort || 'best', settings.value?.seasonal?.trustedFirst !== false, wantRes, media, null, settings.value?.seasonal)
-  return { status, list, wantRes }
+  const got = await loadRankedModal({
+    client: indexClient(),
+    anilistId: media.id,
+    episode: Number(episode) || 1,
+    resolution: wantRes,
+    seasonal: settings.value?.seasonal,
+    app: settings.value,
+    lastUsed: null,
+    lastSelected: null,
+    checks: {}
+  })
+  return got.status === 'ok' ? { status: 'ok', list: got.view, wantRes } : { status: got.status, message: got.message || null, list: null, wantRes }
 }

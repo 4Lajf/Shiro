@@ -3,7 +3,6 @@
   import { settings } from '@/modules/settings.js'
   import { getSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
-  import { displayCardType } from '@/modules/seasonal/grab/modalView.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import { searchShows, fetchMedia, displayTitle, episodeReleases } from './pipeline.js'
   import { saveWebSettings } from './webSettings.js'
@@ -157,10 +156,8 @@
   {:else if state === 'error'}
     <p class='note bad'>{errorText}</p>
   {:else if state === 'done' && view}
-    {#if view.status === 'outage'}
-      <p class='note bad'>The release index did not answer. Try again in a minute.</p>
-    {:else if view.status !== 'ok'}
-      <p class='note'>Not judged yet. Asked the index for it; try again in a minute.</p>
+    {#if view.status !== 'ok' && view.status !== 'none'}
+      <p class='note bad'>{view.message || 'The release list is unavailable right now. Try again later.'}</p>
     {/if}
     {#if tabs.length > 1}
       <nav class='tabs' role='tablist'>
@@ -175,37 +172,37 @@
     <section class='list' data-tab={tab}>
       {#if tab === 'main'}
         <div data-group='results'>
-          {#each list.results as result}
-            <ReleaseCard {result} {media} {episode} type={displayCardType(result)} />
+          {#each list?.results || [] as result}
+            <ReleaseCard {result} />
           {:else}
-            {#if view.status === 'ok'}<p class='note'>No releases for this episode.</p>{/if}
+            {#if view.status === 'ok' || view.status === 'none'}<p class='note'>No releases for this episode.</p>{/if}
           {/each}
         </div>
-        {#if list.unmeasuredResults?.length}
+        {#if list?.unmeasuredResults?.length}
           <h2>{list.unmeasuredResults.length} Seeders not confirmed — check manually</h2>
           <div data-group='unmeasuredResults'>
             {#each list.unmeasuredResults as result}
-              <ReleaseCard {result} {media} {episode} />
+              <ReleaseCard {result} />
             {/each}
           </div>
         {/if}
       {:else if tab === 'foreign'}
         <div data-group='foreignResults'>
-          {#each list.foreignResults as result}
-            <ReleaseCard {result} {media} {episode} reason={{ badge: result.languageLabel || 'Not English' }} />
+          {#each list?.foreignResults || [] as result}
+            <ReleaseCard {result} reason={{ badge: result.languageLabel || 'Not English' }} />
           {/each}
         </div>
       {:else if tab === 'possible'}
         <p class='note'>These might not be this episode, and AutoGrab never downloads them. Check before downloading.</p>
         <div data-group='possibleResults'>
-          {#each list.possibleResults as result}
-            <ReleaseCard {result} {media} {episode} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} />
+          {#each list?.possibleResults || [] as result}
+            <ReleaseCard {result} reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }} />
           {/each}
         </div>
       {:else}
         <div data-group={tab === 'usenet' ? 'usenetResults' : 'deadResults'}>
-          {#each (tab === 'usenet' ? list.usenetResults : list.deadResults) as result}
-            <ReleaseCard {result} {media} {episode} />
+          {#each (tab === 'usenet' ? list?.usenetResults : list?.deadResults) || [] as result}
+            <ReleaseCard {result} />
           {/each}
         </div>
       {/if}

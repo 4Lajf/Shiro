@@ -1,69 +1,56 @@
 <script>
   /**
-   * One release, as the app's release card shows it: what it says and its labels come from `modalCard.js` (TorrentCard.svelte
-   * renders the same), its terms and short name from TorrentCard's own helpers. Only the shell is the web's: no play or download
-   * actions, a link to the release page and the magnet instead.
+   * One release, as the app's release card shows a served row (TorrentCard.svelte, `result.served`): every word and chip is the
+   * server's (`POST /rank` rows mapped by rankedModal.js: the cleaned name, the labels, the terms, the size per episode, the seeder
+   * badge). Only the shell is the web's: no play or download actions, a link to the release page and the magnet instead.
    */
-  import { sanitiseTerms, orderedTerms, simplifyFilename } from '@/modals/torrent/components/TorrentCard.svelte'
-  import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
-  import { normalizeTorrentId } from '@/modules/seasonal/grab/torrentId.js'
   import { fastPrettyBytes, since } from '@/modules/util.js'
 
+  /** A modal row (`rankedModal.js` `modalRowOf`). */
   export let result
-  export let media
-  export let episode
-  /** 'best' on the crowned row (`displayCardType`), else 'default'. */
-  export let type = 'default'
   /** `{ badge, why }` for a "Possibly inaccurate" or other-language row. @type {{ badge: string, why?: string } | null} */
   export let reason = null
 
   /** The nyaa tracker the index's releases are listed on. */
   const NYAA_TRACKER = 'http://nyaa.tracker.wf:7777/announce'
 
-  $: facts = releaseCardFacts(result, { media, episode, type })
-  $: labels = releaseCardLabels(result, facts, { type, reason })
-  $: magnet = /^[0-9a-f]{40}$/i.test(String(result?.hash || '')) ? normalizeTorrentId({ infoHash: result.hash, title: result.title }, [NYAA_TRACKER]) : ''
-  $: date = new Date(result.date)
+  $: served = result?.served || {}
+  $: type = served.cardType === 'best' ? 'best' : 'default'
+  $: magnet = /^[0-9a-f]{40}$/i.test(String(result?.hash || ''))
+    ? `magnet:?xt=urn:btih:${result.hash}&dn=${encodeURIComponent(result.title || '')}&tr=${encodeURIComponent(NYAA_TRACKER)}`
+    : ''
+  $: pageUrl = result?.pageUrl || result?.toshoUrl || ''
+  $: labels = [...(reason?.badge ? [{ text: reason.badge, cls: 'chip-warn', title: reason.why || undefined }] : []), ...(served.labels || [])]
+  $: perEpisode = served.packSize?.perEpisode
+  $: date = result?.date instanceof Date ? result.date : new Date(NaN)
 </script>
 
 <article class='card' class:best={type === 'best'} data-hash={result.hash || ''} data-type={type} data-section={result.ladderSection || ''}>
   <div class='head'>
-    <span class='group'>{facts.groupName || '–'}</span>
+    <span class='group'>{served.groupName || '–'}</span>
     <span class='links'>
-      {#if facts.pageUrl}<a href={facts.pageUrl} target='_blank' rel='noopener noreferrer'>Release page</a>{/if}
+      {#if pageUrl}<a href={pageUrl} target='_blank' rel='noopener noreferrer'>Release page</a>{/if}
       {#if magnet}<a href={magnet}>Magnet</a>{/if}
     </span>
   </div>
-  <div class='name' title={result.title}>
-    {#await simplifyFilename({ media, episode }, result.parseObject || {})}
-      {result.title}
-    {:then fileName}
-      {fileName || result.title}
-    {:catch}
-      {result.title}
-    {/await}
-  </div>
+  <div class='name' title={result.title}>{served.displayName || result.title || '–'}</div>
   <div class='meta'>
     <span class='facts'>
-      {#if facts.packSize?.perEpisode}
-        <span title='{fastPrettyBytes(result.size)}'>{facts.packSize.estimate ? '~' : ''}{fastPrettyBytes(facts.packSize.perEpisode)}</span>
+      {#if perEpisode}
+        <span title='{fastPrettyBytes(result.size)}'>{served.packSize.estimate ? '~' : ''}{fastPrettyBytes(perEpisode)}</span>
       {:else}
         <span>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
       {/if}
-      {#if facts.showSeeders}
+      {#if served.showSeeders}
         <span class='sep'>•</span>
-        <span class='seeds seed-{facts.seedInfo.tier}'>{facts.seeds == null ? '–' : `${facts.seeds} ${facts.seeds === 1 ? 'seeder' : 'seeders'}`}</span>
+        <span class='seeds seed-{served.seedTier || ''}'>{result.seeders == null ? '–' : `${result.seeders} ${result.seeders === 1 ? 'seeder' : 'seeders'}`}</span>
       {/if}
       <span class='sep'>•</span>
       <span>{Number.isFinite(date.getTime()) ? since(date) : '–'}</span>
     </span>
     <span class='chips'>
       {#each labels as label}<span class='chip {label.cls}' title={label.title}>{label.text}</span>{/each}
-      {#await sanitiseTerms({ media, episode }, result.parseObject || {}) then termObjects}
-        {#each orderedTerms(termObjects, { drop: facts.dropTerm }) as term}
-          <span class='chip' style='--chip: {term.chip}'>{term.text}</span>
-        {/each}
-      {/await}
+      {#each served.terms || [] as term}<span class='chip' style='--chip: {term.chip}'>{term.text}</span>{/each}
     </span>
   </div>
 </article>
@@ -92,7 +79,7 @@
   .seed-low { color: #fbbf24; }
   .seed-ok, .seed-good { color: #4ade80; }
   .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-left: auto; justify-content: flex-end; }
-  /* TorrentCard.svelte's palette for the label classes `releaseCardLabels` names. */
+  /* TorrentCard.svelte's palette for the label classes the server names. */
   .chip {
     --chip: #94a3b8;
     color: var(--chip);

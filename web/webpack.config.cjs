@@ -1,10 +1,9 @@
 /**
  * The web search's build (owner 2026-11-02: "a web version of the same search engine shiru uses - no drift - used from the same
  * codebase"; "the end goal is to have shared code that the shiru app can use and the website can use"). `web` is a workspace package
- * beside `electron` and `capacitor`, depending on `common` (workspace:*): the list, ranking, view and index code all come from
- * there, through the app's `@` alias. web/src holds the page shell and the adapters only. One import differs from the app's:
- * TorrentCard.svelte's `@/modules/anime/anime.js` (two image lookups for a component the web never renders) goes to
- * src/adapters/anime.js. `scripts/web-search-drift-selftest.mjs` checks the built module list against common/.
+ * beside `electron` and `capacitor`, depending on `common` (workspace:*): the /rank request, its client and the modal's mapping of
+ * the answer all come from there, through the app's `@` alias; the list itself is the index server's (POST /rank). web/src holds the
+ * page shell only. `scripts/web-search-drift-selftest.mjs` checks the built module list against common/.
  *
  * Build: `pnpm build:web` (output in web/dist, static files the index server serves at /). Serve locally: `pnpm dev:web`.
  */
@@ -43,12 +42,6 @@ module.exports = {
       {
         test: /\.css$/,
         use: [MiniCssExtractPlugin.loader, 'css-loader']
-      },
-      {
-        // The one import the web replaces, for TorrentCard.svelte only (see the file's comment). The app's lazy imports of the
-        // AniList client (settings.js, cache.js) keep the real `anime.js`: they are built but never loaded by the page.
-        test: join(common, 'modals', 'torrent', 'components', 'TorrentCard.svelte'),
-        resolve: { alias: { '@/modules/anime/anime.js$': join(__dirname, 'src', 'adapters', 'anime.js') } }
       },
       {
         // As common/webpack.config.cjs: Svelte's .mjs and directory imports (`@/modules/library`) under webpack 5's ESM rules.
