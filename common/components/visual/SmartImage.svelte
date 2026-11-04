@@ -9,8 +9,26 @@
   let resolvedImages = []
   let failed = false
   let loading = false
-  $: if (images) { index = 0; resolvedImages = []; failed = false; }
-  $: filteredImages = images.filter(Boolean)
+  // The cover colour is a placeholder while the image loads. Once the real image paints it is dropped: under a hover zoom the
+  // scaled image's edge let it show through as a thin outline (owner 2026-11-04, Seasonal poster at a narrow window).
+  let painted = false
+  // Callers pass a fresh array literal on every render (`images={[a, b]}`): starting over only when the list itself changes keeps a
+  // poster from dropping back to the placeholder (and its colour) each time its card re-renders. A list holding functions or
+  // promises cannot be compared, so it starts over as before.
+  let listKey = null
+  let filteredImages = []
+  $: refreshImages(images)
+  function refreshImages (list) {
+    const all = Array.isArray(list) ? list : []
+    const key = all.every((image) => !image || typeof image === 'string') ? all.filter(Boolean).join('\n') : Symbol('uncomparable')
+    if (key === listKey) return
+    listKey = key
+    index = 0
+    resolvedImages = []
+    failed = false
+    painted = false
+    filteredImages = all.filter(Boolean)
+  }
   $: loadNextImage(index, filteredImages)
   async function loadNextImage(index, filteredImages) {
     let image = filteredImages[index]
@@ -34,12 +52,14 @@
   }
   function validate(event) {
     const image = event.target
-    if (/ytimg\.com|youtube\.com|youtube-nocookie\.com|youtu\.be/i.test(image.currentSrc || image.src) && image.naturalWidth === 120 && image.naturalHeight === 90) handleError()
+    if (/ytimg\.com|youtube\.com|youtube-nocookie\.com|youtu\.be/i.test(image.currentSrc || image.src) && image.naturalWidth === 120 && image.naturalHeight === 90) return handleError()
+    // The 1x1 loading placeholder fires load too; only a real image ends the cover colour.
+    if (!String(image.currentSrc || image.src).startsWith('data:')) painted = true
   }
 </script>
 <img
-    class={($$restProps.class ? $$restProps.class.split(' ').filter(_class => (_class !== 'cover-rotated' && _class !== 'cr-380' && _class !== 'cr-400') || !resolvedImages[index]?.includes('404')).join(' ') : '') + (color ? ' cover-color' : '')}
-    style={(color ? `--color: ${color};` : '') + (style ? `${style}` : '')}
+    class={($$restProps.class ? $$restProps.class.split(' ').filter(_class => (_class !== 'cover-rotated' && _class !== 'cr-380' && _class !== 'cr-400') || !resolvedImages[index]?.includes('404')).join(' ') : '') + (color && !painted ? ' cover-color' : '')}
+    style={(color && !painted ? `--color: ${color};` : '') + (style ? `${style}` : '')}
     class:d-none={hidden || failed}
     on:error={handleError}
     on:load={validate}
