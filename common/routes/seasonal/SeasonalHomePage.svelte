@@ -54,7 +54,7 @@
   }
 
   /**
-   * Manual Grab for this day's shows (Nyaa search + queue).
+   * Manual Grab for this day's shows (the index server's answer + queue).
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
