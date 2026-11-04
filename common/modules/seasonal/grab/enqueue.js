@@ -304,7 +304,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, p
     // arithmetic in one pure helper prevents an audit from certifying a different set of
     // files than the client is actually asked to download.
     // A served release (servedDelivery.js) brings the server's plan: its episodes, season, extras, runtime proof, and the files its
-    // walk proved (`answer.selectedFiles`) as the file hints. Otherwise the app plans it itself. G1-local-until-rank
+    // walk proved (`answer.selectedFiles`) as the file hints. AutoGrab always passes `served` since G1 (the served answer or POST /rank's
+    // pick); the app's own plan below has no caller left and goes in phase 2.
     const deliveryPlan = served
       ? {
           wantedEpisodes: served.handoff?.wantedEpisodes ?? served.handoff?.deliveryPlan?.wantedEpisodes ?? [matchedEpisode ?? target.nextEpisode],

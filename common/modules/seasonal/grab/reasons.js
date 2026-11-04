@@ -223,6 +223,16 @@ const REASONS = {
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
+  // The index server could not pick for this episode right now (POST /rank refused, busy or out of reach). AutoGrab has no search
+  // of its own (owner 2026-11-03: "Finder only in the API"), so it picked nothing. Transient: the next poll asks again.
+  index_unavailable: {
+    label: 'Release list unavailable, retrying next check',
+    summary: "Shiru's release list could not be reached, so AutoGrab picked nothing this time.",
+    steps: [
+      'AutoGrab asks again on the next check.',
+      'If it stays unavailable, open the search modal later and start a release yourself.'
+    ]
+  },
   // A Usenet pick whose source nyaa torrent was deleted, and nothing else in the pool could
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   nyaa_deleted: {
@@ -448,6 +458,7 @@ const DECISION_TEXT = {
   // Only the fallback's Anime Tosho lookup needs the AniDB episode id; the index answers by AniList id.
   missing_anidb_eid: REASONS.no_result.label,
   nyaa_unavailable: 'Search did not answer',
+  index_unavailable: 'Release list did not answer',
   nyaa_existence_unconfirmed: 'Release could not be confirmed',
   delivery_unverified: 'Downloaded file is not proven to be this episode'
 }

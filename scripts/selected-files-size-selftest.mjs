@@ -374,9 +374,11 @@ assert.equal(VERIFIED_SELECTION_VERSION, 'verified-selection-v19')
 
 // --- Production passes the flag only with streamed download on (the Wave E preflight that opted out went with the extended sources).
 {
+  // The app walks nothing (port audit G1): the setting reaches the server's walk as the `torrentStreamedDownload` preference.
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-  assert.equal(client.match(/packSizeBySelectedFiles: streamedDownloadOn\(\)/g)?.length, 2, 'search and delivery ledgers')
-  assert.ok(/torrentStreamedDownload === true/.test(client), 'read as the torrent client reads it: anything but on downloads the whole torrent')
+  assert.equal(client.match(/packSizeBySelectedFiles/g)?.length ?? 0, 0, 'no ledger of the app\'s own')
+  const prefs = readFileSync(new URL('../common/modules/seasonal/grab/rankPrefs.js', import.meta.url), 'utf8')
+  assert.match(prefs, /set\('torrentStreamedDownload', bool\(g\.torrentStreamedDownload\)\)/)
 }
 
 // --- v15, the real case (Issho ni H Shiyo, full-9a17c728): the walk measured `[Abysswalker] ... [1080p][WEB-DL]` above the

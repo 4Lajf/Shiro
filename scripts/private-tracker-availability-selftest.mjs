@@ -169,10 +169,11 @@ let walkRecord
   assert.equal(leaks(event), false)
   assert.equal(leaks(info), false)
   assert.equal(eventReasonInfo({ ...event, reason: 'delivery_unverified' }).detailMessage, '', 'other failures keep their own copy')
-  // The client and the Electron ledger wire it in (source pins: neither module loads outside its runtime).
-  const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-  assert.match(client, /privateTrackerOnlyOutcome\(verified\) \? 'private_tracker_only'/)
-  assert.match(client, /\.\.\.\(privatelyAvailable\.length \? \{ privatelyAvailable \} : \{\}\)/)
+  // AutoGrab refuses a private-only pick of the server's, served or ranked (servedDelivery.js; its selftest runs both), and the Electron
+  // ledger keeps the copies (source pin: the module does not load outside its runtime).
+  const served = readFileSync(new URL('../common/modules/seasonal/grab/servedDelivery.js', import.meta.url), 'utf8')
+  assert.match(served, /cause: 'served_delivery_private'/)
+  assert.match(served, /cause: 'ranked_pick_private'/)
   const ledger = readFileSync(new URL('../electron/src/main/seasonal/ledger.js', import.meta.url), 'utf8')
   assert.match(ledger, /mergePrivatelyAvailable\(cache\.grabs\[key\]\?\.privatelyAvailable, event\.privatelyAvailable\)/)
 }

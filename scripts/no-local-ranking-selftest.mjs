@@ -96,4 +96,15 @@ export function reachableForbidden (entries, read = (rel) => readFileSync(join(r
   assert.doesNotMatch(readFileSync(join(root, MODAL[3]), 'utf8'), /searchShiruTorrentResults|SHIRU_SOURCE_KEY/, 'the extension handler asks no Shiru search')
 }
 
+// AutoGrab's client: no direct import of a finder or ranking module, no local path left.
+{
+  for (const rel of AUTOGRAB) {
+    const bad = importsOf(readFileSync(join(root, rel), 'utf8')).filter(forbidden)
+    assert.deepEqual(bad, [], `${rel} imports ${bad.join(', ')}`)
+  }
+  const client = readFileSync(join(root, AUTOGRAB[0]), 'utf8')
+  assert.doesNotMatch(client, /G1-local-until-rank/, 'no local pick or walk left in AutoGrab')
+  assert.match(client, /await indexClient\.rank\(target, prefs\)/, 'AutoGrab asks POST /rank')
+}
+
 console.log('no-local-ranking selftest: ok')

@@ -1,60 +1,30 @@
 import { writable } from 'simple-store-svelte'
-import { SEASONAL, TORRENT } from '@/modules/bridge.js'
+import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, groupPreferencesFor } from './filters.js'
-import { servedDeliveryFor } from './servedDelivery.js'
+import { servedDeliveryFor, rankedDeliveryFor } from './servedDelivery.js'
+import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
+import { DEFAULT_SEASONAL } from '../defaults.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
 import { ensureRelations, mapEpisode } from './relations.js'
 import { ensureFansubGroups } from './fansubTier.js'
-import { overrideTitlesFor } from './titleOverrides.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
-import { searchCandidatePool } from './candidatePool.js'
-import { nzbFetchAuth } from './usenetIndexers.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
-import { rememberGroup } from './groupAffinity.js'
+import { rememberGroup, lastGroupFor } from './groupAffinity.js'
 import { releaseLineOf } from './releaseLine.js'
-import { episodesCovered } from './sortEngine.js'
-import { listForeignMatches, pickAcceptableRelease, UNREAD_DELIVERY_UNVERIFIED } from './pick.js'
-import { selectVerifiedRelease, screenNzbDelivery, screenNzbFallback, privateTrackerOnlyOutcome, deadHashNzbRows, deadTorrentHashes } from './verifiedSelection.js'
-import { usenetDownloadReady } from './usenetReady.js'
-import { possiblyInaccurateFromWalk } from './possiblyInaccurate.js'
-import { createNyaaExistenceChecker, NYAA_DELETED_REASON } from './nyaaExistence.js'
-import { deliveryWalkFailureReason } from './reasons.js'
-import { hydrateSeeders } from './hydrateSeeders.js'
-import { aliveRank } from './rankCandidates.js'
 import { deadRetriesExhausted } from './hashRematch.js'
-import { listedCandidate } from './candidateInspection.js'
 import { settings as appSettings } from '@/modules/settings.js'
+import { defaults as appDefaults } from '@/modules/util.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { setTrustedGroups } from './listedTrust.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
-
-/** Anime Tosho's exact-hash record of one torrent, mapped (`toshoByHash`), or null. */
-const lookupToshoHash = async (/** @type {string} */ hash) => (await SEASONAL.toshoByHash([hash]))?.rows  // G1-local-until-rank
-  ?.find((/** @type {any} */ row) => String(row?.infoHash || '').toLowerCase() === hash) ?? null
-
-/**
- * A dead torrent's Usenet post: Anime Tosho's exact-hash record (it carries an NZB when Anime Tosho posted the files). The screen
- * still proves every one by its files (`deadHashNzbRows`, `screenNzbDelivery`).
- */
-const deadHashLookup = () => async (/** @type {string} */ hash) => lookupToshoHash(hash).catch(() => null)
-
-/**
- * AutoGrab's deletion check: the release index's recent check of the listing first (it checks nyaa once for every app), nyaa
- * itself when the index has none fresh or cannot be reached, Anime Tosho's record for a torrent with no nyaa listing.
- */
-const appNyaaExistenceChecker = () => createNyaaExistenceChecker({
-  request: url => SEASONAL.nyaaExists(url),
-  lookupByHash: url => SEASONAL.toshoHashRecord(url),
-  indexExistence: (hash, maxAge) => releaseIndexClient()?.existence(hash, maxAge) ?? Promise.resolve(null)
-})
 
 const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
@@ -119,17 +89,6 @@ let started = false
 /** @type {null | any[]} */
 let activeDebugTargets = null
 
-/**
- * Whether streamed (selective) download is on: the torrent client then fetches only the files
- * a seasonal delivery selects, so a pack's size is judged by those (`packSizeBySelectedFiles`).
- * On by default. Read exactly as the torrent client reads it (`if (settings.torrentStreamedDownload)`
- * in webtorrent.js): a value the client treats as off, `null` or missing included, downloads the
- * whole torrent, so the pack must then be judged whole.
- */
-function streamedDownloadOn () {
-  return appSettings.value?.torrentStreamedDownload === true
-}
-
 function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -163,37 +122,9 @@ export async function refreshGrabQueue () {
 }
 
 /**
- * @param {import('./types.js').GrabEvent[]} skips
- */
-function tallySkips (skips = []) {
-  /** @type {Record<string, number>} */
-  const reasons = {}
-  /** @type {Array<{ reason: string, title?: string, group?: string, hash?: string }>} */
-  const all = []
-  for (const s of skips) {
-    const r = s.reason || 'unknown'
-    reasons[r] = (reasons[r] || 0) + 1
-    all.push({ reason: r, title: s.title, group: s.group, hash: s.hash })
-  }
-  /**
-   * A group hold outranks the count.
-   *
-   * Every other reason says a release was unusable; `wrong_group` says one was *usable* and
-   * is only being waited on. A pool where forty rows missed the episode and one was held is
-   * a show that will download itself in three hours, and reporting the plurality reason
-   * would tell the user their search is broken and send them to fix an episode-numbering
-   * rule that is working correctly.
-   */
-  const dominant = reasons.wrong_group
-    ? 'wrong_group'
-    : Object.entries(reasons).sort((a, b) => b[1] - a[1])[0]?.[0] || null
-  return { reasons, samples: all.slice(0, 6), all, dominant }
-}
-
-/**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
+ * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number, misses?: Array<{ anilistId: number, episode: number, reason: string }> }} stats
  */
 async function processTarget (target, settings, opts, stats) {
@@ -220,22 +151,9 @@ async function processTarget (target, settings, opts, stats) {
 }
 
 /**
- * Note a source that failed during this show's search (owner 2026-11-01: "dont wait, dont wait on any source just note the outage
- * and return 0"): the search went on with what answered; the outage is logged and kept in the debug view.
- * @param {import('./types.js').GrabTarget} target
- * @param {Array<{ host: string, role: string, error: string }>} outages
- * @param {any} dbg
- */
-function noteSourceOutage (target, outages, dbg) {
-  console.warn(`[AutoGrab] source outage for ${target.anilistId}:${target.nextEpisode}, counted as no rows`,
-    outages.map((o) => `${o.host} ${o.role}: ${o.error}`).join('; '))
-  if (dbg) dbg.outages = outages
-}
-
-/**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean, confirmNyaaExists?: (item: any) => Promise<any> }} opts
+ * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTargetBody (target, settings, opts, stats) {
@@ -317,23 +235,6 @@ async function processTargetBody (target, settings, opts, stats) {
     return
   }
 
-  // Merge per-show / global override titles into search set
-  const extra = overrideTitlesFor(target.anilistId)
-  if (extra.length) {
-    const seasonNum = Number(target.seasonHint)
-    const seasonKnown = Number.isFinite(seasonNum) && seasonNum > 1
-    const taggedExtra = extra.map((t) => {
-      const s = String(t || '').trim()
-      if (!s || !seasonKnown || /\bs\d+\b/i.test(s)) return s
-      return `${s} S${seasonNum}`
-    }).filter(Boolean)
-    target = {
-      ...target,
-      titles: [...new Set([...target.titles, ...extra])],
-      searchQueries: [...new Set([...(target.searchQueries || []), ...taggedExtra])]
-    }
-  }
-
   // Relations: if continuous numbering maps our nextEpisode elsewhere, still search local ep
   await mapEpisode(target.anilistId, target.nextEpisode)
 
@@ -370,503 +271,110 @@ async function processTargetBody (target, settings, opts, stats) {
     target = { ...target, userInitiated: true }
   }
 
-  // The index server's answer first (port audit 6 G1; owner 2026-11-02 "App relies only on the index API"): the release its
-  // pipeline picked, walked and file-proved is taken as served; a served "nothing deliverable" stands. Only an episode the server
-  // has no usable answer for (or whose answer continuity overrides) goes on to the app's own pick and walk below.
+  // The index server picks (port audit G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in the
+  // API"); the app searches, picks and walks nothing itself, and has no fallback of its own.
+  // 1. The served answer, read with the episode's id file (no extra request): the unattended profile's pick, taken as served when
+  //    this viewer's settings pick the same way (`picksDifferently`), the release was not tried already and continuity does not
+  //    want another listed line. Its "nothing deliverable" stands.
+  // 2. Otherwise POST /rank with this viewer's preferences, continuity (`lastUsed`) and the releases already tried (`excludeHashes`):
+  //    its `pick` is taken (`rankedDeliveryFor`), with the served hand-off when the served answer delivered the same release.
   const indexClient = releaseIndexClient()
-  if (indexClient) {
-    await indexClient.prefetch(target)
-    const served = servedDeliveryFor({ answer: indexClient.answer(target), rows: releaseIndexSearchRows(target, { primary: true }),
-      prefs: groupPreferencesFor(target, settings) })
-    if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
-    if (served.decision === 'take') return takeServedDelivery(target, served, stats, dbg)
-    if (served.decision === 'refuse') {
-      stats.skipped++
-      await SEASONAL.upsertGrab({
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: 'failed',
-        reason: served.reason,
-        detail: served.detail || { served: true },
-        displayTitle: target.displayTitle,
-        cover: target.cover,
-        ...airedAtField(target),
-        updatedAt: Date.now()
-      })
-      if (dbg) {
-        dbg.outcome = served.reason
-        dbg.reason = served.reason
-        activeDebugTargets?.push(dbg)
-      }
-      return
+  if (!indexClient) return recordIndexUnavailable(target, stats, dbg, { status: 'unreachable', cause: 'no_index_connected' })
+  await indexClient.prefetch(target)
+  const answer = indexClient.answer(target)
+  const rows = releaseIndexSearchRows(target, { primary: true })
+  // The releases this viewer already tried (the run ledger's seen hashes: a dead swarm, a failed download). A hand grab may retry them.
+  /** @type {string[]} */
+  const tried = []
+  if (!opts.manual) {
+    for (const h of new Set(rows.map((r) => String(r?.infoHash || '').toLowerCase()).filter(Boolean))) {
+      const f = await SEASONAL.ledgerFlags({ infoHash: h })
+      if (f?.seenHash) tried.push(h)
     }
   }
+  // Continuity: the group the show was last taken in (or a multi-episode run's lock) and its line, as AutoGrab's own gate reads them.
+  const groupPrefs = groupPreferencesFor(target, settings)
+  const lastUsed = groupPrefs.lastPlayedGroup
+    ? { group: groupPrefs.lastPlayedGroup, resolution: groupPrefs.lastPlayedLine?.resolution, bytesPerEpisode: groupPrefs.lastPlayedLine?.bytesPerEpisode,
+        episode: lastGroupFor(target.anilistId)?.episode }
+    : null
+  const prefs = rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
+    lastUsed, excludeHashes: tried })
+  const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
+  const served = picksDifferently(prefs, profile)
+    ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
+    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried })
+  if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
+  if (served.decision === 'take') return takeServedDelivery(target, served, stats, dbg)
+  if (served.decision === 'refuse') return recordRefusal(target, served, stats, dbg)
 
-  // G1-local-until-rank: the app's own search, pick and walk, for an episode the server has no usable answer for. Deleted with
-  // G1-G10 once POST /rank is on index master; no new features on this path.
-  /** @type {Set<string>} */
-  const seenSet = new Set()
-  const poolOpts = {
-    ledger: {
-      isSeenHash: (h) => (opts.manual ? false : seenSet.has(h)),
-      isClaimed: () => (opts.manual ? false : !!flags?.claimedEpisode),
-      // A pool whose every accepted row shows 0 seeders on its listing is scraped once
-      // before the pick gives up (pick.js): a fresh upload's listing can lag its swarm. Zeros its own
-      // tracker keeps are asked again on this client's public trackers (seeder-scrape-v5).
-      confirmListingZeros: true,
-      confirmListingZerosPublic: true,
-      // Streamed download fetches only a pack's selected files, so the verified walk below
-      // judges a pack by those bytes (pick.js size tiers). Off, the whole torrent downloads
-      // and its whole size per episode stays the measure.
-      packSizeBySelectedFiles: streamedDownloadOn(),
-      // Every torrent pick is delivered through the verified walk below, which reads its files first, so an
-      // oversized release the listing only doubts is ranked last instead of excluded (pick.js size tiers).
-      oversizeWalkProof: true,
-      // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
-      sizeOrdersOnly: true,
-      stopOnDeliverable: true,
-      // Stop early only on a counted live swarm of known size within the setting (pick.js `stopOnLiveInBand`).
-      stopOnLiveInBand: true,
-      // An NZB with no proof yet is ranked: the screen below reads Anime Tosho's file list before delivery.
-      nzbFilesPending: true,
-      // The screen reads the NZB itself, proves and selects a post by its files and downloads that selection, so an NZB is sized
-      // by its selected files and a big one is ranked last, never excluded (pick.js size tiers, verifiedSelection.js screen).
-      usenetFileProof: true,
-      nzbManifestPending: true
-    }
-  }
-  // The extension results (the built-in Shiru source and every enabled installed extension), ranked by AutoGrab's picker.
-  const found = await searchCandidatePool(target, settings, poolOpts)  // G1-local-until-rank
+  const ranked = await indexClient.rank(target, prefs)
+  if (dbg) dbg.rank = { status: ranked.status, reason: served.reason, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
+  if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
+  if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
+  const picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
+  if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg)
+  return takeServedDelivery(target, picked, stats, dbg)
+}
 
-  // A source that failed (the index's fallback could not ask nyaa, say) counts as no rows; the pick goes on with what answered.
-  if (found.outages?.length) noteSourceOutage(target, found.outages, dbg)
-
-  for (const it of found.items || []) {
-    if (!it.infoHash || seenSet.has(it.infoHash)) continue
-    const f = await SEASONAL.ledgerFlags({ infoHash: it.infoHash })
-    if (f?.seenHash) seenSet.add(it.infoHash)
-  }
-
-  if (dbg) {
-    dbg.itemCount = found.items?.length || 0
-    dbg.sampleTitles = (found.items || []).slice(0, 8).map((it) => it.title)
-    dbg.allTitles = (found.items || []).map((it) => it.title).filter(Boolean)
-    dbg.preferredGroups = (settings.groups || []).slice()
-    dbg.targetEpisode = target.nextEpisode
-    dbg.absoluteEpisode = target.absoluteEpisode
-    dbg.episodeNumbering = target.episodeNumbering || null
-    dbg.search = found.debug
-    if (found.pick) dbg.pick = found.pick
-    const shiru = found.debug?.shiru
-    dbg.queries = [
-      ...(shiru && !shiru.off ? [{ q: `shiru:${shiru.via}`, ok: !shiru.failures?.length, count: shiru.rows || 0, phase: 'extensions' }] : []),
-      { q: 'installed extensions', ok: true, count: found.debug?.extensionRows || 0, phase: 'extensions' }
-    ]
-  }
-
-  let pass = found.ok && found.item
-    ? { ok: true, reason: null, items: found.items, result: found, skips: found.skips || [] }
-    : {
-        ok: false,
-        reason: found.reason || 'no_match',
-        items: found.items || [],
-        result: found,
-        skips: found.skips || []
-      }
-  const activeTarget = target
-
-  // Every release the pick accepted is a dead torrent and the pool holds no NZB of it: a torrent found only on nyaa never brought the
-  // NZB Anime Tosho posted of its files. With a Usenet downloader ready, their exact-hash records name those posts
-  // (`deadHashNzbRows`), and the pick runs again over the pool with them; an NZB it takes goes through the NZB screen below like
-  // any other (its file list, nyaa's deletion check, trust).
-  if (!pass.ok && pass.reason === 'no_seeders' && usenetDownloadReady(settings.usenet)) {
-    // The NZB screen below reads each post's own files (`usenetFileProof`).
-    const { rows } = await deadHashNzbRows(pass.items, deadTorrentHashes(pass.skips), deadHashLookup(),  // G1-local-until-rank
-      { ownManifest: poolOpts.ledger.usenetFileProof === true })
-    if (rows.length) {
-      const items = [...pass.items, ...rows]
-      const repick = await pickAcceptableRelease(items, activeTarget, settings, poolOpts.ledger)  // G1-local-until-rank
-      if (dbg) dbg.deadHashNzbRows = rows.map((row) => ({ title: row.title, hash: row.infoHash, picked: repick.item === row }))
-      if (repick.ok && repick.item?.kind === 'nzb') pass = { ok: true, reason: null, items, result: { ...repick, items }, skips: repick.skips || [] }
-    }
-  }
-
-  if (!pass.ok || !pass.result?.item) {
-    stats.skipped++
-    const lastSkip = pass.skips?.[pass.skips.length - 1]
-    const { reasons, samples, all, dominant } = tallySkips(pass.skips)
-    let reason = dominant || pass.reason || lastSkip?.reason || 'no_match'
-    const missingEid = !!found.debug?.missingAnidbEid
-    // English pick failed, but language-fallback / ID hosts still found matching
-    // foreign or RAW rows. Do not call that "nothing on Nyaa" — notify once and
-    // record foreign_only so the poster / debug explain the real miss.
-    let foreignMatches = []
-    if (reason === 'no_result' || reason === 'no_match' || reason === 'no_seeders') {
-      try {
-        foreignMatches = await listForeignMatches(pass.items || found.items || [], activeTarget)
-      } catch (e) {
-        debug('foreign match scan failed', e)
-      }
-    }
-    if (foreignMatches.length) {
-      reason = 'foreign_only'
-      try {
-        const { notifyForeignOnly } = await import('./notify.js')
-        const sample = foreignMatches[0]
-        await notifyForeignOnly({
-          anilistId: target.anilistId,
-          episode: target.nextEpisode,
-          displayTitle: target.displayTitle,
-          cover: target.cover,
-          languageLabel: sample.languageLabel,
-          sampleTitle: sample.item?.title,
-          count: foreignMatches.length
-        })
-      } catch (e) {
-        debug('foreign notify failed', e)
-      }
-    }
-    const surfaced = (reason === 'no_result' || reason === 'no_match') && missingEid
-      ? 'missing_anidb_eid'
-      : reason
-    // A group hold explains itself — which rungs are open, which joins next — and that text
-    // lives on the individual candidate's skip, not on this summary. Without carrying it
-    // across, the poster would say "Waiting for your group" and never say *which*, which is
-    // the only part the user cannot work out for themselves.
-    const heldDetail = surfaced === 'wrong_group'
-      ? pass.skips?.find((s) => s.reason === 'wrong_group' && s.detail)?.detail
-      : null
-    await SEASONAL.upsertGrab({
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'skipped',
-      reason: surfaced,
-      title: foreignMatches[0]?.item?.title || lastSkip?.title,
-      group: lastSkip?.group,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      ...airedAtField(target),
-      ...(heldDetail ? { detail: heldDetail } : {}),
-      updatedAt: Date.now()
-    })
-    if (dbg) {
-      dbg.outcome = surfaced === 'no_result' || surfaced === 'adult_blocked' || surfaced === 'foreign_only'
-        ? surfaced
-        : 'filtered'
-      dbg.reason = surfaced === 'no_result'
-        ? 'No acceptable candidates from found hosts'
-        : surfaced === 'foreign_only'
-          ? `Only non-English / RAW match(es): ${foreignMatches.map((m) => m.languageLabel).join(', ')}`
-          : surfaced
-      dbg.missingAnidbEid = missingEid
-      if (foreignMatches.length) {
-        dbg.foreignOnly = foreignMatches.map((m) => ({
-          title: m.item?.title,
-          languageLabel: m.languageLabel,
-          seeders: m.item?.seeders
-        }))
-      }
-      if (Object.keys(reasons).length) {
-        dbg.skipReasons = reasons
-        dbg.skipSamples = samples
-        dbg.skips = all
-      }
-      activeDebugTargets?.push(dbg)
-    }
-    return
-  }
-
-  const result = pass.result
-  let activeResult = result
-  let activeItem = result.item
-  let preparedPayload
-  // Releases the walk refused as private-tracker-only: never downloaded, kept on the grab (hosts only).
-  /** @type {any[]} */
-  let privatelyAvailable = []
-  // Releases the walk refused only because their files do not prove the episode: never downloaded,
-  // shown in the torrent modal's "Possibly inaccurate" section. Null until a walk runs.
-  /** @type {any[] | null} */
-  let possiblyInaccurate = null
-  // A nyaa torrent is delivered only once nyaa confirms it was not deleted (mirrors keep
-  // listing deleted uploads, which can be malware). The gate is never skipped: a caller
-  // without the sweep's shared checker gets one for this target.
-  const confirmExists = opts.confirmNyaaExists || appNyaaExistenceChecker()
-  const deliveryLedger = {
-    isSeenHash: (/** @type {string} */ h) => opts.manual ? false : seenSet.has(h),
-    isClaimed: () => false,
-    confirmListingZeros: true,
-    confirmListingZerosPublic: true,
-    packSizeBySelectedFiles: streamedDownloadOn(),
-    oversizeWalkProof: true,
-    // Size only orders releases (pick.js / verifiedSelection.js `sizeOrdersOnly`): standing first, nothing refused for size.
-    sizeOrdersOnly: true,
-    // A verified release whose swarm no tracker or peer could count, and that no tracker of its own measured at zero, outranks
-    // every weaker release (verifiedSelection.js v18): unknown seeders count normally.
-    uncountedStands: true,
-    stopOnDeliverable: true,
-    // Stop early only on a counted live swarm of known size within the setting (pick.js `stopOnLiveInBand`).
-    stopOnLiveInBand: true,
-    // A release the walk set aside for size whose files verified and whose swarm counted a seeder is its delivery when nothing
-    // else counted delivers (verifiedSelection.js v16): big releases go last, never out.
-    oversizeProvenReturn: true,
-    // A transient failure holds back every weaker release, not only one of lower standing (verifiedSelection.js v19).
-    holdEveryWeaker: true,
-    nzbFilesPending: true,
-    usenetFileProof: true,
-    nzbManifestPending: true,
-    // A verified torrent whose swarm nobody could count is replaced by a Usenet post its own files prove (owner rule I3,
-    // verifiedSelection.js `screenNzbFallback`); with no such post the torrent is delivered as before.
-    unknownSwarmUsenet: true
-  }
-  // The whole pool the pick ranked: NZB rows are never attempted by the verified walk, but an
-  // in-band one keeps the oversized tier shut (bandSurvivesOutsideWalk).
-  let deliveryPool = pass.items || found.items || []
-  // The search listing the pick saw: a group's own rows say how it numbers the work (`groupListing`).
-  const listingTitles = deliveryPool.map((row) => row?.title)
-  let walkInitial = result
-  // The file list Anime Tosho catalogues for the torrent an NZB posts (its exact-hash record).
-  const fetchListedFiles = async (/** @type {any} */ item) => (await SEASONAL.toshoByHash([item.infoHash]))?.rows  // G1-local-until-rank
-    ?.find((/** @type {any} */ row) => row?.listedFiles?.infoHash === String(item.infoHash || '').toLowerCase())?.listedFiles ?? null
-  // The NZB itself: every posted file's name and size, read before anything downloads (nzbManifest.js).
-  const fetchNzbManifest = async (/** @type {any} */ item) => {
-    const nzbUrl = item.nzbUrl || item.link
-    // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.
-    const res = await SEASONAL.nzbManifest({ nzbUrl, ...nzbFetchAuth(nzbUrl, settings.usenet), name: item.title })  // G1-local-until-rank
-    return res?.ok ? res.manifest : null
-  }
-  // An NZB is a Usenet post of a nyaa torrent's files, so it passes the same deletion check
-  // on the listing it was posted from. A deleted one is refused with its whole listing and
-  // the pick moves on (a torrent re-pick then takes the verified walk below); one nyaa cannot
-  // vouch for right now waits for the next poll.
-  if (activeItem.kind === 'nzb') {
-    const screened = await screenNzbDelivery({  // G1-local-until-rank
-      items: deliveryPool, target: activeTarget, settings, initialResult: result, ledger: deliveryLedger, confirmExists, fetchListedFiles,
-      fetchNzbManifest
-    })
-    const screenAttempts = screened.attempts.map(attempt => ({
-      title: attempt.result?.item?.title,
-      decision: attempt.decision,
-      reason: attempt.reason,
-      source: attempt.existence?.url || null
-    }))
-    if (dbg) dbg.nzbExistenceAttempts = screenAttempts
-    if (!screened.ok) {
-      stats.skipped++
-      // A screen ending on a listing refusal (`listingRefusal`, its code the cause) is no deletion,
-      // and a pool that ran out (or hit the attempt cap) is a deletion only when every NZB it
-      // tried was deleted on nyaa; one that also refused unproven listings proved nothing.
-      const ranOut = ['candidate_pool_exhausted', 'repeated_candidate', 'delivery_attempt_limit'].includes(screened.reason)
-      const allDeleted = screened.attempts.length > 0 && screened.attempts.every((attempt) => attempt.reason === NYAA_DELETED_REASON)
-      // Every post left was measured above the size preference with the oversized tiers shut: a size ending, as the walk's.
-      const failureReason = screened.reason === 'existence_unconfirmed' ? 'nyaa_existence_unconfirmed'
-        : screened.reason === 'over_size_band' ? deliveryWalkFailureReason('over_size_band', null)
-          : ranOut ? (allDeleted ? 'nyaa_deleted' : 'delivery_unproven') : UNREAD_DELIVERY_UNVERIFIED
-      await SEASONAL.upsertGrab({
-        anilistId: activeTarget.anilistId,
-        episode: activeTarget.nextEpisode,
-        status: 'failed',
-        reason: failureReason,
-        detail: { cause: screened.reason, attempts: screenAttempts },
-        title: activeItem.title,
-        hash: activeItem.infoHash,
-        displayTitle: activeTarget.displayTitle,
-        cover: activeTarget.cover,
-        ...airedAtField(activeTarget),
-        updatedAt: Date.now()
-      })
-      if (dbg) {
-        dbg.outcome = failureReason
-        dbg.reason = failureReason
-        dbg.pickedTitle = activeItem.title
-        dbg.pickedHash = activeItem.infoHash
-        activeDebugTargets?.push(dbg)
-      }
-      return
-    }
-    activeResult = screened.result
-    activeItem = screened.result.item
-    deliveryPool = screened.items
-    walkInitial = screened.result
-  }
-  // NZB delivery is owned by the external Usenet downloader. Torrent candidates must
-  // prove the requested episode before staging; failed hashes are excluded only here.
-  if (activeItem.kind !== 'nzb') {
-    const verified = await selectVerifiedRelease({  // G1-local-until-rank
-      items: deliveryPool,
-      target: activeTarget,
-      settings,
-      initialResult: walkInitial,
-      // The full-pool pick: after the NZB screen, walkInitial is a narrowed re-pick.
-      fullPoolResult: result,
-      ledger: deliveryLedger,
-      confirmExists,
-      inspectCandidate: async (item, pick) => {
-        let hydrated = await hydrateSeeders(item)
-        if (hydrated.seeders != null && aliveRank(hydrated) === 0) {
-          return { fetchReason: 'no_seeders', verification: { verdict: 'unavailable' }, seederScrape: hydrated.seederScrape }
-        }
-        hydrated = listedCandidate(hydrated, listingTitles)
-        const inspection = await TORRENT.inspectSeasonalCandidate({  // G1-local-until-rank
-          item: hydrated,
-          target: activeTarget,
-          matchedEpisode: pick.pick?.winner?.matchedEpisode
-        })
-        if (inspection?.verification?.verdict === 'verified' && !(inspection.preparedPayload instanceof Uint8Array)) {
-          return { fetchReason: 'inspected_payload_missing', verification: { verdict: 'unavailable' } }
-        }
-        return { ...inspection, hydratedItem: hydrated,
-          ...((inspection?.seederScrape || hydrated.seederScrape)
-            ? { seederScrape: inspection?.seederScrape || hydrated.seederScrape } : {}) }
-      }
-    })
-    const attempts = verified.attempts.map(attempt => ({
-      hash: attempt.result.item.infoHash,
-      title: attempt.result.item.title,
-      decision: attempt.decision,
-      reason: attempt.inspection?.fetchReason || attempt.reason,
-      conflicts: attempt.inspection?.verification?.conflicts || [],
-      uncertainties: attempt.inspection?.verification?.uncertainties || []
-    }))
-    if (dbg) {
-      dbg.deliveryAttempts = attempts
-      dbg.deliveryFinalAttemptIndex = verified.finalAttemptIndex
-      dbg.deliveryContinuationReason = verified.continuationReason
-      dbg.deliveryAvailability = verified.finalAttemptIndex == null ? null
-        : verified.attempts[verified.finalAttemptIndex]?.availability?.status ?? null
-      if (verified.privatelyAvailable?.length) dbg.privatelyAvailable = verified.privatelyAvailable
-    }
-    privatelyAvailable = verified.privatelyAvailable || []
-    possiblyInaccurate = possiblyInaccurateFromWalk(verified)
-    // Every torrent the walk could deliver failed (dead, unproven, refused): the Usenet post of the same files may still be
-    // fetchable, under the first pick's NZB screen (Anime Tosho's file list, nyaa's deletion check). A delivered torrent whose
-    // swarm nobody could count asks it too (`unknownSwarmUsenet`); every other delivered walk gets null.
-    const nzbFallback = await screenNzbFallback({ walk: verified, items: deliveryPool, target: activeTarget, settings,  // G1-local-until-rank
-      ledger: deliveryLedger, confirmExists, fetchListedFiles, fullPoolResult: result, fetchNzbManifest,
-      deadHashes: deadTorrentHashes(pass.skips), lookupHash: deadHashLookup(settings.usenet, deliveryPool) })
-    if (dbg && nzbFallback) {
-      dbg.nzbFallbackAttempts = nzbFallback.attempts.map(attempt => ({ title: attempt.result?.item?.title, decision: attempt.decision,
-        reason: attempt.reason, source: attempt.existence?.url || null }))
-    }
-    if (nzbFallback?.ok) {
-      activeResult = nzbFallback.result
-      activeItem = nzbFallback.result.item
-    } else if (!verified.ok) {
-      stats.skipped++
-      // A walk that ends at over_size_band downloaded nothing; it gets its own reason so the
-      // user is not told a torrent completed, and the walk's sizeBandHold says whether a
-      // release that fits is still pending (held) or every one was ruled out (exhausted).
-      // When its only acceptable releases are private-tracker torrents, the grab says so (and names the host).
-      const failureReason = privateTrackerOnlyOutcome(verified) ? 'private_tracker_only'
-        : deliveryWalkFailureReason(verified.reason, verified.sizeBandHold)
-      await SEASONAL.upsertGrab({
-        anilistId: activeTarget.anilistId,
-        episode: activeTarget.nextEpisode,
-        status: 'failed',
-        reason: failureReason,
-        detail: { cause: verified.reason, attempts },
-        title: activeItem.title,
-        hash: activeItem.infoHash,
-        displayTitle: activeTarget.displayTitle,
-        cover: activeTarget.cover,
-        ...airedAtField(activeTarget),
-        ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
-        possiblyInaccurate,
-        updatedAt: Date.now()
-      })
-      if (dbg) {
-        dbg.outcome = failureReason
-        // The debug headline reads dbg.reason; an over_size_band walk ending is not "All
-        // releases too large", so it shows the held / exhausted reason instead.
-        dbg.reason = failureReason === 'delivery_unproven' ? verified.reason : failureReason
-        dbg.pickedTitle = activeItem.title
-        dbg.pickedHash = activeItem.infoHash
-        activeDebugTargets?.push(dbg)
-      }
-      return
-    } else {
-      activeResult = verified.result
-      activeItem = verified.inspection.hydratedItem || activeResult.item
-      preparedPayload = verified.inspection.preparedPayload
-    }
-  }
-
-  stats.matched++
-  const event = {
-    ...(activeResult.event || result.event),
-    title: activeItem.title,
-    hash: activeItem.infoHash,
-    group: (activeResult.event || result.event)?.group,
-    // Kept on the row so a dead swarm that later uses up its retries reaches the banner on the airing clock.
+/**
+ * The server's answer stands and nothing is taken (a served or ranked "nothing deliverable", a private-only or dangerous release).
+ * @param {any} target @param {{ reason: string, detail?: any }} refusal @param {any} stats @param {any} dbg
+ */
+async function recordRefusal (target, refusal, stats, dbg) {
+  stats.skipped++
+  await SEASONAL.upsertGrab({
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    status: 'failed',
+    reason: refusal.reason,
+    detail: refusal.detail || { served: true },
+    displayTitle: target.displayTitle,
+    cover: target.cover,
     ...airedAtField(target),
-    // A public release was taken, but the private-tracker copies the walk refused stay on record.
-    ...(privatelyAvailable.length ? { privatelyAvailable } : {}),
-    // The latest walk's word replaces the last one's (an empty list clears it); no walk, no change.
-    ...(possiblyInaccurate ? { possiblyInaccurate } : {})
-  }
-  await SEASONAL.upsertGrab(event)
-  if (dbg) {
-    if (activeResult.pick || result.pick) dbg.pick = activeResult.pick || result.pick
-    const skipInfo = tallySkips(activeResult.skips || result.skips || pass.skips || [])
-    if (Object.keys(skipInfo.reasons).length) {
-      dbg.skipReasons = skipInfo.reasons
-      dbg.skipSamples = skipInfo.samples
-      dbg.skips = skipInfo.all
-    }
-    dbg.matches = [{
-      title: activeItem?.title,
-      group: event?.group,
-      hash: activeItem?.infoHash,
-      link: activeItem?.link,
-      seeders: activeItem?.seeders,
-      parsedEpisode: activeResult.pick?.winner?.parsedEpisode ?? result.pick?.winner?.parsedEpisode,
-      matchedEpisode: activeResult.pick?.winner?.matchedEpisode ?? result.pick?.winner?.matchedEpisode,
-      resolution: activeResult.pick?.winner?.resolution ?? result.pick?.winner?.resolution,
-      preferredSlot: activeResult.pick?.winner?.preferredSlot ?? result.pick?.winner?.preferredSlot,
-      kind: activeResult.kind || activeResult.pick?.winner?.kind || result.kind || result.pick?.winner?.kind
-    }]
-  }
-  const enq = await enqueueCandidate({
-    item: activeItem,
-    target: activeTarget,
-    event,
-    preparedPayload,
-    // `resolveReleaseToTarget` selected this exact accepted number. Delivery must use it
-    // rather than downloading every alternate numbering a target can legally search for.
-    matchedEpisode: activeResult.pick?.winner?.matchedEpisode
+    updatedAt: Date.now()
   })
-  if (enq.ok) {
-    stats.enqueued++
-    // Reported back so a multi-episode run can hold every later episode to the group the
-    // first one settled on. Nothing else reads it; a sweep that grabs several shows just
-    // overwrites it, which is why only the single-episode callers use it.
-    /**
-     * Record the group here, where a release was actually taken.
-     *
-     * Not in `pickAcceptableRelease`: the modal runs that picker only to discard the result,
-     * so writing there fired on every *search* and changed the show's last-used group before
-     * the user clicked anything. An enqueue that returned ok is the unattended equivalent of
-     * the modal's play/queue — a real download, not a computed opinion.
-     */
-    if (event?.group) {
-      stats.group = event.group
-      // With the line it was taken in (resolution, size per episode: `releaseLine.js`), so the next episode follows the same encode.
-      rememberGroup(target.anilistId, event.group, target.nextEpisode,
-        releaseLineOf({ ...activeItem, episodesCovered: episodesCovered(activeItem, activeTarget) }))
-    }
-  }
   if (dbg) {
-    dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : (enq.queuedNzb ? 'queued_nzb' : 'enqueued')) : 'enqueue_failed'
-    dbg.reason = enq.ok
-      ? event?.title
-      : (enq.detail?.message || enq.reason || 'enqueue_failed')
-    dbg.pickedTitle = activeItem?.title
-    dbg.pickedHash = activeItem?.infoHash
-    dbg.pickedGroup = event?.group
-    dbg.enqueue = enq.ok
-      ? { ok: true, alreadyLocal: !!enq.alreadyLocal, queuedNzb: !!enq.queuedNzb }
-      : { ok: false, reason: enq.reason, ...(enq.detail || {}) }
+    dbg.outcome = refusal.reason
+    dbg.reason = refusal.reason
     activeDebugTargets?.push(dbg)
   }
+}
+
+/**
+ * The index could not pick right now (owner 2026-11-01: "dont wait on any source just note the outage"): nothing is taken, the
+ * episode is asked again on the next poll. No search of the app's own runs in its place.
+ * @param {any} target @param {any} stats @param {any} dbg @param {Record<string, any>} detail
+ */
+async function recordIndexUnavailable (target, stats, dbg, detail) {
+  console.warn(`[AutoGrab] release index unavailable for ${target.anilistId}:${target.nextEpisode} (${detail.status}), nothing picked`)
+  stats.skipped++
+  await SEASONAL.upsertGrab({
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    status: 'skipped',
+    reason: 'index_unavailable',
+    detail: { ...detail, transient: true },
+    displayTitle: target.displayTitle,
+    cover: target.cover,
+    ...airedAtField(target),
+    updatedAt: Date.now()
+  })
+  if (dbg) {
+    dbg.outcome = 'index_unavailable'
+    dbg.reason = `index ${detail.status}`
+    activeDebugTargets?.push(dbg)
+  }
+}
+
+/**
+ * The release line a taken release was in, for the next episode's continuity: its resolution, and its size per episode when the
+ * episodes it covers are known (a /rank row states them); an unknown size is left out, never the whole pack's.
+ * @param {any} item
+ */
+function takenLine (item) {
+  const span = Number(item?.episodesCovered)
+  return releaseLineOf(Number.isFinite(span) && span >= 1 ? item : { title: item?.title, parseObject: item?.parseObject })
 }
 
 /**
@@ -895,7 +403,7 @@ async function takeServedDelivery (target, served, stats, dbg) {
     stats.enqueued++
     if (served.group) {
       stats.group = served.group
-      rememberGroup(target.anilistId, served.group, target.nextEpisode, releaseLineOf({ ...item, episodesCovered: episodesCovered(item, target) }))
+      rememberGroup(target.anilistId, served.group, target.nextEpisode, takenLine(item))
     }
   }
   if (dbg) {
@@ -945,8 +453,6 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
-  // Deletion safety: one existence check per nyaa torrent per sweep, shared by every target.
-  const confirmNyaaExists = appNyaaExistenceChecker()
 
   try {
     await ensureRelations()
@@ -1002,7 +508,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough, confirmNyaaExists }, stats)
+      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough }, stats)
     }
 
     await refreshGrabQueue()

@@ -250,7 +250,8 @@ const kokuhaku = show('101086')
 // preflight went with the extended sources).
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-  assert.equal(client.match(/oversizeWalkProof: true/g)?.length, 2, 'search and delivery ledgers')
+  // The app walks nothing (port audit G1): the flag rides the server's walk, which runs this module's code.
+  assert.equal(client.match(/oversizeWalkProof: true/g)?.length ?? 0, 0, 'no ledger of the app\'s own')
   const audit = readFileSync(new URL('../.local/scripts/library-search-audit.mjs', import.meta.url), 'utf8')
   assert.equal(audit.match(/oversizeWalkProof: true/g)?.length, 2, 'the probe cascade and the walk ledger')
   assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'"))

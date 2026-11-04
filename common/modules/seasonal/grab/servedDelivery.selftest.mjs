@@ -1,9 +1,9 @@
-// AutoGrab takes the index server's answer (servedDelivery.js, port audit 6 G1): the served delivery is taken as served, a served
-// "nothing deliverable" stands, private-only and dangerous selections are refused, continuity sends a listed other line to the
-// local path, and an episode without a usable answer goes local (until POST /rank).
+// AutoGrab takes the index server's pick (servedDelivery.js, port audit G1): the served delivery is taken as served, a served
+// "nothing deliverable" stands, private-only and dangerous selections are refused, continuity on another listed line, a release
+// already tried or no usable answer send the episode to POST /rank, whose pick (`rankedDeliveryFor`) is taken with the same rules.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { servedDeliveryFor } from './servedDelivery.js'
+import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow } from './servedDelivery.js'
 
 const hex = (c) => c.repeat(40)
 const row = (c, title, extra = {}) => ({ infoHash: hex(c), title, kind: 'torrent', link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`, ...extra })
@@ -30,8 +30,9 @@ const answer = {
   assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'SubsPlease', lastPlayedLine: { resolution: 1080 } } }).decision, 'take')
 }
 
-// No answer, or one the app cannot act on: the local path (until /rank).
-assert.deepEqual(servedDeliveryFor({ answer: null, rows }), { decision: 'local', reason: 'no_served_answer' })
+// No answer, or one the app cannot act on: POST /rank's.
+assert.deepEqual(servedDeliveryFor({ answer: null, rows }), { decision: 'rank', reason: 'no_served_answer' })
+assert.deepEqual(servedDeliveryFor({ answer, rows, excludeHashes: [hex('A')] }), { decision: 'rank', reason: 'served_delivery_tried' }, 'a release already tried')
 assert.equal(servedDeliveryFor({ answer: { ...answer, delivered: { hash: hex('c'), via: 'torrent' } }, rows }).reason, 'served_row_missing',
   'a delivered release the served rows no longer list (deleted since)')
 assert.equal(servedDeliveryFor({ answer: { ...answer, delivered: { hash: 'nope', via: 'torrent' } }, rows }).reason, 'served_delivery_unnamed')
@@ -59,7 +60,7 @@ assert.deepEqual(servedDeliveryFor({ answer: { ...answer, privatelyAvailable: [{
 }
 
 // Continuity first (owner 2026-11-01): the show's last group wins where the answer lists it; otherwise the served release is taken.
-assert.deepEqual(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Erai-raws' } }), { decision: 'local', reason: 'continuity_elsewhere' })
+assert.deepEqual(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Erai-raws' } }), { decision: 'rank', reason: 'continuity_elsewhere' })
 assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'SubsPlease', lastPlayedLine: { resolution: 720 } } }).decision, 'take',
   'no 720p SubsPlease release is listed: the served one is taken')
 assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas' } }).decision, 'take', 'a last group the answer does not list')
@@ -76,14 +77,54 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(servedDeliveryFor({ answer: usenet, rows }).reason, 'served_row_missing')
 }
 
-// AutoGrab asks the served answer before its own search, and every local pick/walk call is tagged for the G1-G10 deletion.
+// POST /rank's pick: its row from the served rows (else the list's own), the served hand-off only for the same release, the
+// private-only, stale and dangerous refusals, and the server's reason when it delivers nothing.
+{
+  const rankRow = (c, title, extra = {}) => ({ key: `torrent:${hex(c)}`, hash: hex(c), title, kind: 'torrent', link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`,
+    pageUrl: `https://nyaa.si/view/${c.charCodeAt(0)}`, host: 'nyaa', size: 5, episodesCovered: 1, seeders: 3, group: title.slice(1, title.indexOf(']')), stale: false, ...extra })
+  const body = (pick, sections = {}) => ({ pick, sections: { recommended: [rankRow('a', rows[0].title), rankRow('b', rows[1].title)], usenet: [], private: [], foreign: [], possible: [],
+    unseeded: [], unconfirmed: [], raw: [], ...sections } })
+  const pick = (c, extra = {}) => ({ btih: hex(c), pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 2, path: 'x.mkv' }], ...extra })
+
+  const other = rankedDeliveryFor({ body: body(pick('b')), answer, rows })
+  assert.equal(other.decision, 'take')
+  assert.equal(other.item, rows[1], 'the served row of the release')
+  assert.deepEqual([other.handoff, other.selectedFiles, other.group, other.matchedEpisode], [null, [{ index: 2, path: 'x.mkv' }], 'Erai-raws', null], 'no hand-off of another release')
+  const same = rankedDeliveryFor({ body: body(pick('a')), answer, rows })
+  assert.deepEqual([same.item, same.handoff, same.selectedFiles, same.matchedEpisode], [rows[0], answer.handoff, answer.selectedFiles, 5], 'the served release keeps its hand-off')
+  // A release the served rows do not list: the list's own row, as an enqueueable item.
+  const unlisted = rankedDeliveryFor({ body: body(pick('c'), { recommended: [rankRow('c', '[Judas] Show - 05 [1080p].mkv', { episodesCovered: 12 })] }), answer, rows })
+  assert.equal(unlisted.decision, 'take')
+  assert.deepEqual([unlisted.item.infoHash, unlisted.item.link, unlisted.item.nyaaUrl, unlisted.item.episodesCovered, unlisted.group], [hex('c'), 'https://nyaa.si/download/99.torrent', 'https://nyaa.si/view/99', 12, 'Judas'])
+  assert.deepEqual(rankedDeliveryFor({ body: body(pick('d')), answer, rows }), { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_unlisted', ranked: true } })
+  // Nothing delivered: the server's reason stands.
+  assert.deepEqual(rankedDeliveryFor({ body: body({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }), answer, rows }),
+    { decision: 'refuse', reason: 'no_seeders', detail: { cause: 'no_seeders', ranked: true } })
+  // Private-only (the list's Private section, or the served answer's record), stale, dangerous: refused.
+  assert.equal(rankedDeliveryFor({ body: body(pick('b'), { private: [{ key: 'p', hash: hex('b'), title: 'x', trackerHosts: ['example.org'], private: true }] }), answer, rows }).reason, 'private_tracker_only')
+  assert.equal(rankedDeliveryFor({ body: body(pick('b')), answer: { ...answer, privatelyAvailable: [{ hash: hex('b') }] }, rows }).reason, 'private_tracker_only')
+  assert.equal(rankedDeliveryFor({ body: body(pick('b'), { recommended: [rankRow('b', rows[1].title, { stale: true })] }), answer, rows }).detail.cause, 'ranked_pick_stale')
+  const bad = rankedDeliveryFor({ body: body(pick('b', { selectedFiles: [{ index: 0, path: 'Show - 05.mkv' }, { index: 1, path: 'Show - 05.scr' }] })), answer, rows })
+  assert.deepEqual([bad.decision, bad.reason, bad.detail.dangerousFiles], ['refuse', 'unsafe_torrent', ['Show - 05.scr']])
+  assert.equal(rankedDeliveryFor({ body: body(pick('b', { selectedFiles: [], file: 'run.exe' })), answer, rows }).reason, 'unsafe_torrent', 'the picked file too')
+  // A Usenet pick by its post identity.
+  const nzbRow = { kind: 'nzb', guid: 'nzb:amenzb:abc', title: '[G] Show - 05 [NZB]', nzb: { indexer: 'amenzb', id: 'abc' }, infoHash: '' }
+  const usenet = rankedDeliveryFor({ body: body({ btih: null, pass: true, unknownSwarm: false, reason: null, via: 'usenet', kind: 'nzb', nzb: { indexer: 'amenzb', id: 'abc' }, nzbSelectedFiles: ['Show - 05.mkv'] }),
+    answer, rows: [...rows, nzbRow] })
+  assert.deepEqual([usenet.decision, usenet.item, usenet.selectedFiles, usenet.handoff], ['take', nzbRow, [{ index: 0, path: 'Show - 05.mkv' }], null])
+  assert.deepEqual(itemOfRankRow({ kind: 'nzb', title: 'T', nzb: { indexer: 'AmeNZB', id: 7 } }).guid, 'nzb:amenzb:7')
+}
+
+// AutoGrab: the served answer first, then POST /rank; no pick, walk or search of its own (scripts/no-local-ranking-selftest.mjs holds
+// the imports), and the served proven files are the worker's file hints.
 {
   const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
-  assert.ok(client.indexOf('servedDeliveryFor(') > 0 && client.indexOf('servedDeliveryFor(') < client.indexOf('await searchCandidatePool('), 'served answer first')
-  for (const call of ['await searchCandidatePool(', 'await pickAcceptableRelease(', 'await screenNzbDelivery({', 'await selectVerifiedRelease({',
-    'await TORRENT.inspectSeasonalCandidate({', 'await screenNzbFallback({', 'SEASONAL.toshoByHash(', 'SEASONAL.nzbManifest(']) {
-    const lines = client.split('\n').filter((l) => l.includes(call))
-    assert.ok(lines.length && lines.every((l) => l.includes('G1-local-until-rank')), `every call tagged: ${call}`)
+  const served = client.indexOf('servedDeliveryFor(')
+  const ranked = client.indexOf('await indexClient.rank(')
+  assert.ok(served > 0 && served < ranked && ranked < client.indexOf('rankedDeliveryFor('), 'served answer, then /rank, then its pick')
+  for (const call of ['searchCandidatePool(', 'pickAcceptableRelease(', 'screenNzbDelivery(', 'selectVerifiedRelease(', 'inspectSeasonalCandidate(', 'screenNzbFallback(',
+    'SEASONAL.toshoByHash(', 'SEASONAL.nzbManifest(', 'G1-local-until-rank']) {
+    assert.ok(!client.includes(call), `no ${call} in AutoGrab`)
   }
   const enqueue = readFileSync(new URL('./enqueue.js', import.meta.url), 'utf8')
   assert.match(enqueue, /served\.selectedFiles\.map\(\(f\) => f\.index\)/, 'the served proven files are the worker\'s file hints')

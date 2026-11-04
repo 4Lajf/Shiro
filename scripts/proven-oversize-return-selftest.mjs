@@ -159,7 +159,8 @@ assert.equal(setAsideDownloadBytes(null, null), Infinity)
 // --- Wiring: the app and the benchmark harness pass the flag; profile v34 records and replays it; older profiles do not.
 {
   const read = (/** @type {string} */ file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-  assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length, 1)
+  // The app walks nothing (port audit G1): the server's walk passes it.
+  assert.equal(read('common/modules/seasonal/grab/client.js').match(/oversizeProvenReturn: true/g)?.length ?? 0, 0)
   const audit = read('.local/scripts/library-search-audit.mjs')
   assert.ok(audit.includes("const STRICT_AUTOGRAB_PROFILE_VERSION = 'all_content_verified_selection_v67'"))
   assert.equal(audit.match(/oversizeProvenReturn: true/g)?.length, 1)

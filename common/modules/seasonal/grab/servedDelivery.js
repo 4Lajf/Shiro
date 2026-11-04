@@ -1,17 +1,22 @@
 /**
- * AutoGrab takes the index server's answer (port audit 6 G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03
- * "Finder only in the API"): the release the server's pipeline picked, walked and file-proved for the episode
- * (`answer.delivered`, `answer.handoff`, `answer.selectedFiles`, index master src/live/answer-detail.mjs / answer-verdict.mjs).
+ * AutoGrab takes the index server's pick (port audit G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only
+ * in the API"). Two answers, both the server's; the app picks, walks and proves nothing itself:
  *
- * `servedDeliveryFor` decides, without any request, between:
- * - `take`: enqueue the served release (its row from the index's own rows, its hand-off and its proven files);
- * - `refuse`: the server answered and that answer stands (no delivery, or a delivery the app must not take); nothing local runs;
- * - neither (`local`): the server has no usable answer, or continuity wants another line the answer lists. Only then does the app's
- *   own pick and walk run, until POST /rank lands (`G1-local-until-rank`).
+ * 1. The served answer (no request: the episode's answer in the id file AutoGrab already read; index master
+ *    src/live/answer-detail.mjs / answer-verdict.mjs): the release the server's pipeline picked, walked and file-proved with the
+ *    unattended profile. `servedDeliveryFor` decides between
+ *    - `take`: enqueue the served release (its row from the index's own rows, its hand-off and its proven files);
+ *    - `refuse`: the server answered and that answer stands (no delivery, or a delivery the app must not take);
+ *    - `rank`: the served answer is not this viewer's pick: there is none, its release is no longer listed or was already tried, or
+ *      continuity wants another line the answer lists. The caller then asks POST /rank.
+ * 2. POST /rank with the viewer's preferences (rankPrefs.js: settings, the show's rules, continuity, the hashes already tried):
+ *    `rankedDeliveryFor` reads its `pick` (`btih`, `via`) and takes the release's row from the served rows, else from the list's own
+ *    sections; the hand-off (.torrent URL, delivery plan, runtime proof) is the served answer's when it delivered the same hash.
  *
- * Rules kept here: a private-tracker-only release is never auto-downloaded (owner 2026-11-03); a dangerous file in the served
+ * Rules kept on both: a private-tracker-only release is never auto-downloaded (owner 2026-11-03); a dangerous file in the delivered
  * selection refuses the release (R32: trust never bypasses the file screens; the torrent worker's unsafe-file guard runs on every
- * torrent as well); continuity first (owner 2026-11-01): the show's last group and line win where the answer lists them.
+ * torrent as well); continuity first (owner 2026-11-01): the show's last group and line win where the answer lists them; a stale row
+ * (R22) is never taken.
  */
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
@@ -24,15 +29,24 @@ function resolutionOf (title) {
   return m ? Number(m[1]) : null
 }
 
+/** A selection's file paths, screened (R32). @param {Array<{ path?: string | null } | string>} files @param {unknown} [extra] */
+function dangerousIn (files, extra = null) {
+  const paths = (files || []).map((f) => (typeof f === 'string' ? f : f?.path)).filter(Boolean)
+  if (typeof extra === 'string' && extra && !paths.includes(extra)) paths.push(extra)
+  return findDangerousTorrentFiles(paths)
+}
+
 /**
- * @param {{ answer: any, rows: any[], prefs?: { lastPlayedGroup?: string, lastPlayedLine?: { resolution?: number | string | null } | null } }} o
+ * @param {{ answer: any, rows: any[], prefs?: { lastPlayedGroup?: string, lastPlayedLine?: { resolution?: number | string | null } | null },
+ *   excludeHashes?: string[] }} o
  *   `answer`: the episode's served answer (`releaseIndexClient` `answer(target)`); `rows`: the index's rows as search items
- *   (`releaseIndexSearchRows(target, { primary: true })`); `prefs`: `groupPreferencesFor(target, settings)`.
+ *   (`releaseIndexSearchRows(target, { primary: true })`); `prefs`: `groupPreferencesFor(target, settings)`; `excludeHashes`: the
+ *   releases this viewer already tried (the run ledger's seen hashes).
  * @returns {{ decision: 'take', item: any, handoff: any, selectedFiles: Array<{ index: number, path: string | null }>, group: string | null,
- *   matchedEpisode: number | null } | { decision: 'refuse', reason: string, detail?: any } | { decision: 'local', reason: string }}
+ *   matchedEpisode: number | null } | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
  */
-export function servedDeliveryFor ({ answer, rows, prefs = {} }) {
-  if (!answer || typeof answer !== 'object') return { decision: 'local', reason: 'no_served_answer' }
+export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [] }) {
+  if (!answer || typeof answer !== 'object') return { decision: 'rank', reason: 'no_served_answer' }
   const delivered = answer.delivered
   if (!delivered) {
     // The server walked the episode and delivered nothing: its reason is the answer (a transient one is asked again next poll).
@@ -50,23 +64,24 @@ export function servedDeliveryFor ({ answer, rows, prefs = {} }) {
     selectedFiles = (answer.usenet?.delivered?.nzbSelectedFiles || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
     const hash = String(delivered.hash || '').toLowerCase()
-    if (!HEX40.test(hash)) return { decision: 'local', reason: 'served_delivery_unnamed' }
+    if (!HEX40.test(hash)) return { decision: 'rank', reason: 'served_delivery_unnamed' }
     // A release only a private tracker serves is never taken (owner 2026-11-03), whatever else the answer says.
     if ((answer.privatelyAvailable || []).some((r) => String(r?.hash || '').toLowerCase() === hash)) {
       return { decision: 'refuse', reason: 'private_tracker_only', detail: { cause: 'served_delivery_private', served: true } }
     }
+    // Tried already (a dead swarm, a failed download): the server's list with that release excluded picks the next one.
+    if (excludeHashes.some((h) => String(h || '').toLowerCase() === hash)) return { decision: 'rank', reason: 'served_delivery_tried' }
     item = list.find((r) => r?.kind !== 'nzb' && String(r?.infoHash || '').toLowerCase() === hash) || null
     selectedFiles = Array.isArray(answer.selectedFiles) ? answer.selectedFiles : []
   }
   // The served rows no longer list it (deleted on nyaa since, or a row the app cannot fetch): not an answer the app can act on.
-  if (!item) return { decision: 'local', reason: 'served_row_missing' }
-  const paths = selectedFiles.map((f) => f?.path).filter(Boolean)
-  const dangerous = findDangerousTorrentFiles(paths)
+  if (!item) return { decision: 'rank', reason: 'served_row_missing' }
+  const dangerous = dangerousIn(selectedFiles)
   if (dangerous.length) return { decision: 'refuse', reason: 'unsafe_torrent', detail: { cause: 'served_selection_dangerous', dangerousFiles: dangerous, served: true } }
 
   const group = answer.group ?? answer.pick?.winner?.group ?? null
-  // Continuity first: the show's last group (and its resolution) wins where the answer lists a release of it. The server cannot
-  // rank by this user's history until /rank, so such an episode is the local path's for now.
+  // Continuity first: the show's last group (and its resolution) wins where the answer lists a release of it. The served answer
+  // ranks without this viewer's history, so such an episode is POST /rank's (its `lastUsed`).
   const lastGroup = String(prefs?.lastPlayedGroup || '').trim()
   if (lastGroup) {
     const want = foldGroupFamily(lastGroup)
@@ -76,7 +91,7 @@ export function servedDeliveryFor ({ answer, rows, prefs = {} }) {
     if (!sameLine) {
       const offered = [...(answer.pick?.ranked || []), ...list.map((r) => ({ group: r?.releaseGroup ?? null, title: r?.title }))]
         .some((r) => r?.group && foldGroupFamily(r.group) === want && (!wantRes || resolutionOf(r.title) == null || resolutionOf(r.title) === wantRes))
-      if (offered) return { decision: 'local', reason: 'continuity_elsewhere' }
+      if (offered) return { decision: 'rank', reason: 'continuity_elsewhere' }
     }
   }
   return {
@@ -86,5 +101,98 @@ export function servedDeliveryFor ({ answer, rows, prefs = {} }) {
     selectedFiles,
     group,
     matchedEpisode: Number.isFinite(Number(answer.pick?.winner?.matchedEpisode)) ? Number(answer.pick.winner.matchedEpisode) : null
+  }
+}
+
+/** Every row of a `RankResponse`'s sections (Private apart), once by key. @param {any} body */
+function rankRows (body) {
+  const s = body?.sections || {}
+  const seen = new Set()
+  const out = []
+  for (const k of ['recommended', 'usenet', 'foreign', 'possible', 'unseeded', 'unconfirmed', 'raw']) {
+    for (const r of Array.isArray(s[k]) ? s[k] : []) {
+      const key = String(r?.key || '')
+      if (key && seen.has(key)) continue
+      if (key) seen.add(key)
+      out.push(r)
+    }
+  }
+  return out
+}
+
+/**
+ * A served `Row` of POST /rank as the item AutoGrab enqueues (the shape `releaseIndexSearchRows` gives), for a release the episode's
+ * served rows do not list. @param {any} row
+ */
+export function itemOfRankRow (row) {
+  const hash = String(row?.hash || '').toLowerCase()
+  if (row?.kind === 'nzb') {
+    const indexer = String(row?.nzb?.indexer || '').toLowerCase()
+    const id = row?.nzb?.id != null ? String(row.nzb.id) : ''
+    return { title: String(row?.title || ''), kind: 'nzb', host: indexer, guid: indexer && id ? `nzb:${indexer}:${id}` : '', link: '', nzbUrl: '',
+      nzb: indexer && id ? { indexer, id } : null, infoHash: HEX40.test(hash) ? hash : '', size: Number(row?.size) > 0 ? Number(row.size) : '',
+      trusted: !!row?.trusted, remake: !!row?.remake, seeders: null, releaseIndex: true }
+  }
+  const page = typeof row?.pageUrl === 'string' ? row.pageUrl : ''
+  return { title: String(row?.title || ''), kind: 'torrent', infoHash: HEX40.test(hash) ? hash : '', link: String(row?.link || (HEX40.test(hash) ? `magnet:?xt=urn:btih:${hash}` : '')),
+    guid: page || String(row?.link || ''), ...(/nyaa\.si\/view\//.test(page) ? { nyaaUrl: page } : {}), host: String(row?.host || ''),
+    size: Number(row?.size) > 0 ? Number(row.size) : '', seeders: Number.isSafeInteger(row?.seeders) ? row.seeders : null,
+    trusted: !!row?.trusted, remake: !!row?.remake, releaseGroup: row?.group || null, episodesCovered: Number(row?.episodesCovered) > 0 ? Number(row.episodesCovered) : null, releaseIndex: true }
+}
+
+/**
+ * AutoGrab's release from a POST /rank answer (`pick`), with the served rows and the served answer for the hand-off.
+ * @param {{ body: any, answer?: any, rows?: any[] }} o `body`: the RankResponse; `answer`: the served answer (`answer(target)`);
+ *   `rows`: `releaseIndexSearchRows(target, { primary: true })`
+ * @returns {{ decision: 'take', item: any, handoff: any, selectedFiles: Array<{ index: number, path: string | null }>, group: string | null,
+ *   matchedEpisode: number | null } | { decision: 'refuse', reason: string, detail?: any }}
+ */
+export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
+  const pick = body?.pick || null
+  const list = Array.isArray(rows) ? rows : []
+  const sectionRows = rankRows(body)
+  const hash = String(pick?.btih || '').toLowerCase()
+  const usenet = pick?.via === 'usenet' || pick?.kind === 'nzb'
+  const nzbId = pick?.nzb?.indexer && pick?.nzb?.id != null ? { indexer: String(pick.nzb.indexer).toLowerCase(), id: String(pick.nzb.id) } : null
+  if (!HEX40.test(hash) && !(usenet && nzbId)) {
+    // The server's pipeline delivered nothing with these preferences: its reason stands (Shiru's code).
+    return { decision: 'refuse', reason: pick?.reason || 'no_match', detail: { cause: pick?.reason ?? null, ranked: true } }
+  }
+  let item = null
+  let selectedFiles = []
+  let row = null
+  if (usenet && nzbId) {
+    const guid = `nzb:${nzbId.indexer}:${nzbId.id}`
+    row = sectionRows.find((r) => r?.kind === 'nzb' && String(r?.nzb?.indexer || '').toLowerCase() === nzbId.indexer && String(r?.nzb?.id ?? '') === nzbId.id) || null
+    item = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || (row ? itemOfRankRow(row) : null)
+    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, hash, size: pick.size })
+    selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
+  } else {
+    // Owner 2026-11-03: a release only a private tracker has is never auto-downloaded.
+    const privateOnly = [...(Array.isArray(body?.sections?.private) ? body.sections.private : []), ...(answer?.privatelyAvailable || [])]
+      .some((r) => String(r?.hash || '').toLowerCase() === hash)
+    if (privateOnly) return { decision: 'refuse', reason: 'private_tracker_only', detail: { cause: 'ranked_pick_private', ranked: true } }
+    row = sectionRows.find((r) => r?.kind !== 'nzb' && String(r?.hash || '').toLowerCase() === hash) || null
+    // Owner 2026-11-03 (R22): a stale row (an earlier run's, no longer found) is never taken.
+    if (row?.stale) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_stale', ranked: true } }
+    item = list.find((r) => r?.kind !== 'nzb' && String(r?.infoHash || '').toLowerCase() === hash) || (row ? itemOfRankRow(row) : null)
+    if (!item && pick?.name) item = itemOfRankRow({ kind: 'torrent', hash, title: pick.name, size: pick.size, pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
+      link: pick.nyaa ? `https://nyaa.si/download/${pick.nyaa}.torrent` : '' })
+    selectedFiles = Array.isArray(pick.selectedFiles) ? pick.selectedFiles : []
+  }
+  if (!item) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_unlisted', ranked: true } }
+  // The served answer's hand-off belongs to the release it delivered; it is used only for that same release.
+  const servedSame = !usenet && HEX40.test(hash) && String(answer?.delivered?.hash || '').toLowerCase() === hash
+  if (servedSame && Array.isArray(answer?.selectedFiles) && answer.selectedFiles.length) selectedFiles = answer.selectedFiles
+  const dangerous = dangerousIn(selectedFiles, usenet ? null : pick.file)
+  if (dangerous.length) return { decision: 'refuse', reason: 'unsafe_torrent', detail: { cause: 'ranked_selection_dangerous', dangerousFiles: dangerous, ranked: true } }
+  const matched = Number(answer?.pick?.winner?.matchedEpisode)
+  return {
+    decision: 'take',
+    item,
+    handoff: servedSame ? answer.handoff || null : null,
+    selectedFiles,
+    group: row?.group || item.releaseGroup || (servedSame ? answer.group ?? answer.pick?.winner?.group ?? null : null),
+    matchedEpisode: servedSame && Number.isFinite(matched) ? matched : null
   }
 }
