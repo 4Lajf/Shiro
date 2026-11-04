@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import Debug from 'debug'
+import { TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerHealth, trackerKey } from '@/modules/seasonal/grab/trackerHealth.js'
 const debug = Debug('torrent:worker')
 
 /** Cache key holding the DHT routing table carried between sessions. */
@@ -1611,6 +1612,12 @@ export default class TorrentClient extends WebTorrent {
    * @returns {Promise<{id: string, result: object[]}>} Scrape results keyed by info hash.
    */
   async _scrape({ id, infoHashes }) {
+    // A tracker that keeps missing its deadline is skipped for a while (trackerHealth.js): said once, here and in the log.
+    trackerHealth.onOutage ||= (host) => {
+      const minutes = Math.round(TRACKER_OUTAGE_COOLDOWN_MS / 60_000)
+      debug(`Tracker ${host} is not answering seeder checks; skipped for ${minutes} min`)
+      this.dispatch('warn', `Tracker ${host} is not answering, so its seeder counts are unknown for the next ${minutes} minutes.`)
+    }
     debug(`Scraping ${infoHashes.length} hashes, id: ${id}`)
     const MAX_ANNOUNCE_LENGTH = 1300 // it's likely 2048, but let's undercut it
     const RATE_LIMIT = 200 // ms
@@ -1620,8 +1627,22 @@ export default class TorrentClient extends WebTorrent {
     const results = []
     const scrape = async () => {
       if (results.length) await sleep(RATE_LIMIT)
+      // Never a wait: an open breaker skips the tracker, and an unanswered batch ends at the attempt deadline (counts unknown).
+      if (trackerHealth.skip(this.tracker.scrapeUrl)) { batch = []; currentLength = ANNOUNCE_LENGTH; return }
       const result = await new Promise(resolve => {
+        let settled = false
+        const timer = setTimeout(() => {
+          if (settled) return
+          settled = true
+          debug(`Scrape of ${trackerKey(this.tracker.scrapeUrl)} missed its ${TRACKER_ATTEMPT_MS / 1000} s deadline`)
+          trackerHealth.note(this.tracker.scrapeUrl, false)
+          resolve([])
+        }, TRACKER_ATTEMPT_MS)
         this.tracker._request(this.tracker.scrapeUrl, { info_hash: batch }, (err, data) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          trackerHealth.note(this.tracker.scrapeUrl, !err)
           if (err) {
             const error = errorToString(err)
             debug('Failed to scrape: ' + error)

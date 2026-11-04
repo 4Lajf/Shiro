@@ -67,7 +67,14 @@ import {
   parseRetryAfterMs,
   servedChainMs,
   servedRetryDelay,
-  servedRetryPolicy
+  servedRetryPolicy,
+  STRICT_TRACKER_ATTEMPT_MS,
+  STRICT_TRACKER_DEADLINE_MS,
+  STRICT_TRACKER_DEADLINE_REASON,
+  STRICT_TRACKER_KINDS,
+  STRICT_TRACKER_OUTAGE_COOLDOWN_MS,
+  STRICT_TRACKER_OUTAGE_MISSES,
+  STRICT_TRACKER_OUTAGE_REASON
 } from '../../scripts/strict-transport-v11.mjs'
 import {
   RESPONSE_STORE_VERSION,
@@ -119,6 +126,12 @@ export function isUnansweredOutcome (status, bytes) {
  * its next poll. Tracker silences are measurements of now, already asked again on any later row.
  */
 export const RETRIED_SILENCE_KINDS = Object.freeze(['magnet_metadata'])
+/**
+ * v74: per tracker host (the request's pacing host), how many checks in a row missed their deadline, and until when the host is
+ * skipped as an outage. One map per process, shared by every show's transport (`opts.trackerOutages` overrides it).
+ * @type {Map<string, { misses: number, until: number }>}
+ */
+const PROCESS_TRACKER_OUTAGES = new Map()
 /** v11: how often a lane waiting on another lane's claimed key looks for its stored answer. */
 const STORE_CLAIM_POLL_MS = 100
 /**
@@ -637,6 +650,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * the same key at once still get exactly one network answer.
    */
   const storeInflight = opts.storeInflight instanceof Map ? opts.storeInflight : new Map()
+  const trackerOutages = opts.trackerOutages instanceof Map ? opts.trackerOutages : PROCESS_TRACKER_OUTAGES
   // v11: requests made outside a cascade run (ani.zip before it, verification after it), until
   // the probe takes them with `takeOutOfRunTrace()`.
   let outOfRun = null
@@ -1172,8 +1186,13 @@ export function createStrictAutoGrabTransport (opts = {}) {
    * @returns {Promise<{ value: any, response: any, attempt: any }>}
    */
   async function servedExchange ({ state, doFetch, maxBytes, evidenceFromClone, classify, onDeferred, callerSignal = null,
-    storeRequest = null, pacingHost = '', unansweredAfterMs = null, refusalIsOutcome = false, egressRequest = null }) {
+    storeRequest = null, pacingHost = '', unansweredAfterMs = null, refusalIsOutcome = false, egressRequest = null, trackerCheck = false }) {
     const { record } = state
+    // v74: a tracker scrape is never a wait (STRICT_TRACKER_DEADLINE_MS): its whole check, pacer and back-off waits included, ends
+    // at a wall-clock deadline, and a host that keeps missing it is skipped for a cool-down. Both are stored outcomes. Only a run
+    // that keeps answers has them; a replay serves what was stored.
+    const trackerTimed = trackerCheck && !!storeRequest && !!responseStore && !responseStore.replayOnly
+    const trackerHost = String(pacingHost || record.host || '')
     const caller = callerSignal && typeof callerSignal.addEventListener === 'function' ? callerSignal : null
     // A caller's own abort reaches it with its own reason, exactly as a v10 forwarded fetch
     // rejects, so its receipts do not change; the record names it `caller_aborted`.
@@ -1375,6 +1394,40 @@ export function createStrictAutoGrabTransport (opts = {}) {
       // request's claim of the same key (another show asking, maybe over a throttled egress) is not
       // this request going unanswered, so it never decides whether this request is served.
       state.patienceStarted = now()
+      const wallEnd = trackerTimed ? state.patienceStarted + STRICT_TRACKER_DEADLINE_MS : Infinity
+      // v74: one more check of this tracker in a row ended without an answer (a missed deadline, a silence, a refusal); the
+      // breaker opens at STRICT_TRACKER_OUTAGE_MISSES, and the outage is noted in the run log once.
+      const noteTrackerMiss = () => {
+        const health = trackerOutages.get(trackerHost) || { misses: 0, until: 0 }
+        health.misses++
+        if (health.misses >= STRICT_TRACKER_OUTAGE_MISSES && health.until <= now()) {
+          health.until = now() + STRICT_TRACKER_OUTAGE_COOLDOWN_MS
+          console.warn(`  [tracker] ${trackerHost}: ${health.misses} checks in a row ended unanswered (deadline ${STRICT_TRACKER_DEADLINE_MS / 1000} s); ` +
+            `noted as an outage, skipped for ${STRICT_TRACKER_OUTAGE_COOLDOWN_MS / 60_000} min (its counts read unknown)`)
+        }
+        trackerOutages.set(trackerHost, health)
+      }
+      // v74: the tracker's check ends unanswered (`tracker_deadline`, or `tracker_outage` when skipped): stored like a silence.
+      const trackerUnanswered = (reason, attempt, nextDelayMs) => {
+        record.unanswered = { reason, patienceMs: STRICT_TRACKER_DEADLINE_MS,
+          elapsedMs: reason === STRICT_TRACKER_OUTAGE_REASON ? 0 : Math.max(Math.round(now() - state.patienceStarted), servedChainMs(record.attempts)),
+          nextDelayMs: reason === STRICT_TRACKER_OUTAGE_REASON ? 0 : Math.max(0, Math.round(nextDelayMs || 0)) }
+        const last = attempt || record.attempts.at(-1)
+        if (last) finish(last)
+        else if (!state.sealed) {
+          Object.assign(record, { status: null, byteLength: null, sha256: null, ok: false, timeout: false, error: reason, attemptCount: record.attempts.length })
+          record.finishedAt = new Date(now()).toISOString()
+          record.durationMs = Math.max(0, Math.round(now() - state.started))
+        }
+        if (reason === STRICT_TRACKER_DEADLINE_REASON) noteTrackerMiss()
+        const bytes = unansweredBody(last?.error || reason, reason)
+        const entry = responseStore.put({ key: storeRequest.key, method: storeRequest.method, url: storeRequest.url,
+          status: UNANSWERED_STATUS, bytes, attempts: record.attempts.length, fetchedAt: new Date(now()).toISOString(), ...storeScope(storeRequest) })
+        record.store = { version: RESPONSE_STORE_VERSION, key: storeRequest.key, bodySha256: entry.bodySha256,
+          from: 'network', fetchedAt: entry.fetchedAt }
+        return { value: new Response(bytes, { status: UNANSWERED_STATUS }), response: null, attempt: attempt || null }
+      }
+      if (trackerTimed && (trackerOutages.get(trackerHost)?.until || 0) > now()) return trackerUnanswered(STRICT_TRACKER_OUTAGE_REASON, null, 0)
       if (torrentCandidate) torrentHit = await torrentCache.lookup(storeRequest.rawUrl)
       // No IP rotation around a throttle (owner's rule): once an attempt reached the origin through an
       // egress and was not served (a 429, a 5xx, a challenge, a Retry-After, a backend error, a timeout),
@@ -1406,18 +1459,29 @@ export function createStrictAutoGrabTransport (opts = {}) {
         }
         // R5: the run's per-host politeness (shared by every lane) gates each network attempt.
         let releaseSlot = null
+        if (trackerTimed && now() >= wallEnd) return trackerUnanswered(STRICT_TRACKER_DEADLINE_REASON, null, 0)
         if (hostPacer && pacingHost && !fromTorrentStore && !egressError) {
+          const deadline = trackerTimed ? AbortSignal.timeout(Math.max(1, wallEnd - now())) : null
           try {
             const egressOption = egressChoices ? { egress: egressChoices } : egressLabel ? { egress: egressLabel } : {}
-            releaseSlot = await hostPacer.acquire(pacingHost, wakeSignal(), { reportsStart: true, ...egressOption })
-          } catch (error) { rethrowWake(error) }
+            releaseSlot = await hostPacer.acquire(pacingHost, deadline ? AbortSignal.any([wakeSignal(), deadline]) : wakeSignal(),
+              { reportsStart: true, ...egressOption })
+          } catch (error) {
+            if (deadline?.aborted && !state.shutdown.signal.aborted && !caller?.aborted) return trackerUnanswered(STRICT_TRACKER_DEADLINE_REASON, null, 0)
+            rethrowWake(error)
+          }
           // The grant's `notBefore` is in the clock this trace records (strict-host-pacing.mjs), per schedule
           // group (one egress IP's, or the direct one): the pacer's own clock (another process's, in a lane run)
           // may run a millisecond apart, so the start waits for this clock too.
           const notBefore = Number(releaseSlot?.notBefore)
           for (let waits = 0; Number.isFinite(notBefore) && now() < notBefore && waits < 1000 &&
               !state.shutdown.signal.aborted && !caller?.aborted; waits++) {
+            if (trackerTimed && notBefore >= wallEnd) break
             try { await abortable(Promise.resolve().then(() => sleepImpl(Math.max(1, notBefore - now()))), wakeSignal()) } catch (_) { break }
+          }
+          if (trackerTimed && Number.isFinite(notBefore) && notBefore >= wallEnd && !state.shutdown.signal.aborted && !caller?.aborted) {
+            releaseSlot?.()
+            return trackerUnanswered(STRICT_TRACKER_DEADLINE_REASON, null, 0)
           }
           if (state.shutdown.signal.aborted || caller?.aborted) {
             releaseSlot?.()
@@ -1465,8 +1529,11 @@ export function createStrictAutoGrabTransport (opts = {}) {
         // the start it reports is still the one this trace recorded.
         const recordedStartMs = Date.parse(attempt.startedAt)
         if (!egressLabel) releaseSlot?.started?.(recordedStartMs)
+        const attemptCapMs = trackerTimed
+          ? Math.max(1, Math.min(servedPolicy.attemptTimeoutMs, STRICT_TRACKER_ATTEMPT_MS, Math.round(wallEnd - now())))
+          : servedPolicy.attemptTimeoutMs
         const timer = setTimeout(() => controller.abort(Object.assign(
-          new Error(`timeout:${servedPolicy.attemptTimeoutMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), servedPolicy.attemptTimeoutMs)
+          new Error(`timeout:${attemptCapMs}ms`), { code: 'ATTEMPT_TIMEOUT' })), attemptCapMs)
         timer.unref?.()
         let verdict = null
         let response = null
@@ -1585,6 +1652,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           } catch (_) {}
         }
         if (verdict.outcome === 'served' || verdict.outcome === 'answer') {
+          if (trackerTimed) trackerOutages.set(trackerHost, { misses: 0, until: 0 })
           attempt.ok = verdict.outcome === 'served'
           attempt.error = attempt.ok ? null : String(verdict.error || `HTTP ${attempt.status ?? 0}`)
           attempt.retryable = false
@@ -1637,6 +1705,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
           // silence itself is recorded and stored as this request's outcome (`unanswered`), so a
           // resumed row, a pinned rerun and the re-execution get the same outcome, and a dead
           // tracker cannot defer every row that needs its count.
+          if (trackerTimed) noteTrackerMiss()
           record.unanswered = { reason: refusedOutcome ? STRICT_REFUSED_REASON : REQUEST_DEFERRED_REASON, patienceMs: unansweredAfterMs,
             elapsedMs: servedMs, nextDelayMs: delay.delayMs }
           finish(attempt)
@@ -1647,6 +1716,9 @@ export function createStrictAutoGrabTransport (opts = {}) {
             from: 'network', fetchedAt: entry.fetchedAt }
           return { value: new Response(bytes, { status: UNANSWERED_STATUS }), response: null, attempt }
         }
+        // v74: a retry that would pass the tracker's wall-clock deadline ends the check unanswered (after the served window, so a
+        // check that ends there keeps its label: a silence, or a refusal).
+        if (trackerTimed && now() + delay.delayMs >= wallEnd) return trackerUnanswered(STRICT_TRACKER_DEADLINE_REASON, attempt, delay.delayMs)
         if (elapsedMs + delay.delayMs > servedPolicy.patienceMs) {
           // Out of patience: the row is deferred, never decided from this missing answer.
           record.deferred = { reason: REQUEST_DEFERRED_REASON, patienceMs: servedPolicy.patienceMs, elapsedMs, nextDelayMs: delay.delayMs }
@@ -1943,6 +2015,8 @@ export function createStrictAutoGrabTransport (opts = {}) {
       storeRequest: storeRequestFor(record.method, rawUrl, input, init, { fresh: kind === 'seeder_scrape' }),
       // A per-show SeaDex request answered from the run's whole listing (C2) asks no host itself.
       pacingHost: fromSeadexDatabase ? '' : pacingHostOf(rawUrl),
+      // v74: nyaa's own scrape is a tracker check like any other: never a wait.
+      trackerCheck: kind === 'seeder_scrape',
       egressRequest: fromSeadexDatabase || (input && typeof input === 'object' && input.body != null) || init?.body != null
         ? null
         : egressRequestFor(rawUrl, record.method, fetchField(input, init, 'headers'), fetchField(input, init, 'redirect')),
@@ -2055,6 +2129,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       evidenceFromClone: true,
       storeRequest: storeRequestFor(method, rawUrl, input, init, { fresh: freshnessUrl(rawUrl) }),
       pacingHost: pacingHostOf(rawUrl),
+      trackerCheck: STRICT_TRACKER_KINDS.includes(runtimeInputKind(rawUrl, method)),
       egressRequest: (input && typeof input === 'object' && input.body != null) || init?.body != null
         ? null
         : egressRequestFor(rawUrl, method, fetchField(input, init, 'headers'), fetchField(input, init, 'redirect')),
@@ -2152,6 +2227,7 @@ export function createStrictAutoGrabTransport (opts = {}) {
       callerSignal,
       unansweredAfterMs,
       refusalIsOutcome,
+      trackerCheck: STRICT_TRACKER_KINDS.includes(String(kind)),
       doFetch: async (signal) => {
         const answer = await operate(signal)
         const status = Number(answer?.status)
