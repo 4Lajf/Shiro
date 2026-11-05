@@ -8,6 +8,7 @@
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
+  import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth, servedNzbUrl } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -656,7 +657,9 @@
     rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    add(result.link, { media: search?.media, episode: search?.episode }, result.hash)
+    // The row's proven file (port audit 8 A6) is the one played, when the server named exactly one.
+    const served = rowDeliveryStage(result.delivery)
+    add(result.link, { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}) }, result.hash)
     close()
   }
 
@@ -695,7 +698,10 @@
     rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    stage(result.link, { media: search?.media, episode: search?.episode }, result.hash)
+    // The row's own delivery (port audit 8 A6): the files the server proved, as AutoGrab's served take stages them; none: the
+    // file-name selection of a hand stage, as before.
+    const served = rowDeliveryStage(result.delivery)
+    stage(result.link, { media: search?.media, episode: search?.episode }, result.hash, undefined, served?.episodes, served?.opts)
     toast.success('Queued for download')
     // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
     close()

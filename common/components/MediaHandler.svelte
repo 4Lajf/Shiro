@@ -14,6 +14,7 @@
   import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { malEpisode } from '@/modules/episodes.js'
+  import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
 
@@ -411,12 +412,13 @@
     const wantHash = typeof nowPlaying.value?.fileHash === 'string' ? nowPlaying.value.fileHash : ''
     // One-shot pin: consume it before findPreferredPlaybackMedia so a later files republish
     // (metadata refresh, peer churn) does not keep forcing the same child forever.
-    if (wantHash && nowPlaying.value?.fileHash === wantHash) {
-      const { fileHash: _pin, ...rest } = nowPlaying.value
+    const servedPin = Array.isArray(nowPlaying.value?.servedFiles) ? nowPlaying.value.servedFiles : null
+    if ((wantHash && nowPlaying.value?.fileHash === wantHash) || servedPin) {
+      const { fileHash: _pin, servedFiles: _served, ...rest } = nowPlaying.value
       nowPlaying.set(rest)
     }
 
-    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : null
+    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : servedPlaybackFile(videoFiles, servedPin)
     const newPlaying = await findPreferredPlaybackMedia(videoFiles, pinned || targetFile)
     debug(`Found preferred playback media: ${newPlaying?.media?.id}:${newPlaying?.media?.title?.userPreferred} ${newPlaying?.episode}`)
 

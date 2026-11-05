@@ -182,3 +182,48 @@ export function manualDeliveryOpts (search, opts) {
   }
   return Object.keys(derived).length ? { ...(opts || {}), ...derived } : opts
 }
+
+/**
+ * A release queued or played by hand from the search modal, with the delivery its /rank row carries (`row.delivery`, index 482cb52:
+ * Shiru's inspection of the row's file list against the episode, in answer.handoff's field names). Port audit 8 A6: without it the
+ * worker picked a pack's files by name. Returns the stage's wanted episodes and options (the proven files as `fileIndexHints`, the
+ * season and extras hints), and `paths` for playback (`servedPlaybackFile`); null when the row has no proven file. Never adds
+ * `targetMediaId` / `targetEpisode`: a hand stage never claims a file for a target.
+ * @param {any} delivery
+ * @returns {{ episodes: number[] | undefined, opts: Record<string, any>, paths: string[] } | null}
+ */
+export function rowDeliveryStage (delivery) {
+  if (!delivery || typeof delivery !== 'object') return null
+  const own = normalizeFileIndexHints(delivery.fileIndexHints)
+  const fileIndexHints = own.length ? own : servedFileIndexHints(Array.isArray(delivery.selectedFiles) ? delivery.selectedFiles : [])
+  if (!fileIndexHints.length) return null
+  const wanted = Array.isArray(delivery.wantedEpisodes) ? delivery.wantedEpisodes : delivery.deliveryPlan?.wantedEpisodes
+  const episodes = (Array.isArray(wanted) ? wanted : []).map(Number).filter((n) => Number.isInteger(n) && n >= 0)
+  const seasonHint = Number(delivery.seasonHint)
+  return {
+    episodes: episodes.length ? episodes : undefined,
+    opts: {
+      fileIndexHints,
+      ...(Number.isInteger(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
+      ...(delivery.extrasTarget === true ? { extrasTarget: true, extrasKind: delivery.extrasKind ?? null } : {})
+    },
+    paths: fileIndexHints.map((h) => h.path).filter(Boolean)
+  }
+}
+
+/**
+ * The one video file a hand-played release's proven path names (`rowDeliveryStage` `paths`), or null: only when exactly one path is
+ * served and exactly one file's path ends with it (a torrent's paths may carry its root folder). Anything else leaves playback to the
+ * episode match it always used.
+ * @param {Array<{ path?: string, name?: string }>} files @param {string[] | null | undefined} paths
+ */
+export function servedPlaybackFile (files, paths) {
+  if (!Array.isArray(files) || !Array.isArray(paths) || paths.length !== 1) return null
+  const want = normalizedPath(paths[0])
+  if (!want) return null
+  const hits = files.filter((f) => {
+    const have = normalizedPath(f?.path || f?.name)
+    return have === want || have.endsWith(`/${want}`)
+  })
+  return hits.length === 1 ? hits[0] : null
+}

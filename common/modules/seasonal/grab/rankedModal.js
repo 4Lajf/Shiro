@@ -75,6 +75,9 @@ export function modalRowOf (row, { episode = null } = {}) {
     fallbackLanguage: row?.language?.foreign === true,
     languageLabel: row?.language?.label ?? null,
     dangerousFiles: Array.isArray(row?.dangerousFiles) ? row.dangerousFiles : null,
+    // The files the server proved for this episode (index 482cb52); a hand queue or play passes them on (torrentDelivery.js
+    // `rowDeliveryStage`, port audit 8 A6). Null for an NZB, a row without a file list, or past the server's first rows.
+    delivery: row?.delivery && typeof row.delivery === 'object' ? row.delivery : null,
     served: {
       cardType: row?.cardType === 'best' ? 'best' : 'default',
       crown: row?.crown ?? null,

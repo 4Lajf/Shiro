@@ -3,8 +3,10 @@
 // (owner rule D5) narrows a pack by its file names, an OVA / Special entry extracting the extra. No finder module is read.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { manualDeliveryOpts, callerSetDeliveryOpts, normalizeFileIndexHints, servedFileIndexHints, intentFileSelection, servedTargetFileMappings,
-  normalizeSeasonalTargetReference } from './torrentDelivery.js'
+import {
+  manualDeliveryOpts, callerSetDeliveryOpts, normalizeFileIndexHints, servedFileIndexHints, intentFileSelection, servedTargetFileMappings,
+  normalizeSeasonalTargetReference, rowDeliveryStage, servedPlaybackFile
+} from './torrentDelivery.js'
 import { stagedEpisodeList } from './torrentEpisodes.js'
 
 const tv = { id: 100, format: 'TV', episodes: 12, title: { romaji: 'Kumo no Mukou', english: 'Beyond the Clouds', userPreferred: 'Kumo no Mukou' }, synonyms: [], relations: { edges: [] } }
@@ -78,6 +80,42 @@ assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
 for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', './seasonal/grab/enqueue.js']) {
   const src = readFileSync(new URL(rel, import.meta.url), 'utf8')
   assert.doesNotMatch(src, /deliveryPlan\.js|benchmarkVerifier\.js|catalogReference\.js|episodeMapping\.js/, `${rel} imports no finder module`)
+}
+
+// 5. A release queued or played by hand from the search modal (port audit 8 A6): its /rank row's `delivery` (index 482cb52) is passed
+//    on as AutoGrab's served take passes it, the proven files as `source: 'index'` hints; never a target reference.
+{
+  const delivery = {
+    verdict: 'proven',
+    selectedFiles: [{ index: 4, path: 'Pack/[G] Show - 05.mkv' }],
+    wholePackFallback: false,
+    deliveryPlan: null,
+    wantedEpisodes: [5],
+    fileIndexHints: [],
+    seasonHint: 2,
+    extrasTarget: false,
+    extrasKind: null
+  }
+  const got = rowDeliveryStage(delivery)
+  assert.deepEqual(got, { episodes: [5], opts: { fileIndexHints: [{ index: 4, path: 'Pack/[G] Show - 05.mkv', source: 'index' }], seasonHint: 2 }, paths: ['Pack/[G] Show - 05.mkv'] })
+  assert.equal(callerSetDeliveryOpts(got.opts), true, 'stage() keeps them as given (no name-derived hints over them)')
+  assert.ok(!('targetMediaId' in got.opts) && !('targetEpisode' in got.opts), 'a hand stage never claims a file for a target')
+  assert.deepEqual(rowDeliveryStage({ ...delivery, selectedFiles: [], fileIndexHints: [{ index: 1, path: 'a.mkv', source: 'index' }], extrasTarget: true, extrasKind: 'ova' }).opts,
+    { fileIndexHints: [{ index: 1, path: 'a.mkv', source: 'index' }], seasonHint: 2, extrasTarget: true, extrasKind: 'ova' })
+  for (const none of [null, undefined, {}, { ...delivery, selectedFiles: [] }]) assert.equal(rowDeliveryStage(none), null, 'no proven file: the hand stage as before')
+  // Playback pins the one proven file, matched by path (a torrent's paths may carry its root folder); anything ambiguous pins nothing.
+  const files = [{ path: 'Root/Pack/[G] Show - 04.mkv' }, { path: 'Root/Pack/[G] Show - 05.mkv' }, { name: 'extra.mkv' }]
+  assert.equal(servedPlaybackFile(files, ['Pack/[G] Show - 05.mkv']), files[1])
+  assert.equal(servedPlaybackFile(files, [`pack${String.fromCharCode(92)}[g] show - 05.mkv`]), files[1], 'a backslash and case are not identity')
+  assert.equal(servedPlaybackFile(files, ['Pack/[G] Show - 05.mkv', 'Pack/[G] Show - 04.mkv']), null, 'two proven files: the episode match decides')
+  assert.equal(servedPlaybackFile(files, ['other.mkv']), null)
+  assert.equal(servedPlaybackFile(files, null), null)
+  // The modal hands them to add/stage, and keeps the row's delivery.
+  const results = readFileSync(new URL('../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+  assert.match(results, /stage\(result\.link, \{ media: search\?\.media, episode: search\?\.episode \}, result\.hash, undefined, served\?\.episodes, served\?\.opts\)/)
+  assert.match(results, /add\(result\.link, \{ media: search\?\.media, episode: search\?\.episode, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\) \}, result\.hash\)/)
+  assert.match(readFileSync(new URL('./seasonal/grab/rankedModal.js', import.meta.url), 'utf8'), /delivery: row\?\.delivery && typeof row\.delivery === 'object' \? row\.delivery : null/)
+  assert.match(readFileSync(new URL('../components/MediaHandler.svelte', import.meta.url), 'utf8'), /servedPlaybackFile\(videoFiles, servedPin\)/)
 }
 
 console.log('torrentDelivery selftest: ok')

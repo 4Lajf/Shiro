@@ -299,6 +299,8 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
           // Per-episode play from the download list pins this file once files arrive —
           // episode matching alone is wrong on the whole-pack fallback, where labels lie.
           ...(search.fileHash ? { fileHash: search.fileHash } : {}),
+          // The file the server proved for a release played from the search modal (torrentDelivery.js `servedPlaybackFile`).
+          ...(search.servedFiles?.length ? { servedFiles: search.servedFiles } : {}),
           ...(media.value?.torrent ? { torrent: true } : { feed: true })
         }
       : { torrent: true }
