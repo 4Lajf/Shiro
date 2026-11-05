@@ -279,8 +279,8 @@ async function processTargetBody (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
 
-  // Context-menu / Grab next / library download: user asked for this episode. Trust is an
-  // automatic-AutoGrab rule for airing shows; a hand pick may take untrusted rows (and
+  // Context-menu / Grab next / library download: user asked for this episode. Trust is a
+  // rule for every automatic download, airing or finished; a hand pick may take untrusted rows (and
   // still honour autoGrabSize). Automatic polls leave `userInitiated` unset.
   if (opts.manual) {
     target = { ...target, userInitiated: true }

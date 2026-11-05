@@ -48,13 +48,12 @@ export const DEFAULT_SEASONAL = {
    */
   trustedFirst: true,
   /**
-   * When true, automatic AutoGrab of airing shows ranks untrusted torrents (not a Nyaa trusted uploader, not on SeaDex, not a
-   * trusted group) with trusted ones
-   * (`untrustedDownloads: 'allow'`). Off, `untrustedDownloads` decides: unset or 'last' takes
-   * an untrusted torrent only after every trusted release (as the oversized tier is taken
-   * after the in-band one), 'never' refuses them. Per-show `allowUntrusted` overrides either
-   * (`untrustedPolicy` in grab/filters.js). Context-menu / library downloads and the search
-   * modal may always take untrusted rows (finished catalogues rarely still have trusted badges).
+   * When true, every automatic download (AutoGrab of an airing or a finished show) ranks untrusted torrents (not a Nyaa trusted
+   * uploader, not on SeaDex, not a trusted group) with trusted ones (`untrustedDownloads: 'allow'`). Off, `untrustedDownloads`
+   * decides: unset or 'last' takes an untrusted torrent only after every trusted release (as the oversized tier is taken after the
+   * in-band one), 'never' refuses them. Per-show `allowUntrusted` overrides either (`untrustedPolicy` in the release index's
+   * grab/filters.js; owner 2026-11-05: "apply that to every auto-downloaded show even that ended airing / the trust setting").
+   * Downloads the user starts by hand (context menu, library, search modal) may always take untrusted rows.
    */
   allowUntrustedDownloads: false,
   /** Accept Nyaa remake-flagged torrents (often re-encodes / lossy). */

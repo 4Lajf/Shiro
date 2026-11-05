@@ -69,7 +69,7 @@
  * @property {boolean} [userInitiated] True for context-menu / Grab next / library download
  *   actions the user asked for by hand. Those may take untrusted releases (finished
  *   catalogues rarely have trusted badges), but still honour `autoGrabSize`. Automatic
- *   polls leave this unset.
+ *   polls leave this unset: they follow the Untrusted Downloads setting, finished shows included.
  * @property {string[]} [nativeTitles] The show's name in its original script. Match-only —
  *   queries stay latin, since Nyaa indexes the latin line, but rows that arrive named only
  *   in CJK are still this show and have nothing else to match on.

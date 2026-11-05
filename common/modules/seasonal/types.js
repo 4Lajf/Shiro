@@ -27,7 +27,7 @@
  *   Nyaa account. Trusted is a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted") or one of
  *   these groups
  * @property {boolean} [allowUntrustedDownloads] When true, AutoGrab ranks untrusted torrents (none of the three) with the rest (`untrustedDownloads: 'allow'`)
- * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Automatic AutoGrab of an airing show: 'last' (default) takes an untrusted
+ * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Every automatic download, airing or finished show: 'last' (default) takes an untrusted
  *   torrent only after every trusted one, 'never' refuses it (per-show allowUntrusted overrides; `filters.js` untrustedPolicy)
  * @property {boolean} allowRemake
  * @property {'2160' | '1080' | '720' | '540' | '480' | ''} resolution
