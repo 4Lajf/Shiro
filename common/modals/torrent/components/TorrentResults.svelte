@@ -28,6 +28,7 @@
   import Spinner from '@/components/Spinner.svelte'
   import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
+  import { tabsRow } from '@/modules/lib/tabsRow.js'
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
@@ -914,8 +915,8 @@
         data-option='search'
         placeholder='Filter, or paste a magnet link' bind:value={searchText} />
     </div>
-    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10'>
-      <div class='d-flex align-items-center flex-shrink-0'>
+    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10' use:tabsRow>
+      <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
         <div class='d-flex align-items-center mr-5'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
@@ -933,9 +934,10 @@
           <input type='number' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
       </div>
-      <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"). -->
+      <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"); when they
+           don't fit there they take the second toolbar row and wrap in it, all of them visible (tabsRow.js). -->
       {#if sectionTabs.length > 1}
-        <div class='section-tabs d-flex flex-nowrap align-items-center mx-10' role='tablist'>
+        <div class='section-tabs d-flex flex-nowrap align-items-center' role='tablist'>
           {#each sectionTabs as t (t.id)}
             <button type='button' role='tab' aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} on:click={(e) => selectTab(t.id, e)}>
               {t.label}<span class='tab-count'>{t.count}</span>
@@ -943,7 +945,7 @@
           {/each}
         </div>
       {/if}
-      <div class='d-flex align-items-center flex-shrink-0 ml-auto'>
+      <div class='toolbar-right d-flex align-items-center flex-shrink-0 ml-auto'>
         <!-- Only offered once something has actually been learned. A permanently visible
              reset for a preference that does not exist is noise, and the affordance is
              most legible at the moment it has an effect. -->
@@ -1276,16 +1278,19 @@
   .toolbar-row {
     row-gap: 0.5rem;
   }
-  /* Between the left and right controls; a narrow window scrolls the tabs sideways rather than adding a row. */
+  /* Between the left and right controls while they fit (tabsRow.js measures); otherwise the second toolbar row, wrapping there.
+     Never scrolled or clipped: every tab stays visible (owner 2026-11-02, UI main 2026-11-05). */
   .section-tabs {
     gap: 0.4rem;
     flex: 1 1 0;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
+    margin: 0 1rem;
   }
-  .section-tabs::-webkit-scrollbar {
-    display: none;
+  .section-tabs:global(.own-row) {
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: wrap !important;
+    margin: 0;
   }
   .section-tab {
     display: inline-flex;
