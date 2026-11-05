@@ -655,6 +655,8 @@ export const defaults = {
   hentaiBanner: false,
   rssAutoplay: true,
   rssAutofile: true,
+  rssFeedsNew: [],
+  rssNotify: ['CURRENT', 'PLANNING'],
   systemNotify: true,
   aniNotify: 'all',
   releasesNotify: [],
@@ -834,6 +836,7 @@ export const extensionDefaults = {
 
 /**
  * @typedef {Object} NotifyDefaults
+ * @property {Record<string, any>} lastRSS
  * @property {number} lastAni
  * @property {number} lastDub
  * @property {number} lastSub
@@ -846,6 +849,7 @@ export const extensionDefaults = {
  * @property {any[]} notifications
  */
 export const notifyDefaults = {
+  lastRSS: {},
   lastAni: 0,
   lastDub: 0,
   lastSub: 0,
