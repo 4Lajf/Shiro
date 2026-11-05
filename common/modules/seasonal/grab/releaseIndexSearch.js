@@ -5,8 +5,7 @@
  * for The Throne 01`.
  *
  * A row is a lead, never a verdict: nothing the index decided travels with it. The name stage and the walk's file proof decide it as
- * any Nyaa row (and a tier 1-2 file is proven by its hash only through `releaseIndexProof.js`'s own source). A name-only answer the
- * walk cannot prove is what the "Possibly inaccurate" section lists.
+ * any Nyaa row; what the walk cannot prove the index server sorts into "Possibly inaccurate" (`POST /rank` `sections.possible`).
  *
  * The app connects the hosted index (`releaseIndexClient.js`); the built-in Shiru source (`shiruSource.js`) reads its rows as the
  * listing itself (`primary`). The benchmark connects a local snapshot of the same answers (`candidates` of
@@ -144,7 +143,7 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
             seedersAt: Number.isSafeInteger(row?.seeders) && row?.scrapedAt != null ? row.scrapedAt : null,
             ...(Array.isArray(row?.source) && row.source.includes('animetosho') ? { animetoshoListed: true } : {})
           }
-        // Found by id only: taken after every row a host listed (`idLead` in pick.js).
+        // Found by id only, not listed by a host.
         : { idLead: true })
     }))
   }

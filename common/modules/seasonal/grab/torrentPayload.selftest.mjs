@@ -55,7 +55,6 @@ export async function torrentPayloadSelftest () {
 
   let fetches = 0
   const directUrl = 'https://nyaa.si/download/42'
-  const indexUrl = 'https://animetosho.org/download/42/torrent'
   assert.deepEqual(
     directTorrentMetadataUrls({
       link: directUrl,
@@ -71,7 +70,7 @@ export async function torrentPayloadSelftest () {
   assert.deepEqual(
     directTorrentMetadataUrls({ link: 'https://nyaa.si/view/43?comment=1' }),
     ['https://nyaa.si/download/43.torrent'],
-    'a Nyaa view URL becomes its deterministic metadata endpoint before any index or magnet fallback'
+    'a Nyaa view URL becomes its deterministic metadata endpoint before any magnet fallback'
   )
   // Port audit 6 G9: the index server's hand-off (`answer.handoff.torrentUrl`) is used for the hash its answer delivered, only.
   const served = { delivered: { hash: EXPECTED, via: 'torrent' }, handoff: { torrentUrl: 'https://nyaa.si/download/42.torrent' } }
@@ -97,116 +96,6 @@ export async function torrentPayloadSelftest () {
   assert.equal(direct.kind, 'torrent_bytes')
   assert.ok(direct.payload instanceof Uint8Array)
   assert.equal(direct.observedInfoHash, EXPECTED)
-
-  const indexBytes = Uint8Array.from({ length: 32 }, (_, index) => index + 64)
-  const directThenIndexOrder = []
-  const directThenIndex = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
-    fetchImpl: async (url) => {
-      directThenIndexOrder.push(`fetch:${url}`)
-      return new Response(url === directUrl ? bytes : indexBytes, { status: 200 })
-    },
-    indexLookup: async (expectedInfoHash) => {
-      directThenIndexOrder.push(`index:${expectedInfoHash}`)
-      return { ok: true, rows: [{ infoHash: expectedInfoHash, link: indexUrl }] }
-    },
-    validateImpl: (payload, expectedInfoHash) => validateAs(
-      payload[0] === bytes[0] ? OTHER : EXPECTED,
-      payload,
-      expectedInfoHash
-    )
-  })
-  assert.equal(directThenIndex.kind, 'torrent_bytes')
-  assert.deepEqual(
-    directThenIndexOrder,
-    [`fetch:${directUrl}`, `index:${EXPECTED}`, `fetch:${indexUrl}`],
-    'candidate direct metadata is exhausted before exact-hash index metadata'
-  )
-  assert.deepEqual(directThenIndex.directAttempts?.map((attempt) => attempt.source), [
-    'candidate_direct',
-    'animetosho_exact_infohash'
-  ])
-  assert.equal(directThenIndex.indexLookup?.status, 'matched')
-
-  const directIndexMagnetOrder = []
-  const directIndexMagnet = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
-    fetchImpl: async (url) => {
-      directIndexMagnetOrder.push(`fetch:${url}`)
-      return new Response(bytes, { status: 200 })
-    },
-    indexLookup: async (expectedInfoHash) => {
-      directIndexMagnetOrder.push(`index:${expectedInfoHash}`)
-      return { ok: true, rows: [{ infoHash: expectedInfoHash, link: indexUrl }] }
-    },
-    validateImpl: (payload, expectedInfoHash) => validateAs(OTHER, payload, expectedInfoHash)
-  })
-  assert.equal(directIndexMagnet.kind, 'magnet_fallback')
-  assert.match(String(directIndexMagnet.payload), new RegExp(`^magnet:\\?xt=urn:btih:${EXPECTED}`, 'i'))
-  assert.deepEqual(
-    directIndexMagnetOrder,
-    [`fetch:${directUrl}`, `index:${EXPECTED}`, `fetch:${indexUrl}`],
-    'magnet resolution is reached only after candidate and exact-hash index bytes both fail identity'
-  )
-  assert.notEqual(directIndexMagnet.payload, directUrl, 'a mismatched direct response never falls through as its URL')
-  assert.notEqual(directIndexMagnet.payload, indexUrl, 'a mismatched index response never falls through as its URL')
-
-  const indexMirrorFirstUrl = 'https://animetosho.org/storage/index-mirror-first.torrent'
-  const indexMirrorSecondUrl = 'https://animetosho.org/storage/index-mirror-second.torrent'
-  const indexMirrorOrder = []
-  const indexMirrors = await resolveVerifiedTorrentStagePayload('https://example.test/not-torrent', EXPECTED, {
-    fetchImpl: async (url) => {
-      indexMirrorOrder.push(`fetch:${url}`)
-      return new Response(
-        Uint8Array.from({ length: 32 }, (_, index) => index + (url === indexMirrorFirstUrl ? 1 : 2)),
-        { status: 200 }
-      )
-    },
-    indexLookup: async (expectedInfoHash) => {
-      indexMirrorOrder.push(`index:${expectedInfoHash}`)
-      return {
-        ok: true,
-        rows: [{
-          infoHash: expectedInfoHash,
-          link: indexMirrorFirstUrl,
-          mirrors: [{ url: indexMirrorSecondUrl }]
-        }]
-      }
-    },
-    validateImpl: (payload, expectedInfoHash) => validateAs(
-      payload[0] === 2 ? EXPECTED : OTHER,
-      payload,
-      expectedInfoHash
-    )
-  })
-  assert.equal(indexMirrors.kind, 'torrent_bytes', 'a later exact-hash index mirror must precede magnet fallback')
-  assert.deepEqual(
-    indexMirrorOrder,
-    [`index:${EXPECTED}`, `fetch:${indexMirrorFirstUrl}`, `fetch:${indexMirrorSecondUrl}`],
-    'every exact-infohash index mirror is exhausted in source order before magnet fallback'
-  )
-  assert.deepEqual(indexMirrors.directAttempts?.map((attempt) => attempt.source), [
-    'animetosho_exact_infohash',
-    'animetosho_exact_infohash'
-  ])
-
-  let mismatchedIndexUrlFetched = false
-  const mismatchedIndexRow = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
-    fetchImpl: async (url) => {
-      if (url === indexUrl) mismatchedIndexUrlFetched = true
-      return new Response(bytes, { status: 200 })
-    },
-    indexLookup: async () => ({ ok: true, rows: [{ infoHash: OTHER, link: indexUrl }] }),
-    validateImpl: (payload, expectedInfoHash) => validateAs(OTHER, payload, expectedInfoHash)
-  })
-  assert.equal(mismatchedIndexRow.kind, 'magnet_fallback')
-  assert.equal(mismatchedIndexUrlFetched, false, 'an index row must repeat the selected hash before its URL is fetched')
-
-  const timedOutIndex = await resolveVerifiedTorrentStagePayload('https://example.test/not-torrent', EXPECTED, {
-    indexLookupTimeoutMs: 5,
-    indexLookup: async () => new Promise(() => {})
-  })
-  assert.equal(timedOutIndex.kind, 'magnet_fallback')
-  assert.equal(timedOutIndex.indexLookup?.status, 'unavailable')
-  assert.match(String(timedOutIndex.indexLookup?.error), /torrent_metadata_index_timeout:5ms/)
 
   const swapped = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
     fetchImpl: async () => new Response(bytes, { status: 200 }),
