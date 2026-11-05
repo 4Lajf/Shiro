@@ -71,11 +71,14 @@ window.fetch = async (...args) => {
   if (status.value === 'offline') return { message: 'failed to fetch: client is offline' }
 
   try {
-    const res = await fetch(url, { ...options, signal: offlineController.signal })
+    // The caller's own signal (its timeout) applies beside the offline one; replacing it dropped every caller's timeout.
+    const signal = options.signal ? AbortSignal.any([options.signal, offlineController.signal]) : offlineController.signal
+    const res = await fetch(url, { ...options, signal })
     if (!res?.ok && res?.status !== 429) fetchError({ response: res?.response, status: res?.status, message: res?.message })
     return res
   } catch (error) {
-    if (error.name !== 'AbortedOffline') fetchError(error)
+    // A caller that gave up (its timeout) is not an outage.
+    if (error.name !== 'AbortedOffline' && !options.signal?.aborted) fetchError(error)
     throw error
   }
 }
