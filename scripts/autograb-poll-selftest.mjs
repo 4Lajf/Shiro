@@ -79,10 +79,11 @@ const rankRow = (r, extra = {}) => ({ key: `torrent:${r.btih}`, copyKey: null, h
   pageUrl: `https://nyaa.si/view/${r.nyaa}`, host: 'nyaa', size: r.size, episodesCovered: 1, seeders: 20, group: r.name.slice(1, r.name.indexOf(']')), stale: false, ...extra })
 const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 1, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' }, pick,
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
-const index = { answer: SERVED, rank: null, asked: [] }
+const index = { answer: SERVED, rank: null, asked: [], requests: 0 }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
+  index.requests++
   if (path === `/anime/anilist/${TARGET.anilistId}.json`) return json(200, { episodes: { 1: { count: RELEASES.length, releases: RELEASES, ...(index.answer ? { answer: index.answer } : {}) } } })
   if (path === '/rank' && init.method === 'POST') {
     index.asked.push(JSON.parse(String(init.body)))
@@ -151,6 +152,7 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   index.answer = answer
   index.rank = rank
   index.asked = []
+  index.requests = 0
   globalThis.__enqueued = []
   globalThis.__notified = []
 }
@@ -329,6 +331,38 @@ await ok('private-tracker-only copies the server lists are kept on the grab reco
   const refused = ledger.grabs[`${TARGET.anilistId}:1`]
   assert.deepEqual([refused.reason, refused.privatelyAvailable[0].trackerHosts], ['private_tracker_only', ['tracker.example.org']])
   assert.ok(!/announce|passkey/.test(JSON.stringify(refused)))
+})
+
+await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source" on the record, and nothing asked or taken', async () => {
+  // The app settings client.js reads (the Node runs' stand-in for `@/modules/settings.js`).
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+  const { pendingDecisions } = await import('../common/modules/seasonal/grab/pendingDecisions.js')
+  const before = appSettings.value
+  appSettings.value = { ...before, extensionsNew: { ...(before?.extensionsNew || {}), shiru: { enabled: false } } }
+  try {
+    // Even with a client still connected (the switch just flipped), AutoGrab asks it nothing.
+    freshPoll()
+    const out = await poll()
+    assert.equal(out.ok, true, String(out.error))
+    const row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.deepEqual([row.status, row.reason], ['skipped', 'needs_shiru_source'])
+    assert.deepEqual([taken(), index.asked, index.requests], [[], [], 0], 'no release taken, no /rank, no request at all')
+    nothingSearched()
+    assert.equal(out.debug?.targets?.[0]?.outcome, 'needs_shiru_source')
+    // One plain sentence for the poster and the log (owner UI rules: no technical wording).
+    const info = reasonInfo('needs_shiru_source')
+    assert.equal(info.label, 'Needs the Shiru source')
+    for (const text of [info.label, info.summary, ...info.steps]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request)\b/i, text)
+    // Not a pending decision: the user turned it off.
+    assert.deepEqual(pendingDecisions([{ ...row, updatedAt: 0 }], { now: Date.now() + 7 * 86400_000 }), [])
+  } finally {
+    appSettings.value = before
+  }
+  // Back on: the next check picks as usual.
+  freshPoll()
+  await poll()
+  assert.deepEqual(taken(), [HASH_A])
 })
 
 connectReleaseIndex({ url: '' })

@@ -233,6 +233,17 @@ const REASONS = {
       'If it stays unavailable, open the search modal later and start a release yourself.'
     ]
   },
+  // AutoGrab gets its releases from the built-in Shiru source alone (owner 2026-11-03: "Finder only in the API"). With that source
+  // turned off in Settings → Extensions it picks nothing and asks the server nothing (owner 2026-11-04 15:45); the next check after
+  // it is turned back on picks as usual.
+  needs_shiru_source: {
+    label: 'Needs the Shiru source',
+    summary: 'AutoGrab finds releases through the Shiru source, which is turned off.',
+    steps: [
+      'Turn the Shiru source back on in Settings → Extensions to let AutoGrab download episodes.',
+      'Or pick a release yourself in the search modal.'
+    ]
+  },
   // A Usenet pick whose source nyaa torrent was deleted, and nothing else in the pool could
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   nyaa_deleted: {

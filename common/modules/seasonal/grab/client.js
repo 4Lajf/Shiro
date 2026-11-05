@@ -257,6 +257,9 @@ async function processTargetBody (target, settings, opts, stats) {
     return
   }
 
+  // AutoGrab picks from the Shiru source alone; with it turned off it records that and asks nothing (owner 2026-11-04 15:45).
+  if (!shiruSourceEnabled()) return recordNeedsShiruSource(target, stats, dbg)
+
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
 
@@ -388,6 +391,31 @@ async function recordIndexUnavailable (target, stats, dbg, detail) {
   if (dbg) {
     dbg.outcome = 'index_unavailable'
     dbg.reason = `index ${detail.status}`
+    activeDebugTargets?.push(dbg)
+  }
+}
+
+/**
+ * The Shiru source is off: AutoGrab cannot pick (the server is its only finder, owner 2026-11-03 "Finder only in the API"), so the
+ * episode says so on its poster and in the log ("Needs the Shiru source", reasons.js), and the next check after it is turned back
+ * on picks as usual. Nothing else runs: no request, no search.
+ * @param {any} target @param {any} stats @param {any} dbg
+ */
+async function recordNeedsShiruSource (target, stats, dbg) {
+  stats.skipped++
+  await SEASONAL.upsertGrab({
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    status: 'skipped',
+    reason: 'needs_shiru_source',
+    displayTitle: target.displayTitle,
+    cover: target.cover,
+    ...airedAtField(target),
+    updatedAt: Date.now()
+  })
+  if (dbg) {
+    dbg.outcome = 'needs_shiru_source'
+    dbg.reason = 'the Shiru source is turned off'
     activeDebugTargets?.push(dbg)
   }
 }
