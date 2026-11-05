@@ -4,7 +4,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createReleaseIndexClient, connectReleaseIndex, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { mergeSeederChecks, applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
@@ -250,13 +250,47 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
 }
 
-// 7. App start connects it from the setting; the built-in Shiru source is a switch over the server's list, with no search of its own.
+// 7. App start follows the built-in Shiru source switch with the setting's URL (7b); the switch is over the server's list, with no
+// search of its own.
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-  assert.match(client, /connectReleaseIndex\(\{ url: appSettings\.value\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent \}\)/)
+  assert.match(client, /appSettings\.subscribe\(\(s\) => \{\s*followShiruSource\(\{ enabled: shiruSourceEnabled\(s\), url: s\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent \}\)/,
+    'every settings change: connected while the switch is on, disconnected while it is off')
+  assert.doesNotMatch(client, /connectReleaseIndex\(/, 'no connect of its own that ignores the switch')
   const source = readFileSync(new URL('../common/modules/extensions/shiruSource.js', import.meta.url), 'utf8')
   assert.match(source, /export function shiruSourceEnabled/, 'the built-in source is the switch the modal reads')
   assert.doesNotMatch(source, /SEASONAL\.|searchNyaa|searchAnimetosho|fallbackItems|^import .*grab\//m, 'and searches nothing of its own (port audit 6 G4)')
+}
+
+// 7b. The Shiru source switch off (owner 2026-11-04 15:45: "when the plugin is disalbed the entire app doesnt break"; the app relies on
+// the server for release search alone): no client and no request at all. No events file, no seeder sharing, no existence check,
+// no release rows. Turning it on connects; turning it off disconnects and drops the counts still queued.
+{
+  connectReleaseIndex({ url: '' })
+  const idx = fakeIndex({ '/anime/anilist/70.json': { status: 200, body: idFile }, '/latest.json': { status: 200, body: { lastId: 0, events: [] } } })
+  const off = (url = 'http://index.test') => followShiruSource({ enabled: false, url, fetch: idx.fetch })
+  assert.equal(off(), null)
+  assert.equal(releaseIndexClient(), null, 'switch off at start: no client')
+  shareMeasuredSeeders(hex('a'), 5)
+  assert.deepEqual(releaseIndexSearchRows(T), [])
+  await settle()
+  assert.equal(idx.calls.length, 0, 'not one request with the switch off')
+
+  // On: connected, the events file read; the same setting again keeps the same client.
+  const on = followShiruSource({ enabled: true, url: 'http://index.test/', fetch: idx.fetch })
+  assert.ok(on && releaseIndexClient() === on)
+  assert.equal(followShiruSource({ enabled: true, url: 'http://index.test', fetch: idx.fetch }), on, 'an unrelated settings change does not reconnect')
+  await settle()
+  assert.ok(idx.calls.some((c) => c.url === 'http://index.test/latest.json'))
+  // Off again: disconnected; a count measured and queued before is never sent, nor one measured after.
+  shareMeasuredSeeders(hex('a'), 7)
+  const before = idx.calls.length
+  assert.equal(off(), null)
+  assert.equal(releaseIndexClient(), null)
+  shareMeasuredSeeders(hex('b'), 3)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(idx.calls.length, before, 'nothing asked after turning it off')
+  assert.ok(!idx.calls.some((c) => /\/seeders$/.test(new URL(c.url).pathname)), 'no seeder count shared')
 }
 
 // 8. Episode titles are the server's (owner 2026-11-04: "all pre-computed so all of the clients wont send hunderds of requests"):

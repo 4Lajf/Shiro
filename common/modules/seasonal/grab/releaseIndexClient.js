@@ -450,6 +450,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
 /** @type {ReturnType<typeof createReleaseIndexClient> | null} */
 let connected = null
+/** The base the connected client talks to ('' when none). */
+let connectedBase = ''
 /** @type {{ close: () => void } | null} */
 let events = null
 
@@ -497,9 +499,14 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   events?.close()
   events = null
   connected = null
+  connectedBase = ''
   const base = releaseIndexBase(url)
   if (!base) {
     setReleaseIndexCandidateSource(null)
+    // Disconnected: the seeder counts still queued go nowhere.
+    if (shareTimer) clearTimeout(shareTimer)
+    shareTimer = null
+    shareQueue.clear()
     return null
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
@@ -507,5 +514,21 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client
+  connectedBase = base
   return client
+}
+
+/**
+ * The index server is used only while the built-in Shiru source is on (owner 2026-11-04 15:45: "not change too much of the apps
+ * fetch implementation so when the plugin is disalbed the entire app doesnt break"; the app relies on the server for release
+ * search alone). On: connected to `url` (kept as is when already connected there). Off: disconnected, so no part of the app asks
+ * the server anything: no events file, no seeder sharing, no existence check, no titles read, no release list. Called with
+ * every settings change; returns the client or null.
+ * @param {{ enabled: boolean, url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any }} o
+ */
+export function followShiruSource ({ enabled, url, fetch: fetchImpl, wake }) {
+  if (!enabled) return connected || events ? connectReleaseIndex({ url: '' }) : null
+  const base = releaseIndexBase(url)
+  if (connected && base && base === connectedBase) return connected
+  return connectReleaseIndex({ url, fetch: fetchImpl, wake })
 }

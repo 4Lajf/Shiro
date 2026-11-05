@@ -18,7 +18,8 @@ import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
-import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { setTrustedGroups } from './listedTrust.js'
 import Debug from 'debug'
 
@@ -604,11 +605,13 @@ export function startGrabClient () {
  * The hosted release index (`releaseIndexClient.js`): its answers asked first by every search, its stored rows while nyaa is down,
  * the shared seeder counts, and its instant events (each a lead of its episode; an event of a show on the list whose episode is not
  * watched yet asks AutoGrab to look at that episode now). The base URL is `releaseIndexUrl` (default RELEASE_INDEX_DEFAULT_URL:
- * the index server).
+ * the index server). Only while the built-in Shiru source is on (owner 2026-11-04 15:45): turning it on connects, turning it off
+ * disconnects, and with it off the app asks the server nothing.
  */
 function connectReleaseIndexEventStream () {
-  // Once, at start; the built-in Shiru source may have connected the index first, without AutoGrab's wake.
-  connectReleaseIndex({ url: appSettings.value?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent })
+  appSettings.subscribe((s) => {
+    followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent })
+  })
 }
 
 /** @param {{ anilistId: number, episode: number }} lead */
