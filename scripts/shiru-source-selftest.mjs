@@ -245,11 +245,12 @@ try {
   })
 
   await ok('saved settings from before the removal load: the retired keys are dropped quietly, the rest kept', async () => {
-    const OWN_INDEXER = { preset: 'nzbfinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }
+    const ownIndexer = { preset: 'nzbfinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }
+    const usenet = { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [ownIndexer] }
+    const seasonal = { enabled: true, hostTimeoutMs: 9000, resolution: '720', usenet }
     const before = settings.value
     try {
-      settings.value = { ...before, seasonal: { enabled: true, hostTimeoutMs: 9000, resolution: '720',
-        usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [OWN_INDEXER] } } }
+      settings.value = { ...before, seasonal }
       const merged = ensureSeasonalSettings()
       assert.equal('hostTimeoutMs' in merged, false)
       // aniNZB (retired 2026-10-31) and the user's own Newznab indexers (owner 2026-11-05: "drop it").
