@@ -1068,7 +1068,7 @@ class AnilistClient {
    * @param {boolean} [single=false] - Whether to return a single media object or a paged result.
    * @returns {Promise<import('./al.d.ts').Media | { data: { Page: { pageInfo: { hasNextPage: boolean }, media: import('./al.d.ts').Media[] } } }>}
    */
-  fallbackSearch(variables, single = false) {
+  fallbackSearch (variables, single = false) {
     debug('AniList search failed, falling back to searching the mediaCache...')
     let media = Object.values(mediaCache.value || {})
 

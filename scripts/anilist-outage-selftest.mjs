@@ -65,9 +65,19 @@ export async function resolve (specifier, context, next) {
 // —— The network: AniList (answering, then down), the release index, and a record of everything else asked ——
 const NOW = Math.floor(Date.now() / 1000)
 const SHOW = {
-  id: 154587, idMal: 52991, type: 'ANIME', format: 'TV', status: 'RELEASING', episodes: 28, isAdult: false, genres: ['Adventure'],
-  season: 'FALL', seasonYear: 2023, title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", native: '葬送のフリーレン', userPreferred: 'Sousou no Frieren' },
-  synonyms: ['Frieren'], coverImage: { extraLarge: 'cover.jpg' },
+  id: 154587,
+  idMal: 52991,
+  type: 'ANIME',
+  format: 'TV',
+  status: 'RELEASING',
+  episodes: 28,
+  isAdult: false,
+  genres: ['Adventure'],
+  season: 'FALL',
+  seasonYear: 2023,
+  title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", native: '葬送のフリーレン', userPreferred: 'Sousou no Frieren' },
+  synonyms: ['Frieren'],
+  coverImage: { extraLarge: 'cover.jpg' },
   airingSchedule: { nodes: [{ episode: 1, airingAt: NOW - 14 * 86400 }, { episode: 2, airingAt: NOW - 7 * 86400 }, { episode: 3, airingAt: NOW - 3600 }, { episode: 4, airingAt: NOW + 6 * 86400 }] },
   nextAiringEpisode: { episode: 4, airingAt: NOW + 6 * 86400, timeUntilAiring: 6 * 86400 },
   mediaListEntry: { id: 9, status: 'CURRENT', progress: 1 }
@@ -80,12 +90,40 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 
 const hex = (c) => c.repeat(40)
 const RELEASES = [{ btih: hex('a'), name: '[G] Sousou no Frieren - 02 (1080p)', size: 1_000_000_000, nyaa: 1001, uploaded: '2026-11-01T00:00:00Z', seeders: 30, source: ['nyaa'], nyaaTrusted: true }]
-const SERVED = { v: 3, pass: true, kind: 'torrent', delivered: { hash: hex('a'), attempt: 0, via: 'torrent' }, pick: { ok: true, winner: { hash: hex('a'), group: 'G' } },
-  handoff: { torrentUrl: 'https://nyaa.si/download/1001.torrent' }, privatelyAvailable: [] }
-const RANK_BODY = { anilistId: SHOW.id, episode: 2, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' },
+const SERVED = {
+  v: 3,
+  pass: true,
+  kind: 'torrent',
+  delivered: { hash: hex('a'), attempt: 0, via: 'torrent' },
+  pick: { ok: true, winner: { hash: hex('a'), group: 'G' } },
+  handoff: { torrentUrl: 'https://nyaa.si/download/1001.torrent' },
+  privatelyAvailable: []
+}
+const RANK_ROW = {
+  key: `torrent:${hex('a')}`,
+  hash: hex('a'),
+  title: RELEASES[0].name,
+  displayName: RELEASES[0].name,
+  kind: 'torrent',
+  link: 'https://nyaa.si/download/1001.torrent',
+  pageUrl: 'https://nyaa.si/view/1001',
+  host: 'nyaa',
+  size: RELEASES[0].size,
+  episodesCovered: 1,
+  seeders: 30,
+  group: 'G',
+  stale: false
+}
+const RANK_BODY = {
+  anilistId: SHOW.id,
+  episode: 2,
+  autoplay: null,
+  hiddenRevisions: 0,
+  resolution: null,
+  shiru: { commit: 'c' },
   pick: { btih: hex('a'), pass: true, via: 'shiru', kind: 'torrent', selectedFiles: [] },
-  sections: { recommended: [{ key: `torrent:${hex('a')}`, hash: hex('a'), title: RELEASES[0].name, displayName: RELEASES[0].name, kind: 'torrent', link: 'https://nyaa.si/download/1001.torrent',
-    pageUrl: 'https://nyaa.si/view/1001', host: 'nyaa', size: RELEASES[0].size, episodesCovered: 1, seeders: 30, group: 'G', stale: false }], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] } }
+  sections: { recommended: [RANK_ROW], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] }
+}
 
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input?.url ?? input)
@@ -112,7 +150,7 @@ globalThis.fetch = async (input, init = {}) => {
 await import('fake-indexeddb/auto')
 const { status } = await import('@/modules/networking.js')
 const cacheModule = await import('../common/modules/cache.js')
-const { cache, caches } = cacheModule
+const { cache } = cacheModule
 await cache.isReady
 const { anilistClient } = await import('../common/modules/providers/anilist/anilist.js')
 globalThis.__anilistClient = anilistClient
