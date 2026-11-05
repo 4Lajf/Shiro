@@ -28,10 +28,21 @@ const UNMAPPED_MAL_ID = 60000
 // MAL ids no AniList entry carries, past the first 50: the lookup takes two requests.
 const FILLER_MAL_IDS = Array.from({ length: 51 }, (_, i) => 70000 + i)
 
-const malNode = (id, title, progress) => ({ node: { id, title, main_picture: {}, status: 'currently_airing', num_episodes: 28,
-  my_list_status: { status: 'watching', num_episodes_watched: progress, score: 8, is_rewatching: false, updated_at: '2026-11-01T10:00:00+00:00' } } })
-const MAL_LIST = { data: { MediaList: [malNode(MAL_ID, 'Sousou no Frieren', 1), malNode(UNMAPPED_MAL_ID, 'Not On AniList', 0),
-  ...FILLER_MAL_IDS.map((id) => malNode(id, `Filler ${id}`, 0))] } }
+const malNode = (id, title, progress) => ({
+  node: {
+    id,
+    title,
+    main_picture: {},
+    status: 'currently_airing',
+    num_episodes: 28,
+    my_list_status: { status: 'watching', num_episodes_watched: progress, score: 8, is_rewatching: false, updated_at: '2026-11-01T10:00:00+00:00' }
+  }
+})
+const MAL_LIST = {
+  data: {
+    MediaList: [malNode(MAL_ID, 'Sousou no Frieren', 1), malNode(UNMAPPED_MAL_ID, 'Not On AniList', 0), ...FILLER_MAL_IDS.map((id) => malNode(id, `Filler ${id}`, 0))]
+  }
+}
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 // The modules that reach the browser, notifications, navigation and the schedule are stubbed; MyAnimeList's client is a store holding
@@ -100,8 +111,16 @@ const idMalLookups = [] // the idMal_in lists AniList was asked
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const hex = (c) => c.repeat(40)
 const episodeFile = (id, name) => ({ anilistId: id, episode: 2, count: 1, releases: [{ btih: hex(id === ANILIST_ID ? 'a' : 'd'), name, size: 1e9, nyaa: id, seeders: 30, source: ['nyaa'], nyaaTrusted: true }] })
-const rankBody = (id) => ({ anilistId: id, episode: 2, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' }, pick: null,
-  sections: { recommended: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] } })
+const rankBody = (id) => ({
+  anilistId: id,
+  episode: 2,
+  autoplay: null,
+  hiddenRevisions: 0,
+  resolution: null,
+  shiru: { commit: 'c' },
+  pick: null,
+  sections: { recommended: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] }
+})
 
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input?.url ?? input)
