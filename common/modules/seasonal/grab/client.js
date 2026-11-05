@@ -307,8 +307,9 @@ async function processTargetBody (target, settings, opts, stats) {
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
   if (served.decision === 'take') {
     // The precomputed answer may have gone stale since the server judged it: the app checks the swarm itself first (owner
-    // 2026-11-02: "The app still checks seeders live before AutoGrab downloads"; servedPreflight.js). Never a wait past the check.
-    const pre = await servedPreflight({ item: served.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes) })
+    // 2026-11-02: "The app still checks seeders live before AutoGrab downloads") and asks the server whether the upload is still on
+    // Nyaa (port audit G3); servedPreflight.js. Never a wait past the check; an unknown answer never blocks.
+    const pre = await servedPreflight({ item: served.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
     if (dbg) dbg.preflight = pre
     if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
     if (pre.seeders != null) shareMeasuredSeeders(served.item.infoHash, pre.seeders)

@@ -79,11 +79,18 @@ const rankRow = (r, extra = {}) => ({ key: `torrent:${r.btih}`, copyKey: null, h
   pageUrl: `https://nyaa.si/view/${r.nyaa}`, host: 'nyaa', size: r.size, episodesCovered: 1, seeders: 20, group: r.name.slice(1, r.name.indexOf(']')), stale: false, ...extra })
 const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 1, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' }, pick,
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
-const index = { answer: SERVED, rank: null, asked: [], requests: 0 }
+const index = { answer: SERVED, rank: null, asked: [], requests: 0, existence: null, existenceAsked: [] }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
   index.requests++
+  // The server's Nyaa check of a release (port audit G3): `index.existence` per hash; unset: the index does not serve it (404).
+  const exists = /^\/releases\/([a-f0-9]{40})\/existence$/.exec(path)
+  if (exists) {
+    index.existenceAsked.push(exists[1])
+    const body = index.existence?.[exists[1]]
+    return body ? json(200, body) : json(404, { error: 'not found' })
+  }
   if (path === `/anime/anilist/${TARGET.anilistId}.json`) return json(200, { episodes: { 1: { count: RELEASES.length, releases: RELEASES, ...(index.answer ? { answer: index.answer } : {}) } } })
   if (path === '/rank' && init.method === 'POST') {
     index.asked.push(JSON.parse(String(init.body)))
@@ -157,6 +164,8 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   index.rank = rank
   index.asked = []
   index.requests = 0
+  index.existence = null
+  index.existenceAsked = []
   globalThis.__enqueued = []
   globalThis.__notified = []
 }
@@ -361,6 +370,29 @@ await ok('the served answer is scraped live first (owner 2026-11-02): 0 seeders 
     assert.deepEqual(taken(), [HASH_A])
   } finally {
     delete globalThis.__scrape
+  }
+})
+
+await ok('before a served download the server is asked whether it is still on Nyaa (G3): gone is not taken and asked again; unknown is taken', async () => {
+  freshPoll()
+  index.existence = { [HASH_A]: { nyaa: 2104724, status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
+  await poll()
+  assert.deepEqual(index.existenceAsked, [HASH_A], 'the served release is asked about')
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([row.status, row.reason, row.detail.cause, row.detail.transient], ['failed', 'nyaa_deleted', 'served_existence_gone', true])
+  assert.deepEqual(taken(), [])
+  nothingSearched()
+  // Still listed: taken.
+  freshPoll()
+  index.existence = { [HASH_A]: { nyaa: 2104724, status: 'present', checkedAt: '2026-11-05T00:00:00Z' } }
+  await poll()
+  assert.deepEqual(taken(), [HASH_A])
+  // The server could not ask Nyaa (stale), or does not serve the release (404): unknown, taken.
+  for (const existence of [{ [HASH_A]: { status: 'deleted', stale: true } }, null]) {
+    freshPoll()
+    index.existence = existence
+    await poll()
+    assert.deepEqual(taken(), [HASH_A], JSON.stringify(existence))
   }
 })
 

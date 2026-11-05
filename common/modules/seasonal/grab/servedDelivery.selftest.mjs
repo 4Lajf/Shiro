@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow } from './servedDelivery.js'
 import { takenLineOf } from './releaseLine.js'
-import { servedPreflight, liveSeedersOf } from './servedPreflight.js'
+import { servedPreflight, liveSeedersOf, servedExistenceOf } from './servedPreflight.js'
 import { TRACKER_CHECK_DEADLINE_MS } from './trackerHealth.js'
 
 const hex = (c) => c.repeat(40)
@@ -165,17 +165,36 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([{ hash: hex('a'), complete: 0, incomplete: 3 }]) }),
     { take: false, reason: 'release_no_seeders', detail: { cause: 'served_live_scrape_zero', hash: hex('a'), seeders: 0, transient: true, served: true } })
   assert.deepEqual(asked, [[hex('a')]], 'the release\'s own hash is scraped')
-  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([{ hash: hex('a'), complete: 7 }]) }), { take: true, seeders: 7 })
-  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([]) }), { take: true, seeders: null }, 'the tracker did not answer: unknown, taken')
-  assert.deepEqual(await servedPreflight({ item, scrape: async () => { throw new Error('worker gone') } }), { take: true, seeders: null })
-  assert.deepEqual(await servedPreflight({ item, scrape: async () => undefined }), { take: true, seeders: null }, 'a build with no torrent worker')
-  assert.deepEqual(await servedPreflight({ item, scrape: null }), { take: true, seeders: null })
+  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([{ hash: hex('a'), complete: 7 }]) }), { take: true, seeders: 7, existence: null })
+  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([]) }), { take: true, seeders: null, existence: null }, 'the tracker did not answer: unknown, taken')
+  assert.deepEqual(await servedPreflight({ item, scrape: async () => { throw new Error('worker gone') } }), { take: true, seeders: null, existence: null })
+  assert.deepEqual(await servedPreflight({ item, scrape: async () => undefined }), { take: true, seeders: null, existence: null }, 'a build with no torrent worker')
+  assert.deepEqual(await servedPreflight({ item, scrape: null }), { take: true, seeders: null, existence: null })
   const t0 = Date.now()
-  assert.deepEqual(await servedPreflight({ item, scrape: () => new Promise(() => {}), deadlineMs: 50 }), { take: true, seeders: null }, 'a hung scrape ends at the deadline')
+  assert.deepEqual(await servedPreflight({ item, scrape: () => new Promise(() => {}), deadlineMs: 50 }), { take: true, seeders: null, existence: null }, 'a hung scrape ends at the deadline')
   assert.ok(Date.now() - t0 < 1000)
-  assert.deepEqual(await servedPreflight({ item: { kind: 'nzb', title: 'x' }, scrape: scrapeOf([]) }), { take: true, seeders: null }, 'a Usenet post has no swarm')
+  assert.deepEqual(await servedPreflight({ item: { kind: 'nzb', title: 'x' }, scrape: scrapeOf([]) }), { take: true, seeders: null, existence: null }, 'a Usenet post has no swarm')
   assert.equal(await liveSeedersOf('nope', { scrape: scrapeOf([]) }), null)
   assert.equal(TRACKER_CHECK_DEADLINE_MS, 20_000, 'the default deadline is the tracker check\'s budget')
+}
+
+// Before a served download the server is asked whether the upload is still on Nyaa (port audit G3: a deleted upload can be harmful).
+// Gone: not taken, asked again next check. Unknown (not served, unreachable, stale, malformed): taken, the never-wait rule.
+{
+  const item = { kind: 'torrent', infoHash: hex('a'), title: 'x' }
+  const live = async (id, hashes) => hashes.map((hash) => ({ hash, complete: 5 }))
+  const asked = []
+  const says = (body) => async (btih) => { asked.push(btih); return body }
+  assert.deepEqual(await servedPreflight({ item, scrape: live, existence: says({ nyaa: 11, status: 'deleted', checkedAt: 'x' }) }),
+    { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_existence_gone', hash: hex('a'), transient: true, served: true } })
+  assert.deepEqual(asked, [hex('a')], 'the release\'s own hash is asked')
+  assert.deepEqual(await servedPreflight({ item, scrape: live, existence: says({ status: 'present' }) }), { take: true, seeders: 5, existence: 'present' })
+  for (const unknown of [null, { status: null }, { status: 'deleted', stale: true }, { status: 'weird' }]) {
+    assert.deepEqual(await servedPreflight({ item, scrape: live, existence: says(unknown) }), { take: true, seeders: 5, existence: null }, JSON.stringify(unknown))
+  }
+  assert.deepEqual(await servedPreflight({ item, scrape: live, existence: async () => { throw new Error('down') } }), { take: true, seeders: 5, existence: null })
+  assert.equal((await servedPreflight({ item, scrape: async () => [], existence: says({ status: 'deleted' }) })).reason, 'nyaa_deleted', 'gone wins over an unknown count')
+  assert.equal(await servedExistenceOf('nope', { existence: says({ status: 'deleted' }) }), null, 'no hash, no question')
 }
 
 // AutoGrab: the served answer first, then POST /rank; no pick, walk or search of its own (scripts/no-local-ranking-selftest.mjs holds

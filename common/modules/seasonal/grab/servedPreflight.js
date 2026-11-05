@@ -4,7 +4,8 @@
  * Owner 2026-11-02: "The app still checks seeders live before AutoGrab downloads". The served answer was judged when the server
  * last walked the episode; its swarm may have died since. So the app scrapes the release's trackers itself first (the torrent
  * worker's scrape, under the tracker breaker, trackerHealth.js) and does not take a release that measures 0 seeders: the episode
- * is recorded and asked again on the next check, as a /rank pick with no seeders is.
+ * is recorded and asked again on the next check, as a /rank pick with no seeders is. At the same time it asks the server whether
+ * the upload is still on Nyaa (port audit G3, `releaseIndexClient` `existence`): a deleted upload is never taken.
  *
  * Never a wait (owner 2026-11-01: "dont wait, dont wait on any source"): the scrape ends at the check's deadline, and a count the
  * app could not measure (a failed or timed-out scrape, a tracker the breaker skips, no worker) does not block the download.
@@ -36,15 +37,38 @@ export async function liveSeedersOf (hash, { scrape, deadlineMs = TRACKER_CHECK_
 }
 
 /**
- * Whether AutoGrab may take the served release now.
- * @param {{ item: any, scrape?: ((id: string, hashes: string[]) => Promise<any>) | null, deadlineMs?: number }} o
- * @returns {Promise<{ take: true, seeders: number | null } | { take: false, reason: string, detail: Record<string, any> }>}
+ * The server's word on whether the release is still listed on Nyaa (`GET /releases/{btih}/existence`, the server rechecks Nyaa
+ * within the request): 'present', 'deleted', or null when unknown (not served, unreachable, stale, malformed). Never rejects.
+ * @param {string} hash
+ * @param {{ existence?: ((btih: string) => Promise<any>) | null }} o
+ * @returns {Promise<'present' | 'deleted' | null>}
  */
-export async function servedPreflight ({ item, scrape, deadlineMs }) {
-  // A Usenet post has no swarm to count.
-  if (item?.kind === 'nzb') return { take: true, seeders: null }
+export async function servedExistenceOf (hash, { existence }) {
+  const h = String(hash || '').toLowerCase()
+  if (!/^[a-f0-9]{40}$/.test(h) || typeof existence !== 'function') return null
+  try {
+    const got = await existence(h)
+    if (got?.stale) return null
+    return got?.status === 'deleted' || got?.status === 'present' ? got.status : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether AutoGrab may take the served release now: its live seeders (above) and, asked at the same time, whether the server
+ * says it is still on Nyaa (port audit G3: a deleted upload can be harmful and is never taken). Gone: not taken, asked again on
+ * the next check. Unknown: taken (the same never-wait rule).
+ * @param {{ item: any, scrape?: ((id: string, hashes: string[]) => Promise<any>) | null, existence?: ((btih: string) => Promise<any>) | null,
+ *   deadlineMs?: number }} o
+ * @returns {Promise<{ take: true, seeders: number | null, existence: 'present' | null } | { take: false, reason: string, detail: Record<string, any> }>}
+ */
+export async function servedPreflight ({ item, scrape, existence, deadlineMs }) {
+  // A Usenet post has no swarm to count and no torrent listing.
+  if (item?.kind === 'nzb') return { take: true, seeders: null, existence: null }
   const hash = String(item?.infoHash || '').toLowerCase()
-  const seeders = await liveSeedersOf(hash, { scrape, deadlineMs })
+  const [listed, seeders] = await Promise.all([servedExistenceOf(hash, { existence }), liveSeedersOf(hash, { scrape, deadlineMs })])
+  if (listed === 'deleted') return { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_existence_gone', hash, transient: true, served: true } }
   if (seeders === 0) return { take: false, reason: 'release_no_seeders', detail: { cause: 'served_live_scrape_zero', hash, seeders: 0, transient: true, served: true } }
-  return { take: true, seeders }
+  return { take: true, seeders, existence: listed }
 }
