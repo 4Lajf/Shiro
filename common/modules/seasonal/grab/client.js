@@ -306,14 +306,7 @@ async function processTargetBody (target, settings, opts, stats) {
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried })
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
   if (served.decision === 'take') {
-    // The precomputed answer may have gone stale since the server judged it: the app checks the swarm itself first (owner
-    // 2026-11-02: "The app still checks seeders live before AutoGrab downloads") and asks the server whether the upload is still on
-    // Nyaa (port audit G3); servedPreflight.js. Never a wait past the check; an unknown answer never blocks.
-    const pre = await servedPreflight({ item: served.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
-    if (dbg) dbg.preflight = pre
-    if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
-    if (pre.seeders != null) shareMeasuredSeeders(served.item.infoHash, pre.seeders)
-    return takeServedDelivery(target, served, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+    return preflightAndTake(target, served, stats, dbg, indexClient, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
   }
   if (served.decision === 'refuse') {
     return recordRefusal(target, served, stats, dbg, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
@@ -326,7 +319,23 @@ async function processTargetBody (target, settings, opts, stats) {
   const picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
   if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
-  return takeServedDelivery(target, picked, stats, dbg, { privatelyAvailable })
+  return preflightAndTake(target, picked, stats, dbg, indexClient, { privatelyAvailable })
+}
+
+/**
+ * Every AutoGrab download, served answer or /rank pick (port audit 8 N2), passes the app's own checks first: the server judged the
+ * release earlier and its swarm may have died since, so the app scrapes the trackers itself (owner 2026-11-02: "The app still checks
+ * seeders live before AutoGrab downloads") and asks the server whether the upload is still on Nyaa (port audit G3);
+ * servedPreflight.js. Never a wait past the check; an unknown answer never blocks.
+ * @param {any} target @param {any} delivery `servedDeliveryFor` / `rankedDeliveryFor` `take` @param {any} stats @param {any} dbg
+ * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
+ */
+async function preflightAndTake (target, delivery, stats, dbg, indexClient, extra) {
+  const pre = await servedPreflight({ item: delivery.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
+  if (dbg) dbg.preflight = pre
+  if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: extra.privatelyAvailable })
+  if (pre.seeders != null) shareMeasuredSeeders(delivery.item.infoHash, pre.seeders)
+  return takeServedDelivery(target, delivery, stats, dbg, extra)
 }
 
 /**

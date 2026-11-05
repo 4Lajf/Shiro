@@ -396,6 +396,41 @@ await ok('before a served download the server is asked whether it is still on Ny
   }
 })
 
+await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11-02 "every AutoGrab download"): 0 live seeders or gone from Nyaa is not taken', async () => {
+  const before = getSeasonalSettings().resolution
+  updateSeasonalSettings({ resolution: '720' })
+  const rank = { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }
+  try {
+    freshPoll({ rank })
+    globalThis.__scraped = []
+    globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 0, incomplete: 1 }))
+    await poll()
+    assert.equal(index.asked.length, 1, 'the pick came from POST /rank')
+    assert.deepEqual(globalThis.__scraped, [[HASH_E]], 'the picked release\'s trackers were asked')
+    let row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.deepEqual([row.status, row.reason, row.detail.transient], ['failed', 'release_no_seeders', true])
+    assert.deepEqual(taken(), [])
+    freshPoll({ rank })
+    globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 3 }))
+    index.existence = { [HASH_E]: { status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
+    await poll()
+    assert.deepEqual(index.existenceAsked, [HASH_E], 'the picked release is asked about')
+    row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.deepEqual([row.status, row.reason], ['failed', 'nyaa_deleted'])
+    assert.deepEqual(taken(), [])
+    freshPoll({ rank })
+    index.existence = { [HASH_E]: { status: 'present', checkedAt: '2026-11-05T00:00:00Z' } }
+    await poll()
+    assert.deepEqual(taken(), [HASH_E], 'live seeders and still listed: taken')
+    nothingSearched()
+  } finally {
+    delete globalThis.__scrape
+    updateSeasonalSettings({ resolution: before })
+    // The take remembered its group (continuity); the next tests start without it.
+    clearGroup(TARGET.anilistId)
+  }
+})
+
 await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source" on the record, and nothing asked or taken', async () => {
   // The app settings client.js reads (the Node runs' stand-in for `@/modules/settings.js`).
   const { settings: appSettings } = await import('@/modules/settings.js')
