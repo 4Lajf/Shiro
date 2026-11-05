@@ -422,6 +422,16 @@ export function keyedNzbUrl (url, apikey, spec) {
 }
 
 /**
+ * Usenet search sites the release index may serve posts from (index src/live/nzb-sites.mjs, RI_NZBKING / RI_NZBINDEX, off by default)
+ * that need no key: the post's NZB is the site's own public link. No key is ever added to it (`nzbFetchAuth` knows no such indexer).
+ * '' for an id that is not the site's own shape.
+ */
+export const KEYLESS_NZB_SITES = Object.freeze({
+  nzbking: (/** @type {string} */ id) => (/^[A-Za-z0-9]{1,64}$/.test(id) ? `https://www.nzbking.com/nzb:${id}/` : ''),
+  nzbindex: (/** @type {string} */ id) => (/^[A-Za-z0-9-]{1,64}$/.test(id) ? `https://nzbindex.com/api/download/${id}.nzb` : '')
+})
+
+/**
  * The download link of an NZB the release index names by identity (`{ indexer, id }`; the index serves no link and no key): that
  * indexer's own `t=get` link, without a key. The fetch adds the user's key for that host only (`nzbFetchAuth` / `keyedNzbUrl`), so
  * the key never leaves the user's settings for anywhere else and the app never searches with it (owner 2026-11-03, R15: "user still
@@ -433,6 +443,7 @@ export function servedNzbUrl (nzb, usenet) {
   const id = String(nzb?.id ?? '').trim()
   if (!/^[\w.-]{1,128}$/.test(id)) return ''
   const indexer = String(nzb?.indexer || '').trim().toLowerCase()
+  if (KEYLESS_NZB_SITES[indexer]) return KEYLESS_NZB_SITES[indexer](id)
   if (indexer === 'amenzb') return indexerApiKey(usenet, 'amenzb') ? `${AMENZB_BASE}/api?t=get&id=${encodeURIComponent(id)}` : ''
   const spec = userIndexers(usenet).find((own) => own.id === indexer || own.host === indexer)
   return spec ? `${spec.base}/api?t=get&id=${encodeURIComponent(id)}` : ''
