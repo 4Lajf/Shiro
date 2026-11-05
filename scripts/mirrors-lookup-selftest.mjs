@@ -33,7 +33,8 @@ const found = {
   source: 'animetosho',
   found: true,
   mirrors: [{ label: 'Gofile', host: 'gofile.io', url: 'https://gofile.io/d/x1' }, { label: 'Bad', host: 'x', url: 'javascript:alert(1)' }],
-  viewPage: 'https://animetosho.org/view/x',
+  // The route's own shape (index src/live/mirrors.mjs): an object, never a bare string.
+  viewPage: { url: 'https://animetosho.net/view/show-01-1080p.n1234567', fetched: false, reason: 'not fetched' },
   fetchedAt: '2026-11-05T06:00:00Z',
   existenceChecked: true,
   cached: false
@@ -43,7 +44,14 @@ try {
   await ok('client: 200 lists the http(s) links with their host labels; 410 is "deleted"; 404/503/502/unreachable/timeout are null', async () => {
     const path = `/releases/${H}/mirrors`
     const ask = async (route) => createReleaseIndexClient({ base: 'http://index.test', fetch: index({ [path]: route }).fetch, timeoutMs: 30, schedule: () => {} }).mirrors(H)
-    assert.deepEqual(await ask({ status: 200, body: found }), { status: 'ok', mirrors: [{ label: 'Gofile', host: 'gofile.io', url: 'https://gofile.io/d/x1' }], viewPage: 'https://animetosho.org/view/x' })
+    assert.deepEqual(await ask({ status: 200, body: found }), { status: 'ok', mirrors: [{ label: 'Gofile', host: 'gofile.io', url: 'https://gofile.io/d/x1' }], viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
+    const view = async (viewPage) => (await ask({ status: 200, body: { ...found, viewPage } }))?.viewPage
+    for (const host of ['animetosho.org', 'animetosho.xyz']) assert.equal(await view({ url: `https://${host}/view/a.n1` }), `https://${host}/view/a.n1`, host)
+    assert.equal(await view(null), null, 'no page')
+    assert.equal(await view('https://animetosho.net/view/show-01-1080p.n1234567'), null, 'a bare string is not the route\'s shape')
+    assert.equal(await view({ url: 'http://animetosho.net/view/a.n1' }), null, 'http is refused')
+    assert.equal(await view({ url: 'https://evil.example/view/a.n1' }), null, 'another host is refused')
+    assert.equal(await view({ url: 'https://animetosho.net/search?q=a' }), null, 'not a /view/ page')
     assert.deepEqual(await ask({ status: 410, body: { error: 'deleted on nyaa' } }), { status: 'deleted' })
     for (const status of [404, 503, 502]) assert.equal(await ask({ status, body: { error: 'x' } }), null, `${status} -> null`)
     assert.equal(await ask('throw'), null, 'unreachable -> null')
@@ -56,18 +64,18 @@ try {
   await ok('dialog: a row without mirrors shows the index\'s links; 410 shows "removed" with no links; errors keep the row\'s list', async () => {
     const row = { hash: H, title: '[G] Show - 01', mirrors: [] }
     const client = (answer) => ({ asked: 0, async mirrors () { this.asked++; if (answer instanceof Error) throw answer; return answer } })
-    assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'ok', mirrors: found.mirrors }), sourceOn: true }),
-      { mirrors: [found.mirrors[0]], removed: false })
-    assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true }), { mirrors: [], removed: true })
+    assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'ok', mirrors: found.mirrors, viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' }), sourceOn: true }),
+      { mirrors: [found.mirrors[0]], removed: false, viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
+    assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true }), { mirrors: [], removed: true, viewPage: null })
     for (const answer of [null, new Error('boom')]) {
-      assert.deepEqual(await mirrorsFor(row, { client: client(answer), sourceOn: true }), { mirrors: [], removed: false }, 'falls back: today\'s "No mirrors found."')
+      assert.deepEqual(await mirrorsFor(row, { client: client(answer), sourceOn: true }), { mirrors: [], removed: false, viewPage: null }, 'falls back: today\'s "No mirrors found."')
     }
     const own = { hash: H, mirrors: [{ label: 'Own', url: 'https://host.example/f' }] }
     const c = client({ status: 'deleted' })
-    assert.deepEqual(await mirrorsFor(own, { client: c, sourceOn: true }), { mirrors: rowMirrors(own), removed: false }, 'a row with its own links keeps them')
+    assert.deepEqual(await mirrorsFor(own, { client: c, sourceOn: true }), { mirrors: rowMirrors(own), removed: false, viewPage: null }, 'a row with its own links keeps them')
     assert.equal(c.asked, 0, 'and the index is not asked')
     const off = client({ status: 'ok', mirrors: found.mirrors })
-    assert.deepEqual(await mirrorsFor(row, { client: off, sourceOn: false }), { mirrors: [], removed: false }, 'Shiru source off: nothing asked')
+    assert.deepEqual(await mirrorsFor(row, { client: off, sourceOn: false }), { mirrors: [], removed: false, viewPage: null }, 'Shiru source off: nothing asked')
     assert.equal(off.asked, 0)
     const nzb = client({ status: 'ok', mirrors: found.mirrors })
     await mirrorsFor({ kind: 'nzb', hash: H }, { client: nzb, sourceOn: true })
@@ -78,6 +86,8 @@ try {
     const src = readFileSync(new URL('../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
     assert.match(src, /const found = await mirrorsFor\(result\)/)
     assert.match(src, /\{#if mirrorsRemoved\}[\s\S]*?Removed from Nyaa/)
+    assert.match(src, /mirrorViewPage = found\.viewPage/)
+    assert.match(src, /openExternal\(mirrorViewPage\)\}>[\s\S]*?View on Anime Tosho/, 'the page opens in the browser, under the same warning')
     assert.equal((src.match(/Third-party sites\. Watch for fake download buttons and installers\./g) || []).length, 1)
   })
 

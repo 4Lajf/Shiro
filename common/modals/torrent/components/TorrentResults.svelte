@@ -806,6 +806,8 @@
   /** Nyaa removed the upload (the index's mirror lookup answered 410): no links are offered. */
   let mirrorsRemoved = false
   let mirrorsLoading = false
+  /** The release's Anime Tosho page, when the index's lookup named one. */
+  let mirrorViewPage = null
 
   /**
    * The release's mirrors: the row's own list, or, when it has none, the index's lookup (mirrorsLookup.js). A row with none
@@ -815,6 +817,7 @@
   async function openMirrors (result) {
     mirrorFor = result
     mirrorsRemoved = false
+    mirrorViewPage = null
     mirrors = rowMirrors(result)
     mirrorsLoading = !mirrors.length
     if (!mirrorsLoading) return
@@ -822,6 +825,7 @@
     if (mirrorFor !== result) return
     mirrors = found.mirrors
     mirrorsRemoved = found.removed
+    mirrorViewPage = found.viewPage
     mirrorsLoading = false
   }
 
@@ -1177,6 +1181,12 @@
             </button>
           {/each}
         </div>
+      {/if}
+      {#if mirrorViewPage && !mirrorsLoading}
+        <button type='button' class='btn btn-link p-0 mt-10 font-size-13 d-flex align-items-center' use:click={() => openExternal(mirrorViewPage)}>
+          <ExternalLink size='1.4rem' class='mr-5' />
+          View on Anime Tosho
+        </button>
       {/if}
       {/if}
       <div class='d-flex justify-content-end mt-15'>

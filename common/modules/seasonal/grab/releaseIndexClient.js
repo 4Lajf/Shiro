@@ -345,7 +345,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     },
     /**
      * A release's direct-download mirrors as the index looks them up on Anime Tosho (`GET /releases/{btih}/mirrors`, index
-     * docs/api.md): `{ status: 'ok', mirrors: [{ label, host, url }], viewPage }` (only http(s) links kept), or `{ status:
+     * docs/api.md): `{ status: 'ok', mirrors: [{ label, host, url }], viewPage }` (only http(s) links kept; `viewPage` is the
+     * release's Anime Tosho page, read from the route's `viewPage: { url, fetched, reason }` object and kept only as an https
+     * animetosho.(net|org|xyz)/view/ address, else null), or `{ status:
      * 'deleted' }` when Nyaa removed the upload (410, possibly malware: no links). Null for anything else (404 not served or not
      * deployed, 503 its Nyaa check failed, 502 Anime Tosho unreachable, a timeout, a bad body): the caller shows what it had.
      * Never rejects.
@@ -365,7 +367,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         const mirrors = (Array.isArray(body?.mirrors) ? body.mirrors : [])
           .filter((m) => m && link(m.url))
           .map((m) => ({ label: String(m.label || m.host || 'Mirror'), host: String(m.host || ''), url: m.url }))
-        return { status: 'ok', mirrors, viewPage: link(body?.viewPage) ? body.viewPage : null }
+        const view = body?.viewPage?.url
+        const viewPage = typeof view === 'string' && /^https:\/\/animetosho\.(?:net|org|xyz)\/view\/[^\s/?#]+$/i.test(view) ? view : null
+        return { status: 'ok', mirrors, viewPage }
       } catch {
         return null
       } finally {
