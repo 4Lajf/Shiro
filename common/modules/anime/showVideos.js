@@ -50,7 +50,7 @@ export function youtubeIdOf (url) {
 }
 
 /** An opening/ending marker in a music entry's title: "OP", "ED 2", "Opening Theme", "(Ending)". "OP"/"ED" only in capitals ("Ed"). */
-const MUSIC_TYPE = /[\s:\-–(\[]*\b(OP|ED|[Oo]pening|[Ee]nding|OPENING|ENDING)(?:\s+(?:[Tt]heme|[Ss]ong|[Mm]ovie|[Aa]nimation))?(?:\s*(\d{1,2}))?\b[\s)\]]*/
+const MUSIC_TYPE = /[\s:\-–([]*\b(OP|ED|[Oo]pening|[Ee]nding|OPENING|ENDING)(?:\s+(?:[Tt]heme|[Ss]ong|[Mm]ovie|[Aa]nimation))?(?:\s*(\d{1,2}))?\b[\s)\]]*/
 
 /**
  * A music entry's menu label (owner 2026-11-05): its title, led by "OP"/"ED" (and the number) when the title says which it is; the
