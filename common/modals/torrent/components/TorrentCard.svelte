@@ -501,8 +501,8 @@
   // server worked out for it; an installed extension's row is described here (`modalCard.js`).
   $: facts = result?.served ? servedCardFacts(result, type) : releaseCardFacts(result, { media, episode, type, preferredHit })
   $: ({ sectionLabel, groupName, pageUrl, packSize, seeds, seedInfo, showSeeders } = facts)
-  // The index's count with no live check after it, measured over a day ago: dimmed, its age on hover (owner 2026-11-02: "the app
-  // should show an old count as old"). An unknown count stays "Seeders unknown".
+  // The index's count with no live check after it, measured over a day ago: dimmed, its age on hover (session design: an old count
+  // shows as old). An unknown count stays "Seeders unknown".
   $: countAt = !result?.seedersCheckedAt && result?.seedersAt != null ? new Date(result.seedersAt) : null
   $: oldCount = seeds != null && !!countAt && Number.isFinite(countAt.getTime()) && Date.now() - countAt.getTime() > 86_400_000
   $: labels = result?.served
@@ -599,7 +599,8 @@
   $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
   /** @param {MouseEvent} e */
   async function openMenu (e) {
-    // A private-tracker-only release has nothing the app can do with it (owner 2026-11-03: never downloaded).
+    // A private-tracker-only release has nothing the app can do with it (never downloaded: a session safety addition to
+    // the owner's 2026-11-03 own-section rule).
     if (type === 'error' || result?.privateTracker) return
     menuX = e.clientX
     menuY = e.clientY
@@ -862,13 +863,14 @@
           {#if packSize?.perEpisode}
             <div class='text-light d-flex align-items-center text-nowrap' title='Whole pack: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
-            <!-- A size nobody stated is a dash, never "0 B" (owner: unknown values show "–"). -->
+            <!-- A size nobody stated is a dash, never "0 B": the dash implements R4, no made-up numbers (owner 2026-10-31:
+                 "you were just making shit up"). -->
             <div class='text-light d-flex align-items-center text-nowrap'>{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
           {/if}
           {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-            <!-- A button when the row can be scraped (owner B5: click the badge to ask the
-                 trackers); a plain label otherwise. -->
+            <!-- A button when the row can be scraped (audit item B5, paraphrased: clicking the badge asks
+                 the trackers); a plain label otherwise. -->
             <svelte:element
               this={canScrape ? 'button' : 'div'}
               type={canScrape ? 'button' : undefined}

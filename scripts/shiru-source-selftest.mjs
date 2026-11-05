@@ -156,7 +156,7 @@ try {
     assert.deepEqual(episodes.map((e) => [e.anilistId, e.episode, e.name]), [[2, 7, '[Gb] Show 2 - 7'], [1, 3, '[Gc] Show 1 - 3']], 'one card per episode, by upload time')
   })
 
-  await ok('the index count carries when it was measured (owner 2026-11-02: show an old count as old); an unknown count has no time', async () => {
+  await ok('the index count carries when it was measured (session design: show an old count as old); an unknown count has no time', async () => {
     const rel = (c, extra) => ({ btih: hex(c), name: `[G] Show - 05 (${c})`, size: 100, nyaa: c.charCodeAt(0), source: ['nyaa', 'animetosho'], ...extra })
     const releases = [rel('1', { seeders: 7, scrapedAt: '2026-10-01T00:00:00Z' }), rel('2', { seeders: null, scrapedAt: '2026-10-01T00:00:00Z' })]
     world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 2, releases } } })

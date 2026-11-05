@@ -40,7 +40,10 @@ export const DEFAULT_SEASONAL = {
    * list counts as trusted like one Nyaa marks trusted. Not a Nyaa account; the safety checks still run on it.
    */
   trustedGroups: [],
-  /** Trusted releases sort ahead of untrusted ones (search + AutoGrab). Always on: the Settings card is gone (one trust setting). */
+  /**
+   * Legacy flag, pinned on; no app ranking code reads it and /rank is not sent it. Trust is a ranking factor, not a forced first
+   * place (owner 2026-11-04 15:09Z). The one trust setting is Untrusted Downloads.
+   */
   trustedFirst: true,
   /**
    * When true, automatic AutoGrab of airing shows ranks untrusted torrents with trusted ones

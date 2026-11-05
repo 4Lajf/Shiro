@@ -28,8 +28,9 @@ export function describeAutoGrabGroup (mediaId, explicit) {
     { anilistId: Number(mediaId), groupScope: 'autograb', preferredGroup: explicit },
     settings
   )
-  // Owner 2026-11-01: the tip names the group and nothing else. How the preference was learned
-  // and what AutoGrab does without one is not something the user needs told on every hover, so
+  // Owner 2026-11-01: "tooltip should just say the prefered group and maybe other info if user
+  // needs to be notifed". Today the tip names the group (and "pinned") only; it has no path for a
+  // notice the user must see. How the preference was learned is not repeated on every hover, and
   // a show with no group says nothing.
   if (!group) return ''
   const pinned = String(explicit || '').trim() || String(settings?.perShow?.[mediaId]?.autoGrabGroup || '').trim()

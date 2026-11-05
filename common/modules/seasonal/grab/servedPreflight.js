@@ -1,8 +1,8 @@
 /**
  * The app's own checks before AutoGrab downloads the server's precomputed answer (`servedDeliveryFor` `take`).
  *
- * Owner 2026-11-02: "The app still checks seeders live before AutoGrab downloads". The served answer was judged when the server
- * last walked the episode; its swarm may have died since. So the app scrapes the release's trackers itself first (the torrent
+ * A session safety check (R57; not an owner rule): the app checks seeders live before AutoGrab downloads. The served answer
+ * was judged when the server last walked the episode; its swarm may have died since. So the app scrapes the release's trackers itself first (the torrent
  * worker's scrape, under the tracker breaker, trackerHealth.js) and does not take a release that measures 0 seeders: the episode
  * is recorded and asked again on the next check, as a /rank pick with no seeders is. At the same time it asks the server whether
  * the upload is still on Nyaa (port audit G3, `releaseIndexClient` `existence`): a deleted upload is never taken. An answer that is

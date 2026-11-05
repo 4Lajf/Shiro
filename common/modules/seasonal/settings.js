@@ -43,7 +43,9 @@ export function getSeasonalSettings () {
       ...(settings.value?.seasonal?.usenet || {})
     }
   }
-  // Trusted releases always sort first: the one trust setting is Untrusted Downloads (owner 2026-11-03).
+  // One trust setting, Untrusted Downloads (owner 2026-11-03: "only one level and one setting"). Trust is a ranking factor, not
+  // a forced first place (owner 2026-11-04 15:09Z, "14 it's good"). `trustedFirst` is pinned on only so grab-rule exports
+  // round-trip; no app ranking code reads it (ranking is the server's /rank, which is not sent it).
   raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
   return raw
@@ -68,7 +70,9 @@ export const seasonalSettings = derived(settings, ($settings) => {
       ...($settings?.seasonal?.usenet || {})
     }
   }
-  // Trusted releases always sort first: the one trust setting is Untrusted Downloads (owner 2026-11-03).
+  // One trust setting, Untrusted Downloads (owner 2026-11-03: "only one level and one setting"). Trust is a ranking factor, not
+  // a forced first place (owner 2026-11-04 15:09Z, "14 it's good"). `trustedFirst` is pinned on only so grab-rule exports
+  // round-trip; no app ranking code reads it (ranking is the server's /rank, which is not sent it).
   raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
   return raw

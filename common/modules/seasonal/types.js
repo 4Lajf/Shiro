@@ -22,7 +22,7 @@
  * @property {number} [groupLadderStepMins] Minutes after an episode airs before the next
  *   ladder rung joins the admissible set. Only read when `groupPriority` is `ladder`.
  * @property {string[]} [blacklistGroups]
- * @property {boolean} trustedFirst Sort trusted Nyaa uploads first (not a hard filter)
+ * @property {boolean} trustedFirst Legacy flag, pinned true and read by no app ranking code (trust is a ranking factor, not forced first)
  * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (listedTrust.js); not a Nyaa account
  * @property {boolean} [allowUntrustedDownloads] When true, AutoGrab ranks untrusted Nyaa torrents with the rest (`untrustedDownloads: 'allow'`)
  * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Automatic AutoGrab of an airing show: 'last' (default) takes an untrusted

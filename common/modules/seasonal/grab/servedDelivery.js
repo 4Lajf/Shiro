@@ -13,10 +13,11 @@
  *    `rankedDeliveryFor` reads its `pick` (`btih`, `via`) and takes the release's row from the served rows, else from the list's own
  *    sections; the hand-off (.torrent URL, delivery plan, runtime proof) is the served answer's when it delivered the same hash.
  *
- * Rules kept on both: a private-tracker-only release is never auto-downloaded (owner 2026-11-03); a dangerous file in the delivered
+ * Rules kept on both: a private-tracker-only release is never auto-downloaded (session safety addition to the owner's 2026-11-03
+ * own-section rule); a dangerous file in the delivered
  * selection refuses the release (R32: trust never bypasses the file screens; the torrent worker's unsafe-file guard runs on every
  * torrent as well); continuity first (owner 2026-11-01): the show's last group and line win where the answer lists them; a stale row
- * (R22) is never taken.
+ * is never taken (session rule alongside the owner's R22 Stale section).
  */
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
@@ -70,7 +71,7 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   } else {
     const hash = String(delivered.hash || '').toLowerCase()
     if (!HEX40.test(hash)) return { decision: 'rank', reason: 'served_delivery_unnamed' }
-    // A release only a private tracker serves is never taken (owner 2026-11-03), whatever else the answer says.
+    // A release only a private tracker serves is never taken (session safety addition), whatever else the answer says.
     if ((answer.privatelyAvailable || []).some((r) => String(r?.hash || '').toLowerCase() === hash)) {
       return { decision: 'refuse', reason: 'private_tracker_only', detail: { cause: 'served_delivery_private', served: true } }
     }
@@ -208,12 +209,12 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, size: pick.size })
     selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
-    // Owner 2026-11-03: a release only a private tracker has is never auto-downloaded.
+    // Session safety addition: a release only a private tracker has is never auto-downloaded.
     const privateOnly = [...(Array.isArray(body?.sections?.private) ? body.sections.private : []), ...(answer?.privatelyAvailable || [])]
       .some((r) => String(r?.hash || '').toLowerCase() === hash)
     if (privateOnly) return { decision: 'refuse', reason: 'private_tracker_only', detail: { cause: 'ranked_pick_private', ranked: true } }
     row = sectionRows.find((r) => r?.kind !== 'nzb' && String(r?.hash || '').toLowerCase() === hash) || null
-    // Owner 2026-11-03 (R22): a stale row (an earlier run's, no longer found) is never taken.
+    // Session rule (alongside the owner's R22 Stale section): a stale row (an earlier run's, no longer found) is never taken.
     if (row?.stale) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_stale', ranked: true } }
     item = list.find((r) => r?.kind !== 'nzb' && String(r?.infoHash || '').toLowerCase() === hash) || (row ? itemOfRankRow(row) : null)
     if (!item && pick?.name) item = itemOfRankRow({ kind: 'torrent', hash, title: pick.name, size: pick.size, pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',

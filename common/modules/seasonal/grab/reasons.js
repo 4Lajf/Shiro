@@ -253,7 +253,7 @@ const REASONS = {
     ]
   },
   // The server's precomputed pick measured 0 seeders when the app checked its trackers just before downloading
-  // (servedPreflight.js; owner 2026-11-02 "The app still checks seeders live before AutoGrab downloads"). Nothing was taken; the
+  // (servedPreflight.js, the session's live seeder check, R57). Nothing was taken; the
   // next check asks again.
   release_no_seeders: {
     label: 'Waiting for seeders',

@@ -242,7 +242,8 @@
       cachedTorrents.push({
         title,
         link: torrent.magnetURI,
-        // Unknown stays unknown (owner R4): a local torrent with no swarm count shows a dash, not 0.
+        // Unknown stays unknown: a local torrent with no swarm count shows a dash, not 0. The dash implements R4, no made-up
+        // numbers (owner 2026-10-31: "you were just making shit up").
         seeders: torrent.totalSeeders ?? null,
         leechers: torrent.totalLeechers ?? null,
         hash: torrent.infoHash,
@@ -542,7 +543,7 @@
   }
 
   /**
-   * One row's seeder badge, clicked (owner B5: "the user can click the badge to scrape").
+   * One row's seeder badge, clicked (audit item B5, paraphrased: the user can click the badge to scrape).
    * Scrapes that torrent alone, measured or not — a stale count is as worth refreshing as a
    * missing one.
    * @param {Result} row
@@ -570,7 +571,8 @@
       const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
       for (const row of result || []) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
-        // A tracker that gave no count leaves the hash unmeasured (owner R4: no made-up numbers; unknown is a dash, never 0).
+        // A tracker that gave no count leaves the hash unmeasured (R4, no made-up numbers, owner 2026-10-31 "you were just
+        // making shit up"; the dash, never 0, implements it).
         if (h) next[h] = count(row.complete ?? row.seeders)
         if (h) leechers[h] = count(row.incomplete ?? row.leechers)
         if (h) downloads[h] = count(row.downloaded ?? row.downloads)

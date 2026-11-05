@@ -53,7 +53,7 @@ assert.equal(servedDeliveryFor({ answer: { ...answer, delivered: { hash: 'nope',
   assert.equal(servedDeliveryFor({ answer: { ...failed, failureReason: 'nyaa_existence_unconfirmed', retry: { transient: true } }, rows }).detail.transient, true)
 }
 
-// Private-tracker-only: never auto-downloaded (owner 2026-11-03).
+// Private-tracker-only: never auto-downloaded (session safety addition).
 assert.deepEqual(servedDeliveryFor({ answer: { ...answer, privatelyAvailable: [{ hash: hex('a'), title: 'x', trackerHosts: ['bakabt.me'] }] }, rows }).reason, 'private_tracker_only')
 
 // A dangerous file in the served selection refuses the release (R32: the file screens run on every release).
@@ -157,8 +157,8 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.match(client, /rememberGroup\(target\.anilistId, served\.group, target\.nextEpisode, takenLineOf\(item, served\)\)/, 'AutoGrab remembers that line')
 }
 
-// The app's live seeder check before a served download (owner 2026-11-02: "The app still checks seeders live before AutoGrab
-// downloads"): 0 measured is not taken; an unmeasured count (failed, timed out, no worker) never blocks, and nothing waits past the
+// The app's live seeder check before a served download (session safety check, R57; not an owner rule): 0 measured is not
+// taken; an unmeasured count (failed, timed out, no worker) never blocks, and nothing waits past the
 // check's deadline (owner 2026-11-01: never wait on a source).
 {
   const item = { kind: 'torrent', infoHash: hex('a'), title: 'x' }

@@ -324,8 +324,8 @@ async function processTargetBody (target, settings, opts, stats) {
 
 /**
  * Every AutoGrab download, served answer or /rank pick (port audit 8 N2), passes the app's own checks first: the server judged the
- * release earlier and its swarm may have died since, so the app scrapes the trackers itself (owner 2026-11-02: "The app still checks
- * seeders live before AutoGrab downloads") and asks the server whether the upload is still on Nyaa (port audit G3);
+ * release earlier and its swarm may have died since, so the app scrapes the trackers itself (a session safety check, R57; not an
+ * owner rule) and asks the server whether the upload is still on Nyaa (port audit G3);
  * servedPreflight.js. Never a wait past the check; an unknown answer never blocks.
  * @param {any} target @param {any} delivery `servedDeliveryFor` / `rankedDeliveryFor` `take` @param {any} stats @param {any} dbg
  * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
