@@ -242,8 +242,9 @@
       cachedTorrents.push({
         title,
         link: torrent.magnetURI,
-        seeders: torrent.totalSeeders ?? 0,
-        leechers: torrent.totalLeechers ?? 0,
+        // Unknown stays unknown (owner R4): a local torrent with no swarm count shows a dash, not 0.
+        seeders: torrent.totalSeeders ?? null,
+        leechers: torrent.totalLeechers ?? null,
         hash: torrent.infoHash,
         size: torrent.size,
         date: torrent.date,
@@ -569,7 +570,8 @@
       const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
       for (const row of result || []) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
-        if (h) next[h] = Number(row.complete ?? row.seeders ?? 0) || 0
+        // A tracker that gave no count leaves the hash unmeasured (owner R4: no made-up numbers; unknown is a dash, never 0).
+        if (h) next[h] = count(row.complete ?? row.seeders)
         if (h) leechers[h] = count(row.incomplete ?? row.leechers)
         if (h) downloads[h] = count(row.downloaded ?? row.downloads)
       }

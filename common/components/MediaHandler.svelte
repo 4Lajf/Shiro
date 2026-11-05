@@ -150,7 +150,8 @@
         const tvmaze = mappings ? await loadTvmazeEpisodeTitles(media.id, mappings) : null
         const episodes = withTvmazeTitles((mappings || {})?.episodes, tvmaze)
         // A first key titled `Episode 0` is the player's episode 0: its episode N is the key after N.
-        rows = episodes && /episode\s*0/i.test(episodes[1]?.title?.en || episodes[1]?.title?.jp)
+        // ani.zip sends `en`, `ja` and `x-jat`, never `jp` (owner 11-04: read the keys ani.zip sends), as hasZeroEpisode does.
+        rows = episodes && /episode\s*0/i.test(episodes[1]?.title?.en || episodes[1]?.title?.['x-jat'])
           ? Object.fromEntries(Object.entries(episodes).filter(([key]) => key !== '1').map(([key, row]) => [/^\d+$/.test(key) ? String(Number(key) - 1) : key, row]))
           : episodes
       }
