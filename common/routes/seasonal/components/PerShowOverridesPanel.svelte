@@ -520,10 +520,9 @@
     display: flex;
     flex-direction: column;
   }
-  /* Inside SoftModal — fill torrent-sized shell */
+  /* Inside SoftModal — as tall as its content; the shell (OverridesModal: mh-full) caps it at the screen and scrolls past that */
   .ov-panel.ov-soft {
     width: 100%;
-    min-height: 100%;
     padding: 2rem 3rem 2.5rem;
     display: flex;
     flex-direction: column;

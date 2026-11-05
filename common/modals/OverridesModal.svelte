@@ -14,9 +14,9 @@
   }
 </script>
 
-<!-- Same outer shell as TorrentModal so Fix-the-search / torrent results share size & skin. -->
+<!-- Same width and skin as TorrentModal; the height follows the content (mh-full caps it at the screen, the shell scrolls beyond that). -->
 <SoftModal
-  class="m-0 w-full wm-1150 h-full rounded bg-very-dark pt-0 mx-20"
+  class="m-0 w-full wm-1150 mh-full rounded bg-very-dark pt-0 mx-20"
   showModal={$overridesPanelOpen}
   {close}
   id="fix_search"
