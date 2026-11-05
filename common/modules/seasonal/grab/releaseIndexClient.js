@@ -343,6 +343,35 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         clearTimeout(timer)
       }
     },
+    /**
+     * A release's direct-download mirrors as the index looks them up on Anime Tosho (`GET /releases/{btih}/mirrors`, index
+     * docs/api.md): `{ status: 'ok', mirrors: [{ label, host, url }], viewPage }` (only http(s) links kept), or `{ status:
+     * 'deleted' }` when Nyaa removed the upload (410, possibly malware: no links). Null for anything else (404 not served or not
+     * deployed, 503 its Nyaa check failed, 502 Anime Tosho unreachable, a timeout, a bad body): the caller shows what it had.
+     * Never rejects.
+     * @param {string} btih
+     */
+    async mirrors (btih) {
+      const hash = String(btih || '').toLowerCase()
+      if (!/^[a-f0-9]{40}$/.test(hash)) return null
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
+        if (res.status === 410) return { status: 'deleted' }
+        if (!res.ok) return null
+        const body = await res.json()
+        const link = (u) => typeof u === 'string' && /^https?:\/\//i.test(u)
+        const mirrors = (Array.isArray(body?.mirrors) ? body.mirrors : [])
+          .filter((m) => m && link(m.url))
+          .map((m) => ({ label: String(m.label || m.host || 'Mirror'), host: String(m.host || ''), url: m.url }))
+        return { status: 'ok', mirrors, viewPage: link(body?.viewPage) ? body.viewPage : null }
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
+    },
     /** The shared seeder counts of every answer in hand, as the modal's hand checks: `{ hash: { seeders, at } }`. */
     sharedSeederChecks () {
       /** @type {Record<string, { seeders: number, at: number }>} */

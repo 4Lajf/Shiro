@@ -7,6 +7,7 @@
   import { loadRankedModal, rankedViewIsEmpty, withLocalRows } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
+  import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth, servedNzbUrl } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -802,15 +803,26 @@
   /** Release whose third-party mirrors are being shown, and its links. */
   let mirrorFor = null
   let mirrors = []
+  /** Nyaa removed the upload (the index's mirror lookup answered 410): no links are offered. */
+  let mirrorsRemoved = false
+  let mirrorsLoading = false
 
   /**
-   * The release's mirrors as the server lists them on its row (port audit 6 G3: the app looks nothing up itself). A row with
-   * none still offers its listing page, where the host lists them.
+   * The release's mirrors: the row's own list, or, when it has none, the index's lookup (mirrorsLookup.js). A row with none
+   * still offers its listing page, where the host lists them.
    * @param {any} result
    */
-  function openMirrors (result) {
+  async function openMirrors (result) {
     mirrorFor = result
-    mirrors = Array.isArray(result?.mirrors) ? result.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))) : []
+    mirrorsRemoved = false
+    mirrors = rowMirrors(result)
+    mirrorsLoading = !mirrors.length
+    if (!mirrorsLoading) return
+    const found = await mirrorsFor(result)
+    if (mirrorFor !== result) return
+    mirrors = found.mirrors
+    mirrorsRemoved = found.removed
+    mirrorsLoading = false
   }
 
   /**
@@ -1136,6 +1148,15 @@
     <div class='mirror-box bg-very-dark rounded-3 p-20'>
       <h4 class='font-weight-bold mb-5'>Mirrors</h4>
       <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title}>{mirrorFor.title}</p>
+      {#if mirrorsRemoved}
+        <div class='mirror-warn rounded-2 px-15 py-10 font-size-13'>
+          <div class='font-weight-bold mb-5 d-flex align-items-center'>
+            <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
+            Removed from Nyaa
+          </div>
+          <div class='text-white-50'>This release was taken down, possibly because it was unsafe. No links are offered.</div>
+        </div>
+      {:else}
       <div class='mirror-warn rounded-2 px-15 py-10 mb-15 font-size-13'>
         <div class='font-weight-bold mb-5 d-flex align-items-center'>
           <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
@@ -1143,7 +1164,9 @@
         </div>
         <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
-      {#if !mirrors.length}
+      {#if mirrorsLoading}
+        <p class='text-white-50 font-size-13'>Looking for mirrors…</p>
+      {:else if !mirrors.length}
         <p class='text-white-50 font-size-13'>No mirrors found.</p>
       {:else}
         <div class='mirror-list'>
@@ -1155,11 +1178,12 @@
           {/each}
         </div>
       {/if}
+      {/if}
       <div class='d-flex justify-content-end mt-15'>
         <!-- The manual route (owner C12): the release's own listing page, where the user can
              read the description, the file list and the comments, and take a link from there.
-             Offered whether or not any mirror was published. -->
-        {#if releasePageUrl(mirrorFor)}
+             Offered whether or not any mirror was published; not for an upload Nyaa removed. -->
+        {#if releasePageUrl(mirrorFor) && !mirrorsRemoved}
           <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
             <ExternalLink size='1.5rem' class='mr-5' />
             Open listing page
