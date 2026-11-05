@@ -10,7 +10,6 @@ import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
-import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
 import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
 import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
 import { settings } from '@/modules/settings.js'
@@ -790,8 +789,8 @@ export function cachedMalEpisode (idMal, episode) {
 }
 
 /**
- * The episode's display title (`episodeTitle`): ani.zip's row as AniList numbers the entry (TVmaze's title on it), the index
- * server's precomputed title, AniList's streaming episodes, then MyAnimeList's row where it is cached. Null when none names it.
+ * The episode's display title (`episodeTitle`): ani.zip's row as AniList numbers the entry (TVmaze's title on it), AniList's
+ * streaming episodes, then MyAnimeList's row where it is cached. Null when none names it.
  * @param {any} media
  * @param {number | string} episode
  * @returns {Promise<string | null>}
@@ -804,8 +803,7 @@ export async function getEpisodeTitle (media, episode) {
     const tvmaze = mappings ? await loadTvmazeEpisodeTitles(media.id, mappings) : null
     rows = aniListEpisodeRows(media, withTvmazeTitles(await getEpisodeMetadataForMedia(media), tvmaze))
   } catch {}
-  const served = await loadServedEpisodeTitles(media.id)
-  return episodeTitle({ row: rows?.[episode], index: served?.titles?.[episode], media, episode, mal: cachedMalEpisode(media.idMal, episode) })
+  return episodeTitle({ row: rows?.[episode], media, episode, mal: cachedMalEpisode(media.idMal, episode) })
 }
 
 // function kitsuToAniEpisodes(data) {

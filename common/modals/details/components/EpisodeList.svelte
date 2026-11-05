@@ -48,7 +48,6 @@
   import { getHash } from '@/modules/anime/animehash.js'
   import { getAniMappings, hasZeroEpisode, durationMap } from '@/modules/anime/anime.js'
   import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
-  import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
@@ -98,16 +97,16 @@
 
   let requestId = 0
   // The app sources episode titles itself (owner 2026-11-04 ~15:45; `episodeTitle.js`): ani.zip's row, TVmaze's title (one cached
-  // show list), the index server's precomputed title when the index is on, AniList's streaming title, MyAnimeList's row. Filler and
+  // show list), AniList's streaming title, MyAnimeList's row (never the index server: release search only). Filler and
   // recap marks are MyAnimeList's (Jikan, one page per 100 episodes, cached); a card waits for it at most MAL_WAIT_MS.
-  /** The credit line of each source whose titles the list shows (TVmaze's CC BY-SA credit, the index file's `titleCredits`). */
+  /** The credit line of each source whose titles the list shows (TVmaze's CC BY-SA credit). */
   let titleCredits = []
   const malRow = (episode) => malEpisode(idMal, episode)
   async function load () {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
 
-    const [mappings, served] = await Promise.all([getAniMappings(id).then((m) => m || {}), loadServedEpisodeTitles(id)])
+    const mappings = await getAniMappings(id).then((m) => m || {})
     if (cancelled()) return null
     const tvmaze = await loadTvmazeEpisodeTitles(id, mappings)
     if (cancelled()) return null
@@ -188,7 +187,7 @@
       const { image, summary, overview, rating, title: newTitle, tvmazeTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
       // MyAnimeList's row is awaited only when no other source has an English title (its request is already under way for the mark).
-      const titleSources = { row: { title: newTitle }, tvmaze: tvmazeTitle, index: served?.titles?.[episode], media, episode }
+      const titleSources = { row: { title: newTitle }, tvmaze: tvmazeTitle, media, episode }
       const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: await filler }) || pickEpisodeTitle([oldTitle])
       // TVmaze is credited when one of its titles is shown that no other source gives.
       if (title && episode !== 0 && title === usableEpisodeTitle(tvmazeTitle) && title !== episodeTitle({ ...titleSources, tvmaze: null })) usedTvmaze = true
@@ -236,7 +235,7 @@
     }
 
     if (cancelled()) return null
-    titleCredits = [...(usedTvmaze ? [TVMAZE_CREDIT] : []), ...(served?.credits || [])]
+    titleCredits = usedTvmaze ? [TVMAZE_CREDIT] : []
     if (zeroEpisode && result.length === alEpisodes.length) result = result.slice(0, -1)
     if (media?.bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: media?.bannerImage })
     currentEpisodes = result?.slice(0, maxEpisodes)

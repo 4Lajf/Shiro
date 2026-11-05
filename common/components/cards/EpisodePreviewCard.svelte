@@ -7,7 +7,6 @@
 <script>
   import { statusColorMap, formatMap, cachedMalEpisode } from '@/modules/anime/anime.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
-  import { servedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import { tvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { episodesList } from '@/modules/episodes.js'
   import { click } from '@/modules/lib/click.js'
@@ -35,7 +34,7 @@
   const progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
   // The server's title only when its show file is already in hand: a page of cards never asks one file per show.
   // Only titles already in hand (see EpisodeCard): no request per card.
-  const ep_title = episodeTitle({ row: data.episodeData, tvmaze: isValidNumber(data?.episode) ? tvmazeEpisodeTitles(media?.id)?.[String(Number(data.episode))] : null, index: isValidNumber(data?.episode) ? servedEpisodeTitles(media?.id)?.titles?.[Number(data.episode)] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
+  const ep_title = episodeTitle({ row: data.episodeData, tvmaze: isValidNumber(data?.episode) ? tvmazeEpisodeTitles(media?.id)?.[String(Number(data.episode))] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
   let hide = true
   let animating = true
 

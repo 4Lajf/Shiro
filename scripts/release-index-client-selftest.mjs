@@ -356,14 +356,4 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(await down.loadPool(T), null, 'an unreachable pool file is null, never a throw')
 }
 
-// A hung index costs the served titles, never the episode list: the surfaces' read gives up after its wait (fetch audit 2026-11-04).
-{
-  connectReleaseIndex({ url: 'http://hung.test', fetch: () => new Promise(() => {}) })
-  const { loadServedEpisodeTitles } = await import('../common/modules/anime/servedEpisodeTitles.js')
-  const t0 = Date.now()
-  assert.equal(await loadServedEpisodeTitles(70, { waitMs: 50 }), null)
-  assert.ok(Date.now() - t0 < 1000, 'the read does not wait for the hung server')
-  connectReleaseIndex({ url: '' })
-}
-
 console.log('release-index-client selftest: ok')

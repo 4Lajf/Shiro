@@ -7,9 +7,9 @@
  *   1. ani.zip's episode row (TVDB / AniDB titles; 541 titled, 387 exact, 0 wrong), keyed as AniList numbers the entry
  *      (`aniListKeyedMappings`); the per-show ani.zip request the app makes anyway (numbering, images, air dates).
  *   2. TVmaze (`tvmazeTitles.js`; 471 / 322 / 2 wrong, the fastest for airing shows), two requests per show, cached.
- *   3. The index server's precomputed display title when the index is on (ANN, Wikipedia, Bangumi: sources too costly for a client).
- *   4. AniList's own streaming episodes (`Episode 5 - Title`; 255 / 164 / 13 wrong), part of the media the app holds.
- *   5. MyAnimeList's row where the filler/recap fetch already holds it (no request of its own).
+ *   3. AniList's own streaming episodes (`Episode 5 - Title`; 255 / 164 / 13 wrong), part of the media the app holds.
+ *   4. MyAnimeList's row where the filler/recap fetch already holds it (no request of its own).
+ * No title is read from the index server: it serves release search only, and no titles (R33 port audit A13).
  * English first across the sources, then romanised, then native. A placeholder (`Episode 5`, `TBA`) is no title: the
  * surface shows nothing.
  */
@@ -110,16 +110,14 @@ export function aniListEpisodeRows (media, episodes) {
 
 /**
  * The episode's display title, or null when no source names it.
- * @param {{ row?: any, tvmaze?: string | null, index?: { text?: string | null, ja?: string | null } | null, media?: any, episode?: number | string | null, mal?: any }} sources
+ * @param {{ row?: any, tvmaze?: string | null, media?: any, episode?: number | string | null, mal?: any }} sources
  *   `row`: its ani.zip row; `tvmaze`: TVmaze's title, else the row's own (`withTvmazeTitles` puts it on the row as `tvmazeTitle`, so
- *   it follows the row through any renumbering); `index`: the index server's precomputed display title (`episodes[n].title`);
- *   `media`: the AniList media whose streaming episodes name it; `mal`: MyAnimeList's episode row ({ title, title_romanji,
- *   title_japanese }) where the filler fetch already holds it
+ *   it follows the row through any renumbering); `media`: the AniList media whose streaming episodes name it; `mal`: MyAnimeList's
+ *   episode row ({ title, title_romanji, title_japanese }) where the filler fetch already holds it
  * @param {readonly ('en' | 'romaji' | 'native')[]} [languages]
  * @returns {string | null}
  */
-export function episodeTitle ({ row, tvmaze, index, media, episode, mal } = {}, languages = LANGUAGES) {
-  const served = index ? { en: index.text, ja: index.ja } : null
+export function episodeTitle ({ row, tvmaze, media, episode, mal } = {}, languages = LANGUAGES) {
   const tv = tvmaze ?? (typeof row?.tvmazeTitle === 'string' ? row.tvmazeTitle : null)
-  return pickEpisodeTitle([row, tv, served, episode != null ? streamingEpisodeTitle(media, episode) : null, mal], languages)
+  return pickEpisodeTitle([row, tv, episode != null ? streamingEpisodeTitle(media, episode) : null, mal], languages)
 }

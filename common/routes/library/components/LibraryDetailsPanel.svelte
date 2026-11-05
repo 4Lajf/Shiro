@@ -10,7 +10,6 @@
   import Helper from '@/modules/providers/helper.js'
   import { formatMap, getEpisodeMetadataForMedia, getAniMappings, cachedMalEpisode } from '@/modules/anime/anime.js'
   import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
-  import { loadServedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { getHash } from '@/modules/anime/animehash.js'
@@ -35,8 +34,6 @@
   export let onClose = () => {}
 
   let epMeta = null
-  /** The index server's precomputed episode titles for the selected show, by episode. */
-  let servedTitles = null
   /** TVmaze's titles for the selected show, by ani.zip key (`tvmazeTitles.js`). */
   let tvmazeTitles = null
   let metaForId = null
@@ -111,7 +108,6 @@
     metaForId = forId
     epMeta = null
     grabbingEps = new Set()
-    servedTitles = null
     tvmazeTitles = null
     getAniMappings(forId)
       .then(mappings => mappings && loadTvmazeEpisodeTitles(forId, mappings))
@@ -120,11 +116,10 @@
     getEpisodeMetadataForMedia(media)
       .then(meta => { if (metaForId === forId) epMeta = meta || null })
       .catch(() => { if (metaForId === forId) epMeta = null })
-    loadServedEpisodeTitles(forId).then(served => { if (metaForId === forId) servedTitles = served?.titles || null })
   }
 
   $: epRows = aniListEpisodeRows(media, withTvmazeTitles(epMeta, tvmazeTitles))
-  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], index: servedTitles?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
+  $: episodeTitleOf = (ep) => episodeTitle({ row: epRows?.[ep], media, episode: ep, mal: cachedMalEpisode(media?.idMal, ep) }) || ''
 
   function isAired (ep) {
     if (airedCount > 0) return ep <= airedCount
