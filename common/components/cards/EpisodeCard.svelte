@@ -13,7 +13,6 @@
 <script>
   import { statusColorMap, cachedMalEpisode } from '@/modules/anime/anime.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
-  import { servedEpisodeTitles } from '@/modules/anime/servedEpisodeTitles.js'
   import { tvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { episodesList } from '@/modules/episodes.js'
   import { hoverClick } from '@/modules/lib/click.js'
@@ -47,9 +46,9 @@
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
   // The server's title only when its show file is already in hand: a page of cards never asks one file per show.
-  // Only titles already in hand (ani.zip's row, TVmaze's and the index's cached show lists, MyAnimeList's cached page): a page of cards
+  // Only titles already in hand (ani.zip's row, TVmaze's cached show list, MyAnimeList's cached page): a page of cards
   // never asks one request per show.
-  $: epTitle = episodeTitle({ row: data.episodeData, tvmaze: isValidNumber(data?.episode) ? tvmazeEpisodeTitles(media?.id)?.[String(Number(data.episode))] : null, index: isValidNumber(data?.episode) ? servedEpisodeTitles(media?.id)?.titles?.[Number(data.episode)] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
+  $: epTitle = episodeTitle({ row: data.episodeData, tvmaze: isValidNumber(data?.episode) ? tvmazeEpisodeTitles(media?.id)?.[String(Number(data.episode))] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
 
   function viewMedia () {
     modal.open(modal.ANIME_DETAILS, media)

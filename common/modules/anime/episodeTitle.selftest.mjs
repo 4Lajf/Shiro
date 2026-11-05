@@ -34,16 +34,15 @@ assert.equal(episodeTitle({ media, episode: 4, mal: [] }), null, 'an empty row')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Arashi' } }, episode: 4, mal: { title: 'The Storm' } }), 'The Storm', 'English from MyAnimeList beats romanised ani.zip')
 assert.equal(episodeTitle({ media, episode: 1, mal: { title: 'MAL Arrival' } }), 'Arrival', 'AniList before MyAnimeList')
 
-// Source order (owner 2026-11-04 ~15:45, the app fetches its own titles; measured order): ani.zip, TVmaze, the index server's
-// precomputed title, AniList's streaming title, MyAnimeList.
-assert.equal(episodeTitle({ row: { title: { en: 'Arrival (ani.zip)' } }, tvmaze: 'Arrival (TVmaze)', index: { text: 'From the Server', ja: null }, media, episode: 1 }), 'Arrival (ani.zip)')
-assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Touchaku' } }, tvmaze: 'Arrival (TVmaze)', index: { text: 'From the Server', ja: null }, media, episode: 1 }), 'Arrival (TVmaze)', 'TVmaze English beats romanised ani.zip')
+// Source order (owner 2026-11-04 ~15:45, the app fetches its own titles; measured order): ani.zip, TVmaze, AniList's streaming
+// title, MyAnimeList. No index server title (it serves release search only; R33 port audit A13): an `index` passed in is not read.
+assert.equal(episodeTitle({ row: { title: { en: 'Arrival (ani.zip)' } }, tvmaze: 'Arrival (TVmaze)', media, episode: 1 }), 'Arrival (ani.zip)')
+assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Touchaku' } }, tvmaze: 'Arrival (TVmaze)', media, episode: 1 }), 'Arrival (TVmaze)', 'TVmaze English beats romanised ani.zip')
+assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Touchaku', en: 'Episode 1' } }, tvmaze: 'Arrival (TVmaze)', media, episode: 1 }), 'Arrival (TVmaze)', 'TVmaze before AniList')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Touchaku', en: 'Episode 1' }, tvmazeTitle: 'Arrival (on the row)' }, media, episode: 1 }), 'Arrival (on the row)', 'TVmaze title carried on the row')
-assert.equal(episodeTitle({ index: { text: 'From the Server', ja: null }, media, episode: 1 }), 'From the Server', 'index before AniList')
-assert.equal(episodeTitle({ tvmaze: 'Episode 1', index: { text: 'From the Server', ja: null }, episode: 1 }), 'From the Server', 'a TVmaze placeholder is no title')
-assert.equal(episodeTitle({ index: { text: null, ja: '嵐' }, row: { title: { en: 'The Storm' } }, episode: 4 }), 'The Storm')
-assert.equal(episodeTitle({ index: { text: null, ja: '嵐' }, episode: 4 }), '嵐')
-assert.equal(episodeTitle({ index: { text: 'Episode 4', ja: null }, row: { title: { en: 'The Storm' } }, episode: 4 }), 'The Storm', 'a placeholder from the server is no title')
+assert.equal(episodeTitle({ tvmaze: 'Episode 1', media, episode: 1 }), 'Arrival', 'a TVmaze placeholder is no title')
+assert.equal(episodeTitle({ index: { text: 'From the Server', ja: null }, media, episode: 1 }), 'Arrival', 'an index title is never read')
+assert.equal(episodeTitle({ index: { text: 'From the Server', ja: '嵐' }, episode: 4 }), null, 'an index title alone is no title')
 
 // TVmaze's titles on ani.zip's keys: by TVDB season/number, else by number in a one-season show; air dates more than 2 days apart
 // and placeholder names are dropped.
@@ -132,11 +131,10 @@ assert.equal(episodeTitle(), null)
   // Cards read only titles already in hand: a page of cards never asks one request per card.
   for (const card of ['components/cards/EpisodeCard.svelte', 'components/cards/EpisodePreviewCard.svelte']) {
     const text = read(card)
-    assert.match(text, /servedEpisodeTitles\(media\?\.id\)/, card)
     assert.match(text, /tvmazeEpisodeTitles\(media\?\.id\)/, card)
     assert.match(text, /cachedMalEpisode\(/, card)
     assert.match(text, /row: data\.episodeData/, card)
-    assert.doesNotMatch(text, /loadServedEpisodeTitles|loadEpisodeTitles|loadTvmazeEpisodeTitles|getSingleEpisode/, card)
+    assert.doesNotMatch(text, /loadTvmazeEpisodeTitles|getSingleEpisode/, card)
   }
   // The episode list, the player title and the Library panel read ani.zip's row and TVmaze's titles.
   for (const rel of ['modals/details/components/EpisodeList.svelte', 'components/MediaHandler.svelte', 'routes/library/components/LibraryDetailsPanel.svelte', 'modules/anime/anime.js']) {
@@ -145,6 +143,22 @@ assert.equal(episodeTitle(), null)
     assert.match(text, /withTvmazeTitles\(/, rel)
     assert.match(text, /\brow: (?:rows\?\.\[|epRows\?\.\[|\{ title: newTitle \})/, `${rel}: passes ani.zip's row`)
   }
+  // No surface reads the index server's per-show id file for titles (R33 port audit A13: up to 4.5 MB against the server's read
+  // limit, for titles it no longer serves): the module is gone and nothing outside the index client names its title reads.
+  const { existsSync, readdirSync, statSync } = await import('node:fs')
+  assert.ok(!existsSync(join(commonDir, 'modules/anime/servedEpisodeTitles.js')), 'servedEpisodeTitles.js is gone')
+  const titleReads = []
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name)
+      if (name === 'node_modules' || name === 'fixtures') continue
+      if (statSync(path).isDirectory()) walk(path)
+      else if (/\.(js|mjs|svelte)$/.test(name) && !name.includes('selftest') && name !== 'releaseIndexClient.js' &&
+        /servedEpisodeTitles|loadServedEpisodeTitles|\.loadEpisodeTitles\(|\.episodeTitles\(|served\?\.credits/.test(readFileSync(path, 'utf8'))) titleReads.push(path)
+    }
+  }
+  walk(commonDir)
+  assert.deepEqual(titleReads, [], 'an app surface reads episode titles from the index server')
   // The ani.zip fetches stay for good (no removal tag).
   for (const rel of ['modules/anime/anime.js', 'modules/providers/fallback/fallback.js', 'modules/providers/fallback/normalize.js']) {
     assert.doesNotMatch(read(rel), /N7-anizip-until-served/, rel)
