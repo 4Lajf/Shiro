@@ -2,6 +2,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { codes, getRandomInt, sleep, isValidNumber } from '@/modules/util.js'
 import { printError, status, isOffline } from '@/modules/networking.js'
 import Bottleneck from 'bottleneck'
+import { malDirectFallback } from '@/modules/malEpisodesDirect.js'
 import Debug from 'debug'
 const debug = Debug('ui:episodes')
 
@@ -100,7 +101,7 @@ class Episodes {
         if (cachedEntry) return cachedEntry
         else if (status.value === 'offline') return
         if (this.concurrentRequests.has(`${id}:${page}:${root}`)) return this.concurrentRequests.get(`${id}:${page}:${root}`)
-        const requestPromise = this.limiter.wrap(async () => {
+        const requestPromise = malDirectFallback({ id, page, root }, this.limiter.wrap(async () => {
             await this.rateLimitPromise
             debug(`Fetching Episode ${episode} for ${id} with Page ${page}`)
             let res = {}
@@ -137,7 +138,7 @@ class Episodes {
             } else throw new Error(error)
         }).finally(() => {
             this.concurrentRequests.delete(`${id}:${page}:${root}`)
-        })
+        }))
         this.concurrentRequests.set(`${id}:${page}:${root}`, requestPromise)
         return requestPromise
     }

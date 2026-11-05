@@ -1,5 +1,6 @@
 import { app, ipcMain, shell, screen, net as electronNet } from 'electron'
 import { parseMalTrailers } from '@/modules/anime/showVideos.js'
+import { parseMalEpisodePage, MAL_EPISODES_PER_PAGE } from '@/modules/anime/malEpisodePage.js'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import net from 'node:net'
@@ -88,6 +89,23 @@ ipcMain.handle('common:malTrailers', async (event, idMal) => {
     return trailers
   } catch {
     return []
+  }
+})
+/**
+ * MyAnimeList's own episode page (filler/recap marks, air dates, the count) when Jikan fails or is late (`malEpisodesDirect.js`):
+ * Jikan times out on its own while MyAnimeList answers. In Jikan's shape (`parseMalEpisodePage`); null on any failure. The renderer
+ * paces the reads (one a second) and caches them.
+ */
+ipcMain.handle('common:malEpisodes', async (event, idMal, page) => {
+  const id = Number(idMal)
+  const n = Number(page) || 1
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(n) || n < 1) return null
+  try {
+    const res = await electronNet.fetch(`https://myanimelist.net/anime/${id}/_/episode?offset=${(n - 1) * MAL_EPISODES_PER_PAGE}`, { headers: { accept: 'text/html' } })
+    if (!res.ok) return null
+    return parseMalEpisodePage(await res.text(), n)
+  } catch {
+    return null
   }
 })
 ipcMain.handle('electron:getAngle', () => store.get('angle') || 'default')
