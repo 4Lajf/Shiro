@@ -449,20 +449,6 @@ export function isSurroundAudioRelease (title, parsed = null) {
 }
 
 /**
- * Exact resolution gate for modal display / AutoGrab hard filter.
- * Empty wantRes ("Any") matches everything. Unknown resolution does not match a specific tier.
- * @param {string} [title]
- * @param {any} [parsed]
- * @param {string} [wantRes] e.g. '1080' or '1080p'
- * @returns {boolean}
- */
-export function matchesPreferredResolution (title, parsed, wantRes) {
-  const want = String(wantRes || '').replace(/p$/i, '').trim()
-  if (!want) return true
-  return detectResolution(title, parsed) === want
-}
-
-/**
  * Preferred resolution first, then lower tiers, then higher — so AutoGrab can fall back
  * when nothing exists at the chosen res without immediately taking a 2160p remux for a
  * 1080p preference (or the reverse). Empty preference → no steps (caller keeps the pool).
@@ -476,38 +462,4 @@ export function resolutionLadder (preferred) {
   const idx = order.indexOf(want)
   if (idx < 0) return [want]
   return [...order.slice(idx), ...order.slice(0, idx).reverse()]
-}
-
-/**
- * Fansub revision (v2 / v3 / 01v2). Defaults to 1 when absent.
- * @param {string} [title]
- * @param {any} [parsed]
- * @returns {number}
- */
-export function detectReleaseVersion (title, parsed = null) {
-  const fromParsed = parsed?.release_version ?? parsed?.releaseVersion ?? parsed?.raw?.release_version
-  if (fromParsed != null && String(fromParsed).trim() !== '') {
-    const n = parseInt(String(fromParsed).replace(/^v/i, ''), 10)
-    if (Number.isFinite(n) && n >= 1 && n <= 99) return n
-  }
-  const hay = [
-    title,
-    parsed?.file_name,
-    parsed?.raw?.file_name,
-    parsed?.episode_number,
-    parsed?.episodeNumber
-  ].filter(Boolean).join(' ')
-  // "01v2", "13v3" (common Erai / SubsPlease)
-  const glued = hay.match(/\b\d{1,4}v(\d{1,2})\b/i)
-  if (glued) {
-    const n = parseInt(glued[1], 10)
-    if (Number.isFinite(n) && n >= 1 && n <= 99) return n
-  }
-  // Standalone "v2" / "[v3]" — not AV1 / HEVC
-  const stand = hay.match(/(?:^|[\s\[(_./-])v(\d{1,2})(?=[\s\])_./-]|$)/i)
-  if (stand) {
-    const n = parseInt(stand[1], 10)
-    if (Number.isFinite(n) && n >= 1 && n <= 99) return n
-  }
-  return 1
 }
