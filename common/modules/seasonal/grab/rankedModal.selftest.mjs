@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, RANK_OUTAGE_MESSAGES } from './rankedModal.js'
+import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES } from './rankedModal.js'
 
 const fixture = JSON.parse(gunzipSync(readFileSync(new URL('../../../../scripts/rank-stub.fixture.json.gz', import.meta.url))).toString('utf8'))
 const hex = (c) => c.repeat(40)
@@ -144,22 +144,63 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   for (const m of Object.values(RANK_OUTAGE_MESSAGES)) assert.doesNotMatch(m, /\b(50[34]|HTTP|POST|rank|index|server)\b/i, 'plain words, no technical detail')
 }
 
-// 4. "Reset group" re-ranks at once (as the app did before 90ee878a): the modal's reset clears the learned group and asks again in
-//    the same click, and that request goes out without `lastUsed`. The toast stays the click's feedback.
+// 4. "Reset group" never moves or clears the open list (owner 2026-11-05: "never jump mid-action", R48; it overrules 2f34619e's
+//    re-rank at once). The click clears the learned group and updates the rows in place: same rows, same objects, same order in
+//    every list, only the "Last used" chip gone (a Recent-rung row says "Recent" there). The next request goes out without
+//    `lastUsed`, so the new order shows on the next fresh render. The toast stays the click's feedback.
 {
+  const VIEW_LISTS = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults', 'deadResults', 'rawResults']
+  const body = fixture.answers['4:720'].body
+  const view = rankedModalView(structuredClone(body), { episode: 4 })
+  const before = Object.fromEntries(VIEW_LISTS.map((k) => [k, view[k].slice()]))
+  const keysBefore = Object.fromEntries(VIEW_LISTS.map((k) => [k, view[k].map((r) => r.key)]))
+  const labelsBefore = new Map(view.rawResults.map((r) => [r, r.served.labels]))
+  const marked = view.rawResults.filter((r) => r.served.labels.some((l) => l.text === 'Last used'))
+  assert.ok(marked.length >= 3, 'the fixture lists rows the server marked "Last used"')
+  const autoplay = view.autoplay
+  assert.equal(forgetLastUsedInPlace(view), marked.length, 'every marked row is changed once')
+  for (const k of VIEW_LISTS) {
+    assert.equal(view[k].length, before[k].length, `${k}: no row added or removed`)
+    view[k].forEach((r, i) => assert.equal(r, before[k][i], `${k}[${i}]: the same row object in the same place`))
+    assert.deepEqual(view[k].map((r) => r.key), keysBefore[k], `${k}: the order is the server's`)
+  }
+  assert.equal(view.autoplay, autoplay, 'the autoplay row stays')
+  for (const r of view.rawResults) {
+    assert.ok(!r.served.labels.some((l) => l.text === 'Last used'), `${r.key}: no "Last used" chip after the reset`)
+    if (!marked.includes(r)) assert.equal(r.served.labels, labelsBefore.get(r), `${r.key}: an unmarked row is untouched`)
+  }
+  const rung = view.results.find((r) => r.ladderSection === 'recent')
+  assert.ok(rung, 'the fixture has a Recent-rung row')
+  assert.deepEqual(rung.served.labels.map((l) => l.text), ['Best', 'Recent'], 'the Recent rung says its section where "Last used" was')
+  assert.equal(forgetLastUsedInPlace(view), 0, 'a second reset changes nothing')
+  assert.equal(forgetLastUsedInPlace(null), 0)
+  const pinned = rankedModalView({ sections: { recommended: [{ key: 'torrent:p', group: 'X', labels: [{ text: 'Pinned', cls: 'chip-neutral' }] }] } })
+  assert.equal(forgetLastUsedInPlace(pinned), 0, 'a group pinned in Fix the search stays pinned')
+
+  // The next request carries no group.
   const asked = []
-  const client = { rank: async (t, p) => { asked.push(p); return { status: 'ok', body: fixture.answers['4'].body } } }
+  const client = { rank: async (t, p) => { asked.push(p); return { status: 'ok', body } } }
   await loadRankedModal({ client, anilistId: 154587, episode: 4, lastUsed: { group: 'Erai-raws', resolution: '1080', episode: 3 } })
   await loadRankedModal({ client, anilistId: 154587, episode: 4, lastUsed: null })
   assert.deepEqual(asked[0].lastUsed, { group: 'Erai-raws', resolution: '1080', episode: 3 })
   assert.ok(!('lastUsed' in asked[1]), 'after the reset no group is sent')
-  const src = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
-  const reset = src.slice(src.indexOf('function resetGroupPreference'), src.indexOf('\n  }\n', src.indexOf('function resetGroupPreference')))
-  assert.ok(reset.length > 0, 'the reset handler is found')
+
+  // The modal's handler: clears the group, updates the rows in place, and asks nothing and clears nothing.
+  const src = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const start = src.indexOf('function resetGroupPreference')
+  const reset = src.slice(start, src.indexOf('\n  }\n', start))
+  assert.ok(start >= 0 && src.indexOf('\n  }\n', start) > start, 'the reset handler is found')
+  for (const banned of ['rankList(', 'refreshSearch(', 'queryExtensions(', 'results.set(', 'results.update(', 'ranked =', 'queries =', '$results =']) {
+    assert.ok(!reset.includes(banned), `the reset never rebuilds the open list (found ${banned})`)
+  }
   const cleared = reset.indexOf('clearGroup(')
-  const reasked = reset.indexOf('rankList({ ...search }, wantRes)')
-  assert.ok(cleared >= 0 && reasked > cleared, 'the reset asks /rank again right after clearing the group')
+  const inPlace = reset.indexOf('forgetLastUsedInPlace(ranked?.view)')
+  assert.ok(cleared >= 0 && inPlace > cleared, 'the reset updates the open rows in place after clearing the group')
+  assert.match(reset, /rowsTouched\+\+/, 'and redraws the cards')
   assert.match(reset, /toast\.success\('Group reset'\)/, 'the short click feedback stays')
+  // The list is asked for only by a new request; the learned group is not one of its triggers.
+  const asks = src.split('\n').filter((l) => /^\s*\$:.*rankList\(/.test(l))
+  assert.deepEqual(asks.map((l) => l.trim()), ['$: if (rankMode && search) rankList({ ...search }, wantRes)'], 'the list is re-asked only for a new episode or resolution')
   assert.match(src, /lastUsed: lastGroupFor\(request\.media\.id\)/, 'each request reads the group as it is now')
 }
 

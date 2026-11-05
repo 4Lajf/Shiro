@@ -4,7 +4,7 @@
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
-  import { loadRankedModal, rankedViewIsEmpty, withLocalRows } from '@/modules/seasonal/grab/rankedModal.js'
+  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
@@ -375,8 +375,8 @@
 
   /**
    * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
-   * a new request (another episode or resolution, Refresh, reopening the modal) replaces them. An action (Check seeders, Mirrors)
-   * writes onto the row in place; `rowsTouched` redraws the cards.
+   * a new request (another episode or resolution, Refresh, reopening the modal) replaces them. An action (Check seeders, Mirrors,
+   * Reset group) writes onto the row in place; `rowsTouched` redraws the cards.
    */
   let rowsTouched = 0
   $: queryResults = (rowsTouched, rankMode ? (ranked?.view || null) : extensionModalView($results?.torrents))
@@ -632,13 +632,15 @@
    * are present, clearing the learned one changes nothing visible — so say so instead of
    * leaving the user to wonder why the order did not move.
    *
-   * The list is the server's, ranked with the group it was sent (`lastUsed`), so the reset asks again at once without it: the
-   * order changes on the click, as it did when the app ranked (before 90ee878a). A reset is a new request, so its list may re-sort.
+   * The open list never moves (owner 2026-11-05: "never jump mid-action"; rows never jump wins over the 11-04 reset re-ranking
+   * at once): its rows keep their places and only stop saying "Last used" (`forgetLastUsedInPlace`), as a seeder check writes
+   * onto its row. The next request (reopening the modal, another episode or resolution, Refresh) goes out without the group,
+   * and that list is ordered without it. An installed extension's cards read the group themselves (TorrentCard `groupPref`).
    */
   function resetGroupPreference () {
     const had = clearGroup(search?.media?.id)
     if (!had) return
-    if (rankMode && search) rankList({ ...search }, wantRes)
+    if (rankMode && forgetLastUsedInPlace(ranked?.view)) rowsTouched++
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
     // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
     if (pinned) toast.message(`${pinned} is still pinned in Fix the search`)

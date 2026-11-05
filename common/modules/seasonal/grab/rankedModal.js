@@ -224,6 +224,36 @@ export function withLocalRows (view, localRows) {
   return extra.length ? { ...base, results: [...extra, ...base.results] } : base
 }
 
+/**
+ * "Reset group" on the open list (owner 2026-11-05: "never jump mid-action", over the reset re-ranking at once of 2f34619e): every
+ * row stays in its place and section, in the same order, and only stops saying "Last used". A row the last-used rung placed says
+ * its section ("Recent") in that chip's place instead, as a card with no last-used group does (modalCard.js `releaseCardFacts`).
+ * A "Pinned" group is configuration and stays. The order without the group comes with the next request (reopening the modal,
+ * another episode or resolution, Refresh). Rows are changed in place; returns how many changed (the caller redraws the cards).
+ * @param {ReturnType<typeof rankedModalView> | null | undefined} view
+ */
+export function forgetLastUsedInPlace (view) {
+  if (!view) return 0
+  const seen = new Set()
+  let changed = 0
+  for (const k of VIEW_LISTS) {
+    for (const row of /** @type {any} */ (view)[k] || []) {
+      if (!row?.served || seen.has(row)) continue
+      seen.add(row)
+      const labels = row.served.labels || []
+      const at = labels.findIndex((l) => l?.text === 'Last used')
+      if (at < 0) continue
+      const cls = `section-${row.ladderSection}`
+      const section = row.ladderSection === 'recent' && row.served.sectionLabel && !labels.some((l) => l?.cls === cls)
+        ? [{ text: row.served.sectionLabel, cls }]
+        : []
+      row.served.labels = [...labels.slice(0, at), ...section, ...labels.slice(at + 1)]
+      changed++
+    }
+  }
+  return changed
+}
+
 /** Whether a view lists any release at all. @param {ReturnType<typeof rankedModalView> | null | undefined} view */
 export function rankedViewIsEmpty (view) {
   return !view || !VIEW_LISTS.some((k) => /** @type {any} */ (view)[k]?.length)
