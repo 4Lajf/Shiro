@@ -7,6 +7,10 @@
   export let close
   export let css = ''
   export let innerCss = ''
+  /** 'scroll' (default) always reserves the scrollbar track; 'auto' shows it only when the content overflows, for a shell that is as tall
+   *  as its content (OverridesModal), where a reserved track is an empty gutter. TorrentResults finds its scroller by `.overflow-y-scroll`,
+   *  so the default stays. */
+  export let overflowY = 'scroll'
 
   function handleKeydown(event) {
     if (!showModal || event.key !== 'Escape' || !modal.focused || modal.focused !== id) return
@@ -22,7 +26,7 @@
 
 <div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
   <div class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' role='button' class:hide={!showModal} class:show={showModal} on:pointerdown|self={close}>
-    <div class='overflow-hidden d-flex flex-column overflow-y-scroll {$$restProps.class}'>
+    <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}'>
       {#if showModal || shouldRender}
         <slot />
       {/if}
