@@ -1,10 +1,12 @@
 /**
- * The home feed's "New Releases": the index server's feed of releases its Shiru judgement matched to a new episode (`latest.json`,
- * read by releaseIndexEvents.js), in place of the user's own RSS feeds (owner 2026-11-03: "Take from the server API - remove").
+ * The home screen's "New on Shiru" row: the index server's feed of releases its Shiru judgement matched to a new episode
+ * (`latest.json`, read by releaseIndexEvents.js). An extra beside the user's own RSS rows (rss.js, upstream's), which are the home
+ * feed again (owner 2026-11-05: "Yes, bring RSS back"). sections.js adds it with one line (`releaseFeedSection`).
  *
  * One card per (show, episode), newest upload first. A card carries no release of its own: a click opens that episode's release
  * search like any other episode card (EpisodeCard `playActive` without a link), where the user picks.
  */
+import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
 import { releaseIndexEventStore } from '@/modules/seasonal/grab/releaseIndexClient.js'
@@ -12,7 +14,8 @@ import { feedEpisodes } from '@/modules/seasonal/grab/releaseIndexEvents.js'
 import Debug from 'debug'
 const debug = Debug('ui:release-feed')
 
-export const RELEASE_FEED_TITLE = 'New Releases'
+/** Not "New Releases": that is the name a user's RSS feed gets by default (Settings → Interface → RSS Feeds → Add Feed). */
+export const RELEASE_FEED_TITLE = 'New on Shiru'
 
 /** The leads the index's events brought so far, or none when nothing is connected. */
 const currentLeads = () => releaseIndexEventStore()?.recent?.() || []
@@ -51,4 +54,29 @@ export function getReleaseFeed (page, perPage, setHasNext = () => {}) {
         parseObject: { anime_title: item.name, file_name: item.name, ...(group ? { release_group: group } : {}) } }
     })()
   }))
+}
+
+/**
+ * The home section (sections.js `createSections`). The feed fills from the index's latest.json (read every few minutes); the row is
+ * redrawn only when a new episode arrived.
+ * @param {import('simple-store-svelte').Writable<boolean>} hasNextPage sections.js's paging flag
+ */
+export function releaseFeedSection (hasNextPage) {
+  const section = {
+    title: RELEASE_FEED_TITLE,
+    sort: 'N/A',
+    format: ['N/A'],
+    load: (page = 1, perPage = 12) => getReleaseFeed(page, perPage, (more) => { hasNextPage.value = more }),
+    preview: writable(getReleaseFeed(1, 12)),
+    variables: { disableSearch: true },
+    isRSS: true
+  }
+  let version = releaseFeedVersion()
+  section.interval = setInterval(() => {
+    const next = releaseFeedVersion()
+    if (next === version) return
+    version = next
+    section.preview.value = getReleaseFeed(1, 12)
+  }, 30000)
+  return section
 }

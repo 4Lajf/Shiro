@@ -130,7 +130,7 @@ try {
     for (const rel of appSources) assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /usenet\/nzb/, `${rel} calls no server NZB route`)
   })
 
-  await ok('home feed (owner 2026-11-03: "Take from the server API - remove"): the server\'s events, one card per episode, newest first; no RSS search left', async () => {
+  await ok('the server\'s "New on Shiru" row (an extra beside the user\'s RSS rows, scripts/rss-feeds-selftest.mjs): one card per episode, newest first', async () => {
     const { createLeadStore, eventLead, feedEpisodes } = await import('../common/modules/seasonal/grab/releaseIndexEvents.js')
     let now = 1000
     const store = createLeadStore({ now: () => now })
@@ -142,11 +142,6 @@ try {
     assert.deepEqual(store.recent().map((r) => [r.anilistId, r.episode, r.row.btih[0]]), [[1, 3, 'c'], [2, 7, 'b'], [1, 3, 'a']], 'newest kept first')
     const episodes = feedEpisodes(store.recent())
     assert.deepEqual(episodes.map((e) => [e.anilistId, e.episode, e.name]), [[2, 7, '[Gb] Show 2 - 7'], [1, 3, '[Gc] Show 1 - 3']], 'one card per episode, by upload time')
-    const fs = await import('node:fs')
-    assert.match(fs.readFileSync(new URL('../common/modules/releaseFeed.js', import.meta.url), 'utf8'), /RELEASE_FEED_TITLE = 'New Releases'/)
-    assert.equal(fs.existsSync(new URL('../common/modules/rss.js', import.meta.url)), false, 'the RSS module is gone')
-    const sectionsSrc = fs.readFileSync(new URL('../common/modules/sections.js', import.meta.url), 'utf8')
-    assert.ok(!/RSSManager|rssFeedsNew|getMediaForRSS\(page, perPage, url\)/.test(sectionsSrc), 'the home sections no longer read user RSS feeds')
   })
 
   await ok('the index count carries when it was measured (owner 2026-11-02: show an old count as old); an unknown count has no time', async () => {
