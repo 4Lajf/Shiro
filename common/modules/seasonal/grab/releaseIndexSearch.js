@@ -57,8 +57,8 @@ function sourceRows (target, fns = [source, ...extraSources]) {
  * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the name stage
  * reads. None when nothing is connected, and none when the source fails.
  *
- * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: no `idLead`,
- * the index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (the
+ * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: the
+ * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (the
  * walk still proves its nyaa listing and its files before anything is trusted, `listedTrust.js`).
  * @param {any} target
  * @param {{ primary?: boolean }} [opts]
@@ -143,8 +143,7 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
             seedersAt: Number.isSafeInteger(row?.seeders) && row?.scrapedAt != null ? row.scrapedAt : null,
             ...(Array.isArray(row?.source) && row.source.includes('animetosho') ? { animetoshoListed: true } : {})
           }
-        // Found by id only, not listed by a host.
-        : { idLead: true })
+        : {})
     }))
   }
   return out

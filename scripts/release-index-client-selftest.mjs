@@ -160,10 +160,11 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual(releaseIndexSearchRows(T), [])
   await job
   assert.equal(client.status(T), 'ok')
-  assert.deepEqual(releaseIndexSearchRows(T).map((r) => [r.infoHash[0], r.idLead, r.seeders]), [['a', true, null], ['b', true, null]], 'leads; the swarm is the walk\'s to measure')
+  assert.deepEqual(releaseIndexSearchRows(T).map((r) => [r.infoHash[0], r.seeders]), [['a', null], ['b', null]], 'leads; the swarm is the walk\'s to measure')
+  assert.ok(releaseIndexSearchRows(T).every((r) => !('idLead' in r)), 'no row carries the unread idLead flag')
   // The built-in Shiru source reads them as the listing itself: no lead, the index's tracker count, Anime Tosho's listing.
-  assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => [r.infoHash[0], r.idLead, r.seeders, r.animetoshoListed]),
-    [['a', undefined, 14, true], ['b', undefined, null, undefined]])
+  assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => [r.infoHash[0], r.seeders, r.animetoshoListed]),
+    [['a', 14, true], ['b', null, undefined]])
   assert.ok(idx.calls.some((c) => c.url === 'http://index.test/latest.json'), 'the events file is read from the same base')
   connectReleaseIndex({ url: '' })
   assert.deepEqual(releaseIndexSearchRows(T), [])

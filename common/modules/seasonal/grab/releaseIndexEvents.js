@@ -2,7 +2,7 @@
  * The release index's instant events: its `latest.json` (the newest 200, re-read every few minutes; the older `GET /events` SSE
  * stream still works) of releases the index's precomputed Shiru
  * judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for its (AniList id,
- * episode): the same row `releaseIndexSearch.js` makes of the index's answers (a Nyaa row with `idLead`), so the name stage and the
+ * episode): the same row `releaseIndexSearch.js` makes of the index's answers (an untrusted Nyaa row), so the name stage and the
  * walk's file proof decide it as any other row. Nothing the index decided travels with it: the event's proof and file are not read.
  *
  * The stream carries every show (the request names none, so the index learns nothing about what this user watches); the app keeps

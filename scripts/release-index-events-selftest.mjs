@@ -1,6 +1,6 @@
 // The release index's instant events as AutoGrab leads (`releaseIndexEvents.js`): a local Server-Sent Events server stands in for
 // the index's `GET /events`. Each valid event becomes a release-index search row of its (AniList id, episode) (the same path as the
-// index's answers: an untrusted, unmeasured Nyaa row with `idLead`), AutoGrab is woken once per new lead, a malformed event is
+// index's answers: an untrusted, unmeasured Nyaa row), AutoGrab is woken once per new lead, a malformed event is
 // skipped, a dropped stream resumes after the last event seen (Last-Event-ID), and closing removes the leads' source.
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -92,7 +92,6 @@ const rows = releaseIndexSearchRows({ anilistId: 101, nextEpisode: 5 })
 assert.deepEqual(rows.map((r) => r.infoHash), [hex('a'), hex('b')])
 for (const r of rows) {
   assert.equal(r.host, 'nyaa')
-  assert.equal(r.idLead, true)
   assert.equal(r.releaseIndex, true)
   assert.equal(r.trusted, false)
   assert.equal(r.seeders, null)
@@ -118,8 +117,8 @@ server.close()
   store.add(eventLead({ id: 9, anilistId: 404, episode: 3, release: { btih: hex('f'), name: '[AT] Tosho Show - 03', atId: 712345 } }))
   setReleaseIndexCandidateSource((t) => store.rowsFor(t))
   const [r] = releaseIndexSearchRows({ anilistId: 404, nextEpisode: 3 })
-  assert.deepEqual([r.host, r.link, r.toshoUrl, r.animetoshoListed, r.trusted, r.nyaaUrl, r.kind, r.idLead],
-    ['animetosho', `magnet:?xt=urn:btih:${hex('f')}`, 'https://animetosho.net/view/712345', true, false, undefined, 'torrent', true])
+  assert.deepEqual([r.host, r.link, r.toshoUrl, r.animetoshoListed, r.trusted, r.nyaaUrl, r.kind],
+    ['animetosho', `magnet:?xt=urn:btih:${hex('f')}`, 'https://animetosho.net/view/712345', true, false, undefined, 'torrent'])
   setReleaseIndexCandidateSource(null)
 }
 

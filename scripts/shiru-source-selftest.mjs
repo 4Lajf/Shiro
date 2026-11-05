@@ -56,7 +56,7 @@ try {
     const calls = world({ '/anime/anilist/70.json': { status: 200, body: answerFile } })
     const got = await servedItems(T)
     assert.equal(got.via, 'index')
-    assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.idLead, r.seeders, r.animetoshoListed, r.trusted]), [['f', undefined, 7, true, false]])
+    assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.seeders, r.animetoshoListed, r.trusted]), [['f', 7, true, false]])
     assert.deepEqual(calls.index.filter((c) => c !== 'GET /latest.json'), ['GET /anime/anilist/70.json'], 'only the index is asked')
     assert.deepEqual([SEASONAL.searchNyaa, SEASONAL.searchAnimetosho], [undefined, undefined], 'no search channel on the bridge')
   })
@@ -66,8 +66,8 @@ try {
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [...answerFile.episodes[5].releases, tosho] } } } } })
     const got = await servedItems(T)
     const row = got.items.find((r) => r.infoHash === hex('7'))
-    assert.deepEqual([row.host, row.link, row.animetoshoListed, row.trusted, row.nyaaUrl, row.seeders, row.idLead],
-      ['animetosho', `magnet:?xt=urn:btih:${hex('7')}`, true, false, undefined, null, undefined])
+    assert.deepEqual([row.host, row.link, row.animetoshoListed, row.trusted, row.nyaaUrl, row.seeders],
+      ['animetosho', `magnet:?xt=urn:btih:${hex('7')}`, true, false, undefined, null])
   })
 
   await ok('Nyaa\'s trusted flag from the index: only `nyaaTrusted: true` on a nyaa listing is trusted; false, null and absent fail closed', async () => {
