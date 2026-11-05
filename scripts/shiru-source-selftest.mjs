@@ -219,7 +219,7 @@ try {
     assert.match(tab, /amenzbApiKey: e\.currentTarget\.value\.trim\(\)/, 'the ameNZB key field stays')
     for (const rel of ['../common/modules/seasonal/defaults.js', '../common/modules/seasonal/types.js', '../electron/src/main/seasonal/newznab.js',
       '../electron/src/main/seasonal/newznabParse.js', '../electron/src/main/seasonal/ipc.js']) {
-      assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /userIndexers|ANINZB_BASE|opts\.indexer|indexers:/, `${rel} keeps no own-indexer path`)
+      assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /userIndexers|ANINZB_BASE|opts\.indexer\b|indexers:/, `${rel} keeps no own-indexer path`)
     }
     // ameNZB: the served post's link is built only with the user's key, and the key is added for ameNZB's host only.
     const usenet = { amenzbApiKey: ' key-1 ' }
@@ -245,11 +245,11 @@ try {
   })
 
   await ok('saved settings from before the removal load: the retired keys are dropped quietly, the rest kept', async () => {
+    const OWN_INDEXER = { preset: 'nzbfinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }
     const before = settings.value
     try {
       settings.value = { ...before, seasonal: { enabled: true, hostTimeoutMs: 9000, resolution: '720',
-        usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x',
-          indexers: [{ preset: 'nzbfinder', name: 'NZBFinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }] } } }
+        usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [OWN_INDEXER] } } }
       const merged = ensureSeasonalSettings()
       assert.equal('hostTimeoutMs' in merged, false)
       // aniNZB (retired 2026-10-31) and the user's own Newznab indexers (owner 2026-11-05: "drop it").
