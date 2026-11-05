@@ -443,7 +443,8 @@ export function servedNzbUrl (nzb, usenet) {
   const id = String(nzb?.id ?? '').trim()
   if (!/^[\w.-]{1,128}$/.test(id)) return ''
   const indexer = String(nzb?.indexer || '').trim().toLowerCase()
-  if (KEYLESS_NZB_SITES[indexer]) return KEYLESS_NZB_SITES[indexer](id)
+  // Own keys only: a served indexer named like an Object method ('constructor', 'toString') is no keyless site.
+  if (Object.hasOwn(KEYLESS_NZB_SITES, indexer)) return KEYLESS_NZB_SITES[indexer](id)
   if (indexer === 'amenzb') return indexerApiKey(usenet, 'amenzb') ? `${AMENZB_BASE}/api?t=get&id=${encodeURIComponent(id)}` : ''
   const spec = userIndexers(usenet).find((own) => own.id === indexer || own.host === indexer)
   return spec ? `${spec.base}/api?t=get&id=${encodeURIComponent(id)}` : ''

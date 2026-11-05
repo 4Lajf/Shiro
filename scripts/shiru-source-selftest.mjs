@@ -130,6 +130,9 @@ try {
     assert.equal(servedNzbUrl({ indexer: 'nzbking', id: '6ac8e7b4831f64560a8ba978' }, {}), 'https://www.nzbking.com/nzb:6ac8e7b4831f64560a8ba978/')
     assert.equal(servedNzbUrl({ indexer: 'nzbindex', id: '711ed520-888d-3b73-9c29-e90baba88fee' }, { amenzbApiKey: 'k' }), 'https://nzbindex.com/api/download/711ed520-888d-3b73-9c29-e90baba88fee.nzb')
     assert.equal(servedNzbUrl({ indexer: 'nzbking', id: 'a.b' }, {}), '', 'not NZBKing\'s id shape: no link')
+    for (const inherited of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      assert.equal(servedNzbUrl({ indexer: inherited, id: 'abc' }, {}), '', `an indexer named like an Object method (${inherited}) gets no link`)
+    }
     assert.deepEqual(nzbFetchAuth(servedNzbUrl({ indexer: 'nzbking', id: 'abc' }, { amenzbApiKey: 'k' }), { amenzbApiKey: 'k' }), {}, 'no key ever goes to these sites')
     world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [{ btih: null, name: '[G] Show - 05 [NZB]', size: 9, nzb: { indexer: 'nzbking', id: 'ab12' } }] } } } } })
     await servedItems(T)
