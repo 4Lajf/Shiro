@@ -126,6 +126,15 @@ try {
     const { nzbFetchAuth } = await import('../common/modules/seasonal/grab/usenetIndexers.js')
     const { readFileSync } = await import('node:fs')
     assert.equal(nzbFetchAuth(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), { amenzbApiKey: 'k' }).apikey, 'k', 'the user\'s key fetches and reports it')
+    // NZBKing and nzbindex (index src/live/nzb-sites.mjs) need no key: their own public NZB link, never keyed.
+    assert.equal(servedNzbUrl({ indexer: 'nzbking', id: '6ac8e7b4831f64560a8ba978' }, {}), 'https://www.nzbking.com/nzb:6ac8e7b4831f64560a8ba978/')
+    assert.equal(servedNzbUrl({ indexer: 'nzbindex', id: '711ed520-888d-3b73-9c29-e90baba88fee' }, { amenzbApiKey: 'k' }), 'https://nzbindex.com/api/download/711ed520-888d-3b73-9c29-e90baba88fee.nzb')
+    assert.equal(servedNzbUrl({ indexer: 'nzbking', id: 'a.b' }, {}), '', 'not NZBKing\'s id shape: no link')
+    assert.deepEqual(nzbFetchAuth(servedNzbUrl({ indexer: 'nzbking', id: 'abc' }, { amenzbApiKey: 'k' }), { amenzbApiKey: 'k' }), {}, 'no key ever goes to these sites')
+    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [{ btih: null, name: '[G] Show - 05 [NZB]', size: 9, nzb: { indexer: 'nzbking', id: 'ab12' } }] } } } } })
+    await servedItems(T)
+    const king = releaseIndexSearchRows(T).find((r) => r.kind === 'nzb')
+    assert.deepEqual([king?.host, king?.nzb], ['nzbking', { indexer: 'nzbking', id: 'ab12' }], 'an NZBKing post is kept by identity like any served post')
     const appSources = ['../common/modules/seasonal/grab/enqueue.js', '../common/modals/torrent/components/TorrentResults.svelte', '../common/modules/seasonal/grab/releaseIndexClient.js']
     for (const rel of appSources) assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /usenet\/nzb/, `${rel} calls no server NZB route`)
   })
