@@ -221,7 +221,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.deepEqual([...SERVED_NZB_INDEXERS], ['animetosho', 'amenzb', 'nzbking', 'nzbindex', 'binsearch'])
   // Each site's builder, with its own id check (the generic check lives in each).
   const url = (indexer, id, usenet = {}) => servedNzbUrl({ indexer, id }, usenet)
-  assert.equal(url('animetosho', '123456'), 'https://animetosho.net/nzb/123456')
+  assert.equal(url('animetosho', '123456'), 'https://feed.animetosho.net/nzb/123456')
   assert.equal(url('binsearch', 'abc123,DEF-456'), 'https://binsearch.info/nzb?abc123=on&DEF-456=on')
   assert.equal(url('nzbking', 'x1'), 'https://www.nzbking.com/nzb:x1/')
   assert.equal(url('nzbindex', 'a-1'), 'https://nzbindex.com/api/download/a-1.nzb')
@@ -231,7 +231,11 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
     ['nzbking', 'a/b'], ['nzbindex', 'a b'], ['amenzb', 'a b'], ['constructor', '1'], ['toString', '1']]) {
     assert.equal(url(indexer, id), '', `${indexer} ${id}`)
   }
-  assert.equal(KEYLESS_NZB_SITES.binsearch(Array.from({ length: 201 }, (_, i) => `c${i}`).join(',')), '', 'too many collections')
+  // binsearch: at most 64 collections of at most 32 characters each (the server's rule, index f8d6164).
+  assert.match(KEYLESS_NZB_SITES.binsearch(Array.from({ length: 64 }, (_, i) => `c${i}`).join(',')), /^https:\/\/binsearch\.info\/nzb\?c0=on&/)
+  assert.equal(KEYLESS_NZB_SITES.binsearch(Array.from({ length: 65 }, (_, i) => `c${i}`).join(',')), '', 'too many collections')
+  assert.equal(KEYLESS_NZB_SITES.binsearch('a'.repeat(32)), `https://binsearch.info/nzb?${'a'.repeat(32)}=on`)
+  assert.equal(KEYLESS_NZB_SITES.binsearch('a'.repeat(33)), '', 'a collection id over 32 characters')
   // The identity: one of the five sites with its own id shape; a hostname, an odd id or the fingerprint names nothing.
   assert.deepEqual(servedNzbIdentity({ indexer: 'binsearch', id: 'abc,def', nzbUrl: 'https://evil.example/x.nzb' }), { indexer: 'binsearch', id: 'abc,def' }, 'the wire link is dropped')
   assert.deepEqual(servedNzbIdentity({ indexer: 'animetosho', id: 42 }), { indexer: 'animetosho', id: '42' })
@@ -276,7 +280,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   const named = rankedDeliveryFor({ body: body({ btih: hex('a'), via: 'usenet', kind: 'nzb', nzb: { indexer: 'animetosho', id: '777' } }, [rankNzb]), answer, rows })
   assert.equal(named.decision, 'take')
   assert.deepEqual([named.item.kind, named.item.guid, named.item.nzbUrl, named.item.link, named.item.nzb], ['nzb', 'nzb:animetosho:777', '', '', { indexer: 'animetosho', id: '777' }])
-  assert.equal(servedNzbUrl(named.item.nzb, {}), 'https://animetosho.net/nzb/777')
+  assert.equal(servedNzbUrl(named.item.nzb, {}), 'https://feed.animetosho.net/nzb/777')
   assert.equal(itemOfRankRow({ kind: 'nzb', title: 'T', nzb: { indexer: 'nzbking.com', id: '7' } }).nzb, null, 'a hostname indexer names no post')
   // And the reason the poster shows is plain words.
   assert.equal(reasonInfo('usenet_unnamed').label, 'Usenet copy not ready, retrying next check')

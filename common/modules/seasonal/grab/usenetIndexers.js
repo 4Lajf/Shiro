@@ -392,8 +392,8 @@ export function keyedNzbUrl (url, apikey, spec) {
 export const KEYLESS_NZB_SITES = Object.freeze({
   nzbking: (/** @type {string} */ id) => (/^[A-Za-z0-9]{1,64}$/.test(id) ? `https://www.nzbking.com/nzb:${id}/` : ''),
   nzbindex: (/** @type {string} */ id) => (/^[A-Za-z0-9-]{1,64}$/.test(id) ? `https://nzbindex.com/api/download/${id}.nzb` : ''),
-  // Anime Tosho's own NZB of a release: its live id, a number (index src/live/at-live.mjs `/nzb/<id>`).
-  animetosho: (/** @type {string} */ id) => (/^[0-9]{1,12}$/.test(id) ? `${ANIMETOSHO_NZB_BASE}/nzb/${id}` : ''),
+  // Anime Tosho's own NZB of a release: its live id, digits only (index-deploy: every recorded nzb_url is feed.animetosho.net/nzb/<id>).
+  animetosho: (/** @type {string} */ id) => (/^\d{1,20}$/.test(id) ? `${ANIMETOSHO_NZB_BASE}/nzb/${id}` : ''),
   // binsearch's "Create NZB" for a post's collections: its id is the collection ids, comma-joined (index src/live/binsearch.mjs).
   binsearch: (/** @type {string} */ id) => {
     const ids = id.split(',')
@@ -403,11 +403,11 @@ export const KEYLESS_NZB_SITES = Object.freeze({
   }
 })
 
-/** Anime Tosho's NZB host (index-deploy, port audit 8 N1; index at-store.mjs serves its pages on .net). */
-export const ANIMETOSHO_NZB_BASE = 'https://animetosho.net'
-/** One binsearch collection id, and how many one post may join (index-deploy, port audit 8 N1). */
-const BINSEARCH_COLLECTION_ID = /^[A-Za-z0-9_-]{1,64}$/
-const BINSEARCH_MAX_COLLECTIONS = 200
+/** Anime Tosho's NZB host (index-deploy 2026-11-05, port audit 8 N1: measured on all 1,913 recorded nzb_url values). */
+export const ANIMETOSHO_NZB_BASE = 'https://feed.animetosho.net'
+/** One binsearch collection id, and how many one post may join: the rule the server enforces (index-deploy, index f8d6164). */
+const BINSEARCH_COLLECTION_ID = /^[A-Za-z0-9_-]{1,32}$/
+const BINSEARCH_MAX_COLLECTIONS = 64
 /** An ameNZB post id, and a user's own Newznab indexer's (the `t=get` id). */
 const NEWZNAB_POST_ID = /^[\w.-]{1,128}$/
 
