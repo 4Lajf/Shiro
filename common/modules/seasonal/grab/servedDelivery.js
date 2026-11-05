@@ -2,7 +2,7 @@
  * AutoGrab takes the index server's pick (port audit G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only
  * in the API"). Two answers, both the server's; the app picks, walks and proves nothing itself:
  *
- * 1. The served answer (no request: the episode's answer in the id file AutoGrab already read; index master
+ * 1. The served answer (no request: the episode's answer in the episode file AutoGrab already read; index master
  *    src/live/answer-detail.mjs / answer-verdict.mjs): the release the server's pipeline picked, walked and file-proved with the
  *    unattended profile. `servedDeliveryFor` decides between
  *    - `take`: enqueue the served release (its row from the index's own rows, its hand-off and its proven files);

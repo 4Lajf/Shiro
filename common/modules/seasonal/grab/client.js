@@ -273,7 +273,7 @@ async function processTargetBody (target, settings, opts, stats) {
 
   // The index server picks (port audit G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in the
   // API"); the app searches, picks and walks nothing itself, and has no fallback of its own.
-  // 1. The served answer, read with the episode's id file (no extra request): the unattended profile's pick, taken as served when
+  // 1. The served answer, read with the episode's own file (no extra request): the unattended profile's pick, taken as served when
   //    this viewer's settings pick the same way (`picksDifferently`), the release was not tried already and continuity does not
   //    want another listed line. Its "nothing deliverable" stands.
   // 2. Otherwise POST /rank with this viewer's preferences, continuity (`lastUsed`) and the releases already tried (`excludeHashes`):

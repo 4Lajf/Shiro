@@ -91,7 +91,8 @@ const indexFetch = async (url, init = {}) => {
     const body = index.existence?.[exists[1]]
     return body ? json(200, body) : json(404, { error: 'not found' })
   }
-  if (path === `/anime/anilist/${TARGET.anilistId}.json`) return json(200, { episodes: { 1: { count: RELEASES.length, releases: RELEASES, ...(index.answer ? { answer: index.answer } : {}) } } })
+  // The index's per-episode file (GET /anime/anilist/{id}/{ep}.json): the episode's entry, flattened.
+  if (path === `/anime/anilist/${TARGET.anilistId}/1.json`) return json(200, { count: RELEASES.length, releases: RELEASES, ...(index.answer ? { answer: index.answer } : {}) })
   if (path === '/rank' && init.method === 'POST') {
     index.asked.push(JSON.parse(String(init.body)))
     const r = index.rank || { status: 503, body: { error: 'refused' } }

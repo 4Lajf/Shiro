@@ -3,9 +3,11 @@
  * on our api"): the index's answer for a target's (AniList id, episode), its `POST /rank` lists (the modal, AutoGrab) and nothing
  * else (titles are the app's own). The answer's rows are AutoGrab's served rows (`releaseIndexSearch.js`); the app searches nothing when the index is down.
  *
- * Reads are the index server's files: an AniList id's file `/anime/anilist/{id}.json` with every judged episode inside (404: the
- * index does not serve the id). An episode the file does not list was never judged: the app asks for it (`POST /requests`); the
- * server answers it at once (200) or queues it and names the file to read again and when (202 `poll`, `retryAfterSeconds`).
+ * Reads are the index server's per-episode files: `/anime/anilist/{id}/{ep}.json`, the episode's entry flattened (releases,
+ * possiblyInaccurate, answer with privatelyAvailable and its pool ref; header fields the app ignores). A 404 means the episode was
+ * never judged: the app asks for it (`POST /requests`); the server answers it at once (200) or queues it and names the same
+ * per-episode file to read again and when (202 `poll`, `retryAfterSeconds`). The whole-show file is not read (owner: no backwards
+ * compatibility; the server deletes it after the switch).
  *
  * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and the shared seeder counts: a count the app measured
  * is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
@@ -18,8 +20,7 @@ import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 // The index server (owner 2026-11-03: the Cloudflare index is deleted; no fallback, no backwards compatibility). Its address until a
 // real domain exists; the `releaseIndexUrl` setting overrides it, '' disconnects.
 export const RELEASE_INDEX_DEFAULT_URL = 'http://ebl2u8cobyrxce0fkvj11nss.13.140.153.84.sslip.io'
-// The built-in source waits at most this long before its fallback runs: ONE PIECE's id file is 4.5 MB (0.55 MB compressed), and
-// NARUTO Shippuuden's 2.5 MB file took 850 ms on the index's own line (index-deploy session, 2026-11-02).
+// How long one read of the index waits (a per-episode file, an existence check, a mirrors lookup) before it counts as an outage.
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
@@ -39,6 +40,9 @@ export function releaseIndexBase (url) {
   return /^https?:\/\/[^\s/]+/i.test(s) ? s : ''
 }
 
+/** The index's file of one episode. @param {string | number} id @param {string | number} ep */
+export const episodePath = (id, ep) => `/anime/anilist/${id}/${ep}.json`
+
 const keyOf = (target) => {
   const id = Number(target?.anilistId)
   const ep = Number(target?.nextEpisode)
@@ -52,7 +56,7 @@ const keyOf = (target) => {
 export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms) }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
-  /** @type {Map<string, Promise<void>>} by AniList id: the id file being read */
+  /** @type {Map<string, Promise<void>>} by `${id}:${ep}`: the episode file being read */
   const inFlight = new Map()
   /** @type {Map<string, number>} `${id}:${ep}` -> when the episode was asked for */
   const requested = new Map()
@@ -80,20 +84,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     queued.delete(`${id}:${n}`)
   }
 
-  /** Keep every episode an id file lists; the episode numbers kept. @param {string} id @param {any} body */
-  function storeIdFile (id, body) {
-    const kept = new Set()
-    for (const [n, e] of Object.entries(body?.episodes || {})) {
-      storeEpisode(id, n, e)
-      kept.add(n)
-    }
-    return kept
-  }
-
   /**
    * Ask the index server to judge an episode its file does not list (`POST /requests`, docs/coolify.md in the index repo):
    * - 200 `{ episode }`: the answer itself, kept at once;
-   * - 202 `{ queued, retryAfterSeconds, poll, queue }`: queued; `poll` (the id file for that episode) is read once after
+   * - 202 `{ queued, retryAfterSeconds, poll, queue }`: queued; `poll` (the episode's own file) is read once after
    *   `retryAfterSeconds` (5-300 s), and `queue` (position, wait) is kept for the screen;
    * - 503 `{ reasons }`: the server's publish guard refuses; not asked again before its `retry-after` (an hour);
    * - 429: too many requests (busy); not asked again before its `retry-after` or the usual gap, whichever is later.
@@ -121,8 +115,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         if (body?.queue) queued.set(key, body.queue)
         const seconds = Number(body?.retryAfterSeconds)
         const wait = Math.min(300, Math.max(5, Number.isFinite(seconds) ? seconds : 5))
-        const poll = typeof body?.poll === 'string' && body.poll.startsWith('/') ? body.poll : `/anime/anilist/${id}.json?episode=${ep}`
-        schedule(() => { pollEpisode(id, poll) }, wait * 1000)
+        // Only the per-episode file is read: a `poll` naming anything else (the old whole-show file) reads the episode's own path.
+        const poll = typeof body?.poll === 'string' && body.poll.split('?')[0] === episodePath(id, ep) ? body.poll : episodePath(id, ep)
+        schedule(() => { pollEpisode(id, ep, poll) }, wait * 1000)
         return
       }
       if (res.status === 503 || res.status === 429) {
@@ -139,12 +134,12 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   }
 
   /** Read a queued episode's `poll` file once; an episode still missing is asked again by the next search after the gap. */
-  async function pollEpisode (id, poll) {
+  async function pollEpisode (id, ep, poll) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
       const body = await getJson(poll, controller.signal)
-      if (body) storeIdFile(id, body)
+      if (body) storeEpisode(id, ep, body)
     } catch {
       // As above: the next search asks again.
     } finally {
@@ -160,23 +155,23 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     return res.json()
   }
 
-  /** An id's file (the index's per-id answer), or null when the index does not serve the id (404). @param {string} id @param {AbortSignal} signal */
-  const readIdFile = (id, signal) => getJson(`/anime/anilist/${id}.json`, signal)
+  /** The episode's file (the index's answer for one episode), or null when the index has not judged it (404). */
+  const readEpisodeFile = (id, ep, signal) => getJson(episodePath(id, ep), signal)
 
-  /** Read the target's id file, unless a fresh answer is in hand; never rejects. */
+  /** Read the target's episode file, unless a fresh answer is in hand; never rejects. */
   function prefetch (target) {
     const key = keyOf(target)
     if (!key || fresh(key)) return Promise.resolve()
     const [id, ep] = key.split(':')
-    if (inFlight.has(id)) return /** @type {Promise<void>} */ (inFlight.get(id))
+    if (inFlight.has(key)) return /** @type {Promise<void>} */ (inFlight.get(key))
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     const job = (async () => {
       try {
-        // null: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
-        const body = await readIdFile(id, controller.signal)
-        const listed = body ? storeIdFile(id, body).has(ep) : false
-        if (!listed) {
+        // null: the index has not judged this episode yet, an answer of no rows (not an outage); the episode is asked for.
+        const body = await readEpisodeFile(id, ep, controller.signal)
+        if (body) storeEpisode(id, ep, body)
+        else {
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
           failed.delete(key)
           requestEpisode(target, id, ep)
@@ -188,10 +183,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         failed.add(key)
       } finally {
         clearTimeout(timer)
-        inFlight.delete(id)
+        inFlight.delete(key)
       }
     })()
-    inFlight.set(id, job)
+    inFlight.set(key, job)
     return job
   }
 
@@ -317,7 +312,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     status (target) {
       const key = keyOf(target)
       if (key && fresh(key)) return 'ok'
-      if (key && inFlight.has(key.split(':')[0])) return 'pending'
+      if (key && inFlight.has(key)) return 'pending'
       return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),

@@ -53,17 +53,17 @@ try {
   })
 
   await ok('the index answered: its rows are the listing; the main process has no search to ask', async () => {
-    const calls = world({ '/anime/anilist/70.json': { status: 200, body: answerFile } })
+    const calls = world({ '/anime/anilist/70/5.json': { status: 200, body: answerFile.episodes[5] } })
     const got = await servedItems(T)
     assert.equal(got.via, 'index')
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.seeders, r.animetoshoListed, r.trusted]), [['f', 7, true, false]])
-    assert.deepEqual(calls.index.filter((c) => c !== 'GET /latest.json'), ['GET /anime/anilist/70.json'], 'only the index is asked')
+    assert.deepEqual(calls.index.filter((c) => c !== 'GET /latest.json'), ['GET /anime/anilist/70/5.json'], 'only the index is asked')
     assert.deepEqual([SEASONAL.searchNyaa, SEASONAL.searchAnimetosho], [undefined, undefined], 'no search channel on the bridge')
   })
 
   await ok('an index file row only Anime Tosho lists is a candidate: an Anime Tosho row, untrusted, no nyaa listing', async () => {
     const tosho = { btih: hex('7'), name: '[AT] Show - 05 (1080p)', size: 200, nyaa: null, atId: 712345, seeders: null, source: ['animetosho'] }
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [...answerFile.episodes[5].releases, tosho] } } } } })
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 2, releases: [...answerFile.episodes[5].releases, tosho] } } })
     const got = await servedItems(T)
     const row = got.items.find((r) => r.infoHash === hex('7'))
     assert.deepEqual([row.host, row.link, row.animetoshoListed, row.trusted, row.nyaaUrl, row.seeders],
@@ -74,7 +74,7 @@ try {
     const rel = (c, extra) => ({ btih: hex(c), name: `[G] Show - 05 (${c})`, size: 100, nyaa: c.charCodeAt(0), seeders: 1, source: ['nyaa', 'animetosho'], ...extra })
     const releases = [rel('1', { nyaaTrusted: true }), rel('2', { nyaaTrusted: false }), rel('3', { nyaaTrusted: null }), rel('4', {}),
       { ...rel('5', { nyaaTrusted: true }), nyaa: null, atId: 99 }]
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: releases.length, releases } } } } })
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: releases.length, releases } } })
     const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.trusted]), [['1', true], ['2', false], ['3', false], ['4', false], ['5', false]])
   })
@@ -85,7 +85,7 @@ try {
     const strayStale = { btih: hex('2'), name: '[J] Show - 05 (1080p)', size: 100, nyaa: 12, seeders: 40, source: ['nyaa'], stale: true }
     const stale = { btih: hex('3'), name: '[K] Show - 05 (1080p)', size: 300, nyaa: 13, seeders: 2, stale: true, lastSeenAt: '2026-10-12T04:00:00Z' }
     const nameOnly = { btih: hex('4'), name: '[L] Show - 05', size: 50, nyaa: 14 }
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [live, strayStale], possiblyInaccurate: [nameOnly, stale] } } } } })
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 2, releases: [live, strayStale], possiblyInaccurate: [nameOnly, stale] } } })
     const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'only the live row is a candidate')
     const staleRow = { lastSeenAt: '2026-10-12T04:00:00Z' }
@@ -101,7 +101,7 @@ try {
     // The served shape (index master src/live/answer-detail.mjs privateRow, under episodes[n].answer).
     const priv = { key: `private:${hex('6')}`, hash: hex('6'), title: '[Kametsu] Show - 05 (BD 1080p)', size: 900, trackerHosts: ['tracker.bakabt.me'], private: true }
     const noTracker = { key: `private:${hex('7')}`, hash: hex('7'), title: '[X] Show - 05', size: 1, trackerHosts: [], private: true }
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [live], answer: { privatelyAvailable: [priv, noTracker] } } } } } })
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 1, releases: [live], answer: { privatelyAvailable: [priv, noTracker] } } } })
     const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'never a candidate')
   })
@@ -112,7 +112,7 @@ try {
     const live = { btih: hex('1'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa'] }
     const post = { btih: null, name: '[G] Show - 05 (1080p) [NZB]', size: 120, source: ['amenzb'], nzb: { indexer: 'amenzb', id: 'abc123', guid: 'g' }, files: [{ name: 'a.mkv' }] }
     const bad = { btih: null, name: 'x', nzb: { indexer: 'amenzb', id: '../../etc' } }
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 3, releases: [live, post, bad] } } } } })
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 3, releases: [live, post, bad] } } })
     await servedItems(T)
     const rows = releaseIndexSearchRows(T)
     const nzbRow = rows.find((r) => r.kind === 'nzb')
@@ -134,7 +134,7 @@ try {
       assert.equal(servedNzbUrl({ indexer: inherited, id: 'abc' }, {}), '', `an indexer named like an Object method (${inherited}) gets no link`)
     }
     assert.deepEqual(nzbFetchAuth(servedNzbUrl({ indexer: 'nzbking', id: 'abc' }, { amenzbApiKey: 'k' }), { amenzbApiKey: 'k' }), {}, 'no key ever goes to these sites')
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 1, releases: [{ btih: null, name: '[G] Show - 05 [NZB]', size: 9, nzb: { indexer: 'nzbking', id: 'ab12' } }] } } } } })
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 1, releases: [{ btih: null, name: '[G] Show - 05 [NZB]', size: 9, nzb: { indexer: 'nzbking', id: 'ab12' } }] } } })
     await servedItems(T)
     const king = releaseIndexSearchRows(T).find((r) => r.kind === 'nzb')
     assert.deepEqual([king?.host, king?.nzb], ['nzbking', { indexer: 'nzbking', id: 'ab12' }], 'an NZBKing post is kept by identity like any served post')
@@ -158,8 +158,8 @@ try {
 
   await ok('the index count carries when it was measured (owner 2026-11-02: show an old count as old); an unknown count has no time', async () => {
     const rel = (c, extra) => ({ btih: hex(c), name: `[G] Show - 05 (${c})`, size: 100, nyaa: c.charCodeAt(0), source: ['nyaa', 'animetosho'], ...extra })
-    world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 5: { count: 2, releases: [
-      rel('1', { seeders: 7, scrapedAt: '2026-10-01T00:00:00Z' }), rel('2', { seeders: null, scrapedAt: '2026-10-01T00:00:00Z' })] } } } } })
+    const releases = [rel('1', { seeders: 7, scrapedAt: '2026-10-01T00:00:00Z' }), rel('2', { seeders: null, scrapedAt: '2026-10-01T00:00:00Z' })]
+    world({ '/anime/anilist/70/5.json': { status: 200, body: { count: 2, releases } } })
     const got = await servedItems(T)
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.seeders, r.seedersAt]), [['1', 7, '2026-10-01T00:00:00Z'], ['2', null, null]])
   })
@@ -192,7 +192,7 @@ try {
   })
 
   await ok('the index lacks the episode: it is asked to judge it (POST /requests); no rows now, and no search of the app\'s own', async () => {
-    const calls = world({ '/anime/anilist/70.json': { status: 200, body: { episodes: { 4: { count: 1, releases: answerFile.episodes[5].releases } } } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
+    const calls = world({ '/anime/anilist/70/4.json': { status: 200, body: { count: 1, releases: answerFile.episodes[5].releases } }, '/requests': { status: 202, body: { retryAfterSeconds: 90 } } })
     const got = await servedItems(T)
     await new Promise((resolve) => setTimeout(resolve, 0))
     assert.deepEqual([got.via, got.items.length], ['index', 0])
@@ -201,7 +201,7 @@ try {
   })
 
   await ok('the index unreachable: the status says outage and nothing is listed (the server\'s error, never a local search)', async () => {
-    world({ '/anime/anilist/70.json': 'throw' })
+    world({ '/anime/anilist/70/5.json': 'throw' })
     const got = await servedItems(T)
     assert.deepEqual([got.via, got.indexStatus, got.items.length], ['index', 'outage', 0])
   })
