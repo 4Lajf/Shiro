@@ -27,8 +27,8 @@
   const infoHash = data.infoHash
 
   function ratioType (ratio, progress) {
-    if ((Math.round(ratio * 100) / 100 <= 0 || progress < 1) && !data.incomplete) return 'Leeching'
-    else if (ratio < 0.5) return 'Leecher'
+    if ((Math.round(ratio * 100) / 100 <= 0 || progress < 1) && !data.incomplete) return 'Downloading'
+    else if (ratio < 0.5) return 'Low'
     else if (ratio < 1.0) return 'Fair'
     else if (ratio < 2.5) return 'Good'
     return 'Seeder'
@@ -575,7 +575,6 @@
       <span><span class='adv-label'>Ratio</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label'> {ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
       <span><span class='adv-label'>Up</span> {upLabel}</span>
       <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label'> ({data.totalSeeders || 0})</span>{/if}</span>
-      <span><span class='adv-label'>Leechers</span> {completed ? '—' : `${data.numLeechers || 0}`}{#if !completed}<span class='adv-label'> ({data.numPeers || 0})</span>{/if}</span>
     </div>
   {/if}
 </div>
