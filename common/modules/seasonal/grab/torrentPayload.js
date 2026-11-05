@@ -6,7 +6,7 @@
  * direct URL must be parsed and bound to that identity before staging.
  */
 import parseTorrent from 'parse-torrent'
-import { directTorrentMetadataUrls, isHttpTorrentMetadataUrl } from './torrentId.js'
+import { isHttpTorrentMetadataUrl } from './torrentId.js'
 
 const V1_INFO_HASH = /^[a-f0-9]{40}$/
 
@@ -17,8 +17,6 @@ export const TORRENT_METADATA_MAX_BYTES = 12 * 1024 * 1024
 /** Same bounded retry shape as the seasonal HTTP client: initial attempt plus two retries. */
 export const TORRENT_METADATA_HTTP_RETRIES = 2
 export const TORRENT_METADATA_RETRY_DELAY_MS = 400
-/** The main-process exact-hash index lookup is optional, but may not hold enqueue forever. */
-export const TORRENT_METADATA_INDEX_LOOKUP_TIMEOUT_MS = 8_000
 const MAX_MAGNET_LENGTH = 16 * 1024
 
 /**
@@ -53,21 +51,6 @@ function boundedPositiveInt (value, fallback, maximum) {
 /** @param {number} ms */
 function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-/** Race an optional IPC lookup against a local deadline without trusting it to cancel itself. */
-async function withDeadline (operation, timeoutMs, code) {
-  let timer
-  try {
-    return await Promise.race([
-      Promise.resolve().then(operation),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(codedError(`${code}:${timeoutMs}ms`, code)), timeoutMs)
-      })
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
 }
 
 /** @param {string} message @param {string} code */
@@ -183,52 +166,6 @@ function normalizedDirectMetadataUrls (value) {
     urls.push(url)
   }
   return urls
-}
-
-/**
- * Ask the main process for its exact-infohash AnimeTosho row, then retain URLs only from
- * rows which independently repeat the selected hash.  The index response is advisory: the
- * returned bytes still go through the same v1-hash validator as candidate-carried URLs.
- *
- * @param {string} expectedInfoHash
- * @param {{
- *   indexLookup?: (expectedInfoHash: string, opts: { timeoutMs: number }) => Promise<{ ok?: boolean, rows?: unknown[], reason?: unknown, error?: unknown }> | { ok?: boolean, rows?: unknown[], reason?: unknown, error?: unknown },
- *   indexLookupTimeoutMs?: number
- * }} deps
- */
-async function exactInfoHashIndexMetadataUrls (expectedInfoHash, deps) {
-  if (typeof deps.indexLookup !== 'function') {
-    return { status: 'skipped', urls: [], error: 'index_lookup_unavailable' }
-  }
-  const timeoutMs = boundedPositiveInt(
-    deps.indexLookupTimeoutMs,
-    TORRENT_METADATA_INDEX_LOOKUP_TIMEOUT_MS,
-    30_000
-  )
-  try {
-    const result = await withDeadline(
-      () => deps.indexLookup(expectedInfoHash, { timeoutMs }),
-      timeoutMs,
-      'torrent_metadata_index_timeout'
-    )
-    if (!result || result.ok === false) {
-      return {
-        status: 'unavailable',
-        urls: [],
-        error: compactError(result?.error || result?.reason || 'index_lookup_unavailable')
-      }
-    }
-    const matchingRows = (Array.isArray(result.rows) ? result.rows : [])
-      .filter((row) => normalizeTorrentInfoHash(row?.infoHash) === expectedInfoHash)
-    const urls = normalizedDirectMetadataUrls(matchingRows.flatMap((row) => directTorrentMetadataUrls(row)))
-    return {
-      status: urls.length ? 'matched' : 'unavailable',
-      urls,
-      error: urls.length ? null : (matchingRows.length ? 'index_hash_row_no_direct_metadata_url' : 'index_infohash_not_found')
-    }
-  } catch (error) {
-    return { status: 'unavailable', urls: [], error: compactError(error) }
-  }
 }
 
 /**
@@ -495,8 +432,6 @@ export async function validateAutoGrabStagePayload (payload, expectedInfoHash, d
  *   maxBytes?: number,
  *   retries?: number,
  *   retryDelayMs?: number,
- *   indexLookup?: (expectedInfoHash: string, opts: { timeoutMs: number }) => Promise<{ ok?: boolean, rows?: unknown[], reason?: unknown, error?: unknown }> | { ok?: boolean, rows?: unknown[], reason?: unknown, error?: unknown },
- *   indexLookupTimeoutMs?: number,
  *   sleepImpl?: (ms: number) => Promise<void> | void
  * }} [deps]
  * @returns {Promise<{
@@ -507,8 +442,7 @@ export async function validateAutoGrabStagePayload (payload, expectedInfoHash, d
  *   expectedInfoHash?: string | null,
  *   observedInfoHash?: string | null,
  *   parseError?: string,
- *   directAttempts?: Array<{ source: 'candidate_direct' | 'animetosho_exact_infohash', url: string, attempt: number, maxAttempts: number, status: number | null, bytes: number, error: string | null, retryDelayMs: number | null }>,
- *   indexLookup?: { status: string, urlCount: number, error: string | null }
+ *   directAttempts?: Array<{ source: 'candidate_direct', url: string, attempt: number, maxAttempts: number, status: number | null, bytes: number, error: string | null, retryDelayMs: number | null }>
  * }>}
  */
 export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInfoHash, deps = {}) {
@@ -530,7 +464,7 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
   // exhaust the direct, byte-verifiable routes first and use a magnet only as last resort.
   const directUrls = normalizedDirectMetadataUrls([id, ...(Array.isArray(deps.directUrls) ? deps.directUrls : [])])
   const isMagnet = /^magnet:/i.test(id)
-  if (isMagnet && !directUrls.length && typeof deps.indexLookup !== 'function') {
+  if (isMagnet && !directUrls.length) {
     const identity = await validateTorrentMagnetInfoHash(id, expected, { parseTorrentImpl: deps.parseTorrentImpl })
     if (identity.ok) {
       return {
@@ -557,13 +491,13 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
   const retryDelayMs = boundedPositiveInt(deps.retryDelayMs, TORRENT_METADATA_RETRY_DELAY_MS, 10_000)
   const sleepImpl = typeof deps.sleepImpl === 'function' ? deps.sleepImpl : sleep
   const validateImpl = deps.validateImpl || validateTorrentPayloadInfoHash
-  /** @type {Array<{ source: 'candidate_direct' | 'animetosho_exact_infohash', url: string, attempt: number, maxAttempts: number, status: number | null, bytes: number, error: string | null, retryDelayMs: number | null }>} */
+  /** @type {Array<{ source: 'candidate_direct', url: string, attempt: number, maxAttempts: number, status: number | null, bytes: number, error: string | null, retryDelayMs: number | null }>} */
   const directAttempts = []
   let lastFailure = null
 
   /**
    * @param {string[]} urls
-   * @param {'candidate_direct' | 'animetosho_exact_infohash'} source
+   * @param {'candidate_direct'} source
    */
   const tryDirectMetadataUrls = async (urls, source) => {
     if (urls.length && typeof fetchImpl !== 'function') {
@@ -650,23 +584,6 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
     return { ...direct, ...(directAttempts.length ? { directAttempts } : {}) }
   }
 
-  const index = await exactInfoHashIndexMetadataUrls(expected, deps)
-  const attemptedCandidateUrls = new Set(directUrls.map((url) => url.toLowerCase()))
-  const indexUrls = index.urls.filter((url) => !attemptedCandidateUrls.has(url.toLowerCase()))
-  const indexLookup = {
-    status: index.status,
-    urlCount: indexUrls.length,
-    error: index.error || null
-  }
-  const indexDirect = await tryDirectMetadataUrls(indexUrls, 'animetosho_exact_infohash')
-  if (indexDirect) {
-    return {
-      ...indexDirect,
-      ...(directAttempts.length ? { directAttempts } : {}),
-      indexLookup
-    }
-  }
-
   // A direct URL is merely one mirror of a selected info hash. Once every safe direct
   // validator has failed, use a freshly derived btih rather than passing the stale URL or an
   // indexer's unrelated magnet through to the worker.
@@ -680,11 +597,10 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
   if (fallbackIdentity.ok) {
     return {
       payload: fallbackMagnet,
-      kind: directUrls.length || index.status !== 'skipped' ? 'magnet_fallback' : 'magnet_expected_hash',
+      kind: directUrls.length ? 'magnet_fallback' : 'magnet_expected_hash',
       expectedInfoHash: fallbackIdentity.expectedInfoHash,
       observedInfoHash: fallbackIdentity.observedInfoHash,
-      ...(directAttempts.length ? { directAttempts } : {}),
-      ...(index.status !== 'skipped' ? { indexLookup } : {})
+      ...(directAttempts.length ? { directAttempts } : {})
     }
   }
   return {
@@ -695,7 +611,6 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
     expectedInfoHash: fallbackIdentity.expectedInfoHash || lastFailure?.expectedInfoHash || expected,
     observedInfoHash: fallbackIdentity.observedInfoHash || lastFailure?.observedInfoHash || null,
     ...(fallbackIdentity.parseError || lastFailure?.parseError ? { parseError: fallbackIdentity.parseError || lastFailure.parseError } : {}),
-    ...(directAttempts.length ? { directAttempts } : {}),
-    ...(index.status !== 'skipped' ? { indexLookup } : {})
+    ...(directAttempts.length ? { directAttempts } : {})
   }
 }

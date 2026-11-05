@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
-import { mergeSeederChecks, applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
+import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
 const hex = (c) => c.repeat(40)
 const T = { anilistId: 70, nextEpisode: 5 }
@@ -230,10 +230,8 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   for (const channel of ['nyaaExists', 'toshoHashRecord', 'toshoFind', 'toshoMirrors']) assert.doesNotMatch(ipc, new RegExp(`seasonal:${channel}`), `no ${channel} channel`)
 }
 
-// 6. The modal's counts: the user's own check or a shared one, the more recent wins; a listing's own count above zero stands.
+// 6. The modal's counts: the user's own check fills a row with no count; a listing's own count above zero stands.
 {
-  const merged = mergeSeederChecks({ [hex('a')]: { seeders: 3, at: 100 }, [hex('b')]: { seeders: 5, at: 300 } }, { [hex('a')]: { seeders: 9, at: 200 }, [hex('b')]: { seeders: 1, at: 250 } })
-  assert.deepEqual(merged, { [hex('a')]: { seeders: 9, at: 200 }, [hex('b')]: { seeders: 5, at: 300 } })
   const now = Date.now()
   const row = applySeederCheck({ infoHash: hex('a'), seeders: null }, { [hex('a')]: { seeders: 9, at: now } }, now)
   assert.deepEqual([row.seeders, row.seedersCheckedAt], [9, now])

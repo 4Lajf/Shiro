@@ -273,8 +273,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
         stageError: resolved.error,
         ...(Number.isFinite(resolved.bytes) ? { bytes: resolved.bytes } : {}),
         ...(resolved.parseError ? { parseError: resolved.parseError } : {}),
-        ...(Array.isArray(resolved.directAttempts) ? { directAttempts: resolved.directAttempts } : {}),
-        ...(resolved.indexLookup ? { indexLookup: resolved.indexLookup } : {})
+        ...(Array.isArray(resolved.directAttempts) ? { directAttempts: resolved.directAttempts } : {})
       }
       await SEASONAL.upsertGrab({
         anilistId: target.anilistId,

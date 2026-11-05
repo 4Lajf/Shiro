@@ -105,43 +105,6 @@ export function stripApiKey (url) {
   return text.replace(/([?&])apikey=[^&#]*(&?)/gi, (_, lead, tail) => (tail ? lead : '')).replace(/[?&]$/, '')
 }
 
-/**
- * The indexers the user set up: Usenet on and the indexer's key set (ameNZB needs one). Retired indexers are never listed.
- * @param {any} usenet
- * @returns {UsenetIndexerId[]}
- */
-export function configuredIndexers (usenet) {
-  if (!usenet?.enabled) return []
-  return USENET_INDEXER_IDS.filter((id) => !!indexerApiKey(usenet, id))
-}
-
-/**
- * The configured indexers a dead torrent's post may be asked of by its hash (`statesInfoHash`).
- * @param {any} usenet
- * @returns {UsenetIndexerId[]}
- */
-export function hashIndexers (usenet) {
-  return configuredIndexers(usenet).filter((id) => USENET_INDEXERS[id].statesInfoHash === true)
-}
-
-/**
- * An indexer's rows for one torrent hash (`info_hash=`), as NZB rows of that torrent. Only a row the indexer itself states that
- * hash for is kept (an indexer that ignores the parameter answers other posts instead). Trust is the torrent's own, never granted by
- * the indexer: a post of an untrusted listing is as untrusted as the listing.
- * @param {any[]} rows the indexer's mapped rows
- * @param {string} hash
- * @param {UsenetIndexerId} indexer
- * @param {any[]} [pool] the rows the torrent itself came in
- */
-export function indexerHashRows (rows, hash, indexer, pool = []) {
-  const want = String(hash || '').toLowerCase()
-  const torrent = (Array.isArray(pool) ? pool : [])
-    .find((row) => row?.kind !== 'nzb' && String(row?.infoHash || '').toLowerCase() === want)
-  return (Array.isArray(rows) ? rows : [])
-    .filter((row) => (row?.nzbUrl || row?.link) && String(row.infoHash || '').toLowerCase() === want)
-    .map((row) => ({ ...row, kind: 'nzb', host: indexer, infoHash: want, nzbUrl: row.nzbUrl || row.link, trusted: !!torrent?.trusted }))
-}
-
 /** The UTC day a use is counted on (the indexers reset at 00:00 UTC). @param {number} now */
 export function indexerUseDay (now) {
   return new Date(Number(now) || 0).toISOString().slice(0, 10)
