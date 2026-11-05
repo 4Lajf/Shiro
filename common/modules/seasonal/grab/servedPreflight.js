@@ -5,7 +5,8 @@
  * last walked the episode; its swarm may have died since. So the app scrapes the release's trackers itself first (the torrent
  * worker's scrape, under the tracker breaker, trackerHealth.js) and does not take a release that measures 0 seeders: the episode
  * is recorded and asked again on the next check, as a /rank pick with no seeders is. At the same time it asks the server whether
- * the upload is still on Nyaa (port audit G3, `releaseIndexClient` `existence`): a deleted upload is never taken.
+ * the upload is still on Nyaa (port audit G3, `releaseIndexClient` `existence`): a deleted upload is never taken. An answer that is
+ * not a confirmed 'deleted' (stale, unknown, an error) is taken: fail open (owner 2026-11-05, port audit 8 N3: "Yes, download anyway").
  *
  * Never a wait (owner 2026-11-01: "dont wait, dont wait on any source"): the scrape ends at the check's deadline, and a count the
  * app could not measure (a failed or timed-out scrape, a tracker the breaker skips, no worker) does not block the download.
@@ -58,7 +59,7 @@ export async function servedExistenceOf (hash, { existence }) {
 /**
  * Whether AutoGrab may take the served release now: its live seeders (above) and, asked at the same time, whether the server
  * says it is still on Nyaa (port audit G3: a deleted upload can be harmful and is never taken). Gone: not taken, asked again on
- * the next check. Unknown: taken (the same never-wait rule).
+ * the next check. Unknown or stale: taken (the same never-wait rule; owner 2026-11-05 "Yes, download anyway").
  * @param {{ item: any, scrape?: ((id: string, hashes: string[]) => Promise<any>) | null, existence?: ((btih: string) => Promise<any>) | null,
  *   deadlineMs?: number }} o
  * @returns {Promise<{ take: true, seeders: number | null, existence: 'present' | null } | { take: false, reason: string, detail: Record<string, any> }>}

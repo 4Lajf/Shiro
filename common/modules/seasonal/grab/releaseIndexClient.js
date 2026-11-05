@@ -326,8 +326,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     /**
      * The index's check of a release's nyaa listing (`GET /releases/{btih}/existence?maxAge=`): `{ nyaa, status: 'present' |
      * 'deleted' | null, checkedAt, stale? }`: the server rechecks Nyaa within the request; `stale: true` means it could not ask
-     * Nyaa, and the caller then asks Nyaa itself (fail closed). Null when the index does not serve
-     * the release or cannot be reached. Never rejects.
+     * Nyaa. Null when the index does not serve the release or cannot be reached. Never rejects. AutoGrab (servedPreflight.js) fails
+     * open: only a confirmed 'deleted' is not taken; stale, unknown or an error is taken (owner 2026-11-05, port audit 8 N3: "Yes,
+     * download anyway").
      * @param {string} btih @param {number} [maxAgeSeconds]
      */
     async existence (btih, maxAgeSeconds = 600) {

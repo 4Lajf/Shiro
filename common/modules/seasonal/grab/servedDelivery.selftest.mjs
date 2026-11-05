@@ -197,6 +197,16 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.deepEqual(await servedPreflight({ item, scrape: live, existence: async () => { throw new Error('down') } }), { take: true, seeders: 5, existence: null })
   assert.equal((await servedPreflight({ item, scrape: async () => [], existence: says({ status: 'deleted' }) })).reason, 'nyaa_deleted', 'gone wins over an unknown count')
   assert.equal(await servedExistenceOf('nope', { existence: says({ status: 'deleted' }) }), null, 'no hash, no question')
+  // Owner 2026-11-05 (port audit 8 N3): "Yes, download anyway". A stale answer, whatever it says, is taken: fail open; only a
+  // confirmed 'deleted' is refused.
+  for (const stale of [{ status: 'deleted', stale: true }, { status: 'present', stale: true }, { status: null, stale: true }]) {
+    assert.equal((await servedPreflight({ item, scrape: live, existence: says(stale) })).take, true, `stale is taken: ${JSON.stringify(stale)}`)
+  }
+  const client = readFileSync(new URL('./releaseIndexClient.js', import.meta.url), 'utf8')
+  const existenceDoc = client.slice(client.indexOf('The index\'s check of a release\'s nyaa listing'), client.indexOf('async existence ('))
+  assert.doesNotMatch(existenceDoc, /fail closed/, 'the existence doc no longer says fail closed')
+  assert.match(existenceDoc, /fails\s+\*?\s*open/)
+  assert.match(existenceDoc, /Yes,\s+\*?\s*download anyway/)
 }
 
 // AutoGrab: the served answer first, then POST /rank; no pick, walk or search of its own (scripts/no-local-ranking-selftest.mjs holds
