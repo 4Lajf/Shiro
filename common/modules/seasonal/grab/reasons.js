@@ -69,7 +69,7 @@ const REASONS = {
     summary: 'Releases name a different season.',
     steps: [
       'Seasons that share a name are the usual cause.',
-      'If a release really is this season, pick it in Fix the search → Find on Nyaa so AutoGrab learns the numbering.',
+      'If a release really is this season, set Episode numbering in Fix the search → Edit details so AutoGrab reads it right.',
       'Open debug to see the season each release names.'
     ]
   },
@@ -87,7 +87,7 @@ const REASONS = {
     summary: 'Release names point to other episode numbers.',
     steps: [
       'Check that your progress on this show is right.',
-      'If releases count episodes across seasons, pick one in Fix the search → Find on Nyaa so AutoGrab learns the numbering.',
+      'If releases count episodes across seasons, set Episode numbering to Absolute in Fix the search → Edit details.',
       'Open debug to see the episode number each release names.'
     ]
   },
@@ -129,7 +129,7 @@ const REASONS = {
     label: 'No release found',
     summary: 'No release of this episode was found.',
     steps: [
-      'Pick a release in Fix the search → Find on Nyaa so AutoGrab learns the title.',
+      'If releases use another name for the show, add it under Other names in Fix the search → Edit details.',
       'Hold Shift and choose Download best to see what the search found.',
       'Check that the episode is out from your groups.'
     ]
@@ -290,7 +290,7 @@ const REASONS = {
     steps: [
       'AutoGrab searched Nyaa by title instead.',
       'Retry later, once the episode is listed.',
-      'If Nyaa also failed, use Fix the search → Find on Nyaa to teach the release title.'
+      'If Nyaa also failed, add the name releases use under Other names in Fix the search → Edit details.'
     ]
   },
   no_match: {
@@ -299,9 +299,9 @@ const REASONS = {
     steps: [
       'Check the Possibly inaccurate tab in the search modal.',
       'Open debug to see why releases were turned down.',
-      'If names look unrelated, teach the right title in Fix the search → Find on Nyaa.',
+      'If names look unrelated, add the right name under Other names in Fix the search → Edit details.',
       'If most were the wrong group or untrusted, loosen Preferred Groups or Untrusted Downloads.',
-      'If most were the wrong episode, check your progress or teach the numbering via Find on Nyaa.'
+      'If most were the wrong episode, check your progress or set Episode numbering in Fix the search → Edit details.'
     ]
   },
   foreign_only: {
@@ -328,7 +328,7 @@ const REASONS = {
     summary: 'The group or episode could not be read from the release names.',
     steps: [
       'Open debug to see the release names.',
-      'Pick a release in Fix the search → Find on Nyaa, then retry.',
+      'If releases use another name for the show, add it under Other names in Fix the search → Edit details, then retry.',
       'Unusual pack or movie names may need a pick from the search modal.'
     ]
   },
