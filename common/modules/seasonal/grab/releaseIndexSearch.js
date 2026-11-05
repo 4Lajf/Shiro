@@ -15,6 +15,7 @@
  */
 
 import { ANIMETOSHO_SITE } from './animetoshoHosts.js'
+import { servedNzbIdentity } from './usenetIndexers.js'
 
 /** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, atId?: number | null, uploaded?: string | null }>) | null} */
 let source = null
@@ -79,10 +80,11 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
     if (row?.stale === true) continue
     // A Usenet post the index serves by identity (`nzb: { indexer, id }`, port audit 6 U9): no link and no key are served; the
     // fetch builds the indexer's own link with the user's key (usenetIndexers.js `servedNzbUrl`). Its torrent hash may be unknown.
-    const post = row?.nzb && typeof row.nzb === 'object' ? row.nzb : null
-    const postId = String(post?.id ?? '').trim()
-    const postIndexer = String(post?.indexer || '').trim().toLowerCase()
-    if (post && title && /^[\w.-]{1,128}$/.test(postId) && /^[\w.-]{1,40}$/.test(postIndexer)) {
+    // `{ indexer, id }` (port audit 8 N1): one of the served sites and its own id; the link is built at download, never served.
+    const post = servedNzbIdentity(row?.nzb)
+    const postId = post?.id || ''
+    const postIndexer = post?.indexer || ''
+    if (post && title) {
       const guid = `nzb:${postIndexer}:${postId}`
       if (out.some((prior) => prior.guid === guid)) continue
       const postSize = Number(row?.size)

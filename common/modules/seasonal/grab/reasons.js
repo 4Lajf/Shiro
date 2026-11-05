@@ -233,6 +233,16 @@ const REASONS = {
       'If it stays unavailable, open the search modal later and start a release yourself.'
     ]
   },
+  // The server picked a Usenet copy it does not name in a way the app can download (port audit 8 N1). Never swapped for a torrent;
+  // transient: the next check asks again.
+  usenet_unnamed: {
+    label: 'Usenet copy not ready, retrying next check',
+    summary: 'Shiru picked a Usenet copy it could not hand over yet, so AutoGrab took nothing this time.',
+    steps: [
+      'AutoGrab asks again on the next check.',
+      'Or open the search modal and start a release yourself.'
+    ]
+  },
   // The index server answered but was too busy to pick (POST /rank 429 / 504, port audit 8 N6): not an outage. Transient too.
   index_busy: {
     label: 'Release list busy, retrying next check',

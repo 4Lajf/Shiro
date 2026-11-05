@@ -20,6 +20,7 @@
  */
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
+import { servedNzbIdentity } from './usenetIndexers.js'
 
 const HEX40 = /^[0-9a-f]{40}$/
 
@@ -59,9 +60,12 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   let item = null
   let selectedFiles = []
   if (delivered.via === 'usenet') {
-    const nzb = answer.usenet?.delivered?.nzb
-    const guid = nzb?.indexer && nzb?.id != null ? `nzb:${String(nzb.indexer).toLowerCase()}:${String(nzb.id)}` : ''
-    item = guid ? list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null : null
+    // `{ indexer, id }` (port audit 8 N1); a post it does not name (the old 40-hex fingerprint) is not an answer the app can take.
+    const nzb = servedNzbIdentity(answer.usenet?.delivered?.nzb)
+    if (!nzb) return { decision: 'rank', reason: 'served_usenet_unnamed' }
+    const guid = `nzb:${nzb.indexer}:${nzb.id}`
+    const listed = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null
+    item = listed
     selectedFiles = (answer.usenet?.delivered?.nzbSelectedFiles || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
     const hash = String(delivered.hash || '').toLowerCase()
@@ -143,11 +147,24 @@ function rankRows (body) {
 export function itemOfRankRow (row) {
   const hash = String(row?.hash || '').toLowerCase()
   if (row?.kind === 'nzb') {
-    const indexer = String(row?.nzb?.indexer || '').toLowerCase()
-    const id = row?.nzb?.id != null ? String(row.nzb.id) : ''
-    return { title: String(row?.title || ''), kind: 'nzb', host: indexer, guid: indexer && id ? `nzb:${indexer}:${id}` : '', link: '', nzbUrl: '',
-      nzb: indexer && id ? { indexer, id } : null, infoHash: HEX40.test(hash) ? hash : '', size: Number(row?.size) > 0 ? Number(row.size) : '',
-      trusted: !!row?.trusted, remake: !!row?.remake, seeders: null, releaseIndex: true }
+    // The served post (port audit 8 N1): the site and its id; the link is built from them at download (`servedNzbUrl`), never the
+    // row's own `link` / `nzbUrl`.
+    const post = servedNzbIdentity(row?.nzb)
+    return {
+      title: String(row?.title || ''),
+      kind: 'nzb',
+      host: post?.indexer || '',
+      guid: post ? `nzb:${post.indexer}:${post.id}` : '',
+      link: '',
+      nzbUrl: '',
+      nzb: post,
+      infoHash: HEX40.test(hash) ? hash : '',
+      size: Number(row?.size) > 0 ? Number(row.size) : '',
+      trusted: !!row?.trusted,
+      remake: !!row?.remake,
+      seeders: null,
+      releaseIndex: true
+    }
   }
   const page = typeof row?.pageUrl === 'string' ? row.pageUrl : ''
   return { title: String(row?.title || ''), kind: 'torrent', infoHash: HEX40.test(hash) ? hash : '', link: String(row?.link || (HEX40.test(hash) ? `magnet:?xt=urn:btih:${hash}` : '')),
@@ -170,7 +187,12 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
   const sectionRows = rankRows(body)
   const hash = String(pick?.btih || '').toLowerCase()
   const usenet = pick?.via === 'usenet' || pick?.kind === 'nzb'
-  const nzbId = pick?.nzb?.indexer && pick?.nzb?.id != null ? { indexer: String(pick.nzb.indexer).toLowerCase(), id: String(pick.nzb.id) } : null
+  const nzbId = servedNzbIdentity(pick?.nzb)
+  // A Usenet pick the app cannot name (no post id, or a bare fingerprint) is never taken as a torrent: its `btih` may be the dead
+  // torrent it replaced (port audit 8 N1). Recorded and asked again on the next check.
+  if (usenet && !nzbId && (HEX40.test(hash) || pick?.nzb)) {
+    return { decision: 'refuse', reason: 'usenet_unnamed', detail: { cause: 'ranked_usenet_unnamed', ranked: true, transient: true } }
+  }
   if (!HEX40.test(hash) && !(usenet && nzbId)) {
     // The server's pipeline delivered nothing with these preferences: its reason stands (Shiru's code).
     return { decision: 'refuse', reason: pick?.reason || 'no_match', detail: { cause: pick?.reason ?? null, ranked: true } }
@@ -180,9 +202,10 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
   let row = null
   if (usenet && nzbId) {
     const guid = `nzb:${nzbId.indexer}:${nzbId.id}`
-    row = sectionRows.find((r) => r?.kind === 'nzb' && String(r?.nzb?.indexer || '').toLowerCase() === nzbId.indexer && String(r?.nzb?.id ?? '') === nzbId.id) || null
-    item = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || (row ? itemOfRankRow(row) : null)
-    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, hash, size: pick.size })
+    row = sectionRows.find((r) => { const post = r?.kind === 'nzb' ? servedNzbIdentity(r?.nzb) : null; return !!post && post.indexer === nzbId.indexer && post.id === nzbId.id }) || null
+    const listed = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null
+    item = listed || (row ? itemOfRankRow(row) : null)
+    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, size: pick.size })
     selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
     // Owner 2026-11-03: a release only a private tracker has is never auto-downloaded.

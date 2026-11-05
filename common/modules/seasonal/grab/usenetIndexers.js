@@ -428,8 +428,48 @@ export function keyedNzbUrl (url, apikey, spec) {
  */
 export const KEYLESS_NZB_SITES = Object.freeze({
   nzbking: (/** @type {string} */ id) => (/^[A-Za-z0-9]{1,64}$/.test(id) ? `https://www.nzbking.com/nzb:${id}/` : ''),
-  nzbindex: (/** @type {string} */ id) => (/^[A-Za-z0-9-]{1,64}$/.test(id) ? `https://nzbindex.com/api/download/${id}.nzb` : '')
+  nzbindex: (/** @type {string} */ id) => (/^[A-Za-z0-9-]{1,64}$/.test(id) ? `https://nzbindex.com/api/download/${id}.nzb` : ''),
+  // Anime Tosho's own NZB of a release: its live id, a number (index src/live/at-live.mjs `/nzb/<id>`).
+  animetosho: (/** @type {string} */ id) => (/^[0-9]{1,12}$/.test(id) ? `${ANIMETOSHO_NZB_BASE}/nzb/${id}` : ''),
+  // binsearch's "Create NZB" for a post's collections: its id is the collection ids, comma-joined (index src/live/binsearch.mjs).
+  binsearch: (/** @type {string} */ id) => {
+    const ids = id.split(',')
+    return ids.length <= BINSEARCH_MAX_COLLECTIONS && ids.every((one) => BINSEARCH_COLLECTION_ID.test(one))
+      ? `https://binsearch.info/nzb?${ids.map((one) => `${one}=on`).join('&')}`
+      : ''
+  }
 })
+
+/** Anime Tosho's NZB host (index-deploy, port audit 8 N1; index at-store.mjs serves its pages on .net). */
+export const ANIMETOSHO_NZB_BASE = 'https://animetosho.net'
+/** One binsearch collection id, and how many one post may join (index-deploy, port audit 8 N1). */
+const BINSEARCH_COLLECTION_ID = /^[A-Za-z0-9_-]{1,64}$/
+const BINSEARCH_MAX_COLLECTIONS = 200
+/** An ameNZB post id, and a user's own Newznab indexer's (the `t=get` id). */
+const NEWZNAB_POST_ID = /^[\w.-]{1,128}$/
+
+/**
+ * The sites the release index names a Usenet post by (port audit 8 N1, agreed by UI main with index-deploy): `{ indexer, id }` on the
+ * served answer's `usenet.delivered.nzb`, its rows' `nzb` and every /rank row, the indexer always one of these keys, never a hostname.
+ */
+export const SERVED_NZB_INDEXERS = Object.freeze(['animetosho', 'amenzb', 'nzbking', 'nzbindex', 'binsearch'])
+
+/**
+ * A served Usenet post the app can download: `{ indexer, id }` with the indexer one of `SERVED_NZB_INDEXERS` and the id that site's
+ * own shape (the builders above; ameNZB's `t=get` id). The app builds every link itself (`servedNzbUrl`); a served `nzbUrl` is never
+ * used. Null for anything else: a hostname, an odd id, or the old 40-hex fingerprint (not deliverable: recorded and asked again).
+ * @param {unknown} nzb
+ * @returns {{ indexer: string, id: string } | null}
+ */
+export function servedNzbIdentity (nzb) {
+  if (!nzb || typeof nzb !== 'object') return null
+  const post = /** @type {any} */ (nzb)
+  const indexer = typeof post.indexer === 'string' ? post.indexer.trim().toLowerCase() : ''
+  const id = typeof post.id === 'string' || typeof post.id === 'number' ? String(post.id).trim() : ''
+  if (!SERVED_NZB_INDEXERS.includes(indexer) || !id) return null
+  const shaped = indexer === 'amenzb' ? NEWZNAB_POST_ID.test(id) : !!(Object.hasOwn(KEYLESS_NZB_SITES, indexer) && KEYLESS_NZB_SITES[indexer](id))
+  return shaped ? { indexer, id } : null
+}
 
 /**
  * The download link of an NZB the release index names by identity (`{ indexer, id }`; the index serves no link and no key): that
@@ -441,10 +481,12 @@ export const KEYLESS_NZB_SITES = Object.freeze({
  */
 export function servedNzbUrl (nzb, usenet) {
   const id = String(nzb?.id ?? '').trim()
-  if (!/^[\w.-]{1,128}$/.test(id)) return ''
   const indexer = String(nzb?.indexer || '').trim().toLowerCase()
-  // Own keys only: a served indexer named like an Object method ('constructor', 'toString') is no keyless site.
+  // Own keys only: a served indexer named like an Object method ('constructor', 'toString') is no keyless site. Each site checks
+  // its own id shape (port audit 8 N1).
   if (Object.hasOwn(KEYLESS_NZB_SITES, indexer)) return KEYLESS_NZB_SITES[indexer](id)
+  if (!NEWZNAB_POST_ID.test(id)) return ''
+  // ameNZB keeps the user's key path: a keyed `t=get`, the key added for that host only (`nzbFetchAuth`).
   if (indexer === 'amenzb') return indexerApiKey(usenet, 'amenzb') ? `${AMENZB_BASE}/api?t=get&id=${encodeURIComponent(id)}` : ''
   const spec = userIndexers(usenet).find((own) => own.id === indexer || own.host === indexer)
   return spec ? `${spec.base}/api?t=get&id=${encodeURIComponent(id)}` : ''

@@ -7,6 +7,8 @@ import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow } from './servedDel
 import { takenLineOf } from './releaseLine.js'
 import { servedPreflight, liveSeedersOf, servedExistenceOf } from './servedPreflight.js'
 import { TRACKER_CHECK_DEADLINE_MS } from './trackerHealth.js'
+import { servedNzbIdentity, servedNzbUrl, KEYLESS_NZB_SITES, SERVED_NZB_INDEXERS } from './usenetIndexers.js'
+import { reasonInfo } from './reasons.js'
 
 const hex = (c) => c.repeat(40)
 const row = (c, title, extra = {}) => ({ infoHash: hex(c), title, kind: 'torrent', link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`, ...extra })
@@ -210,6 +212,74 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   }
   const enqueue = readFileSync(new URL('./enqueue.js', import.meta.url), 'utf8')
   assert.match(enqueue, /fileIndexHints: servedFileIndexHints\(served\.selectedFiles\)/, 'the served proven files are the worker\'s file hints')
+}
+
+// A served Usenet delivery (port audit 8 N1; shape agreed by UI main with index-deploy: `{ indexer, id }`, the indexer one of five
+// sites, never a hostname). The app builds every link itself from the site and its id; a served `nzbUrl` is never used. The old
+// 40-hex fingerprint is not deliverable, and a Usenet pick the app cannot name is never swapped for the torrent it replaced.
+{
+  assert.deepEqual([...SERVED_NZB_INDEXERS], ['animetosho', 'amenzb', 'nzbking', 'nzbindex', 'binsearch'])
+  // Each site's builder, with its own id check (the generic check lives in each).
+  const url = (indexer, id, usenet = {}) => servedNzbUrl({ indexer, id }, usenet)
+  assert.equal(url('animetosho', '123456'), 'https://animetosho.net/nzb/123456')
+  assert.equal(url('binsearch', 'abc123,DEF-456'), 'https://binsearch.info/nzb?abc123=on&DEF-456=on')
+  assert.equal(url('nzbking', 'x1'), 'https://www.nzbking.com/nzb:x1/')
+  assert.equal(url('nzbindex', 'a-1'), 'https://nzbindex.com/api/download/a-1.nzb')
+  assert.equal(url('amenzb', 'abc'), '', 'ameNZB without the user\'s key: no link')
+  assert.equal(url('amenzb', 'abc', { amenzbApiKey: 'k' }), 'https://amenzb.moe/api?t=get&id=abc', 'ameNZB keeps its keyed t=get path (the key added by the fetch)')
+  for (const [indexer, id] of [['animetosho', 'abc'], ['animetosho', '12.5'], ['binsearch', 'a b'], ['binsearch', 'a,,b'], ['binsearch', 'x&y=1'],
+    ['nzbking', 'a/b'], ['nzbindex', 'a b'], ['amenzb', 'a b'], ['constructor', '1'], ['toString', '1']]) {
+    assert.equal(url(indexer, id), '', `${indexer} ${id}`)
+  }
+  assert.equal(KEYLESS_NZB_SITES.binsearch(Array.from({ length: 201 }, (_, i) => `c${i}`).join(',')), '', 'too many collections')
+  // The identity: one of the five sites with its own id shape; a hostname, an odd id or the fingerprint names nothing.
+  assert.deepEqual(servedNzbIdentity({ indexer: 'binsearch', id: 'abc,def', nzbUrl: 'https://evil.example/x.nzb' }), { indexer: 'binsearch', id: 'abc,def' }, 'the wire link is dropped')
+  assert.deepEqual(servedNzbIdentity({ indexer: 'animetosho', id: 42 }), { indexer: 'animetosho', id: '42' })
+  for (const unnamed of [hex('f'), null, { indexer: 'amenzb' }, { id: 'abc' }, { indexer: 'amenzb.moe', id: 'abc' }, { indexer: 'nzbking.com', id: 'x1' },
+    { indexer: 'animetosho', id: 'abc' }, { indexer: 'binsearch', id: 'a b' }, { indexer: 'newznab', id: '1' }]) {
+    assert.equal(servedNzbIdentity(unnamed), null, JSON.stringify(unnamed))
+  }
+
+  // The served answer: a named post finds its row (no wire link kept); the fingerprint goes to /rank.
+  const nzbRow = { kind: 'nzb', guid: 'nzb:binsearch:abc,def', title: '[G] Show - 05 [NZB]', nzb: { indexer: 'binsearch', id: 'abc,def' }, infoHash: '', nzbUrl: '' }
+  const served = (nzb) => ({
+    ...answer,
+    kind: 'nzb',
+    delivered: { hash: null, via: 'usenet' },
+    selectedFiles: [],
+    usenet: { delivered: { nzb, nzbSelectedFiles: ['Show - 05.mkv'] } }
+  })
+  const got = servedDeliveryFor({ answer: served({ indexer: 'binsearch', id: 'abc,def', nzbUrl: 'https://evil.example/x.nzb' }), rows: [...rows, nzbRow] })
+  assert.equal(got.decision, 'take')
+  assert.deepEqual([got.item, got.item.nzbUrl], [nzbRow, ''])
+  assert.deepEqual(servedDeliveryFor({ answer: served(hex('f')), rows: [...rows, nzbRow] }), { decision: 'rank', reason: 'served_usenet_unnamed' })
+  assert.deepEqual(servedDeliveryFor({ answer: served({ indexer: 'amenzb.moe', id: 'abc' }), rows: [...rows, nzbRow] }).reason, 'served_usenet_unnamed')
+
+  // /rank: a Usenet pick whose btih is the dead torrent it replaced and whose post is the fingerprint or a hostname: refused, retried,
+  // never the torrent.
+  const body = (pick, usenet = []) => ({ pick, sections: { recommended: [], usenet, private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] } })
+  for (const nzb of [hex('f'), { indexer: 'amenzb.moe', id: 'q9' }, undefined]) {
+    const dead = rankedDeliveryFor({ body: body({ btih: hex('a'), via: 'usenet', kind: 'nzb', nzb, name: '[G] Show - 05 [NZB]' }), answer, rows })
+    assert.deepEqual([dead.decision, dead.reason, dead.detail?.transient, dead.item], ['refuse', 'usenet_unnamed', true, undefined], JSON.stringify(nzb))
+  }
+  // Named, listed only in /rank's own Usenet section: taken as that post, its link built by the app (the row's own is ignored).
+  const rankNzb = {
+    key: 'nzb:animetosho:777',
+    kind: 'nzb',
+    title: '[G] Show - 05 [NZB]',
+    nzb: { indexer: 'animetosho', id: '777' },
+    hash: hex('a'),
+    size: 9,
+    nzbUrl: 'https://evil.example/777.nzb',
+    link: 'https://evil.example/777.nzb'
+  }
+  const named = rankedDeliveryFor({ body: body({ btih: hex('a'), via: 'usenet', kind: 'nzb', nzb: { indexer: 'animetosho', id: '777' } }, [rankNzb]), answer, rows })
+  assert.equal(named.decision, 'take')
+  assert.deepEqual([named.item.kind, named.item.guid, named.item.nzbUrl, named.item.link, named.item.nzb], ['nzb', 'nzb:animetosho:777', '', '', { indexer: 'animetosho', id: '777' }])
+  assert.equal(servedNzbUrl(named.item.nzb, {}), 'https://animetosho.net/nzb/777')
+  assert.equal(itemOfRankRow({ kind: 'nzb', title: 'T', nzb: { indexer: 'nzbking.com', id: '7' } }).nzb, null, 'a hostname indexer names no post')
+  // And the reason the poster shows is plain words.
+  assert.equal(reasonInfo('usenet_unnamed').label, 'Usenet copy not ready, retrying next check')
 }
 
 console.log('servedDelivery selftest: ok')
