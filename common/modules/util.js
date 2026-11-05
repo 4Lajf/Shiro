@@ -710,8 +710,6 @@ export const defaults = {
   toasts: 'All',
   closeAction: 'Prompt',
   offlineSync: true,
-  /** Serve metadata from Kitsu / MyAnimeList / ani.zip while AniList is unreachable. */
-  fallbackMetadata: true,
   queryComplexity: 'Complex',
   showLabels: true,
   expandingSidebar: false,

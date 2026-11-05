@@ -146,12 +146,6 @@
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Backup Metadata' description='Load show details from other sites when AniList is down. Some titles may be missing.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='fallback-metadata' bind:checked={settings.fallbackMetadata} />
-    <label for='fallback-metadata'>{settings.fallbackMetadata ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
 <SettingCard title='Query Complexity' description="Complex loads slower but is less likely to hit AniList's limits.">
   <div>
     <select class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
