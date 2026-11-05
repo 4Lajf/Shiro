@@ -87,6 +87,36 @@ try {
     assert.match(tab, /<SettingCard title='RSS Feed' description='Notify about new RSS entries/)
   })
 
+  await ok('the server\'s row shows only while the Shiru source is on and its feed has an episode; otherwise no row, no header', async () => {
+    const { releaseFeedShown, releaseFeedVisible, refreshReleaseFeedShown } = await import('../common/modules/releaseFeedShown.js')
+    const { createLeadStore, eventLead } = await import('../common/modules/seasonal/grab/releaseIndexEvents.js')
+    const { settings } = await import('@/modules/settings.js')
+    const store = createLeadStore({ now: () => 1000 })
+    store.add(eventLead({ anilistId: 1, episode: 3, release: { btih: 'a'.repeat(40), name: '[G] Show - 03', nyaa: 5, uploaded: '2026-11-05T10:00:00Z' } }))
+    const leads = store.recent()
+    const on = { extensionsNew: {} }
+    const off = { extensionsNew: { shiru: { enabled: false } } }
+    assert.equal(releaseFeedShown(on, leads), true, 'source on, an episode in the feed: shown')
+    assert.equal(releaseFeedShown(off, leads), false, 'Shiru source off: hidden, whatever the feed holds')
+    assert.equal(releaseFeedShown(on, []), false, 'an empty feed: hidden (no empty header)')
+    settings.value = { ...settings.value, ...on }
+    refreshReleaseFeedShown(leads)
+    assert.equal(releaseFeedVisible.value, true, 'the row store: shown with the source on and an episode')
+    settings.value = { ...settings.value, ...off }
+    assert.equal(releaseFeedVisible.value, false, 'turning the switch off hides it at once')
+    refreshReleaseFeedShown(leads)
+    assert.equal(releaseFeedVisible.value, false, 'and the feed refresh keeps it hidden while the switch is off')
+    settings.value = { ...settings.value, ...on }
+    refreshReleaseFeedShown(leads)
+    assert.equal(releaseFeedVisible.value, true, 'back on: shown again')
+    const feed = source('common/modules/releaseFeed.js')
+    assert.match(feed, /component: ReleaseFeedSection/, 'the section is drawn through the gate')
+    assert.match(source('common/routes/home/components/ReleaseFeedSection.svelte'), /\{#if \$releaseFeedVisible\}\s*<HomeSection /)
+    assert.match(source('common/routes/home/HomePage.svelte'), /<svelte:component this=\{section\.component \|\| HomeSection\}/)
+    const rss = source('common/modules/rss.js')
+    assert.doesNotMatch(rss, /releaseIndex|shiruSource|releaseFeed/, 'the user\'s RSS rows never touch the index server or the switch')
+  })
+
   console.log(`rss-feeds-selftest: ${passed} passed`)
 } catch (error) {
   console.error(error)

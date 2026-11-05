@@ -9,16 +9,14 @@
 import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
-import { releaseIndexEventStore } from '@/modules/seasonal/grab/releaseIndexClient.js'
 import { feedEpisodes } from '@/modules/seasonal/grab/releaseIndexEvents.js'
+import { currentLeads, refreshReleaseFeedShown } from '@/modules/releaseFeedShown.js'
+import ReleaseFeedSection from '@/routes/home/components/ReleaseFeedSection.svelte'
 import Debug from 'debug'
 const debug = Debug('ui:release-feed')
 
 /** Not "New Releases": that is the name a user's RSS feed gets by default (Settings → Interface → RSS Feeds → Add Feed). */
 export const RELEASE_FEED_TITLE = 'New on Shiru'
-
-/** The leads the index's events brought so far, or none when nothing is connected. */
-const currentLeads = () => releaseIndexEventStore()?.recent?.() || []
 
 /** A version of the feed: changes whenever a new episode arrives (the section's refresh compares it). */
 export function releaseFeedVersion () {
@@ -58,7 +56,8 @@ export function getReleaseFeed (page, perPage, setHasNext = () => {}) {
 
 /**
  * The home section (sections.js `createSections`). The feed fills from the index's latest.json (read every few minutes); the row is
- * redrawn only when a new episode arrived.
+ * redrawn only when a new episode arrived. Home draws it through ReleaseFeedSection.svelte, which hides it while the Shiru source is
+ * off or the feed is empty (releaseFeedShown.js).
  * @param {import('simple-store-svelte').Writable<boolean>} hasNextPage sections.js's paging flag
  */
 export function releaseFeedSection (hasNextPage) {
@@ -69,10 +68,13 @@ export function releaseFeedSection (hasNextPage) {
     load: (page = 1, perPage = 12) => getReleaseFeed(page, perPage, (more) => { hasNextPage.value = more }),
     preview: writable(getReleaseFeed(1, 12)),
     variables: { disableSearch: true },
-    isRSS: true
+    isRSS: true,
+    component: ReleaseFeedSection
   }
+  refreshReleaseFeedShown()
   let version = releaseFeedVersion()
   section.interval = setInterval(() => {
+    refreshReleaseFeedShown()
     const next = releaseFeedVersion()
     if (next === version) return
     version = next
