@@ -146,7 +146,8 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs,
     })
     /** @type {Map<number, any>} */
     const hydrated = new Map()
-    if (needHydrate.length && Helper.isAniAuth()) {
+    // AniList ids for either sign-in: a MyAnimeList row reaches here as its AniList entry (listTargets.js).
+    if (needHydrate.length) {
       const ids = needHydrate.map(({ media }) => media.id).filter(Boolean)
       if (ids.length) {
         const res = await anilistClient.searchAllIDS({ id: [...new Set(ids)], page: 1, perPage: 50 })

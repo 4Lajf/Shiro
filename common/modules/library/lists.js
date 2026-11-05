@@ -147,5 +147,24 @@ export async function loadLibraryLists () {
   const { default: Helper } = await import('@/modules/providers/helper.js')
   const res = await Helper.userLists({})
   Helper.requireUserListBuckets(res)
-  return flattenUserLists(res)
+  const lists = flattenUserLists(res)
+  return res?.data?.MediaList ? aniListLibraryLists(lists) : lists
+}
+
+/**
+ * A MyAnimeList library as AniList media: the cards' menus, the torrent modal (POST /rank) and the disk map key a show by its
+ * AniList id, and a MAL node's `id` is a MyAnimeList id. Each node becomes the AniList entry whose `idMal` is its id
+ * (malAniListIds.js), carrying the node's MAL progress, status and score; a node with no AniList entry is left out, never shown
+ * with its MAL id in the AniList id's place.
+ * @param {Record<string, any[]>} lists `flattenUserLists` of a MyAnimeList response
+ * @param {{ client?: { searchIDS: (variables: any) => any } }} [o]
+ * @returns {Promise<Record<string, any[]>>}
+ */
+export async function aniListLibraryLists (lists, o = {}) {
+  const { aniListMediaByMalId } = await import('@/modules/providers/malAniListIds.js')
+  const byMal = await aniListMediaByMalId(Object.values(lists).flat().map((node) => node?.id), o)
+  return Object.fromEntries(Object.entries(lists).map(([status, nodes]) => [status, nodes.flatMap((node) => {
+    const media = byMal.get(Number(node?.id))
+    return media ? [{ ...media, mediaListEntry: { ...(media.mediaListEntry || {}), ...node.mediaListEntry } }] : []
+  })]))
 }
