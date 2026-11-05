@@ -114,7 +114,11 @@ relations {
         native,
         userPreferred
       },
-      synonyms
+      synonyms,
+      trailer {
+        id,
+        site
+      }
     }
   }
 }`

@@ -49,15 +49,64 @@ export function youtubeIdOf (url) {
   }
 }
 
+/** An opening/ending marker in a music entry's title: "OP", "ED 2", "Opening Theme", "(Ending)". "OP"/"ED" only in capitals ("Ed"). */
+const MUSIC_TYPE = /[\s:\-–(\[]*\b(OP|ED|[Oo]pening|[Ee]nding|OPENING|ENDING)(?:\s+(?:[Tt]heme|[Ss]ong|[Mm]ovie|[Aa]nimation))?(?:\s*(\d{1,2}))?\b[\s)\]]*/
+
+/**
+ * A music entry's menu label (owner 2026-11-05): its title, led by "OP"/"ED" (and the number) when the title says which it is; the
+ * marker is not repeated inside the title.
+ * @param {string} title
+ */
+export function musicVideoLabel (title) {
+  const text = String(title || '').trim()
+  const m = MUSIC_TYPE.exec(text)
+  if (!m) return text || 'Music video'
+  const type = `${/^o/i.test(m[1]) ? 'OP' : 'ED'}${m[2] ? ` ${Number(m[2])}` : ''}`
+  const rest = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/^[\s:\-–]+|[\s:\-–]+$/g, '').trim()
+  return rest ? `${type} · ${rest}` : type
+}
+
+/** @param {any} node */
+const startKey = (node) => {
+  const d = node?.startDate
+  return d?.year ? d.year * 10_000 + (d.month || 0) * 100 + (d.day || 0) : Infinity
+}
+
+/**
+ * The show's related MUSIC entries (its openings, endings and music videos) as videos (owner 2026-11-05: "music is actually on the
+ * anime page in the trailers section"). AniList keeps a music entry's video as that entry's own `trailer`, so a related MUSIC entry
+ * with a YouTube trailer is one video, in release order; one with no YouTube trailer has nothing to play and is left out. These are
+ * videos only: a MUSIC entry is never a release-search target (`episodePickerChoices`, AutoGrab's queue and the searches skip it).
+ * @param {any} relations an AniList media's `relations` ({ edges: [{ relationType, node }] })
+ * @param {{ titleOf?: (node: any) => string, hideAdult?: boolean, hideHentai?: boolean }} [o]
+ * @returns {Array<{ label: string, youtubeId: string, mediaId: number }>}
+ */
+export function musicVideos (relations, { titleOf, hideAdult = false, hideHentai = false } = {}) {
+  const nameOf = titleOf || ((node) => node?.title?.userPreferred || node?.title?.english || node?.title?.romaji || node?.title?.native || '')
+  const nodes = []
+  for (const edge of Array.isArray(relations?.edges) ? relations.edges : []) {
+    const node = edge?.node
+    if (!node || node.format !== 'MUSIC' || (node.type && node.type !== 'ANIME')) continue
+    if ((hideAdult && node.isAdult) || (hideHentai && node.genres?.includes('Hentai'))) continue
+    if (node.trailer?.site !== 'youtube' || !YOUTUBE_ID.test(String(node.trailer.id || ''))) continue
+    if (nodes.some((n) => n.id === node.id)) continue
+    nodes.push(node)
+  }
+  return nodes.sort((a, b) => startKey(a) - startKey(b))
+    .map((node) => ({ label: musicVideoLabel(nameOf(node)), youtubeId: node.trailer.id, mediaId: node.id }))
+}
+
 /**
  * Every video the info page can switch between, in order: AniList's trailer, MAL's trailers (one entry per video, a video AniList
- * already gave is not repeated), then the official streams: a YouTube stream plays in the page, any other opens in the browser.
- * @param {any} media an AniList media (`trailer`, `externalLinks`)
+ * already gave is not repeated), the related MUSIC entries' videos (`musicVideos`), then the official streams: a YouTube stream plays
+ * in the page, any other opens in the browser.
+ * @param {any} media an AniList media (`trailer`, `externalLinks`, `relations`)
  * @param {Array<{ id: string, title: string }>} [malTrailers]
- * @returns {Array<{ key: string, label: string, youtubeId?: string, url?: string, source: 'anilist' | 'mal' | 'stream' }>}
+ * @param {Parameters<typeof musicVideos>[1]} [musicOptions]
+ * @returns {Array<{ key: string, label: string, youtubeId?: string, url?: string, mediaId?: number, source: 'anilist' | 'mal' | 'music' | 'stream' }>}
  */
-export function showVideoSources (media, malTrailers = []) {
-  /** @type {Array<{ key: string, label: string, youtubeId?: string, url?: string, source: 'anilist' | 'mal' | 'stream' }>} */
+export function showVideoSources (media, malTrailers = [], musicOptions = {}) {
+  /** @type {Array<{ key: string, label: string, youtubeId?: string, url?: string, mediaId?: number, source: 'anilist' | 'mal' | 'music' | 'stream' }>} */
   const out = []
   const seen = new Set()
   const add = (entry) => {
@@ -71,6 +120,7 @@ export function showVideoSources (media, malTrailers = []) {
   for (const video of Array.isArray(malTrailers) ? malTrailers : []) {
     if (YOUTUBE_ID.test(String(video?.id || ''))) add({ label: String(video.title || 'Trailer'), youtubeId: video.id, source: 'mal' })
   }
+  for (const video of musicVideos(media?.relations, musicOptions)) add({ ...video, source: 'music' })
   for (const link of Array.isArray(media?.externalLinks) ? media.externalLinks : []) {
     if (link?.type !== 'STREAMING' || !/^https?:\/\//i.test(String(link?.url || ''))) continue
     const youtubeId = youtubeIdOf(link.url)

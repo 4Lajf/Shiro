@@ -9,26 +9,36 @@
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
   import { showVideoSources } from '@/modules/anime/showVideos.js'
+  import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
 
-  // The info page's one video area (owner 2026-11-03): AniList's trailer, MyAnimeList's trailers and the official streams, with a
-  // switcher between them. A YouTube video plays here; any other stream opens in the browser.
+  // The info page's one video area (owner 2026-11-03): AniList's trailer, MyAnimeList's trailers, the related music entries' videos
+  // (owner 2026-11-05) and the official streams, with a switcher between them. A YouTube video plays here; any other stream opens in
+  // the browser.
   export let staticMedia
 
   /** @type {Array<{ id: string, title: string }>} */
   let malTrailers = []
-  /** AniList's trailer and links when the page's copy has neither (it may come from the app's fallback provider). */
+  /** AniList's trailer, links and relations when the page's copy lacks them (it may come from the app's fallback provider, or from
+   * the lean list fetch, whose relations carry no trailers). */
   let full = null
   let mediaId = null
   let selected = 0
   let loading = true
   $: if (staticMedia?.id !== mediaId) reset(staticMedia)
   $: sources = showVideoSources({ trailer: staticMedia?.trailer?.id ? staticMedia.trailer : full?.trailer,
-    externalLinks: staticMedia?.externalLinks?.length ? staticMedia.externalLinks : full?.externalLinks }, malTrailers)
+    externalLinks: staticMedia?.externalLinks?.length ? staticMedia.externalLinks : full?.externalLinks,
+    relations: musicTrailersRead(staticMedia) || !full?.relations ? staticMedia?.relations : full.relations }, malTrailers,
+  { titleOf: (node) => anilistClient.title(node), hideAdult: settings.value.adult === 'none', hideHentai: settings.value.adult !== 'hentai' })
   $: current = sources[Math.min(selected, Math.max(0, sources.length - 1))]
   // One dropdown instead of a row of tabs, which ran off the header once MAL listed a handful of PVs (owner 2026-11-04). Trailers
-  // first, then the official streams; the menu keys its rows by label, so a repeated title gets a number.
+  // first, then the music videos, then the official streams; the menu keys its rows by label, so a repeated title gets a number.
   $: videoMenuItems = menuItems(sources, selected)
+
+  /** Whether the copy's related MUSIC entries were read with their trailers (a lean copy's relations have no `trailer` key). @param {any} media */
+  function musicTrailersRead (media) {
+    return (media?.relations?.edges || []).every((edge) => edge?.node?.format !== 'MUSIC' || edge.node.trailer !== undefined)
+  }
 
   /** @param {typeof sources} list @param {number} chosen */
   function menuItems (list, chosen) {
@@ -47,8 +57,9 @@
       }
     }
     const rows = list.map(row)
-    const streamsAt = list.findIndex((source) => source.source === 'stream')
-    if (streamsAt > 0) rows.splice(streamsAt, 0, { type: 'separator' })
+    // A separator before the music videos and before the streams (rows are added from the end so the indexes hold).
+    const groupStarts = ['stream', 'music'].map((kind) => list.findIndex((source) => source.source === kind))
+    for (const at of groupStarts.sort((a, b) => b - a)) if (at > 0) rows.splice(at, 0, { type: 'separator' })
     return rows
   }
 
@@ -59,7 +70,7 @@
     loading = true
     malTrailers = []
     full = null
-    if (media?.id && (!media.trailer?.id || !media.externalLinks?.length)) {
+    if (media?.id && (!media.trailer?.id || !media.externalLinks?.length || !musicTrailersRead(media))) {
       // The page's copy may come from the fallback provider, which has neither field: the whole show through the app's AniList client
       // (its limiter, sign-in, cache and outage fallback), as the details page loads a show missing its tags.
       Promise.resolve(anilistClient.searchIDSingle({ id: media.id })).then((res) => {
