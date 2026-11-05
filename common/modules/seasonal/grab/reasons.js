@@ -233,6 +233,17 @@ const REASONS = {
       'If it stays unavailable, open the search modal later and start a release yourself.'
     ]
   },
+  // The server's precomputed pick measured 0 seeders when the app checked its trackers just before downloading
+  // (servedPreflight.js; owner 2026-11-02 "The app still checks seeders live before AutoGrab downloads"). Nothing was taken; the
+  // next check asks again.
+  release_no_seeders: {
+    label: 'Waiting for seeders',
+    summary: 'The best release has no seeders right now, so nothing was downloaded yet.',
+    steps: [
+      'AutoGrab checks again on the next check.',
+      'To start it anyway, pick it in the search modal and wait for a peer.'
+    ]
+  },
   // AutoGrab gets its releases from the built-in Shiru source alone (owner 2026-11-03: "Finder only in the API"). With that source
   // turned off in Settings → Extensions it picks nothing and asks the server nothing (owner 2026-11-04 15:45); the next check after
   // it is turned back on picks as usual.

@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow } from './servedDelivery.js'
 import { takenLineOf } from './releaseLine.js'
+import { servedPreflight, liveSeedersOf } from './servedPreflight.js'
+import { TRACKER_CHECK_DEADLINE_MS } from './trackerHealth.js'
 
 const hex = (c) => c.repeat(40)
 const row = (c, title, extra = {}) => ({ infoHash: hex(c), title, kind: 'torrent', link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`, ...extra })
@@ -151,6 +153,29 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
 
   const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
   assert.match(client, /rememberGroup\(target\.anilistId, served\.group, target\.nextEpisode, takenLineOf\(item, served\)\)/, 'AutoGrab remembers that line')
+}
+
+// The app's live seeder check before a served download (owner 2026-11-02: "The app still checks seeders live before AutoGrab
+// downloads"): 0 measured is not taken; an unmeasured count (failed, timed out, no worker) never blocks, and nothing waits past the
+// check's deadline (owner 2026-11-01: never wait on a source).
+{
+  const item = { kind: 'torrent', infoHash: hex('a'), title: 'x' }
+  const asked = []
+  const scrapeOf = (rows) => async (id, hashes) => { asked.push(hashes); return rows }
+  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([{ hash: hex('a'), complete: 0, incomplete: 3 }]) }),
+    { take: false, reason: 'release_no_seeders', detail: { cause: 'served_live_scrape_zero', hash: hex('a'), seeders: 0, transient: true, served: true } })
+  assert.deepEqual(asked, [[hex('a')]], 'the release\'s own hash is scraped')
+  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([{ hash: hex('a'), complete: 7 }]) }), { take: true, seeders: 7 })
+  assert.deepEqual(await servedPreflight({ item, scrape: scrapeOf([]) }), { take: true, seeders: null }, 'the tracker did not answer: unknown, taken')
+  assert.deepEqual(await servedPreflight({ item, scrape: async () => { throw new Error('worker gone') } }), { take: true, seeders: null })
+  assert.deepEqual(await servedPreflight({ item, scrape: async () => undefined }), { take: true, seeders: null }, 'a build with no torrent worker')
+  assert.deepEqual(await servedPreflight({ item, scrape: null }), { take: true, seeders: null })
+  const t0 = Date.now()
+  assert.deepEqual(await servedPreflight({ item, scrape: () => new Promise(() => {}), deadlineMs: 50 }), { take: true, seeders: null }, 'a hung scrape ends at the deadline')
+  assert.ok(Date.now() - t0 < 1000)
+  assert.deepEqual(await servedPreflight({ item: { kind: 'nzb', title: 'x' }, scrape: scrapeOf([]) }), { take: true, seeders: null }, 'a Usenet post has no swarm')
+  assert.equal(await liveSeedersOf('nope', { scrape: scrapeOf([]) }), null)
+  assert.equal(TRACKER_CHECK_DEADLINE_MS, 20_000, 'the default deadline is the tracker check\'s budget')
 }
 
 // AutoGrab: the served answer first, then POST /rank; no pick, walk or search of its own (scripts/no-local-ranking-selftest.mjs holds

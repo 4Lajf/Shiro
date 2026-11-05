@@ -99,7 +99,11 @@ const events = []
 const seasonal = {}
 globalThis.window = globalThis
 globalThis.seasonal = seasonal
-globalThis.torrent = { inspectSeasonalCandidate: async () => { throw new Error('the app inspects no candidate itself') } }
+globalThis.torrent = {
+  inspectSeasonalCandidate: async () => { throw new Error('the app inspects no candidate itself') },
+  // The torrent worker's tracker scrape (`__scrape` per check; unset: the tracker did not answer).
+  scrape: async (id, hashes) => { (globalThis.__scraped ||= []).push(hashes); return globalThis.__scrape ? globalThis.__scrape(hashes) : [] }
+}
 globalThis.__pollTargets = [TARGET]
 const searched = []
 Object.assign(seasonal, {
@@ -331,6 +335,33 @@ await ok('private-tracker-only copies the server lists are kept on the grab reco
   const refused = ledger.grabs[`${TARGET.anilistId}:1`]
   assert.deepEqual([refused.reason, refused.privatelyAvailable[0].trackerHosts], ['private_tracker_only', ['tracker.example.org']])
   assert.ok(!/announce|passkey/.test(JSON.stringify(refused)))
+})
+
+await ok('the served answer is scraped live first (owner 2026-11-02): 0 seeders is not taken and is asked again; a count or no count is taken', async () => {
+  try {
+    freshPoll()
+    globalThis.__scraped = []
+    globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 0, incomplete: 2, downloaded: 9 }))
+    const out = await poll()
+    assert.equal(out.ok, true, String(out.error))
+    assert.deepEqual(globalThis.__scraped, [[HASH_A]], 'the served release\'s trackers were asked')
+    const row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.deepEqual([row.status, row.reason, row.detail.cause, row.detail.transient], ['failed', 'release_no_seeders', 'served_live_scrape_zero', true])
+    assert.deepEqual(taken(), [])
+    nothingSearched()
+    // The next check: the swarm is back.
+    freshPoll()
+    globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 4 }))
+    await poll()
+    assert.deepEqual(taken(), [HASH_A])
+    // The tracker did not answer: unknown, never a block.
+    freshPoll()
+    globalThis.__scrape = () => []
+    await poll()
+    assert.deepEqual(taken(), [HASH_A])
+  } finally {
+    delete globalThis.__scrape
+  }
 })
 
 await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source" on the record, and nothing asked or taken', async () => {

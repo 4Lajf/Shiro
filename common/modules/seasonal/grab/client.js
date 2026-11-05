@@ -1,5 +1,5 @@
 import { writable } from 'simple-store-svelte'
-import { SEASONAL } from '@/modules/bridge.js'
+import { SEASONAL, TORRENT } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'
@@ -18,7 +18,8 @@ import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
-import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { followShiruSource, releaseIndexClient, shareMeasuredSeeders, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { servedPreflight } from './servedPreflight.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { setTrustedGroups } from './listedTrust.js'
 import Debug from 'debug'
@@ -304,7 +305,15 @@ async function processTargetBody (target, settings, opts, stats) {
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried })
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
-  if (served.decision === 'take') return takeServedDelivery(target, served, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+  if (served.decision === 'take') {
+    // The precomputed answer may have gone stale since the server judged it: the app checks the swarm itself first (owner
+    // 2026-11-02: "The app still checks seeders live before AutoGrab downloads"; servedPreflight.js). Never a wait past the check.
+    const pre = await servedPreflight({ item: served.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes) })
+    if (dbg) dbg.preflight = pre
+    if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+    if (pre.seeders != null) shareMeasuredSeeders(served.item.infoHash, pre.seeders)
+    return takeServedDelivery(target, served, stats, dbg, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+  }
   if (served.decision === 'refuse') {
     return recordRefusal(target, served, stats, dbg, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
   }
