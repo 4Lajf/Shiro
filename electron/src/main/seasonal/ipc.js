@@ -33,7 +33,7 @@ export function registerSeasonalIpc (appCtx) {
     try {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
-        nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey, opts.indexer)
+        nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
       }
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
@@ -82,7 +82,7 @@ export function registerSeasonalIpc (appCtx) {
       if (!provider.host) {
         return { ok: false, reason: 'no_provider', detail: 'No Usenet provider is configured.' }
       }
-      const nzb = opts.nzbContent || (opts.nzbUrl ? await fetchNzbContent(opts.nzbUrl, opts.apikey, opts.indexer) : '')
+      const nzb = opts.nzbContent || (opts.nzbUrl ? await fetchNzbContent(opts.nzbUrl, opts.apikey) : '')
       if (!nzb) {
         return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
       }

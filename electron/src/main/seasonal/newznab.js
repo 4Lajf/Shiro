@@ -1,5 +1,5 @@
 /**
- * Newznab client (ameNZB and the user's own indexers), budgeted per UTC day.
+ * Newznab client (ameNZB), budgeted per UTC day.
  *
  * Every request to an indexer is counted against its daily stop (usenetIndexers.js `createIndexerBudget`, kept in the app's data
  * folder): a search or a caps read is one API request, an NZB fetched from the indexer is one download, a download report is one API
@@ -17,7 +17,7 @@ import { fetchText, createTtlCache } from './http.js'
 import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, indexerForUrl,
   keyedNzbUrl } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
-export { AMENZB_BASE, ANINZB_BASE } from './newznabParse.js'
+export { AMENZB_BASE } from './newznabParse.js'
 
 const debug = Debug('ui:seasonal:newznab')
 /** NZBs fetched from an indexer, by link without key: the screen's read and the enqueue cost one download. */
@@ -49,19 +49,18 @@ function dailyLimit (/** @type {string} */ indexer, /** @type {string} */ kind) 
  * fetched within the hour.
  * @param {string} url
  * @param {string} [apikey]
- * @param {{ id: string, baseUrl: string, limits?: { api: number, nzb: number } }} [spec] the user's indexer serving the link
  */
-export async function fetchNzbContent (url, apikey, spec) {
+export async function fetchNzbContent (url, apikey) {
   const u = String(url || '')
   if (!u) throw new Error('missing nzb url')
-  const indexer = indexerForUrl(u, spec)
+  const indexer = indexerForUrl(u)
   if (!indexer) return fetchText(u)
   const key = `${indexer.id}|${stripApiKey(u)}`
   const cached = nzbCache.get(key)
   if (cached) return cached
-  if (!indexerBudget.take(indexer.id, 'nzb', indexer.limits)) throw dailyLimit(indexer.id, 'nzb')
+  if (!indexerBudget.take(indexer.id, 'nzb')) throw dailyLimit(indexer.id, 'nzb')
   try {
-    const xml = await fetchText(keyedNzbUrl(u, apikey, spec))
+    const xml = await fetchText(keyedNzbUrl(u, apikey))
     nzbCache.set(key, xml)
     return xml
   } catch (e) {

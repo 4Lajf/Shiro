@@ -99,9 +99,8 @@ export const DEFAULT_SEASONAL = {
   grabNotify: true,
   /**
    * Usenet / NZB archives (optional): the NZBs Anime Tosho posts of a release, downloaded by a provider or a client.
-   * The user's own indexer keys (ameNZB, Newznab indexers) download an NZB the release index names; the app never searches with
-   * them and never sends them anywhere but that indexer (owner 2026-11-03: "user still needs their own NZB keys to download the
-   * episodes tho we wont share ours").
+   * The user's ameNZB key downloads an NZB the release index names; the app never searches with it and never sends it anywhere
+   * but ameNZB (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont share ours").
    * @type {{
    *   enabled: boolean,
    *   preferDelivery: 'auto' | 'torrent' | 'usenet',
@@ -110,8 +109,7 @@ export const DEFAULT_SEASONAL = {
    *   clientApiKey: string,
    *   clientUsername?: string,
    *   category: string,
-   *   amenzbApiKey: string,
-   *   indexers: Array<{ preset?: string, name?: string, baseUrl?: string, apiKey?: string, apiPerDay?: number | null, nzbPerDay?: number | null, enabled?: boolean }>
+   *   amenzbApiKey: string
    * }}
    */
   usenet: {
@@ -126,11 +124,6 @@ export const DEFAULT_SEASONAL = {
     category: '',
     // The user's ameNZB key, sent to ameNZB only (grab/usenetIndexers.js), which caps a day's use: the app counts its own and stops first.
     amenzbApiKey: '',
-    /**
-     * The user's own Newznab indexers (grab/usenetIndexers.js `userIndexers`): `{ preset?, name, baseUrl, apiKey, apiPerDay,
-     * nzbPerDay, enabled }`. Each key goes to its own https base only; each indexer's daily use is counted and stopped below its caps.
-     */
-    indexers: [],
     /**
      * NNTP account for the built-in downloader.
      *

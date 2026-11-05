@@ -4,12 +4,13 @@ import { DEFAULT_SEASONAL } from './defaults.js'
 
 /**
  * Saved keys nothing reads any more, dropped quietly on load (owner 2026-11-03: "delete leftovers"): the per-host timeout of the
- * removed cascade, the trust level (one trust rule now, listedTrust.js), the retired aniNZB, and the app's own sort engine (the
- * server ranks; no setting edits it and `POST /rank` never received it). The user's own indexer keys stay (ameNZB, Newznab): they
- * download an NZB the release index names (owner 2026-11-03, R15).
+ * removed cascade, the trust level (one trust rule now, listedTrust.js), the retired aniNZB, the user's own Newznab indexers
+ * (owner 2026-11-05: "drop it"; release search is the server's, nothing asked them), and the app's own sort engine (the server
+ * ranks; no setting edits it and `POST /rank` never received it). The user's ameNZB key stays: it downloads an NZB the release
+ * index names (owner 2026-11-03, R15).
  */
 const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel', 'identityApi', 'sortEngine']
-const RETIRED_USENET_KEYS = ['aninzb', 'aninzbApiKey']
+const RETIRED_USENET_KEYS = ['aninzb', 'aninzbApiKey', 'indexers']
 
 /**
  * Ensures `settings.seasonal` exists and is merged with defaults.

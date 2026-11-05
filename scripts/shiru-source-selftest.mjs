@@ -119,7 +119,7 @@ try {
     assert.deepEqual([nzbRow?.guid, nzbRow?.host, nzbRow?.nzbUrl, nzbRow?.link, nzbRow?.nzb], ['nzb:amenzb:abc123', 'amenzb', '', '', { indexer: 'amenzb', id: 'abc123' }])
     assert.equal(rows.filter((r) => r.kind === 'nzb').length, 1, 'a post id that is not a plain id is dropped')
     assert.ok(rows.some((r) => r.infoHash === hex('1')), 'torrent rows unchanged')
-    assert.equal(servedNzbUrl(nzbRow.nzb, { indexers: [], amenzbApiKey: '' }), '', 'no key, no link')
+    assert.equal(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: '' }), '', 'no key, no link')
     assert.match(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), /\/api\?t=get&id=abc123$/, 'the key is added by the fetch, never in the link')
     // N11 (coordinator ruling 2026-11-04): the fetch and the outcome report (electron newznab.js reportNzbDownload) use the user's own
     // key; the app never calls the server's /usenet/nzb routes (the server's key is never used for users' downloads).
@@ -206,16 +206,57 @@ try {
     assert.deepEqual([got.via, got.indexStatus, got.items.length], ['index', 'outage', 0])
   })
 
+  await ok('own Newznab indexers are gone (owner 2026-11-05: "drop it"); the ameNZB key still builds and keys its served NZB', async () => {
+    const indexers = await import('../common/modules/seasonal/grab/usenetIndexers.js')
+    const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
+    const { readFileSync } = await import('node:fs')
+    const gone = ['userIndexers', 'userIndexerOf', 'INDEXER_PRESETS', 'normalizeIndexerBase', 'indexerStop', 'NEWZNAB_HOST', 'ANINZB_BASE', 'RETIRED_INDEXERS']
+    for (const name of gone) assert.equal(name in indexers, false, `usenetIndexers.js exports no ${name}`)
+    assert.equal('indexers' in DEFAULT_SEASONAL.usenet, false, 'no default list of own indexers')
+    assert.equal(DEFAULT_SEASONAL.usenet.amenzbApiKey, '', 'the ameNZB key setting stays')
+    const tab = readFileSync(new URL('../common/routes/seasonal/settings/SeasonalTab.svelte', import.meta.url), 'utf8')
+    assert.doesNotMatch(tab, /usenet\.indexers|INDEXER_PRESETS|normalizeIndexerBase|Add indexer|Other \(Newznab\)/, 'no setting for own indexers')
+    assert.match(tab, /amenzbApiKey: e\.currentTarget\.value\.trim\(\)/, 'the ameNZB key field stays')
+    for (const rel of ['../common/modules/seasonal/defaults.js', '../common/modules/seasonal/types.js', '../electron/src/main/seasonal/newznab.js',
+      '../electron/src/main/seasonal/newznabParse.js', '../electron/src/main/seasonal/ipc.js']) {
+      assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /userIndexers|ANINZB_BASE|opts\.indexer|indexers:/, `${rel} keeps no own-indexer path`)
+    }
+    // ameNZB: the served post's link is built only with the user's key, and the key is added for ameNZB's host only.
+    const usenet = { amenzbApiKey: ' key-1 ' }
+    const url = indexers.servedNzbUrl({ indexer: 'amenzb', id: 'abc123' }, usenet)
+    assert.equal(url, 'https://amenzb.moe/api?t=get&id=abc123')
+    assert.deepEqual(indexers.nzbFetchAuth(url, usenet), { apikey: 'key-1' }, "the user's key, nothing else")
+    assert.equal(indexers.keyedNzbUrl(url, 'key-1'), 'https://amenzb.moe/api?t=get&id=abc123&apikey=key-1')
+    assert.deepEqual(indexers.indexerForUrl(url), { id: 'amenzb', base: 'https://amenzb.moe' })
+    assert.equal(indexers.servedNzbUrl({ indexer: 'amenzb', id: 'abc123' }, {}), '', 'no key, no link')
+    // A former own indexer: no link, no key, no budget, even with its old entry still in the settings object.
+    const old = { amenzbApiKey: 'key-1', indexers: [{ preset: 'nzbfinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }] }
+    assert.equal(indexers.servedNzbUrl({ indexer: 'nzbfinder', id: '1' }, old), '')
+    assert.deepEqual(indexers.nzbFetchAuth('https://nzbfinder.ws/api?t=get&id=1', old), {})
+    assert.equal(indexers.keyedNzbUrl('https://nzbfinder.ws/api?t=get&id=1', 'own'), 'https://nzbfinder.ws/api?t=get&id=1', 'never keyed')
+    assert.equal(indexers.indexerForUrl('https://nzbfinder.ws/api?t=get&id=1'), null)
+    // The daily budget: ameNZB stops at 90 NZBs (of its 100); any other id is never counted.
+    let state = null
+    const budget = indexers.createIndexerBudget({ load: () => state, save: (next) => { state = next }, now: () => Date.parse('2026-11-05T12:00:00Z') })
+    for (let i = 0; i < 90; i++) assert.equal(budget.take('amenzb', 'nzb'), true)
+    assert.equal(budget.take('amenzb', 'nzb'), false, "stopped below ameNZB's cap")
+    assert.equal(budget.take('custom:nzbfinder.ws', 'nzb'), true)
+    assert.deepEqual(Object.keys(state.used), ['amenzb'], 'nothing counted for a former own indexer')
+  })
+
   await ok('saved settings from before the removal load: the retired keys are dropped quietly, the rest kept', async () => {
     const before = settings.value
     try {
       settings.value = { ...before, seasonal: { enabled: true, hostTimeoutMs: 9000, resolution: '720',
-        usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [{ name: 'X' }] } } }
+        usenet: { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x',
+          indexers: [{ preset: 'nzbfinder', name: 'NZBFinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }] } } }
       const merged = ensureSeasonalSettings()
       assert.equal('hostTimeoutMs' in merged, false)
-      for (const key of ['aninzb', 'aninzbApiKey']) assert.equal(key in merged.usenet, false, key)
-      // The user's own indexer keys stay (owner 2026-11-03, R15): they download an NZB the index names.
-      assert.deepEqual([merged.usenet.amenzbApiKey, merged.usenet.indexers], ['K', [{ name: 'X' }]])
+      // aniNZB (retired 2026-10-31) and the user's own Newznab indexers (owner 2026-11-05: "drop it").
+      for (const key of ['aninzb', 'aninzbApiKey', 'indexers']) assert.equal(key in merged.usenet, false, key)
+      assert.equal('indexers' in settings.value.seasonal.usenet, false, 'the saved indexers list is dropped too')
+      // The user's ameNZB key stays (owner 2026-11-03, R15): it downloads an NZB the index names.
+      assert.equal(merged.usenet.amenzbApiKey, 'K')
       assert.deepEqual([merged.resolution, merged.usenet.enabled, merged.usenet.clientUrl], ['720', true, 'http://sab.test'])
       assert.equal('hostTimeoutMs' in settings.value.seasonal, false, 'and saved without them')
     } finally {

@@ -10,7 +10,6 @@
   import { SUPPORTS } from '@/modules/support.js'
   import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
-  import { INDEXER_PRESETS, normalizeIndexerBase } from '@/modules/seasonal/grab/usenetIndexers.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
@@ -22,30 +21,10 @@
   $: quietEnabled = !!settings.seasonal.quietHours
 
   let usenetSetupOpen = false
-  /** The preset the next added indexer starts from ('' = any other Newznab indexer). */
-  let newIndexerPreset = 'nzbfinder'
-  /** The user's own Newznab indexers (`usenet.indexers`, usenetIndexers.js `userIndexers`): a name, an https base and a key each. */
-  function setIndexers (/** @type {any[]} */ list) {
-    settings.seasonal.usenet = { ...settings.seasonal.usenet, indexers: list }
-    persist()
-  }
-  function addIndexer () {
-    const preset = INDEXER_PRESETS[newIndexerPreset]
-    setIndexers([...(settings.seasonal.usenet.indexers || []), preset
-      ? { preset: newIndexerPreset, name: preset.name, baseUrl: preset.base, apiKey: '', apiPerDay: preset.limits.api, nzbPerDay: preset.limits.nzb, enabled: true }
-      : { name: '', baseUrl: '', apiKey: '', apiPerDay: 100, nzbPerDay: 5, enabled: true }])
-  }
-  function updateIndexer (/** @type {number} */ index, /** @type {any} */ patch) {
-    setIndexers((settings.seasonal.usenet.indexers || []).map((entry, i) => i === index ? { ...entry, ...patch } : entry))
-  }
   /** The built-in downloader's news-server account (`usenet.provider`). @param {Record<string, any>} patch */
   function setProvider (patch) {
     settings.seasonal.usenet = { ...settings.seasonal.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider, ...(settings.seasonal.usenet.provider || {}), ...patch } }
     persist()
-  }
-  function removeIndexer (/** @type {number} */ index) {
-    setIndexers((settings.seasonal.usenet.indexers || []).filter((_, i) => i !== index))
-    toast('Indexer removed', { duration: 3_000 })
   }
   /** The Trusted Releases list. A group is trusted by the name in the release alone (owner 2026-11-04 asked whether adding one warns
    * that anyone can upload under it): each change that adds a name says so once. @param {string} text */
@@ -664,52 +643,20 @@
       </div>
     </SettingCard>
 
-    <!-- The user's own NZB indexer keys (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont
-         share ours"). The app never searches with them: a key downloads the NZB the release index names, from that indexer only. -->
-    <SettingCard title="Your NZB indexers" description="Your own keys. Shiru uses one only to download an NZB its release list points to on that indexer, and never sends it anywhere else.">
-      <div class="d-flex flex-column gap-10 w-full">
-        <input
-          type="password"
-          class="form-control bg-dark w-400 mw-full text-truncate"
-          placeholder="ameNZB API key"
-          aria-label="ameNZB API key"
-          value={settings.seasonal.usenet.amenzbApiKey || ''}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, amenzbApiKey: e.currentTarget.value.trim() }
-            persist()
-          }}
-        />
-        {#each settings.seasonal.usenet.indexers || [] as entry, i (i)}
-          <div class="d-flex flex-wrap align-items-center gap-5">
-            <input type="text" class="form-control bg-dark w-150" placeholder="Name" aria-label="Indexer name" value={entry.name || ''}
-              on:change={(e) => updateIndexer(i, { name: e.currentTarget.value.trim() })} />
-            <input type="url" class="form-control bg-dark w-250" placeholder="https://indexer.example" aria-label="Indexer address" value={entry.baseUrl || ''}
-              on:change={(e) => updateIndexer(i, { baseUrl: e.currentTarget.value.trim() })} />
-            <input type="password" class="form-control bg-dark w-200" placeholder="API key" aria-label="Indexer API key" value={entry.apiKey || ''}
-              on:change={(e) => updateIndexer(i, { apiKey: e.currentTarget.value.trim() })} />
-            <input type="number" min="0" class="form-control bg-dark w-100" placeholder="NZBs a day" aria-label="NZBs a day" value={entry.nzbPerDay ?? ''}
-              on:change={(e) => updateIndexer(i, { nzbPerDay: e.currentTarget.value === '' ? null : Number(e.currentTarget.value) })} />
-            <div class="custom-switch fit-content">
-              <input type="checkbox" id="seasonal-indexer-{i}" checked={entry.enabled !== false}
-                on:change={(e) => updateIndexer(i, { enabled: e.currentTarget.checked })} />
-              <label for="seasonal-indexer-{i}">{entry.enabled !== false ? 'On' : 'Off'}</label>
-            </div>
-            <button type="button" class="btn btn-sm fit-content" use:click={() => removeIndexer(i)}>Remove</button>
-            {#if entry.baseUrl && !normalizeIndexerBase(entry.baseUrl)}
-              <span class="text-danger font-size-12">The address must start with https://</span>
-            {/if}
-          </div>
-        {/each}
-        <div class="d-flex flex-wrap align-items-center gap-5">
-          <select class="form-control bg-dark w-200" aria-label="Indexer to add" bind:value={newIndexerPreset}>
-            {#each Object.entries(INDEXER_PRESETS) as [id, preset]}
-              <option value={id}>{preset.name}</option>
-            {/each}
-            <option value="">Other (Newznab)</option>
-          </select>
-          <button type="button" class="btn btn-sm btn-primary fit-content" use:click={addIndexer}>Add indexer</button>
-        </div>
-      </div>
+    <!-- The user's own ameNZB key (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont share
+         ours"). The app never searches with it: the key downloads the NZB the release index names, from ameNZB only. -->
+    <SettingCard title="ameNZB key" description="Your own key. Shiru uses it only to download an NZB its release list points to on ameNZB, and never sends it anywhere else.">
+      <input
+        type="password"
+        class="form-control bg-dark w-400 mw-full text-truncate"
+        placeholder="API key"
+        aria-label="ameNZB API key"
+        value={settings.seasonal.usenet.amenzbApiKey || ''}
+        on:change={(e) => {
+          settings.seasonal.usenet = { ...settings.seasonal.usenet, amenzbApiKey: e.currentTarget.value.trim() }
+          persist()
+        }}
+      />
     </SettingCard>
 
   {/if}
