@@ -10,7 +10,6 @@ import { printError, status } from '@/modules/networking.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { MutationQueue } from '@/modules/providers/lib/mutationqueue.js'
 import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
-import { fallbackClient } from '@/modules/providers/fallback/fallback.js'
 import { queueNotification } from '@/modules/notification/manager.js'
 import Helper from '@/modules/providers/helper.js'
 import { queryObjects, mediaTitle } from './mediaQuery.js'
@@ -702,20 +701,8 @@ class AnilistClient {
      * @type {import('./al.d.ts').Query<Record<string, {media: import('./al.d.ts').Media[]}>>}
      * @returns {Promise<[string, import('./al.d.ts').Media][]>}
      * */
-    const res = await this.alRequest(query, requestVariables).catch(error => {
-      // Only swallow the failure when there's a backup to fall through to; otherwise the caller's
-      // own offline retry/skip handling is still the right behaviour.
-      if (!fallbackClient.active) throw error
-      debug('Compound search failed, deferring to the backup metadata provider', error)
-      return null
-    })
-    if (!res?.data || Object.values(res.data).every(({ media }) => !media.length)) {
-      // Better to have something than nothing: the cache first, then the backup provider, which
-      // is what keeps file resolution working for titles that were never cached.
-      const cachedEntry = await cache.cachedEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles), true)
-      if (cachedEntry) return cachedEntry
-      return fallbackClient.compound(flattenedTitles)
-    }
+    const res = await this.alRequest(query, requestVariables)
+    if (!res?.data || Object.values(res.data).every(({ media }) => !media.length)) return cache.cachedEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles), true) // if the query failed just return the potential cache... better to have something than nothing.
 
     /** @type {Record<string, number>} */
     const searchResults = {}
@@ -1064,9 +1051,8 @@ class AnilistClient {
    */
   requestMediaID(id) {
     debug(`Requesting media ID: ${id}`, `Current queue: ${Array.from(this.queuedMediaIDs)}`)
-    // With no network there is nothing to ask; during an AniList outage the batched searchAllIDS
-    // below still resolves, because searchIDS falls through to the backup metadata provider.
-    if (status.value.match(/offline/i) && !fallbackClient.active) return Promise.resolve(null)
+    // Offline or during an AniList outage there is nothing to ask: callers read what mediaCache already holds.
+    if (status.value.match(/offline/i)) return Promise.resolve(null)
     if (this.mediaIDHandlers.get(id)?.promise) return this.mediaIDHandlers.get(id).promise
     let resolveFn, rejectFn
     const promise = new Promise((resolve, reject) => { resolveFn = resolve; rejectFn = reject })
@@ -1077,18 +1063,12 @@ class AnilistClient {
   }
 
   /**
-   * Fallback search used when the AniList request fails.
-   *
-   * Always searches the local mediaCache. When AniList specifically is the thing that's down,
-   * the backup metadata provider first hydrates the cache with whatever this query implies, so
-   * the result isn't limited to media the user happened to have opened before the outage.
-   *
+   * Fallback search using mediaCache if the network/API fails (an AniList outage included): only what the app already loaded.
    * @param {object} variables - The query variables.
    * @param {boolean} [single=false] - Whether to return a single media object or a paged result.
    * @returns {Promise<import('./al.d.ts').Media | { data: { Page: { pageInfo: { hasNextPage: boolean }, media: import('./al.d.ts').Media[] } } }>}
    */
-  async fallbackSearch(variables, single = false) {
-    if (fallbackClient.active) await fallbackClient.hydrate(variables)
+  fallbackSearch (variables, single = false) {
     debug('AniList search failed, falling back to searching the mediaCache...')
     let media = Object.values(mediaCache.value || {})
 

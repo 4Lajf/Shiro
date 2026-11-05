@@ -160,7 +160,7 @@ assert.equal(episodeTitle(), null)
   walk(commonDir)
   assert.deepEqual(titleReads, [], 'an app surface reads episode titles from the index server')
   // The ani.zip fetches stay for good (no removal tag).
-  for (const rel of ['modules/anime/anime.js', 'modules/providers/fallback/fallback.js', 'modules/providers/fallback/normalize.js']) {
+  for (const rel of ['modules/anime/anime.js']) {
     assert.doesNotMatch(read(rel), /N7-anizip-until-served/, rel)
   }
   // Filler and recap marks: the episode list and the player's skip prompt read MyAnimeList's row (capped wait); the list grows to

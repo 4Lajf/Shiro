@@ -97,31 +97,26 @@ ok('an AutoGrab work item carries the ids, what the posters show and the group s
     airingSchedule: { nodes: [{ episode: 3, airingAt: 1_700_000_000 }] } }
   const t = workTarget(media, { episode: 3, progress: 1, latestAired: 3, displayTitle: 'Show', settings: { resolution: '1080' }, preferredGroup: 'G' })
   assert.deepEqual([t.anilistId, t.nextEpisode, t.behind, t.cover, t.groupScope, t.preferredGroup, t.airedAt], [5, 3, 2, 'c.png', 'autograb', 'G', 1_700_000_000_000])
-  for (const k of ['titles', 'searchQueries', 'rawSearchTitles', 'aliasOwners', 'seasonHint', 'absoluteEpisode', 'oversizeIdentity']) assert.equal(k in t, false, k)
-  assert.equal(t.metadataSource, undefined, 'AniList\'s own data is not marked')
+  for (const k of ['titles', 'searchQueries', 'rawSearchTitles', 'aliasOwners', 'seasonHint', 'absoluteEpisode', 'oversizeIdentity', 'metadataSource']) assert.equal(k in t, false, k)
 })
 
-// AutoGrab keeps running during an AniList outage, on the fallback's metadata (owner 2026-11-01, E7): a fallback-only entry (its
-// AniList id kept, its aired episodes from ani.zip) becomes a target like any other, marked as the fallback's. An entry with no id
-// stays out.
+// The list's entries become targets; an entry with no AniList id stays out. (During an AniList outage the entries are the cached
+// ones: scripts/anilist-outage-selftest.mjs.)
 {
   const now = Math.floor(Date.now() / 1000)
   const schedule = { nodes: [{ episode: 1, airingAt: now - 8 * 86400 }, { episode: 2, airingAt: now - 3600 }, { episode: 3, airingAt: now + 6 * 86400 }] }
   const show = (id, extra = {}) => ({ id, format: 'TV', status: 'RELEASING', episodes: 12, title: { romaji: `Show ${id}` }, coverImage: {}, airingSchedule: schedule,
     nextAiringEpisode: { episode: 3, airingAt: now + 6 * 86400, timeUntilAiring: 6 * 86400 }, ...extra })
   globalThis.__grabEntries = [
-    { media: show(11, { metaSource: 'kitsu' }), progress: 1, status: 'CURRENT' },
+    { media: show(11), progress: 1, status: 'CURRENT' },
     { media: show(12), progress: 1, status: 'CURRENT' },
-    { media: show(undefined, { metaSource: 'jikan' }), progress: 0, status: 'CURRENT' }
+    { media: show(undefined), progress: 0, status: 'CURRENT' }
   ]
   const queue = await buildGrabWorkQueue()
   delete globalThis.__grabEntries
-  ok('an AniList outage: a fallback-only entry with an aired episode becomes a target, marked as the fallback\'s', () => {
-    const fallback = queue.find((t) => t.anilistId === 11)
-    assert.ok(fallback, 'the fallback-only show is queued')
-    assert.deepEqual([fallback.nextEpisode, fallback.metadataSource], [2, 'kitsu'])
-    assert.equal(queue.find((t) => t.anilistId === 12)?.metadataSource, undefined, 'the AniList show beside it is queued unmarked')
-    assert.equal(queue.length, 2, 'an entry with no AniList id stays out')
+  ok('each list entry with an aired episode becomes a target; one with no AniList id stays out', () => {
+    assert.deepEqual(queue.map((t) => [t.anilistId, t.nextEpisode]), [[11, 2], [12, 2]])
+    assert.ok(queue.every((t) => !('metadataSource' in t)), 'no target names a backup metadata source')
   })
 }
 

@@ -170,7 +170,7 @@ export const isAnilistDown = newOutageChecker({
     }
     return {
       title: 'AniList Unavailable',
-      description: 'Public AniList access is limited. Log in with AniList to keep full metadata — otherwise Shiru serves Kitsu / MAL (Jikan), which can be incomplete (missing synonyms, relations, and some titles).',
+      description: 'Public AniList access is limited. Log in with AniList to keep loading shows; until then Shiru shows only what it already loaded.',
       duration: 60_000,
       action: {
         label: 'Log in',

@@ -4,7 +4,6 @@ import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule, isAiringOrJustFinished, episodeAiredAt } from './airing.js'
-import { FALLBACK_SOURCE_KEY } from '@/modules/providers/fallback/normalize.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -49,9 +48,7 @@ export function workTarget (media, ctx) {
     listStatus: ctx.listStatus || undefined,
     // A run-level group lock, else the unattended pin; `groupScope` says which stored preference applies (grabPrefs.js).
     preferredGroup: ctx.preferredGroup,
-    groupScope: 'autograb',
-    // Built from the outage fallback's metadata ('kitsu', 'jikan') during an AniList outage; unset on AniList's own data.
-    metadataSource: media[FALLBACK_SOURCE_KEY] || undefined
+    groupScope: 'autograb'
   })
 }
 
@@ -87,10 +84,8 @@ export async function buildGrabWorkQueue (opts = {}) {
 
   for (const { media, progress, status: entryStatus } of entries) {
     if (!media?.id || media.format === 'MUSIC') continue
-    // AutoGrab keeps running during an AniList outage, on the fallback's metadata (owner 2026-11-01, E7). The server judges by the
-    // AniList id and the episode alone; the fallback record keeps that id (normalize.js fromKitsu/fromJikan) and rebuilds the aired
-    // episodes from ani.zip (`applyAniZip`), so the show is queued like any other and its target says whose data it is.
-    if (media[FALLBACK_SOURCE_KEY]) debug('fallback-only metadata', media.id, media[FALLBACK_SOURCE_KEY])
+    // During an AniList outage the list and its media are the ones the app already holds (the cached user list, mediaCache): the
+    // server judges by the AniList id and the episode alone, so a cached show is queued and answered as when AniList is up.
     const windowState = airingWindowState(media)
     /**
      * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day.

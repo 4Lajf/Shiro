@@ -1,7 +1,6 @@
 <script>
   import { Earth, WifiOff, CloudAlert, LogIn } from 'lucide-svelte'
   import { status } from '@/modules/networking.js'
-  import { fallbackSource } from '@/modules/providers/fallback/fallback.js'
   import { alToken, profiles } from '@/modules/settings.js'
   import { modal } from '@/modules/navigation.js'
   import { click } from '@/modules/lib/click.js'
@@ -13,12 +12,7 @@
   $: void $profiles
   $: hasAniSession = !!(alToken?.token && !alToken?.reauth)
   $: offerAniLogin = $status === 'offline_anilist' && !hasAniSession
-  // During an AniList outage, say where the metadata on screen is actually coming from.
-  $: outageLabel = $status === 'offline'
-    ? 'Offline'
-    : offerAniLogin
-      ? 'AniList limited'
-      : $fallbackSource ? `AniList Outage — via ${$fallbackSource}` : 'AniList Outage'
+  $: outageLabel = $status === 'offline' ? 'Offline' : offerAniLogin ? 'AniList limited' : 'AniList Outage'
   $: {
     const root = document.documentElement
     if ($status.match(/offline/i)) root.style.setProperty('--wrapper-offset', 'calc(var(--statusbar-height) + var(--safe-area-top))')
