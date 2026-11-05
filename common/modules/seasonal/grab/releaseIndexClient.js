@@ -95,7 +95,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    * - 200 `{ episode }`: the answer itself, kept at once;
    * - 202 `{ queued, retryAfterSeconds, poll, queue }`: queued; `poll` (the id file for that episode) is read once after
    *   `retryAfterSeconds` (5-300 s), and `queue` (position, wait) is kept for the screen;
-   * - 503 `{ reasons }`: the server's publish guard refuses; not asked again before its `retry-after` (an hour).
+   * - 503 `{ reasons }`: the server's publish guard refuses; not asked again before its `retry-after` (an hour);
+   * - 429: too many requests (busy); not asked again before its `retry-after` or the usual gap, whichever is later.
    * @param {any} target @param {string} id @param {string} ep
    */
   async function requestEpisode (target, id, ep) {
@@ -124,9 +125,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         schedule(() => { pollEpisode(id, poll) }, wait * 1000)
         return
       }
-      if (res.status === 503) {
+      if (res.status === 503 || res.status === 429) {
         const after = Number(res.headers?.get?.('retry-after'))
-        requested.set(key, now() + (Number.isFinite(after) && after > 0 ? after : 3600) * 1000 - RELEASE_INDEX_REQUEST_GAP_MS)
+        // Never sooner than the usual gap: a busy server is not asked more often than an idle one.
+        const waitMs = Math.max(RELEASE_INDEX_REQUEST_GAP_MS, (Number.isFinite(after) && after > 0 ? after : res.status === 429 ? 0 : 3600) * 1000)
+        requested.set(key, now() + waitMs - RELEASE_INDEX_REQUEST_GAP_MS)
       }
     } catch {
       // The next search asks again after the gap.

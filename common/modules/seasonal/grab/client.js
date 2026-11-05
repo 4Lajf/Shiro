@@ -400,7 +400,8 @@ async function recordIndexUnavailable (target, stats, dbg, detail) {
     anilistId: target.anilistId,
     episode: target.nextEpisode,
     status: 'skipped',
-    reason: 'index_unavailable',
+    // Busy (429 / 504) is the server's "come back shortly", not an outage (port audit 8 N6): its own plain words.
+    reason: detail.status === 'busy' ? 'index_busy' : 'index_unavailable',
     detail: { ...detail, transient: true },
     displayTitle: target.displayTitle,
     cover: target.cover,
@@ -408,7 +409,7 @@ async function recordIndexUnavailable (target, stats, dbg, detail) {
     updatedAt: Date.now()
   })
   if (dbg) {
-    dbg.outcome = 'index_unavailable'
+    dbg.outcome = detail.status === 'busy' ? 'index_busy' : 'index_unavailable'
     dbg.reason = `index ${detail.status}`
     activeDebugTargets?.push(dbg)
   }

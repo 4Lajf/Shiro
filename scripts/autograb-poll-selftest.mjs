@@ -247,14 +247,19 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
 })
 
 await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable` (asked again next poll), no search of the app\'s own', async () => {
-  for (const rank of [{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, { status: 504, body: { error: 'cap', retryAfterSeconds: 30 } }, { status: 500, body: {} }]) {
+  // Busy (429 / 504, port audit 8 N6) is its own plain reason, "Release list busy, retrying next check"; not "unavailable".
+  const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+  for (const [rank, reason] of [[{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, 'index_unavailable'],
+    [{ status: 504, body: { error: 'cap', retryAfterSeconds: 30 } }, 'index_busy'], [{ status: 429, body: {}, headers: { 'retry-after': '20' } }, 'index_busy'],
+    [{ status: 500, body: {} }, 'index_unavailable']]) {
     freshPoll({ answer: null, rank })
     const out = await poll()
     assert.equal(out.ok, true, String(out.error))
     assert.deepEqual(taken(), [])
     const row = ledger.grabs[`${TARGET.anilistId}:1`]
     assert.equal(row.status, 'skipped')
-    assert.equal(row.reason, 'index_unavailable')
+    assert.equal(row.reason, reason, `HTTP ${rank.status}`)
+    assert.equal(reasonInfo(reason).label, reason === 'index_busy' ? 'Release list busy, retrying next check' : 'Release list unavailable, retrying next check')
     assert.equal(row.detail.transient, true)
     nothingSearched()
   }
