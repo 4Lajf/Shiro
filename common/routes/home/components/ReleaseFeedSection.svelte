@@ -11,4 +11,17 @@
 
 {#if $releaseFeedVisible}
   <HomeSection bind:opts {index} {lastEpisode} />
+{:else}
+  <!-- HomePage still counts this row as an episode row, so the next row is pulled up by HomeSection's `.mv-10` (-15rem) to sit
+       under its tall cards. While the row is hidden this empty block takes that pull, so the next row stays below the banner
+       (rss-restore shot 70, 2026-11-05: Subbed Releases rose into the banner's genre line). -->
+  <div class='release-feed-hidden' aria-hidden='true'></div>
 {/if}
+
+<style>
+  /* Equal to HomeSection.svelte's `.mv-10 { margin-top: -15rem }`. */
+  .release-feed-hidden {
+    height: 15rem;
+    flex-shrink: 0;
+  }
+</style>

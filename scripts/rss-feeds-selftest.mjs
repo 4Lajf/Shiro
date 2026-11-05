@@ -117,6 +117,16 @@ try {
     assert.doesNotMatch(rss, /releaseIndex|shiruSource|releaseFeed/, 'the user\'s RSS rows never touch the index server or the switch')
   })
 
+  await ok('a hidden "New on Shiru" row keeps the next row below the banner: its spacer takes the -15rem pull HomeSection gives it', async () => {
+    const wrapper = source('common/routes/home/components/ReleaseFeedSection.svelte')
+    const section = source('common/routes/home/components/HomeSection.svelte')
+    const pull = /\.mv-10 \{[^}]*margin-top: -([\d.]+)rem/.exec(section)?.[1]
+    const spacer = /\.release-feed-hidden \{[^}]*height: ([\d.]+)rem/.exec(wrapper)?.[1]
+    assert.ok(pull, 'HomeSection still pulls the row after an episode row up')
+    assert.equal(spacer, pull, 'the hidden row\'s spacer is exactly that pull')
+    assert.match(wrapper, /\{:else\}\s*(<!--[\s\S]*?-->\s*)?<div class='release-feed-hidden' aria-hidden='true'><\/div>/)
+  })
+
   console.log(`rss-feeds-selftest: ${passed} passed`)
 } catch (error) {
   console.error(error)
