@@ -1,7 +1,7 @@
 /**
  * The hosted release index's client (owner 2026-11-01, "yeah we would like to build that"; 2026-11-02, "The app should relay only
- * on our api"): the index's answer for a target's (AniList id, episode), its `POST /rank` lists (the modal, AutoGrab) and its episode
- * titles. The answer's rows are AutoGrab's served rows (`releaseIndexSearch.js`); the app searches nothing when the index is down.
+ * on our api"): the index's answer for a target's (AniList id, episode), its `POST /rank` lists (the modal, AutoGrab) and nothing
+ * else (titles are the app's own). The answer's rows are AutoGrab's served rows (`releaseIndexSearch.js`); the app searches nothing when the index is down.
  *
  * Reads are the index server's files: an AniList id's file `/anime/anilist/{id}.json` with every judged episode inside (404: the
  * index does not serve the id). An episode the file does not list was never judged: the app asks for it (`POST /requests`); the
@@ -80,35 +80,15 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     queued.delete(`${id}:${n}`)
   }
 
-  /**
-   * By AniList id: the episode titles its file serves (`episodes[n].title`: `{ text, source, ja?, jaSource? }`, the server's
-   * precomputed display titles, owner 2026-11-04) and the file's `titleCredits` (one credit line per source shown).
-   * @type {Map<string, { at: number, titles: Record<string, { text: string | null, ja: string | null }>, credits: string[] }>}
-   */
-  const titleFiles = new Map()
-
-  /** Keep every episode an id file lists, and its episode titles; the episode numbers kept. @param {string} id @param {any} body */
+  /** Keep every episode an id file lists; the episode numbers kept. @param {string} id @param {any} body */
   function storeIdFile (id, body) {
     const kept = new Set()
-    /** @type {Record<string, { text: string | null, ja: string | null }>} */
-    const titles = {}
     for (const [n, e] of Object.entries(body?.episodes || {})) {
       storeEpisode(id, n, e)
       kept.add(n)
-      const t = e?.title
-      if (t && (typeof t.text === 'string' || typeof t.ja === 'string')) {
-        titles[n] = { text: typeof t.text === 'string' ? t.text : null, ja: typeof t.ja === 'string' ? t.ja : null }
-      }
     }
-    // A queued episode's poll file may list that episode alone: its titles join the ones in hand.
-    const had = freshTitles(id)
-    const credits = Array.isArray(body?.titleCredits) ? body.titleCredits.filter((c) => typeof c === 'string' && c) : []
-    titleFiles.set(id, { at: now(), titles: { ...(had?.titles || {}), ...titles }, credits: [...new Set([...(had?.credits || []), ...credits])] })
     return kept
   }
-
-  /** The id's served titles in hand now (fresh), or null. @param {string} id */
-  const freshTitles = (id) => { const t = titleFiles.get(id); return t && now() - t.at < ttlMs ? t : null }
 
   /**
    * Ask the index server to judge an episode its file does not list (`POST /requests`, docs/coolify.md in the index repo):
@@ -192,7 +172,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       try {
         // null: the index judged nothing of this id yet, an answer of no rows (not an outage); the episode is asked for.
         const body = await readIdFile(id, controller.signal)
-        if (!body) titleFiles.set(id, { at: now(), titles: {}, credits: [] })
         const listed = body ? storeIdFile(id, body).has(ep) : false
         if (!listed) {
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
@@ -216,8 +195,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /** The releases of the target's episode in hand now (none while pending or after an outage). */
   const releases = (target) => { const key = keyOf(target); return (key && fresh(key)?.releases) || [] }
 
-  /** @type {Map<string, Promise<any>>} by AniList id: a titles-only read of the id file */
-  const titleReads = new Map()
   /** @type {Map<string, { at: number, pools: Record<string, any[]> } | Promise<any>>} by pool file path */
   const poolFiles = new Map()
 
@@ -306,45 +283,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       const kept = await entry
       if (!kept) return null
       return Array.isArray(kept.pools[ref.key]) ? kept.pools[ref.key] : []
-    },
-    /**
-     * The show's served episode titles in hand now, without a request: `{ titles: { [episode]: { text, ja } }, credits }`, or
-     * null. Surfaces that show many shows at once (cards) read only this.
-     * @param {number | string} anilistId
-     */
-    episodeTitles: (anilistId) => freshTitles(String(anilistId)),
-    /**
-     * The show's served episode titles, reading its id file (one request per show, shared with the release search's) when none
-     * are in hand. Null when the index cannot be reached; never rejects.
-     * @param {number | string} anilistId
-     */
-    async loadEpisodeTitles (anilistId) {
-      const id = String(anilistId)
-      if (!/^\d+$/.test(id)) return null
-      const have = freshTitles(id)
-      if (have) return have
-      if (inFlight.has(id)) {
-        await inFlight.get(id)
-        return freshTitles(id)
-      }
-      if (!titleReads.has(id)) {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), timeoutMs)
-        titleReads.set(id, (async () => {
-          try {
-            const body = await readIdFile(id, controller.signal)
-            if (body) storeIdFile(id, body)
-            else titleFiles.set(id, { at: now(), titles: {}, credits: [] })
-          } catch {
-            // No titles this time; the next surface asks again.
-          } finally {
-            clearTimeout(timer)
-            titleReads.delete(id)
-          }
-        })())
-      }
-      await titleReads.get(id)
-      return freshTitles(id)
     },
     /** `releaseIndexSearch.js` rows: what the search's name stage and the walk read, plus the index's checks of the release. */
     rows: (target) => releases(target).map((r) => ({
@@ -522,7 +460,7 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
  * The index server is used only while the built-in Shiru source is on (owner 2026-11-04 15:45: "not change too much of the apps
  * fetch implementation so when the plugin is disalbed the entire app doesnt break"; the app relies on the server for release
  * search alone). On: connected to `url` (kept as is when already connected there). Off: disconnected, so no part of the app asks
- * the server anything: no events file, no seeder sharing, no existence check, no titles read, no release list. Called with
+ * the server anything: no events file, no seeder sharing, no existence check, no release list. Called with
  * every settings change; returns the client or null.
  * @param {{ enabled: boolean, url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any }} o
  */
