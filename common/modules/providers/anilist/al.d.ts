@@ -112,6 +112,11 @@ export type Media = {
           userPreferred?: string
         }
         synonyms?: string[]
+        /** A MUSIC entry's trailer is its music video (`showVideos.js` `musicVideos`); absent on the lean list fetch. */
+        trailer?: {
+          id: string
+          site: string
+        } | null
       }
     }[]
   }
