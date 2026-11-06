@@ -322,7 +322,7 @@ async function processTargetBody (target, settings, opts, stats) {
   const nzbBlocked = (/** @type {any} */ item) => nzbBlockedReason(item, settings.usenet)
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
-    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked })
+    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked, episodeMinutes: target.duration ?? null })
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
   if (served.decision === 'take') {
     return preflightAndTake(target, served, stats, dbg, indexClient, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
@@ -373,7 +373,8 @@ async function processTargetBody (target, settings, opts, stats) {
 export function heldUsenetReason (body, blocked, nzbBlocked) {
   if (body?.pick?.usenetHeld !== true) return null
   const post = (Array.isArray(body?.sections?.usenet) ? body.sections.usenet : []).find((r) => r?.kind === 'nzb') || null
-  return blocked || (post ? nzbBlocked({ nzb: post.nzb ?? null, nzbUrl: post.nzbUrl || undefined, link: post.link || undefined }) : null) || 'usenet_not_ready'
+  // A served row: judged by the link the app builds for its post, never its own (nzbDelivery.js `nzbDownloadUrl`).
+  return blocked || (post ? nzbBlocked({ nzb: post.nzb ?? null, releaseIndex: true }) : null) || 'usenet_not_ready'
 }
 
 /**

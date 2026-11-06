@@ -225,7 +225,9 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.equal(nzbRowBlocked(view.usenetResults[0], ready), null, 'Anime Tosho needs no key')
   assert.deepEqual(nzbRowBlocked(view.usenetResults[1], ready), { reason: 'usenet_key_missing', label: 'Needs your ameNZB key' })
   assert.equal(nzbRowBlocked(view.usenetResults[1], { ...ready, amenzbApiKey: 'viewer-key' }), null)
-  assert.equal(nzbRowBlocked({ ...view.usenetResults[1], nzb: { indexer: 'nzbsite', id: '7' } }, ready).label, 'Needs your indexer key')
+  // A post the app cannot name, and a served row's own link, never count as downloadable (nzbDelivery.js `nzbDownloadUrl`, port audit 9 G6).
+  assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzb: { indexer: 'nzbsite', id: '7' } }, ready), { reason: 'usenet_unnamed', label: "Can't be downloaded here" })
+  assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzbUrl: 'https://amenzb.moe/getnzb/7.nzb', link: 'https://amenzb.moe/getnzb/7.nzb' }, ready).reason, 'usenet_key_missing')
   assert.equal(nzbRowBlocked({ kind: 'torrent', hash: hex('b'), nzbUrl: 'https://feed.animetosho.net/nzb/1' }, off), null, 'a torrent row is never blocked')
   // The card: the chip first, in the one neutral chip colour, no tooltip; the NZB download disabled with the same words; a Raw row dimmed.
   const card = readFileSync(new URL('../../../modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
