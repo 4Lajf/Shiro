@@ -2,7 +2,7 @@ import { ipcMain } from 'electron'
 import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb } from './usenetFetch.js'
-import { nzbManifestFromXml, nzbSelectionByNames, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
+import { nzbManifestFromXml, nzbSelectionFor, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
   loadLedger,
@@ -37,11 +37,12 @@ export function registerSeasonalIpc (appCtx) {
       }
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
+      // A hand queue's asked episode (`{ episodes }`, port audit 9 G6): that episode's files by name, else the whole post.
       if (opts.selection) {
         if (!nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
-        const keep = nzbSelectionByNames(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
-        if (!keep) return { ok: false, error: 'The NZB no longer holds the files AutoGrab proved.' }
-        nzbContent = trimNzb(nzbContent, keep)
+        const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
+        if (refused) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
+        if (keep) nzbContent = trimNzb(nzbContent, keep)
       }
       const result = await enqueueNzb({
         client: opts.client || 'sabnzbd',
@@ -86,11 +87,12 @@ export function registerSeasonalIpc (appCtx) {
       if (!nzb) {
         return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
       }
-      // The selected episode's files, never the post's largest file, when the caller proved a selection.
+      // The selected episode's files, never the post's largest file, when the caller proved a selection or named the episode
+      // (a hand queue, port audit 9 G6: that episode's files by name; none named, the largest file as before).
       let result
-      if (opts.selection) {
-        const keep = nzbSelectionByNames(nzbManifestFromXml(nzb, opts.name), opts.selection)
-        if (!keep) return { ok: false, reason: 'bad_nzb', detail: 'The NZB no longer holds the selected files.' }
+      const { keep, refused } = nzbSelectionFor(opts.selection ? nzbManifestFromXml(nzb, opts.name) : null, opts.selection)
+      if (refused) return { ok: false, reason: 'bad_nzb', detail: 'The NZB no longer holds the selected files.' }
+      if (keep) {
         result = await downloadNzb({ nzb, destDir: opts.destDir, server: provider, selectedFiles: keep })
       } else {
         result = await downloadNzb({ nzb, destDir: opts.destDir, server: provider })

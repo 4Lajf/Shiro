@@ -179,7 +179,10 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
     resolution: body?.resolution && typeof body.resolution === 'object'
       ? { relaxed: body.resolution.relaxed === true, matched: Number(body.resolution.matched) || 0, wanted: str(body.resolution.wanted) }
       : null,
-    autoplay: (body?.autoplay && byKey.get(String(body.autoplay))) || null
+    autoplay: (body?.autoplay && byKey.get(String(body.autoplay))) || null,
+    // The server's pick with these preferences: a Usenet post queued by hand downloads the files the pick proved for it, as AutoGrab
+    // does (nzbDelivery.js `handQueueNzbSelection`, port audit 9 G6). Not shown, never reordered.
+    pick: body?.pick && typeof body.pick === 'object' ? body.pick : null
   }
   for (const row of byKey.values()) applySeederCheck(row, checks, now)
   return view

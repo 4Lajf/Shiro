@@ -10,7 +10,8 @@
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
   import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
-  import { nzbFetchAuth, servedNzbUrl } from '@/modules/seasonal/grab/usenetIndexers.js'
+  import { nzbFetchAuth, servedNzbIdentity } from '@/modules/seasonal/grab/usenetIndexers.js'
+  import { nzbDownloadUrl, handQueueNzbSelection } from '@/modules/seasonal/grab/nzbDelivery.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
@@ -32,6 +33,8 @@
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
+  /** How long a hand queue waits for the episode's served answer (the files it proved) before it reads the files by name. */
+  const SERVED_ANSWER_WAIT_MS = 3000
 
   /** @typedef {import('@/modules/providers/anilist/al.d.ts').Media} Media */
   /** @typedef {import('anitomyscript').AnitomyResult} AnitomyResult */
@@ -741,12 +744,16 @@
    */
   async function queueNzb (result) {
     const usenet = $settings.seasonal?.usenet || {}
-    // An index-served post carries its identity only: the indexer's own link, keyed with the user's key at fetch time.
-    const nzbUrl = result.nzbUrl || result.link || servedNzbUrl(result.nzb, usenet)
+    // An index-served post carries its identity only: the link the app builds for its site, keyed with the user's key at fetch
+    // time; a served row's own `nzbUrl` / `link` is never used (port audit 9 G6, nzbDelivery.js, as AutoGrab's enqueue).
+    const nzbUrl = nzbDownloadUrl(result, usenet)
     if (!nzbUrl) {
-      toast.error('Add your own key for this indexer', { description: `${result.nzb?.indexer || 'This indexer'} needs your key in Seasonal settings.` })
+      if (servedNzbIdentity(result.nzb)) toast.error('Add your own key for this indexer', { description: `${result.nzb?.indexer || 'This indexer'} needs your key in Seasonal settings.` })
+      else toast.error("This Usenet copy can't be downloaded", { description: 'Try the torrent instead.' })
       return
     }
+    // The files AutoGrab would take of this post for this episode, never the whole post when it holds several episodes.
+    const selection = await handQueueSelection(result)
 
     let direct = { ok: false, reason: 'no_provider' }
     if (usenet.provider?.host) {
@@ -756,7 +763,9 @@
           nzbUrl,
           ...nzbFetchAuth(nzbUrl, usenet),
           provider: usenet.provider,
-          destDir: $settings.torrentPath || undefined
+          destDir: $settings.torrentPath || undefined,
+          name: result.title,
+          ...(selection ? { selection } : {})
         })
       } catch (e) {
         direct = { ok: false, reason: 'transport', detail: e?.message || String(e) }
@@ -780,7 +789,8 @@
           category: usenet.category,
           nzbUrl,
           ...nzbFetchAuth(nzbUrl, usenet),
-          name: result.title
+          name: result.title,
+          ...(selection ? { selection } : {})
         })
         if (res?.ok) {
           toast.success('NZB queued')
@@ -808,6 +818,21 @@
       toast.message('Playing a torrent instead')
       play(fallback)
     }
+  }
+
+  /**
+   * What of a post queued by hand downloads (nzbDelivery.js `handQueueNzbSelection`, port audit 9 G6): the files the server proved
+   * for it (this list's pick, else the episode's served answer, read for at most a few seconds), else the asked episode's files.
+   * @param {any} result
+   */
+  async function handQueueSelection (result) {
+    const ask = { item: result, episode: search?.episode, search, pick: ranked?.view?.pick ?? null }
+    const first = handQueueNzbSelection(ask)
+    const client = releaseIndexClient()
+    if (!client || !servedNzbIdentity(result?.nzb) || (first && 'files' in first)) return first
+    const target = { anilistId: search?.media?.id, nextEpisode: Number(search?.episode) }
+    await Promise.race([client.prefetch(target), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])
+    return handQueueNzbSelection({ ...ask, answer: client.answer(target) })
   }
 
   /** Set when a Usenet result could not be downloaded by any configured route. */
