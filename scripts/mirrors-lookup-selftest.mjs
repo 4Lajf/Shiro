@@ -73,6 +73,27 @@ try {
     assert.deepEqual(idx.asked, [], 'a bad hash asks nothing')
   })
 
+  await ok('client: 202 "still fetching" (index waits 4 s, then answers 202) is asked again after its retry time; past the limit, null', async () => {
+    const path = `/releases/${H}/mirrors`
+    const scripted = (answers) => {
+      const asked = []
+      const fetch = async (url) => {
+        asked.push(new URL(url).pathname)
+        const r = answers[Math.min(asked.length - 1, answers.length - 1)]
+        return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } })
+      }
+      return { fetch, asked }
+    }
+    const pending = { status: 202, body: { btih: H, pending: true, mirrors: [], retryAfterSeconds: 1 } }
+    const s = scripted([pending, { status: 200, body: found }])
+    const got = await createReleaseIndexClient({ base: 'http://index.test', fetch: s.fetch, mirrorsTimeoutMs: 5000, schedule: () => {} }).mirrors(H)
+    assert.equal(got?.status, 'ok')
+    assert.deepEqual(s.asked, [path, path], 'asked twice: the 202, then the cached answer')
+    const never = scripted([pending])
+    assert.equal(await createReleaseIndexClient({ base: 'http://index.test', fetch: never.fetch, mirrorsTimeoutMs: 1500, schedule: () => {} }).mirrors(H), null,
+      'a lookup still pending at the limit is null (the row keeps its own list), never an empty list')
+  })
+
   await ok('dialog: a row without mirrors shows the index\'s links; 410 shows "removed" with no links; errors keep the row\'s list', async () => {
     const row = { hash: H, title: '[G] Show - 01', mirrors: [] }
     const client = (answer) => ({ asked: 0, async mirrors () { this.asked++; if (answer instanceof Error) throw answer; return answer } })
