@@ -411,8 +411,8 @@ const REASONS = {
   // Written by the status bridge (statusBridge.js `deadSwarmVerdict`): a staged release moved no bytes for DEAD_SWARM_MS. Plain
   // words on the poster (owner 2026-11-06: "dead swarm is too technical"); the code stays `dead_swarm`.
   dead_swarm: {
-    label: 'Download never started',
-    summary: 'Nobody was sharing the release AutoGrab picked, so its download never started.',
+    label: 'Stuck: no one sharing it',
+    summary: 'The download got nothing for 5 minutes because no one was sharing the release AutoGrab picked.',
     steps: [
       'AutoGrab tries another release on its own, up to three times.',
       'Or pick a release yourself in the search modal.'
