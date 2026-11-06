@@ -322,7 +322,7 @@ async function processTargetBody (target, settings, opts, stats) {
   const nzbBlocked = (/** @type {any} */ item) => nzbBlockedReason(item, settings.usenet)
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
-    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked })
+    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked, episodeMinutes: target.duration ?? null })
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
   if (served.decision === 'take') {
     return preflightAndTake(target, served, stats, dbg, indexClient, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
