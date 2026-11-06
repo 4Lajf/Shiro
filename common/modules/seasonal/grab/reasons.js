@@ -213,7 +213,7 @@ const REASONS = {
     ]
   },
   // A nyaa search failed after its retries with backoff (nyaaRetry.js), so the pool was missing
-  // nyaa's answer and nothing was picked from the rest (cascadeSearch's `createNyaaHealth`).
+  // nyaa's answer and nothing was picked from the rest (the release index's Nyaa health check).
   // Transient: the next poll searches again.
   nyaa_unavailable: {
     label: 'Nyaa unavailable, retrying next check',
