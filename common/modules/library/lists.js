@@ -76,7 +76,7 @@ const ANILIST_TO_MAL = Object.fromEntries(Object.entries(MAL_TO_ANILIST).map(([m
  * Attaches an AniList-shaped `mediaListEntry` to a raw MAL `node` (`{ id, my_list_status, ... }`),
  * mirroring the normalization `getSeasonalListEntries` does in `../seasonal/listTargets.js` —
  * the same "wrap MAL's `my_list_status` as `mediaListEntry`" shape `Scoring.svelte`,
- * `PreviewCard.svelte`, etc. already expect from AniList media. Without this, consumers that
+ * `EpisodePreviewCard.svelte`, etc. already expect from AniList media. Without this, consumers that
  * only know the AniList shape (like `aggregate.js#buildLibraryCard`, which reads
  * `media.mediaListEntry?.progress`) see MAL library entries as always-unwatched.
  *

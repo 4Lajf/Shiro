@@ -1,8 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
-  import PreviewCard from '@/components/cards/PreviewCard.svelte'
   import { airingAt, getAiringInfo, formatMap, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
-  import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
+  import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { hoverClick } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -37,52 +36,10 @@
     showMenu?.open(e)
   }
 
-  const { reactive, init } = createListener(['btn', 'scoring', 'mute', 'preview-safe-area'])
-  $: init(preview)
-  $: if (preview) clearTimeout(focusTimeout)
-
-  let preview = false
-  let ignoreFocus = false
-  // No hover preview (owner 2026-11-02, "like in the home page"): a mouse hover only zooms the card (CSS); a tap or Enter,
-  // which used to open the preview first, opens the details.
+  // No hover preview (owner 2026-11-02: "i dont like how the hover works can we remove it from the entire app and make it like in
+  // the home page"): a mouse hover only zooms the card (CSS); a tap or Enter opens the details.
   function setHoverState(state, tapped) {
     if (state && tapped) viewMedia()
-  }
-
-  let container
-  let previewCard
-  let focusTimeout
-  let blurTimeout
-  function handleFocus() {
-    if (ignoreFocus || preview) return
-    clearTimeouts()
-    focusTimeout = setTimeout(() => {}, 800)
-    focusTimeout.unref?.()
-  }
-  function handleBlur() {
-    clearTimeouts()
-    blurTimeout = setTimeout(() => {
-      const focused = document.activeElement
-      const lostFocus = container && focused?.offsetParent != null && !container.contains(focused)
-      const lostPreviewFocus = previewCard && !previewCard.contains(focused)
-      if (lostFocus && lostPreviewFocus) {
-        preview = false
-        ignoreFocus = false
-        document.removeEventListener('pointerup', handleOutsideClick)
-      } else if (lostFocus || (previewCard && previewCard.contains(focused))) ignoreFocus = false
-    })
-    blurTimeout.unref?.()
-  }
-  function handleOutsideClick(event) {
-    if (container && previewCard && !container.contains(event.target) && !previewCard.contains(event.target)) {
-      preview = false
-      ignoreFocus = false
-      document.removeEventListener('pointerup', handleOutsideClick)
-    }
-  }
-  function clearTimeouts() {
-    clearTimeout(focusTimeout)
-    clearTimeout(blurTimeout)
   }
 
   let baseWidth
@@ -102,7 +59,6 @@
   $: airingWeekday = formatAiringWeekday(airingDate)
   $: airingClock = formatAiringClock(airingDate)
   onMount(() => {
-    container.addEventListener('focusout', handleBlur)
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
     if (_airingAt) {
       airingInterval = setInterval(() => airingInfo = getAiringInfo(_airingAt), 60_000)
@@ -110,18 +66,12 @@
     }
   })
   onDestroy(() => {
-    document.removeEventListener('pointerup', handleOutsideClick)
-    container?.removeEventListener?.('focusout', handleBlur)
-    clearTimeouts()
     clearTimeout(airingInterval)
   })
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div bind:this={container} class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[viewMedia, setHoverState, openMenu]} on:focus={handleFocus}>
-  {#if preview}
-    <PreviewCard {media} {type} {_variables} bind:element={previewCard}/>
-  {/if}
+<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' use:hoverClick={[viewMedia, setHoverState, openMenu]}>
   <div class='item load-in small-card d-flex flex-column pointer' class:airing={airingInfo?.episode.match(/out for/i)}>
     {#if airingInfo}
       <div class='w-full text-center pb-10' class:text-nowrap={$settings.airingTimeOneLine}>

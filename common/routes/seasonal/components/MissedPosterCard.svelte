@@ -1,7 +1,5 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
-  import PreviewCard from '@/components/cards/PreviewCard.svelte'
-  import EpisodeHoverPreview from './EpisodeHoverPreview.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
@@ -11,7 +9,7 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
-  import { createListener, baseFontSize, resizeObserver } from '@/modules/util.js'
+  import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Bug, Pause, Lock } from 'lucide-svelte'
@@ -36,91 +34,15 @@
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard} */
   export let card
+  /** `episode`: the card names the episode above its poster (Today's row). Hover only zooms the card: no preview popup
+   *  (owner 2026-11-02: "i dont like how the hover works can we remove it from the entire app and make it like in the home page"). */
   /** @type {'show' | 'episode'} */
   export let previewMode = 'show'
-  /** When false, hover only zooms the card (no preview popup). */
-  // Off everywhere (owner 2026-11-02): hover zooms the card instead of opening a preview.
-  export let enablePreview = false
 
   let media
   $: media = fromCache($mediaCache, media ?? mediaCache.value[card?.media?.id] ?? card?.media)
 
-  const { reactive, init } = createListener(['btn', 'scoring', 'mute', 'preview-safe-area'])
-  $: init(preview)
-
-  let preview = false
-  let container
-  let poster
-  let previewCard
-  let leaveTimer
   let episodeTitle = null
-
-  function openPreview () {
-    if (!enablePreview || !settings.value.cardPreview) return
-    if (preview) return
-    preview = true
-  }
-
-  function closePreview () {
-    if (!preview) return
-    preview = false
-  }
-
-  function isInsideHitbox (target) {
-    if (!(target instanceof Node)) return false
-    return !!(poster?.contains(target) || previewCard?.contains(target))
-  }
-
-  function onPreviewEnter () {
-    clearTimeout(leaveTimer)
-  }
-
-  function onPreviewLeave (e) {
-    if (isInsideHitbox(e.relatedTarget)) return
-    scheduleClose()
-  }
-
-  function scheduleClose () {
-    clearTimeout(leaveTimer)
-    leaveTimer = setTimeout(() => {
-      if (poster?.matches(':hover') || previewCard?.matches(':hover')) return
-      closePreview()
-    }, 80)
-    leaveTimer.unref?.()
-  }
-
-  function detachPreviewListeners (el) {
-    if (!el) return
-    el.removeEventListener('pointerenter', onPreviewEnter)
-    el.removeEventListener('pointerleave', onPreviewLeave)
-  }
-
-  function attachPreviewListeners (el) {
-    if (!el) return
-    el.addEventListener('pointerenter', onPreviewEnter)
-    el.addEventListener('pointerleave', onPreviewLeave)
-  }
-
-  let attachedPreview = null
-  $: {
-    if (attachedPreview !== previewCard) {
-      detachPreviewListeners(attachedPreview)
-      attachedPreview = previewCard
-      attachPreviewListeners(previewCard)
-    }
-  }
-
-  function onPosterEnter (e) {
-    if (e.pointerType === 'touch') return
-    clearTimeout(leaveTimer)
-    openPreview()
-  }
-
-  function onPosterLeave (e) {
-    if (e.pointerType === 'touch') return
-    if (isInsideHitbox(e.relatedTarget)) return
-    scheduleClose()
-  }
 
   let baseWidth
   let imageWidth
@@ -199,14 +121,12 @@
     subUnsub = animeSchedule.subAiring.subscribe(() => refreshAiringInfo())
   })
   onDestroy(() => {
-    clearTimeout(leaveTimer)
     clearTimeout(grabHoverTimer)
     clearTimeout(progressHoverTimer)
     clearTimeout(clickTimer)
     clearInterval(airingInterval)
     dubUnsub?.()
     subUnsub?.()
-    detachPreviewListeners(attachedPreview)
   })
 
   $: if (card.airingAtInfo) refreshAiringInfo()
@@ -475,18 +395,9 @@
 <ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} />
 
 <div
-  bind:this={container}
   class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"
-  class:zoom-hover={!enablePreview && !menuOpen}
-  class:not-reactive={!$reactive}
+  class:zoom-hover={!menuOpen}
 >
-  {#if enablePreview && preview && media}
-    {#if previewMode === 'episode'}
-      <EpisodeHoverPreview {card} {media} bind:element={previewCard} />
-    {:else}
-      <PreviewCard {media} _variables={{}} bind:element={previewCard} />
-    {/if}
-  {/if}
   <div class="item load-in small-card d-flex flex-column">
     {#if previewMode === 'episode'}
       <div
@@ -512,7 +423,6 @@
       <div class="w-full text-center airing-line airing-line-empty" class:tight-top={previewMode === 'episode'} aria-hidden="true">&nbsp;</div>
     {/if}
     <div
-      bind:this={poster}
       use:trackWidth
       class="poster-hitbox d-inline-block position-relative mb-5 pointer"
       class:has-delay={!!delayNotice}
@@ -522,8 +432,6 @@
       on:dblclick|preventDefault={handlePosterDblClick}
       on:mousedown={handlePosterMouseDown}
       on:auxclick={handlePosterAuxClick}
-      on:pointerenter={onPosterEnter}
-      on:pointerleave={onPosterLeave}
       on:contextmenu={onContextMenu}
       on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTorrentSearch() } }}
       use:hoverTip={groupTip}

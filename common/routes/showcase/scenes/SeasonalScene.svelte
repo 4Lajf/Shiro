@@ -44,7 +44,7 @@
           <h3 class='m-0 font-weight-semi-bold font-size-20'>Today</h3>
           <span class='text-muted font-size-12 ml-10'>{today.length}</span>
         </div>
-        <MissedPosterGrid cards={today} previewMode='episode' enablePreview={true} />
+        <MissedPosterGrid cards={today} previewMode='episode' />
       </section>
 
       <section class='section'>
@@ -52,7 +52,7 @@
           <h3 class='m-0 font-weight-semi-bold font-size-20'>Airing</h3>
           <span class='text-muted font-size-12 ml-10'>{airing.length}</span>
         </div>
-        <MissedPosterGrid cards={airing} enablePreview={true} />
+        <MissedPosterGrid cards={airing} />
       </section>
 
       <section class='section'>
@@ -60,7 +60,7 @@
           <h3 class='m-0 font-weight-semi-bold font-size-20'>Continue Watching</h3>
           <span class='text-muted font-size-12 ml-10'>{catchUp.length}</span>
         </div>
-        <MissedPosterGrid cards={catchUp} enablePreview={true} />
+        <MissedPosterGrid cards={catchUp} />
       </section>
     {/if}
   </div>

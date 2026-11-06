@@ -1,5 +1,5 @@
 {
-  "note": "The app's own finder, judge and ranking code, deleted from Shiru (port audit 6 G5; owner 2026-11-03 \"Finder only in the API\": the whole finder moves to the index server and is deleted from Shiru). Also the app's own trust module and Newznab parser (port audit 9: trust is the server's, own indexers dropped 2026-11-05). scripts/finder-moved-selftest.mjs fails if any of these files, an import of one, or one of these function names comes back in common/, electron/src, client/ or web/src.",
+  "note": "The app's own finder, judge and ranking code, deleted from Shiru (port audit 6 G5; owner 2026-11-03 \"Finder only in the API\": the whole finder moves to the index server and is deleted from Shiru). Also the app's own trust module and Newznab parser (port audit 9: trust is the server's, own indexers dropped 2026-11-05). Also the hover preview cards (owner 2026-11-02: no hover preview anywhere in the app). scripts/finder-moved-selftest.mjs fails if any of these files, an import of one, or one of these function names comes back in common/, electron/src, client/ or web/src.",
   "files": [
     "client/lib/announceScrape.js",
     "client/lib/catalogReferenceFetch.js",
@@ -7,6 +7,7 @@
     "client/lib/seasonalInspection.js",
     "client/lib/seasonalInspectionCache.js",
     "client/lib/seederScrapeFetch.js",
+    "common/components/cards/PreviewCard.svelte",
     "common/modules/anime/releaseLanguage.js",
     "common/modules/anime/seadex.js",
     "common/modules/seasonal/grab/aliasOwnership.js",
@@ -53,6 +54,7 @@
     "common/modules/seasonal/grab/torrentSearch.js",
     "common/modules/seasonal/grab/variety.js",
     "common/modules/seasonal/grab/verifiedSelection.js",
+    "common/routes/seasonal/components/EpisodeHoverPreview.svelte",
     "electron/src/main/seasonal/animetosho.js",
     "electron/src/main/seasonal/animetoshoParse.js",
     "electron/src/main/seasonal/newznabParse.js",

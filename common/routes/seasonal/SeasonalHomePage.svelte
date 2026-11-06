@@ -205,7 +205,7 @@
         {#if $todayStatus === 'loading' && !$todayCards.length}
           <div class="text-muted font-size-14 py-10">Loading…</div>
         {:else if $todayCards.length}
-          <MissedPosterGrid cards={$todayCards} previewMode="episode" enablePreview={false} />
+          <MissedPosterGrid cards={$todayCards} previewMode="episode" />
         {:else}
           <div class="text-muted font-size-14 py-10">Nothing on your list airs this day.</div>
         {/if}
@@ -216,7 +216,7 @@
           <h3 class="m-0 font-weight-semi-bold font-size-20">Airing</h3>
         </div>
         {#if $airingCards.length}
-          <MissedPosterGrid cards={$airingCards} enablePreview={false} />
+          <MissedPosterGrid cards={$airingCards} />
         {:else}
           <div class="text-muted font-size-14 py-10">No currently airing shows on your list.</div>
         {/if}
@@ -244,7 +244,7 @@
           {/if}
         </div>
         {#if $catchUpCards.length}
-          <MissedPosterGrid cards={sortedCatchUp} enablePreview={false} />
+          <MissedPosterGrid cards={sortedCatchUp} />
         {:else}
           <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>
         {/if}
