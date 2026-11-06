@@ -36,8 +36,9 @@ export const DEFAULT_SEASONAL = {
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
   blacklistGroups: [],
   /**
-   * The groups the user trusts by name (listedTrust.js, owner 2026-11-03): a release whose group, read from its name, is on this
-   * list counts as trusted like one Nyaa marks trusted. Not a Nyaa account; the safety checks still run on it.
+   * The groups the user trusts by name (listedTrust.js, owner 2026-11-03). Trusted means one of three: a Nyaa trusted uploader, a
+   * release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted"), or a release whose group, read from its name, is on this list.
+   * A listed group is a name, not a Nyaa account: anyone can upload under it. The safety checks still run on every trusted release.
    */
   trustedGroups: [],
   /**
@@ -46,7 +47,8 @@ export const DEFAULT_SEASONAL = {
    */
   trustedFirst: true,
   /**
-   * When true, automatic AutoGrab of airing shows ranks untrusted torrents with trusted ones
+   * When true, automatic AutoGrab of airing shows ranks untrusted torrents (not a Nyaa trusted uploader, not on SeaDex, not a
+   * trusted group) with trusted ones
    * (`untrustedDownloads: 'allow'`). Off, `untrustedDownloads` decides: unset or 'last' takes
    * an untrusted torrent only after every trusted release (as the oversized tier is taken
    * after the in-band one), 'never' refuses them. Per-show `allowUntrusted` overrides either

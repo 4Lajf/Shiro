@@ -22,14 +22,9 @@
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
+import { lineContinuityRank, takenLineOf } from './releaseLine.js'
 
 const HEX40 = /^[0-9a-f]{40}$/
-
-/** The resolution a release name states (`1080p`), or null. @param {unknown} title */
-function resolutionOf (title) {
-  const m = /\b(2160|1080|720|576|540|480)p\b/i.exec(String(title || ''))
-  return m ? Number(m[1]) : null
-}
 
 /** A selection's file paths, screened (R32). @param {Array<{ path?: string | null } | string>} files @param {unknown} [extra] */
 function dangerousIn (files, extra = null) {
@@ -39,17 +34,18 @@ function dangerousIn (files, extra = null) {
 }
 
 /**
- * @param {{ answer: any, rows: any[], prefs?: { lastPlayedGroup?: string, lastPlayedLine?: { resolution?: number | string | null } | null },
- *   excludeHashes?: string[], nzbBlocked?: ((item: any) => string | null) | null }} o
+ * @param {{ answer: any, rows: any[], prefs?: { lastPlayedGroup?: string, lastPlayedLine?: { resolution?: number | string | null, bytesPerEpisode?: number | null } | null },
+ *   excludeHashes?: string[], nzbBlocked?: ((item: any) => string | null) | null, episodeMinutes?: number | null }} o
  *   `answer`: the episode's served answer (`releaseIndexClient` `answer(target)`); `rows`: the index's rows as search items
  *   (`releaseIndexSearchRows(target, { primary: true })`); `prefs`: `groupPreferencesFor(target, settings)`; `excludeHashes`: the
  *   releases this viewer already tried (the run ledger's seen hashes); `nzbBlocked`: why this viewer cannot download a served
- *   Usenet post (`usenetReady.js` `nzbBlockedReason`), null when it can.
+ *   Usenet post (`usenetReady.js` `nzbBlockedReason`), null when it can; `episodeMinutes`: the show's runtime (`target.duration`),
+ *   which scales the size bands as everywhere else.
  * @returns {{ decision: 'take', item: any, handoff: any, selectedFiles: Array<{ index: number, path: string | null }>, group: string | null,
  *   matchedEpisode: number | null, episodesCovered: number | null, releaseLine: import('./releaseLine.js').ReleaseLine | null }
  *   | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
  */
-export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [], nzbBlocked = null }) {
+export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [], nzbBlocked = null, episodeMinutes = null }) {
   if (!answer || typeof answer !== 'object') return { decision: 'rank', reason: 'no_served_answer' }
   const delivered = answer.delivered
   if (!delivered) {
@@ -92,17 +88,27 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   if (dangerous.length) return { decision: 'refuse', reason: 'unsafe_torrent', detail: { cause: 'served_selection_dangerous', dangerousFiles: dangerous, served: true } }
 
   const group = answer.group ?? answer.pick?.winner?.group ?? null
-  // Continuity first: the show's last group (and its resolution) wins where the answer lists a release of it. The served answer
-  // ranks without this viewer's history, so such an episode is POST /rank's (its `lastUsed`).
+  const releaseLine = delivered.via === 'usenet' ? null : servedLineOf(answer.releaseLine)
+  // Continuity first (owner 2026-11-01: "the same sub group size preferences etc"): the show's last group, in the resolution and
+  // size band per episode it was last taken in, wins where the answer lists a release of it. The line is read exactly as the modal's
+  // `lineContinuityRank` reads it (port audit 9 G5): another resolution or another size band is another line; a size or resolution
+  // that is not known is no difference. The served answer ranks without this viewer's history, so such an episode is POST /rank's
+  // (its `lastUsed`).
   const lastGroup = String(prefs?.lastPlayedGroup || '').trim()
   if (lastGroup) {
     const want = foldGroupFamily(lastGroup)
-    const wantRes = Number(prefs?.lastPlayedLine?.resolution) || null
+    const line = lineOfPrefs(prefs?.lastPlayedLine)
     const sameGroup = group && foldGroupFamily(group) === want
-    const sameLine = sameGroup && (!wantRes || resolutionOf(item.title) == null || resolutionOf(item.title) === wantRes)
+    // The served release's size per episode as AutoGrab would remember it (`takenLineOf`): its own span, else the served line.
+    const taken = takenLineOf(item, { releaseLine })
+    const sameLine = sameGroup && lineContinuityRank({ title: item.title, parseObject: item.parseObject, size: taken.bytesPerEpisode || 0, sizeIsPerFile: true },
+      line, episodeMinutes) === 0
     if (!sameLine) {
-      const offered = [...(answer.pick?.ranked || []), ...list.map((r) => ({ group: r?.releaseGroup ?? null, title: r?.title }))]
-        .some((r) => r?.group && foldGroupFamily(r.group) === want && (!wantRes || resolutionOf(r.title) == null || resolutionOf(r.title) === wantRes))
+      const takenHash = String(item.infoHash || '').toLowerCase()
+      const offered = [
+        ...(answer.pick?.ranked || []).filter((r) => !takenHash || String(r?.hash || '').toLowerCase() !== takenHash),
+        ...list.filter((r) => r !== item).map((r) => ({ ...r, group: r?.releaseGroup ?? null }))
+      ].some((r) => r?.group && foldGroupFamily(r.group) === want && lineContinuityRank(r, line, episodeMinutes) === 0)
       if (offered) return { decision: 'rank', reason: 'continuity_elsewhere' }
     }
   }
@@ -116,8 +122,20 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     episodesCovered: null,
     // The line the server took it in (answer-verdict.mjs: `releaseLineOf` over the episodes the release covers, as client.js
     // remembered it before the port): a torrent's only; the usenet delivery's answer serves none.
-    releaseLine: delivered.via === 'usenet' ? null : servedLineOf(answer.releaseLine)
+    releaseLine
   }
+}
+
+/**
+ * The remembered line (`groupPreferencesFor` `lastPlayedLine`) in the form `lineContinuityRank` compares: the resolution as
+ * `detectResolution` states it (`'1080'`), the size per episode when one was measured. Null when it states neither.
+ * @param {any} line @returns {import('./releaseLine.js').ReleaseLine | null}
+ */
+function lineOfPrefs (line) {
+  const m = /^(\d{3,4})p?$/i.exec(String(line?.resolution ?? '').trim())
+  const bytes = Number(line?.bytesPerEpisode)
+  const out = { ...(m ? { resolution: m[1] } : {}), ...(Number.isFinite(bytes) && bytes > 0 ? { bytesPerEpisode: bytes } : {}) }
+  return Object.keys(out).length ? out : null
 }
 
 /**

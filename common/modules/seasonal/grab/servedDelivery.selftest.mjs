@@ -71,6 +71,46 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'SubsPl
   'no 720p SubsPlease release is listed: the served one is taken')
 assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas' } }).decision, 'take', 'a last group the answer does not list')
 
+// Port audit 9 G5: the line is group, resolution AND size band per episode (owner 2026-11-01: "the same sub group size preferences
+// etc"), read as releaseLine.js `lineContinuityRank` reads it; an unknown size is no difference.
+{
+  const GB = 1_000_000_000
+  const MB = 1_000_000
+  const mini = row('1', '[SubsPlease] Show - 05 (1080p) [HEVC].mkv', { size: 400 * MB })
+  const std = row('2', '[SubsPlease] Show - 05 (1080p) [AVC].mkv', { size: 1.4 * GB })
+  const big = row('3', '[SubsPlease] Show - 05 (1080p) [BD].mkv', { size: 2.5 * GB })
+  const servedOf = (r, releaseLine) => ({
+    ...answer,
+    delivered: { hash: r.infoHash, via: 'torrent' },
+    group: 'SubsPlease',
+    pick: { ok: true, winner: { hash: r.infoHash, group: 'SubsPlease', matchedEpisode: 5 }, ranked: [] },
+    ...(releaseLine ? { releaseLine } : {})
+  })
+  const prefs = { lastPlayedGroup: 'SubsPlease', lastPlayedLine: { resolution: '1080', bytesPerEpisode: 1.4 * GB } }
+  const decide = (served, listed, o = {}) => servedDeliveryFor({ answer: served, rows: listed.map((r) => ({ ...r, releaseGroup: 'SubsPlease' })), prefs, ...o })
+  // Served in another size band (mini) while the remembered standard encode is listed: /rank's, with `lastUsed`.
+  assert.deepEqual(decide(servedOf(mini, { resolution: '1080', bytesPerEpisode: 400 * MB }), [mini, std]), { decision: 'rank', reason: 'continuity_elsewhere' })
+  // Its size from the row itself when the served answer states no line (a single episode: its own size).
+  assert.deepEqual(decide(servedOf({ ...mini, episodesCovered: 1 }), [{ ...mini, episodesCovered: 1 }, std]), { decision: 'rank', reason: 'continuity_elsewhere' })
+  // The same band: taken. The remembered band not listed: the served one is taken.
+  assert.equal(decide(servedOf(std, { resolution: '1080', bytesPerEpisode: 1.4 * GB }), [mini, std]).decision, 'take')
+  assert.equal(decide(servedOf(mini, { resolution: '1080', bytesPerEpisode: 400 * MB }), [mini, big]).decision, 'take', 'no standard SubsPlease row: served taken')
+  // The served release's size unknown (no span, no served line): no difference, taken.
+  assert.equal(decide(servedOf(mini), [mini, std]).decision, 'take', 'unknown served size is no difference')
+  // A listed row of unknown size counts as the line (an unmeasured size is no difference).
+  assert.deepEqual(decide(servedOf(mini, { resolution: '1080', bytesPerEpisode: 400 * MB }), [mini, { ...std, size: '' }]), { decision: 'rank', reason: 'continuity_elsewhere' })
+  // A remembered line with no size: resolution only, as before.
+  assert.equal(decide(servedOf(mini, { resolution: '1080', bytesPerEpisode: 400 * MB }), [mini, std], { prefs: { ...prefs, lastPlayedLine: { resolution: '1080' } } }).decision, 'take')
+  // The runtime scales the bands as everywhere else: 2.5 GB is "huge" at 24 minutes, "standard" (as 1.4 GB) at 48.
+  assert.deepEqual(decide(servedOf(big, { resolution: '1080', bytesPerEpisode: 2.5 * GB }), [big, std]), { decision: 'rank', reason: 'continuity_elsewhere' })
+  assert.equal(decide(servedOf(big, { resolution: '1080', bytesPerEpisode: 2.5 * GB }), [big, std], { episodeMinutes: 48 }).decision, 'take')
+  // Resolution still decides: a 720p served release while the 1080p line is listed.
+  const r720 = row('7', '[SubsPlease] Show - 05 (720p).mkv', { size: 700 * MB })
+  assert.deepEqual(decide(servedOf(r720, { resolution: '720', bytesPerEpisode: 700 * MB }), [r720, std]), { decision: 'rank', reason: 'continuity_elsewhere' })
+  // AutoGrab passes the show's runtime.
+  assert.match(readFileSync(new URL('./client.js', import.meta.url), 'utf8'), /servedDeliveryFor\(\{[^}]*episodeMinutes: target\.duration/)
+}
+
 // A Usenet delivery is taken by its post identity.
 {
   const nzbRow = { kind: 'nzb', guid: 'nzb:amenzb:abc', title: '[G] Show - 05 [NZB]', nzb: { indexer: 'amenzb', id: 'abc' }, infoHash: '' }

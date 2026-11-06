@@ -398,9 +398,10 @@
     />
   </SettingCard>
 
-  <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, plus the groups the user
-       adds by name ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on both. -->
-  <SettingCard title="Trusted Releases" description="Nyaa's trusted uploaders, plus the groups you add here. A group is matched only by the name in the release, so anyone can upload under it; safety checks still run. Untrusted Downloads sets when AutoGrab takes the rest.">
+  <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
+       (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
+       ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
+  <SettingCard title="Trusted Releases" description="Trusted means a Nyaa trusted uploader, a release listed on SeaDex, or a group you add here. A group you add is matched only by the name in the release, so anyone can upload under it. Safety checks still run on every release. Untrusted Downloads sets when AutoGrab takes the rest.">
     <div class="d-flex flex-column gap-10 w-full">
       <input
         class="form-control bg-dark w-md-400 w-full"

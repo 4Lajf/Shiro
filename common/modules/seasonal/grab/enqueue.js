@@ -10,7 +10,8 @@ import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash, servedTorrentMetadataUrl } from './torrentId.js'
 import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { servedFileIndexHints } from '../../torrentDelivery.js'
-import { nzbFetchAuth, servedNzbUrl } from './usenetIndexers.js'
+import { nzbFetchAuth } from './usenetIndexers.js'
+import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
@@ -394,16 +395,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
 }
 
 /**
- * The served NZB selection by its files' leaf names (`nzbManifest.js` `nzbSelectionByNames`), when the server named every file; else
- * none (the whole post).
- * @param {Array<{ index: number, path: string | null }> | null | undefined} selectedFiles
- */
-function servedNzbSelection (selectedFiles) {
-  const names = (selectedFiles || []).map((f) => String(f?.path || '').split('/').at(-1) || '')
-  return names.length && names.every(Boolean) ? { files: names, archive: false } : null
-}
-
-/**
  * Hand NZB to SABnzbd / NZBGet.
  * @param {{ item: any, target: any, event?: any, served: { selectedFiles?: Array<{ index: number, path: string | null }> } }} opts
  */
@@ -428,8 +419,9 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     return { ok: false, reason: 'enqueue_failed', detail }
   }
 
-  // An index-served post carries its identity only: the link is the indexer's own, keyed with the user's key at fetch time.
-  const nzbUrl = item.nzbUrl || item.link || servedNzbUrl(item.nzb, usenet)
+  // An index-served post carries its identity only: the link is the indexer's own, keyed with the user's key at fetch time; a served
+  // row's own link is never used (nzbDelivery.js, the modal's hand queue reads the same).
+  const nzbUrl = nzbDownloadUrl(item, usenet)
   if (!nzbUrl) {
     const detail = {
       cause: 'usenet_key_missing',

@@ -598,7 +598,8 @@
   $: clickAction = $settings.torrentClickAction || 'download'
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
-  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
+  // Why the row is trusted (owner 2026-11-06: "SeaDex is trusted"): a group the user trusts, a SeaDex listing, or Nyaa's flag.
+  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.trustedBy === 'seadex' ? 'Listed on SeaDex' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
   /** @param {MouseEvent} e */
   async function openMenu (e) {
     // A private-tracker-only release has nothing the app can do with it (never downloaded: a session safety addition to
