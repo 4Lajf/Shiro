@@ -27,8 +27,8 @@ function addAnimeType (obj, type) {
  *
  * `anitomyscript` boots its Emscripten module lazily behind a bare `let anitomyModule`, with
  * no guard for a second caller arriving while the first is still awaiting `AnitomyNative()`.
- * Nothing in this app calls the parser one at a time — `cascadeSearch` fans out over host
- * rows, AutoGrab runs several targets at once — so on a cold start *every* concurrent caller
+ * Nothing in this app calls the parser one at a time — a list of release rows is parsed at
+ * once, AutoGrab runs several targets at once — so on a cold start *every* concurrent caller
  * sees the module still unset and instantiates a WASM heap of its own. Measured here: 300
  * concurrent titles booted enough copies to trip Node's 10-listener warning, took 5,946ms
  * against 599ms sequential, and doubled RSS.

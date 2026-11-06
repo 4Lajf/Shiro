@@ -256,8 +256,9 @@
   .drawer-bar.pressed {
     scale: 1 !important;
     transform: none !important;
-    filter: brightness(0.92) !important;
-    box-shadow: inset 0 0.12rem 0.5rem rgba(0, 0, 0, 0.22) !important;
+    /* A plain lighter fill, no pressed-in shadow (owner 2026-11-02 "prefer just plain highlights"). */
+    filter: none !important;
+    box-shadow: none !important;
     background: rgba(255, 255, 255, 0.06) !important;
   }
   .drawer-label {
