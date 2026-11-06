@@ -442,13 +442,32 @@ await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11
 
 // —— Port audit 9: Usenet answers and the viewer's Usenet state (G1, G3), the NZB's source on Nyaa (G2), the loading 503 (G7) ——
 const HASH_S = hex('5')
-const nzbRow = (indexer, id) => ({ btih: HASH_S, name: '[Group] Boundary Show - 01 (1080p) [NZB]', size: 1_000_000_000, nyaa: null, uploaded: '2026-04-30T20:46:07Z',
-  nzb: { indexer, id }, files: ['[Group] Boundary Show - 01 (1080p).mkv'] })
-const servedNzb = (indexer, id) => ({ v: 3, pass: true, kind: 'nzb', delivered: { hash: HASH_S, via: 'usenet' }, group: 'Group',
-  pick: { ok: true, winner: { hash: HASH_S, group: 'Group', matchedEpisode: 1 }, ranked: [] }, selectedFiles: [],
-  usenet: { delivered: { nzb: { indexer, id }, nzbSelectedFiles: ['[Group] Boundary Show - 01 (1080p).mkv'] } }, handoff: null, privatelyAvailable: [] })
-const nzbPick = (indexer, id) => ({ status: 200, body: rankBody({ btih: HASH_S, pass: true, unknownSwarm: false, reason: null, name: nzbRow(indexer, id).name, via: 'usenet', kind: 'nzb',
-  nzb: { indexer, id }, nzbSelectedFiles: nzbRow(indexer, id).files }, { usenet: [{ key: `nzb:${indexer}:${id}`, kind: 'nzb', hash: HASH_S, title: nzbRow(indexer, id).name, nzb: { indexer, id }, size: 1_000_000_000 }] }) })
+const NZB_NAME = '[Group] Boundary Show - 01 (1080p) [NZB]'
+const NZB_FILES = ['[Group] Boundary Show - 01 (1080p).mkv']
+const nzbRow = (indexer, id) => ({
+  btih: HASH_S,
+  name: NZB_NAME,
+  size: 1_000_000_000,
+  nyaa: null,
+  uploaded: '2026-04-30T20:46:07Z',
+  nzb: { indexer, id },
+  files: NZB_FILES
+})
+const servedNzb = (indexer, id) => ({
+  v: 3,
+  pass: true,
+  kind: 'nzb',
+  delivered: { hash: HASH_S, via: 'usenet' },
+  group: 'Group',
+  pick: { ok: true, winner: { hash: HASH_S, group: 'Group', matchedEpisode: 1 }, ranked: [] },
+  selectedFiles: [],
+  usenet: { delivered: { nzb: { indexer, id }, nzbSelectedFiles: NZB_FILES } },
+  handoff: null,
+  privatelyAvailable: []
+})
+const nzbSection = (indexer, id) => ({ key: `nzb:${indexer}:${id}`, kind: 'nzb', hash: HASH_S, title: NZB_NAME, nzb: { indexer, id }, size: 1_000_000_000 })
+const nzbPickOf = (indexer, id) => ({ btih: HASH_S, pass: true, unknownSwarm: false, reason: null, name: NZB_NAME, via: 'usenet', kind: 'nzb', nzb: { indexer, id }, nzbSelectedFiles: NZB_FILES })
+const nzbPick = (indexer, id) => ({ status: 200, body: rankBody(nzbPickOf(indexer, id), { usenet: [nzbSection(indexer, id)] }) })
 const torrentPick = { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }
 const enqueuedKinds = () => (globalThis.__enqueued || []).map((e) => `${e.item.kind || 'torrent'}:${e.item.infoHash}`)
 /** Usenet set up with a download client (and, when given, an ameNZB key) for `fn`, then the settings as they were. */

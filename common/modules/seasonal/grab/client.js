@@ -314,8 +314,9 @@ async function processTargetBody (target, settings, opts, stats) {
     ? { group: groupPrefs.lastPlayedGroup, resolution: groupPrefs.lastPlayedLine?.resolution, bytesPerEpisode: groupPrefs.lastPlayedLine?.bytesPerEpisode,
         episode: lastGroupFor(target.anilistId)?.episode }
     : null
-  const prefs = withUsenetState(rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
-    lastUsed, excludeHashes: tried }), settings.usenet)
+  const prefs = rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
+    lastUsed, excludeHashes: tried })
+  prefs.usenet = usenetStateOf(prefs.usenet, settings.usenet)
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
   // Port audit 9 G1/G3: a served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
   const nzbBlocked = (/** @type {any} */ item) => nzbBlockedReason(item, settings.usenet)
@@ -359,10 +360,10 @@ async function processTargetBody (target, settings, opts, stats) {
  * The viewer's Usenet as AutoGrab can use it, in its POST /rank preferences (port audit 9 G1): `usenet.enabled` is true only when an
  * NZB can actually be downloaded (`usenetDownloadReady`: Usenet on and a download client set up), so the server, which runs no
  * Usenet fallback for `enabled: false`, never picks a post the enqueue would fail. Nothing else of the Usenet settings is sent.
- * @param {Record<string, any>} prefs `rankPrefsFor` @param {any} usenet `settings.seasonal.usenet`
+ * @param {Record<string, any> | undefined} pref `rankPrefsFor(...).usenet` @param {any} usenet `settings.seasonal.usenet`
  */
-export function withUsenetState (prefs, usenet) {
-  return { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: usenetDownloadReady(usenet) } }
+export function usenetStateOf (pref, usenet) {
+  return { ...(pref || {}), enabled: usenetDownloadReady(usenet) }
 }
 
 /**
