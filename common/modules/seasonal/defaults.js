@@ -37,9 +37,9 @@ export const DEFAULT_SEASONAL = {
   blacklistGroups: [],
   /**
    * The groups the user trusts by name (owner 2026-11-03), sent to the index server as `trustedGroups` (rankPrefs.js), which
-   * decides trust. Trusted means one of three: a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is
-   * trusted"), or a release whose group, read from its name, is on this list. A listed group is a name, not a Nyaa account: anyone
-   * can upload under it. The safety checks still run on every trusted release.
+   * decides trust. Trusted means one of three: a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06:
+   * "SeaDex is trusted"), or a release whose group, read from its name, is on this list. A listed group is a name, not a Nyaa
+   * account: anyone can upload under it. The safety checks still run on every trusted release.
    */
   trustedGroups: [],
   /**
