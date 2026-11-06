@@ -17,7 +17,7 @@ import { ipcWire } from './ipc.js'
 
 export default class App {
   protocol = new Protocol()
-  updater = new Updater('RockinChaos', 'Shiru')
+  updater = new Updater('4Lajf', 'Shiru')
   debug = new Debug()
   dialog = new Dialog(this.debug)
 
