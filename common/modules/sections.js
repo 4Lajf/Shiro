@@ -167,7 +167,7 @@ function createSections () {
         isSchedule: true,
         load: (page = 1, perPage = 50) => animeSchedule.getMediaForRSS(page, perPage, type),
         // Empty until the row is on screen (HomeSection's deferredLoad): each preview is up to 7 AniList requests and 50 ani.zip lookups.
-        preview: writable(),
+        preview: writable()
       }
     }),
     // user specific sections
