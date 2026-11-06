@@ -127,7 +127,8 @@ function createSections () {
         sort: 'N/A',
         format: ['N/A'],
         load: (page = 1, perPage = 12) => RSSManager.getMediaForRSS(page, perPage, url),
-        preview: writable(RSSManager.getMediaForRSS(1, 12, url)),
+        // Empty until the row is on screen: HomeSection's deferredLoad fills it, so a feed nobody shows is never downloaded.
+        preview: writable(),
         variables: { disableSearch: true },
         isRSS: true
       }
@@ -137,7 +138,7 @@ function createSections () {
       let gapMs = RSS_MIN_GAP_MS
       let lastRead = Date.now()
       section.interval = setInterval(async () => {
-        if (globalThis.document?.hidden || Date.now() - lastRead < gapMs) return
+        if (!section.preview.value || globalThis.document?.hidden || Date.now() - lastRead < gapMs) return
         lastRead = Date.now()
         try {
           if (await RSSManager.getContentChanged(1, 12, url)) {
@@ -165,7 +166,8 @@ function createSections () {
         isRSS: true,
         isSchedule: true,
         load: (page = 1, perPage = 50) => animeSchedule.getMediaForRSS(page, perPage, type),
-        preview: writable(animeSchedule.getMediaForRSS(1, 50, type)),
+        // Empty until the row is on screen (HomeSection's deferredLoad): each preview is up to 7 AniList requests and 50 ani.zip lookups.
+        preview: writable(),
       }
     }),
     // user specific sections
@@ -370,7 +372,8 @@ function refreshSections(list, sections, schedule = false) {
     if (!value) return
     for (const section of manager.sections) {
       // remove preview value, to force UI to re-request data, which updates it once in viewport
-      if (sections.includes(section.title) && !section.hide && (!schedule || section.isSchedule)) {
+      // A row not loaded yet (never on screen) is left alone: it loads fresh when it scrolls into view.
+      if (sections.includes(section.title) && !section.hide && (!schedule || section.isSchedule) && section.preview.value) {
         const loaded = section.load(1, 50, section.variables)
         if (section.preview.value && !equal(await resolveData(loaded), await resolveData(section.preview.value))) section.preview.value = loaded
       }
@@ -384,7 +387,7 @@ export function updateSections(updateFeeds, manifest) {
     try {
       if (section.isSchedule && updateFeeds.includes(section.title)) {
         animeSchedule.feedChanged(section.title.includes('Subbed') ? 'Sub' : section.title.includes('Dubbed') ? 'Dub' : 'Hentai', false, true, manifest).then((changed) => {
-          if (changed) section.preview.value = section.load(1, 50, section.variables)
+          if (changed && section.preview.value) section.preview.value = section.load(1, 50, section.variables)
         })
       }
     } catch (error) {
@@ -396,7 +399,7 @@ export function updateSections(updateFeeds, manifest) {
 // force update RSS feed when the user adjusts a series in the FileManager.
 export async function updateRSS() {
   for (const section of manager.sections) {
-    if (section.isRSS && !section.isSchedule) {
+    if (section.isRSS && !section.isSchedule && section.preview.value) {
       const url = settings.value.rssFeedsNew.find(([feedTitle]) => feedTitle === section.title)?.[1]
       if (url) {
         const loaded = RSSManager.getMediaForRSS(1, 12, url, false, true)
@@ -405,4 +408,4 @@ export async function updateRSS() {
     }
   }
 }
-window.addEventListener('fileEdit', async () => updateRSS)
+window.addEventListener('fileEdit', () => { updateRSS().catch((error) => debug('RSS update after a file edit failed', error)) })

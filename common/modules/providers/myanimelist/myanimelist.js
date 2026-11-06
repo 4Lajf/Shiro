@@ -38,6 +38,9 @@ const queryFields =  [
   'rating'
 ]
 
+/** Edits within this window share one list refresh (#scheduleListRefresh). */
+const LIST_REFRESH_GAP_MS = 5_000
+
 class MALClient {
   limiter = new Bottleneck({
     reservoir: 20,
@@ -211,6 +214,23 @@ class MALClient {
     return res
   }
 
+  #listRefreshTimer = null
+  /**
+   * Re-read the whole list once, LIST_REFRESH_GAP_MS after the last of a run of edits (each read pages the full list, 1,000 rows a
+   * request): marking five episodes in a row costs one download, not five. The value is set only when the read succeeds.
+   */
+  #scheduleListRefresh () {
+    clearTimeout(this.#listRefreshTimer)
+    this.#listRefreshTimer = setTimeout(async () => {
+      try {
+        this.userLists.value = Promise.resolve(await this.getUserLists({ sort: 'list_updated_at' }, true)) // awaited first: no re-render while it loads
+      } catch (error) {
+        debug('Failed to refresh user lists after an edit:', error)
+      }
+    }, LIST_REFRESH_GAP_MS)
+    this.#listRefreshTimer.unref?.()
+  }
+
   /** @returns {Promise<import('../myanimelist/mal.d.ts').Query<{ MediaList: import('../myanimelist/mal.d.ts').MediaList }>>} */
   async getUserLists (variables, skipList = false) {
     debug('Getting user lists')
@@ -232,6 +252,9 @@ class MALClient {
         path: `users/@me/animelist?fields=${queryFields}&nsfw=true&limit=${limit}&offset=${offset}&sort=${variables.sort}`
       }
       const res = await this.malRequest(query)
+      // A later page failing would otherwise drop every row already fetched (the list would read as emptied): the refresh fails
+      // instead and the caller keeps the list it had.
+      if (!res?.data && offset > 0) throw new Error(`MyAnimeList list page at offset ${offset} failed`)
       allMediaList = res?.data ? allMediaList.concat(res.data) : []
 
       if ((res?.data?.length < limit) || !res?.data) {
@@ -332,9 +355,7 @@ class MALClient {
     }
     const result = this.#listPromise.then(async () => {
       const res = await this.malRequest(query, updateData)
-      setTimeout(async () => {
-        if (!variables.token) this.userLists.value = Promise.resolve(await this.getUserLists({ sort: 'list_updated_at' }, true)) // awaits before setting the value as it is super jarring to have stuff constantly re-rendering when it's not needed.
-      }).unref?.()
+      if (!variables.token) this.#scheduleListRefresh()
       return res ? entryData : res
     })
     this.#listPromise = result.catch(() => {})
@@ -358,9 +379,7 @@ class MALClient {
     }
     const result = this.#listPromise.then(async () => {
       const res = await this.malRequest(query)
-      setTimeout(async () => {
-        if (!variables.token) this.userLists.value = Promise.resolve(await this.getUserLists({ sort: 'list_updated_at' }, true)) // awaits before setting the value as it is super jarring to have stuff constantly re-rendering when it's not needed.
-      }).unref?.()
+      if (!variables.token) this.#scheduleListRefresh()
       return res
     })
     this.#listPromise = result.catch(() => {})
