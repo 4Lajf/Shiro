@@ -285,6 +285,17 @@ await ok('/rank has no target (404): `no_result`; its pick reason stands when it
   assert.deepEqual(taken(), [])
 })
 
+await ok('the next poll reuses the /rank answer while the episode file and the preferences are the same (waste audit 2026-11-06 B11)', async () => {
+  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) } })
+  await poll()
+  await poll()
+  assert.equal(index.asked.length, 1, 'one POST /rank for two polls')
+  assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'no_seeders')
+  freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) } })
+  await poll()
+  assert.equal(index.asked.length, 1, 'a new connection asks again')
+})
+
 await ok('private-tracker-only and dangerous picks are refused (owner 2026-11-03, R32)', async () => {
   const priv = hex('9')
   freshPoll({ answer: null, rank: { status: 200, body: rankBody({ btih: priv, pass: true, unknownSwarm: false, reason: null, name: 'x', via: 'shiru', kind: 'torrent' },

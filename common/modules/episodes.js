@@ -24,12 +24,15 @@ class Episodes {
     concurrentRequests = new Map()
 
     constructor() {
-        this.limiter.on('failed', async (error) => {
-            let info = (await error.json()) || error
+        this.limiter.on('failed', async (error, jobInfo) => {
+            // A network error is not a Response: reading its body would throw inside the handler.
+            const info = (typeof error?.json === 'function' ? await error.json().catch(() => null) : null) || error
             if (await isOffline(info)) throw new Error('Failed making episode request, network is offline... not retrying.')
-            if (info.status === 500) return 1
+            // At most three retries per request: without a cap a failing request is retried forever.
+            if ((jobInfo?.retryCount ?? 0) >= 3) return
+            if (info.status === 500) return 1_000 * ((jobInfo?.retryCount ?? 0) + 1)
 
-            const time = ((error.headers.get('retry-after') || 2) + 1) * 1000
+            const time = ((Number(error?.headers?.get?.('retry-after')) || 2) + 1) * 1000
             if (!this.rateLimitPromise) this.rateLimitPromise = sleep(time).then(() => { this.rateLimitPromise = null })
             return time
         })

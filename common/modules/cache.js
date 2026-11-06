@@ -1041,6 +1041,18 @@ class Cache {
   }
 
   /**
+   * The stored data of a cache entry, synchronously and expired or not, without remapping or cloning (read it, never change it);
+   * `cachedEntry` answers with a Promise, so a synchronous caller reading `?.data` off it only ever sees undefined.
+   *
+   * @param {Object} cache The cache type (caches.*).
+   * @param {string} key
+   * @returns {Object | null}
+   */
+  peekEntry(cache, key) {
+    return this[cache.key]?.value?.[key]?.data ?? null
+  }
+
+  /**
    * Retrieves a cached entry by its key, optionally ignoring the expiration time.
    *
    * @param {keyof typeof caches} cache The name of the cache (object store).

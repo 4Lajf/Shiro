@@ -174,7 +174,7 @@
         ...(staticMedia.trailer?.id ? [
           `https://i.ytimg.com/vi/${staticMedia.trailer.id}/maxresdefault.jpg`,
           `https://i.ytimg.com/vi/${staticMedia.trailer.id}/hqdefault.jpg`] : []),
-        () => getKitsuMappings(staticMedia).then(metadata =>
+        () => getKitsuMappings(staticMedia.id).then(metadata =>
           [metadata?.included?.[0]?.attributes?.coverImage?.original,
           metadata?.included?.[0]?.attributes?.coverImage?.large,
           metadata?.included?.[0]?.attributes?.coverImage?.small,

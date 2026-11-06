@@ -26,7 +26,7 @@ const pending = new Map()
 export function tvmazeEpisodeTitles (anilistId) {
   if (!anilistId) return null
   if (inHand.has(anilistId)) return inHand.get(anilistId)
-  const titles = cache.cachedEntry(caches.QUERY_EPISODES, key(anilistId), true)?.titles || null
+  const titles = cache.peekEntry(caches.QUERY_EPISODES, key(anilistId))?.titles || null
   if (titles) inHand.set(anilistId, titles)
   return titles
 }
@@ -42,14 +42,15 @@ export const TVMAZE_WAIT_MS = 1500
  */
 export async function loadTvmazeEpisodeTitles (anilistId, anizip, { waitMs = TVMAZE_WAIT_MS } = {}) {
   if (!anilistId || !anizip?.episodes) return tvmazeEpisodeTitles(anilistId)
-  const fresh = cache.cachedEntry(caches.QUERY_EPISODES, key(anilistId), status.value === 'offline')
+  // cachedEntry answers with a Promise (or null on a miss): awaited, so a miss is a miss and a hit carries its titles.
+  const fresh = await cache.cachedEntry(caches.QUERY_EPISODES, key(anilistId), status.value === 'offline')
   if (fresh) {
     inHand.set(anilistId, fresh.titles || {})
     return fresh.titles || {}
   }
   if (status.value === 'offline') return tvmazeEpisodeTitles(anilistId)
   if (!pending.has(anilistId)) {
-    const stale = cache.cachedEntry(caches.QUERY_EPISODES, key(anilistId), true)
+    const stale = cache.peekEntry(caches.QUERY_EPISODES, key(anilistId))
     const airing = cache.getMedia?.(anilistId)?.status === 'RELEASING'
     const read = fetchTvmazeTitles({ fetch: limitedFetch, anizip, show: stale?.show || null })
       .then(async (doc) => {

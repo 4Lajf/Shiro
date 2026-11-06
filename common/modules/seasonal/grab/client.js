@@ -31,6 +31,23 @@ const SEARCH_GAP_MS = 600
 
 const MAX_ENQUEUES_PER_SWEEP = 8
 
+/** Preflight refusals by info hash (preflightAndTake): 0 seeders asked again after 30 min, gone from Nyaa after a day. */
+const PREFLIGHT_REFUSAL_MEMO_MS = 30 * 60_000
+const PREFLIGHT_DELETED_MEMO_MS = 24 * 60 * 60_000
+/** Per connected index client (a new connection starts empty). @type {WeakMap<object, Map<string, { pre: any, until: number }>>} */
+const preflightRefusalsByClient = new WeakMap()
+
+/**
+ * /rank answers by (show, episode, preferences), reused until the episode's file or a release event changes it (B11 of the
+ * 2026-11-06 waste audit): a viewer with any non-default pick setting would otherwise send every target to /rank on every sweep.
+ * Kept per connected index client (a new connection starts empty), for the episode file's own reuse time (10 min).
+ * @type {WeakMap<object, Map<string, { body: any, at: number, servedAt: string | null }>>}
+ */
+const rankAnswersByClient = new WeakMap()
+const RANK_ANSWER_TTL_MS = 10 * 60_000
+/** @template V @param {WeakMap<object, Map<string, V>>} byClient @param {object} client @returns {Map<string, V>} */
+const mapFor = (byClient, client) => { let m = byClient.get(client); if (!m) { m = new Map(); byClient.set(client, m) } return m }
+
 /** @type {import('simple-store-svelte').Writable<import('./types.js').GrabEvent[]>} */
 export const grabQueue = writable([])
 
@@ -330,7 +347,7 @@ async function processTargetBody (target, settings, opts, stats) {
     return recordRefusal(target, served, stats, dbg, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
   }
 
-  let ranked = await indexClient.rank(target, prefs)
+  let ranked = await rankCached(indexClient, target, prefs, answer, rows)
   if (dbg) dbg.rank = { status: ranked.status, reason: served.reason, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
   if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
   if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
@@ -340,7 +357,7 @@ async function processTargetBody (target, settings, opts, stats) {
   // Only the key's presence decides this; the key never leaves the settings.
   const blocked = picked.decision === 'take' && picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
   if (blocked && prefs.usenet?.enabled !== false) {
-    ranked = await indexClient.rank(target, { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: false } })
+    ranked = await rankCached(indexClient, target, { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: false } }, answer, rows)
     if (dbg) dbg.rankWithoutUsenet = { status: ranked.status, because: blocked, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
     if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
     if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
@@ -388,6 +405,28 @@ export function usenetStateOf (pref, usenet) {
 }
 
 /**
+ * POST /rank, reusing an earlier `ok` answer for the same show, episode and preferences while the episode's served file is the same
+ * one (its verdict, winner and served releases) and it is under RANK_ANSWER_TTL_MS old. A viewer's own grab always asks afresh.
+ * @param {any} indexClient @param {any} target @param {Record<string, any>} prefs @param {any} answer the episode file's answer
+ * @param {any[]} rows the episode file's served rows
+ */
+async function rankCached (indexClient, target, prefs, answer, rows) {
+  if (target.userInitiated) return indexClient.rank(target, prefs)
+  const key = `${target.anilistId}:${target.episode ?? target.nextEpisode}:${JSON.stringify(prefs)}`
+  const servedAt = `${answer?.reason ?? ''}|${answer?.pick?.winner?.hash ?? ''}|${(rows || []).map((r) => r?.infoHash).join(',')}`
+  const rankAnswers = mapFor(rankAnswersByClient, indexClient)
+  const hit = rankAnswers.get(key)
+  if (hit && hit.servedAt === servedAt && Date.now() - hit.at < RANK_ANSWER_TTL_MS) return { status: 'ok', body: hit.body }
+  const ranked = await indexClient.rank(target, prefs)
+  rankAnswers.delete(key)
+  if (ranked.status === 'ok') {
+    rankAnswers.set(key, { body: ranked.body, at: Date.now(), servedAt })
+    if (rankAnswers.size > 300) rankAnswers.delete(rankAnswers.keys().next().value)
+  }
+  return ranked
+}
+
+/**
  * Every AutoGrab download, served answer or /rank pick (port audit 8 N2), passes the app's own checks first: the server judged the
  * release earlier and its swarm may have died since, so the app scrapes the trackers itself (a session safety check, R57; not an
  * owner rule) and asks the server whether the upload is still on Nyaa (port audit G3);
@@ -396,7 +435,18 @@ export function usenetStateOf (pref, usenet) {
  * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
  */
 async function preflightAndTake (target, delivery, stats, dbg, indexClient, extra) {
-  const pre = await servedPreflight({ item: delivery.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
+  // An automatic sweep that finds the same release it refused a little earlier (0 seeders, gone from Nyaa) reuses that answer instead of
+  // scraping its trackers and asking the server again every 5 minutes; a viewer's own grab always checks afresh.
+  const memoKey = String(delivery.item?.infoHash || '').toLowerCase()
+  const preflightRefusals = mapFor(preflightRefusalsByClient, indexClient)
+  const remembered = !target.userInitiated && memoKey ? preflightRefusals.get(memoKey) : null
+  const pre = remembered && remembered.until > Date.now()
+    ? { ...remembered.pre, detail: { ...remembered.pre.detail, remembered: true } }
+    : await servedPreflight({ item: delivery.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
+  if (!remembered && !pre.take && memoKey) {
+    preflightRefusals.set(memoKey, { pre, until: Date.now() + (pre.reason === 'nyaa_deleted' ? PREFLIGHT_DELETED_MEMO_MS : PREFLIGHT_REFUSAL_MEMO_MS) })
+    if (preflightRefusals.size > 500) preflightRefusals.delete(preflightRefusals.keys().next().value)
+  } else if (remembered && remembered.until <= Date.now()) preflightRefusals.delete(memoKey)
   if (dbg) dbg.preflight = pre
   if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: extra.privatelyAvailable })
   if (pre.seeders != null) shareMeasuredSeeders(delivery.item.infoHash, pre.seeders)

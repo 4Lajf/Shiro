@@ -16,6 +16,11 @@ let started = false
 let syncTimer = null
 let syncInFlight = false
 let syncPending = false
+/** The last sync saw a row whose state depends on time (queued, downloading, matched): the quiet tick then runs every 5 s. */
+let timeSensitive = true
+let lastSyncAt = 0
+/** With nothing in flight the quiet tick only re-checks ready rows (files deleted outside the app) this often. */
+const IDLE_SYNC_MS = 60_000
 /** @type {null | { stagingTorrents: any, seedingTorrents: any, completedTorrents: any, loadedTorrent: any, loadingSession: any }} */
 let stores = null
 
@@ -183,6 +188,8 @@ async function syncOnce () {
       (ev.status === 'failed' && ev.reason === 'delivery_unverified')
     )
   )
+  lastSyncAt = now
+  timeSensitive = active.some((ev) => ev.status !== 'failed')
 
   for (const ev of active) {
     const hash = String(ev.hash || '').toLowerCase()
@@ -318,8 +325,11 @@ export async function startStatusBridge () {
     stores.loadedTorrent.subscribe(scheduleSync)
     stores.loadingSession.subscribe(scheduleSync)
     scheduleSync()
-    // Periodic orphan sweep even if torrent stores are quiet
-    const orphanTick = setInterval(scheduleSync, 5_000)
+    // Periodic orphan / dead-swarm sweep even if torrent stores are quiet: every 5 s while a grab is in flight, else once a minute
+    // (every sync is a queue IPC plus a file lookup per ready row; the stores already wake it on every torrent change).
+    const orphanTick = setInterval(() => {
+      if (timeSensitive || Date.now() - lastSyncAt >= IDLE_SYNC_MS) scheduleSync()
+    }, 5_000)
     orphanTick.unref?.()
   } catch (e) {
     started = false

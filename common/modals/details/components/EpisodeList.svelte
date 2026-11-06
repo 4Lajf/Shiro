@@ -284,13 +284,17 @@
     return mobileWaiting
   }
 
+  let renderTick = null
   onMount(() => {
-    setInterval(() => {
+    renderTick = setInterval(() => {
       if (!mobileList && episodeList?.length > maxEpisodes) renderVisible()
     }, 100)
   })
 
   onDestroy(() => {
+    // The list is re-created on every show open: a timer left running keeps waking 10 times a second and holds the old list alive.
+    clearInterval(renderTick)
+    renderTick = null
     mobileWaiting = null
     episodeList = []
     episodeLoad = null
