@@ -536,6 +536,8 @@
   }
 
   export let type = 'default'
+  /** A proven release nobody could count (a listed 0 included): the badge says "Seeders unknown" until checked by hand. */
+  export let seedersUnknown = false
   /** Usenet can download (enabled and a download client set): only then is DIRECT offered. */
   export let usenetReady = false
   /** `{ badge, why, cls }` for a "Possibly inaccurate" row (`cls`: its chip colour); null elsewhere. @type {{ badge: string, why?: string, cls?: string } | null} */
@@ -882,8 +884,8 @@
               type={canScrape ? 'button' : undefined}
               role={canScrape ? undefined : 'status'}
               class='seeders-pill d-flex align-items-center text-nowrap font-weight-bold' class:torrent-button={canScrape}
-              class:seed-dead={seedInfo.tier === 'dead'}
-              class:seed-low={seedInfo.tier === 'low'}
+              class:seed-dead={seedInfo.tier === 'dead' && !seedersUnknown}
+              class:seed-low={seedInfo.tier === 'low' && !seedersUnknown}
               class:seed-ok={seedInfo.tier === 'ok'}
               class:seed-good={seedInfo.tier === 'good'}
               class:seed-button={canScrape}
@@ -893,7 +895,7 @@
             >
               {#if checkingSeeders}
                 Checking…
-              {:else if seeds == null}
+              {:else if seeds == null || seedersUnknown}
                 Seeders unknown
               {:else}
                 {seeds} {seeds === 1 ? 'Seeder' : 'Seeders'}

@@ -756,7 +756,8 @@
     // An index-served post carries its identity only: the indexer's own link, keyed with the user's key at fetch time.
     const nzbUrl = result.nzbUrl || result.link || servedNzbUrl(result.nzb, usenet)
     if (!nzbUrl) {
-      toast.error('Add your own key for this indexer', { description: `${result.nzb?.indexer || 'This indexer'} needs your key in Seasonal settings.` })
+      // Only ameNZB needs the viewer's own key (usenetIndexers.js USENET_INDEXERS); plain words, no "indexer" (owner 2026-11-06).
+      toast.error('Add your ameNZB key', { description: 'This Usenet release needs your ameNZB key in Settings → Seasonal → Usenet.' })
       return
     }
 
@@ -1077,13 +1078,12 @@
         <TorrentCardSk />
       {/each}
     {/if}
+    <!-- Proven releases nobody could count follow the list with no header of their own (owner 2026-11-06: "This should not be
+         hidden but instead just shown as seeders unknown"); each card says "Seeders unknown" until checked by hand. -->
     {#if tab === 'main' && lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
-      <div class='fold-bar fold-unmeasured mb-5 bd-highlight h-40 w-full p-5 rounded-3 d-flex align-items-center font-size-14 font-weight-semi-bold overflow-hidden bg-dark'>
-        <span class='ml-20 text-left text-truncate'>{lookupUnmeasured.length} Seeders not confirmed &mdash; check manually</span>
-      </div>
       {#each filterResults(lookupUnmeasured, searchText) as result}
         <div class='unmeasured-row'>
-          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+          <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           {#if result.seedersCheckedAt}
             <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
               <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
