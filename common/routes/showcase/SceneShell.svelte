@@ -1,4 +1,6 @@
 <script>
+  import { status } from '@/modules/networking.js'
+
   /** @type {string} */
   export let title = ''
   /** @type {string} */
@@ -12,7 +14,8 @@
 </script>
 
 <div class='scene h-full w-full d-flex flex-column overflow-hidden'>
-  <div class='scene-toolbar flex-shrink-0 d-flex align-items-center flex-wrap px-15 py-10'>
+  <!-- Clears the window-control strip like the real pages' toolbars (LibraryPage, WeekSchedulePage): the state buttons ran under it. -->
+  <div class='scene-toolbar flex-shrink-0 d-flex align-items-center flex-wrap px-15 pb-10 status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
     <div class='mr-auto min-w-0'>
       <div class='font-weight-bold font-size-16'>{title}</div>
       {#if hint}
