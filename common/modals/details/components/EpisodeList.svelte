@@ -445,13 +445,16 @@
     padding-top: .25rem;
     padding-right: .25rem;
   }
+  /* No blur, and the release line sits above the stripes (a positioned box paints over unpositioned text): blurred and striped,
+     the red "will be released on" line was hard to read (SA05 2026-11-06). */
   .unreleased {
-    filter: blur(.06rem) grayscale(50%);
+    filter: grayscale(50%);
   }
   .unreleased:hover, .unreleased:focus {
-    filter: blur(0) grayscale(20%);
+    filter: grayscale(20%);
   }
   .unreleased .summary {
+    position: relative;
     color: var(--accent-color);
   }
   .unreleased-overlay {
