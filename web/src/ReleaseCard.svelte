@@ -10,6 +10,8 @@
   export let result
   /** `{ badge, why }` for a "Possibly inaccurate" or other-language row. @type {{ badge: string, why?: string } | null} */
   export let reason = null
+  /** A proven release nobody could count (a listed 0 included): "Seeders unknown" (owner 2026-11-06). */
+  export let seedersUnknown = false
 
   /** The nyaa tracker the index's releases are listed on. */
   const NYAA_TRACKER = 'http://nyaa.tracker.wf:7777/announce'
@@ -43,7 +45,7 @@
       {/if}
       {#if served.showSeeders}
         <span class='sep'>•</span>
-        <span class='seeds seed-{served.seedTier || ''}'>{result.seeders == null ? '–' : `${result.seeders} ${result.seeders === 1 ? 'seeder' : 'seeders'}`}</span>
+        <span class='seeds seed-{seedersUnknown ? '' : (served.seedTier || '')}'>{result.seeders == null || seedersUnknown ? 'Seeders unknown' : `${result.seeders} ${result.seeders === 1 ? 'seeder' : 'seeders'}`}</span>
       {/if}
       <span class='sep'>•</span>
       <span>{Number.isFinite(date.getTime()) ? since(date) : '–'}</span>
