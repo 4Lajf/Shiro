@@ -211,8 +211,19 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
 {
   const { nzbRowBlocked } = await import('./usenetReady.js')
   // A Usenet section row as the index serves it (a viewer with Usenet off: `usenetUnconfigured`; no link, the post by its name).
-  const post = { key: `nzb:${hex('a')}`, kind: 'nzb', hash: hex('a'), title: '[SubsPlease] Show - 01 (1080p)', link: null, nzbUrl: null, nzb: { indexer: 'animetosho', id: '424242' },
-    showSeeders: false, seeders: null, usenetUnconfigured: true, labels: [] }
+  const post = {
+    key: `nzb:${hex('a')}`,
+    kind: 'nzb',
+    hash: hex('a'),
+    title: '[SubsPlease] Show - 01 (1080p)',
+    link: null,
+    nzbUrl: null,
+    nzb: { indexer: 'animetosho', id: '424242' },
+    showSeeders: false,
+    seeders: null,
+    usenetUnconfigured: true,
+    labels: []
+  }
   const ame = { ...post, key: 'nzb:amenzb:7', hash: null, nzb: { indexer: 'amenzb', id: '7' } }
   const view = rankedModalView({ sections: { recommended: [], usenet: [post, ame], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [post, ame] }, pick: { btih: null, usenetHeld: true } })
   assert.deepEqual(view.usenetResults.map((r) => r.key), [post.key, ame.key], 'both posts listed for a viewer with Usenet off')
