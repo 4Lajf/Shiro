@@ -355,7 +355,8 @@
     {/if}
   </div>
 
-  <div class='content flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-20 pb-20'>
+  <!-- `wt-content`, not `content`: the UI library gives `.content` a side margin, which set the panel 23 px inside the title row. -->
+  <div class='wt-content flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-20 pb-20'>
     {#if SUPPORTS.isAndroid}
       <div class='text-muted py-40 text-center'>Watch Together is available on the desktop app only.</div>
     {:else if !connected}
@@ -615,9 +616,9 @@
     border-top: 0.1rem solid hsla(0, 0%, 100%, 0.06);
     white-space: pre-line;
   }
-  .content :global(button:hover),
-  .content :global(input:hover),
-  .content :global(.form-control:hover),
+  .wt-content :global(button:hover),
+  .wt-content :global(input:hover),
+  .wt-content :global(.form-control:hover),
   .toolbar :global(button:hover),
   .toolbar :global(input:hover) {
     scale: 1 !important;
