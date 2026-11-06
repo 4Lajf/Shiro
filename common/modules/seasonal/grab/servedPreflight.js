@@ -8,6 +8,8 @@
  * the upload is still on Nyaa (port audit G3, `releaseIndexClient` `existence`): a deleted upload is never taken. An answer that is
  * not a confirmed 'deleted' (stale, unknown, an error) is taken: fail open (owner 2026-11-05, port audit 8 N3: "Yes, download anyway").
  *
+ * A Usenet post is checked by its source torrent's Nyaa listing only (port audit 9 G2; no swarm to count).
+ *
  * Never a wait (owner 2026-11-01: "dont wait, dont wait on any source"): the scrape ends at the check's deadline, and a count the
  * app could not measure (a failed or timed-out scrape, a tracker the breaker skips, no worker) does not block the download.
  */
@@ -65,8 +67,16 @@ export async function servedExistenceOf (hash, { existence }) {
  * @returns {Promise<{ take: true, seeders: number | null, existence: 'present' | null } | { take: false, reason: string, detail: Record<string, any> }>}
  */
 export async function servedPreflight ({ item, scrape, existence, deadlineMs }) {
-  // A Usenet post has no swarm to count and no torrent listing.
-  if (item?.kind === 'nzb') return { take: true, seeders: null, existence: null }
+  if (item?.kind === 'nzb') {
+    // A Usenet post has no swarm to count, but it is a copy of a torrent (its `infoHash`, the source the index served: pipeline.mjs
+    // usenetRow `btih`). Owner rule 7 (port audit 9 G2): a release confirmed deleted from Nyaa is never auto-fetched, not even from
+    // Usenet; the same server check as a torrent's. Unknown (no source hash, not on Nyaa, stale, unreachable) is taken: "Yes,
+    // download anyway" covers only unknown existence.
+    const source = String(item?.infoHash || '').toLowerCase()
+    const listed = await servedExistenceOf(source, { existence })
+    if (listed === 'deleted') return { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_nzb_source_gone', hash: source, transient: true, served: true } }
+    return { take: true, seeders: null, existence: listed }
+  }
   const hash = String(item?.infoHash || '').toLowerCase()
   const [listed, seeders] = await Promise.all([servedExistenceOf(hash, { existence }), liveSeedersOf(hash, { scrape, deadlineMs })])
   if (listed === 'deleted') return { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_existence_gone', hash, transient: true, served: true } }

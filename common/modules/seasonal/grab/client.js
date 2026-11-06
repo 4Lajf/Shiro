@@ -20,6 +20,7 @@ import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
 import { followShiruSource, releaseIndexClient, shareMeasuredSeeders, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { servedPreflight } from './servedPreflight.js'
+import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { setTrustedGroups } from './listedTrust.js'
 import Debug from 'debug'
@@ -88,6 +89,21 @@ let sweepPromise = null
 let started = false
 /** @type {null | any[]} */
 let activeDebugTargets = null
+/** The last sweep's soonest "ask again in" from a busy index (port audit 9 G7), read once by the next poll's timer. @type {number | null} */
+let indexRetryAfterSec = null
+// The soonest a busy index's retry-after brings the next automatic poll forward to.
+const INDEX_RETRY_FLOOR_SEC = 15
+
+/**
+ * Seconds until the next automatic poll: the poll interval (at least a minute), or sooner when the index answered busy and said when
+ * to ask again (port audit 9 G7: its "served build is loading" 503 says 30 s; never later than the interval, never under 15 s).
+ * @param {unknown} intervalSec `settings.pollIntervalSec` @param {unknown} [retryAfterSeconds] the sweep's `retryAfterSeconds`
+ */
+export function nextPollDelaySec (intervalSec, retryAfterSeconds = null) {
+  const sec = Math.max(60, Number(intervalSec) || 300)
+  const after = Number(retryAfterSeconds)
+  return Number.isFinite(after) && after > 0 ? Math.min(sec, Math.max(INDEX_RETRY_FLOOR_SEC, Math.ceil(after))) : sec
+}
 
 function sleep (ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -298,12 +314,14 @@ async function processTargetBody (target, settings, opts, stats) {
     ? { group: groupPrefs.lastPlayedGroup, resolution: groupPrefs.lastPlayedLine?.resolution, bytesPerEpisode: groupPrefs.lastPlayedLine?.bytesPerEpisode,
         episode: lastGroupFor(target.anilistId)?.episode }
     : null
-  const prefs = rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
-    lastUsed, excludeHashes: tried })
+  const prefs = withUsenetState(rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
+    lastUsed, excludeHashes: tried }), settings.usenet)
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
+  // Port audit 9 G1/G3: a served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
+  const nzbBlocked = (/** @type {any} */ item) => nzbBlockedReason(item, settings.usenet)
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
-    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried })
+    : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked })
   if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
   if (served.decision === 'take') {
     return preflightAndTake(target, served, stats, dbg, indexClient, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
@@ -312,14 +330,39 @@ async function processTargetBody (target, settings, opts, stats) {
     return recordRefusal(target, served, stats, dbg, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
   }
 
-  const ranked = await indexClient.rank(target, prefs)
+  let ranked = await indexClient.rank(target, prefs)
   if (dbg) dbg.rank = { status: ranked.status, reason: served.reason, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
   if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
   if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
-  const picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
+  let picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
+  // A Usenet pick this viewer cannot download (port audit 9 G3: a post on an indexer it has no key for, which its Usenet-on request
+  // may still get): asked once more with Usenet off, so the server's pick is its best torrent (or its reason when there is none).
+  // Only the key's presence decides this; the key never leaves the settings.
+  const blocked = picked.decision === 'take' && picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
+  if (blocked && prefs.usenet?.enabled !== false) {
+    ranked = await indexClient.rank(target, { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: false } })
+    if (dbg) dbg.rankWithoutUsenet = { status: ranked.status, because: blocked, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
+    if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
+    if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
+    picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
+  }
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
   if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
+  // Still a post this viewer cannot download (a server that ignores `usenet.enabled: false`): never handed to enqueue, which would
+  // fail it on every poll; recorded in plain words and asked again on the next check.
+  const stillBlocked = picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
+  if (stillBlocked) return recordRefusal(target, { reason: stillBlocked, detail: { cause: `ranked_nzb_${stillBlocked}`, ranked: true, transient: true } }, stats, dbg, { privatelyAvailable })
   return preflightAndTake(target, picked, stats, dbg, indexClient, { privatelyAvailable })
+}
+
+/**
+ * The viewer's Usenet as AutoGrab can use it, in its POST /rank preferences (port audit 9 G1): `usenet.enabled` is true only when an
+ * NZB can actually be downloaded (`usenetDownloadReady`: Usenet on and a download client set up), so the server, which runs no
+ * Usenet fallback for `enabled: false`, never picks a post the enqueue would fail. Nothing else of the Usenet settings is sent.
+ * @param {Record<string, any>} prefs `rankPrefsFor` @param {any} usenet `settings.seasonal.usenet`
+ */
+export function withUsenetState (prefs, usenet) {
+  return { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: usenetDownloadReady(usenet) } }
 }
 
 /**
@@ -396,6 +439,9 @@ async function recordRefusal (target, refusal, stats, dbg, { foreign = null, pri
 async function recordIndexUnavailable (target, stats, dbg, detail) {
   console.warn(`[AutoGrab] release index unavailable for ${target.anilistId}:${target.nextEpisode} (${detail.status}), nothing picked`)
   stats.skipped++
+  // Busy with a stated "ask again in" (port audit 9 G7): the sweep's soonest one brings the next poll forward (`nextPollDelaySec`).
+  const after = Number(detail.retryAfterSeconds)
+  if (detail.status === 'busy' && Number.isFinite(after) && after > 0) stats.retryAfterSeconds = Math.min(stats.retryAfterSeconds ?? Infinity, after)
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
     episode: target.nextEpisode,
@@ -518,8 +564,9 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
   grabMeta.value = { ...grabMeta.value, running: true, lastPollAt: Date.now() }
   activeDebugTargets = debugMode ? [] : null
 
-  /** @type {{ matched: number, skipped: number, searched: number, enqueued: number }} */
+  /** @type {{ matched: number, skipped: number, searched: number, enqueued: number, retryAfterSeconds?: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
+  indexRetryAfterSec = null
 
   try {
     try {
@@ -573,10 +620,12 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
     await refreshGrabQueue()
     grabStatus.value = 'idle'
+    // A busy index that said when to ask again (port audit 9 G7) brings the next automatic poll forward.
+    indexRetryAfterSec = stats.retryAfterSeconds ?? null
     grabMeta.value = {
       ...grabMeta.value,
       running: false,
-      nextPollAt: Date.now() + (settings.pollIntervalSec || 300) * 1000
+      nextPollAt: Date.now() + nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec) * 1000
     }
     if (debugMode) {
       grabDebugLog.value = {
@@ -619,7 +668,8 @@ function scheduleNextPoll () {
   clearPollTimer()
   const settings = getSeasonalSettings()
   if (!settings.autoGrab || !settings.enabled) return
-  const sec = Math.max(60, Number(settings.pollIntervalSec) || 300)
+  const sec = nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec)
+  indexRetryAfterSec = null
   grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + sec * 1000 }
   pollTimer = setTimeout(() => {
     checkNow({ manual: false }).finally(() => scheduleNextPoll())

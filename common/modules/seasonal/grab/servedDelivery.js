@@ -40,15 +40,16 @@ function dangerousIn (files, extra = null) {
 
 /**
  * @param {{ answer: any, rows: any[], prefs?: { lastPlayedGroup?: string, lastPlayedLine?: { resolution?: number | string | null } | null },
- *   excludeHashes?: string[] }} o
+ *   excludeHashes?: string[], nzbBlocked?: ((item: any) => string | null) | null }} o
  *   `answer`: the episode's served answer (`releaseIndexClient` `answer(target)`); `rows`: the index's rows as search items
  *   (`releaseIndexSearchRows(target, { primary: true })`); `prefs`: `groupPreferencesFor(target, settings)`; `excludeHashes`: the
- *   releases this viewer already tried (the run ledger's seen hashes).
+ *   releases this viewer already tried (the run ledger's seen hashes); `nzbBlocked`: why this viewer cannot download a served
+ *   Usenet post (`usenetReady.js` `nzbBlockedReason`), null when it can.
  * @returns {{ decision: 'take', item: any, handoff: any, selectedFiles: Array<{ index: number, path: string | null }>, group: string | null,
  *   matchedEpisode: number | null, episodesCovered: number | null, releaseLine: import('./releaseLine.js').ReleaseLine | null }
  *   | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
  */
-export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [] }) {
+export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [], nzbBlocked = null }) {
   if (!answer || typeof answer !== 'object') return { decision: 'rank', reason: 'no_served_answer' }
   const delivered = answer.delivered
   if (!delivered) {
@@ -66,6 +67,11 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     if (!nzb) return { decision: 'rank', reason: 'served_usenet_unnamed' }
     const guid = `nzb:${nzb.indexer}:${nzb.id}`
     const listed = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null
+    // Port audit 9 G1/G3: the served answer is the unattended profile's, which takes Usenet; a viewer who cannot download this post
+    // (Usenet off or no client, or no key for its indexer) would fail it on every poll and lose the torrent it replaced. Not this
+    // viewer's pick: POST /rank with the viewer's Usenet state picks again (the server runs no Usenet fallback for `usenet.enabled: false`).
+    const blocked = listed && typeof nzbBlocked === 'function' ? nzbBlocked(listed) : null
+    if (blocked) return { decision: 'rank', reason: `served_${blocked}` }
     item = listed
     selectedFiles = (answer.usenet?.delivered?.nzbSelectedFiles || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
@@ -206,7 +212,8 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     row = sectionRows.find((r) => { const post = r?.kind === 'nzb' ? servedNzbIdentity(r?.nzb) : null; return !!post && post.indexer === nzbId.indexer && post.id === nzbId.id }) || null
     const listed = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null
     item = listed || (row ? itemOfRankRow(row) : null)
-    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, size: pick.size })
+    // The pick's `btih` is the post's source torrent (index pipeline.mjs usenetRow), which the preflight's Nyaa check reads.
+    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, size: pick.size, hash })
     selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
     // Session safety addition: a release only a private tracker has is never auto-downloaded.

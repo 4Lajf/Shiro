@@ -123,6 +123,9 @@ const check = (prefs) => {
   assert.deepEqual(await client(reply(404, { error: 'no grab target' })).rank(T), { status: 'none' })
   assert.deepEqual(await client(reply(503, { error: 'refused' }, { 'retry-after': '3600' })).rank(T), { status: 'refused', retryAfterSeconds: 3600 })
   assert.deepEqual(await client(reply(503, { error: 'refused' })).rank(T), { status: 'refused', retryAfterSeconds: 3600 })
+  // Port audit 9 G7: the server's "served build is loading" 503 (retry-after 30) is busy, asked again after its 30 s, not refused for an hour.
+  assert.deepEqual(await client(reply(503, { error: 'the served build is loading', retryAfterSeconds: 30 }, { 'retry-after': '30' })).rank(T), { status: 'busy', retryAfterSeconds: 30 })
+  assert.deepEqual(await client(reply(503, { error: 'the served build is loading', retryAfterSeconds: 30 })).rank(T), { status: 'busy', retryAfterSeconds: 30 }, 'the body\'s retry-after alone (a header CORS hides)')
   assert.deepEqual(await client(reply(504, { error: 'cap', retryAfterSeconds: 30 }, { 'retry-after': '30' })).rank(T), { status: 'busy', retryAfterSeconds: 30 })
   assert.deepEqual(await client(reply(504, { error: 'cap', retryAfterSeconds: 45 })).rank(T), { status: 'busy', retryAfterSeconds: 45 })
   assert.deepEqual(await client(reply(429, {}, { 'retry-after': '12' })).rank(T), { status: 'busy', retryAfterSeconds: 12 })

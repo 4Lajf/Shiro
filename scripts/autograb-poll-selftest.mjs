@@ -79,7 +79,7 @@ const rankRow = (r, extra = {}) => ({ key: `torrent:${r.btih}`, copyKey: null, h
   pageUrl: `https://nyaa.si/view/${r.nyaa}`, host: 'nyaa', size: r.size, episodesCovered: 1, seeders: 20, group: r.name.slice(1, r.name.indexOf(']')), stale: false, ...extra })
 const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 1, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' }, pick,
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
-const index = { answer: SERVED, rank: null, asked: [], requests: 0, existence: null, existenceAsked: [] }
+const index = { answer: SERVED, rank: null, asked: [], requests: 0, existence: null, existenceAsked: [], releases: null }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
@@ -92,10 +92,12 @@ const indexFetch = async (url, init = {}) => {
     return body ? json(200, body) : json(404, { error: 'not found' })
   }
   // The index's per-episode file (GET /anime/anilist/{id}/{ep}.json): the episode's entry, flattened.
-  if (path === `/anime/anilist/${TARGET.anilistId}/1.json`) return json(200, { count: RELEASES.length, releases: RELEASES, ...(index.answer ? { answer: index.answer } : {}) })
+  if (path === `/anime/anilist/${TARGET.anilistId}/1.json`) return json(200, { count: (index.releases || RELEASES).length, releases: index.releases || RELEASES, ...(index.answer ? { answer: index.answer } : {}) })
   if (path === '/rank' && init.method === 'POST') {
-    index.asked.push(JSON.parse(String(init.body)))
-    const r = index.rank || { status: 503, body: { error: 'refused' } }
+    const asked = JSON.parse(String(init.body))
+    index.asked.push(asked)
+    // A function answers by the request (port audit 9 G1/G3: by the viewer's `prefs.usenet.enabled`).
+    const r = (typeof index.rank === 'function' ? index.rank(asked) : index.rank) || { status: 503, body: { error: 'refused' } }
     return json(r.status, r.body, r.headers || {})
   }
   return json(404, { error: 'not found' })
@@ -167,6 +169,7 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   index.requests = 0
   index.existence = null
   index.existenceAsked = []
+  index.releases = null
   globalThis.__enqueued = []
   globalThis.__notified = []
 }
@@ -435,6 +438,127 @@ await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11
     // The take remembered its group (continuity); the next tests start without it.
     clearGroup(TARGET.anilistId)
   }
+})
+
+// —— Port audit 9: Usenet answers and the viewer's Usenet state (G1, G3), the NZB's source on Nyaa (G2), the loading 503 (G7) ——
+const HASH_S = hex('5')
+const nzbRow = (indexer, id) => ({ btih: HASH_S, name: '[Group] Boundary Show - 01 (1080p) [NZB]', size: 1_000_000_000, nyaa: null, uploaded: '2026-04-30T20:46:07Z',
+  nzb: { indexer, id }, files: ['[Group] Boundary Show - 01 (1080p).mkv'] })
+const servedNzb = (indexer, id) => ({ v: 3, pass: true, kind: 'nzb', delivered: { hash: HASH_S, via: 'usenet' }, group: 'Group',
+  pick: { ok: true, winner: { hash: HASH_S, group: 'Group', matchedEpisode: 1 }, ranked: [] }, selectedFiles: [],
+  usenet: { delivered: { nzb: { indexer, id }, nzbSelectedFiles: ['[Group] Boundary Show - 01 (1080p).mkv'] } }, handoff: null, privatelyAvailable: [] })
+const nzbPick = (indexer, id) => ({ status: 200, body: rankBody({ btih: HASH_S, pass: true, unknownSwarm: false, reason: null, name: nzbRow(indexer, id).name, via: 'usenet', kind: 'nzb',
+  nzb: { indexer, id }, nzbSelectedFiles: nzbRow(indexer, id).files }, { usenet: [{ key: `nzb:${indexer}:${id}`, kind: 'nzb', hash: HASH_S, title: nzbRow(indexer, id).name, nzb: { indexer, id }, size: 1_000_000_000 }] }) })
+const torrentPick = { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }
+const enqueuedKinds = () => (globalThis.__enqueued || []).map((e) => `${e.item.kind || 'torrent'}:${e.item.infoHash}`)
+/** Usenet set up with a download client (and, when given, an ameNZB key) for `fn`, then the settings as they were. */
+async function withUsenet (extra, fn) {
+  const before = getSeasonalSettings().usenet
+  updateSeasonalSettings({ usenet: { ...before, enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'client-key', ...extra } })
+  try { await fn() } finally { updateSeasonalSettings({ usenet: before }) }
+}
+
+await ok('G1: Usenet off and the served answer is an NZB: not taken; POST /rank says usenet off and its torrent is taken', async () => {
+  assert.equal(getSeasonalSettings().usenet.enabled, false, 'the default viewer has no Usenet')
+  freshPoll({ answer: servedNzb('animetosho', '664474'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664474')) })
+  index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+  const out = await poll()
+  assert.equal(out.ok, true, String(out.error))
+  assert.equal(out.debug?.targets?.[0]?.served?.reason, 'served_usenet_not_ready')
+  assert.equal(index.asked.length, 1)
+  assert.equal(index.asked[0].prefs.usenet.enabled, false, 'the viewer\'s Usenet state reaches the server')
+  assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`], 'the torrent the server can give is taken, no NZB')
+  nothingSearched()
+  // No torrent at all: the server's reason stands; still no NZB, nothing stuck in enqueue.
+  freshPoll({ answer: servedNzb('animetosho', '664474'), rank: { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) } })
+  index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+  await poll()
+  assert.deepEqual(enqueuedKinds(), [])
+  assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'no_seeders')
+  // A server that ignores `usenet.enabled: false` (before index 003180c): the NZB is never handed to enqueue; plain reason, asked again.
+  freshPoll({ answer: servedNzb('animetosho', '664474'), rank: nzbPick('animetosho', '664474') })
+  index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+  await poll()
+  assert.deepEqual(enqueuedKinds(), [])
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([row.status, row.reason, row.detail.transient], ['failed', 'usenet_not_ready', true])
+  // Usenet switched on but no download client: the same (enqueue would fail every poll).
+  const before = getSeasonalSettings().usenet
+  updateSeasonalSettings({ usenet: { ...before, enabled: true, clientUrl: '', clientApiKey: '' } })
+  try {
+    freshPoll({ answer: servedNzb('animetosho', '664474'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664474')) })
+    index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+    await poll()
+    assert.equal(index.asked[0].prefs.usenet.enabled, false)
+    assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
+  } finally { updateSeasonalSettings({ usenet: before }) }
+  clearGroup(TARGET.anilistId)
+})
+
+await ok('G3: an ameNZB post for a viewer with no ameNZB key: asked again with Usenet off, its torrent taken; with a key the post is taken', async () => {
+  const rank = (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('amenzb', 'post-42'))
+  await withUsenet({ amenzbApiKey: '' }, async () => {
+    freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank })
+    index.releases = [...RELEASES, nzbRow('amenzb', 'post-42')]
+    const out = await poll()
+    assert.deepEqual(index.asked.map((a) => a.prefs.usenet.enabled), [true, false], 'first with the viewer\'s Usenet, then without')
+    assert.ok(!JSON.stringify(index.asked).includes('amenzbApiKey'), 'no key, and no key name, is sent')
+    assert.equal(out.debug?.targets?.[0]?.rankWithoutUsenet?.because, 'usenet_key_missing')
+    assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
+    // The second answer has no torrent either: its reason stands, nothing enqueued.
+    freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) } : nzbPick('amenzb', 'post-42')) })
+    await poll()
+    assert.deepEqual(enqueuedKinds(), [])
+    assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'no_seeders')
+    clearGroup(TARGET.anilistId)
+  })
+  await withUsenet({ amenzbApiKey: 'viewer-key' }, async () => {
+    freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank })
+    index.releases = [...RELEASES, nzbRow('amenzb', 'post-42')]
+    await poll()
+    assert.equal(index.asked.length, 1)
+    assert.deepEqual(enqueuedKinds(), [`nzb:${HASH_S}`], 'the post is taken with the viewer\'s own key')
+    assert.ok(!JSON.stringify(index.asked).includes('viewer-key'), 'the key never reaches the server')
+    clearGroup(TARGET.anilistId)
+  })
+})
+
+await ok('G2: an NZB whose source torrent Nyaa confirms deleted is not taken; unknown existence is taken', async () => {
+  await withUsenet({}, async () => {
+    for (const [existence, want] of [[{ status: 'deleted', checkedAt: '2026-11-06T00:00:00Z' }, []], [null, [`nzb:${HASH_S}`]],
+      [{ status: 'deleted', stale: true }, [`nzb:${HASH_S}`]], [{ status: 'present', checkedAt: '2026-11-06T00:00:00Z' }, [`nzb:${HASH_S}`]]]) {
+      freshPoll({ answer: null, rank: nzbPick('animetosho', '664474') })
+      index.existence = existence ? { [HASH_S]: existence } : null
+      globalThis.__scraped = []
+      await poll()
+      assert.deepEqual(index.existenceAsked, [HASH_S], 'the post\'s source torrent is asked about')
+      assert.deepEqual(globalThis.__scraped, [], 'no swarm to count')
+      assert.deepEqual(enqueuedKinds(), want, JSON.stringify(existence))
+      if (!want.length) {
+        const row = ledger.grabs[`${TARGET.anilistId}:1`]
+        assert.deepEqual([row.status, row.reason, row.detail.cause, row.detail.transient], ['failed', 'nyaa_deleted', 'served_nzb_source_gone', true])
+      }
+      clearGroup(TARGET.anilistId)
+    }
+  })
+})
+
+await ok('G7: a 503 "build loading" with retry-after 30 is busy and brings the next poll to ~30 s; the guard\'s hour stays unavailable', async () => {
+  freshPoll({ answer: null, rank: { status: 503, body: { error: 'the served build is loading', retryAfterSeconds: 30 }, headers: { 'retry-after': '30' } } })
+  const out = await poll()
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([row.status, row.reason, row.detail.retryAfterSeconds], ['skipped', 'index_busy', 30])
+  assert.equal(out.retryAfterSeconds, 30)
+  assert.equal(client.nextPollDelaySec(300, out.retryAfterSeconds), 30)
+  const { grabMeta } = client
+  assert.ok(Math.abs(grabMeta.value.nextPollAt - Date.now() - 30_000) < 5_000, `next poll in ~30 s, not ${Math.round((grabMeta.value.nextPollAt - Date.now()) / 1000)} s`)
+  freshPoll({ answer: null, rank: { status: 503, body: { error: 'refused', reasons: ['parity'] }, headers: { 'retry-after': '3600' } } })
+  const refused = await poll()
+  assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'index_unavailable')
+  assert.equal(refused.retryAfterSeconds, undefined)
+  assert.equal(client.nextPollDelaySec(300, null), 300)
+  assert.equal(client.nextPollDelaySec(300, 3600), 300, 'never later than the interval')
+  assert.equal(client.nextPollDelaySec(300, 2), 15, 'never under 15 s')
 })
 
 await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source" on the record, and nothing asked or taken', async () => {

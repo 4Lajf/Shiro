@@ -33,6 +33,9 @@ export const RELEASE_INDEX_SHARE_MAX = Infinity
 // `POST /rank` runs the server's cascade and walk for the request: it answers within its own 60 s cap (504 past it), so the app waits
 // a little longer than that before it calls the server unreachable.
 export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
+// A 503 whose retry-after is at most this is the server saying "come back shortly" (its served build is loading: 30 s), not its
+// publish guard's refusal (an hour): busy, asked again after the retry-after it states (port audit 9 G7).
+export const BUSY_RETRY_MAX_SECONDS = 300
 
 /** The base URL of a setting, or '' (only http(s), no trailing slash). */
 export function releaseIndexBase (url) {
@@ -121,9 +124,13 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         return
       }
       if (res.status === 503 || res.status === 429) {
-        const after = Number(res.headers?.get?.('retry-after'))
-        // Never sooner than the usual gap: a busy server is not asked more often than an idle one.
-        const waitMs = Math.max(RELEASE_INDEX_REQUEST_GAP_MS, (Number.isFinite(after) && after > 0 ? after : res.status === 429 ? 0 : 3600) * 1000)
+        const header = Number(res.headers?.get?.('retry-after'))
+        const stated = Number(body?.retryAfterSeconds)
+        const after = Number.isFinite(header) && header > 0 ? header : Number.isFinite(stated) && stated > 0 ? stated : null
+        // A 503 that says "come back shortly" (the served build is loading, 30 s: port audit 9 G7) is asked again after it; the
+        // guard's refusal (an hour) and a 429 never sooner than the usual gap: a busy server is not asked more often than an idle one.
+        const loading = res.status === 503 && after != null && after <= BUSY_RETRY_MAX_SECONDS
+        const waitMs = loading ? after * 1000 : Math.max(RELEASE_INDEX_REQUEST_GAP_MS, (after ?? (res.status === 429 ? 0 : 3600)) * 1000)
         requested.set(key, now() + waitMs - RELEASE_INDEX_REQUEST_GAP_MS)
       }
     } catch {
@@ -206,7 +213,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    *   200 `{ status: 'ok', body }`;
    *   404 `{ status: 'none' }`: the index has no grab target for the episode;
    *   503 `{ status: 'refused', retryAfterSeconds }`: the server's publish guard refuses to rank (retry-after an hour);
-   *   504 / 429 `{ status: 'busy', retryAfterSeconds }`: past the server's cap, or too many requests;
+   *   504 / 429 `{ status: 'busy', retryAfterSeconds }`: past the server's cap, or too many requests; also a 503 whose retry-after
+   *   is at most BUSY_RETRY_MAX_SECONDS (the served build is loading: 30 s);
    *   anything else, a timeout or no connection `{ status: 'unreachable' }`.
    * A 400 (preferences the server refuses: an app bug, never a viewer's) is `refused` with the server's `error`.
    * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
@@ -236,7 +244,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         return { status: 'unreachable' }
       }
       if (res.status === 404) return { status: 'none' }
-      if (res.status === 503) return { status: 'refused', retryAfterSeconds: after(3600) }
+      // A 503 that asks to be asked again within minutes is the server's "come back shortly" (port audit 9 G7: "the served build is
+      // loading", retry-after 30 s), busy like a 429; one that says an hour or says nothing is the publish guard's refusal.
+      if (res.status === 503) return after(3600) <= BUSY_RETRY_MAX_SECONDS ? { status: 'busy', retryAfterSeconds: after(3600) } : { status: 'refused', retryAfterSeconds: after(3600) }
       if (res.status === 504 || res.status === 429) return { status: 'busy', retryAfterSeconds: after(30) }
       if (res.status === 400) return { status: 'refused', error: typeof body?.error === 'string' ? body.error : 'bad request' }
       return { status: 'unreachable' }

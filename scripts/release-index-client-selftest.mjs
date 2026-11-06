@@ -248,6 +248,26 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   now += 31 * 60 * 1000
   await client3.prefetch(T5); await settle()
   assert.equal(posts(), 2, 'after it: asked again')
+  // 503 "the served build is loading" (index vps-server.mjs BUILD_LOADING, retry-after 30; port audit 9 G7): asked again after ~30 s,
+  // not after the usual 10-minute gap or the guard's hour.
+  {
+    let at = Date.parse('2026-11-06T00:00:00Z')
+    const loading = fakeIndex({ '/requests': { status: 503, body: { error: 'the served build is loading', retryAfterSeconds: 30 } } })
+    const fetchLoading = async (url, init) => {
+      const res = await loading.fetch(url, init)
+      return new URL(url).pathname === '/requests' ? new Response(await res.text(), { status: 503, headers: { 'retry-after': '30' } }) : res
+    }
+    const client6 = createReleaseIndexClient({ base: 'http://index.test', fetch: fetchLoading, now: () => at, ttlMs: 1, schedule: () => {} })
+    const asked = () => loading.calls.filter((c) => c.method === 'POST').length
+    await client6.prefetch(T5); await settle()
+    assert.equal(asked(), 1)
+    at += 20 * 1000
+    await client6.prefetch(T5); await settle()
+    assert.equal(asked(), 1, 'within the 30 s it asked for: not asked')
+    at += 11 * 1000
+    await client6.prefetch(T5); await settle()
+    assert.equal(asked(), 2, 'after ~30 s: asked again')
+  }
   // A failing episode file (not 404) is an outage.
   const idx4 = fakeIndex({ [P5]: { status: 503, body: {} } })
   const client4 = createReleaseIndexClient({ base: 'http://index.test', fetch: idx4.fetch, schedule: () => {} })

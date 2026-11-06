@@ -243,6 +243,26 @@ const REASONS = {
       'Or open the search modal and start a release yourself.'
     ]
   },
+  // The only copy Shiru could pick is on Usenet and this viewer cannot download Usenet (off, or no download client): port audit 9 G1.
+  // AutoGrab asked for the best torrent instead and there was none. Transient: the next check asks again.
+  usenet_not_ready: {
+    label: 'Only on Usenet, which is not set up',
+    summary: 'The only release Shiru could pick is a Usenet copy, and Usenet downloads are not set up here, so nothing was downloaded.',
+    steps: [
+      'Set up Usenet in Settings → Seasonal to let AutoGrab take Usenet copies.',
+      'Otherwise AutoGrab checks again for a torrent on the next check.'
+    ]
+  },
+  // The only copy Shiru could pick is an ameNZB post and this viewer has no ameNZB key (port audit 9 G3; owner 2026-11-03: users
+  // bring their own NZB keys). Transient: the next check asks again.
+  usenet_key_missing: {
+    label: 'Usenet copy needs your key',
+    summary: 'The only release Shiru could pick is on a Usenet site that needs your own key, and none is set, so nothing was downloaded.',
+    steps: [
+      'Add your key for that site in Settings → Seasonal to let AutoGrab take it.',
+      'Otherwise AutoGrab checks again for a torrent on the next check.'
+    ]
+  },
   // The index server answered but was too busy to pick (POST /rank 429 / 504, port audit 8 N6): not an outage. Transient too.
   index_busy: {
     label: 'Release list busy, retrying next check',

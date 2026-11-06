@@ -9,6 +9,7 @@ import { servedPreflight, liveSeedersOf, servedExistenceOf } from './servedPrefl
 import { TRACKER_CHECK_DEADLINE_MS } from './trackerHealth.js'
 import { servedNzbIdentity, servedNzbUrl, KEYLESS_NZB_SITES, SERVED_NZB_INDEXERS } from './usenetIndexers.js'
 import { reasonInfo } from './reasons.js'
+import { nzbBlockedReason } from './usenetReady.js'
 
 const hex = (c) => c.repeat(40)
 const row = (c, title, extra = {}) => ({ infoHash: hex(c), title, kind: 'torrent', link: `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`, ...extra })
@@ -294,6 +295,52 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(itemOfRankRow({ kind: 'nzb', title: 'T', nzb: { indexer: 'nzbking.com', id: '7' } }).nzb, null, 'a hostname indexer names no post')
   // And the reason the poster shows is plain words.
   assert.equal(reasonInfo('usenet_unnamed').label, 'Usenet copy not ready, retrying next check')
+}
+
+// Port audit 9 G2: a Usenet post is a copy of a torrent; that source confirmed deleted from Nyaa is never auto-fetched (owner rule 7),
+// unknown existence is taken ("Yes, download anyway"). No swarm is counted for a post.
+{
+  const post = { kind: 'nzb', title: 'x', infoHash: hex('5'), nzb: { indexer: 'animetosho', id: '664474' } }
+  const asked = []
+  const says = (body) => async (btih) => { asked.push(btih); return body }
+  const noScrape = async () => { throw new Error('a post has no swarm to scrape') }
+  assert.deepEqual(await servedPreflight({ item: post, scrape: noScrape, existence: says({ status: 'deleted', checkedAt: 'x' }) }),
+    { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_nzb_source_gone', hash: hex('5'), transient: true, served: true } })
+  assert.deepEqual(asked, [hex('5')], 'the source torrent is asked about')
+  assert.deepEqual(await servedPreflight({ item: post, scrape: noScrape, existence: says({ status: 'present' }) }), { take: true, seeders: null, existence: 'present' })
+  for (const unknown of [null, { status: 'deleted', stale: true }, { status: null }]) {
+    assert.deepEqual(await servedPreflight({ item: post, scrape: noScrape, existence: says(unknown) }), { take: true, seeders: null, existence: null }, JSON.stringify(unknown))
+  }
+  assert.deepEqual(await servedPreflight({ item: post, scrape: noScrape, existence: async () => { throw new Error('down') } }), { take: true, seeders: null, existence: null })
+  asked.length = 0
+  assert.deepEqual(await servedPreflight({ item: { ...post, infoHash: '' }, scrape: noScrape, existence: says({ status: 'deleted' }) }), { take: true, seeders: null, existence: null }, 'no source named: unknown, taken')
+  assert.deepEqual(asked, [], 'and nothing asked')
+  // A /rank pick known only by its name keeps the source hash its `btih` names (pipeline.mjs usenetRow).
+  const named = rankedDeliveryFor({ body: { pick: { btih: hex('5'), via: 'usenet', kind: 'nzb', nzb: { indexer: 'animetosho', id: '664474' }, name: '[G] Show - 05 [NZB]' }, sections: {} }, rows: [] })
+  assert.equal(named.item.infoHash, hex('5'))
+}
+
+// Port audit 9 G1/G3: whether this viewer can download a served post. Only the key's presence is read.
+{
+  const ready = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
+  const at = { kind: 'nzb', nzb: { indexer: 'animetosho', id: '664474' }, nzbUrl: '', link: '' }
+  const ame = { kind: 'nzb', nzb: { indexer: 'amenzb', id: 'post-42' }, nzbUrl: '', link: '' }
+  assert.equal(nzbBlockedReason(at, { enabled: false, clientUrl: 'u', clientApiKey: 'k' }), 'usenet_not_ready', 'Usenet off')
+  assert.equal(nzbBlockedReason(at, { enabled: true, clientUrl: '', clientApiKey: '' }), 'usenet_not_ready', 'on, no download client')
+  assert.equal(nzbBlockedReason(at, ready), null, 'a keyless site')
+  assert.equal(nzbBlockedReason(ame, ready), 'usenet_key_missing')
+  assert.equal(nzbBlockedReason(ame, { ...ready, amenzbApiKey: ' ' }), 'usenet_key_missing', 'a blank key is none')
+  assert.equal(nzbBlockedReason(ame, { ...ready, amenzbApiKey: 'mine' }), null)
+  // The served answer of a post this viewer cannot download is not its pick: POST /rank decides.
+  const nzbRow = { kind: 'nzb', guid: 'nzb:amenzb:post-42', title: '[G] Show - 05 [NZB]', nzb: { indexer: 'amenzb', id: 'post-42' }, infoHash: '', nzbUrl: '', link: '' }
+  const usenetAnswer = { ...answer, kind: 'nzb', delivered: { hash: null, via: 'usenet' }, selectedFiles: [], usenet: { delivered: { nzb: { indexer: 'amenzb', id: 'post-42' }, nzbSelectedFiles: [] } } }
+  assert.deepEqual(servedDeliveryFor({ answer: usenetAnswer, rows: [...rows, nzbRow], nzbBlocked: (item) => nzbBlockedReason(item, ready) }), { decision: 'rank', reason: 'served_usenet_key_missing' })
+  assert.deepEqual(servedDeliveryFor({ answer: usenetAnswer, rows: [...rows, nzbRow], nzbBlocked: (item) => nzbBlockedReason(item, {}) }), { decision: 'rank', reason: 'served_usenet_not_ready' })
+  assert.equal(servedDeliveryFor({ answer: usenetAnswer, rows: [...rows, nzbRow], nzbBlocked: (item) => nzbBlockedReason(item, { ...ready, amenzbApiKey: 'mine' }) }).decision, 'take')
+  for (const code of ['usenet_not_ready', 'usenet_key_missing']) {
+    const info = reasonInfo(code)
+    for (const text of [info.label, info.summary, ...info.steps]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request|enqueue)\b/i, text)
+  }
 }
 
 console.log('servedDelivery selftest: ok')
