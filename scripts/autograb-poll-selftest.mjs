@@ -542,6 +542,49 @@ await ok('G3: an ameNZB post for a viewer with no ameNZB key: asked again with U
   })
 })
 
+// Owner 2026-11-06: "Usenet should still answer but the app failing every check is a bug becuase that cant be downloaded without creds and
+// app should know about it but it should not impede the display of such media". The server lists the Usenet post for every viewer and
+// holds it back from a Usenet-off viewer's pick (`pick.usenetHeld`, index pipeline.mjs): a torrent is taken when there is one; with none,
+// the plain reason is recorded (never the walk's), transient, and the post stays in the Usenet section.
+await ok('a Usenet post held back from the pick: the torrent is taken when there is one; with none, "only on Usenet" or "needs your key" is recorded', async () => {
+  const listed = (pick, indexer, id) => ({ status: 200, body: rankBody(pick, { usenet: [nzbSection(indexer, id)], raw: [nzbSection(indexer, id)] }) })
+  const nothing = { btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders', usenetHeld: true }
+  const grab = () => ledger.grabs[`${TARGET.anilistId}:1`]
+  // The default viewer (no Usenet): only the post exists.
+  freshPoll({ answer: servedNzb('animetosho', '664474'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? listed(nothing, 'animetosho', '664474') : nzbPick('animetosho', '664474')) })
+  index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+  await poll()
+  assert.equal(index.asked.length, 1)
+  assert.equal(index.asked[0].prefs.usenet.enabled, false)
+  assert.deepEqual(enqueuedKinds(), [], 'nothing handed to enqueue')
+  assert.deepEqual([grab().status, grab().reason, grab().detail.transient, grab().detail.cause], ['failed', 'usenet_not_ready', true, 'ranked_usenet_held_usenet_not_ready'])
+  const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+  assert.equal(reasonInfo('usenet_not_ready').label, 'Only on Usenet, which is not set up')
+  // A torrent besides the held post: the torrent is the pick and is taken.
+  freshPoll({ answer: servedNzb('animetosho', '664474'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? listed({ ...torrentPick.body.pick, usenetHeld: true }, 'animetosho', '664474') : nzbPick('animetosho', '664474')) })
+  index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+  await poll()
+  assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
+  clearGroup(TARGET.anilistId)
+  // An ameNZB post for a viewer with Usenet set up and no ameNZB key: asked again with Usenet off (G3), held there: "needs your key".
+  await withUsenet({ amenzbApiKey: '' }, async () => {
+    freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? listed(nothing, 'amenzb', 'post-42') : nzbPick('amenzb', 'post-42')) })
+    index.releases = [...RELEASES, nzbRow('amenzb', 'post-42')]
+    await poll()
+    assert.deepEqual(index.asked.map((a) => a.prefs.usenet.enabled), [true, false])
+    assert.deepEqual(enqueuedKinds(), [])
+    assert.deepEqual([grab().reason, grab().detail.transient], ['usenet_key_missing', true])
+    clearGroup(TARGET.anilistId)
+  })
+  // The rule alone: nothing held, no reason; held, the first block wins, then the listed post's own, then "not set up".
+  const { heldUsenetReason } = client
+  const body = (usenetHeld, usenet = []) => ({ pick: { btih: null, usenetHeld }, sections: { usenet } })
+  assert.equal(heldUsenetReason(body(false, [nzbSection('amenzb', 'x')]), null, () => 'usenet_key_missing'), null)
+  assert.equal(heldUsenetReason(body(true), 'usenet_key_missing', () => null), 'usenet_key_missing')
+  assert.equal(heldUsenetReason(body(true, [nzbSection('amenzb', 'x')]), null, (item) => (item.nzb?.indexer === 'amenzb' ? 'usenet_key_missing' : null)), 'usenet_key_missing')
+  assert.equal(heldUsenetReason(body(true), null, () => null), 'usenet_not_ready')
+})
+
 await ok('G2: an NZB whose source torrent Nyaa confirms deleted is not taken; unknown existence is taken', async () => {
   await withUsenet({}, async () => {
     for (const [existence, want] of [[{ status: 'deleted', checkedAt: '2026-11-06T00:00:00Z' }, []], [null, [`nzb:${HASH_S}`]],
