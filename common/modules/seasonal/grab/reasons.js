@@ -588,33 +588,6 @@ export function enqueueCauseInfo (cause) {
 }
 
 /**
- * The grab-event reason for a verified-delivery walk that ended without a release.
- * A walk that ends at `over_size_band` downloaded nothing, so the `delivery_unverified` copy
- * ("The torrent completed…") would be false. The walk's own `sizeBandHold` decides which
- * account is true: held by an in-band attempt not proven unusable (`size_band_held`, walks
- * through verified-selection-v12; from v13 a failed attempt's hold expires), held
- * only by an in-band row the walk cannot attempt (`size_band_held_unchecked`), or not held
- * at all — the in-band releases were proven unusable and the picker refused the larger rows
- * (`size_band_exhausted`). A walk nyaa could not vouch for (`existence_unconfirmed`) is
- * `nyaa_existence_unconfirmed`. Every other failed walk read only torrent file lists and
- * downloaded nothing either, so it is `delivery_unproven` (its walk reason, such as
- * `delivery_attempt_limit`, stays in the event's `detail.cause`); `delivery_unverified` is left
- * to a torrent that really completed (statusBridge.js).
- * @param {string | null | undefined} walkReason `selectVerifiedRelease(...).reason`
- * @param {'attempt' | 'undeliverable' | null | undefined} [sizeBandHold] `selectVerifiedRelease(...).sizeBandHold`
- * A walk that held a weaker release back for a stronger unsettled one is `stronger_release_pending` (v17).
- * @returns {'size_band_held' | 'size_band_held_unchecked' | 'size_band_exhausted' | 'nyaa_existence_unconfirmed' | 'stronger_release_pending' | 'delivery_unproven'}
- */
-export function deliveryWalkFailureReason (walkReason, sizeBandHold = null) {
-  if (walkReason === 'existence_unconfirmed') return 'nyaa_existence_unconfirmed'
-  if (walkReason === 'stronger_release_pending') return 'stronger_release_pending'
-  if (walkReason !== 'over_size_band') return 'delivery_unproven'
-  if (sizeBandHold === 'attempt') return 'size_band_held'
-  if (sizeBandHold === 'undeliverable') return 'size_band_held_unchecked'
-  return 'size_band_exhausted'
-}
-
-/**
  * Best explanation for a grab ledger event (poster hover / toasts).
  * @param {import('./types.js').GrabEvent | null | undefined} ev
  * @returns {ReasonInfo & { code?: string, detailMessage?: string }}

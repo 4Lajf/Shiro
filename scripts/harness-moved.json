@@ -104,6 +104,7 @@
   "scripts/watch-mal-benchmark-selftest.mjs",
   "scripts/watch-mal-benchmark.ps1",
   "scripts/windows-fs-retry-selftest.mjs",
+  "scripts/windows-fs-retry.mjs",
   "scripts/zero-padded-size-range-selftest.mjs"
  ],
  "scripts": [

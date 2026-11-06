@@ -11,21 +11,6 @@ function sleep (ms) {
 }
 
 /**
- * The caller's deadline ran out. `hostFailure` is the error an earlier attempt of the same
- * request failed with on its own (its own timeout, a 5xx), when there was one: the deadline
- * only cut the retry short, so the host breaker counts that request as the host's failure.
- * @param {any} [hostFailure]
- */
-function hostDeadlineError (hostFailure) {
-  const error = new Error('host_deadline_aborted')
-  error.code = 'HOST_DEADLINE_ABORTED'
-  if (hostFailure && hostFailure.code !== 'HOST_DEADLINE_ABORTED') error.hostFailure = hostFailure
-  return error
-}
-
-const remainingHostTime = opts => Number.isFinite(opts.deadlineAt) ? opts.deadlineAt - Date.now() : Infinity
-
-/**
  * @param {any} err
  * @returns {boolean}
  */
@@ -41,7 +26,7 @@ function isRetryableError (err) {
 /**
  * @template T
  * @param {() => Promise<T>} fn
- * @param {{ retries?: number, delayMs?: number, deadlineAt?: number }} [opts]
+ * @param {{ retries?: number, delayMs?: number }} [opts]
  * @returns {Promise<T>}
  */
 async function withRetries (fn, opts = {}) {
@@ -49,18 +34,12 @@ async function withRetries (fn, opts = {}) {
   const delayMs = opts.delayMs ?? 400
   let last
   for (let attempt = 0; attempt <= retries; attempt++) {
-    if (remainingHostTime(opts) <= 0) throw hostDeadlineError(last)
     try {
       return await fn()
     } catch (e) {
-      const prior = last
       last = e
-      if (remainingHostTime(opts) <= 0 || e?.code === 'HOST_DEADLINE_ABORTED') {
-        throw hostDeadlineError(e?.code === 'HOST_DEADLINE_ABORTED' ? prior : e)
-      }
       if (attempt >= retries || !isRetryableError(e)) throw e
-      const delay = delayMs * (attempt + 1)
-      await sleep(Math.min(delay, remainingHostTime(opts)))
+      await sleep(delayMs * (attempt + 1))
     }
   }
   throw last
@@ -68,14 +47,11 @@ async function withRetries (fn, opts = {}) {
 
 /**
  * @param {string} url
- * @param {{ headers?: Record<string, string>, timeoutMs?: number, deadlineAt?: number }} [opts]
+ * @param {{ headers?: Record<string, string>, timeoutMs?: number }} [opts]
  * @returns {Promise<string>}
  */
 function fetchTextOnce (url, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? 15000
-  const remaining = remainingHostTime(opts)
-  if (remaining <= 0) return Promise.reject(hostDeadlineError())
-  const deadlineLimited = remaining <= timeoutMs
   return new Promise((resolve, reject) => {
     const request = net.request({ url, method: 'GET' })
     request.setHeader('User-Agent', 'Shiru-Seasonal-AutoGrab/0.1')
@@ -88,8 +64,8 @@ function fetchTextOnce (url, opts = {}) {
       if (settled) return
       settled = true
       try { request.abort() } catch (_) {}
-      reject(deadlineLimited ? hostDeadlineError() : new Error(`timeout ${timeoutMs}ms`))
-    }, Math.min(timeoutMs, remaining))
+      reject(new Error(`timeout ${timeoutMs}ms`))
+    }, timeoutMs)
 
     request.on('response', (response) => {
       if (response.statusCode && response.statusCode >= 400) {
@@ -105,8 +81,7 @@ function fetchTextOnce (url, opts = {}) {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        if (remainingHostTime(opts) <= 0) reject(hostDeadlineError())
-        else resolve(body)
+        resolve(body)
       })
       response.on('error', (err) => {
         if (settled) return
@@ -127,12 +102,12 @@ function fetchTextOnce (url, opts = {}) {
 
 /**
  * @param {string} url
- * @param {{ headers?: Record<string, string>, timeoutMs?: number, retries?: number, deadlineAt?: number }} [opts]
+ * @param {{ headers?: Record<string, string>, timeoutMs?: number, retries?: number }} [opts]
  * @returns {Promise<string>}
  */
 export function fetchText (url, opts = {}) {
   const retries = opts.retries ?? 2
-  return withRetries(() => fetchTextOnce(url, opts), { retries, deadlineAt: opts.deadlineAt })
+  return withRetries(() => fetchTextOnce(url, opts), { retries })
 }
 
 /**

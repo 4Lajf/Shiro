@@ -110,12 +110,11 @@ export function indexerUseDay (now) {
  * A daily budget of indexer use, counted per UTC day and kept in a store the caller owns (`load()` / `save(state)`; the main process
  * keeps it in the app's data folder). `take(indexer, kind)` counts one use and returns true, or returns false once the day's use has
  * reached the indexer's stop (`USENET_INDEXERS[i].stop`): nothing is counted then and the caller must not make the request. Any other
- * id is not counted. What the indexer itself last stated (`observe(indexer, parseApiLimits(xml))`, its own count of the key's use, which may
- * include use outside the app) stops it too, at the same share of its stated maximum.
+ * id is not counted. (The indexer's own stated count, `newznab:apilimits`, came only with search answers; the app no longer searches.)
  * @param {{ load?: () => any, save?: (state: any) => void, now?: () => number }} [store]
  */
 export function createIndexerBudget ({ load = () => null, save = () => {}, now = () => Date.now() } = {}) {
-  /** @returns {{ day: string, used: Record<string, { api: number, nzb: number }>, server?: Record<string, any> }} */
+  /** @returns {{ day: string, used: Record<string, { api: number, nzb: number }> }} */
   const today = () => {
     const day = indexerUseDay(now())
     let state = null
@@ -124,40 +123,18 @@ export function createIndexerBudget ({ load = () => null, save = () => {}, now =
   }
   /** @param {string} indexer */
   const stopOf = (indexer) => isUsenetIndexer(indexer) ? USENET_INDEXERS[/** @type {UsenetIndexerId} */ (indexer)].stop : null
-  /** Whether the indexer's own last statement says the day is spent. */
-  const serverSpent = (/** @type {any} */ state, /** @type {string} */ indexer, /** @type {IndexerUseKind} */ kind) => {
-    const told = state.server?.[indexer]
-    const [current, max] = kind === 'api' ? [told?.apiCurrent, told?.apiMax] : [told?.grabCurrent, told?.grabMax]
-    return Number.isFinite(current) && Number.isFinite(max) && current >= Math.floor(max * (kind === 'api' ? 0.95 : 0.9))
-  }
   return {
-    /** @param {string} indexer @param {IndexerUseKind} kind */
-    used (indexer, kind) {
-      return Number(today().used[indexer]?.[kind]) || 0
-    },
-    /** @param {string} indexer @param {IndexerUseKind} kind */
-    allows (indexer, kind) {
-      const stop = stopOf(indexer)
-      const state = today()
-      return !stop || ((Number(state.used[indexer]?.[kind]) || 0) < stop[kind] && !serverSpent(state, indexer, kind))
-    },
     /** @param {string} indexer @param {IndexerUseKind} kind */
     take (indexer, kind) {
       const stop = stopOf(indexer)
       if (!stop) return true
       const state = today()
       const counts = { api: 0, nzb: 0, ...(state.used[indexer] || {}) }
-      if (counts[kind] >= stop[kind] || serverSpent(state, indexer, kind)) return false
+      if (counts[kind] >= stop[kind]) return false
       counts[kind]++
       const next = { ...state, used: { ...state.used, [indexer]: counts } }
       try { save(next) } catch {}
       return true
-    },
-    /** The indexer's own count of today's use (`parseApiLimits`), kept for the day. @param {string} indexer @param {any} told */
-    observe (indexer, told) {
-      if (!told) return
-      const state = today()
-      try { save({ ...state, server: { ...(state.server || {}), [indexer]: told } }) } catch {}
     }
   }
 }
@@ -240,22 +217,6 @@ export async function reportIndexerDownload ({ nzbUrl, nzb = '', result, apikey 
 export function nzbFetchAuth (url, usenet) {
   const key = nzbApiKeyFor(url, usenet)
   return key ? { apikey: key } : {}
-}
-
-/**
- * The daily caps an indexer's own answer states (NNTmux / nZEDb: `<newznab:apilimits apiCurrent=".." apiMax=".." grabCurrent=".."
- * grabMax=".."/>`, also in `t=caps`), or null. The server's own count beats the app's: the user may use the same key elsewhere.
- * @param {any} xml
- */
-export function parseApiLimits (xml) {
-  const tag = /<(?:newznab:)?apilimits\b([^>]*)\/?>/i.exec(String(xml || ''))
-  if (!tag) return null
-  const num = (/** @type {string} */ name) => {
-    const m = new RegExp(`\\b${name}="(\\d+)"`, 'i').exec(tag[1])
-    return m ? Number(m[1]) : null
-  }
-  const out = { apiCurrent: num('apiCurrent'), apiMax: num('apiMax'), grabCurrent: num('grabCurrent'), grabMax: num('grabMax') }
-  return Object.values(out).some((v) => v != null) ? out : null
 }
 
 /**
