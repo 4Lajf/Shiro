@@ -9,7 +9,7 @@
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
-  import { usenetDownloadReady } from '@/modules/seasonal/grab/usenetReady.js'
+  import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
   import { nzbFetchAuth, servedNzbUrl } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
@@ -651,8 +651,9 @@
 
   /** @param {import('../../../../extensions').TorrentResult} result */
   function play (result) {
-    if (result?.usenetUnconfigured || (result?.kind === 'nzb' && !$settings.seasonal?.usenet?.enabled)) {
-      usenetNotSetUp()
+    const blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
+    if (blocked) {
+      nzbRefused(blocked, result)
       return
     }
     if (result?.kind === 'nzb') {
@@ -693,8 +694,9 @@
       queueNzb(result)
       return
     }
-    if (result?.usenetUnconfigured || (result?.kind === 'nzb' && !$settings.seasonal?.usenet?.enabled)) {
-      usenetNotSetUp()
+    const blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
+    if (blocked) {
+      nzbRefused(blocked, result)
       return
     }
     if (result?.kind === 'nzb') {
@@ -717,6 +719,16 @@
   /** One toast for every NZB action without a Usenet setup. */
   function usenetNotSetUp () {
     toast.warning("Usenet isn't set up", { description: 'Settings → Seasonal → Usenet' })
+  }
+
+  /**
+   * A Usenet release this app cannot download (owner 2026-11-06: it stays listed, its card says why): the download is refused with the
+   * card's words, and nothing is fetched.
+   * @param {{ reason: string, label: string }} blocked `nzbRowBlocked` @param {any} result
+   */
+  function nzbRefused (blocked, result) {
+    if (blocked.reason === 'usenet_not_ready') return usenetNotSetUp()
+    toast.error(blocked.label, { description: `${result?.nzb?.indexer === 'amenzb' ? 'ameNZB' : 'This site'} needs your own key in Settings → Seasonal.` })
   }
 
   /** Why a direct download could not finish, in words a user can act on. */
@@ -1088,8 +1100,9 @@
           <button type='button' class='btn btn-sm flex-shrink-0 d-flex align-items-center' use:click={openUsenetSettings}>Set up Usenet</button>
         </div>
       {/if}
+      <!-- Every Usenet release is listed (owner 2026-11-06); one this app cannot download is dimmed and its card says why. -->
       {#each filterResults(lookupUsenet, searchText) as result}
-        {#if usenetConfigured}
+        {#if !nzbRowBlocked(result, $settings.seasonal?.usenet)}
           <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {:else}
           <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>

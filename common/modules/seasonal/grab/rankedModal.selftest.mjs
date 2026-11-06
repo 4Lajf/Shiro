@@ -204,4 +204,43 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.match(src, /lastUsed: lastGroupFor\(request\.media\.id\)/, 'each request reads the group as it is now')
 }
 
+// Owner 2026-11-06: "Usenet should still answer but the app failing every check is a bug becuase that cant be downloaded without creds and
+// app should know about it but it should not impede the display of such media". The server lists its Usenet post for every viewer (index
+// pipeline.mjs `usenetAnswer`): the modal keeps the row whatever the viewer's Usenet, its card says what is missing in plain words, and
+// its download is refused with those words.
+{
+  const { nzbRowBlocked } = await import('./usenetReady.js')
+  // A Usenet section row as the index serves it (a viewer with Usenet off: `usenetUnconfigured`; no link, the post by its name).
+  const post = { key: `nzb:${hex('a')}`, kind: 'nzb', hash: hex('a'), title: '[SubsPlease] Show - 01 (1080p)', link: null, nzbUrl: null, nzb: { indexer: 'animetosho', id: '424242' },
+    showSeeders: false, seeders: null, usenetUnconfigured: true, labels: [] }
+  const ame = { ...post, key: 'nzb:amenzb:7', hash: null, nzb: { indexer: 'amenzb', id: '7' } }
+  const view = rankedModalView({ sections: { recommended: [], usenet: [post, ame], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [post, ame] }, pick: { btih: null, usenetHeld: true } })
+  assert.deepEqual(view.usenetResults.map((r) => r.key), [post.key, ame.key], 'both posts listed for a viewer with Usenet off')
+  assert.deepEqual(view.rawResults.map((r) => r.key), [post.key, ame.key], 'and in the Raw list')
+  assert.equal(rankedViewIsEmpty(view), false, 'a Usenet-only episode is not "nothing found"')
+  const off = { enabled: false }
+  const ready = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
+  assert.deepEqual(nzbRowBlocked(view.usenetResults[0], off), { reason: 'usenet_not_ready', label: 'Needs Usenet set up' })
+  assert.deepEqual(nzbRowBlocked(view.usenetResults[0], { enabled: true }), { reason: 'usenet_not_ready', label: 'Needs Usenet set up' }, 'on, no download client')
+  assert.equal(nzbRowBlocked(view.usenetResults[0], ready), null, 'Anime Tosho needs no key')
+  assert.deepEqual(nzbRowBlocked(view.usenetResults[1], ready), { reason: 'usenet_key_missing', label: 'Needs your ameNZB key' })
+  assert.equal(nzbRowBlocked(view.usenetResults[1], { ...ready, amenzbApiKey: 'viewer-key' }), null)
+  assert.equal(nzbRowBlocked({ ...view.usenetResults[1], nzb: { indexer: 'nzbsite', id: '7' } }, ready).label, 'Needs your indexer key')
+  assert.equal(nzbRowBlocked({ kind: 'torrent', hash: hex('b'), nzbUrl: 'https://feed.animetosho.net/nzb/1' }, off), null, 'a torrent row is never blocked')
+  // The card: the chip first, in the one neutral chip colour, no tooltip; the NZB download disabled with the same words; a Raw row dimmed.
+  const card = readFileSync(new URL('../../../modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(card, /\$: blocked = nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)/)
+  assert.match(card, /\.\.\.\(blocked \? \[\{ text: blocked\.label, cls: 'chip-neutral' \}\] : \[\]\),/)
+  assert.match(card, /disabled=\{!usenetReady \|\| !!blocked\}/)
+  assert.match(card, /\{:else if blocked\}<span class='route-default'>\{blocked\.label\.toLowerCase\(\)\}<\/span>/)
+  assert.match(card, /class:raw-dead=\{\(result\.seeders != null && Number\(result\.seeders\) === 0\) \|\| !!blocked\}/)
+  // The modal: play and queue refuse a blocked row with its words before anything is fetched; the Usenet tab lists every row, dimmed when blocked.
+  const modal = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const refusals = modal.match(/const blocked = nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)\n\s+if \(blocked\) \{\n\s+nzbRefused\(blocked, result\)\n\s+return\n\s+\}/g) || []
+  assert.equal(refusals.length, 2, 'play and queue')
+  assert.ok(modal.indexOf('nzbRefused(blocked, result)') < modal.indexOf('queueNzb(result)'), 'before any NZB is fetched')
+  assert.match(modal, /\{#each filterResults\(lookupUsenet, searchText\) as result\}\n\s+\{#if !nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)\}/)
+  assert.doesNotMatch(modal, /result\?\.kind === 'nzb' && !\$settings\.seasonal\?\.usenet\?\.enabled/, 'no check on "enabled" alone')
+}
+
 console.log('rankedModal selftest: ok')

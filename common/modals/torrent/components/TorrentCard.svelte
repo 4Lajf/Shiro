@@ -14,6 +14,7 @@
   import { stripLanguageCodeBrackets } from '@/modules/anime/releaseTitleClean.js'
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
   import { scrapeableHash, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
+  import { nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
 
@@ -505,9 +506,14 @@
   // shows as old). An unknown count stays "Seeders unknown".
   $: countAt = !result?.seedersCheckedAt && result?.seedersAt != null ? new Date(result.seedersAt) : null
   $: oldCount = seeds != null && !!countAt && Number.isFinite(countAt.getTime()) && Date.now() - countAt.getTime() > 86_400_000
-  $: labels = result?.served
-    ? [...(reason?.badge ? [{ text: reason.badge, cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []), ...result.served.labels]
-    : releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref })
+  // A Usenet release this app cannot download (owner 2026-11-06: listed, never hidden): its chip says what is missing, in plain words.
+  $: blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
+  $: labels = [
+    ...(blocked ? [{ text: blocked.label, cls: 'chip-neutral' }] : []),
+    ...(result?.served
+      ? [...(reason?.badge ? [{ text: reason.badge, cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []), ...result.served.labels]
+      : releaseCardLabels(result, facts, { type, reason, preferredHit, groupPref }))
+  ]
 
   /**
    * The facts of a served row: the server's group name, size per episode, page and seeder badge. A count the viewer checked by hand
@@ -692,9 +698,9 @@
         </button>
       {/if}
       {#if hasNzb}
-        <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+        <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
           <span class='flex-grow-1'>Download over Usenet (NZB)</span>
-          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
+          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if blocked}<span class='route-default'>{blocked.label.toLowerCase()}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
       <div class='route-menu-sep' />
@@ -713,7 +719,7 @@
 {#if type === 'raw'}
   <!-- One line of the "All releases" listing (TorrentResults' raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
-  <div class='raw-row' role='row' tabindex='0' class:raw-dead={result.seeders != null && Number(result.seeders) === 0} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu}>
+  <div class='raw-row' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu}>
     <span class='raw-cell raw-source'>{releaseHostLabel(result) || '–'}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>

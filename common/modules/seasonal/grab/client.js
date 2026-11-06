@@ -348,6 +348,13 @@ async function processTargetBody (target, settings, opts, stats) {
     picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
   }
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
+  // The only answer is a Usenet post this viewer cannot download (owner 2026-11-06: "Usenet should still answer but the app failing every
+  // check is a bug becuase that cant be downloaded without creds and app should know about it but it should not impede the display of
+  // such media"): the server listed it and held it back from the pick (`pick.usenetHeld`), so no torrent was there to take. Recorded in
+  // plain words ("Only on Usenet, which is not set up" / "Usenet copy needs your key") instead of the walk's own reason, and asked again
+  // on the next check; the post stays in the search modal's Usenet tab.
+  const held = picked.decision === 'refuse' ? heldUsenetReason(ranked.body, blocked, nzbBlocked) : null
+  if (held) return recordRefusal(target, { reason: held, detail: { cause: `ranked_usenet_held_${held}`, ranked: true, transient: true } }, stats, dbg, { privatelyAvailable })
   if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
   // Still a post this viewer cannot download (a server that ignores `usenet.enabled: false`): never handed to enqueue, which would
   // fail it on every poll; recorded in plain words and asked again on the next check.
@@ -357,9 +364,23 @@ async function processTargetBody (target, settings, opts, stats) {
 }
 
 /**
+ * Why AutoGrab took nothing when POST /rank held a Usenet post back from its pick (`pick.usenetHeld`, the viewer's `usenet.enabled: false`)
+ * and had no torrent to pick instead: the reason that first blocked the post (`blocked`, port audit 9 G3), else the listed post's own
+ * (`nzbBlocked` on the Usenet section's first NZB row), else `usenet_not_ready`. null when nothing was held.
+ * @param {any} body the /rank response @param {string | null} blocked @param {(item: any) => string | null} nzbBlocked
+ * @returns {string | null}
+ */
+export function heldUsenetReason (body, blocked, nzbBlocked) {
+  if (body?.pick?.usenetHeld !== true) return null
+  const post = (Array.isArray(body?.sections?.usenet) ? body.sections.usenet : []).find((r) => r?.kind === 'nzb') || null
+  return blocked || (post ? nzbBlocked({ nzb: post.nzb ?? null, nzbUrl: post.nzbUrl || undefined, link: post.link || undefined }) : null) || 'usenet_not_ready'
+}
+
+/**
  * The viewer's Usenet as AutoGrab can use it, in its POST /rank preferences (port audit 9 G1): `usenet.enabled` is true only when an
- * NZB can actually be downloaded (`usenetDownloadReady`: Usenet on and a download client set up), so the server, which runs no
- * Usenet fallback for `enabled: false`, never picks a post the enqueue would fail. Nothing else of the Usenet settings is sent.
+ * NZB can actually be downloaded (`usenetDownloadReady`: Usenet on and a download client set up), so the server, which picks no Usenet
+ * post for `enabled: false` (it still lists it, owner 2026-11-06), never picks a post the enqueue would fail. Nothing else of the Usenet
+ * settings is sent.
  * @param {Record<string, any> | undefined} pref `rankPrefsFor(...).usenet` @param {any} usenet `settings.seasonal.usenet`
  */
 export function usenetStateOf (pref, usenet) {

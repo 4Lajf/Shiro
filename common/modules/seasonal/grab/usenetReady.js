@@ -38,3 +38,20 @@ export function nzbBlockedReason (item, usenet) {
   if (item?.nzbUrl || item?.link) return null
   return servedNzbUrl(item?.nzb, usenet) ? null : 'usenet_key_missing'
 }
+
+/**
+ * Why a release in the search modal cannot be downloaded over Usenet here, in the card's plain words (owner 2026-11-06: "Usenet should
+ * still answer but the app failing every check is a bug becuase that cant be downloaded without creds and app should know about it but
+ * it should not impede the display of such media"), or null when it can: the row stays listed, its chip says what is missing, and its
+ * Usenet download is refused with these words. A torrent row is never blocked (its Usenet copy is the card's second route).
+ * @param {{ kind?: string, nzb?: any, nzbUrl?: string, link?: string } | null | undefined} row a modal row (rankedModal.js `modalRowOf`)
+ * @param {any} usenet `settings.seasonal.usenet`
+ * @returns {{ reason: 'usenet_not_ready' | 'usenet_key_missing', label: string } | null}
+ */
+export function nzbRowBlocked (row, usenet) {
+  if (row?.kind !== 'nzb') return null
+  const reason = nzbBlockedReason(row, usenet)
+  if (!reason) return null
+  if (reason === 'usenet_not_ready') return { reason, label: 'Needs Usenet set up' }
+  return { reason, label: String(row?.nzb?.indexer || '').toLowerCase() === 'amenzb' ? 'Needs your ameNZB key' : 'Needs your indexer key' }
+}
