@@ -383,6 +383,8 @@ export function episodesFromFileName (name, opts = {}) {
     .replace(/\([^)]*\)/g, ' ')
     // A frame rate (`143.8561fps`) counts no episode.
     .replace(/\b\d{2,3}(?:\.\d+)?fps\b/gi, ' ')
+    // Nor does a bit depth outside brackets (`ODDTAXI - 01 v2 [720p] 10-bit`): the scan below takes the last free number.
+    .replace(/(?:^|(?<=[\s._-]))(?:8|10|12)[\s._-]?bits?(?![0-9A-Za-z])/gi, ' ')
     // Nor does an audio track's channel layout (`x265.Opus5.1`, `FLAC2.0`, `DDP 5.1`): its tail would read as episode 1 in every file.
     .replace(/(?:aac|flac|opus|e?-?ac-?3|ddp?|dd\+|dts(?:-?hd)?(?:[\s._-]?ma)?|truehd|l?pcm)[\s._-]?[1-9][.,][01](?![0-9])/gi, ' ')
 
