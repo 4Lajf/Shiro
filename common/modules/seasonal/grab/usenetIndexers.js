@@ -281,8 +281,8 @@ export function keyedNzbUrl (url, apikey) {
 }
 
 /**
- * Usenet search sites the release index may serve posts from (index src/live/nzb-sites.mjs, RI_NZBKING / RI_NZBINDEX, off by default)
- * that need no key: the post's NZB is the site's own public link. No key is ever added to it (`nzbFetchAuth` knows no such indexer).
+ * Usenet search sites the release index may serve posts from (index src/live/nzb-sites.mjs, RI_NZBKING / RI_NZBINDEX: off in its code,
+ * on in the deployed compose, owner 2026-11-05 "turn on") that need no key: the post's NZB is the site's own public link. No key is ever added to it (`nzbFetchAuth` knows no such indexer).
  * '' for an id that is not the site's own shape.
  */
 export const KEYLESS_NZB_SITES = Object.freeze({
