@@ -4,12 +4,11 @@
  * Tsukaritai` <- `[SallySubs] Wakaba Girl - Vol.07 [BD 1080p FLAC]`, `Kinnikuman: Kinnikusei Oui Soudatsu-hen` <- `Kinnikuman Scramble
  * for The Throne 01`.
  *
- * A row is a lead, never a verdict: nothing the index decided travels with it. The name stage and the walk's file proof decide it as
- * any Nyaa row; what the walk cannot prove the index server sorts into "Possibly inaccurate" (`POST /rank` `sections.possible`).
+ * A row is what the app shows and enqueues (name, hash, ids, the index's seeder scrape). Which release is taken, and which section
+ * it is listed in, is the index server's answer (`GET /anime/anilist/{id}/{ep}.json`, `POST /rank`); the app proves nothing itself.
  *
  * The app connects the hosted index (`releaseIndexClient.js`); the built-in Shiru source (`shiruSource.js`) reads its rows as the
- * listing itself (`primary`). The benchmark connects a local snapshot of the same answers (`candidates` of
- * SHIRU_RELEASE_INDEX_SNAPSHOT). The index's instant events (`releaseIndexEvents.js`) add their leads beside it
+ * listing itself (`primary`). The index's instant events (`releaseIndexEvents.js`) add their rows beside it
  * (`addReleaseIndexCandidateSource`).
  */
 
@@ -54,12 +53,12 @@ function sourceRows (target, fns = [source, ...extraSources]) {
 
 /**
  * The index's releases for the target's episode as search rows. Only releases with a name and a Nyaa id or, listed on Anime Tosho
- * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the name stage
- * reads. None when nothing is connected, and none when the source fails.
+ * NEW alone, an Anime Tosho id (`atId`): the id is what the existence check and the link read, the name is what the list
+ * shows. None when nothing is connected, and none when the source fails.
  *
  * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: the
- * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (the
- * walk still proves its nyaa listing and its files before anything is trusted, `listedTrust.js`).
+ * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (a listing
+ * note, not a trust signal: trust is the server's).
  * @param {any} target
  * @param {{ primary?: boolean }} [opts]
  * @returns {import('./types.js').NyaaItem[]}
@@ -101,10 +100,8 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
       continue
     }
     if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
-    // A release only Anime Tosho NEW lists (no nyaa id): the row Anime Tosho's own parser makes (animetoshoParse.js
-    // `mapAnimetoshoRow`) - a magnet, its listing page, Anime Tosho listed, no nyaa listing of its own. The rules after it are
-    // the ones every Anime Tosho row meets: the deletion check reads Anime Tosho's record of the hash (`nyaaHashLookupApplies`),
-    // and the trust module decides whether such a listing counts as trusted (`listedTrust.js`).
+    // A release only Anime Tosho NEW lists (no nyaa id): a magnet, its Anime Tosho listing page, Anime Tosho listed, no nyaa
+    // listing of its own. It is never trusted by itself (no Nyaa flag), and the deletion check asks the server about its hash.
     if (!onNyaa && !(Number.isSafeInteger(atId) && atId > 0)) continue
     if (out.some((prior) => prior.infoHash === infoHash)) continue
     const size = Number(row?.size)
@@ -127,7 +124,7 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
       infoHash,
       kind: 'torrent',
       // Nyaa's trusted flag as the index read it (`nyaaTrusted`): only `true` on a nyaa listing counts, so `false`, `null` (unknown)
-      // and an index that doesn't serve the field yet stay untrusted until the walk's checks say otherwise. The swarm is unmeasured.
+      // and an index that doesn't serve the field yet stay untrusted. The swarm is unmeasured.
       trusted: onNyaa && row?.nyaaTrusted === true,
       remake: false,
       seeders: null,

@@ -218,7 +218,7 @@ try {
     assert.doesNotMatch(tab, /usenet\.indexers|INDEXER_PRESETS|normalizeIndexerBase|Add indexer|Other \(Newznab\)/, 'no setting for own indexers')
     assert.match(tab, /amenzbApiKey: e\.currentTarget\.value\.trim\(\)/, 'the ameNZB key field stays')
     for (const rel of ['../common/modules/seasonal/defaults.js', '../common/modules/seasonal/types.js', '../electron/src/main/seasonal/newznab.js',
-      '../electron/src/main/seasonal/newznabParse.js', '../electron/src/main/seasonal/ipc.js']) {
+      '../electron/src/main/seasonal/ipc.js']) {
       assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /userIndexers|ANINZB_BASE|opts\.indexer\b|indexers:/, `${rel} keeps no own-indexer path`)
     }
     // ameNZB: the served post's link is built only with the user's key, and the key is added for ameNZB's host only.

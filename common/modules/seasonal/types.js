@@ -23,8 +23,9 @@
  *   ladder rung joins the admissible set. Only read when `groupPriority` is `ladder`.
  * @property {string[]} [blacklistGroups]
  * @property {boolean} trustedFirst Legacy flag, pinned true and read by no app ranking code (trust is a ranking factor, not forced first)
- * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (listedTrust.js); not a Nyaa account. Trusted
- *   is a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted") or one of these groups
+ * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (sent to the server, rankPrefs.js); not a
+ *   Nyaa account. Trusted is a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted") or one of
+ *   these groups
  * @property {boolean} [allowUntrustedDownloads] When true, AutoGrab ranks untrusted torrents (none of the three) with the rest (`untrustedDownloads: 'allow'`)
  * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Automatic AutoGrab of an airing show: 'last' (default) takes an untrusted
  *   torrent only after every trusted one, 'never' refuses it (per-show allowUntrusted overrides; `filters.js` untrustedPolicy)

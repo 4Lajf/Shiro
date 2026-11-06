@@ -17,8 +17,6 @@ import { fetchText, createTtlCache } from './http.js'
 import { stripApiKey, createIndexerBudget, reportIndexerDownload, INDEXER_DAILY_LIMIT, indexerForUrl,
   keyedNzbUrl } from '../../../../common/modules/seasonal/grab/usenetIndexers.js'
 
-export { AMENZB_BASE } from './newznabParse.js'
-
 const debug = Debug('ui:seasonal:newznab')
 /** NZBs fetched from an indexer, by link without key: the screen's read and the enqueue cost one download. */
 const nzbCache = createTtlCache(60 * 60 * 1000, 40)

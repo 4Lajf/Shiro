@@ -22,7 +22,6 @@ import { followShiruSource, releaseIndexClient, shareMeasuredSeeders, RELEASE_IN
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
-import { setTrustedGroups } from './listedTrust.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -711,7 +710,6 @@ export function startGrabClient () {
   })
 
   seasonalSettings.subscribe((s) => {
-    setTrustedGroups(s.trustedGroups)
     syncSettingsToMain(s)
     if (s.autoGrab && s.enabled) scheduleNextPoll()
     else {
