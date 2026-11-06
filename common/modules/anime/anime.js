@@ -782,7 +782,7 @@ export function cachedMalEpisode (idMal, episode) {
   const ep = Number(episode)
   if (!idMal || !Number.isInteger(ep) || ep < 1) return null
   try {
-    return cache.cachedEntry(caches.QUERY_EPISODES, `${idMal}:${Math.ceil(ep / 100)}:undefined`, true)?.data?.find?.((row) => row?.mal_id === ep) || null
+    return cache.peekEntry(caches.QUERY_EPISODES, `${idMal}:${Math.ceil(ep / 100)}:undefined`)?.data?.find?.((row) => row?.mal_id === ep) || null
   } catch {
     return null
   }

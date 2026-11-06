@@ -11,6 +11,8 @@ import equal from 'fast-deep-equal/es6'
 import Helper from '@/modules/providers/helper.js'
 import Debug from 'debug'
 const debug = Debug('ui:sections')
+const RSS_MIN_GAP_MS = 30_000
+const RSS_MAX_GAP_MS = 5 * 60_000
 
 const lastSearched = cache.getEntry(caches.HISTORY, 'lastSearched')
 export const hasNextPage = writable(true)
@@ -130,16 +132,23 @@ function createSections () {
         isRSS: true
       }
 
-      // update every 30 seconds
+      // Checked every 30 seconds while the feed keeps changing; each unchanged or failed read doubles the wait up to 5 minutes, and nothing
+      // is read while the window is hidden. Every read downloads the whole feed from its host, so a quiet feed is not asked 2,880 times a day.
+      let gapMs = RSS_MIN_GAP_MS
+      let lastRead = Date.now()
       section.interval = setInterval(async () => {
+        if (globalThis.document?.hidden || Date.now() - lastRead < gapMs) return
+        lastRead = Date.now()
         try {
           if (await RSSManager.getContentChanged(1, 12, url)) {
+            gapMs = RSS_MIN_GAP_MS
             section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true)
-          }
+          } else gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
         } catch (error) {
+          gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
           debug(`Failed to update RSS feed for ${url} at the scheduled interval, this is likely a temporary connection issue:`, JSON.stringify(error))
         }
-      }, 30000)
+      }, RSS_MIN_GAP_MS)
 
       return section
     }),

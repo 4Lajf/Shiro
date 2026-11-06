@@ -5,12 +5,14 @@
   import { settings } from '@/modules/settings.js'
   import { manager as _manager } from '@/modules/sections.js'
   import { writable } from 'simple-store-svelte'
+  import { onDestroy } from 'svelte'
 
   const manager = _manager
 
   const bannerData = writable(getTitles())
-  // Refresh banner every 15 minutes
-  setInterval(() => getTitles(true), 5 * 60 * 1_000)
+  // Refresh the banner every 5 minutes while Home is shown; the page is re-created on every visit, so the timer stops with it.
+  const bannerRefresh = setInterval(() => getTitles(true), 5 * 60 * 1_000)
+  onDestroy(() => clearInterval(bannerRefresh))
 
   async function getTitles(refresh) {
     const res = anilistClient.search({ method: 'Search', ...(settings.value.adult === 'hentai' && settings.value.hentaiBanner ? { genre: ['Hentai'] } : {}), sort: 'TRENDING_DESC', perPage: 50, onList: false, ...(settings.value.adult !== 'hentai' || !settings.value.hentaiBanner ? { season: currentSeason } : {}), year: currentYear, status_not: 'NOT_YET_RELEASED' })

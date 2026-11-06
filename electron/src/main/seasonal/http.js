@@ -203,7 +203,9 @@ function fetchRawOnce (url, opts = {}) {
  * @returns {Promise<{ status: number, body: string }>}
  */
 export async function fetchRaw (url, opts = {}) {
-  const retries = opts.retries ?? 2
+  // A POST is not retried unless the caller asks: one that timed out may have landed, and a second would queue the NZB twice.
+  const method = String(opts.method || (opts.body != null ? 'POST' : 'GET')).toUpperCase()
+  const retries = opts.retries ?? (method === 'GET' || method === 'HEAD' ? 2 : 0)
   return withRetries(async () => {
     const res = await fetchRawOnce(url, opts)
     // Retry transient statuses the same way fetchText does

@@ -174,10 +174,13 @@ class AnilistClient {
 
   constructor() {
     debug('Initializing Anilist Client for ID ' + this.userID?.viewer?.data?.Viewer?.id)
-    this.limiter.on('failed', async (error) => {
+    this.limiter.on('failed', async (error, jobInfo) => {
       if (status.value.match(/offline/i)) throw new Error('Failed making request to Anilist, network is offline... not retrying')
       else await printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', error)
-      if (error.status === 500) return 1
+      // At most three retries per request (as the ani.zip limiter): a run of failures otherwise retries forever, every 500 after 1 ms,
+      // and spends the 90-a-minute allowance on the same failing query.
+      if ((jobInfo?.retryCount ?? 0) >= 3) return
+      if (error.status === 500) return 1_000 * ((jobInfo?.retryCount ?? 0) + 1)
 
       if (!error.statusText) {
         if (!this.rateLimitPromise) this.rateLimitPromise = sleep(61 * 1_000).then(() => { this.rateLimitPromise = null })

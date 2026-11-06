@@ -222,8 +222,9 @@ export default new class AnimeResolver {
    */
   async getAnimeById (id) {
     if (!id) return null
+    // getMedia returns the record (or {} when missing); the season walk needs its relations, so a record without them is fetched.
     const cachedMedia = cache.getMedia(id)
-    if (cachedMedia?.length) return cachedMedia
+    if (cachedMedia?.id && cachedMedia.relations?.edges) return cachedMedia
     const res = await anilistClient.searchIDSingle({ id })
     return res.data.Media
   }

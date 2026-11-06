@@ -58,7 +58,8 @@ export async function fetchNzbContent (url, apikey) {
   if (cached) return cached
   if (!indexerBudget.take(indexer.id, 'nzb')) throw dailyLimit(indexer.id, 'nzb')
   try {
-    const xml = await fetchText(keyedNzbUrl(u, apikey))
+    // One request per budget unit: a retry here would spend the indexer's own daily cap (ameNZB 100 NZB/day) without being counted.
+    const xml = await fetchText(keyedNzbUrl(u, apikey), { retries: 0 })
     nzbCache.set(key, xml)
     return xml
   } catch (e) {
@@ -73,7 +74,8 @@ export async function fetchNzbContent (url, apikey) {
  * @param {{ nzbUrl: string, nzb?: string, result: any, apikey?: string }} opts
  */
 export async function reportNzbDownload ({ nzbUrl, nzb = '', result, apikey = '' }) {
-  const report = await reportIndexerDownload({ nzbUrl, nzb, result, apikey, budget: indexerBudget, fetchText })
+  // One API request per budget unit (no retry): the report is counted once against ameNZB's 10k API/day.
+  const report = await reportIndexerDownload({ nzbUrl, nzb, result, apikey, budget: indexerBudget, fetchText: (url) => fetchText(url, { retries: 0 }) })
   debug(`report ${report.reported ? report.status : `skipped (${report.reason || report.error})`} id=${report.id || '-'}`)
   return report
 }

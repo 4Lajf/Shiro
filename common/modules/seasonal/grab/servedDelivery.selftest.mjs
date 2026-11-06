@@ -255,8 +255,11 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
 {
   const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
   const served = client.indexOf('servedDeliveryFor(')
-  const ranked = client.indexOf('await indexClient.rank(')
+  // /rank goes through rankCached (an earlier answer for the same show, episode, preferences and served file is reused; a viewer's own
+  // grab always asks afresh).
+  const ranked = client.indexOf('await rankCached(indexClient, ')
   assert.ok(served > 0 && served < ranked && ranked < client.indexOf('rankedDeliveryFor('), 'served answer, then /rank, then its pick')
+  assert.match(client, /if \(target\.userInitiated\) return indexClient\.rank\(target, prefs\)/, 'a viewer\'s own grab never reuses a /rank answer')
   for (const call of ['searchCandidatePool(', 'pickAcceptableRelease(', 'screenNzbDelivery(', 'selectVerifiedRelease(', 'inspectSeasonalCandidate(', 'screenNzbFallback(',
     'SEASONAL.toshoByHash(', 'SEASONAL.nzbManifest(', 'G1-local-until-rank']) {
     assert.ok(!client.includes(call), `no ${call} in AutoGrab`)

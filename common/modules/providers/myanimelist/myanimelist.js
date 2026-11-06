@@ -63,7 +63,9 @@ class MALClient {
     this.limiter.on('failed', async (error, jobInfo) => {
       printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
 
-      if (error.status === 500) return 1
+      // At most three retries per request: without a cap a failing request is retried forever.
+      if ((jobInfo?.retryCount ?? 0) >= 3) return
+      if (error.status === 500) return 1_000 * ((jobInfo?.retryCount ?? 0) + 1)
 
       if (!error.statusText) {
         if (!this.rateLimitPromise) this.rateLimitPromise = sleep(5 * 1_000).then(() => { this.rateLimitPromise = null })
