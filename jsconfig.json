@@ -21,7 +21,7 @@
       "webtorrent-client": ["./client/core/webtorrent.js"],
       "http-tracker": ["./node_modules/bittorrent-tracker/lib/client/http-tracker.js"]
     },
-    "types": ["@cloudflare/workers-types", "./types.d.ts"]
+    "types": ["./types.d.ts"]
   },
   "exclude": [
     "node_modules", "dist", "build", "git_modules", ".svelte-kit", "public", "android", "@types/three",

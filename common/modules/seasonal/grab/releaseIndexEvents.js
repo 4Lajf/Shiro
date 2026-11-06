@@ -1,11 +1,10 @@
 /**
- * The release index's instant events: its `latest.json` (the newest 200, re-read every few minutes; the older `GET /events` SSE
- * stream still works) of releases the index's precomputed Shiru
- * judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for its (AniList id,
- * episode): the same row `releaseIndexSearch.js` makes of the index's answers (an untrusted Nyaa row), so the name stage and the
- * walk's file proof decide it as any other row. Nothing the index decided travels with it: the event's proof and file are not read.
+ * The release index's instant events: its `latest.json` (the newest 200, re-read every few minutes) of releases the index's
+ * precomputed Shiru judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for
+ * its (AniList id, episode): the same row `releaseIndexSearch.js` makes of the index's answers (an untrusted Nyaa row). The old
+ * `GET /events` SSE client is gone (owner 2026-11-03: no backwards compatibility; only `latest.json` was ever connected).
  *
- * The stream carries every show (the request names none, so the index learns nothing about what this user watches); the app keeps
+ * The file carries every show (the request names none, so the index learns nothing about what this user watches); the app keeps
  * the leads in memory for `LEAD_TTL_MS` and wakes AutoGrab for an event of a show on the user's list.
  *
  * Nothing connects until the index is hosted (`connectReleaseIndexEvents` is called with no URL, it does nothing).
@@ -14,43 +13,6 @@ import { addReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 
 export const LEAD_TTL_MS = 3 * 24 * 3600 * 1000
 const MAX_LEADS = 5000
-
-/**
- * A Server-Sent Events parser: feed it decoded text in any chunking; `onMessage({ id, event, data, retry })` per dispatched message.
- * @param {(m: { id: string | null, event: string, data: string, retry: number | null }) => void} onMessage
- */
-export function createSseParser (onMessage) {
-  let buffer = ''
-  let data = []
-  let event = ''
-  let id = null
-  let retry = null
-  const dispatch = () => {
-    if (data.length) onMessage({ id, event: event || 'message', data: data.join('\n'), retry })
-    data = []
-    event = ''
-    retry = null
-  }
-  return {
-    feed (text) {
-      buffer += text
-      let nl
-      while ((nl = buffer.search(/\r\n|\r|\n/)) >= 0) {
-        const line = buffer.slice(0, nl)
-        buffer = buffer.slice(nl + (buffer.startsWith('\r\n', nl) ? 2 : 1))
-        if (line === '') { dispatch(); continue }
-        if (line.startsWith(':')) continue
-        const colon = line.indexOf(':')
-        const field = colon < 0 ? line : line.slice(0, colon)
-        const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '')
-        if (field === 'data') data.push(value)
-        else if (field === 'event') event = value
-        else if (field === 'id' && !value.includes('\0')) id = value
-        else if (field === 'retry' && /^\d+$/.test(value)) retry = Number(value)
-      }
-    }
-  }
-}
 
 /**
  * The lead an event carries, or null: a positive AniList id and episode, a 40-hex info hash, a Nyaa id and a name (what the
@@ -141,61 +103,8 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 })
 
 /**
- * Subscribe to the index's event stream: reconnects with a growing pause (the server's `retry:` first), resuming after the last
- * event seen (`Last-Event-ID`). `onEvent` gets each parsed `release` event; a malformed one is skipped.
- * @param {{ url: string, fetch?: typeof fetch, onEvent: (e: any) => void, onState?: (s: string) => void, lastEventId?: string | null,
- *   retryMs?: number, maxRetryMs?: number }} o
- */
-export function subscribeReleaseIndexEvents ({ url, fetch: fetchImpl = globalThis.fetch, onEvent, onState = () => {}, lastEventId = null, retryMs = 5000, maxRetryMs = 5 * 60000 }) {
-  const controller = new AbortController()
-  let last = lastEventId
-  let serverRetry = null
-  let closed = false
-  const loop = (async () => {
-    let pause = retryMs
-    for (;;) {
-      if (closed) break
-      try {
-        onState('connecting')
-        const res = await fetchImpl(url, { headers: { accept: 'text/event-stream', ...(last ? { 'last-event-id': String(last) } : {}) }, signal: controller.signal })
-        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
-        onState('open')
-        pause = retryMs
-        const parser = createSseParser((m) => {
-          if (m.retry != null) serverRetry = m.retry
-          if (m.id != null) last = m.id
-          if (m.event !== 'release') return
-          let e
-          try { e = JSON.parse(m.data) } catch { return }
-          try { onEvent(e) } catch { /* a consumer's failure never ends the stream */ }
-        })
-        const reader = res.body.getReader()
-        const decoder = new TextDecoder()
-        for (;;) {
-          const { value, done } = await reader.read()
-          if (done) break
-          parser.feed(decoder.decode(value, { stream: true }))
-        }
-        onState('closed')
-      } catch {
-        if (closed) break
-        onState('error')
-      }
-      if (closed) break
-      await sleep(serverRetry ?? pause, controller.signal)
-      pause = Math.min(maxRetryMs, pause * 2)
-    }
-  })()
-  return {
-    lastEventId: () => last,
-    done: loop,
-    close () { closed = true; controller.abort() }
-  }
-}
-
-/**
  * Re-read the index's `latest.json` (`{ lastId, events: [{ id, ... }] }`, ids rising by one) every `intervalMs` and hand each event
- * newer than the last one seen to `onEvent`, oldest first. The first read hands over the whole backlog, as the stream did.
+ * newer than the last one seen to `onEvent`, oldest first. The first read hands over the whole backlog.
  * @param {{ url: string, fetch?: typeof fetch, onEvent: (e: any) => void, intervalMs?: number, lastId?: number | null }} o
  */
 export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fetch, onEvent, intervalMs = 3 * 60000, lastId = null }) {
@@ -233,10 +142,9 @@ export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fet
  * whether the show is on the list and asks AutoGrab to look at that episode now). Returns `{ close, store }`; without a URL nothing
  * is connected.
  * @param {{ url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any, store?: ReturnType<typeof createLeadStore>,
- *   wakeGapMs?: number, now?: () => number, retryMs?: number, intervalMs?: number }} o a `.json` url is polled (`latest.json`), any
- *   other is the SSE stream
+ *   wakeGapMs?: number, now?: () => number, intervalMs?: number }} o `url` is the index's `latest.json`, re-read every `intervalMs`
  */
-export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, retryMs, intervalMs } = {}) {
+export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, intervalMs } = {}) {
   if (!url) return { close () {}, store, connected: false }
   const removeSource = addReleaseIndexCandidateSource((target) => store.rowsFor(target))
   const woke = new Map()
@@ -249,8 +157,6 @@ export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake 
     woke.set(key, now())
     Promise.resolve().then(() => wake({ anilistId: lead.anilistId, episode: lead.episode })).catch(() => {})
   }
-  const sub = /\.json(?:\?|$)/.test(url)
-    ? pollReleaseIndexLatest({ url, fetch: fetchImpl, onEvent, intervalMs })
-    : subscribeReleaseIndexEvents({ url, fetch: fetchImpl, retryMs, onEvent })
+  const sub = pollReleaseIndexLatest({ url, fetch: fetchImpl, onEvent, intervalMs })
   return { close () { sub.close(); removeSource() }, store, connected: true, subscription: sub }
 }

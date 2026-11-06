@@ -1,10 +1,10 @@
-// The release index's instant events as AutoGrab leads (`releaseIndexEvents.js`): a local Server-Sent Events server stands in for
-// the index's `GET /events`. Each valid event becomes a release-index search row of its (AniList id, episode) (the same path as the
-// index's answers: an untrusted, unmeasured Nyaa row), AutoGrab is woken once per new lead, a malformed event is
-// skipped, a dropped stream resumes after the last event seen (Last-Event-ID), and closing removes the leads' source.
+// The release index's instant events as AutoGrab leads (`releaseIndexEvents.js`): a local server stands in for the index's
+// `latest.json`. Each valid event becomes a release-index search row of its (AniList id, episode) (the same path as the index's
+// answers: an untrusted, unmeasured Nyaa row), AutoGrab is woken once per new lead, a malformed event is skipped, a re-read hands
+// over only events newer than the last one seen, and closing removes the leads' source.
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { createSseParser, eventLead, createLeadStore, connectReleaseIndexEvents } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
+import { eventLead, createLeadStore, connectReleaseIndexEvents } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 
 const hex = (c) => c.repeat(40)
@@ -22,20 +22,6 @@ const ev = (id, anilistId, episode, btih, extra = {}) => ({
   shiru: { commit: 'c', identity: 'v' },
   ...extra
 })
-const frame = (e) => `id: ${e.id}\nevent: release\ndata: ${JSON.stringify(e)}\n\n`
-
-// 1. The parser: any chunking, CRLF, comments, multi-line data, retry.
-{
-  const got = []
-  const p = createSseParser((m) => got.push(m))
-  const text = ': hello\r\nretry: 1500\r\n\r\nid: 7\nevent: release\ndata: {"a":\ndata: 1}\n\nevent: other\ndata: x\n\n'
-  for (const ch of text) p.feed(ch)
-  assert.equal(got.length, 2)
-  assert.deepEqual({ id: got[0].id, event: got[0].event, data: got[0].data }, { id: '7', event: 'release', data: '{"a":\n1}' })
-  assert.equal(got[1].event, 'other')
-  assert.equal(got[1].id, '7', 'the last event id carries over')
-}
-
 // 2. Validation: a lead needs ids, a hash, a Nyaa id and a name.
 assert.equal(eventLead(ev(1, 101, 5, hex('a'))).row.btih, hex('a'))
 for (const bad of [ev(1, 0, 5, hex('a')), ev(1, 101, 0, hex('a')), ev(1, 101, 5, 'nothex'), { ...ev(1, 101, 5, hex('a')), release: { btih: hex('a'), name: 'x', nyaa: null } },
@@ -61,33 +47,28 @@ assert.equal(eventLead(ev(1, 101, 5, hex('A'))).row.btih, hex('a'), 'hashes fold
   assert.equal(store.rowsFor({ anilistId: 101, nextEpisode: 5 }).length, 0)
 }
 
-// 4. End to end over HTTP: events become rows, wake is called once per new lead, the stream resumes after a drop.
+// 4. End to end over HTTP: events become rows, wake is called once per new lead, a re-read hands over only the newer events.
 const sent = [ev(1, 101, 5, hex('a')), ev(2, 101, 5, hex('b')), { ...ev(3, 202, 1, hex('c')), release: { btih: 'bad' } }, ev(4, 202, 1, hex('d'))]
-const lastIds = []
-let connections = 0
+let reads = 0
 const server = http.createServer((req, res) => {
-  connections++
-  const after = Number(req.headers['last-event-id'] || 0)
-  lastIds.push(after)
-  res.writeHead(200, { 'content-type': 'text/event-stream' })
-  res.write('retry: 50\n\n')
-  // The first connection sends two events and drops; the second sends the rest after the client's Last-Event-ID.
-  const batch = connections === 1 ? sent.slice(0, 2) : sent.filter((e) => e.id > after)
-  for (const e of batch) res.write(frame(e))
-  if (connections === 1) res.end()
+  reads++
+  // The first read lists two events; later reads list all four (the newest 200, as the index writes them).
+  const events = reads === 1 ? sent.slice(0, 2) : sent
+  res.writeHead(200, { 'content-type': 'application/json' })
+  res.end(JSON.stringify({ lastId: events.at(-1).id, updatedAt: '2026-11-01T00:00:00Z', events }))
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-const url = `http://127.0.0.1:${server.address().port}/events`
+const url = `http://127.0.0.1:${server.address().port}/latest.json`
 
 setReleaseIndexCandidateSource((t) => (t.anilistId === 303 ? [{ btih: hex('e'), name: '[Idx] Other - 02', nyaa: 9 }] : []))
 const woken = []
-const conn = connectReleaseIndexEvents({ url, wake: (t) => woken.push(t), wakeGapMs: 60000, retryMs: 50 })
+const conn = connectReleaseIndexEvents({ url, wake: (t) => woken.push(t), wakeGapMs: 60000, intervalMs: 50 })
 assert.equal(conn.connected, true)
 const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 20)) } }
 await until(() => conn.store.size() === 3)
 await until(() => woken.length === 2)
 
-assert.deepEqual(lastIds, [0, 2], 'the second connection resumes after event 2')
+assert.ok(reads >= 2, 'latest.json is re-read')
 const rows = releaseIndexSearchRows({ anilistId: 101, nextEpisode: 5 })
 assert.deepEqual(rows.map((r) => r.infoHash), [hex('a'), hex('b')])
 for (const r of rows) {
