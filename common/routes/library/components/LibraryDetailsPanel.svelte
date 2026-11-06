@@ -17,6 +17,7 @@
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { settings } from '@/modules/settings.js'
   import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload } from '@/modules/library/index.js'
+  import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { grabShow } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
@@ -42,6 +43,8 @@
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
+  // A MyAnimeList show with no single AniList entry (lists.js unlinkedMalMedia): the note, no actions, no episode list.
+  $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, scoreFormat)
   $: synopsis = media?.description
@@ -103,7 +106,7 @@
   )
 
   // The id is captured: by the time the metadata arrives the selection may be gone (media undefined).
-  $: if (media?.id && media.id !== metaForId) {
+  $: if (media?.id && !media.unlinked && media.id !== metaForId) {
     const forId = media.id
     metaForId = forId
     epMeta = null
@@ -335,6 +338,10 @@
           </div>
         </div>
 
+        {#if unlinkedNote}
+          <p class='unlinked-note text-muted'>{unlinkedNote}</p>
+          <p class='unlinked-note text-muted'>{card.watched || 0} / {totalLabel} watched</p>
+        {:else}
         <!-- The torrent modal's controls: text actions as form controls, the rest as square icon buttons. -->
         <div class='actions d-flex align-items-center'>
           <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' on:click={() => onPlay(card)}>
@@ -371,12 +378,14 @@
             {/if}
           </div>
         {/if}
+        {/if}
 
         {#if synopsis}
           <p class='synopsis text-muted'>{synopsis}</p>
         {/if}
       </div>
 
+      {#if !unlinkedNote}
       <div class='episodes flex-1 min-h-0 d-flex flex-column'>
         <div class='episodes-head flex-shrink-0'>
           <div class='d-flex align-items-baseline'>
@@ -407,11 +416,15 @@
           {/each}
         </div>
       </div>
+      {/if}
     </div>
   </div>
 {/if}
 
 <style>
+  .unlinked-note {
+    margin: 1rem 0 0;
+  }
   /* Framed like the list beside it (LibraryPage .list-pane). */
   .details {
     position: relative;

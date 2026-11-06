@@ -154,17 +154,57 @@ export async function loadLibraryLists () {
 /**
  * A MyAnimeList library as AniList media: the cards' menus, the torrent modal (POST /rank) and the disk map key a show by its
  * AniList id, and a MAL node's `id` is a MyAnimeList id. Each node becomes the AniList entry whose `idMal` is its id
- * (malAniListIds.js), carrying the node's MAL progress, status and score; a node with no AniList entry is left out, never shown
- * with its MAL id in the AniList id's place.
+ * (malAniListIds.js), carrying the node's MAL progress, status and score. A node with no single AniList entry is shown with a
+ * note instead (owner 2026-11-06 "Show it, with a note"): `unlinkedMalMedia`, never with its MAL id in the AniList id's place.
  * @param {Record<string, any[]>} lists `flattenUserLists` of a MyAnimeList response
  * @param {{ client?: { searchIDS: (variables: any) => any } }} [o]
  * @returns {Promise<Record<string, any[]>>}
  */
 export async function aniListLibraryLists (lists, o = {}) {
   const { aniListMediaByMalId } = await import('@/modules/providers/malAniListIds.js')
-  const byMal = await aniListMediaByMalId(Object.values(lists).flat().map((node) => node?.id), o)
+  /** @type {Map<number, 'none' | 'several'>} */
+  const misses = new Map()
+  const byMal = await aniListMediaByMalId(Object.values(lists).flat().map((node) => node?.id), { ...o, misses })
   return Object.fromEntries(Object.entries(lists).map(([status, nodes]) => [status, nodes.flatMap((node) => {
-    const media = byMal.get(Number(node?.id))
-    return media ? [{ ...media, mediaListEntry: { ...(media.mediaListEntry || {}), ...node.mediaListEntry } }] : []
+    const malId = Number(node?.id)
+    const media = byMal.get(malId)
+    if (media) return [{ ...media, mediaListEntry: { ...(media.mediaListEntry || {}), ...node.mediaListEntry } }]
+    return Number.isSafeInteger(malId) && malId > 0 ? [unlinkedMalMedia(node, misses.get(malId) || 'none')] : []
   })]))
+}
+
+const MAL_FORMATS = { tv: 'TV', ova: 'OVA', ona: 'ONA', movie: 'MOVIE', special: 'SPECIAL', tv_special: 'SPECIAL', music: 'MUSIC' }
+const MAL_STATUSES = { finished_airing: 'FINISHED', currently_airing: 'RELEASING', not_yet_aired: 'NOT_YET_RELEASED' }
+
+/** What the library says under a show it cannot link to AniList. */
+export const UNLINKED_NOTES = {
+  none: "Shiru can't find this show on AniList, so it can't find releases for it.",
+  several: "This show matches more than one AniList show, so Shiru can't find releases for it."
+}
+
+/**
+ * A MyAnimeList list row with no single AniList entry, as a library row: the MAL title, picture, episode count and the user's
+ * progress, status and score. Its `id` is `mal-<MAL id>`, a string that no AniList-keyed lookup (disk map, torrents, the
+ * release index, AutoGrab) can match, and `unlinked` says why; the library page offers no release actions for it.
+ * @param {any} node a `flattenUserLists` MAL node (its `mediaListEntry` attached)
+ * @param {'none' | 'several'} reason
+ */
+export function unlinkedMalMedia (node, reason) {
+  const malId = Number(node?.id)
+  const alt = node?.alternative_titles || {}
+  const picture = node?.main_picture || {}
+  const name = node?.title || alt.en || `MyAnimeList #${malId}`
+  return {
+    id: `mal-${malId}`,
+    idMal: malId,
+    unlinked: reason,
+    title: { userPreferred: name, romaji: name, english: alt.en || null, native: alt.ja || null },
+    coverImage: { extraLarge: picture.large || picture.medium || null, medium: picture.medium || picture.large || null },
+    episodes: Number(node?.num_episodes) > 0 ? Number(node.num_episodes) : null,
+    format: MAL_FORMATS[node?.media_type] || null,
+    status: MAL_STATUSES[node?.status] || null,
+    season: typeof node?.start_season?.season === 'string' ? node.start_season.season.toUpperCase() : null,
+    seasonYear: node?.start_season?.year || null,
+    mediaListEntry: node?.mediaListEntry
+  }
 }

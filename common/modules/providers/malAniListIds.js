@@ -7,7 +7,8 @@
  * show has that id). So a MAL row is used only through the AniList
  * entry whose `idMal` is that id, looked up with the app's AniList client (`searchIDS` with `idMal_in`, 50 ids per request, its
  * QUERY_SEARCH_IDS cache, and mediaCache while AniList is down). A MAL id with no AniList entry, or with more than one, has no
- * mapping: the caller skips that row and never uses the MAL id in the AniList id's place.
+ * mapping: the caller never uses the MAL id in the AniList id's place. AutoGrab skips that row; the library shows it with a note
+ * (library/lists.js `unlinkedMalMedia`, owner 2026-11-06 "Show it, with a note"), and `misses` says which of the two it was.
  */
 import Debug from 'debug'
 
@@ -19,10 +20,12 @@ const MAX_PAGES = 5
 
 /**
  * @param {Iterable<number | string>} malIds
- * @param {{ client?: { searchIDS: (variables: any) => any } }} [o] `client`: the AniList client (tests pass their own)
+ * @param {{ client?: { searchIDS: (variables: any) => any }, misses?: Map<number, 'none' | 'several'> }} [o] `client`: the AniList client
+ *   (tests pass their own); `misses`: filled with each unmapped MAL id and why ('none': no AniList entry, or hidden by the adult
+ *   setting; 'several': more than one AniList entry has that idMal)
  * @returns {Promise<Map<number, any>>} MAL id -> its one AniList media; ids with no (or an ambiguous) AniList entry are absent
  */
-export async function aniListMediaByMalId (malIds, { client } = {}) {
+export async function aniListMediaByMalId (malIds, { client, misses } = {}) {
   const ids = [...new Set([...malIds].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b)
   /** @type {Map<number, any>} */
   const out = new Map()
@@ -55,8 +58,13 @@ export async function aniListMediaByMalId (malIds, { client } = {}) {
   for (const malId of ids) {
     const hits = found.get(malId)
     if (hits?.size === 1) out.set(malId, [...hits.values()][0])
-    else if (hits?.size > 1) debug(`MAL ${malId} matches ${hits.size} AniList entries (${[...hits.keys()].join(', ')}): left unmapped`)
-    else unmapped.push(malId)
+    else if (hits?.size > 1) {
+      misses?.set(malId, 'several')
+      debug(`MAL ${malId} matches ${hits.size} AniList entries (${[...hits.keys()].join(', ')}): left unmapped`)
+    } else {
+      misses?.set(malId, 'none')
+      unmapped.push(malId)
+    }
   }
   if (unmapped.length) debug(`${unmapped.length} MAL id(s) with no AniList entry (or hidden by the adult setting): ${unmapped.join(', ')}`)
   return out

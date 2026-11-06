@@ -12,7 +12,8 @@
  *   2. AutoGrab's work queue targets AniList 154587 (MAL progress 1 -> episode 2), and its episode file and POST /rank ask 154587, never
  *      52991; a hand grab or index event keyed by the AniList id finds the show, one keyed by the MAL id finds nothing;
  *   3. a MAL row with no AniList entry is skipped: no target, no index request;
- *   4. the library (cards, the torrent modal's POST /rank) holds the AniList media with MAL's progress, and leaves the unmapped row out.
+ *   4. the library (cards, the torrent modal's POST /rank) holds the AniList media with MAL's progress; a row with no AniList entry,
+ *      or with two, is shown with a note (owner 2026-11-06 "Show it, with a note"): id `mal-<MAL id>`, never a number.
  *
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mal-auth-anilist-id-selftest.mjs
  */
@@ -25,6 +26,8 @@ const NOW = Math.floor(Date.now() / 1000)
 const MAL_ID = 52991
 const ANILIST_ID = 154587
 const UNMAPPED_MAL_ID = 60000
+// A MAL id two AniList entries carry: no single mapping.
+const SEVERAL_MAL_ID = 61000
 // MAL ids no AniList entry carries, past the first 50: the lookup takes two requests.
 const FILLER_MAL_IDS = Array.from({ length: 51 }, (_, i) => 70000 + i)
 
@@ -40,7 +43,7 @@ const malNode = (id, title, progress) => ({
 })
 const MAL_LIST = {
   data: {
-    MediaList: [malNode(MAL_ID, 'Sousou no Frieren', 1), malNode(UNMAPPED_MAL_ID, 'Not On AniList', 0), ...FILLER_MAL_IDS.map((id) => malNode(id, `Filler ${id}`, 0))]
+    MediaList: [malNode(MAL_ID, 'Sousou no Frieren', 1), malNode(UNMAPPED_MAL_ID, 'Not On AniList', 0), malNode(SEVERAL_MAL_ID, 'Twice On AniList', 2), ...FILLER_MAL_IDS.map((id) => malNode(id, `Filler ${id}`, 0))]
   }
 }
 
@@ -104,7 +107,7 @@ const show = (id, idMal, romaji) => ({
 })
 const FRIEREN = show(ANILIST_ID, MAL_ID, 'Sousou no Frieren')
 const DECOY = show(MAL_ID, 40000, 'Decoy Show')
-const ANILIST = [FRIEREN, DECOY]
+const ANILIST = [FRIEREN, DECOY, show(900001, SEVERAL_MAL_ID, 'Twin A'), show(900002, SEVERAL_MAL_ID, 'Twin B')]
 
 const ALL = [] // every request: { host, url, method, body }
 const idMalLookups = [] // the idMal_in lists AniList was asked
@@ -151,7 +154,7 @@ const { cache } = await import('../common/modules/cache.js')
 await cache.isReady
 const { getSeasonalListEntries } = await import('../common/modules/seasonal/listTargets.js')
 const { buildGrabWorkQueue } = await import('../common/modules/seasonal/grab/workQueue.js')
-const { flattenUserLists, aniListLibraryLists, watchingMedia } = await import('../common/modules/library/lists.js')
+const { flattenUserLists, aniListLibraryLists, watchingMedia, UNLINKED_NOTES } = await import('../common/modules/library/lists.js')
 const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
 const { releaseIndexSearchRows } = await import('../common/modules/seasonal/grab/releaseIndexSearch.js')
 const { loadRankedModal } = await import('../common/modules/seasonal/grab/rankedModal.js')
@@ -178,9 +181,9 @@ await ok('the MAL list maps to AniList media with idMal_in, at most 50 MAL ids p
   assert.equal(entries[0].status, 'CURRENT')
   assert.equal(entries[0].media.mediaListEntry.progress, 1)
   assert.equal(entries[0].media.mediaListEntry.updatedAt, Math.floor(Date.parse('2026-11-01T10:00:00+00:00') / 1000))
-  assert.ok(idMalLookups.length >= 2, 'two requests for 53 MAL ids')
+  assert.ok(idMalLookups.length >= 2, 'two requests for 54 MAL ids')
   assert.ok(idMalLookups.every((ids) => ids.length <= 50), JSON.stringify(idMalLookups.map((ids) => ids.length)))
-  assert.deepEqual([...new Set(idMalLookups.flat())].sort((a, b) => a - b), [MAL_ID, UNMAPPED_MAL_ID, ...FILLER_MAL_IDS].sort((a, b) => a - b))
+  assert.deepEqual([...new Set(idMalLookups.flat())].sort((a, b) => a - b), [MAL_ID, UNMAPPED_MAL_ID, SEVERAL_MAL_ID, ...FILLER_MAL_IDS].sort((a, b) => a - b))
 })
 
 await ok(`AutoGrab: the target is AniList ${ANILIST_ID} episode 2, and the index is asked for ${ANILIST_ID}, never ${MAL_ID}`, async () => {
@@ -221,10 +224,19 @@ await ok('the unmapped MAL row has no target and no index request', async () => 
   assert.ok(!ALL.some((r) => r.host === 'index.test' && (r.url.includes(`/${MAL_ID}/`) || String(r.body).includes(`"anilistId":${MAL_ID}`))), 'nothing anywhere asked by the MAL id')
 })
 
-await ok('library: AniList media with MAL progress and score; the modal\'s POST /rank asks the AniList id; the unmapped row is left out', async () => {
+await ok('library: AniList media with MAL progress and score; the modal\'s POST /rank asks the AniList id; unmapped rows carry a note', async () => {
   const lists = await aniListLibraryLists(flattenUserLists(MAL_LIST))
-  const watching = watchingMedia(lists)
+  const watching = watchingMedia(lists).filter((m) => !m.unlinked)
   assert.deepEqual(watching.map((m) => m.id), [ANILIST_ID])
+  const unlinked = watchingMedia(lists).filter((m) => m.unlinked)
+  assert.equal(unlinked.length, 2 + FILLER_MAL_IDS.length, 'every unmapped row is shown')
+  assert.ok(unlinked.every((m) => typeof m.id === 'string' && m.id === `mal-${m.idMal}`), 'never a number in the AniList id\'s place')
+  const none = unlinked.find((m) => m.idMal === UNMAPPED_MAL_ID)
+  assert.deepEqual([none.id, none.unlinked, none.title.userPreferred, none.episodes, none.status, none.mediaListEntry.progress, none.mediaListEntry.status],
+    [`mal-${UNMAPPED_MAL_ID}`, 'none', 'Not On AniList', 28, 'RELEASING', 0, 'CURRENT'])
+  const several = unlinked.find((m) => m.idMal === SEVERAL_MAL_ID)
+  assert.deepEqual([several.unlinked, several.mediaListEntry.progress], ['several', 2])
+  assert.ok(UNLINKED_NOTES.none && UNLINKED_NOTES.several && UNLINKED_NOTES.none !== UNLINKED_NOTES.several)
   assert.equal(watching[0].idMal, MAL_ID, 'a progress write to MAL has the MAL id (malClient.malEntry reads media.idMal)')
   assert.deepEqual([watching[0].mediaListEntry.progress, watching[0].mediaListEntry.status, watching[0].mediaListEntry.score], [1, 'CURRENT', 8])
   const index = connectReleaseIndex({ url: 'http://index.test', fetch: globalThis.fetch })

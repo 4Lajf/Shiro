@@ -188,8 +188,10 @@
     selectedMediaId = null
   }
 
+  // A MyAnimeList show with no single AniList entry (`media.unlinked`, lists.js unlinkedMalMedia) is shown with a note and has
+  // no release or file actions: its id is not an AniList id.
   function handlePlay (card) {
-    if (!card?.media) return
+    if (!card?.media || card.media.unlinked) return
     const episode = nextPlayEpisode(card)
     // Resume (force=false) when the episode is already available — either a real on-disk file
     // or a torrent Shiru already knows about (staging/seeding/completed; see
@@ -201,7 +203,7 @@
   }
 
   function handleDownload (card) {
-    if (!card?.media) return
+    if (!card?.media || card.media.unlinked) return
     const episode = nextDownloadEpisode(card)
     if (!episode) {
       toast.info('No missing episodes', { duration: 5000 })
@@ -277,7 +279,7 @@
   }
 
   async function handleRemove (card) {
-    if (!card?.media) return
+    if (!card?.media || card.media.unlinked) return
     const paths = diskPathsForCard(card)
     const torrentEps = card.torrentEpisodes || []
     if (!paths.length && !torrentEps.length && !(card.torrentHashes || []).length) {
@@ -297,7 +299,7 @@
   }
 
   async function handleRemoveEpisode (card, episode) {
-    if (!card?.media) return
+    if (!card?.media || card.media.unlinked) return
     const paths = diskPathsForEpisode(card, episode)
     const hashes = torrentHashesForEpisode(card.media.id, episode)
     if (!paths.length && !hashes.length) {
@@ -326,7 +328,7 @@
 
   async function handleEpisodeChange (card, nextEpisode) {
     const media = card?.media
-    if (!media?.mediaListEntry || !Number.isFinite(nextEpisode)) return
+    if (!media?.mediaListEntry || media.unlinked || !Number.isFinite(nextEpisode)) return
     const total = card.total || media.episodes || 0
     let status = media.mediaListEntry.status || 'CURRENT'
     if (total > 0 && nextEpisode >= total && status !== 'REPEATING') status = 'COMPLETED'

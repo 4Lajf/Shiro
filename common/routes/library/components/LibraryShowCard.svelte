@@ -10,6 +10,7 @@
   import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
   import { formatMediaSeason, availableEpisodes } from '@/modules/library/index.js'
+  import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
   import { COMMON } from '@/modules/bridge.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -31,6 +32,8 @@
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
   $: offline = !!$status.match(/offline/i)
+  // A MyAnimeList show with no single AniList entry: a note in place of the details line, no menu, a read-only bar.
+  $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   // An unknown total is a dash, never a guess.
   $: episodeLabel = `${card?.watched || 0} / ${card?.total || '—'}`
   $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
@@ -43,7 +46,7 @@
   // actions below it.
   /** @type {ShowContextMenu} */
   let showMenu
-  $: menuCard = media ? showCardFromMedia(media, { progress: card?.watched, aired: card?.aired || null }) : null
+  $: menuCard = media && !media.unlinked ? showCardFromMedia(media, { progress: card?.watched, aired: card?.aired || null }) : null
   $: hasFiles = (card?.files || []).some(f => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
 
   function openMenu (e) {
@@ -74,7 +77,7 @@
   }
 
   function bumpEpisode (delta) {
-    if (offline || !media) return
+    if (offline || !media || media.unlinked) return
     const max = Math.max(card?.total || 0, card?.aired || 0, card?.watched || 0)
     const next = Math.max(0, Math.min(max, (card?.watched || 0) + delta))
     if (next === (card?.watched || 0)) return
@@ -89,7 +92,7 @@
   }
 
   // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
-  $: groupTip = ($groupAffinityVersion, describeAutoGrabGroup(
+  $: groupTip = ($groupAffinityVersion, media?.unlinked ? '' : describeAutoGrabGroup(
     media?.id,
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
@@ -139,17 +142,21 @@
         <div class='title-line d-flex align-items-center mw-0'>
           <div class='title font-weight-semi-bold text-truncate'>{title}</div>
         </div>
-        <div class='meta text-muted text-truncate'>
-          <span>{formatMap[media?.format] || '—'}</span>
-          {#if seasonLabel}
-            <span class='dot'>·</span>
-            <span>{seasonLabel}</span>
-          {/if}
-          {#if media?.status}
-            <span class='dot'>·</span>
-            <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
-          {/if}
-        </div>
+        {#if unlinkedNote}
+          <div class='meta unlinked-note text-muted'>{unlinkedNote}</div>
+        {:else}
+          <div class='meta text-muted text-truncate'>
+            <span>{formatMap[media?.format] || '—'}</span>
+            {#if seasonLabel}
+              <span class='dot'>·</span>
+              <span>{seasonLabel}</span>
+            {/if}
+            {#if media?.status}
+              <span class='dot'>·</span>
+              <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
+            {/if}
+          </div>
+        {/if}
       </div>
     </div>
   </div>
@@ -159,7 +166,7 @@
       availableEpisodes={episodeAvailability}
       aired={card?.aired || 0}
       total={card?.total || 0}
-      disabled={offline}
+      disabled={offline || !!unlinkedNote}
       onEpisodeDelta={bumpEpisode}
     />
   </div>
@@ -172,6 +179,10 @@
 </div>
 
 <style>
+  /* The unlinked note wraps rather than being cut off: it is the row's only explanation. */
+  .unlinked-note {
+    white-space: normal;
+  }
   /* Columns shared with the header in LibraryPage (.library-head). */
   .library-row {
     display: grid;
