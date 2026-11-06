@@ -79,8 +79,13 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   const mini = row('1', '[SubsPlease] Show - 05 (1080p) [HEVC].mkv', { size: 400 * MB })
   const std = row('2', '[SubsPlease] Show - 05 (1080p) [AVC].mkv', { size: 1.4 * GB })
   const big = row('3', '[SubsPlease] Show - 05 (1080p) [BD].mkv', { size: 2.5 * GB })
-  const servedOf = (r, releaseLine) => ({ ...answer, delivered: { hash: r.infoHash, via: 'torrent' }, group: 'SubsPlease',
-    pick: { ok: true, winner: { hash: r.infoHash, group: 'SubsPlease', matchedEpisode: 5 }, ranked: [] }, ...(releaseLine ? { releaseLine } : {}) })
+  const servedOf = (r, releaseLine) => ({
+    ...answer,
+    delivered: { hash: r.infoHash, via: 'torrent' },
+    group: 'SubsPlease',
+    pick: { ok: true, winner: { hash: r.infoHash, group: 'SubsPlease', matchedEpisode: 5 }, ranked: [] },
+    ...(releaseLine ? { releaseLine } : {})
+  })
   const prefs = { lastPlayedGroup: 'SubsPlease', lastPlayedLine: { resolution: '1080', bytesPerEpisode: 1.4 * GB } }
   const decide = (served, listed, o = {}) => servedDeliveryFor({ answer: served, rows: listed.map((r) => ({ ...r, releaseGroup: 'SubsPlease' })), prefs, ...o })
   // Served in another size band (mini) while the remembered standard encode is listed: /rank's, with `lastUsed`.

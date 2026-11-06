@@ -280,7 +280,6 @@ try {
     assert.match(readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8'), /trustedBy === 'seadex' \? 'Listed on SeaDex'/,
       'the card says why a SeaDex release is trusted')
   })
-
 } finally {
   connectReleaseIndex({ url: '' })
 }

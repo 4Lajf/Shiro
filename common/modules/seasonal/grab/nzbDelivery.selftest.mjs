@@ -41,11 +41,13 @@ assert.equal(servedNzbSelection([]), null)
   assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: pickOf({ indexer: 'animetosho', id: '777' }, ['[G] Show - 05.mkv']) }),
     { files: ['[G] Show - 05.mkv'], archive: false })
   // Another post picked: the served answer of this post, as servedDeliveryFor hands it.
-  assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: pickOf({ indexer: 'animetosho', id: '1' }, ['other.mkv']),
-    answer: answerOf({ indexer: 'animetosho', id: '777' }, ['[G] Show - 05.mkv', '[G] Show - 05.ass']) }), { files: ['[G] Show - 05.mkv', '[G] Show - 05.ass'], archive: false })
+  const otherPick = pickOf({ indexer: 'animetosho', id: '1' }, ['other.mkv'])
+  const thisAnswer = answerOf({ indexer: 'animetosho', id: '777' }, ['[G] Show - 05.mkv', '[G] Show - 05.ass'])
+  assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: otherPick, answer: thisAnswer }), { files: ['[G] Show - 05.mkv', '[G] Show - 05.ass'], archive: false })
   // A torrent pick, a torrent answer: not this post's files.
-  assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: { btih: 'a'.repeat(40), via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'x.mkv' }] },
-    answer: { delivered: { hash: 'a'.repeat(40), via: 'torrent' }, selectedFiles: [{ index: 0, path: 'x.mkv' }] } }), { episodes: [5] })
+  const torrentPick = { btih: 'a'.repeat(40), via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'x.mkv' }] }
+  const torrentAnswer = { delivered: { hash: 'a'.repeat(40), via: 'torrent' }, selectedFiles: [{ index: 0, path: 'x.mkv' }] }
+  assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search, pick: torrentPick, answer: torrentAnswer }), { episodes: [5] })
   // Nothing proven for it: the asked episode by name, with the hand stage's hints.
   assert.deepEqual(handQueueNzbSelection({ item, episode: 5, search }), { episodes: [5] })
   assert.deepEqual(handQueueNzbSelection({ item, episode: 2, search: { media: { ...media, format: 'OVA', episodes: 2 }, episode: 2 } }), { episodes: [2], extrasTarget: true, extrasKind: 'ova' })
