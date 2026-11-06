@@ -51,9 +51,6 @@
         usenet: { ...(settings.seasonal.usenet || {}) }
       }
     }
-    try {
-      SEASONAL.settingsUpdated(settings.seasonal)
-    } catch (_) {}
   }
 
   function setDownloadPath () {

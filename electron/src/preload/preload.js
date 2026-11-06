@@ -346,7 +346,6 @@ contextBridge.exposeInMainWorld('seasonal', {
   declineGrab: (opts) => ipcRenderer.invoke('seasonal:declineGrab', opts),
   undeclineGrab: (opts) => ipcRenderer.invoke('seasonal:undeclineGrab', opts),
   pruneByProgress: (map) => ipcRenderer.invoke('seasonal:pruneByProgress', map),
-  settingsUpdated: (settings) => ipcRenderer.send('seasonal:settingsUpdated', settings),
   onQueueUpdated: (callback) => {
     const handler = (_event, queue) => callback(queue)
     ipcRenderer.on('seasonal:queueUpdated', handler)

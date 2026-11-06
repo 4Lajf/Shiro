@@ -137,7 +137,6 @@ Object.assign(seasonal, {
   markSeen: async () => {},
   getQueue: async () => Object.values(ledger.grabs),
   pruneByProgress: async () => {},
-  settingsUpdated: () => {},
   onQueueUpdated: () => () => {},
   getStatus: async () => ({}),
   getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: ledger.grabs })

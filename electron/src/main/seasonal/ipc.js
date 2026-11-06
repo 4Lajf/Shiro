@@ -148,16 +148,9 @@ export function registerSeasonalIpc (appCtx) {
   })
 
   ipcMain.handle('seasonal:pruneByProgress', (_e, progressById = {}) => {
-    pruneGrabsByProgress(progressById || {})
-    broadcastQueue(appCtx)
+    // Broadcast only when a row went: every broadcast makes the renderer recompute the decision queue and the posters.
+    if (pruneGrabsByProgress(progressById || {})) broadcastQueue(appCtx)
     return true
-  })
-
-  ipcMain.on('seasonal:settingsUpdated', (_e, settings) => {
-    if (appCtx?.seasonal) {
-      appCtx.seasonal.settings = settings || null
-      appCtx.seasonal.running = !!(settings?.autoGrab && settings?.enabled)
-    }
   })
 
   debug('seasonal IPC registered')

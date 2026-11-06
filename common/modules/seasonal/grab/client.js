@@ -136,14 +136,6 @@ function airedAtField (target) {
   return Number.isFinite(at) && at > 0 ? { airedAt: at } : {}
 }
 
-export function syncSettingsToMain (settings = getSeasonalSettings()) {
-  try {
-    SEASONAL.settingsUpdated(settings)
-  } catch (e) {
-    debug('settings sync failed', e)
-  }
-}
-
 export async function refreshGrabQueue () {
   try {
     const queue = await SEASONAL.getQueue()
@@ -751,7 +743,6 @@ function scheduleNextPoll () {
 export function startGrabClient () {
   if (started) return
   started = true
-  syncSettingsToMain()
   refreshGrabQueue()
   startStatusBridge()
 
@@ -759,8 +750,13 @@ export function startGrabClient () {
     grabQueue.value = Array.isArray(queue) ? queue : []
   })
 
+  // The store follows the whole settings object: only a change to what the timer depends on re-arms it, so an unrelated settings
+  // write does not push the next poll back by a full interval.
+  let pollKey = null
   seasonalSettings.subscribe((s) => {
-    syncSettingsToMain(s)
+    const key = `${!!(s.autoGrab && s.enabled)}:${s.pollIntervalSec}`
+    if (key === pollKey) return
+    pollKey = key
     if (s.autoGrab && s.enabled) scheduleNextPoll()
     else {
       clearPollTimer()

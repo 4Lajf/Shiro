@@ -10,13 +10,6 @@ const debug = Debug('ui:seasonal:main')
 export function attachSeasonal (appCtx) {
   if (appCtx.seasonalAttached) return
   appCtx.seasonalAttached = true
-  appCtx.seasonal = {
-    running: false,
-    lastPollAt: null,
-    nextPollAt: null,
-    quiet: false,
-    settings: null
-  }
   registerSeasonalIpc(appCtx)
   debug('Seasonal AutoGrab attached')
 }

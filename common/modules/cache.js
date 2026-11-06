@@ -430,6 +430,8 @@ export function fromCache(cache, current, key = 'id') {
   if (!cache || !current?.[key]) return current
   const updated = cache[current[key]]
   if (!updated?.[key]) return current
+  // The same object (an untouched entry): no need to serialise two whole shows for every visible card on every cache change.
+  if (updated === current) return current
   if (JSON.stringify(updated) === JSON.stringify(current)) return current
   return updated
 }

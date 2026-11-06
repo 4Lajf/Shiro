@@ -125,7 +125,6 @@ const seasonalDefaults = {
   declineGrab: noopAsyncVoid,
   undeclineGrab: noopAsyncVoid,
   pruneByProgress: noopAsyncVoid,
-  settingsUpdated: noopVoid,
   onQueueUpdated: () => noopVoid
 }
 const syncplayDefaults = {

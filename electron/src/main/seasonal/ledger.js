@@ -43,22 +43,26 @@ export function saveLedger () {
   try {
     const dir = join(app.getPath('userData'), 'seasonal')
     mkdirSync(dir, { recursive: true })
-    writeFileSync(ledgerPath(), JSON.stringify(cache, null, 2), 'utf8')
+    // Compact: the file is rewritten synchronously in the main process, and indentation doubled its size.
+    writeFileSync(ledgerPath(), JSON.stringify(cache), 'utf8')
   } catch (e) {
     debug('save failed', e)
   }
 }
 
 export function pruneLedger (now = Date.now()) {
-  const hashes = cache.seenHashes || {}
-  for (const [h, ts] of Object.entries(hashes)) {
-    if (now - Number(ts) > HASH_MAX_AGE_MS) delete hashes[h]
+  // Seen hashes and seen guids age out alike (guids were never pruned and grew forever).
+  for (const seen of [cache.seenHashes || {}, cache.seenGuids || {}]) {
+    for (const [k, ts] of Object.entries(seen)) {
+      if (now - Number(ts) > HASH_MAX_AGE_MS) delete seen[k]
+    }
   }
 }
 
 /**
- * Drop grab rows for episodes the user has already progressed past.
+ * Drop grab rows for episodes the user has already progressed past. Returns whether any row went.
  * @param {Record<number, number>} progressById anilistId → list progress
+ * @returns {boolean}
  */
 export function pruneGrabsByProgress (progressById = {}) {
   loadLedger()
@@ -75,6 +79,7 @@ export function pruneGrabsByProgress (progressById = {}) {
     }
   }
   if (changed) saveLedger()
+  return changed
 }
 
 export function isSeenHash (hash) {
@@ -114,6 +119,10 @@ export function upsertGrab (event) {
   // `updatedAt` moves on every sweep; the pending-decisions banner needs when this episode was
   // first tried (`decisionClock`), so that is kept from the row's first write onwards.
   const firstAttemptAt = Number(cache.grabs[key]?.firstAttemptAt) || Number(event.firstAttemptAt) || now
+  // What is on disk for this row and its hash, without the clock: a sweep re-recording the same refusal changes nothing worth a write.
+  const sameRow = (row) => JSON.stringify(row ? { ...row, updatedAt: 0 } : null)
+  const before = sameRow(cache.grabs[key])
+  const seenBefore = event.hash ? !!cache.seenHashes[event.hash] : null
   const next = { ...cache.grabs[key], ...event, firstAttemptAt, updatedAt: now }
   // Private-tracker-only releases accumulate per episode (one per hash, newest first) and are
   // re-sanitized here, so a malformed renderer event can never store more than a tracker host.
@@ -138,7 +147,8 @@ export function upsertGrab (event) {
     if (event.reason === 'dead_swarm') cache.seenHashes[event.hash] = Date.now()
     else delete cache.seenHashes[event.hash]
   }
-  saveLedger()
+  // The row in memory always carries the new updatedAt (orphan ages read it); the file is rewritten only when something else moved.
+  if (sameRow(next) !== before || (event.hash ? !!cache.seenHashes[event.hash] : null) !== seenBefore) saveLedger()
 }
 
 export function dismissGrab (anilistId, episode) {
