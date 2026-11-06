@@ -50,8 +50,11 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   const delivered = answer.delivered
   if (!delivered) {
     // The server walked the episode and delivered nothing: its reason is the answer (a transient one is asked again next poll).
+    // The poster hover words it with the app's own reasons.js text for that code; the server's `reasonInfo.summary` (its copy of
+    // reasons.js, which can lag the app's plain-words pass: "its swarm is measured dead") is never shown (owner 2026-11-05: "remove
+    // other too technical terms from the app"). Only `detail.message` passes: the groups being waited for, the private tracker.
     return { decision: 'refuse', reason: answer.failureReason || answer.reason || 'no_match',
-      detail: { cause: answer.detail?.cause ?? answer.reason ?? null, message: answer.reasonInfo?.summary ?? answer.detail?.message ?? null,
+      detail: { cause: answer.detail?.cause ?? answer.reason ?? null, message: answer.detail?.message ?? null,
         transient: !!answer.retry?.transient, served: true } }
   }
   const list = Array.isArray(rows) ? rows : []

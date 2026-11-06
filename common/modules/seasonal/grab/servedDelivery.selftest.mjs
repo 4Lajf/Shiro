@@ -49,7 +49,9 @@ assert.equal(servedDeliveryFor({ answer: { ...answer, delivered: { hash: 'nope',
   const got = servedDeliveryFor({ answer: failed, rows })
   assert.equal(got.decision, 'refuse')
   assert.equal(got.reason, 'no_seeders')
-  assert.equal(got.detail.message, 'Every release is dead.')
+  assert.equal(got.detail.message, null, 'the app words the code itself, not the server summary')
+  assert.equal(servedDeliveryFor({ answer: { ...failed, failureReason: 'wrong_group', detail: { message: 'Waiting for SubsPlease.' } }, rows }).detail.message,
+    'Waiting for SubsPlease.', 'the detail message (the groups waited for) still passes')
   assert.equal(got.detail.served, true)
   assert.equal(servedDeliveryFor({ answer: { ...failed, failureReason: 'nyaa_existence_unconfirmed', retry: { transient: true } }, rows }).detail.transient, true)
 }
