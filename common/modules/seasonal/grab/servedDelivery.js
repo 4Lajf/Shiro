@@ -53,9 +53,13 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     // The poster hover words it with the app's own reasons.js text for that code; the server's `reasonInfo.summary` (its copy of
     // reasons.js, which can lag the app's plain-words pass: "its swarm is measured dead") is never shown (owner 2026-11-05: "remove
     // other too technical terms from the app"). Only `detail.message` passes: the groups being waited for, the private tracker.
-    return { decision: 'refuse', reason: answer.failureReason || answer.reason || 'no_match',
-      detail: { cause: answer.detail?.cause ?? answer.reason ?? null, message: answer.detail?.message ?? null,
-        transient: !!answer.retry?.transient, served: true } }
+    const detail = {
+      cause: answer.detail?.cause ?? answer.reason ?? null,
+      message: answer.detail?.message ?? null,
+      transient: !!answer.retry?.transient,
+      served: true
+    }
+    return { decision: 'refuse', reason: answer.failureReason || answer.reason || 'no_match', detail }
   }
   const list = Array.isArray(rows) ? rows : []
   let item = null
