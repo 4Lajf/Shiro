@@ -135,8 +135,8 @@ const REASONS = {
     ]
   },
   no_seeders: {
-    label: 'Only dead torrents',
-    summary: 'Releases were found, but none has seeders.',
+    label: 'Nobody is sharing it',
+    summary: 'Releases were found, but nobody is sharing any of them right now.',
     steps: [
       'The search modal lists them in its Unseeded tab; you can still start one and wait for a peer.',
       'Older shows are often on Usenet: set it up in Settings → Seasonal.'
@@ -156,10 +156,10 @@ const REASONS = {
   // or pick ends for size any more. These four codes stay for events recorded before, and their copy says what actually
   // stopped the grab, which was never the size itself: the releases left could not be proven, or one was still being checked.
   over_size_band: {
-    label: 'No release could be proven',
-    summary: 'No release left could be proven to be this episode, so nothing was downloaded.',
+    label: 'No release could be confirmed',
+    summary: 'No release left could be confirmed as this episode, so nothing was downloaded.',
     steps: [
-      'AutoGrab downloads a release only once its listing or files prove the episode, and the ones left could not be checked.',
+      'AutoGrab downloads a release only once its name or files confirm the episode, and the ones left could not be checked.',
       'Start one yourself from the search modal.'
     ]
   },
@@ -178,16 +178,16 @@ const REASONS = {
     label: 'Release cannot be checked',
     summary: 'The matching release can’t be checked before downloading and the others failed, so nothing was downloaded.',
     steps: [
-      'It is a torrent without a usable hash, or a Usenet post whose file list could not be read. AutoGrab tries again on the next check.',
+      'Its details or its file list could not be read. AutoGrab tries again on the next check.',
       'Or start it yourself from the search modal.'
     ]
   },
   // The walk's releases all failed their delivery check, and the ones left could not stand in.
   size_band_exhausted: {
     label: 'No usable release left',
-    summary: 'Every release AutoGrab tried failed its checks and the rest could not be proven, so nothing was downloaded.',
+    summary: 'Every release AutoGrab tried failed its checks and the rest could not be confirmed, so nothing was downloaded.',
     steps: [
-      'A release fails when it can’t be fetched, has no seeders, isn’t proven to be this episode, or is unsafe. A raw or non-English release is not taken while English releases exist.',
+      'A release fails when it can’t be fetched, nobody is sharing it, it isn’t confirmed as this episode, or it is unsafe. A raw or non-English release is not taken while English releases exist.',
       'Start one yourself from the search modal.'
     ]
   },
@@ -308,15 +308,15 @@ const REASONS = {
   // A Usenet pick whose listing does not prove the episode (`listingRefusal` in pick.js), and nothing else in the pool could
   // stand in for it (see screenNzbDelivery in verifiedSelection.js). Nothing was queued.
   unread_delivery_unverified: {
-    label: 'Usenet release not proven',
-    summary: 'The best release is on Usenet, and neither its name nor its file list proves it is this episode.',
+    label: 'Usenet release not confirmed',
+    summary: 'The best release is on Usenet, and neither its name nor its file list confirms it is this episode.',
     steps: [
-      'AutoGrab keeps checking for a release that proves the episode.',
+      'AutoGrab keeps checking for a release it can confirm.',
       'If you know it is right, start it from the Usenet tab in the search modal.'
     ]
   },
   raw_disc: {
-    label: 'Only raw disc dumps',
+    label: 'Only full disc images',
     summary: 'The matches were whole-disc images, not playable episodes.',
     steps: [
       'The search modal lists them if you want the disc image.',
@@ -324,7 +324,7 @@ const REASONS = {
     ]
   },
   missing_anidb_eid: {
-    label: 'Episode not mapped',
+    label: 'Episode not listed yet',
     summary: 'Anime Tosho could not be searched because this episode has no ID there yet.',
     steps: [
       'AutoGrab searched Nyaa by title instead.',
@@ -390,7 +390,7 @@ const REASONS = {
   },
   delivery_unverified: {
     label: 'Downloaded file could not be verified',
-    summary: 'The download finished, but no file could be proven to be this episode.',
+    summary: 'The download finished, but no file could be confirmed as this episode.',
     steps: [
       'The files were kept, but the episode was not marked ready.',
       'Pick the right file in the episode picker if you can tell.',
@@ -401,11 +401,38 @@ const REASONS = {
   // none proved to be this episode (see deliveryWalkFailureReason; the walk's own reason, such
   // as delivery_attempt_limit, is in detail.cause). Nothing was downloaded; the next poll retries.
   delivery_unproven: {
-    label: 'No release proven to be this episode',
-    summary: 'No release checked had a file proven to be this episode, so nothing was downloaded.',
+    label: 'No release confirmed as this episode',
+    summary: 'No release checked had a file confirmed as this episode, so nothing was downloaded.',
     steps: [
       'AutoGrab tries again on the next check.',
       'Or pick a release yourself in the search modal.'
+    ]
+  },
+  // Written by the status bridge (statusBridge.js `deadSwarmVerdict`): a staged release moved no bytes for DEAD_SWARM_MS. Plain
+  // words on the poster (owner 2026-11-06: "dead swarm is too technical"); the code stays `dead_swarm`.
+  dead_swarm: {
+    label: 'Download never started',
+    summary: 'Nobody was sharing the release AutoGrab picked, so its download never started.',
+    steps: [
+      'AutoGrab tries another release on its own, up to three times.',
+      'Or pick a release yourself in the search modal.'
+    ]
+  },
+  // servedDelivery.js: the release's chosen files include a file type that can harm the computer.
+  unsafe_torrent: {
+    label: 'Unsafe files in release',
+    summary: 'The release AutoGrab would take contains files that could harm your computer, so it was not downloaded.',
+    steps: [
+      'AutoGrab keeps looking for a safe release.',
+      'Or pick another release in the search modal.'
+    ]
+  },
+  // client.js: an adult entry while the app's adult setting hides adult content.
+  adult_blocked: {
+    label: 'Adult content is off',
+    summary: 'This show is adult content, which your settings hide, so AutoGrab skipped it.',
+    steps: [
+      'Change Adult Content in Settings → Interface if you want AutoGrab to download it.'
     ]
   },
   paused: {
@@ -453,7 +480,7 @@ const ENQUEUE_CAUSES = {
     steps: ['Retry. If it keeps happening, open debug and report it.']
   },
   missing_torrent_id: {
-    label: 'No magnet / torrent link',
+    label: 'No download link',
     summary: 'The release had no download link.',
     steps: [
       'Retry later — the listing may be incomplete.',
@@ -461,8 +488,8 @@ const ENQUEUE_CAUSES = {
     ]
   },
   webtorrent_unavailable: {
-    label: 'Torrent engine not ready',
-    summary: 'The torrent engine has not started yet.',
+    label: 'Downloader not ready',
+    summary: 'Shiru’s downloader has not started yet.',
     steps: [
       'Wait a few seconds after startup and retry.',
       'Or restart the app.'
@@ -522,7 +549,7 @@ const DECISION_TEXT = {
   index_unavailable: 'Release list did not answer',
   index_busy: 'Release list was busy',
   nyaa_existence_unconfirmed: 'Release could not be confirmed',
-  delivery_unverified: 'Downloaded file is not proven to be this episode'
+  delivery_unverified: 'Downloaded file is not confirmed as this episode'
 }
 
 /**

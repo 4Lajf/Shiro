@@ -179,10 +179,9 @@
           {/each}
         </div>
         {#if list?.unmeasuredResults?.length}
-          <h2>{list.unmeasuredResults.length} Seeders not confirmed — check manually</h2>
           <div data-group='unmeasuredResults'>
             {#each list.unmeasuredResults as result}
-              <ReleaseCard {result} />
+              <ReleaseCard {result} seedersUnknown />
             {/each}
           </div>
         {/if}
