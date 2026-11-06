@@ -30,7 +30,7 @@
 
 <SceneShell
   title='Seasonal home'
-  hint='Real MissedPosterGrid sections. Hover for previews; click / context menu use the live seasonal handlers.'
+  hint='Real MissedPosterGrid sections. Hover zooms a card; click / context menu use the live seasonal handlers.'
   states={STATES}
   {state}
   onState={(id) => { state = id }}
