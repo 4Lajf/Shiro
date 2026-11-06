@@ -4,7 +4,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mirrors-lookup-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createReleaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { createReleaseIndexClient, RELEASE_INDEX_TIMEOUT_MS, RELEASE_INDEX_MIRRORS_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { mirrorsFor, rowMirrors } from '../common/modules/seasonal/grab/mirrorsLookup.js'
 
 let passed = 0
@@ -15,7 +15,7 @@ async function ok (name, fn) {
 }
 
 const H = 'ab'.repeat(20)
-/** A scripted index: `routes[path]` -> { status, body } | 'throw' | 'hang'; records the paths asked. */
+/** A scripted index: `routes[path]` -> { status, body, delayMs? } | 'throw' | 'hang'; records the paths asked. */
 function index (routes) {
   const asked = []
   const fetch = async (url, init = {}) => {
@@ -24,6 +24,12 @@ function index (routes) {
     const r = routes[path] ?? { status: 404, body: { error: 'not found' } }
     if (r === 'throw') throw new Error('connect ECONNREFUSED')
     if (r === 'hang') return new Promise((resolve, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+    if (r.delayMs) {
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(resolve, r.delayMs)
+        init.signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')) })
+      })
+    }
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } })
   }
   return { fetch, asked }
@@ -43,7 +49,7 @@ const found = {
 try {
   await ok('client: 200 lists the http(s) links with their host labels; 410 is "deleted"; 404/503/502/unreachable/timeout are null', async () => {
     const path = `/releases/${H}/mirrors`
-    const ask = async (route) => createReleaseIndexClient({ base: 'http://index.test', fetch: index({ [path]: route }).fetch, timeoutMs: 30, schedule: () => {} }).mirrors(H)
+    const ask = async (route) => createReleaseIndexClient({ base: 'http://index.test', fetch: index({ [path]: route }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 30, schedule: () => {} }).mirrors(H)
     assert.deepEqual(await ask({ status: 200, body: found }), { status: 'ok', mirrors: [{ label: 'Gofile', host: 'gofile.io', url: 'https://gofile.io/d/x1' }], viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
     const view = async (viewPage) => (await ask({ status: 200, body: { ...found, viewPage } }))?.viewPage
     for (const host of ['animetosho.org', 'animetosho.xyz']) assert.equal(await view({ url: `https://${host}/view/a.n1` }), `https://${host}/view/a.n1`, host)
@@ -57,6 +63,12 @@ try {
     assert.equal(await ask('throw'), null, 'unreachable -> null')
     assert.equal(await ask('hang'), null, 'timeout -> null')
     const idx = index({})
+    // A lookup the server answers after the read limit (Anime Tosho asked live: measured up to 17.3 s on 2026-11-06) still arrives:
+    // mirrors waits on its own, longer limit.
+    const slow = createReleaseIndexClient({ base: 'http://index.test', fetch: index({ [path]: { status: 200, body: found, delayMs: 80 } }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 300, schedule: () => {} })
+    assert.equal((await slow.mirrors(H))?.status, 'ok', 'an answer slower than the read limit but inside the mirrors limit arrives')
+    assert.ok(RELEASE_INDEX_MIRRORS_TIMEOUT_MS >= 20_000, 'the mirrors limit covers the measured 17.3 s lookup')
+    assert.ok(RELEASE_INDEX_MIRRORS_TIMEOUT_MS > RELEASE_INDEX_TIMEOUT_MS, 'mirrors waits longer than a file read')
     assert.equal(await createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, schedule: () => {} }).mirrors('not-a-hash'), null)
     assert.deepEqual(idx.asked, [], 'a bad hash asks nothing')
   })

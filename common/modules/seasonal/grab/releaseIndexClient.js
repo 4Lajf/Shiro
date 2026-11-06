@@ -20,8 +20,14 @@ import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 // The index server (owner 2026-11-03: the Cloudflare index is deleted; no fallback, no backwards compatibility). Its address until a
 // real domain exists; the `releaseIndexUrl` setting overrides it, '' disconnects.
 export const RELEASE_INDEX_DEFAULT_URL = 'http://ebl2u8cobyrxce0fkvj11nss.13.140.153.84.sslip.io'
-// How long one read of the index waits (a per-episode file, an existence check, a mirrors lookup) before it counts as an outage.
+// How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage. Measured on the live
+// server 2026-11-06 (14:5xZ, .local/jobs/sa06-latency-2026-11-06.jsonl): episode files p90 0.22 s, max 0.27 s (n 40); existence
+// checks, each a live Nyaa recheck, p90 3.2 s, max 3.7 s (n 12).
 export const RELEASE_INDEX_TIMEOUT_MS = 8000
+// A mirrors lookup asks Anime Tosho live when the server has no cached answer, and the server puts no limit on it: measured p50 5.4 s,
+// p90 11.9 s, max 17.3 s (n 8, none cached), so 2 of 8 ran past the 8 s read limit and the dialog said "unavailable" while the
+// server was still answering. It waits as long as a slow Anime Tosho lookup takes, with room.
+export const RELEASE_INDEX_MIRRORS_TIMEOUT_MS = 30_000
 // An answer is reused this long (a new episode's answers arrive as events in between).
 export const RELEASE_INDEX_TTL_MS = 10 * 60 * 1000
 // An episode asked for is not asked again within this long (the index answers a repeat within 10 minutes from its queue).
@@ -31,7 +37,7 @@ export const RELEASE_INDEX_REQUEST_GAP_MS = 10 * 60 * 1000
 export const RELEASE_INDEX_SHARE_EVERY_MS = 2000
 export const RELEASE_INDEX_SHARE_MAX = Infinity
 // `POST /rank` runs the server's cascade and walk for the request: it answers within its own 60 s cap (504 past it), so the app waits
-// a little longer than that before it calls the server unreachable.
+// a little longer than that before it calls the server unreachable. Measured 2026-11-06: p50 6.2 s, p90 24.6 s, max 30.3 s (n 14).
 export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
 // A 503 whose retry-after is at most this is the server saying "come back shortly" (its served build is loading: 30 s), not its
 // publish guard's refusal (an hour): busy, asked again after the retry-after it states (port audit 9 G7).
@@ -53,10 +59,10 @@ const keyOf = (target) => {
 }
 
 /**
- * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, ttlMs?: number, now?: () => number,
+ * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, mirrorsTimeoutMs?: number, ttlMs?: number, now?: () => number,
  *   schedule?: (fn: () => void, ms: number) => any }} o `schedule`: the timer of the re-read after a request (tests run it at once)
  */
-export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms) }) {
+export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, mirrorsTimeoutMs = RELEASE_INDEX_MIRRORS_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms) }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
   /** @type {Map<string, Promise<void>>} by `${id}:${ep}`: the episode file being read */
@@ -366,7 +372,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       const hash = String(btih || '').toLowerCase()
       if (!/^[a-f0-9]{40}$/.test(hash)) return null
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      const timer = setTimeout(() => controller.abort(), mirrorsTimeoutMs)
       try {
         const res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
         if (res.status === 410) return { status: 'deleted' }
