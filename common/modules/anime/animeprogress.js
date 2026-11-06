@@ -2,8 +2,9 @@ import { writable, derived } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
 import { isValidNumber } from '@/modules/util.js'
 
-// Maximum number of entries to keep in the cache
-// const maxEntries = 10000
+// Maximum number of entries to keep in the cache: the newest by updatedAt stay. The list is rewritten whole every 10 s of playback,
+// so an uncapped one grew forever along with every save and every progress store's scan.
+const maxEntries = 10000
 
 // The cache is structured as an array of objects with the following properties:
 // mediaId, episode, currentTime, safeduration, createdAt, updatedAt
@@ -65,12 +66,8 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
   } else {
     data.push({ name, mediaId, episode, currentTime, safeduration, createdAt: Date.now(), updatedAt: Date.now() })
   }
-  // Remove the oldest entries if we have too many
-  // while (data.length > maxEntries) {
-  //   const oldest = data.reduce((a, b) => a.updatedAt < b.updatedAt ? a : b)
-  //   data.splice(data.indexOf(oldest), 1)
-  // }
-  write(data)
+  // Remove the oldest entries if we have too many (one sort, only when over the cap)
+  write(data.length > maxEntries ? [...data].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, maxEntries) : data)
 }
 
 // reset progress
