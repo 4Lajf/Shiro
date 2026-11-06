@@ -78,7 +78,8 @@
 
   function refreshAiringInfo () {
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
-    delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo)
+    // A dub's delay only for a viewer who prefers dubs (delayNoticeCore.js; owner-visible bug 2026-11-06).
+    delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs })
 
     if (!card.airingAtInfo) {
       if (airingInterval != null) {
