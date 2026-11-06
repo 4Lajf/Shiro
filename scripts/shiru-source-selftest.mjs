@@ -265,6 +265,22 @@ try {
     }
   })
 
+  await ok('the trust setting says plainly what trusted means (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)")', async () => {
+    const { readFileSync } = await import('node:fs')
+    const tab = readFileSync(new URL('../common/routes/seasonal/settings/SeasonalTab.svelte', import.meta.url), 'utf8')
+    const card = /<SettingCard title="Trusted Releases" description="([^"]*)"/.exec(tab)?.[1] || ''
+    assert.match(card, /Nyaa trusted uploader/, 'Nyaa\'s trusted uploaders')
+    assert.match(card, /listed on SeaDex/, 'SeaDex releases')
+    assert.match(card, /a group you add here/, 'the user\'s groups')
+    assert.match(card, /matched only by the name in the release, so anyone can upload under it/, 'the name-match warning stays')
+    assert.doesNotMatch(card, /\b(index|server|API|rank|flag|trustedBy|hash)\b/i, 'plain words')
+    for (const rel of ['../common/modules/seasonal/defaults.js', '../common/modules/seasonal/types.js']) {
+      assert.match(readFileSync(new URL(rel, import.meta.url), 'utf8'), /SeaDex is trusted/, `${rel} describes the three ways a release is trusted`)
+    }
+    assert.match(readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8'), /trustedBy === 'seadex' \? 'Listed on SeaDex'/,
+      'the card says why a SeaDex release is trusted')
+  })
+
 } finally {
   connectReleaseIndex({ url: '' })
 }
