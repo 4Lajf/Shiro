@@ -373,8 +373,17 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       if (!/^[a-f0-9]{40}$/.test(hash)) return null
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), mirrorsTimeoutMs)
+      const until = now() + mirrorsTimeoutMs
       try {
-        const res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
+        let res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
+        // 202: the index is still asking Anime Tosho (its request waits at most 4 s); asked again after its retry time, within this call's limit.
+        while (res.status === 202) {
+          const stated = Number(res.headers?.get?.('retry-after')) || Number((await res.json().catch(() => null))?.retryAfterSeconds) || 5
+          const waitMs = Math.min(Math.max(stated, 1), 10) * 1000
+          if (now() + waitMs >= until) return null
+          await new Promise((resolve) => setTimeout(resolve, waitMs))
+          res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
+        }
         if (res.status === 410) return { status: 'deleted' }
         if (!res.ok) return null
         const body = await res.json()
