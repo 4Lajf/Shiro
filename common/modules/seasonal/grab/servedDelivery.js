@@ -173,10 +173,6 @@ function rankRows (body) {
 }
 
 /**
- * A served `Row` of POST /rank as the item AutoGrab enqueues (the shape `releaseIndexSearchRows` gives), for a release the episode's
- * served rows do not list. @param {any} row
- */
-/**
  * The name a pick known only by itself (not listed in the /rank sections) shows under: the server's `displayName` (Nyaa's own title,
  * when the store names the release by one of its files: 15565 ep 1 picked "Information - 01.mkv" for a [KH] Maken-ki! pack), else
  * its `name`. Only what AutoGrab records and shows (download list, history, the Usenet job name); nothing here matches on it.
@@ -187,6 +183,10 @@ export function pickTitle (pick) {
   return shown || String(pick?.name || '')
 }
 
+/**
+ * A served `Row` of POST /rank as the item AutoGrab enqueues (the shape `releaseIndexSearchRows` gives), for a release the episode's
+ * served rows do not list. @param {any} row
+ */
 export function itemOfRankRow (row) {
   const hash = String(row?.hash || '').toLowerCase()
   if (row?.kind === 'nzb') {
