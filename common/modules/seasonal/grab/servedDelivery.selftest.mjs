@@ -3,7 +3,7 @@
 // already tried or no usable answer send the episode to POST /rank, whose pick (`rankedDeliveryFor`) is taken with the same rules.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow } from './servedDelivery.js'
+import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow, pickTitle } from './servedDelivery.js'
 import { takenLineOf } from './releaseLine.js'
 import { servedPreflight, liveSeedersOf, servedExistenceOf } from './servedPreflight.js'
 import { TRACKER_CHECK_DEADLINE_MS } from './trackerHealth.js'
@@ -363,6 +363,15 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   // A /rank pick known only by its name keeps the source hash its `btih` names (pipeline.mjs usenetRow).
   const named = rankedDeliveryFor({ body: { pick: { btih: hex('5'), via: 'usenet', kind: 'nzb', nzb: { indexer: 'animetosho', id: '664474' }, name: '[G] Show - 05 [NZB]' }, sections: {} }, rows: [] })
   assert.equal(named.item.infoHash, hex('5'))
+  // The server's displayName (Nyaa's title for a release the store names by a file) is what AutoGrab shows; the hash still decides.
+  const shown = rankedDeliveryFor({ body: { pick: { btih: hex('6'), pass: true, via: 'shiru', kind: 'torrent', nyaa: 1234, name: 'Information - 01.mkv',
+    displayName: '[KH] Maken-ki! S1+S2+OVAs+SP', selectedFiles: [] }, sections: {} }, rows: [] })
+  assert.equal(shown.decision, 'take')
+  assert.equal(shown.item.title, '[KH] Maken-ki! S1+S2+OVAs+SP')
+  assert.equal(shown.item.infoHash, hex('6'))
+  assert.equal(pickTitle({ name: 'Information - 01.mkv', displayName: '  ' }), 'Information - 01.mkv', 'a blank displayName keeps the name')
+  assert.equal(pickTitle({ name: 'Show - 05.mkv' }), 'Show - 05.mkv')
+  assert.equal(named.item.title, '[G] Show - 05 [NZB]', 'no displayName: the name, as before')
 }
 
 // Port audit 9 G1/G3: whether this viewer can download a served post. Only the key's presence is read.

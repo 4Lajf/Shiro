@@ -176,6 +176,17 @@ function rankRows (body) {
  * A served `Row` of POST /rank as the item AutoGrab enqueues (the shape `releaseIndexSearchRows` gives), for a release the episode's
  * served rows do not list. @param {any} row
  */
+/**
+ * The name a pick known only by itself (not listed in the /rank sections) shows under: the server's `displayName` (Nyaa's own title,
+ * when the store names the release by one of its files: 15565 ep 1 picked "Information - 01.mkv" for a [KH] Maken-ki! pack), else
+ * its `name`. Only what AutoGrab records and shows (download list, history, the Usenet job name); nothing here matches on it.
+ * @param {{ name?: string, displayName?: string | null }} pick
+ */
+export function pickTitle (pick) {
+  const shown = typeof pick?.displayName === 'string' ? pick.displayName.trim() : ''
+  return shown || String(pick?.name || '')
+}
+
 export function itemOfRankRow (row) {
   const hash = String(row?.hash || '').toLowerCase()
   if (row?.kind === 'nzb') {
@@ -238,7 +249,7 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     const listed = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null
     item = listed || (row ? itemOfRankRow(row) : null)
     // The pick's `btih` is the post's source torrent (index pipeline.mjs usenetRow), which the preflight's Nyaa check reads.
-    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pick.name, nzb: nzbId, size: pick.size, hash })
+    if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pickTitle(pick), nzb: nzbId, size: pick.size, hash })
     selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
     // Session safety addition: a release only a private tracker has is never auto-downloaded.
@@ -249,7 +260,7 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     // Session rule (alongside the owner's R22 Stale section): a stale row (an earlier run's, no longer found) is never taken.
     if (row?.stale) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_stale', ranked: true } }
     item = list.find((r) => r?.kind !== 'nzb' && String(r?.infoHash || '').toLowerCase() === hash) || (row ? itemOfRankRow(row) : null)
-    if (!item && pick?.name) item = itemOfRankRow({ kind: 'torrent', hash, title: pick.name, size: pick.size, pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
+    if (!item && pick?.name) item = itemOfRankRow({ kind: 'torrent', hash, title: pickTitle(pick), size: pick.size, pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
       link: pick.nyaa ? `https://nyaa.si/download/${pick.nyaa}.torrent` : '' })
     selectedFiles = Array.isArray(pick.selectedFiles) ? pick.selectedFiles : []
   }
