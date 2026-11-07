@@ -10,6 +10,7 @@
   import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
   import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
   import { requestArrivals, arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
+  import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
@@ -65,6 +66,7 @@
   let subUnsub = null
   let syoboiUnsub = null
   let arrivalsUnsub = null
+  let scheduleUnsub = null
 
   function formatLiveCountdown (airingAt) {
     if (!airingAt) return null
@@ -141,6 +143,9 @@
     // The release history of its recent episodes, for "later than usual" (lateSubs.js).
     requestArrivals(media)
     arrivalsUnsub = arrivalsByMedia.subscribe(() => refreshAiringInfo())
+    // AnimeSchedule.net's delays, as the release index lists them (scheduleDelays.js; one read for every poster).
+    requestScheduleDelays()
+    scheduleUnsub = scheduleDelaysByMedia.subscribe(() => refreshAiringInfo())
   })
   onDestroy(() => {
     clearTimeout(grabHoverTimer)
@@ -151,6 +156,7 @@
     subUnsub?.()
     syoboiUnsub?.()
     arrivalsUnsub?.()
+    scheduleUnsub?.()
   })
 
   $: if (card.airingAtInfo) refreshAiringInfo()

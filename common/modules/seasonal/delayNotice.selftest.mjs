@@ -301,4 +301,43 @@ assert.match(card, /episode: `Episode \$\{subWait\.episode\} subs usually`/)
 assert.match(card, /airingInfo = formatLiveCountdown\(\{ \.\.\.card\.airingAtInfo, time: delayNotice\.until \}\)/)
 assert.match(read('common/modules/seasonal/delayNotice.js'), /if \(dub \|\| mediaId == null\) return null/)
 
+// AnimeSchedule.net's delays from the release index's list (owner 2026-11-08: "Server serves a list"); rows as the list served them on
+// 2026-11-07 23:20Z.
+const { scheduledNoticeFrom } = await import('./delayNoticeCore.js')
+const NOV8 = Date.parse('2026-11-07T23:30:00Z')
+const sched = (air, episode, from, until, extra = {}) => ({ anilistId: 1, route: 'x', title: 'x', air, episode, delayedFrom: from, delayedUntil: until, indefinite: false, ...extra })
+const wanmei = [sched('raw', 3, '2026-10-01T00:00:00.000Z', '2026-12-31T00:00:00.000Z')]
+const chiikawa = [sched('raw', 384, '2026-10-05T00:00:00.000Z', null), sched('raw', 383, '2026-10-05T00:00:00.000Z', null)]
+assert.match(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).label, /^Ep 3 · 3 months late · /)
+assert.equal(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).source, 'broadcast')
+assert.equal(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).via, 'animeschedule')
+assert.equal(scheduledNoticeFrom({ entries: chiikawa, air: 'raw', now: NOV8 }).label, 'Ep 383 · no date yet', 'the earliest episode')
+// The same delay listed under this week's and next week's episode: the earliest whose new date is ahead. Over: nothing.
+const aoRows = [sched('sub', 6, '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z'), sched('sub', 5, '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z')]
+assert.match(scheduledNoticeFrom({ entries: aoRows, air: 'sub', now: NOV8 }).label, /^Ep 5 subs · 7d late · /)
+assert.equal(scheduledNoticeFrom({ entries: aoRows, air: 'sub', now: Date.parse('2026-11-08T01:00:00Z') }), null)
+assert.equal(scheduledNoticeFrom({ entries: aoRows, air: 'raw', now: NOV8 }), null, 'another kind')
+// More than a week ahead: not yet.
+assert.equal(scheduledNoticeFrom({ entries: [sched('raw', 9, '2026-11-20T00:00:00.000Z', '2026-11-27T00:00:00.000Z')], air: 'raw', now: NOV8 }), null)
+assert.match(scheduledNoticeFrom({ entries: [sched('dub', 9, '2026-10-24T00:00:00.000Z', '2026-11-23T00:00:00.000Z')], air: 'dub', now: NOV8 }).label, /^Ep 9 dub · 30d late · /)
+assert.equal(scheduledNoticeFrom({ entries: [sched('dub', 68, '2026-08-16T00:00:00.000Z', null, { indefinite: true })], air: 'dub', now: NOV8 }).label, 'Ep 68 dub · on hold')
+// In the poster's order: AniList's own break first; else the TV delay for everyone; the stream's for a sub viewer only; the dub's
+// for a dub viewer only.
+assert.equal(delayNoticeFrom({ media: aoNoHako, mediaId: 189123, scheduled: [sched('raw', 5, '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z')], now: NOV7 }).via, 'anilist')
+assert.match(delayNoticeFrom({ mediaId: 217628, scheduled: wanmei, now: NOV8 }).label, /^Ep 3 · 3 months late/)
+assert.match(delayNoticeFrom({ mediaId: 217628, scheduled: wanmei, dub: true, now: NOV8 }).label, /^Ep 3 · 3 months late/, 'TV delays are for everyone')
+assert.match(delayNoticeFrom({ mediaId: 1, scheduled: aoRows, now: NOV8 }).label, /^Ep 5 subs · /)
+assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: aoRows, dub: true, now: NOV8 }), null)
+assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: [sched('dub', 9, '2026-10-24T00:00:00.000Z', '2026-11-23T00:00:00.000Z')], now: NOV8 }), null)
+// The list is read from the connected index and grouped by AniList id; the Seasonal page credits AnimeSchedule.net while a banner uses it.
+const sdSrc = read('common/modules/seasonal/scheduleDelays.js')
+assert.match(sdSrc, /fetch\(`\$\{base\}\/schedule\/delays\.json`/)
+assert.match(read('common/modules/seasonal/delayNotice.js'), /scheduled: mediaId != null \? scheduleDelaysByMedia\.value\?\.\[mediaId\]/)
+assert.match(read('common/modules/seasonal/delayNotice.js'), /const wants = notice\?\.via === 'animeschedule'/)
+assert.match(card, /requestScheduleDelays\(\)/)
+assert.match(read('common/routes/seasonal/SeasonalHomePage.svelte'), /\{#if Object\.keys\(\$scheduleCredited\)\.length\}/)
+assert.match(read('common/routes/seasonal/SeasonalHomePage.svelte'), /COMMON\.openURI\('https:\/\/animeschedule\.net'\)/)
+// No token in the app (the API terms keep tokens out of public code).
+assert.doesNotMatch(sdSrc + read('common/modules/seasonal/delayNoticeCore.js'), /Authorization|Bearer/)
+
 console.log('delayNotice.selftest: ok')

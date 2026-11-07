@@ -11,9 +11,27 @@ import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import { delayNoticeFrom, usualSubWaitFrom } from './delayNoticeCore.js'
 import { syoboiByMedia } from './syoboi.js'
 import { arrivalsByMedia } from './lateSubs.js'
+import { scheduleDelaysByMedia } from './scheduleDelays.js'
+import { writable } from 'simple-store-svelte'
 import { lastGroupFor } from './grab/groupAffinity.js'
 
 /** @typedef {import('./delayNoticeCore.js').DelayNotice} DelayNotice */
+
+/**
+ * The shows whose banner comes from AnimeSchedule.net right now: the Seasonal page credits it while any does (its API terms ask for a
+ * visible credit). @type {import('simple-store-svelte').Writable<Record<number, true>>}
+ */
+export const scheduleCredited = writable({})
+function noteCredit (mediaId, notice) {
+  if (mediaId == null) return
+  const has = !!scheduleCredited.value[mediaId]
+  const wants = notice?.via === 'animeschedule'
+  if (has === wants) return
+  const next = { ...scheduleCredited.value }
+  if (wants) next[mediaId] = true
+  else delete next[mediaId]
+  scheduleCredited.value = next
+}
 
 /** The release group the viewer follows for the show (AutoGrab's group line), or null. */
 function groupOf (mediaId) {
@@ -31,7 +49,7 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
   const dubLists = animeSchedule.dubAiring?.value
   const subLists = animeSchedule.subAiring?.value
   const group = groupOf(mediaId)
-  return delayNoticeFrom({
+  const notice = delayNoticeFrom({
     dubLists: Array.isArray(dubLists) ? dubLists : [],
     subLists: Array.isArray(subLists) ? subLists : [],
     mediaId,
@@ -41,8 +59,11 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
     media,
     syoboi: mediaId != null ? syoboiByMedia.value?.[mediaId] ?? null : null,
     arrivals: mediaId != null ? arrivalsByMedia.value?.[mediaId] ?? null : null,
-    group
+    group,
+    scheduled: mediaId != null ? scheduleDelaysByMedia.value?.[mediaId] ?? null : null
   })
+  noteCredit(mediaId, notice)
+  return notice
 }
 
 /**

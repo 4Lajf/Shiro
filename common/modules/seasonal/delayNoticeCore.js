@@ -352,19 +352,52 @@ export function usualSubWaitFrom ({ episodes = [], group = null, now = Date.now(
 }
 
 /**
+ * AnimeSchedule.net's delays, from the release index's list (scheduleDelays.js; owner 2026-11-08: "Server serves a list"): `air` 'raw'
+ * (Japanese TV, for everyone), 'sub' (the official stream, for a sub viewer) or 'dub' (for a dub viewer). Of the show's rows of that
+ * kind, the earliest episode whose delay is still ahead, or has no end date; shown from a week before the missed slot. Same wording
+ * as the other banners: "Ep 3 · 3 months late · Thu, Dec 31", "Ep 5 subs · 7d late · Sun, Nov 8", no end date "Ep 384 · no date yet"
+ * ("Ep 68 dub · on hold" for a dub). Measured 2026-11-07: it alone knew Chiikawa's TV break and Wanmei Shijie 7's.
+ * @param {{ entries?: any[], air: 'raw' | 'sub' | 'dub', now?: number }} o
+ * @returns {DelayNotice | null}
+ */
+export function scheduledNoticeFrom ({ entries = [], air, now = Date.now() }) {
+  const rows = (Array.isArray(entries) ? entries : []).filter((d) => d?.air === air)
+    .map((d) => ({ d, from: d.delayedFrom ? Date.parse(d.delayedFrom) : NaN, until: d.delayedUntil ? Date.parse(d.delayedUntil) : NaN }))
+    .filter(({ d, from, until }) => (Number.isFinite(until) ? until > now : (d.indefinite || Number.isFinite(from))) && !(from > now + 8 * DAY))
+    .sort((a, b) => (Number(a.d.episode) || 0) - (Number(b.d.episode) || 0))
+  const first = rows[0]
+  if (!first) return null
+  const ep = Number(first.d.episode) || 0
+  const what = `${ep ? `Ep ${ep}` : 'Next ep'}${air === 'raw' ? '' : air === 'sub' ? ' subs' : ' dub'}`
+  /** @type {'broadcast' | 'sub' | 'dub'} */
+  const source = air === 'raw' ? 'broadcast' : air
+  if (!Number.isFinite(first.until)) {
+    return { indefinite: true, episode: ep, until: null, source, via: 'animeschedule', label: `${what} · ${air === 'dub' ? 'on hold' : 'no date yet'}` }
+  }
+  const until = new Date(first.until)
+  const late = Number.isFinite(first.from) ? first.until - first.from : 7 * DAY
+  return { indefinite: false, episode: ep, until, source, via: 'animeschedule', label: `${what} · ${shortAmount(late)} late · ${dayLabel(until)}` }
+}
+
+/**
  * The banner for a poster: a broadcast break for everyone (the raw, and so every sub and dub after it), then a dub delay only for a
  * viewer who prefers dubs, then whatever the sub schedule states.
  * @param {{ dubLists?: any[], subLists?: any[], mediaId: number, episode?: number, airingAtInfo?: { delayedIndefinitely?: boolean } | null,
- *   dub?: boolean, now?: number, media?: any, syoboi?: any[] | null, arrivals?: any[] | null, group?: string | null }} o `dub`: the viewer
+ *   dub?: boolean, now?: number, media?: any, syoboi?: any[] | null, arrivals?: any[] | null, group?: string | null, scheduled?: any[] | null }} o `dub`: the viewer
  *   prefers dubs (`settings.preferDubs`); `media`: the AniList entry (its `airingSchedule.nodes`, `nextAiringEpisode`); `syoboi`: the
  *   show's Syoboi Calendar programmes, when known; `arrivals`: its recent episodes' release history (lateSubNoticeFrom); `group`: the
- *   release group the viewer follows for the show
+ *   release group the viewer follows for the show; `scheduled`: AnimeSchedule.net's delays for the show (scheduledNoticeFrom)
  * @returns {DelayNotice | null}
  */
-export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episode, airingAtInfo = null, dub = false, now = Date.now(), media = null, syoboi = null, arrivals = null, group = null }) {
+export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episode, airingAtInfo = null, dub = false, now = Date.now(), media = null, syoboi = null, arrivals = null, group = null, scheduled = null }) {
   if (media) {
     const broken = breakNoticeFrom({ nodes: media.airingSchedule?.nodes, nextAiringEpisode: media.nextAiringEpisode, syoboi, now })
     if (broken) return broken
+  }
+  // AnimeSchedule.net's TV delay, when AniList and Syoboi showed none (Chiikawa, Wanmei Shijie 7 on 2026-11-07).
+  const tv = scheduledNoticeFrom({ entries: scheduled, air: 'raw', now })
+  if (tv) return tv
+  if (media) {
     const stopped = unannouncedNoticeFrom({ media, syoboi, now })
     if (stopped) return stopped
   }
@@ -372,6 +405,11 @@ export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episod
   if (!dub && Array.isArray(arrivals) && arrivals.length) {
     const late = lateSubNoticeFrom({ episodes: arrivals, group, now })
     if (late) return late
+  }
+  // The official stream's own delay, for a sub viewer.
+  if (!dub) {
+    const stream = scheduledNoticeFrom({ entries: scheduled, air: 'sub', now })
+    if (stream) return stream
   }
   // `airingAt` sets this only from the dub schedule (anime.js, `hideSubs`).
   if (dub && airingAtInfo?.delayedIndefinitely) {
@@ -381,6 +419,8 @@ export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episod
   if (dub) {
     const fromDub = matchDelayInList(dubLists, mediaId, episode, 'dub', now)
     if (fromDub) return fromDub
+    const dubbed = scheduledNoticeFrom({ entries: scheduled, air: 'dub', now })
+    if (dubbed) return dubbed
   }
   return matchDelayInList(subLists, mediaId, episode, 'sub', now)
 }

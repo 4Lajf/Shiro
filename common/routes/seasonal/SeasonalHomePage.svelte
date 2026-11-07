@@ -6,6 +6,8 @@
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from './components/MissedPosterGrid.svelte'
+  import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { COMMON } from '@/modules/bridge.js'
   import GrabDebugPanel from './components/GrabDebugPanel.svelte'
   import {
     airingCards,
@@ -221,6 +223,13 @@
           <div class="text-muted font-size-14 py-10">No currently airing shows on your list.</div>
         {/if}
       </section>
+
+      {#if Object.keys($scheduleCredited).length}
+        <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
+        <div class="text-muted font-size-12 mb-20 schedule-credit">
+          Some delay dates from <button type="button" class="btn btn-link p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+        </div>
+      {/if}
 
       <section class="mb-30">
         <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
