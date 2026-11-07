@@ -364,8 +364,17 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   const named = rankedDeliveryFor({ body: { pick: { btih: hex('5'), via: 'usenet', kind: 'nzb', nzb: { indexer: 'animetosho', id: '664474' }, name: '[G] Show - 05 [NZB]' }, sections: {} }, rows: [] })
   assert.equal(named.item.infoHash, hex('5'))
   // The server's displayName (Nyaa's title for a release the store names by a file) is what AutoGrab shows; the hash still decides.
-  const shown = rankedDeliveryFor({ body: { pick: { btih: hex('6'), pass: true, via: 'shiru', kind: 'torrent', nyaa: 1234, name: 'Information - 01.mkv',
-    displayName: '[KH] Maken-ki! S1+S2+OVAs+SP', selectedFiles: [] }, sections: {} }, rows: [] })
+  const filePick = {
+    btih: hex('6'),
+    pass: true,
+    via: 'shiru',
+    kind: 'torrent',
+    nyaa: 1234,
+    name: 'Information - 01.mkv',
+    displayName: '[KH] Maken-ki! S1+S2+OVAs+SP',
+    selectedFiles: []
+  }
+  const shown = rankedDeliveryFor({ body: { pick: filePick, sections: {} }, rows: [] })
   assert.equal(shown.decision, 'take')
   assert.equal(shown.item.title, '[KH] Maken-ki! S1+S2+OVAs+SP')
   assert.equal(shown.item.infoHash, hex('6'))

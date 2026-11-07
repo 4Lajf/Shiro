@@ -260,8 +260,16 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     // Session rule (alongside the owner's R22 Stale section): a stale row (an earlier run's, no longer found) is never taken.
     if (row?.stale) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_stale', ranked: true } }
     item = list.find((r) => r?.kind !== 'nzb' && String(r?.infoHash || '').toLowerCase() === hash) || (row ? itemOfRankRow(row) : null)
-    if (!item && pick?.name) item = itemOfRankRow({ kind: 'torrent', hash, title: pickTitle(pick), size: pick.size, pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
-      link: pick.nyaa ? `https://nyaa.si/download/${pick.nyaa}.torrent` : '' })
+    if (!item && pick?.name) {
+      item = itemOfRankRow({
+        kind: 'torrent',
+        hash,
+        title: pickTitle(pick),
+        size: pick.size,
+        pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
+        link: pick.nyaa ? `https://nyaa.si/download/${pick.nyaa}.torrent` : ''
+      })
+    }
     selectedFiles = Array.isArray(pick.selectedFiles) ? pick.selectedFiles : []
   }
   if (!item) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_unlisted', ranked: true } }
