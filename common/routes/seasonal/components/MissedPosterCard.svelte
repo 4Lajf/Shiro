@@ -9,6 +9,7 @@
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
   import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
+  import { requestArrivals, arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
@@ -63,6 +64,7 @@
   let dubUnsub = null
   let subUnsub = null
   let syoboiUnsub = null
+  let arrivalsUnsub = null
 
   function formatLiveCountdown (airingAt) {
     if (!airingAt) return null
@@ -125,6 +127,9 @@
     // Japanese TV listings for the breaks AniList missed (syoboi.js); the banner refreshes when they arrive.
     requestSyoboi(media)
     syoboiUnsub = syoboiByMedia.subscribe(() => refreshAiringInfo())
+    // The release history of its recent episodes, for "later than usual" (lateSubs.js).
+    requestArrivals(media)
+    arrivalsUnsub = arrivalsByMedia.subscribe(() => refreshAiringInfo())
   })
   onDestroy(() => {
     clearTimeout(grabHoverTimer)
@@ -134,6 +139,7 @@
     dubUnsub?.()
     subUnsub?.()
     syoboiUnsub?.()
+    arrivalsUnsub?.()
   })
 
   $: if (card.airingAtInfo) refreshAiringInfo()

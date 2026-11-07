@@ -170,4 +170,63 @@ assert.match(read('common/modules/bridge.js'), /syoboiPrograms: async \(\) => nu
 assert.match(card, /requestSyoboi\(media\)/)
 assert.match(read('common/modules/seasonal/delayNotice.js'), /syoboi: mediaId != null \? syoboiByMedia\.value\?\.\[mediaId\]/)
 
+// Subs late, from the index's release history (answer.arrivals: first upload overall and per group, and when the index judged).
+const { lateSubNoticeFrom, lateAmount, STEADY_GROUPS } = await import('./delayNoticeCore.js')
+assert.deepEqual([1, 14, 30, 72, 168].map((h) => lateAmount(h * 3600000)), ['an hour', '14 hours', '30 hours', '3 days', 'a week'])
+assert.ok(STEADY_GROUPS.includes('SubsPlease') && !STEADY_GROUPS.includes('Yameii') && !STEADY_GROUPS.includes('Judas'))
+const H = 3600000
+const weekEps = (firstIso, n, lagHours, { group = 'Erai-raws', judgedAfter = 24 } = {}) => Array.from({ length: n }, (_, i) => {
+  const airedAt = Date.parse(firstIso) + i * 7 * 86400000
+  const lag = Array.isArray(lagHours) ? lagHours[i] : lagHours
+  const first = lag == null ? null : new Date(airedAt + lag * H).toISOString()
+  return { episode: i + 1, airedAt, arrivals: { at: new Date(airedAt + (lag ?? judgedAfter) * H + H).toISOString(), first, byGroup: first ? { [group]: first } : {} } }
+})
+// A steady group (Erai-raws ~1.5 h after broadcast) and nothing for episode 5 at 30 h, the index looked at 30 h: late by 28.5 h.
+const me = weekEps('2026-09-26T15:00:00Z', 5, [1.5, 1.4, 1.6, 1.5, null], { judgedAfter: 29 })
+const meNow = me[4].airedAt + 30 * H
+const late = lateSubNoticeFrom({ episodes: me, now: meNow })
+assert.equal(late.episode, 5)
+assert.equal(late.label, 'Ep 5 subs 29 hours late')
+assert.equal(late.via, 'steady')
+// One earlier episode is enough for a steady group; none is not.
+assert.equal(lateSubNoticeFrom({ episodes: me.slice(3), now: meNow })?.via, 'steady')
+assert.equal(lateSubNoticeFrom({ episodes: me.slice(4), now: meNow }), null)
+// Before due + 6 h, not judged after it, or the release came: nothing.
+assert.equal(lateSubNoticeFrom({ episodes: me, now: me[4].airedAt + 7 * H }), null)
+assert.equal(lateSubNoticeFrom({ episodes: weekEps('2026-09-26T15:00:00Z', 5, [1.5, 1.4, 1.6, 1.5, null], { judgedAfter: 3 }), now: meNow }), null, 'judged at 4 h: says nothing about 30 h')
+assert.equal(lateSubNoticeFrom({ episodes: weekEps('2026-09-26T15:00:00Z', 5, [1.5, 1.4, 1.6, 1.5, 20]), now: meNow }), null)
+// An episode file read before this field existed (no arrivals): unknown, nothing.
+assert.equal(lateSubNoticeFrom({ episodes: [...me.slice(0, 4), { ...me[4], arrivals: null }], now: meNow }), null)
+// A stream that ran ahead of TV once (Tokyo Revengers ep 1, 9.5 h early) is not the usual: ep 2 on time at +0.5 h is not late.
+const tr = weekEps('2026-10-01T15:00:00Z', 2, [-9.5, 0.5], { group: 'ToonsHub' })
+assert.equal(lateSubNoticeFrom({ episodes: tr, now: tr[1].airedAt + 20 * H }), null)
+// The previous episode came from a steady group only after two days (Spare Me S3 ep 2, Gecko 304 h): no stream time known, and with
+// one earlier episode the show's own usual is unknown too: nothing.
+const sm = weekEps('2026-09-26T02:00:00Z', 3, [304, 300, null], { group: 'Gecko', judgedAfter: 100 })
+assert.equal(lateSubNoticeFrom({ episodes: sm.slice(1), now: sm[2].airedAt + 100 * H }), null)
+// Groups not steady (Judas wanders by hours): one earlier episode says nothing.
+assert.equal(lateSubNoticeFrom({ episodes: weekEps('2026-09-26T15:00:00Z', 2, [2.5, null], { group: 'Judas', judgedAfter: 40 }), now: Date.parse('2026-10-05T00:00:00Z') }), null)
+// Subs that naturally come later: a group that always takes 14 days (Yameii, median 336.6 h in the research) is not late at day 10;
+// it is at day 30 with nothing (the show's own usual, three or more earlier episodes).
+const ya = weekEps('2026-08-01T15:00:00Z', 7, [336, 337, 335, 336, 338, 336, null], { group: 'Yameii', judgedAfter: 24 * 30 })
+assert.equal(lateSubNoticeFrom({ episodes: ya, group: 'Yameii', now: ya[6].airedAt + 10 * 24 * H }), null)
+const yaLate = lateSubNoticeFrom({ episodes: ya, group: 'Yameii', now: ya[6].airedAt + 31 * 24 * H })
+assert.equal(yaLate?.via, 'group')
+assert.equal(yaLate?.label, 'Ep 7 subs 17 days late')
+// The viewer follows a steady group that is late while another group already released: late for this viewer, by its own time.
+const two = weekEps('2026-09-26T15:00:00Z', 5, [2, 2, 2, 2, null], { group: 'SubsPlease', judgedAfter: 29 })
+two[4].arrivals.first = new Date(two[4].airedAt + 1 * H).toISOString()
+two[4].arrivals.byGroup = { ToonsHub: two[4].arrivals.first }
+assert.equal(lateSubNoticeFrom({ episodes: two, group: 'SubsPlease', now: two[4].airedAt + 30 * H })?.label, 'Ep 5 subs 28 hours late')
+// ...and for a viewer with no group, another group's release means the subs are out.
+assert.equal(lateSubNoticeFrom({ episodes: two, now: two[4].airedAt + 30 * H }), null)
+// Order: a break wins; a dub viewer never sees late subs.
+assert.equal(delayNoticeFrom({ mediaId: 1, arrivals: me, now: meNow })?.label, 'Ep 5 subs 29 hours late')
+assert.equal(delayNoticeFrom({ mediaId: 1, arrivals: me, now: meNow, dub: true }), null)
+// Wiring: the poster asks for its show's history; delayNotice passes it with the viewer's group; two episodes are enough to read.
+assert.match(card, /requestArrivals\(media\)/)
+assert.match(read('common/modules/seasonal/delayNotice.js'), /arrivals: mediaId != null \? arrivalsByMedia\.value\?\.\[mediaId\]/)
+assert.match(read('common/modules/seasonal/delayNotice.js'), /lastGroupFor\(mediaId\)\?\.group/)
+assert.match(read('common/modules/seasonal/lateSubs.js'), /if \(eps\.length < 2\) return/)
+
 console.log('delayNotice.selftest: ok')

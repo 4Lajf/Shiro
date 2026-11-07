@@ -210,17 +210,90 @@ export function breakNoticeFrom ({ nodes = [], nextAiringEpisode = null, syoboi 
 }
 
 /**
+ * Groups that post each show's episode at the same time after it streams, week after week (automated rips of the stream). Measured
+ * 2026-11-07 on the last six aired episodes of 90 weekly airing shows (Anime Tosho upload times, docs/episode-delays-research-2026-11-07.md
+ * section 5): for 70% or more of their shows the time after broadcast varied by under an hour from week to week (typically 1-10 minutes),
+ * and their median was under 6 hours. Not listed: groups whose time wanders by hours (Judas, DKB, VARYG) or days (fansubs such as Yameii).
+ */
+export const STEADY_GROUPS = ['SubsPlease', 'Erai-raws', 'ToonsHub', 'AnoZu', 'ASW', 'Gecko']
+const STEADY = new Set(STEADY_GROUPS.map((g) => g.toLowerCase()))
+
+/** "an hour", "14 hours", "30 hours", then "2 days", "a week": how late the subs are. */
+export function lateAmount (ms) {
+  const hours = Math.round(ms / HOUR)
+  if (hours < 48) return hours <= 1 ? 'an hour' : `${hours} hours`
+  return delayAmount(ms)
+}
+
+/**
+ * Subs late, from the release index's history (`answer.arrivals` of each episode file: when the episode's releases first appeared,
+ * overall and per group, and when the index judged it). Two ways to know when subs are due:
+ * - A steady group (STEADY_GROUPS) posted the previous episode within two days: its time after broadcast then is this show's stream time,
+ *   so the subs are due at that time (never before broadcast: a stream that ran ahead once is not the usual). Late when nothing at all has
+ *   appeared 6 hours after that. This needs only one earlier episode (owner 2026-11-07: groups that rip streams with scripts give the
+ *   delay between the stream and the subs). Replayed on 201 recorded episodes: no false alarm.
+ * - Otherwise the show's own usual wait: the median of its last six episodes (at least three with a release), the viewer's group's when
+ *   that group has three. Late when nothing has appeared after max(usual + 12 h, twice the usual). A show whose subs normally take days is
+ *   measured against its own days (owner 2026-11-07: "subs that naturally would come later").
+ * Either way only when the index looked after that time, so "nothing yet" is the index's finding and not a stale file.
+ * @param {{ episodes?: Array<{ episode: number, airedAt: number, arrivals?: { at?: string, first?: string | null, byGroup?: Record<string, string> } | null }>,
+ *   group?: string | null, now?: number }} o airedAt in ms
+ * @returns {DelayNotice | null}
+ */
+export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now() }) {
+  const eps = (Array.isArray(episodes) ? episodes : []).filter((e) => Number.isFinite(e?.episode) && Number.isFinite(e?.airedAt)).sort((a, b) => a.episode - b.episode)
+  const aired = eps.filter((e) => e.airedAt <= now)
+  const target = aired[aired.length - 1]
+  if (!target?.arrivals?.at) return null
+  const judgedAt = Date.parse(target.arrivals.at)
+  const lagOf = (e, g) => { const t = g ? e.arrivals?.byGroup?.[g] : e.arrivals?.first; return t ? (Date.parse(t) - e.airedAt) / HOUR : null }
+  const late = (dueMs, via) => ({ indefinite: false, episode: target.episode, until: null, source: /** @type {'sub'} */ ('sub'), via,
+    label: `Ep ${target.episode} subs ${lateAmount(now - dueMs)} late` })
+
+  const prev = aired.find((e) => e.episode === target.episode - 1)
+  const steady = Object.entries(prev?.arrivals?.byGroup || {})
+    .map(([g, t]) => [g, (Date.parse(t) - prev.airedAt) / HOUR])
+    .filter(([g, h]) => STEADY.has(g.toLowerCase()) && Number.isFinite(h) && h < 48)
+  // The viewer follows one of them: its own time, and only its release counts (AutoGrab keeps the viewer's group, owner 2026-11-01).
+  const mine = group ? steady.find(([g]) => g.toLowerCase() === group.toLowerCase()) : null
+  if (steady.length) {
+    const due = target.airedAt + Math.max(0, Math.min(...(mine ? [mine] : steady).map(([, h]) => h))) * HOUR
+    if (lagOf(target, mine ? mine[0] : null) != null) return null
+    if (now < due + 6 * HOUR || !(judgedAt >= due + 6 * HOUR)) return null
+    return late(due, 'steady')
+  }
+
+  const history = aired.filter((e) => e.episode < target.episode).slice(-6)
+  const g = group && history.filter((e) => lagOf(e, group) != null).length >= 3 ? group : null
+  const lags = history.map((e) => lagOf(e, g)).filter((x) => x != null && Number.isFinite(x)).sort((a, b) => a - b)
+  if (lags.length < 3) return null
+  const usual = lags[Math.floor(lags.length / 2)]
+  const limit = Math.max(usual + 12, 2 * Math.max(usual, 1)) * HOUR
+  if (lagOf(target, g) != null) return null
+  if (now - target.airedAt < limit) return null
+  if (!(judgedAt >= target.airedAt + limit)) return null
+  return late(target.airedAt + Math.max(0, usual) * HOUR, g ? 'group' : 'show')
+}
+
+/**
  * The banner for a poster: a broadcast break for everyone (the raw, and so every sub and dub after it), then a dub delay only for a
  * viewer who prefers dubs, then whatever the sub schedule states.
  * @param {{ dubLists?: any[], subLists?: any[], mediaId: number, episode?: number, airingAtInfo?: { delayedIndefinitely?: boolean } | null,
- *   dub?: boolean, now?: number, media?: any, syoboi?: any[] | null }} o `dub`: the viewer prefers dubs (`settings.preferDubs`);
- *   `media`: the AniList entry (its `airingSchedule.nodes`, `nextAiringEpisode`); `syoboi`: the show's Syoboi Calendar programmes, when known
+ *   dub?: boolean, now?: number, media?: any, syoboi?: any[] | null, arrivals?: any[] | null, group?: string | null }} o `dub`: the viewer
+ *   prefers dubs (`settings.preferDubs`); `media`: the AniList entry (its `airingSchedule.nodes`, `nextAiringEpisode`); `syoboi`: the
+ *   show's Syoboi Calendar programmes, when known; `arrivals`: its recent episodes' release history (lateSubNoticeFrom); `group`: the
+ *   release group the viewer follows for the show
  * @returns {DelayNotice | null}
  */
-export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episode, airingAtInfo = null, dub = false, now = Date.now(), media = null, syoboi = null }) {
+export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episode, airingAtInfo = null, dub = false, now = Date.now(), media = null, syoboi = null, arrivals = null, group = null }) {
   if (media) {
     const broken = breakNoticeFrom({ nodes: media.airingSchedule?.nodes, nextAiringEpisode: media.nextAiringEpisode, syoboi, now })
     if (broken) return broken
+  }
+  // Subs late: for a viewer who watches subs (a dub viewer has the dub schedule's own delays below).
+  if (!dub && Array.isArray(arrivals) && arrivals.length) {
+    const late = lateSubNoticeFrom({ episodes: arrivals, group, now })
+    if (late) return late
   }
   // `airingAt` sets this only from the dub schedule (anime.js, `hideSubs`).
   if (dub && airingAtInfo?.delayedIndefinitely) {

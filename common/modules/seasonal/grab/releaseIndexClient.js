@@ -452,6 +452,8 @@ let events = null
 
 /** The connected client, or null. */
 export const releaseIndexClient = () => connected
+/** The base URL of the connected index, '' when none (the poster's release-history reads, lateSubs.js). */
+export const releaseIndexConnectedBase = () => connectedBase
 /** The leads the index's events brought (`createLeadStore`: the home feed reads `recent()`), or null when nothing is connected. */
 export const releaseIndexEventStore = () => events?.store || null
 
