@@ -303,6 +303,15 @@ lists ep 7 on 11/9.
     repositories", and Shiru's code is public. Kept gitignored for checks. Using it for every viewer needs either the release server
     to serve a small delay list (the owner limited the server to release search on 2026-11-04) or a keyless per-show lookup without
     dates. That choice is the owner's.
+24. **Owner 2026-11-08: "Server serves a list".** The release server fetches AnimeSchedule.net's raw, sub and dub timetables hourly with
+    the token (a server setting, RI_ANIMESCHEDULE_TOKEN) and serves `/schedule/delays.json`, each show by its AniList id
+    (anime-release-index `claude/schedule-delays`). The app reads it hourly (Shiru `claude/schedule-delays-app`):
+    - TV delays for everyone ("Ep 3 · 3 months late · Thu, Dec 31", "Ep 383 · no date yet").
+    - The official stream's for sub viewers ("Ep 5 subs · 7d late · …"), and dub delays for dub viewers.
+
+    AniList's and Syoboi's own breaks still come first. The Seasonal page shows "Some delay dates from AnimeSchedule.net" (a link)
+    while any banner uses it, as their terms require. Replayed on the 305 airing shows with the real list: every earlier banner
+    unchanged, plus Chiikawa and Wanmei Shijie 7.
 
 ## Data and scripts (scratchpad, not in the repo)
 
