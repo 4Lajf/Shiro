@@ -94,6 +94,20 @@ try {
     assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct')
     assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct 2025')
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], {}), '', 'no date, no hover')
+    // The hover is worded from the server's `staleReason` (index staleReasonOf). The 2026-11-06 stale audit found all 35 served
+    // stale rows still listed, where "Not seen since" was false; no code or raw reason is ever shown (owner 2026-11-05).
+    const day = lastSeenDay('2026-10-12T04:00:00Z')
+    const why = (staleReason) => possiblyInaccurateWhy(STALE_REASON, [], { ...staleRow, staleReason })
+    assert.equal(why('no longer found'), `Not seen since ${day}`)
+    assert.equal(why('not in the new build'), `Not seen since ${day}`)
+    assert.equal(why('still found, another copy was picked'), 'Still listed; another copy was picked')
+    assert.equal(why('still found, nothing was selected'), 'Still listed, but no longer picked')
+    assert.equal(why('the newest Shiru answer selected nothing'), 'Still listed, but no longer picked')
+    assert.equal(why('not in the newest Shiru answer'), `No longer picked since ${day}`)
+    assert.equal(why('refused: no_seeders'), 'Still listed, but it has no seeders')
+    assert.equal(why('refused: nyaa_deleted'), 'Deleted on Nyaa')
+    assert.equal(why('tried, not delivered: enqueue_failed'), "Tried, but it couldn't be downloaded")
+    for (const raw of ['refused: some_new_code', 'tried, not delivered: stage_timeout', 'something new']) assert.doesNotMatch(why(raw), /_|refused|tried, not|:/, raw)
   })
 
   await ok('private-tracker-only releases (owner 2026-11-03): their own section, the tracker\'s domain only, never downloadable, never AutoGrab', async () => {
