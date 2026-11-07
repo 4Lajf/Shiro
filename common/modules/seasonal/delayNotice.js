@@ -8,12 +8,17 @@
  * break shows to everyone, late subs to a sub viewer, a dub delay to a viewer who prefers dubs.
  */
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
-import { delayNoticeFrom } from './delayNoticeCore.js'
+import { delayNoticeFrom, usualSubWaitFrom } from './delayNoticeCore.js'
 import { syoboiByMedia } from './syoboi.js'
 import { arrivalsByMedia } from './lateSubs.js'
 import { lastGroupFor } from './grab/groupAffinity.js'
 
 /** @typedef {import('./delayNoticeCore.js').DelayNotice} DelayNotice */
+
+/** The release group the viewer follows for the show (AutoGrab's group line), or null. */
+function groupOf (mediaId) {
+  try { return mediaId != null ? lastGroupFor(mediaId)?.group || null : null } catch { return null }
+}
 
 /**
  * @param {number} mediaId
@@ -25,8 +30,7 @@ import { lastGroupFor } from './grab/groupAffinity.js'
 export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub = false, media = null } = {}) {
   const dubLists = animeSchedule.dubAiring?.value
   const subLists = animeSchedule.subAiring?.value
-  let group = null
-  try { group = mediaId != null ? lastGroupFor(mediaId)?.group || null : null } catch {}
+  const group = groupOf(mediaId)
   return delayNoticeFrom({
     dubLists: Array.isArray(dubLists) ? dubLists : [],
     subLists: Array.isArray(subLists) ? subLists : [],
@@ -39,4 +43,17 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
     arrivals: mediaId != null ? arrivalsByMedia.value?.[mediaId] ?? null : null,
     group
   })
+}
+
+/**
+ * The countdown line's "subs usually 2 days after airing" for a sub viewer: the show's (or the viewer's group's) usual wait when it is
+ * 12 hours or more and the newest aired episode has no release yet (usualSubWaitFrom), else null.
+ * @param {number} mediaId
+ * @param {{ dub?: boolean }} [o]
+ */
+export function resolveSubWait (mediaId, { dub = false } = {}) {
+  if (dub || mediaId == null) return null
+  const arrivals = arrivalsByMedia.value?.[mediaId]
+  if (!Array.isArray(arrivals) || !arrivals.length) return null
+  return usualSubWaitFrom({ episodes: arrivals, group: groupOf(mediaId) })
 }

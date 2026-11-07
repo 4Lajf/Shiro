@@ -7,7 +7,7 @@
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
-  import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
+  import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
   import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
   import { requestArrivals, arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
@@ -84,6 +84,11 @@
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
     // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js; owner-visible bug 2026-11-06).
     delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
+    // Subs that normally take a while: "Episode 5 subs usually 2 days after airing" in place of "out for 3h" until they appear.
+    const subWait = airingInfo && !delayNotice ? resolveSubWait(media?.id, { dub: !!settings.value?.preferDubs }) : null
+    if (subWait && /out for/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {
+      airingInfo = { time: subWait.text, episode: `Episode ${subWait.episode} subs usually`, live: false }
+    }
 
     if (!card.airingAtInfo) {
       if (airingInterval != null) {
