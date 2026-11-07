@@ -90,9 +90,21 @@ AniList (477 episodes):
   broadcast. That is that group's normal, not a delay. The "later than usual" rule must use the usual time of the group the viewer
   follows when there is one, and the show's first release otherwise.
 
-The release index cannot give this today: its served id file lists no release for 405 of 567 judged episodes of 108 airing shows (71%),
-because the pipeline refused or could not confirm them (for example Kusuriya S3 ep 1: Erai-raws found, refused as
-`existence_unconfirmed`), and its pool files carry no upload time.
+The release index cannot give this today, for two reasons:
+
+- Its pool files carry no upload time, and its id file lists only the releases it serves.
+- The live server still serves build `pipeline-20261105-e2e96e4` (built 2026-11-05 05:24Z). That build is older than owner rule N3
+  (2026-11-05, "Yes, server too": a copy whose Nyaa listing can't be checked is still taken). Re-read live at 01:31Z, the 108 airing
+  shows had 568 judged episodes, and 406 of them listed no release:
+
+  | Why empty | Episodes | What it is |
+  |---|---|---|
+  | `existence_unconfirmed` | 256 | All aired before that build. The pre-N3 refusal, e.g. Kusuriya S3 ep 1, where Erai-raws was found. Fixed on index master (b6be385). The held-copy replay delivered 775 of 775 such episodes on master (3028971). Clears with the next rebuild (pin batch 5) |
+  | `wrong_episode` | 100 | 19 shows, mostly Chinese donghua and kids' shows (Jueshi Zhan Hun 2: 17, Guangyin Zhi Wai 2: 13, Odekake Kozame S2: 12). Not hand-checked |
+  | `released_before_target_aired` | 19 | Mostly Mu Shen Ji 4 (9) and JoJo SBR (3, a Netflix release ahead of the TV date) |
+  | `wrong_season` / `no_match` / `no_seeders` | 16 / 14 / 1 | Mostly Yi Nian Yongheng 4 (12) |
+
+  Episodes that aired after that build, which the server judged with current code: 14 of 22 served, 0 `existence_unconfirmed`.
 
 ## 3. Recommendation
 
