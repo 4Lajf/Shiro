@@ -276,6 +276,7 @@ contextBridge.exposeInMainWorld('common', {
   openURI: (uri) => ipcRenderer.invoke('common:openURI', uri),
   malTrailers: (idMal) => ipcRenderer.invoke('common:malTrailers', idMal),
   malEpisodes: (idMal, page) => ipcRenderer.invoke('common:malEpisodes', idMal, page),
+  syoboiPrograms: (tids, fromMs, toMs) => ipcRenderer.invoke('common:syoboiPrograms', tids, fromMs, toMs),
   pickFile: (title) => ipcRenderer.invoke('common:pickFile', title),
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),

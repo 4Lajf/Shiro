@@ -8,6 +8,7 @@
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
+  import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
@@ -61,6 +62,7 @@
   let delayNotice = null
   let dubUnsub = null
   let subUnsub = null
+  let syoboiUnsub = null
 
   function formatLiveCountdown (airingAt) {
     if (!airingAt) return null
@@ -78,8 +80,8 @@
 
   function refreshAiringInfo () {
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
-    // A dub's delay only for a viewer who prefers dubs (delayNoticeCore.js; owner-visible bug 2026-11-06).
-    delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs })
+    // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js; owner-visible bug 2026-11-06).
+    delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
 
     if (!card.airingAtInfo) {
       if (airingInterval != null) {
@@ -120,6 +122,9 @@
     refreshAiringInfo()
     dubUnsub = animeSchedule.dubAiring.subscribe(() => refreshAiringInfo())
     subUnsub = animeSchedule.subAiring.subscribe(() => refreshAiringInfo())
+    // Japanese TV listings for the breaks AniList missed (syoboi.js); the banner refreshes when they arrive.
+    requestSyoboi(media)
+    syoboiUnsub = syoboiByMedia.subscribe(() => refreshAiringInfo())
   })
   onDestroy(() => {
     clearTimeout(grabHoverTimer)
@@ -128,6 +133,7 @@
     clearInterval(airingInterval)
     dubUnsub?.()
     subUnsub?.()
+    syoboiUnsub?.()
   })
 
   $: if (card.airingAtInfo) refreshAiringInfo()

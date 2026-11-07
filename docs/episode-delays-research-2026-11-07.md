@@ -156,7 +156,46 @@ app, and permission for commercial use. That is the owner's call; it is not need
 5. Banner wording and priority in `delayNoticeCore.js` (break > dub delay for dub viewers > late sub), owner UI rules checked.
 
 Open question for the owner: create an animeschedule.net application token (credit link in the app) to also catch official-stream
-delays that are not broadcast breaks? Not needed for steps 1-5.
+delays that are not broadcast breaks? Not needed for steps 1-5. Answered 2026-11-07: "Yes, I'll make one" (checker:
+`.local/scripts/animeschedule-delay-check.py`, reads `D:/Projekty/Shiru/.local/animeschedule-token.txt`).
+
+## 4. Build decisions (2026-11-07, made in the session under the owner's "answer all questions yourself but write them down")
+
+Steps 1-2 (broadcast breaks) are on Shiru branch `claude/delay-breaks` (coordinator 2026-11-07: steps 1-2 first, app only). Steps 3-5
+(late subs) wait on Shiru `claude/delay-banner-all` and index `claude/episode-arrivals` until 1-2 are checked. Each decision, why:
+
+1. **Banner wording.** Break with a known episode: "Ep 5 delayed a week · Sun, Nov 8". Break without one: "Next episode delayed a week ·
+   Sun, Nov 8". What is late, by how much (from its usual slot), and the new day (coordinator for the owner: "The banner says plainly what
+   is late and by how much"). One short line, true both before and during the skipped week. Late subs (steps 3-5): "Ep 5 later than
+   usual". Dub banners unchanged ("Delayed until …").
+2. **Who sees what.** Breaks: everyone. Late subs: viewers who do not prefer dubs. Dub delays: dub viewers only (as since 2026-11-06).
+   Order: break, then late subs, then dub delay. Why: a broadcast break moves the sub and the dub too.
+3. **When a break shows.** From 6 hours after the previous episode aired until the delayed one airs. Why: the episode just out keeps its
+   own moment; the viewer learns of the break a week ahead.
+4. **Syoboi's first-run channel** is the channel that airs each episode first (only episodes several channels air are compared), not the
+   one listing most episodes. Why: ABEMA's Conan channel lists more and skips days NTV airs (a false banner found in the live check).
+5. **Syoboi break days** are a "no broadcast on M/D" note (ignored when an episode airs that day anyway) or two consecutive episodes
+   12-16 days apart. A programme without a number in the slot is not a break on its own. Why: specials air beside normal weeks (Yasei no
+   Last Boss S2, Odekake Kozame S2 gave false banners under the first rule).
+6. **Long runners.** AniList returns at most 25 air times a show, the oldest first (checked 2026-11-07: perPage 25/50/100/1000 all give
+   25), so for a show with more episodes the recent weeks are missing. There the banner comes from Syoboi alone, without an episode
+   number ("Week off · …"). Not changed: the app's AniList query (a second AniList request per show costs rate limit, 30/min today).
+7. **Syoboi ids** come from the arm list only. Why: of 152 airing Japanese entries without an arm id, an exact Japanese-title search on
+   Syoboi found 1 (the rest are web-only, OVA, specials, not on TV).
+8. **Syoboi window**: 21 days back, 16 ahead. Why: the "no broadcast" note sits on the episode before the break (Koupen-chan's 11/1 note
+   is on 10/25's programme; a 10-day window missed it).
+9. **"Later than usual"**: usual = median of the show's last six aired episodes with a release (at least three), the viewer's group's
+   when that group has three; late = nothing after max(usual + 12 h, twice the usual), and only when the index judged the episode after
+   that long. Why: a show or group whose subs normally take days (Yameii ~14 days) is measured against its own days. Replayed on 477
+   recorded episodes: 0 flags in 414 looks; the two real late cases of the research were each in a show's first three episodes, where
+   the rule cannot know "usual" yet.
+10. **The index publishes `answer.arrivals`** (`{ at, first, byGroup }`) per episode, from the pool rows the pick did not refuse and their
+    listing dates. Why: the app needs history; the served release list misses refused episodes. Answers judged before the field have none,
+    so the banner starts working as episodes are re-judged (the airing lane, the next rebuild).
+11. **Not built:** "Usually out 2 days after airing" on the countdown line (no show in the sample had a usual wait over a day; it is a
+    per-group matter and the late rule already accounts for it); "Next episode date not announced" for airing shows without a next date
+    (22 of 134 weekly airing shows lack one in AniList, mostly just not entered: too many false notices); TV start-time shifts of 30-40
+    minutes (Kusuriya S3) are not shown.
 
 ## Data and scripts (scratchpad, not in the repo)
 
