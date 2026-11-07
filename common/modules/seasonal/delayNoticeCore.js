@@ -34,15 +34,8 @@ export function matchDelayInList (lists, mediaId, episode, source, now = Date.no
       if (Number(episode) < epStart || Number(episode) > epEnd) continue
     }
 
-    if (entry.delayedIndefinitely) {
-      return {
-        indefinite: true,
-        episode: Number.isFinite(epStart) ? epStart : Number(episode) || 0,
-        until: null,
-        source,
-        label: `${Number.isFinite(epStart) ? `Ep ${epStart} ` : ''}${source} · on hold`
-      }
-    }
+    // No date at all: no banner (owner 2026-11-08, R92: concrete dates, never a status such as "on hold").
+    if (entry.delayedIndefinitely) return null
 
     const from = entry.delayedFrom ? new Date(entry.delayedFrom).getTime() : NaN
     const until = entry.delayedUntil ? new Date(entry.delayedUntil).getTime() : NaN
@@ -55,7 +48,7 @@ export function matchDelayInList (lists, mediaId, episode, source, now = Date.no
         episode: ep,
         until: untilDate,
         source,
-        label: `${ep ? `Ep ${ep} ` : ''}${source} · ${shortAmount(until - from)} late · ${dayLabel(untilDate)}`
+        label: dateLabel(`${ep ? `Ep ${ep} ` : ''}${source}`, until, now)
       }
     }
   }
@@ -68,38 +61,35 @@ const JST = 9 * HOUR
 
 /** "Sun, Nov 8" in the viewer's locale. */
 const dayLabel = (date) => date.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+/** "Sat, Nov 7, 14:30": the late-subs banner's due time (the hour matters for subs that come hours after airing). */
+const dayTimeLabel = (date) => date.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-/** "a week", "2 weeks", "a day", "3 days", "2 months": how much later than its usual slot. */
-export function delayAmount (ms) {
-  const days = Math.max(1, Math.round(ms / DAY))
-  if (days >= 56) { const months = Math.round(days / 30.4); return months === 1 ? 'a month' : `${months} months` }
-  if (days % 7 === 0) return days === 7 ? 'a week' : `${days / 7} weeks`
-  return days === 1 ? 'a day' : `${days} days`
+/** "in 2d 3h", "in 5h 12m", "in 12m": how long until a time, like the poster's countdown ("in 1d 21h"). */
+export function countdownLabel (ms) {
+  const min = Math.max(1, Math.floor(ms / 60000))
+  const d = Math.floor(min / 1440)
+  const h = Math.floor((min % 1440) / 60)
+  const m = min % 60
+  return d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m}m`
 }
 
 /**
- * How late, short like the countdown's "1d 21h": "14h", "7d", "21d", then "3 months" (owner 2026-11-07: "unify and compress the label
- * like show delay days"). Every banner reads "what · how late · new day".
+ * Every banner (owner 2026-11-08, R92: "i would rather concrete dates on everything and not statuses like on hiatues or something / also
+ * time only given in dates and counting down"): what, the date, and a countdown while the date is ahead ("Ep 5 · Sun, Nov 8 · in 2d 3h").
+ * Never a status word or a lateness duration.
  */
-export function shortAmount (ms) {
-  const hours = Math.max(1, Math.round(ms / HOUR))
-  if (hours < 48) return `${hours}h`
-  const days = Math.round(ms / DAY)
-  if (days < 56) return `${days}d`
-  const months = Math.round(days / 30.4)
-  return months === 1 ? 'a month' : `${months} months`
+export function dateLabel (what, atMs, now) {
+  const at = new Date(atMs)
+  return `${what} · ${dayLabel(at)}${atMs > now ? ` · ${countdownLabel(atMs - now)}` : ''}`
 }
 
 /**
- * The banner of a broadcast break (research 2026-11-07, docs/episode-delays-research-2026-11-07.md): what is late, by how much, and the
- * day it airs instead (coordinator for the owner 2026-11-07: "The banner says plainly what is late and by how much"). `lateMs`: the time
- * between the usual slot and the new one.
+ * The banner of a broadcast break (research 2026-11-07, docs/episode-delays-research-2026-11-07.md): the episode, the day it airs instead
+ * and a countdown to it ("Ep 5 · Sun, Nov 8 · in 2d 3h"; owner 2026-11-08, R92: dates and countdowns, no "7d late").
  */
-const breakNotice = (episode, untilMs, lateMs, via) => {
-  const until = new Date(untilMs)
+const breakNotice = (episode, untilMs, via, now) => {
   const what = episode ? `Ep ${episode}` : 'Next ep'
-  const label = `${what} · ${shortAmount(lateMs)} late · ${dayLabel(until)}`
-  return { indefinite: false, episode: episode || 0, until, source: 'broadcast', via, label }
+  return { indefinite: false, episode: episode || 0, until: new Date(untilMs), source: 'broadcast', via, label: dateLabel(what, untilMs, now) }
 }
 
 /** AniList's air times, sorted by episode, in ms; one node per episode. */
@@ -192,7 +182,7 @@ export function breakNoticeFrom ({ nodes = [], nextAiringEpisode = null, syoboi 
     for (const t of times) {
       if (t.at < now - 60 * DAY || t.at > now + 8 * DAY || !days.has(jstDay(t.at))) continue
       const moved = numbered.find((p) => p.st > t.at + 12 * HOUR)
-      if (moved && moved.st > now) return breakNotice(t.episode, moved.st, moved.st - t.at, 'syoboi')
+      if (moved && moved.st > now) return breakNotice(t.episode, moved.st, 'syoboi', now)
     }
     // A break day within a week either side with no episode between it and now, AniList's own times unknown for it (AniList returns
     // 25 air times a show, the oldest first: a long runner's recent weeks are missing, Koupen-chan 2026-11-07). No episode number then.
@@ -211,55 +201,18 @@ export function breakNoticeFrom ({ nodes = [], nextAiringEpisode = null, syoboi 
         const known = times.find((t) => Math.abs(t.at - moved.st) < 2 * HOUR)
         // AniList's own gap says the same thing with an episode number; let it.
         if (known && times.some((t) => t.episode === known.episode - 1 && known.at - t.at > 8.5 * DAY)) break
-        // The skipped slot: the break day at the time the episode airs.
-        const slot = dayMs + ((moved.st + JST) % DAY)
-        return breakNotice(0, moved.st, moved.st - slot, 'syoboi')
+        return breakNotice(0, moved.st, 'syoboi', now)
       }
     }
   }
   const next = times.find((t) => t.at > now)
   const prev = next && times.find((t) => t.episode === next.episode - 1)
-  if (next && prev && next.at - prev.at > 8.5 * DAY && now >= prev.at + 6 * HOUR) return breakNotice(next.episode, next.at, next.at - prev.at - 7 * DAY, 'anilist')
+  if (next && prev && next.at - prev.at > 8.5 * DAY && now >= prev.at + 6 * HOUR) return breakNotice(next.episode, next.at, 'anilist', now)
   return null
 }
 
-/**
- * "Ep 7 · no date yet" (owner 2026-11-07: build "Next episode date not announced"): a weekly show that stopped with no next date. Shown only when a source
- * proves the stop, not because AniList simply has no date entered (180 of 305 airing AniList entries had none on 2026-11-07, most of them
- * never scheduled at all):
- * - Syoboi Calendar, when the show is on Japanese TV: its first-run channel's last episode aired 8+ days ago and it lists none ahead.
- *   Syoboi lists the coming weeks, so an empty slot there is a real stop. Without that proof, Syoboi known means no notice.
- * - Otherwise AniList: a weekly schedule (not cut at its 25-time limit) whose last episode aired 8 to 60 days ago, with episodes left
- *   (the count known). Older than 60 days is an entry nobody updates (measured: 193 and 2,245 days), not news for a poster.
- * Either way only while AniList calls it airing and gives no next date (a date known is a break, breakNoticeFrom).
- * @param {{ media?: any, syoboi?: Array<{ chId: number, st: number, count: number | null }> | null, now?: number }} o
- * @returns {DelayNotice | null}
- */
-export function unannouncedNoticeFrom ({ media = null, syoboi = null, now = Date.now() }) {
-  if (!media || media.nextAiringEpisode) return null
-  const nodes = Array.isArray(media.airingSchedule?.nodes) ? media.airingSchedule.nodes : []
-  const times = airTimes(nodes).filter((t) => t.at <= now)
-  /** @type {(episode: number, via: string, what?: string) => DelayNotice} */
-  const notice = (episode, via, what = 'no date yet') => ({ indefinite: true, episode, until: null, source: 'broadcast', via, label: `${episode ? `Ep ${episode}` : 'Next ep'} · ${what}` })
-  // AniList itself says the show is on hiatus (a postponement to a later season, owner 2026-11-07: "delayed like 3 months to next
-  // season"): that is the proof, however long ago the last episode aired.
-  if (media.status === 'HIATUS') {
-    const last = times[times.length - 1]
-    return notice(last && (!media.episodes || last.episode < media.episodes) ? last.episode + 1 : 0, 'anilist', 'on hiatus')
-  }
-  if (media.status !== 'RELEASING' || times.length < 3 || !weekly(times)) return null
-  const left = (ep) => !media.episodes || ep < media.episodes
-  if (Array.isArray(syoboi) && syoboi.length) {
-    const { numbered } = syoboiBreaks(syoboi)
-    const last = numbered.filter((p) => p.st <= now).pop()
-    if (!last || numbered.some((p) => p.st > now) || last.st > now - 8 * DAY || !left(last.count)) return null
-    return notice(last.count + 1, 'syoboi')
-  }
-  if (nodes.length >= 25) return null
-  const last = times[times.length - 1]
-  if (last.at > now - 8 * DAY || last.at < now - 60 * DAY || !media.episodes || last.episode >= media.episodes) return null
-  return notice(last.episode + 1, 'anilist')
-}
+// No "Next episode date not announced" / "on hiatus" banner any more (owner 2026-11-08, R92: concrete dates on everything, no
+// statuses): a stopped show with no next date has no date to give, so it shows none.
 
 /**
  * Groups that post each show's episode at the same time after it streams, week after week (automated rips of the stream). Measured
@@ -299,7 +252,7 @@ export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now
     until: null,
     source: 'sub',
     via,
-    label: `Ep ${target.episode} subs · ${shortAmount(now - dueMs)} late`
+    label: `Ep ${target.episode} subs · ${dayTimeLabel(new Date(dueMs))}`
   })
 
   const prev = aired.find((e) => e.episode === target.episode - 1)
@@ -348,15 +301,17 @@ export function usualSubWaitFrom ({ episodes = [], group = null, now = Date.now(
   if (lags.length < 3) return null
   const usual = lags[Math.floor(lags.length / 2)]
   if (usual < 12 || lagOf(target, g) != null) return null
-  return { episode: target.episode, usualMs: usual * HOUR, text: `${shortAmount(usual * HOUR)} after airing` }
+  const dueMs = target.airedAt + usual * HOUR
+  if (dueMs <= now) return null
+  return { episode: target.episode, dueMs }
 }
 
 /**
  * AnimeSchedule.net's delays, from the release index's list (scheduleDelays.js; owner 2026-11-08: "Server serves a list"): `air` 'raw'
  * (Japanese TV, for everyone), 'sub' (the official stream, for a sub viewer) or 'dub' (for a dub viewer). Of the show's rows of that
  * kind, the earliest episode whose delay is still ahead, or has no end date; shown from a week before the missed slot. Same wording
- * as the other banners: "Ep 3 · 3 months late · Thu, Dec 31", "Ep 5 subs · 7d late · Sun, Nov 8", no end date "Ep 384 · no date yet"
- * ("Ep 68 dub · on hold" for a dub). Measured 2026-11-07: it alone knew Chiikawa's TV break and Wanmei Shijie 7's.
+ * as the other banners: "Ep 3 · Thu, Dec 31 · in 53d 1h", "Ep 5 subs · Sun, Nov 8 · in 8h 30m"; a row with no end date gives no banner
+ * (owner 2026-11-08, R92: dates only). Measured 2026-11-07: it alone knew Chiikawa's TV break (no end date) and Wanmei Shijie 7's.
  * @param {{ entries?: any[], air: 'raw' | 'sub' | 'dub', now?: number }} o
  * @returns {DelayNotice | null}
  */
@@ -371,12 +326,9 @@ export function scheduledNoticeFrom ({ entries = [], air, now = Date.now() }) {
   const what = `${ep ? `Ep ${ep}` : 'Next ep'}${air === 'raw' ? '' : air === 'sub' ? ' subs' : ' dub'}`
   /** @type {'broadcast' | 'sub' | 'dub'} */
   const source = air === 'raw' ? 'broadcast' : air
-  if (!Number.isFinite(first.until)) {
-    return { indefinite: true, episode: ep, until: null, source, via: 'animeschedule', label: `${what} · ${air === 'dub' ? 'on hold' : 'no date yet'}` }
-  }
-  const until = new Date(first.until)
-  const late = Number.isFinite(first.from) ? first.until - first.from : 7 * DAY
-  return { indefinite: false, episode: ep, until, source, via: 'animeschedule', label: `${what} · ${shortAmount(late)} late · ${dayLabel(until)}` }
+  // No end date (Chiikawa on 2026-11-07): no banner, there is no date to give (owner 2026-11-08, R92).
+  if (!Number.isFinite(first.until)) return null
+  return { indefinite: false, episode: ep, until: new Date(first.until), source, via: 'animeschedule', label: dateLabel(what, first.until, now) }
 }
 
 /**
@@ -394,13 +346,9 @@ export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episod
     const broken = breakNoticeFrom({ nodes: media.airingSchedule?.nodes, nextAiringEpisode: media.nextAiringEpisode, syoboi, now })
     if (broken) return broken
   }
-  // AnimeSchedule.net's TV delay, when AniList and Syoboi showed none (Chiikawa, Wanmei Shijie 7 on 2026-11-07).
+  // AnimeSchedule.net's TV delay with a new date, when AniList and Syoboi showed none (Wanmei Shijie 7 on 2026-11-07).
   const tv = scheduledNoticeFrom({ entries: scheduled, air: 'raw', now })
   if (tv) return tv
-  if (media) {
-    const stopped = unannouncedNoticeFrom({ media, syoboi, now })
-    if (stopped) return stopped
-  }
   // Subs late: for a viewer who watches subs (a dub viewer has the dub schedule's own delays below).
   if (!dub && Array.isArray(arrivals) && arrivals.length) {
     const late = lateSubNoticeFrom({ episodes: arrivals, group, now })
@@ -412,9 +360,6 @@ export function delayNoticeFrom ({ dubLists = [], subLists = [], mediaId, episod
     if (stream) return stream
   }
   // `airingAt` sets this only from the dub schedule (anime.js, `hideSubs`).
-  if (dub && airingAtInfo?.delayedIndefinitely) {
-    return { indefinite: true, episode: Number(episode) || 0, until: null, source: 'dub', label: `${Number(episode) ? `Ep ${Number(episode)} ` : ''}dub · on hold` }
-  }
   if (mediaId == null) return null
   if (dub) {
     const fromDub = matchDelayInList(dubLists, mediaId, episode, 'dub', now)

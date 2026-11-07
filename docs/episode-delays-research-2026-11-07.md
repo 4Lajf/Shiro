@@ -312,6 +312,27 @@ lists ep 7 on 11/9.
     AniList's and Syoboi's own breaks still come first. The Seasonal page shows "Some delay dates from AnimeSchedule.net" (a link)
     while any banner uses it, as their terms require. Replayed on the 305 airing shows with the real list: every earlier banner
     unchanged, plus Chiikawa and Wanmei Shijie 7.
+25. **Dates and countdowns only** (owner 2026-11-08, checklist R92: "i would rather concrete dates on everything and not statuses like on
+    hiatues or something / also time only given in dates and counting down"). Replaces the wording of decision 20. Every poster banner is
+    the episode, a date, and a countdown while the date is ahead:
+
+    | Case | Banner |
+    |---|---|
+    | Break, AnimeSchedule TV delay | "Ep 5 · Sun, Nov 8 · in 7h 38m" |
+    | Stream or dub delay | "Ep 5 subs · Sun, Nov 8 · in 30m", "Ep 9 dub · Mon, Nov 23 · in 15d 2h" |
+    | Late subs | "Ep 5 subs · Sat, Nov 7, 14:30" (when they were due; it is past, so no countdown) |
+
+    The countdown line under a slow group shows "Episode 5 subs in 1d 13h" (the usual time) instead of "subs usually 2d after airing".
+26. **No date, no banner** (my decision on the owner's behalf, as the coordinator proposed). These now show nothing, where before they
+    showed a status: AniList's hiatus ("on hiatus"), a stop with no next date ("no date yet"), a dub suspended with no date ("on hold"),
+    and an AnimeSchedule row with no end date (Chiikawa on 2026-11-07). The countdown line's "Suspended" is gone too.
+27. **Late subs keep their banner, with the due time.** That is the one concrete date the data has: when the show's steady group
+    (or its usual wait) said they would be out, with the hour, since subs are hours late, not days.
+
+    Replayed on the 305 airing shows, sub and dub viewers, against the live AniList, Syoboi and AnimeSchedule data: master gives 14
+    banners, all 14 with a status word or a duration; this change gives 12, with 0. Chiikawa dropped (it has no date).
+    Still to do: the details window's episode list ("Suspended", "(Delayed)"), the notification card's "Delayed" chip, and anime.js's
+    "Suspended" countdown. These are stock dub-schedule screens outside the poster.
 
 ## Data and scripts (scratchpad, not in the repo)
 

@@ -70,7 +70,8 @@
 
   function formatLiveCountdown (airingAt) {
     if (!airingAt) return null
-    if (airingAt.delayedIndefinitely) return { time: 'Suspended', episode: airingAt.episode, live: false }
+    // No date to count down to: no countdown line (owner 2026-11-08, R92: dates and countdowns, never a status such as "Suspended").
+    if (airingAt.delayedIndefinitely) return null
     const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
     const episode = airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in'))
     if (airingIn > 0 && airingIn < 3600) {
@@ -92,10 +93,10 @@
       delayNotice.until.getTime() > card.airingAtInfo.time.getTime() + 3600_000) {
       airingInfo = formatLiveCountdown({ ...card.airingAtInfo, time: delayNotice.until })
     }
-    // Subs that normally take a while: "Episode 5 subs usually 2 days after airing" in place of "out for 3h" until they appear.
+    // Subs that normally take a while: "Episode 5 subs in 1d 13h" (a countdown to their usual time) in place of "out for 3h" until they appear.
     const subWait = airingInfo && !delayNotice ? resolveSubWait(media?.id, { dub: !!settings.value?.preferDubs }) : null
     if (subWait && /out for/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {
-      airingInfo = { time: subWait.text, episode: `Episode ${subWait.episode} subs usually`, live: false }
+      airingInfo = { time: countdown((subWait.dueMs - Date.now()) / 1000), episode: `Episode ${subWait.episode} subs in`, live: false }
     }
 
     if (!card.airingAtInfo) {

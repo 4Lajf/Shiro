@@ -67,8 +67,8 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
 }
 
 /**
- * The countdown line's "subs usually 2 days after airing" for a sub viewer: the show's (or the viewer's group's) usual wait when it is
- * 12 hours or more and the newest aired episode has no release yet (usualSubWaitFrom), else null.
+ * The countdown line's "Episode 5 subs in 1d 13h" for a sub viewer: when the show's (or the viewer's group's) usual wait is 12 hours or
+ * more and the newest aired episode has no release yet, the time its subs usually come (usualSubWaitFrom), else null.
  * @param {number} mediaId
  * @param {{ dub?: boolean }} [o]
  */
