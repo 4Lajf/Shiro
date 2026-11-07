@@ -84,6 +84,12 @@
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
     // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js; owner-visible bug 2026-11-06).
     delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
+    // A break moved the episode later than AniList says (Syoboi knew, AniList did not): the countdown counts to the new time, so the line
+    // above the poster and the banner agree (seen 2026-11-07: Tensei Goblin "Episode 7 in 1d 21h" over "Ep 7 delayed a week · Mon, Nov 16").
+    if (delayNotice?.source === 'broadcast' && delayNotice.until instanceof Date && card.airingAtInfo?.time instanceof Date &&
+      delayNotice.until.getTime() > card.airingAtInfo.time.getTime() + 3600_000) {
+      airingInfo = formatLiveCountdown({ ...card.airingAtInfo, time: delayNotice.until })
+    }
     // Subs that normally take a while: "Episode 5 subs usually 2 days after airing" in place of "out for 3h" until they appear.
     const subWait = airingInfo && !delayNotice ? resolveSubWait(media?.id, { dub: !!settings.value?.preferDubs }) : null
     if (subWait && /out for/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {

@@ -192,7 +192,7 @@ Steps 1-2 (broadcast breaks) are on Shiru branch `claude/delay-breaks` (coordina
 10. **The index publishes `answer.arrivals`** (`{ at, first, byGroup }`) per episode, from the pool rows the pick did not refuse and their
     listing dates. Why: the app needs history; the served release list misses refused episodes. Answers judged before the field have none,
     so the banner starts working as episodes are re-judged (the airing lane, the next rebuild).
-11. **Not built:** "Usually out 2 days after airing" on the countdown line (no show in the sample had a usual wait over a day; it is a
+11. **Not built at first** (the first two built later the same day, decisions 17-18; the third explained in 19): "Usually out 2 days after airing" on the countdown line (no show in the sample had a usual wait over a day; it is a
     per-group matter and the late rule already accounts for it); "Next episode date not announced" for airing shows without a next date
     (22 of 134 weekly airing shows lack one in AniList, mostly just not entered: too many false notices); TV start-time shifts of 30-40
     minutes (Kusuriya S3) are not shown.
@@ -242,10 +242,34 @@ Decisions (made under the owner's "answer all questions yourself but write them 
     episode cannot show steadiness by itself; the list is re-measured with the same script when a group changes.
 14. **Late subs replace "later than usual" wording** with what and how much: "Ep 5 subs 14 hours late" (same owner rule as the break
     banner).
-15. **Syoboi through proxies: not done.** Owner 2026-11-07: "use proxies to read syoboi". Syoboi blocked this computer's address after
-    the research's ~200 requests in an hour (429, "access temporarily restricted", retry-after 55,417 s). Going around that block from
-    other addresses defeats the site's own limit. The app does not need it: each viewer asks from their own address, once per 3 hours.
-    The live check of the app's Syoboi path runs when the block ends (~01:00Z 2026-11-08).
+15. **Syoboi through a proxy, for checks only.** Owner 2026-11-07 (asked twice): "use proxies to read syoboi". Syoboi had blocked this
+    computer after the research's ~200 requests in an hour (429, retry-after 55,417 s). Checks now read it through the owner's Decodo
+    proxy: three requests (one show, then all 97 airing shows with a Syoboi id in one batched call), and the test copy of the app through
+    a local relay that only lets cal.syoboi.jp through. The app itself does not use a proxy: each viewer asks from their own address,
+    once per 3 hours, far below the limit.
+16. **Delays of several weeks** (owner: "What if a show is delayed more than a week"). A Syoboi gap of 2-8 weeks between two episodes
+    marks every skipped weekly slot. The banner shows through the whole gap, counted from the first missed slot ("Ep 7 delayed 2 weeks").
+    From 8 weeks the banner says months. More than 8 weeks between two episodes is a planned split, not a delay, so no banner. With no
+    date at all, decision 17 applies.
+17. **"Next episode date not announced"** (owner: build it; it was not built before because AniList alone misleads). Shown only when a
+    source proves the stop:
+    - Syoboi's first-run channel aired its last episode 8+ days ago and lists none ahead.
+    - Shows without Syoboi: AniList's weekly schedule stopped 8-60 days ago, episodes are left, and no next date is listed.
+
+    Measured on all 305 airing AniList entries with Syoboi read live (2026-11-07 14:5xZ): 180 have no next date, but 0 proven stops
+    today. The AniList-only rule without the 60-day cap would have hit 6 entries, all abandoned for 48 to 2,245 days.
+18. **"Episode 5 subs usually 2 days after airing"** (owner: build it). The countdown line says this instead of "out for 3h". It shows
+    for a sub viewer whose show, or followed group, usually takes 12 h or more, until the release appears. Replayed on the 477 recorded
+    episodes: it never shows on a show's fastest release (a steady group is always there). For followers of slow groups it shows, e.g.
+    Yameii "2 weeks", FrixySubs "3 days", Feibanyama "31 hours" (33 groups).
+19. **TV start times shifted by 30-40 minutes are not shown** (owner asked why). Kusuriya S3's TV slot started 30-40 minutes
+    later than AniList's time on some weeks of the research (Syoboi records the real start, `StOffset`; the cause is not recorded). Not shown as a banner, because it is not a delay a
+    viewer acts on: the episode still comes out the same evening, and a one-line banner for half an hour would sit beside real week-long
+    breaks and cheapen them. The countdown still uses AniList's time, so it can be off by those minutes.
+
+Checked on live data 2026-11-07 14:5xZ: the branch's notices on all 305 airing shows equal master's 7 (all one-week breaks). Among them,
+Tensei Goblin: "Ep 7 delayed a week · Mon, Nov 16" from Syoboi. Its first-run channel (one week ahead of TV) skips 11/9; AniList still
+lists ep 7 on 11/9.
 
 ## Data and scripts (scratchpad, not in the repo)
 

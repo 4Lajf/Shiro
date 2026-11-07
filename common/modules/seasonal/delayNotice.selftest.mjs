@@ -290,6 +290,8 @@ assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40
 // The poster swaps "out for 3h" for it, for a sub viewer, on the episode it names, and not under a banner.
 assert.match(card, /resolveSubWait\(media\?\.id, \{ dub: !!settings\.value\?\.preferDubs \}\)/)
 assert.match(card, /episode: `Episode \$\{subWait\.episode\} subs usually`/)
+// A break moved later than AniList's time: the countdown counts to the banner's day (Tensei Goblin, 2026-11-07).
+assert.match(card, /airingInfo = formatLiveCountdown\(\{ \.\.\.card\.airingAtInfo, time: delayNotice\.until \}\)/)
 assert.match(read('common/modules/seasonal/delayNotice.js'), /if \(dub \|\| mediaId == null\) return null/)
 
 console.log('delayNotice.selftest: ok')
