@@ -46,17 +46,39 @@ export function lastSeenDay (value, today = new Date()) {
 }
 
 /**
+ * A stale row's hover words, from the index's `staleReason` (src/live/episode-answers.mjs staleReasonOf; stale audit 2026-11-06: every
+ * stale row then read "not in the newest Shiru answer" while all were still listed). A reason the words do not know (an older row, a
+ * build switch) keeps the older "Not seen since <day>". Same words and answers as the index's copy (anime-release-index
+ * stale-label-on-8d7b1be cd8530f), written as one test per line for this repo's lint.
+ * @param {string | null | undefined} staleReason @param {string | null | undefined} lastSeenAt @param {Date} [today]
+ */
+export function staleWhy (staleReason, lastSeenAt, today = new Date()) {
+  const day = lastSeenDay(lastSeenAt, today)
+  const said = staleSaid(String(staleReason || ''))
+  if (!said) return day ? `Not seen since ${day}` : ''
+  return day ? `Last picked ${day}. ${said}` : said
+}
+
+/** The sentence for a known `staleReason`, '' for any other. @param {string} why */
+function staleSaid (why) {
+  if (why.startsWith('still found, another copy')) return 'Still listed, but a newer check picked another copy.'
+  if (why.startsWith('still found, nothing')) return 'Still listed, but the newest check picked nothing for this episode.'
+  if (why === 'refused: no_seeders') return 'The newest check found no seeders.'
+  if (why.startsWith('refused:')) return 'The newest check turned it down.'
+  if (why.startsWith('tried, not delivered')) return 'The newest check opened it and could not confirm the episode.'
+  if (why === 'no longer found') return 'The newest check no longer finds it.'
+  return ''
+}
+
+/**
  * Why a row sits in the section: one plain sentence for the badge's tooltip, or '' when the badge already says it. What the file check left open stays in the record
  * (`uncertainties`) and out of the words (owner 2026-11-02: no internals).
  * @param {string | undefined} reason the row's `rejectReason`
  * @param {string[] | undefined} [_uncertainties] the record's `uncertainties`, not worded
- * @param {{ lastSeenAt?: string | null } | null} [row] a stale row's last sighting
+ * @param {{ lastSeenAt?: string | null, staleReason?: string | null } | null} [row] a stale row's last sighting and the index's reason
  */
 export function possiblyInaccurateWhy (reason, _uncertainties = [], row = null) {
-  if (reason === STALE_REASON) {
-    const day = lastSeenDay(row?.lastSeenAt)
-    return day ? `Not seen since ${day}` : ''
-  }
+  if (reason === STALE_REASON) return staleWhy(row?.staleReason, row?.lastSeenAt)
   if (reason === 'files_unproven' || reason === 'oversized_unproven' || reason === 'unread_delivery_unverified') return 'Its files don\'t show which episode it is.'
   // Every other badge says it all (owner 2026-11-02: no tooltip repeats its label), so it carries no sentence.
   if (reason === 'adult_tracker_unproven') return 'From an adult site, and nothing confirms the show.'
