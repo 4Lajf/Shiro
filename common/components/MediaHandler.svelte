@@ -15,6 +15,7 @@
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { malEpisode } from '@/modules/episodes.js'
   import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
+  import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
 
@@ -411,6 +412,11 @@
     }
 
     const wantHash = typeof nowPlaying.value?.fileHash === 'string' ? nowPlaying.value.fileHash : ''
+    // The episode this play is for: the release list, a feed or AutoGrab set it (torrent.js `add`); after a file plays it is
+    // that file's episode, so a later files update keeps the same file.
+    const askedEpisode = nowPlaying.value?.media?.id && Number.isFinite(nowPlaying.value?.episode)
+      ? { mediaId: nowPlaying.value.media.id, episode: Number(nowPlaying.value.episode) }
+      : null
     // One-shot pin: consume it before findPreferredPlaybackMedia so a later files republish
     // (metadata refresh, peer churn) does not keep forcing the same child forever.
     const servedPin = Array.isArray(nowPlaying.value?.servedFiles) ? nowPlaying.value.servedFiles : null
@@ -447,10 +453,21 @@
     await tick()
     // A pinned fileHash wins over episode matching — the download list's "wrong episode?"
     // path exists precisely because the parser's number can disagree with the row you clicked.
-    const file = (pinned && (result.includes(pinned) || videoFiles.includes(pinned)) && pinned) ||
-      (wantHash && result.find((f) => f.fileHash === wantHash)) ||
-      (newPlaying?.episode && (result.find(({ media }) => media.episode === newPlaying.episode) || result.find(({ media }) => media.episode === 1))) ||
-      result[0]
+    // Then the episode the viewer asked for (playbackPick.js); a pack without it is said, not swapped for another episode.
+    const { file, missing } = pickPlaybackFile({
+      result,
+      videoFiles,
+      pinned,
+      wantHash,
+      asked: targetFile ? null : askedEpisode,
+      guessEpisode: newPlaying?.episode || null
+    })
+    if (missing != null) {
+      const notice = missingEpisodeNotice(missing)
+      toast.warning(notice.title, { id: `episode-missing-${askedEpisode?.mediaId}-${missing}`, description: notice.description, duration: 30000 })
+      debug(`Asked episode ${missing} is not in this release; nothing played`, fileListToDebug(result))
+      return
+    }
     if (!file) throw new Error('No playable files were detected in this torrent. Choose another release.')
     playFile(file || 0)
     await handleMedia(file?.media, newPlaying)
