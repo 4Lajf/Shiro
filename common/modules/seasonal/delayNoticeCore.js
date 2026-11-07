@@ -247,8 +247,15 @@ export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now
   if (!target?.arrivals?.at) return null
   const judgedAt = Date.parse(target.arrivals.at)
   const lagOf = (e, g) => { const t = g ? e.arrivals?.byGroup?.[g] : e.arrivals?.first; return t ? (Date.parse(t) - e.airedAt) / HOUR : null }
-  const late = (dueMs, via) => ({ indefinite: false, episode: target.episode, until: null, source: /** @type {'sub'} */ ('sub'), via,
-    label: `Ep ${target.episode} subs ${lateAmount(now - dueMs)} late` })
+  /** @type {(dueMs: number, via: string) => DelayNotice} */
+  const late = (dueMs, via) => ({
+    indefinite: false,
+    episode: target.episode,
+    until: null,
+    source: 'sub',
+    via,
+    label: `Ep ${target.episode} subs ${lateAmount(now - dueMs)} late`
+  })
 
   const prev = aired.find((e) => e.episode === target.episode - 1)
   const steady = Object.entries(prev?.arrivals?.byGroup || {})

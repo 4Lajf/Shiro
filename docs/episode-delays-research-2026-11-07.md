@@ -197,8 +197,59 @@ Steps 1-2 (broadcast breaks) are on Shiru branch `claude/delay-breaks` (coordina
     (22 of 134 weekly airing shows lack one in AniList, mostly just not entered: too many false notices); TV start-time shifts of 30-40
     minutes (Kusuriya S3) are not shown.
 
+## 5. Groups that rip streams on a steady clock (owner 2026-11-07, later the same day)
+
+Owner: "groups that rip streaming like erai-raws, subsplease, asw … find every group and does it release episodes consistently pointing
+to the presence of an automated scripts - then you can approximate the delay between the japan/streaming release and the subs appearing".
+
+Measured on the same 477 recorded episodes (Anime Tosho upload times, last six aired episodes of 90 weekly airing shows; groups with 10+
+episodes). "Steady" = for a show where the group has 3+ episodes, its time after broadcast varies by under an hour week to week.
+
+| Group | Episodes | Shows | Median after broadcast | 90th percentile | Steady shows | Typical drift | Verdict |
+|---|---|---|---|---|---|---|---|
+| ToonsHub | 247 | 49 | 0.6 h | 1.6 h | 45 of 48 | 1 min | automated |
+| SubsPlease | 171 | 34 | 1.0 h | 1.9 h | 33 of 34 | 1 min | automated |
+| AnoZu | 173 | 34 | 1.1 h | 1.9 h | 33 of 34 | 2 min | automated |
+| Erai-raws | 222 | 45 | 1.0 h | 3.6 h | 32 of 43 | 2 min | automated |
+| ASW | 171 | 34 | 1.9 h | 3.3 h | 33 of 34 | 10 min | automated (re-encodes SubsPlease) |
+| Gecko | 33 | 7 | 1.8 h | 13.9 h | 5 of 6 | 16 min | automated (Chinese streams) |
+| VARYG | 173 | 45 | 1.1 h | 3.5 h | 24 of 35 | 20 min | mostly; left out (under 70%) |
+| Onalrie | 215 | 44 | 2.0 h | 8.1 h | 27 of 42 | 46 min | left out |
+| Judas, DKB | 151, 134 | 30, 26 | 2.5 h, 4.1 h | ~10 h | 9 of 29, 9 of 26 | ~2 h | re-encoders, wander by hours |
+| Yameii | 60 | 16 | 14.0 days | 14.1 days | 6 of 14 | 73 min | steady, but two weeks late by design |
+| FrixySubs, Feibanyama, Anime Time, TSPlease, Unfucked, Doomdos | 18-81 | 4-20 | 1.7 h to 6 days | days | 0-4 | days | human fansubs |
+
+What it gives: a steady group's time on the previous episode is that show's stream time, so one earlier episode is enough to know when
+the subs are due (the old rule needed three). Built on Shiru `claude/late-subs-groups` (on master f3dda70b): late = nothing at all 6 h
+after that time (the viewer's own group when it is one of the steady ones); a stream that ran ahead of TV once (Tokyo Revengers ep 1,
+9.5 h early) does not move the due time before broadcast; shows without a steady group keep the old rule (decision 9). Banner: "Ep 5 subs
+14 hours late" (hours up to two days, then days or weeks).
+
+Replayed with the app's own code on the 477 episodes, checked 6 h, 12 h, 1 day, 2 days and 7 days after each broadcast: 0 banners in
+2,385 looks. With each episode's releases removed, it fires on all 201 episodes it can judge (a steady group on the previous episode),
+from 12 h on. The two real late cases of section 2 stay out of reach: Spare Me S3 ep 3's previous episode itself came 304 h late (no
+stream time known), and Magical Explorer ep 1 has no earlier episode.
+
+Episode 1: SubsPlease publishes its weekly release schedule (`subsplease.org/api/?f=schedule&tz=UTC`, public; 56 shows on 2026-11-07,
+Magical Explorer listed Saturday 16:30). It would tell when an episode 1 is due, but its titles are SubsPlease's own: 31 of 56 match an
+AniList title exactly. Not built (decision 12).
+
+Decisions (made under the owner's "answer all questions yourself but write them down"):
+
+12. **Episode 1 from the SubsPlease schedule: not built now.** Why: a wrong title match shows a false banner on another show, and only 31
+    of 56 match exactly. Revisit with a title map from the index's own SubsPlease releases (their file names carry SubsPlease's title).
+13. **Steady groups are a fixed list in the app** (`STEADY_GROUPS`), from this measurement, not learned per viewer. Why: one earlier
+    episode cannot show steadiness by itself; the list is re-measured with the same script when a group changes.
+14. **Late subs replace "later than usual" wording** with what and how much: "Ep 5 subs 14 hours late" (same owner rule as the break
+    banner).
+15. **Syoboi through proxies: not done.** Owner 2026-11-07: "use proxies to read syoboi". Syoboi blocked this computer's address after
+    the research's ~200 requests in an hour (429, "access temporarily restricted", retry-after 55,417 s). Going around that block from
+    other addresses defeats the site's own limit. The app does not need it: each viewer asks from their own address, once per 3 hours.
+    The live check of the app's Syoboi path runs when the block ends (~01:00Z 2026-11-08).
+
 ## Data and scripts (scratchpad, not in the repo)
 
 `C:\Users\4Lajf\AppData\Local\Temp\claude\15a944abc7addd15\a9614c15-69d8-4e49-9e03-09f365efbd23\scratchpad\`: `anilist_gaps.py` +
 `gap_report.py` (AniList breaks), `syoboi_vs_anilist.py`, `syoboi_title.py` (Syoboi), `at_lag.py` + `at_report.py` (sub lag),
-`index_lag.py` + `lag_report.py` (release-index attempt), `data/` (raw answers).
+`index_lag.py` + `lag_report.py` (release-index attempt), `group_lag.py` + `group_replay2.py` (steady groups), `late_replay2.mjs` +
+`late_fault.mjs` (the app rule replayed), `data/` (raw answers).
