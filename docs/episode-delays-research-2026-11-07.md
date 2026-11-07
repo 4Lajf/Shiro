@@ -323,14 +323,23 @@ lists ep 7 on 11/9.
     | Late subs | "Ep 5 subs · Sat, Nov 7, 14:30" (when they were due; it is past, so no countdown) |
 
     The countdown line under a slow group shows "Episode 5 subs in 1d 13h" (the usual time) instead of "subs usually 2d after airing".
-26. **No date, no banner** (my decision on the owner's behalf, as the coordinator proposed). These now show nothing, where before they
-    showed a status: AniList's hiatus ("on hiatus"), a stop with no next date ("no date yet"), a dub suspended with no date ("on hold"),
-    and an AnimeSchedule row with no end date (Chiikawa on 2026-11-07). The countdown line's "Suspended" is gone too.
-27. **Late subs keep their banner, with the due time.** That is the one concrete date the data has: when the show's steady group
+26. **No new date: the date it was due** (owner correction 2026-11-08 ~00:1xZ: "actually still show banner to not make user miunderstand
+    that episode iwll come"; it replaces the no-banner proposal). With no future date the banner still shows, with the one concrete
+    date there is, the date the episode was due:
+    - Stopped show or AniList hiatus: the last episode's date plus a week ("Ep 7 · due Fri, Nov 13").
+    - AnimeSchedule row with no end date: the delay's start (Chiikawa "Ep 383 · due Mon, Oct 5").
+    - Dub with no new date: its delay start or episode date ("Ep 3 dub · due Fri, Oct 30").
+
+    "due" + a date is a date, not a status word. A past date gets no countdown (nothing to count down to). Only a show with no air time
+    at all, or a dub with no date anywhere, still has no banner. The countdown line's "Suspended" stays removed: the banner says it.
+27. **Late subs: "Ep 5 subs · due Wed, Nov 4, 2:30 PM".** That is the one concrete date the data has: when the show's steady group
     (or its usual wait) said they would be out, with the hour, since subs are hours late, not days.
 
-    Replayed on the 305 airing shows, sub and dub viewers, against the live AniList, Syoboi and AnimeSchedule data: master gives 14
-    banners, all 14 with a status word or a duration; this change gives 12, with 0. Chiikawa dropped (it has no date).
+    Replayed on the 305 airing shows, sub and dub viewers, against the live AniList, Syoboi and AnimeSchedule data, plus a real show
+    marked as on hiatus and a real show with its newest subs missing (no live example that day): master gives 17 banners, all 17 with
+    a status word or a duration; this change gives 17, with 0. The owner's four cases all show: Chiikawa "Ep 383 · due Mon, Oct 5",
+    Wanmei Shijie 7 "Ep 3 · Thu, Dec 31 · in 53d 0h", hiatus "Ep 7 · due Fri, Nov 13", late subs "Ep 5 subs · due Wed, Nov 4, 2:30 PM".
+    The UI Kit's Seasonal scene has a "Delay cases" state with these four through the real poster.
     Still to do: the details window's episode list ("Suspended", "(Delayed)"), the notification card's "Delayed" chip, and anime.js's
     "Suspended" countdown. These are stock dub-schedule screens outside the poster.
 
