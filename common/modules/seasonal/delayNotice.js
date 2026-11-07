@@ -1,13 +1,14 @@
 /**
  * Delay notices for seasonal posters.
  *
- * Data source: Shiru’s AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`, from RockinChaos/AniSchedule). Only the
- * English-dub schedule carries delay fields (`delayedFrom`, `delayedUntil`, `delayedIndefinitely`, from AnimeSchedule.net); the sub
- * schedule is AniList's, which has none (a delayed sub just moves `airingAt`). The decision is in delayNoticeCore.js: a dub delay is
- * shown only to a viewer who prefers dubs.
+ * Data sources: Shiru’s AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`, from RockinChaos/AniSchedule) for dub delays, the
+ * AniList entry's air times for broadcast breaks, and Syoboi Calendar (syoboi.js) for the breaks AniList missed. Only the English-dub
+ * schedule carries delay fields (`delayedFrom`, `delayedUntil`, `delayedIndefinitely`, from AnimeSchedule.net). The decision is in
+ * delayNoticeCore.js: a broadcast break shows to everyone, a dub delay only to a viewer who prefers dubs.
  */
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import { delayNoticeFrom } from './delayNoticeCore.js'
+import { syoboiByMedia } from './syoboi.js'
 
 /** @typedef {import('./delayNoticeCore.js').DelayNotice} DelayNotice */
 
@@ -15,10 +16,10 @@ import { delayNoticeFrom } from './delayNoticeCore.js'
  * @param {number} mediaId
  * @param {number} [episode]
  * @param {{ delayedIndefinitely?: boolean } | null} [airingAtInfo]
- * @param {{ dub?: boolean }} [o] `dub`: the viewer prefers dubs (`settings.preferDubs`)
+ * @param {{ dub?: boolean, media?: any }} [o] `dub`: the viewer prefers dubs (`settings.preferDubs`); `media`: the AniList entry
  * @returns {DelayNotice | null}
  */
-export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub = false } = {}) {
+export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub = false, media = null } = {}) {
   const dubLists = animeSchedule.dubAiring?.value
   const subLists = animeSchedule.subAiring?.value
   return delayNoticeFrom({
@@ -27,6 +28,8 @@ export function resolveDelayNotice (mediaId, episode, airingAtInfo = null, { dub
     mediaId,
     episode,
     airingAtInfo,
-    dub
+    dub,
+    media,
+    syoboi: mediaId != null ? syoboiByMedia.value?.[mediaId] ?? null : null
   })
 }

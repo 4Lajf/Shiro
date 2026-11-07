@@ -3,7 +3,7 @@
 // delay fields, when present, show to everyone.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { delayNoticeFrom, matchDelayInList } from './delayNoticeCore.js'
+import { delayNoticeFrom, matchDelayInList, breakNoticeFrom, syoboiBreaks } from './delayNoticeCore.js'
 
 const NOW = Date.parse('2026-11-06T12:00:00Z')
 const entry = (id, ep, extra) => ({ media: { media: { id } }, episodeNumber: ep, ...extra })
@@ -33,8 +33,141 @@ const subDelayed = [entry(300, 1, { delayedFrom: '2026-11-05T00:00:00Z', delayed
 assert.equal(delayNoticeFrom({ subLists: subDelayed, mediaId: 300, episode: 1, now: NOW }).source, 'sub')
 assert.equal(matchDelayInList(subDelayed, 300, 1, 'sub', NOW).source, 'sub')
 
-// The poster passes the viewer's dub preference.
+// Broadcast breaks, for every viewer (measured 2026-11-07, docs/episode-delays-research-2026-11-07.md). AniList times are unix seconds.
+const s = (iso) => Date.parse(iso) / 1000
+const weeklyNodes = (first, eps, skipAfter = null) => {
+  const out = []
+  let at = Date.parse(first)
+  for (let ep = 1; ep <= eps; ep++) {
+    out.push({ episode: ep, airingAt: at / 1000 })
+    at += (ep === skipAfter ? 14 : 7) * 86400000
+  }
+  return out
+}
+const NOV7 = Date.parse('2026-11-07T01:45:00Z')
+// Ao no Hako Season 2: ep 4 on 10/25 07:30Z, ep 5 moved to 11/08 (Syoboi: "!11/1は放送休止"). A sub viewer sees it.
+const aoNoHako = { airingSchedule: { nodes: weeklyNodes('2026-10-04T07:30:00Z', 8, 4) }, nextAiringEpisode: { episode: 5, airingAt: s('2026-11-08T07:30:00Z') } }
+const ao = delayNoticeFrom({ media: aoNoHako, mediaId: 189123, episode: 5, now: NOV7 })
+assert.equal(ao.source, 'broadcast')
+assert.equal(ao.via, 'anilist')
+assert.equal(ao.episode, 5)
+assert.equal(ao.until.toISOString(), '2026-11-08T07:30:00.000Z')
+// What is late, by how much, and the new day (owner rule via the coordinator 2026-11-07: plainly what is late and by how much).
+assert.match(ao.label, /^Ep 5 delayed a week · /)
+assert.equal(ao.label, `Ep 5 delayed a week · ${ao.until.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`)
+// The week before the skipped slot it already shows (6 h after ep 4 aired), and not once ep 5 aired.
+assert.equal(breakNoticeFrom({ nodes: aoNoHako.airingSchedule.nodes, now: Date.parse('2026-10-25T14:00:00Z') })?.episode, 5)
+assert.equal(breakNoticeFrom({ nodes: aoNoHako.airingSchedule.nodes, now: Date.parse('2026-10-25T09:00:00Z') }), null, 'not in the 6 h after ep 4')
+assert.equal(breakNoticeFrom({ nodes: aoNoHako.airingSchedule.nodes, now: Date.parse('2026-11-08T08:00:00Z') }), null)
+// A weekly show on schedule: nothing. A show that is not weekly (daily shorts): nothing.
+assert.equal(breakNoticeFrom({ nodes: weeklyNodes('2026-10-04T07:30:00Z', 8), now: NOV7 }), null)
+assert.equal(breakNoticeFrom({ nodes: [1, 2, 3, 4, 5].map((ep) => ({ episode: ep, airingAt: s('2026-11-01T00:00:00Z') + ep * 86400 * (ep === 4 ? 9 : 1) })), now: NOV7 }), null)
+// The break beats a dub delay for a dub viewer too: the dub follows the broadcast.
+assert.equal(delayNoticeFrom({ media: aoNoHako, dubLists: [entry(189123, 5, { delayedFrom: '2026-11-01T08:00:00Z', delayedUntil: '2026-11-08T08:00:00Z' })], mediaId: 189123, episode: 5, dub: true, now: NOV7 }).source, 'broadcast')
+
+// Pop Pap Polters: AniList still lists ep 5 on 11/01 10:00 JST, Syoboi's first-run channel (TV Asahi, ChID 6) says no broadcast on
+// 11/1 and ep 5 airs 11/08; another channel's own break (11/8 on ChID 240) is not this show's first run.
+const jstMs = (d) => Date.parse(`${d}+09:00`)
+const popPapNodes = weeklyNodes('2026-10-04T01:00:00Z', 9)
+const popPapSyoboi = [
+  ...[['2026-10-04T10:00:00', 1], ['2026-10-11T10:00:00', 2], ['2026-10-18T10:00:00', 3]].map(([d, c]) => ({ chId: 6, st: jstMs(d), count: c, comment: '' })),
+  { chId: 6, st: jstMs('2026-10-25T10:00:00'), count: 4, comment: '!11/1は放送休止' },
+  ...[['2026-11-08T10:00:00', 5], ['2026-11-15T10:00:00', 6]].map(([d, c]) => ({ chId: 6, st: jstMs(d), count: c, comment: '' })),
+  ...[['2026-10-11T08:35:00', 1], ['2026-10-18T08:35:00', 2], ['2026-10-25T08:35:00', 3]].map(([d, c]) => ({ chId: 240, st: jstMs(d), count: c, comment: '' })),
+  { chId: 240, st: jstMs('2026-11-01T08:35:00'), count: 4, comment: '!11/8は放送休止' }
+]
+assert.equal(breakNoticeFrom({ nodes: popPapNodes, now: NOV7 }), null, 'AniList alone does not see it')
+const pp = breakNoticeFrom({ nodes: popPapNodes, syoboi: popPapSyoboi, now: NOV7 })
+assert.equal(pp.via, 'syoboi')
+assert.equal(pp.episode, 5)
+assert.match(pp.label, /^Ep 5 delayed a week · /)
+assert.equal(pp.until.getTime(), jstMs('2026-11-08T10:00:00'))
+assert.deepEqual([...syoboiBreaks(popPapSyoboi).days], ['11/1'], 'only the first-run channel\'s breaks')
+// "!11/1、11/8は放送休止" names two days; a recap in the weekly slot (no episode number) is a break day too.
+assert.deepEqual([...syoboiBreaks([{ chId: 1, st: jstMs('2026-10-25T10:00:00'), count: 4, comment: '!11/1、11/8は放送休止' }]).days], ['11/1', '11/8'])
+assert.deepEqual([...syoboiBreaks([
+  { chId: 1, st: jstMs('2026-10-26T23:00:00'), count: 4 }, { chId: 1, st: jstMs('2026-11-02T23:00:00'), count: null, comment: 'https://x.com/x' },
+  { chId: 1, st: jstMs('2026-11-09T23:00:00'), count: 5 }
+]).days], ['11/2'])
+// A special beside a normal week is no break (Odekake Kozame S2: an unnumbered programme 11/07, #90 11/01, #91 11/08), nor is a comment's
+// day on which the episode still airs.
+assert.equal(syoboiBreaks([
+  { chId: 1, st: jstMs('2026-11-01T07:05:00'), count: 90 }, { chId: 1, st: jstMs('2026-11-07T07:00:00'), count: null },
+  { chId: 1, st: jstMs('2026-11-08T07:05:00'), count: 91 }
+]).days.size, 0)
+assert.equal(syoboiBreaks([
+  { chId: 1, st: jstMs('2026-10-31T23:00:00'), count: 18, comment: '!11/7は放送休止' }, { chId: 1, st: jstMs('2026-11-07T23:00:00'), count: 19 }
+]).days.size, 0)
+// Tensei Goblin (2026-11-07): Syoboi #6 11/02, #7 11/16; AniList still says ep 7 on 11/09.
+const goblinNodes = weeklyNodes('2026-09-28T13:00:00Z', 9)
+const goblinSyoboi = [4, 5, 6].map((c, i) => ({ chId: 6, st: jstMs(`2026-10-${19 + 7 * i}T22:30:00`.replace('10-33', '11-02')), count: c, comment: '' }))
+  .concat([{ chId: 6, st: jstMs('2026-11-16T22:30:00'), count: 7, comment: '' }])
+const gb = breakNoticeFrom({ nodes: goblinNodes, syoboi: goblinSyoboi, now: NOV7 })
+assert.equal(gb.episode, 7)
+assert.match(gb.label, /^Ep 7 delayed a week · /)
+assert.equal(gb.until.getTime(), jstMs('2026-11-16T22:30:00'))
+
+// Detective Conan (2026-11-07): NTV (ChID 4) airs #1218 10/31 and #1219 11/07 18:00; ABEMA's catch-up channel (ChID 281) lists more
+// numbered programmes, two weeks later, and says "11/7は放送休止" for itself. The first-run channel is NTV: no break.
+const conanSyoboi = [
+  { chId: 4, st: jstMs('2026-10-31T18:00:00'), count: 1218, comment: '' }, { chId: 4, st: jstMs('2026-11-07T18:00:00'), count: 1219, comment: '' },
+  { chId: 4, st: jstMs('2026-11-14T18:00:00'), count: 1220, comment: '' },
+  { chId: 281, st: jstMs('2026-10-24T22:30:00'), count: 1216, comment: '' }, { chId: 281, st: jstMs('2026-10-31T22:30:00'), count: 1217, comment: '!11/7は放送休止' },
+  { chId: 281, st: jstMs('2026-11-14T22:30:00'), count: 1218, comment: '' }, { chId: 281, st: jstMs('2026-11-21T22:30:00'), count: 1219, comment: '' },
+  { chId: 281, st: jstMs('2026-11-07T15:55:00'), count: 219, comment: '' }, { chId: 281, st: jstMs('2026-11-14T18:30:00'), count: 303, comment: '' }
+]
+const conanNodes = weeklyNodes('2025-06-07T09:00:00Z', 25).map((n) => ({ ...n, episode: n.episode + 1066 }))
+assert.equal(breakNoticeFrom({ nodes: conanNodes, nextAiringEpisode: { episode: 1219, airingAt: s('2026-11-07T09:00:00Z') }, syoboi: conanSyoboi, now: Date.parse('2026-11-07T08:56:00Z') }), null)
+assert.equal(syoboiBreaks(conanSyoboi).days.size, 0)
+// Koupen-chan (2026-11-07): AniList returns only its oldest 25 air times (eps 53-77) and says ep 84 on 11/08; Syoboi: no broadcast
+// 11/1 on TV Asahi, the next episode 11/08. No episode number is known for sure, so the banner names the day only.
+const koupenNodes = weeklyNodes('2025-05-11T23:00:00Z', 25).map((n) => ({ ...n, episode: n.episode + 52 }))
+const koupenSyoboi = [
+  { chId: 6, st: jstMs('2026-10-18T08:00:00'), count: 81, comment: '' }, { chId: 6, st: jstMs('2026-10-25T08:00:00'), count: 82, comment: '!11/1は放送休止' },
+  { chId: 6, st: jstMs('2026-11-08T08:00:00'), count: 83, comment: '' }, { chId: 6, st: jstMs('2026-11-15T08:00:00'), count: 84, comment: '' },
+  { chId: 240, st: jstMs('2026-10-25T08:30:00'), count: 82, comment: '!11/1は放送休止' }, { chId: 240, st: jstMs('2026-11-08T08:30:00'), count: 83, comment: '' }
+]
+const kp = breakNoticeFrom({ nodes: koupenNodes, nextAiringEpisode: { episode: 84, airingAt: s('2026-11-07T23:00:00Z') }, syoboi: koupenSyoboi, now: Date.parse('2026-11-07T08:56:00Z') })
+assert.equal(kp.via, 'syoboi')
+assert.equal(kp.episode, 0)
+assert.equal(kp.until.getTime(), jstMs('2026-11-08T08:00:00'))
+assert.match(kp.label, /^Next episode delayed a week · /)
+// Once the next episode aired, nothing.
+assert.equal(breakNoticeFrom({ nodes: koupenNodes, syoboi: koupenSyoboi, now: jstMs('2026-11-08T09:00:00') }), null)
+
+// The poster passes the viewer's dub preference, the AniList entry and the show's Syoboi programmes.
 const card = fs.readFileSync(new URL('../../routes/seasonal/components/MissedPosterCard.svelte', import.meta.url), 'utf8')
-assert.match(card, /resolveDelayNotice\(media\?\.id, card\?\.nextEpisode, card\.airingAtInfo, \{ dub: !!settings\.value\?\.preferDubs \}\)/)
+assert.match(card, /resolveDelayNotice\(media\?\.id, card\?\.nextEpisode, card\.airingAtInfo, \{ dub: !!settings\.value\?\.preferDubs, media \}\)/)
+
+// Syoboi's ProgLookup XML (shape of TID 8075, 2026-11-07) and the request url, in Japan time.
+const { delayAmount } = await import('./delayNoticeCore.js')
+assert.deepEqual([7, 14, 1, 3, 10].map((d) => delayAmount(d * 86400000)), ['a week', '2 weeks', 'a day', '3 days', '10 days'])
+const { parseSyoboiPrograms, syoboiProgramsUrl } = await import('./syoboiPrograms.js')
+const xml = '<?xml version="1.0" encoding="UTF-8"?><ProgLookupResponse><ProgItems>' +
+  '<ProgItem id="1"><TID>8075</TID><StTime>2026-10-25 10:00:00</StTime><Count>4</Count><ChID>6</ChID><ProgComment>!11/1は放送休止</ProgComment><Deleted>0</Deleted></ProgItem>' +
+  '<ProgItem id="2"><TID>8075</TID><StTime>2026-11-01 10:00:00</StTime><Count></Count><ChID>178</ChID><ProgComment>a &amp; b</ProgComment><Deleted>0</Deleted></ProgItem>' +
+  '<ProgItem id="3"><TID>8075</TID><StTime>2026-11-08 10:00:00</StTime><Count>5</Count><ChID>6</ChID><ProgComment></ProgComment><Deleted>1</Deleted></ProgItem>' +
+  '</ProgItems><Result><Code>200</Code><Message></Message></Result></ProgLookupResponse>'
+const progs = parseSyoboiPrograms(xml)
+assert.equal(progs.length, 2, 'a deleted programme is left out')
+assert.deepEqual(progs[0], { tid: 8075, chId: 6, st: Date.parse('2026-10-25T01:00:00Z'), count: 4, comment: '!11/1は放送休止' })
+assert.equal(progs[1].count, null)
+assert.equal(progs[1].comment, 'a & b')
+assert.equal(parseSyoboiPrograms('<html>busy</html>'), null)
+assert.equal(syoboiProgramsUrl([8075, '7442', 8075, 'x'], Date.parse('2026-10-31T00:00:00Z'), Date.parse('2026-11-21T00:00:00Z')),
+  'https://cal.syoboi.jp/db.php?Command=ProgLookup&TID=7442,8075&Range=20261031_090000-20261121_090000')
+assert.equal(syoboiProgramsUrl([], 0, 1), null)
+// The main process reads it (no CORS in the renderer); the web build has none; the poster asks for its show's programmes.
+const root = new URL('../../../', import.meta.url)
+const read = (p) => fs.readFileSync(new URL(p, root), 'utf8')
+assert.match(read('electron/src/main/util.js'), /ipcMain\.handle\('common:syoboiPrograms'/)
+// Syoboi blocks an address for hours when asked too often: its retry-after is honoured, a failure waits 30 minutes, the window starts on the hour.
+assert.match(read('electron/src/main/util.js'), /if \(Date\.now\(\) < syoboiBlockedUntil\) return null/)
+assert.match(read('common/modules/seasonal/syoboi.js'), /const now = Math\.floor\(Date\.now\(\) \/ HOUR\) \* HOUR/)
+assert.match(read('common/modules/seasonal/syoboi.js'), /asked\.set\(id, Date\.now\(\) - REFRESH \+ 30 \* 60 \* 1000\)/)
+assert.match(read('electron/src/preload/preload.js'), /syoboiPrograms: \(tids, fromMs, toMs\) => ipcRenderer\.invoke\('common:syoboiPrograms', tids, fromMs, toMs\)/)
+assert.match(read('common/modules/bridge.js'), /syoboiPrograms: async \(\) => null/)
+assert.match(card, /requestSyoboi\(media\)/)
+assert.match(read('common/modules/seasonal/delayNotice.js'), /syoboi: mediaId != null \? syoboiByMedia\.value\?\.\[mediaId\]/)
 
 console.log('delayNotice.selftest: ok')

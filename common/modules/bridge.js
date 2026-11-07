@@ -61,6 +61,8 @@ const commonDefaults = {
   malTrailers: async () => [],
   /** MyAnimeList's own episode page in Jikan's shape (`malEpisodePage.js`, read by the main process); none without one. */
   malEpisodes: async () => null,
+  /** Syoboi Calendar's programmes for some titles (`syoboiPrograms.js`, read by the main process); none without one. */
+  syoboiPrograms: async () => null,
   pickFile: noopAsyncString,
   pickFolder: noopAsyncString,
   listVideoFiles: async () => ({ files: [], errors: [] }),
