@@ -414,6 +414,13 @@
    * to the ladder. Sections change only with a new request, so a row acted on stays in its tab.
    */
   let tab = 'main'
+  /** The tabs in the "More" menu: the ones their own row has no room for (tabsRow.js `tabsoverflow`). @type {string[]} */
+  let hiddenTabs = []
+  $: moreItems = sectionTabs.filter((t) => hiddenTabs.includes(t.id)).map((t) => ({
+    label: `${t.label} ${t.count}`,
+    close: true,
+    onSelect: () => selectTab(t.id, null)
+  }))
   // Every row once (the server's Raw list); its columns sort here, on the viewer's click.
   $: rawRows = queryResults?.rawResults || []
   $: sectionTabs = [
@@ -960,7 +967,7 @@
         data-option='search'
         placeholder='Filter, or paste a magnet link' bind:value={searchText} />
     </div>
-    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10' use:tabsRow>
+    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
         <div class='d-flex align-items-center mr-5'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
@@ -980,14 +987,22 @@
         </div>
       </div>
       <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"); when they
-           don't fit there they take the second toolbar row and wrap in it, all of them visible (tabsRow.js). -->
+           don't fit there they take the second toolbar row, and the ones that don't fit that row go into "More" (tabsRow.js). -->
       {#if sectionTabs.length > 1}
         <div class='section-tabs d-flex flex-nowrap align-items-center' role='tablist'>
           {#each sectionTabs as t (t.id)}
-            <button type='button' role='tab' aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} on:click={(e) => selectTab(t.id, e)}>
+            <button type='button' role='tab' data-tab={t.id} aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} class:tab-overflowed={hiddenTabs.includes(t.id)} tabindex={hiddenTabs.includes(t.id) ? -1 : 0} aria-hidden={hiddenTabs.includes(t.id) || undefined} on:click={(e) => selectTab(t.id, e)}>
               {t.label}<span class='tab-count'>{t.count}</span>
             </button>
           {/each}
+          <!-- Always rendered so it can be measured; shown only while some tabs are in it. -->
+          <div class='tab-more' class:tab-overflowed={!moreItems.length}>
+            <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
+              <button type='button' class='form-control control pointer text-nowrap section-tab bg-dark-very-light' tabindex={moreItems.length ? 0 : -1}>
+                More<ChevronDown size='1.6rem' />
+              </button>
+            </NestedDropdown>
+          </div>
         </div>
       {/if}
       <div class='toolbar-right d-flex align-items-center flex-shrink-0 ml-auto'>
@@ -1326,6 +1341,7 @@
   /* Between the left and right controls while they fit (tabsRow.js measures); otherwise the second toolbar row, wrapping there.
      Never scrolled or clipped: every tab stays visible (owner 2026-11-02, UI main 2026-11-05). */
   .section-tabs {
+    position: relative;
     gap: 0.4rem;
     flex: 1 1 0;
     min-width: 0;
@@ -1349,6 +1365,12 @@
   .section-tab.active {
     background: var(--gray-color-light);
     color: #fff;
+  }
+  /* In the "More" menu: out of the flow and unseen, but still measured (tabsRow.js reads every tab's width). */
+  .section-tabs :global(.tab-overflowed) {
+    position: absolute !important;
+    visibility: hidden;
+    pointer-events: none;
   }
   .tab-count {
     font-size: 1.15rem;

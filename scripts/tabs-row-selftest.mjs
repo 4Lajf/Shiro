@@ -4,7 +4,7 @@
 // Run: node --experimental-default-type=module scripts/tabs-row-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tabsFitInline } from '../common/modules/lib/tabsRow.js'
+import { tabsFitInline, tabsThatFit } from '../common/modules/lib/tabsRow.js'
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 let passed = 0
@@ -28,12 +28,39 @@ try {
 
   ok('the modal measures its own toolbar, and the tab row neither scrolls sideways nor hides its scrollbar any more', () => {
     const modal = source('common/modals/torrent/components/TorrentResults.svelte')
-    assert.match(modal, /<div class='toolbar-row [^']*' use:tabsRow>/)
+    assert.match(modal, /<div class='toolbar-row [^']*' use:tabsRow on:tabsoverflow=/)
     assert.match(modal, /<div class='toolbar-left /)
     assert.match(modal, /<div class='toolbar-right /)
     const css = modal.slice(modal.indexOf('.section-tabs {'), modal.indexOf('.section-tab {'))
     assert.doesNotMatch(css, /overflow-x:\s*auto|scrollbar-width:\s*none|::-webkit-scrollbar/)
     assert.match(css, /\.section-tabs:global\(\.own-row\) \{[^}]*flex: 1 1 100%;[^}]*flex-wrap: wrap !important;/)
+  })
+
+  ok('live 2026-11-07, seven tabs on their own 479 px row (a 520 px window): they took two lines, a third toolbar row; now the rest go into More', () => {
+    // Widths read in the app (CSS px): Recommended, Usenet, Private trackers, Other language, Possibly inaccurate, Unseeded, Raw list.
+    const tabWidths = [108, 62, 120, 110, 128, 86, 70]
+    const gap = 3.07
+    assert.deepEqual(tabsThatFit({ rowWidth: 873, tabWidths, gap }), [0, 1, 2, 3, 4, 5, 6], 'a wide list keeps all seven on the row')
+    const kept = tabsThatFit({ rowWidth: 479, tabWidths, gap, moreWidth: 64 })
+    assert.deepEqual(kept, [0, 1, 2, 3])
+    const used = kept.reduce((sum, i) => sum + tabWidths[i], 0) + gap * kept.length + 64
+    assert.ok(used <= 479, `kept tabs and More fit one line (${used})`)
+  })
+
+  ok('the selected tab never goes into More: it takes the last kept place', () => {
+    const tabWidths = [108, 62, 120, 110, 128, 86, 70]
+    assert.deepEqual(tabsThatFit({ rowWidth: 479, tabWidths, gap: 3.07, moreWidth: 64, active: 6 }), [0, 1, 2, 6])
+    assert.deepEqual(tabsThatFit({ rowWidth: 359, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [0, 4])
+    assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [4], 'at least the selected tab stays')
+    assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64 }), [0], 'at least one tab stays')
+  })
+
+  ok('the modal renders More from the action\'s list, measured but unseen while empty', () => {
+    const modal = source('common/modals/torrent/components/TorrentResults.svelte')
+    assert.match(modal, /data-tab=\{t\.id\}/)
+    assert.match(modal, /class:tab-overflowed=\{hiddenTabs\.includes\(t\.id\)\}/)
+    assert.match(modal, /<div class='tab-more' class:tab-overflowed=\{!moreItems\.length\}>/)
+    assert.match(modal, /\.section-tabs :global\(\.tab-overflowed\) \{[^}]*position: absolute !important;[^}]*visibility: hidden;/)
   })
 
   console.log(`tabs-row-selftest: ${passed} passed`)
