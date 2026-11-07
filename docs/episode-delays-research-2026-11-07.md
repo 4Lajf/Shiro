@@ -1,0 +1,153 @@
+# Showing delays for every anime: sources and a design (research, 2026-11-07)
+
+Owner's request (2026-11-07, verbatim): "Now invesitgate in a side chat if we can possibly do something to also show delays for anime
+like coming at all (and that would include subs that naturally would come later) consinder searching internet for databases or other
+solutions or just bespoke mechanisms."
+
+Research only: the app is unchanged. All measurements were taken on 2026-11-07 between 00:45 and 01:15 UTC (02:15 local). The scripts and raw data are
+in the session scratchpad (paths at the end), not in the repo.
+
+## What the app does today
+
+`common/modules/seasonal/delayNoticeCore.js` (master d32e60b4) shows "Delayed until …" / "Delayed indefinitely" on a seasonal poster,
+read from RockinChaos/AniSchedule's `dub-schedule.json`. Only that dub feed carries delay fields (`delayedFrom`, `delayedUntil`,
+`delayedIndefinitely`, `delayedText`), copied from animeschedule.net's `timetables/dub`. The sub feed (`sub-schedule.json`) is
+AniList's `airingSchedule` with no delay field. Since 2026-11-06 the banner shows only to viewers who prefer dubs.
+
+Measured in today's dub feed (54 rows): 8 rows carry a current or announced delay (6 current, 2 upcoming). 4 of those 8 (Ao no Hako S2, #Zombie Sagashitemasu,
+PSYREN, Yuki-onna) are Japanese broadcast breaks that the dub follows; a sub-only viewer sees nothing for them today.
+
+## 1. Sources
+
+| Source | Covers | How a delay shows | Access | Measured reliability |
+|---|---|---|---|---|
+| **AniList** `airingSchedule` / `nextAiringEpisode` (Shiru already reads it) | Every airing show AniList lists (JP, CN, KR) | No flag. AniList moves the next episode's `airingAt`; the gap to the previous episode becomes ~14 days instead of 7 | Public GraphQL, no key; limit currently 30 req/min (`X-RateLimit-Limit: 30` today) | Of 9 Japanese break weeks Syoboi lists for shows AniList also has, AniList shows **7**. It missed 2 (Pop Pap Polters, Koupen-chan; both TV Asahi Sunday morning), and for those its episode numbers are now one week ahead (it says Pop Pap Polters ep 5 aired 11/01; Syoboi: no broadcast 11/01, ep 5 on 11/08). It also does not show 30-40 min late starts (Kusuriya S3 on NTV 10/30 23:40, 11/06 23:30) |
+| **Syoboi Calendar** (cal.syoboi.jp) | Japanese TV and major Japanese streaming slots, per channel | Explicit: the episode before the break carries `ProgComment` "!11/1は放送休止" ("no broadcast on 11/1"); a recap/special in the slot appears as a program with no episode number; late starts appear as the real start time | Public `db.php` (XML) and `json`, no key; at most 5,000 programs per call (one week ≈ 525-779 programs); no published rate limit | Every break checked agreed with the shows' own later dates. 22 titles announced a break between 10/01 and 11/21 (many are kids' shows and reruns). Japanese titles only: no CN/KR donghua, no Western simulcast times |
+| **arm** (github.com/kawaiioverflow/arm, updated 2026-10-21) | ID map AniList ↔ MAL ↔ Annict ↔ Syoboi | n/a (joins AniList to Syoboi) | Public JSON (2 MB) | Syoboi id for 96 of 248 airing Japanese shows in AniList's top 300; 9 of the 10 break shows checked (missing: Pop Pap Polters). Native-title matching finds most of the rest |
+| **animeschedule.net** | Raw, sub (official stream) and dub times per episode, with delay notes | Per episode `delayedFrom` / `delayedUntil` / `delayedIndefinitely` / `delayedText` for each air type; the show page says "Episode 5 has been delayed by a week" | API v3 needs an application token from an account (none created here). Without one: `401 Unauthorized. Use private endpoint.` Terms: credit link in the app, ask before commercial use, no AI training | The only source found that states sub and dub delays. Its dub data is what Shiru already shows. `timetables/sub` exists (401 without a token, not 404) and timetable rows carry an `airType` (AniSchedule's `dub-schedule.js` filters `airType !== 'dub'`); whether its sub rows carry the delay fields is **not verified** (needs a token) |
+| **AniSchedule** (RockinChaos) | Dub delays (from animeschedule.net) + AniList sub times | Dub only | Public GitHub raw files; a `raw/v2/dub-schedule.json` exists next to the v1 file Shiru reads | As above; the v1 file also keeps old delay windows without `delayedText` |
+| **LiveChart.me** | Raw and streaming times | The schedule shows the moved date only (Ao no Hako S2 EP5 on 11/08); the schedule page has no delay wording | No public API; HTML and an episodes RSS feed | Usable to look at, not to build on |
+| **MyAnimeList** | Weekly slot only ("Sundays at 16:30 (JST)" for Ao no Hako S2) | None | Page / official API needs a client id | No per-episode data |
+| **SubsPlease schedule** (`subsplease.org/api/?f=schedule`) | SubsPlease's shows, weekly time | None: PSYREN is listed on Monday 14:30 in its break week | Public JSON | A fixed weekly slot, not a schedule |
+| **Crunchyroll simulcast calendar** | CR simulcasts | — | `crunchyroll.com/simulcastcalendar` now redirects to `/simulcasts` (a season list with no dates) | Not usable |
+| **Anime Tosho NEW** (feed.animetosho.net, Torznab) | Every release seen on Nyaa and others, with its upload time | n/a: history, not a schedule | Public, no key (`t=tvsearch&malid=&ep=`) | Used below for section 2 |
+
+### The break weeks measured
+
+Shows on a break this week (AniList's next episode 14 days after the last one), checked against Syoboi:
+
+| Show | Last episode | Next episode | Syoboi | AniSchedule dub feed |
+|---|---|---|---|---|
+| Ao no Hako Season 2 | ep 4, 10/25 | ep 5, 11/08 | "!11/1は放送休止" | delayed 11/01 → 11/08 |
+| PSYREN | ep 4, 10/26 | ep 5, 11/09 | slot 11/02 with no episode, official X post linked | delayed 11/16 → 11/23 (the dub runs two weeks behind) |
+| #Zombie Sagashitemasu | ep 5, 10/31 | ep 6, 11/14 | "!11/7は放送休止" | "Delayed" 11/07 → 11/14 |
+| Yuki-onna (Hitozukiai ga Nigate na…) | ep 4, 10/25 | ep 5, 11/08 | slot 11/02 with no episode | delayed 11/01 → 11/08 |
+| Meitantei Precure! | ep 39, 10/25 | ep 40, 11/08 | "!11/1は放送休止" | — |
+| Mouse Cursor… (past) | ep 3, 10/18 | ep 4, 11/01 | 10/26 slot is a commentary special | — |
+| Uchi no Otouto-domo… (past) | ep 12, 09/18 | ep 13, 10/02 | 09/26 slot has no episode | — |
+| Pop Pap Polters | AniList: ep 5 on 11/01 | — | "!11/1は放送休止", ep 5 on 11/08 | — |
+| Koupen-chan | AniList: ep 83 on 11/01 | — | "!11/1は放送休止", ep 83 on 11/08 | — |
+
+Dates are AniList's (UTC); a late-night Japanese slot is a day later in JST. The last two rows are AniList misses: today the app counts
+down to the wrong episode for them.
+
+Of the 22 titles with a Syoboi break note between 10/01 and 11/21, only 7 are currently airing anime (Syoboi category 1). The rest are
+reruns (7), tokusatsu (5) and other programmes (3), which a reader must filter out. One more AniList gap: Chibi Godzilla no Gyakushuu
+S3 (Syoboi: breaks 10/11, 10/25, 11/08) has no AniList air times after March.
+
+## 2. Late subs, from release history
+
+No schedule lists fansub or official-stream delays for every show, so this part comes from history. Measured with Anime Tosho NEW's
+public feed (every release's upload time, looked up by MAL id) on the last 6 aired episodes of the 90 most popular weekly airing shows on
+AniList (477 episodes):
+
+- Lookup coverage: Anime Tosho's MAL-id lookup returned nothing for 39 of the 90 shows, including shows with plenty of releases
+  (Tensei Shitara Ken Deshita S2 ep 3: VARYG and others found by name, none by MAL id; also PSYREN, Tougen Anki, Sasaki to Pii-chan S2).
+  An outside lookup is too patchy. The history has to come from Shiru's own matching, i.e. the release index (section 3).
+- Where releases were found (254 episodes): the first release came **within 3 hours of broadcast for 244 (96%)**; median 0.5 h,
+  p90 1.5 h. 7 came before the listed air time (early streams), 1 in 3-7 days, 1 after more than 7 days.
+- **Later than usual**, judged against the same show's other episodes (late = no release by the show's usual time + 12 h and twice
+  the usual): 2 of 249 episodes. Both checked by hand, both real:
+  - Magical Explorer ep 1: aired 09/26, first release 10/03 16:31 together with ep 2 (Crunchyroll held ep 1 back a week); usual 1.5 h.
+  - Spare Me, Great Lord! S3 ep 3 (CN): aired 10/03, first release 10/08 (Gecko, WeTV); usual 0.1 h.
+  Neither is in any schedule source checked, and the raw broadcast was on time for both.
+- **Subs that normally come later** are a matter of the group more than the show. No show in the sample had a usual first-release
+  time over a day, but several groups always arrive days later (median hours after broadcast, over the same 477 episodes):
+
+  | Group | Episodes | Median | 90th percentile | Within median + 12 h |
+  |---|---|---|---|---|
+  | SubsPlease | 171 | 1.0 h | 1.9 h | 99% |
+  | Erai-raws | 222 | 1.0 h | 3.6 h | 97% |
+  | ToonsHub | 247 | 0.6 h | 1.6 h | 99% |
+  | Judas | 151 | 2.5 h | 10.3 h | 91% |
+  | DKB | 134 | 4.1 h | 10.9 h | 93% |
+  | Feibanyama | 23 | 1.9 d | 9.5 d | 52% |
+  | FrixySubs | 33 | 4.0 d | 10.8 d | 55% |
+  | Anime Time | 18 | 6.3 d | 14.3 d | 50% |
+  | Yameii | 60 | 14.0 d | 14.1 d | 97% |
+
+  So a viewer who follows Yameii (AutoGrab keeps the same group line, owner 2026-11-01) gets every episode about two weeks after
+  broadcast. That is that group's normal, not a delay. The "later than usual" rule must use the usual time of the group the viewer
+  follows when there is one, and the show's first release otherwise.
+
+The release index cannot give this today: its served id file lists no release for 405 of 567 judged episodes of 108 airing shows (71%),
+because the pipeline refused or could not confirm them (for example Kusuriya S3 ep 1: Erai-raws found, refused as
+`existence_unconfirmed`), and its pool files carry no upload time.
+
+## 3. Recommendation
+
+Three signals, each for what it is good at, and no new account needed for the first two.
+
+**A. Broadcast breaks, for every viewer (raw, and so subs and dubs that follow it).** Read AniList's `airingSchedule`, which the app
+already loads: when the next episode is more than ~8.5 days after the previous one on a weekly show, the week in between is a break.
+Correct it with Syoboi Calendar for Japanese TV: a "放送休止" note or a slot with no episode number confirms a break, and Syoboi's
+episode dates replace AniList's when they differ (this fixes the Pop Pap Polters / Koupen-chan case, where AniList is a week ahead).
+Join the two with the arm ID map, falling back to the Japanese title. Syoboi is fetched by the app, one week of programs per request
+(owner 2026-11-04: the app fetches its own metadata; the server does release search only).
+
+**B. Late subs, for every viewer, from history.** "Late" means: the episode aired, and no release has appeared although this show's
+releases normally appear within its usual lag. The usual lag is the median of the show's own recent episodes, so a show whose subs
+normally take two days or a week is never called late for taking two days or a week (this answers "subs that naturally would come
+later"). Thresholds from section 2. The history comes from the release index, which already stores every release's upload time:
+it needs a small route (or a field in the id file) giving, per episode, the first upload time of every release Shiru's pipeline
+matched to the episode, accepted or not, with its group. That is release-search data, so it stays within the server's job. The
+served id file cannot do it today (section 2).
+
+**C. Dub delays, for dub viewers only.** Keep today's AniSchedule dub banner as it is.
+
+**animeschedule.net** would add official-stream (sub) delays, but only with an application token from an account, a credit link in the
+app, and permission for commercial use. That is the owner's call; it is not needed for A and B.
+
+### What the banner says (plain words, no source names)
+
+| Case | Banner | Who sees it |
+|---|---|---|
+| Break week (A) | "No episode this week · Episode 5 on Sun, Nov 8" | everyone |
+| Late start on TV (A, Syoboi time 30+ min later) | nothing on the poster; the countdown simply uses the later time | everyone |
+| Sub later than usual (B) | "Episode 5 is later than usual" | sub viewers |
+| Sub normally late (B, usual lag over a day) | no banner; the countdown line says "Usually out 2 days after airing" instead of "out for …" | sub viewers |
+| Dub delayed (C) | "Dub delayed until Nov 14" / "Dub on hold" | dub viewers |
+| Show suspended with no date (AniList `nextAiringEpisode` empty while RELEASING, or Syoboi has no future slot) | "Next episode date not announced" | everyone |
+
+### Build plan (rough)
+
+1. App, `common/modules/seasonal/`: a `breakWeek(media)` helper over the AniList nodes the app already has; unit test with the 9
+   measured cases above (7 AniList-only hits, 2 that need Syoboi). Small.
+2. App: Syoboi reader (one `db.php?Command=ProgLookup&Range=` call per week, cached a few hours) plus the arm map (2 MB, refreshed
+   weekly); merge into the break decision. Medium. Selftest on the saved XML from this research.
+3. Index: per-episode first-upload time in the id file (or `/anime/anilist/{id}/timeline.json`) for airing shows. Small, but goes
+   through the index's own gate and the coordinator.
+4. App: the "later than usual" rule over that timeline. Usual time = median over the show's last 4-6 episodes, for the group the
+   viewer follows if any, else the first release. Late = nothing by usual + 12 h, and at least twice the usual. On this sample that
+   flags 2 of 249 episodes, both real. Not shown in a break week (A wins). Small. Selftest on the two real cases plus a Yameii show
+   (must stay quiet at day 10).
+5. Banner wording and priority in `delayNoticeCore.js` (break > dub delay for dub viewers > late sub), owner UI rules checked.
+
+Open question for the owner: create an animeschedule.net application token (credit link in the app) to also catch official-stream
+delays that are not broadcast breaks? Not needed for steps 1-5.
+
+## Data and scripts (scratchpad, not in the repo)
+
+`C:\Users\4Lajf\AppData\Local\Temp\claude\15a944abc7addd15\a9614c15-69d8-4e49-9e03-09f365efbd23\scratchpad\`: `anilist_gaps.py` +
+`gap_report.py` (AniList breaks), `syoboi_vs_anilist.py`, `syoboi_title.py` (Syoboi), `at_lag.py` + `at_report.py` (sub lag),
+`index_lag.py` + `lag_report.py` (release-index attempt), `data/` (raw answers).
