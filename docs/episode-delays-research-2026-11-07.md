@@ -271,6 +271,39 @@ Checked on live data 2026-11-07 14:5xZ: the branch's notices on all 305 airing s
 Tensei Goblin: "Ep 7 delayed a week · Mon, Nov 16" from Syoboi. Its first-run channel (one week ahead of TV) skips 11/9; AniList still
 lists ep 7 on 11/9.
 
+20. **One short wording for every banner** (owner 2026-11-07: "unify and compress the label like show delay days"). Every banner now
+    reads what · how late · new day, in the units the countdown already uses ("in 1d 21h"):
+
+    | Case | Banner |
+    |---|---|
+    | Break | "Ep 5 · 7d late · Sun, Nov 8"; "Next ep · 7d late · …" when the episode number is unknown |
+    | Late subs | "Ep 5 subs · 14h late" |
+    | Dub | "Ep 5 dub · 19d late · Fri, Nov 20"; "Ep 3 dub · on hold" |
+    | No date | "Ep 7 · no date yet" |
+    | Hiatus | "Ep 7 · on hiatus" |
+
+    The usual-wait line becomes "Episode 5 subs usually 2d after airing". How late is given in hours under 2 days, in days under 8
+    weeks, then in months.
+21. **Postponed by months** (owner: "What if anime is delayed like 3months to next season"):
+    - With a next date, the banner counts it ("Ep 9 · 3 months late · Mon, Jan 4") and stays until that episode airs.
+    - AniList marking the show as on hiatus is the proof: "Ep 7 · on hiatus" for as long as it lasts (no 60-day limit). On 2026-11-07
+      AniList had no anime on hiatus.
+    - With neither, "no date yet" shows from 8 to 60 days after the last episode.
+
+    Five airing AniList entries had their next episode 2-7 months after the previous one. All five are irregular OVAs (not weekly), so
+    none gets a banner.
+22. **animeschedule.net, measured with the owner's token** (2026-11-07 23:0xZ, weeks 45-46). Its timetables carry delay dates for raw
+    TV, the official sub stream and dubs. Of its 15 current delays, the 4 official-stream ones (Ao no Hako, PSYREN, #Zombie, Hitozukiai)
+    are already shown from AniList, and so are its weekly TV ones. It alone knew 2:
+    - Chiikawa: TV delayed since 10/5 with no end date. Syoboi lists only an online rerun.
+    - Wanmei Shijie 7: a Chinese show, delayed until 12/31.
+
+    Its keyless per-show page says `status: "Delayed"` but gives no dates.
+23. **The token is not put in the app.** animeschedule.net's API terms: "Keep application secrets and tokens out of public code and
+    repositories", and Shiru's code is public. Kept gitignored for checks. Using it for every viewer needs either the release server
+    to serve a small delay list (the owner limited the server to release search on 2026-11-04) or a keyless per-show lookup without
+    dates. That choice is the owner's.
+
 ## Data and scripts (scratchpad, not in the repo)
 
 `C:\Users\4Lajf\AppData\Local\Temp\claude\15a944abc7addd15\a9614c15-69d8-4e49-9e03-09f365efbd23\scratchpad\`: `anilist_gaps.py` +
