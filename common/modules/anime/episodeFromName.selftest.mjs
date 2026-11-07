@@ -16,7 +16,14 @@ const cases = [
   // A number that is the episode stays one.
   ['Show - 10.mkv', [10]],
   ['Show - 10 v2.mkv', [10]],
-  ['Show - 12 [1080p].mkv', [12]]
+  ['Show - 12 [1080p].mkv', [12]],
+  // A codec's number is no episode, but episodes 264 and 265 of a long series are (the old token list refused every 264/265).
+  ['Show 1080p H.264.mkv', []],
+  ['Show 1080p x 265.mkv', []],
+  ['Show - 05 (BD 1080p H.265).mkv', [5]],
+  ['One Piece 264.mkv', [264]],
+  ['Detective Conan - 265 [720p].mkv', [265]],
+  ['[Koten_Gars] One Piece - 0783 [FUNi-DL][h.264][1080p][AAC] [4114DB39].mkv', [783]]
 ]
 for (const [name, want] of cases) assert.deepEqual(episodesFromFileName(name), want, name)
 console.log(`episodeFromName selftest: ok (${cases.length} names)`)

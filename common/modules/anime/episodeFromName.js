@@ -268,8 +268,12 @@ export function isDedicatedJunkExtraTitle (sourceTitle) {
   return true
 }
 
-/** Tokens that are numbers but never episode numbers. */
-const NOT_AN_EPISODE = /^(?:\d{3,4}p|x?26[45]|av1|hevc|avc|10bit|8bit|aac|flac|opus|ddp?\d?|h\.?26[45])$/i
+/**
+ * A codec's number read as a free number: `H.264` / `x 265` give the scan below `264` after a delimiter. Only 264/265 right after an
+ * H or x are codecs; a plain `One Piece 264.mkv` is episode 264 (the old token list skipped every 264 and 265, and its other
+ * entries could never match a 1-3 digit token). @param {string} before the name up to the delimiter @param {string} token
+ */
+const isCodecNumber = (before, token) => /^26[45]$/.test(token) && /[hx]$/i.test(before)
 
 /**
  * Episode number for one file inside a release, by name.
@@ -414,7 +418,7 @@ export function episodesFromFileName (name, opts = {}) {
   let found = null
   for (const m of stem.matchAll(/(?:^|[\s._-])(\d{1,3})(?=v\d|$|[\s._-])/g)) {
     const token = m[1]
-    if (NOT_AN_EPISODE.test(token)) continue
+    if (isCodecNumber(stem.slice(0, m.index), token)) continue
     const n = Number(token)
     if (!Number.isFinite(n) || n <= 0) continue
     // Later wins: `Show 2 - 07` is season 2 episode 7, and the episode is the tail.
