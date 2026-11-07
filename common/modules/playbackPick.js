@@ -9,6 +9,7 @@
  * When the asked episode is known and the release is a pack whose files read as other episodes only, nothing is guessed: the
  * answer is `{ missing }` and the player says the episode isn't in this release. A single file, a release whose files carry no
  * episode numbers, or a play with no asked episode (opening a pack to browse it) keeps the old guesses.
+ * The player then pauses that release's download (nothing plays, so nothing should download).
  */
 
 /**
@@ -45,6 +46,6 @@ export function pickPlaybackFile ({ result, videoFiles = [], pinned = null, want
 export function missingEpisodeNotice (episode) {
   return {
     title: `Episode ${episode} isn't in this release`,
-    description: 'Pick another release for this episode, or choose a file from this one.'
+    description: 'Its download is paused. Pick another release for this episode.'
   }
 }

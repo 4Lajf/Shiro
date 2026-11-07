@@ -18,7 +18,7 @@ ok('the One Piece case: 435 asked, a pack of 783-786 -> nothing plays, the viewe
   assert.equal(r.missing, 435)
   assert.deepEqual(missingEpisodeNotice(435), {
     title: "Episode 435 isn't in this release",
-    description: 'Pick another release for this episode, or choose a file from this one.'
+    description: 'Its download is paused. Pick another release for this episode.'
   })
 })
 
@@ -63,6 +63,7 @@ ok('MediaHandler uses the pick, says a missing episode, and drops no fallback', 
   assert.match(src, /pickPlaybackFile\(\{/)
   assert.match(src, /asked: targetFile \? null : askedEpisode/, 'switching files inside a loaded pack follows the clicked file')
   assert.match(src, /missingEpisodeNotice\(missing\)/)
+  assert.match(src, /if \(infoHash\) TORRENT\.pause\(infoHash\)/, 'a pack without the episode stops downloading (live: 4.8 MB/s into episode 783)')
   assert.doesNotMatch(src, /result\.find\(\(\{ media \}\) => media\.episode === 1\)\)\) \|\|\s*result\[0\]/, 'the old silent fallback chain is gone')
 })
 

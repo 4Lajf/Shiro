@@ -16,6 +16,7 @@
   import { malEpisode } from '@/modules/episodes.js'
   import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
   import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
+  import { TORRENT } from '@/modules/bridge.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
 
@@ -463,9 +464,13 @@
       guessEpisode: newPlaying?.episode || null
     })
     if (missing != null) {
+      // Nothing plays, so nothing should download either: the client would otherwise fill the pack's first file (One Piece
+      // 783, ~4.8 MB/s measured live). Pause keeps whatever is already on disk and moves the release to the finished list.
+      const infoHash = result.find((f) => f.infoHash)?.infoHash || videoFiles.find((f) => f.infoHash)?.infoHash
+      if (infoHash) TORRENT.pause(infoHash)
       const notice = missingEpisodeNotice(missing)
       toast.warning(notice.title, { id: `episode-missing-${askedEpisode?.mediaId}-${missing}`, description: notice.description, duration: 30000 })
-      debug(`Asked episode ${missing} is not in this release; nothing played`, fileListToDebug(result))
+      debug(`Asked episode ${missing} is not in this release; nothing played, download paused`, fileListToDebug(result))
       return
     }
     if (!file) throw new Error('No playable files were detected in this torrent. Choose another release.')
