@@ -504,9 +504,14 @@
     </div>
   </SettingCard>
 
+{/if}
+
+<!-- Usenet shows with Seasonal mode on or off: the release list's "Set up Usenet" opens this page for everyone, and a release
+     list download needs no Seasonal mode. Hidden behind the switch, the button led to a page with nothing to set up. -->
+<div class="usenet-settings">
   <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
   <p class="text-muted mb-15 font-size-13">
-    Optional. Lets AutoGrab use NZB releases alongside torrents. With a Usenet provider account Shiru downloads them itself; releases that need repair or extraction go to SABnzbd or NZBGet.
+    Optional. Lets Shiru download NZB releases alongside torrents, from the release list and with AutoGrab. With a Usenet provider account Shiru downloads them itself; releases that need repair or extraction go to SABnzbd or NZBGet.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}
@@ -658,7 +663,9 @@
     </SettingCard>
 
   {/if}
+</div>
 
+{#if settings.seasonal.enabled}
   <h5 class="mt-30 mb-10 font-weight-bold">Continue Watching</h5>
 
   <SettingCard title="Continue Watching Sort" description="Default order on the Seasonal home. On disk · recent puts downloaded next episodes first, then the most recently watched.">
