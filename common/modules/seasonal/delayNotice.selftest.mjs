@@ -341,7 +341,8 @@ assert.doesNotMatch(coreSrc, /on hiatus|no date yet|on hold|Delayed indefinitely
 // R92 beyond the poster (coordinator 2026-11-08: same rule): the dub-schedule screens give dates and countdowns. The old texts fail these.
 const episodeList = read('common/modals/details/components/EpisodeList.svelte')
 assert.doesNotMatch(episodeList, /'Suspended'|\(\$\{entry\.delayedText \|\| 'Delayed'\}\)/)
-assert.match(episodeList, /text: entry\.delayedIndefinitely \? `due \$\{dayDate\(due\)\}`/)
+assert.match(episodeList, /if \(episode !== entry\.episodeNumber\) return/)
+assert.match(episodeList, /return dueAt \? \{ airdate: null, text: `due \$\{dayDate\(dueAt\)\}`/)
 assert.match(episodeList, /delayed \? `\$\{dayDate\(airDate\)\} · \$\{since\(airDate\)\}`/)
 assert.doesNotMatch(read('common/modals/notification/components/NotificationCard.svelte'), /text: 'Delayed'/)
 const animeJs = read('common/modules/anime/anime.js')

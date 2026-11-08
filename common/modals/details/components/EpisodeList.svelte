@@ -24,12 +24,19 @@
       const delayed = isDelayed(entry.episodeDate) || (airingEntry && isDelayed(airingSchedule?.airingAt))
       const numberOfEpisodes = entry.subtractedEpisodeNumber || 1
       if (entry.episodeDate && entry.episodeNumber <= episode) {
-        // Owner 2026-11-08, R92: dates and countdowns, never "Suspended" or "(Delayed)". A new date: that date, counting down; no new
-        // date: the date the episode was due.
+        // Owner 2026-11-08, R92: dates and countdowns, never "Suspended" or "(Delayed)". A new date: that date, counting down. No new
+        // date: the first missing episode shows the date it was due (the delay's start); later ones show no dub date, since a projected
+        // weekly date would read as a schedule for a dub that stopped (Yu-Gi-Oh! Go Rush!! showed "due Wed, Jun 7").
+        if (entry.delayedIndefinitely) {
+          if (episode !== entry.episodeNumber) return
+          const dueAt = dueDateOf(entry)
+          // No airdate: a past date would mark the episode as dubbed (the dub label and the list's own dates read `airdate`).
+          return dueAt ? { airdate: null, text: `due ${dayDate(dueAt)}`, delayed: true } : undefined
+        }
         const weeks = entry.episodeNumber >= episode ? 0 : episode - entry.episodeNumber
         const due = past(new Date(entry.episodeDate), weeks, true)
-        const airDate = delayed && !entry.delayedIndefinitely ? past(new Date(entry.delayedUntil), weeks, true) : due
-        return { airdate: airDate, text: entry.delayedIndefinitely ? `due ${dayDate(due)}` : ((episode > entry.episodeNumber) && (numberOfEpisodes > 4) && !entry.unaired) ? 'In Production' : delayed ? `${dayDate(airDate)} · ${since(airDate)}` : since(airDate), delayed: delayed }
+        const airDate = delayed ? past(new Date(entry.delayedUntil), weeks, true) : due
+        return { airdate: airDate, text: ((episode > entry.episodeNumber) && (numberOfEpisodes > 4) && !entry.unaired) ? 'In Production' : delayed ? `${dayDate(airDate)} · ${since(airDate)}` : since(airDate), delayed: delayed }
       } else if (airingSchedule && airingSchedule.episode <= episode) {
         const at = new Date(airingSchedule.airingAt)
         return { airdate: airingSchedule.airingAt, text: delayed ? `${dayDate(at)} · ${since(at)}` : since(at), delayed: delayed && !entry.delayedIndefinitely }
@@ -54,7 +61,7 @@
   import { episodeByAirDate } from '@/modules/extensions/handler.js'
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { getHash } from '@/modules/anime/animehash.js'
-  import { getAniMappings, hasZeroEpisode, durationMap } from '@/modules/anime/anime.js'
+  import { getAniMappings, hasZeroEpisode, durationMap, dueDateOf } from '@/modules/anime/anime.js'
   import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
