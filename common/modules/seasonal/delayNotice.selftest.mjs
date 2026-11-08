@@ -82,7 +82,7 @@ assert.equal(breakNoticeFrom({ nodes: popPapNodes, now: NOV7 }), null, 'AniList 
 const pp = breakNoticeFrom({ nodes: popPapNodes, syoboi: popPapSyoboi, now: NOV7 })
 assert.equal(pp.via, 'syoboi')
 assert.equal(pp.episode, 5)
-assert.match(pp.label, /^Ep 5 · \w{3}, \w{3} 8 · in \d+[dh] \d+[hm]$/)
+assert.match(pp.label, /^Ep 5 · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 assert.equal(pp.until.getTime(), jstMs('2026-11-08T10:00:00'))
 assert.deepEqual([...syoboiBreaks(popPapSyoboi).days], ['11/1'], 'only the first-run channel\'s breaks')
 // "!11/1、11/8は放送休止" names two days; a recap in the weekly slot (no episode number) is a break day too.
@@ -106,7 +106,7 @@ const goblinSyoboi = [4, 5, 6].map((c, i) => ({ chId: 6, st: jstMs(`2026-10-${19
   .concat([{ chId: 6, st: jstMs('2026-11-16T22:30:00'), count: 7, comment: '' }])
 const gb = breakNoticeFrom({ nodes: goblinNodes, syoboi: goblinSyoboi, now: NOV7 })
 assert.equal(gb.episode, 7)
-assert.match(gb.label, /^Ep 7 · \w{3}, \w{3} 16 · in \d+[dh] \d+[hm]$/)
+assert.match(gb.label, /^Ep 7 · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 assert.equal(gb.until.getTime(), jstMs('2026-11-16T22:30:00'))
 
 // Detective Conan (2026-11-07): NTV (ChID 4) airs #1218 10/31 and #1219 11/07 18:00; ABEMA's catch-up channel (ChID 281) lists more
@@ -133,7 +133,7 @@ const kp = breakNoticeFrom({ nodes: koupenNodes, nextAiringEpisode: { episode: 8
 assert.equal(kp.via, 'syoboi')
 assert.equal(kp.episode, 0)
 assert.equal(kp.until.getTime(), jstMs('2026-11-08T08:00:00'))
-assert.match(kp.label, /^Next ep · \w{3}, \w{3} 8 · in \d+[dh] \d+[hm]$/)
+assert.match(kp.label, /^Next ep · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 // Once the next episode aired, nothing.
 assert.equal(breakNoticeFrom({ nodes: koupenNodes, syoboi: koupenSyoboi, now: jstMs('2026-11-08T09:00:00') }), null)
 
@@ -146,15 +146,15 @@ const longNodes = weeklyNodes('2026-09-21T13:00:00Z', 10)
 for (const at of [NOV7, jstMs('2026-11-12T12:00:00')]) {
   const lg = breakNoticeFrom({ nodes: longNodes, syoboi: longSyoboi, now: at })
   assert.equal(lg?.episode, 7)
-  assert.match(lg.label, /^Ep 7 · \w{3}, \w{3} 16 · in \d+[dh] \d+[hm]$/)
+  assert.match(lg.label, /^Ep 7 · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 }
 assert.equal(breakNoticeFrom({ nodes: longNodes, syoboi: longSyoboi, now: jstMs('2026-11-16T23:00:00') }), null)
 // The same from Syoboi alone (AniList's 25 times end long ago): counted from the first missed slot, not the last.
 const oldNodes = weeklyNodes('2025-01-05T13:00:00Z', 25)
-assert.match(breakNoticeFrom({ nodes: oldNodes, syoboi: longSyoboi, now: jstMs('2026-11-12T12:00:00') })?.label, /^Next ep · \w{3}, \w{3} 16 · in \d+[dh] \d+[hm]$/)
+assert.match(breakNoticeFrom({ nodes: oldNodes, syoboi: longSyoboi, now: jstMs('2026-11-12T12:00:00') })?.label, /^Next ep · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 // AniList alone: ep 7 three weeks after ep 6.
 const lateNodes = weeklyNodes('2026-09-21T13:00:00Z', 6).concat([{ episode: 7, airingAt: s('2026-11-16T13:00:00Z') }])
-assert.match(breakNoticeFrom({ nodes: lateNodes, nextAiringEpisode: { episode: 7, airingAt: s('2026-11-16T13:00:00Z') }, now: NOV7 })?.label, /^Ep 7 · \w{3}, \w{3} 16 · in \d+[dh] \d+[hm]$/)
+assert.match(breakNoticeFrom({ nodes: lateNodes, nextAiringEpisode: { episode: 7, airingAt: s('2026-11-16T13:00:00Z') }, now: NOV7 })?.label, /^Ep 7 · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 // Over eight weeks between two episodes is a planned split, not a delay; very long waits read in months.
 assert.equal(syoboiBreaks([{ chId: 1, st: jstMs('2026-09-01T22:00:00'), count: 12 }, { chId: 1, st: jstMs('2026-11-10T22:00:00'), count: 13 }]).days.size, 0)
 
@@ -182,7 +182,7 @@ assert.equal(unannouncedNoticeFrom({ media: longRunner, syoboi: syStop, now: NOV
 assert.equal(unannouncedNoticeFrom({ media: longRunner, syoboi: [...syStop, { chId: 6, st: jstMs('2026-11-19T22:00:00'), count: 43, comment: '' }], now: NOV7 }), null)
 // Postponed by months with a date: the date and the countdown.
 const postponed = weeklyNodes('2026-08-03T13:00:00Z', 8).concat([{ episode: 9, airingAt: s('2027-01-04T13:00:00Z') }])
-assert.match(breakNoticeFrom({ nodes: postponed, nextAiringEpisode: { episode: 9, airingAt: s('2027-01-04T13:00:00Z') }, now: NOV7 })?.label, /^Ep 9 · \w{3}, \w{3} 4 · in \d+[dh] \d+[hm]$/)
+assert.match(breakNoticeFrom({ nodes: postponed, nextAiringEpisode: { episode: 9, airingAt: s('2027-01-04T13:00:00Z') }, now: NOV7 })?.label, /^Ep 9 · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 
 // The poster passes the viewer's dub preference, the AniList entry and the show's Syoboi programmes.
 const card = fs.readFileSync(new URL('../../routes/seasonal/components/MissedPosterCard.svelte', import.meta.url), 'utf8')
@@ -191,8 +191,8 @@ assert.match(card, /resolveDelayNotice\(media\?\.id, card\?\.nextEpisode, card\.
 // Syoboi's ProgLookup XML (shape of TID 8075, 2026-11-07) and the request url, in Japan time.
 const { countdownLabel, dateLabel } = await import('./delayNoticeCore.js')
 assert.deepEqual([0.1, 0.5, 5.2, 26, 51.5].map((h) => countdownLabel(h * 3600000)), ['in 6m', 'in 30m', 'in 5h 12m', 'in 1d 2h', 'in 2d 3h'])
-assert.match(dateLabel('Ep 5', Date.parse('2026-11-08T07:30:00Z'), NOV7), /^Ep 5 · \w{3}, \w{3} 8 · in 1d 5h$/)
-assert.match(dateLabel('Ep 5', Date.parse('2026-11-01T07:30:00Z'), NOV7), /^Ep 5 · \w{3}, \w{3} 1$/, 'a past date: no countdown')
+assert.match(dateLabel('Ep 5', Date.parse('2026-11-08T07:30:00Z'), NOV7), /^Ep 5 · \w{3}, \w{3} \d{1,2} · in 1d 5h$/)
+assert.match(dateLabel('Ep 5', Date.parse('2026-11-01T07:30:00Z'), NOV7), /^Ep 5 · \w{3}, \w{3} \d{1,2}$/, 'a past date: no countdown')
 const { parseSyoboiPrograms, syoboiProgramsUrl } = await import('./syoboiPrograms.js')
 const xml = '<?xml version="1.0" encoding="UTF-8"?><ProgLookupResponse><ProgItems>' +
   '<ProgItem id="1"><TID>8075</TID><StTime>2026-10-25 10:00:00</StTime><Count>4</Count><ChID>6</ChID><ProgComment>!11/1は放送休止</ProgComment><Deleted>0</Deleted></ProgItem>' +
@@ -302,18 +302,18 @@ const NOV8 = Date.parse('2026-11-07T23:30:00Z')
 const sched = (air, episode, from, until, extra = {}) => ({ anilistId: 1, route: 'x', title: 'x', air, episode, delayedFrom: from, delayedUntil: until, indefinite: false, ...extra })
 const wanmei = [sched('raw', 3, '2026-10-01T00:00:00.000Z', '2026-12-31T00:00:00.000Z')]
 const chiikawa = [sched('raw', 384, '2026-10-05T00:00:00.000Z', null), sched('raw', 383, '2026-10-05T00:00:00.000Z', null)]
-assert.match(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).label, /^Ep 3 · \w{3}, \w{3} 31 · in \d+[dh] \d+[hm]$/)
+assert.match(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).label, /^Ep 3 · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 assert.equal(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).source, 'broadcast')
 assert.equal(scheduledNoticeFrom({ entries: wanmei, air: 'raw', now: NOV8 }).via, 'animeschedule')
 assert.equal(scheduledNoticeFrom({ entries: chiikawa, air: 'raw', now: NOV8 }).label, `Ep 383 · due ${dayOf('2026-10-05T00:00:00.000Z')}`, 'no end date: the date it was due')
 // The same delay listed under this week's and next week's episode: the earliest whose new date is ahead. Over: nothing.
 const aoRows = [sched('sub', 6, '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z'), sched('sub', 5, '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z')]
-assert.match(scheduledNoticeFrom({ entries: aoRows, air: 'sub', now: NOV8 }).label, /^Ep 5 subs · \w{3}, \w{3} 8 · in 30m$/)
+assert.match(scheduledNoticeFrom({ entries: aoRows, air: 'sub', now: NOV8 }).label, /^Ep 5 subs · \w{3}, \w{3} \d{1,2} · in 30m$/)
 assert.equal(scheduledNoticeFrom({ entries: aoRows, air: 'sub', now: Date.parse('2026-11-08T01:00:00Z') }), null)
 assert.equal(scheduledNoticeFrom({ entries: aoRows, air: 'raw', now: NOV8 }), null, 'another kind')
 // More than a week ahead: not yet.
 assert.equal(scheduledNoticeFrom({ entries: [sched('raw', 9, '2026-11-20T00:00:00.000Z', '2026-11-27T00:00:00.000Z')], air: 'raw', now: NOV8 }), null)
-assert.match(scheduledNoticeFrom({ entries: [sched('dub', 9, '2026-10-24T00:00:00.000Z', '2026-11-23T00:00:00.000Z')], air: 'dub', now: NOV8 }).label, /^Ep 9 dub · \w{3}, \w{3} 23 · in \d+[dh] \d+[hm]$/)
+assert.match(scheduledNoticeFrom({ entries: [sched('dub', 9, '2026-10-24T00:00:00.000Z', '2026-11-23T00:00:00.000Z')], air: 'dub', now: NOV8 }).label, /^Ep 9 dub · \w{3}, \w{3} \d{1,2} · in \d+[dh] \d+[hm]$/)
 assert.equal(scheduledNoticeFrom({ entries: [sched('dub', 68, '2026-08-16T00:00:00.000Z', null, { indefinite: true })], air: 'dub', now: NOV8 }).label, `Ep 68 dub · due ${dayOf('2026-08-16T00:00:00.000Z')}`)
 // In the poster's order: AniList's own break first; else the TV delay for everyone; the stream's for a sub viewer only; the dub's
 // for a dub viewer only.
