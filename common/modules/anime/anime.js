@@ -836,9 +836,22 @@ export async function getEpisodeTitle (media, episode) {
 //   return episodes
 // }
 
+/**
+ * The date a dub episode with no new date was due: the delay's start, else its listed date (AnimeSchedule's empty date is 0001-01-01).
+ * @param {any} entry the dub schedule's row @returns {Date | null}
+ */
+export function dueDateOf (entry) {
+  for (const x of [entry?.delayedFrom, entry?.episodeDate]) {
+    const t = x && !String(x).startsWith('0001-01-01') ? Date.parse(x) : NaN
+    if (Number.isFinite(t)) return new Date(t)
+  }
+  return null
+}
+
 export function getAiringInfo(airingAt) {
   if (!airingAt) return null
-  if (airingAt.delayedIndefinitely) return { time: 'Suspended', episode: airingAt.episode }
+  // No new date: the date it was due ("Episode 5 due Fri, Oct 30"), never a status such as "Suspended" (owner 2026-11-08, R92).
+  if (airingAt.delayedIndefinitely) return { time: airingAt.dueAt instanceof Date ? airingAt.dueAt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '', episode: airingAt.episode }
   const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
   return { time: countdown(airingIn), episode: airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in')) }
 }
@@ -885,7 +898,7 @@ export function episode(media, variables) {
   const nodes = variables?.hideSubs ? entry?.media?.media?.airingSchedule?.nodes : media?.airingSchedule?.nodes
 
   if (!nodes || nodes.length === 0) return `Episode 1 {suffix}`
-  if (entry?.delayedIndefinitely && nodes[0]) return `Episode ${nodes[0].episode} is`
+  if (entry?.delayedIndefinitely && nodes[0]) return dueDateOf(entry) ? `Episode ${nodes[0].episode} due` : `Episode ${nodes[0].episode}`
   if (nodes.length === 1) return `Episode ${nodes[0].episode} {suffix}`
 
   const firstEpisode = nextAiring(nodes, variables)?.episode
@@ -898,7 +911,8 @@ export function episode(media, variables) {
 export function airingAt(media, variables) {
   if (variables?.hideSubs) {
     const entry = animeSchedule.dubAiring.value.find((entry) => entry.media?.media?.id === media.id)
-    if (entry?.delayedIndefinitely) return { delayedIndefinitely: true, time: 'Suspended', episode: episode(media, variables) }
+    // No airing time to count down to (time null; lists sort it last); `dueAt` is the date it was due, which the line shows.
+    if (entry?.delayedIndefinitely) return { delayedIndefinitely: true, time: null, dueAt: dueDateOf(entry), episode: episode(media, variables) }
     const airingAt = nextAiring(entry?.media?.media?.airingSchedule?.nodes, variables)?.airingAt
     return airingAt ? { time: new Date(airingAt), episode: episode(media, variables) } : null
   }

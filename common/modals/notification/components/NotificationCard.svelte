@@ -41,7 +41,7 @@
     else if (n.format === 'MOVIE') list.push({ text: 'Movie', chip: 'neutral' })
     else if (isValidNumber(n.season)) list.push({ text: `Season ${n.season}`, chip: 'neutral' })
     else {
-      if (delayed) list.push({ text: 'Delayed', chip: 'warn' })
+      // No "Delayed" chip: the message line gives the new date (owner 2026-11-08, R92: dates, not statuses).
       if (!(Array.isArray(n.episode) || isValidNumber(n.episode))) list.push({ text: 'Batch', chip: 'neutral' })
     }
     list.push({ text: n.dub ? 'Dub' : 'Sub', chip: 'neutral' })

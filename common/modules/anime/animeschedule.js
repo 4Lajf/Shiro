@@ -4,7 +4,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
-import { handlePlay, getEpisodeMetadataForMedia, isSubbedProgress } from '@/modules/anime/anime.js'
+import { handlePlay, getEpisodeMetadataForMedia, isSubbedProgress, dueDateOf } from '@/modules/anime/anime.js'
 import { queueNotification } from '@/modules/notification/manager.js'
 import { hasNextPage, updateSections } from '@/modules/sections.js'
 import { printError } from '@/modules/networking.js'
@@ -118,15 +118,8 @@ class AnimeSchedule {
                 queueNotification({
                     id: media?.id,
                     title: anilistClient.title(media),
-                    message: `Episode ${entry.episodeNumber} has been delayed until ` + (entry?.delayedIndefinitely && !entry.status?.toUpperCase()?.includes('FINISHED') ? 'further notice, production has been suspended' : entry.delayedIndefinitely ? 'further notice, this is determined to be a partial dub so this episode will likely not be dubbed' : (new Date(entry?.delayedUntil).toLocaleString('en-US', {
-                        weekday: 'long',
-                        year: 'numeric',
-                        month: 'short',
-                        day: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: true
-                    }))) + '!',
+          // The episode and its new date; with none, the date it was due (owner 2026-11-08, R92: dates, never a status).
+          message: `Episode ${entry.episodeNumber} dub · ` + (entry?.delayedIndefinitely ? `due ${(dueDateOf(entry) || new Date(entry?.delayedFrom)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}` : new Date(entry?.delayedUntil).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
                     icon: media?.coverImage?.medium,
                     iconXL: media?.coverImage?.extraLarge,
                     heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),

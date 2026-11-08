@@ -69,7 +69,7 @@
  * @property {number | null} nextEpisode First missing *aired* episode, or null when caught up
  * @property {number | null} [upcomingEpisode] Next episode that has not aired yet
  * @property {number | null} airsAtMs
- * @property {{ time: Date, episode: string, delayedIndefinitely?: boolean } | null} [airingAtInfo]
+ * @property {{ time: Date | null, episode: string, delayedIndefinitely?: boolean, dueAt?: Date | null } | null} [airingAtInfo]
  * @property {number} behind
  * @property {boolean} [currentlyAiring]
  * @property {number} [lastActivityMs]

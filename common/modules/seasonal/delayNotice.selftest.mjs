@@ -338,4 +338,15 @@ assert.doesNotMatch(sdSrc + read('common/modules/seasonal/delayNoticeCore.js'), 
 const coreSrc = read('common/modules/seasonal/delayNoticeCore.js').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n')
 assert.doesNotMatch(coreSrc, /on hiatus|no date yet|on hold|Delayed indefinitely|Delayed until|\} late|later than usual/)
 
+// R92 beyond the poster (coordinator 2026-11-08: same rule): the dub-schedule screens give dates and countdowns. The old texts fail these.
+const episodeList = read('common/modals/details/components/EpisodeList.svelte')
+assert.doesNotMatch(episodeList, /'Suspended'|\(\$\{entry\.delayedText \|\| 'Delayed'\}\)/)
+assert.match(episodeList, /text: entry\.delayedIndefinitely \? `due \$\{dayDate\(due\)\}`/)
+assert.match(episodeList, /delayed \? `\$\{dayDate\(airDate\)\} · \$\{since\(airDate\)\}`/)
+assert.doesNotMatch(read('common/modals/notification/components/NotificationCard.svelte'), /text: 'Delayed'/)
+const animeJs = read('common/modules/anime/anime.js')
+assert.doesNotMatch(animeJs, /time: 'Suspended'|`Episode \$\{nodes\[0\]\.episode\} is`/)
+assert.match(animeJs, /return \{ delayedIndefinitely: true, time: null, dueAt: dueDateOf\(entry\), episode: episode\(media, variables\) \}/)
+assert.doesNotMatch(read('common/modules/anime/animeschedule.js'), /further notice|production has been suspended|has been delayed until/)
+
 console.log('delayNotice.selftest: ok')

@@ -9,6 +9,9 @@
   const { reactive, init } = createListener(['torrent-button'])
   init(true)
 
+  /** "Mon, Nov 23" in the viewer's locale. */
+  const dayDate = (date) => date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
   async function dubbedEpisode(i, media) {
     if (!settings.value.cardAudio) return
     const episode = i + 1
@@ -21,10 +24,15 @@
       const delayed = isDelayed(entry.episodeDate) || (airingEntry && isDelayed(airingSchedule?.airingAt))
       const numberOfEpisodes = entry.subtractedEpisodeNumber || 1
       if (entry.episodeDate && entry.episodeNumber <= episode) {
-        const airDate = past(new Date(delayed ? entry.delayedUntil : entry.episodeDate), entry.episodeNumber >= episode ? 0 : episode - entry.episodeNumber, true)
-        return { airdate: airDate, text: `${entry.delayedIndefinitely ? 'Suspended' : entry.delayedIndefinitely ? 'Not Planned' : ((episode > entry.episodeNumber) && (numberOfEpisodes > 4) && !entry.unaired) ? 'In Production' : since(airDate) + (delayed ? ` (${entry.delayedText || 'Delayed'})` : '')}`, delayed: delayed }
+        // Owner 2026-11-08, R92: dates and countdowns, never "Suspended" or "(Delayed)". A new date: that date, counting down; no new
+        // date: the date the episode was due.
+        const weeks = entry.episodeNumber >= episode ? 0 : episode - entry.episodeNumber
+        const due = past(new Date(entry.episodeDate), weeks, true)
+        const airDate = delayed && !entry.delayedIndefinitely ? past(new Date(entry.delayedUntil), weeks, true) : due
+        return { airdate: airDate, text: entry.delayedIndefinitely ? `due ${dayDate(due)}` : ((episode > entry.episodeNumber) && (numberOfEpisodes > 4) && !entry.unaired) ? 'In Production' : delayed ? `${dayDate(airDate)} · ${since(airDate)}` : since(airDate), delayed: delayed }
       } else if (airingSchedule && airingSchedule.episode <= episode) {
-        return { airdate: airingSchedule.airingAt, text: `${since(new Date(airingSchedule.airingAt))} ${(delayed ? `(${entry.delayedText || 'Delayed'})` : '')}`, delayed: delayed && !entry.delayedIndefinitely }
+        const at = new Date(airingSchedule.airingAt)
+        return { airdate: airingSchedule.airingAt, text: delayed ? `${dayDate(at)} · ${since(at)}` : since(at), delayed: delayed && !entry.delayedIndefinitely }
       } else {
         return { airdate: new Date().toISOString(), text: `Finished`, delayed: false }
       }
