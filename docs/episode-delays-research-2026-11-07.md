@@ -340,6 +340,22 @@ lists ep 7 on 11/9.
     a status word or a duration; this change gives 17, with 0. The owner's four cases all show: Chiikawa "Ep 383 · due Mon, Oct 5",
     Wanmei Shijie 7 "Ep 3 · Thu, Dec 31 · in 53d 0h", hiatus "Ep 7 · due Fri, Nov 13", late subs "Ep 5 subs · due Wed, Nov 4, 2:30 PM".
     The UI Kit's Seasonal scene has a "Delay cases" state with these four through the real poster.
+28. **The dub-schedule screens follow the same rule** (coordinator 2026-11-08, same owner rule). Checked in a real build with the live
+    dub schedule:
+
+    | Screen | Before | Now |
+    |---|---|---|
+    | Episode list, new date | "(Delayed)" | "Dub: Mon, Nov 23 · in 2 weeks" (BLEACH ep 9) |
+    | Episode list, no new date | "Suspended" on every later episode | "Dub: due Sun, Aug 16" on the first missing episode only (Yu-Gi-Oh! Go Rush!! ep 68); later episodes have no dub date |
+    | Schedule and home cards | "Episode 68 is Suspended" | "Episode 68 due Sun, Aug 16", "Episode 101 due Sat, Mar 14" (Beyblade X) |
+    | Notification card | a "Delayed" chip | none (the message gives the date) |
+    | Dub notification | "has been delayed until further notice, production has been suspended" | "Episode 5 dub · Mon, Nov 23, 8:00 PM" / "Episode 5 dub · due Fri, Oct 30" |
+
+    The later episodes get no projected date, because a weekly projection read as a schedule for a dub that stopped ("due Wed, Jun 7").
+    A suspended dub's card used to give the airing time the string "Suspended", which the seasonal list's `airing.time.getTime()` would
+    throw on. It now gives no time plus the due date.
+29. **Left as they are:** "In Production" and "Not Planned" in the episode list, and "TBA" as a year on cards. They describe an episode
+    not yet scheduled, a dub not planned, or a show not yet released, not a delay, and there is no date to give.
     Still to do: the details window's episode list ("Suspended", "(Delayed)"), the notification card's "Delayed" chip, and anime.js's
     "Suspended" countdown. These are stock dub-schedule screens outside the poster.
 
