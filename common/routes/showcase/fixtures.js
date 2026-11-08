@@ -527,11 +527,23 @@ export const notificationAnnouncement = makeNotification({
   message: 'A new season was announced',
   episode: null
 })
+// The dub delay notification as animeschedule.js writes it since owner rule R92 (2026-11-08: the date, no "delayed" status), with a
+// second one for a dub with no new date.
 export const notificationDelayed = makeNotification({
   uid: 'showcase-n4',
   delayed: true,
-  title: 'Episode delayed',
-  message: 'Episode 5 has been delayed'
+  dub: true,
+  episode: 9,
+  title: 'Showcase Dub',
+  message: `Episode 9 dub · ${new Date(Date.now() + 15 * 86400000).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+})
+export const notificationDelayedNoDate = makeNotification({
+  uid: 'showcase-n6',
+  delayed: true,
+  dub: true,
+  episode: 68,
+  title: 'Showcase Dub 2',
+  message: `Episode 68 dub · due ${new Date(Date.now() - 83 * 86400000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`
 })
 
 export const notificationList = [
@@ -539,6 +551,7 @@ export const notificationList = [
   notificationRead,
   notificationAnnouncement,
   notificationDelayed,
+  notificationDelayedNoDate,
   makeNotification({ uid: 'showcase-n5', id: mediaC.id, episode: 8, title: 'Third Showcase', message: 'Episode 8 is out', timestamp: Math.floor(Date.now() / 1000) - 3600 })
 ]
 
