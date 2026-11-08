@@ -236,7 +236,7 @@ const me = weekEps('2026-09-26T15:00:00Z', 5, [1.5, 1.4, 1.6, 1.5, null], { judg
 const meNow = me[4].airedAt + 30 * H
 const late = lateSubNoticeFrom({ episodes: me, now: meNow })
 assert.equal(late.episode, 5)
-assert.equal(late.label, `Ep 5 subs · due ${new Date(me[4].airedAt + 1.5 * H).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`, 'when they were due')
+assert.equal(late.label, `Ep 5 subs · due ${new Date(me[4].airedAt + 1.5 * H).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`, 'when they were due')
 assert.equal(late.via, 'steady')
 // One earlier episode is enough for a steady group; none is not.
 assert.equal(lateSubNoticeFrom({ episodes: me.slice(3), now: meNow })?.via, 'steady')
@@ -262,12 +262,12 @@ const ya = weekEps('2026-08-01T15:00:00Z', 7, [336, 337, 335, 336, 338, 336, nul
 assert.equal(lateSubNoticeFrom({ episodes: ya, group: 'Yameii', now: ya[6].airedAt + 10 * 24 * H }), null)
 const yaLate = lateSubNoticeFrom({ episodes: ya, group: 'Yameii', now: ya[6].airedAt + 31 * 24 * H })
 assert.equal(yaLate?.via, 'group')
-assert.equal(yaLate?.label, `Ep 7 subs · due ${new Date(ya[6].airedAt + 336 * H).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`)
+assert.equal(yaLate?.label, `Ep 7 subs · due ${new Date(ya[6].airedAt + 336 * H).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`)
 // The viewer follows a steady group that is late while another group already released: late for this viewer, by its own time.
 const two = weekEps('2026-09-26T15:00:00Z', 5, [2, 2, 2, 2, null], { group: 'SubsPlease', judgedAfter: 29 })
 two[4].arrivals.first = new Date(two[4].airedAt + 1 * H).toISOString()
 two[4].arrivals.byGroup = { ToonsHub: two[4].arrivals.first }
-assert.equal(lateSubNoticeFrom({ episodes: two, group: 'SubsPlease', now: two[4].airedAt + 30 * H })?.label, `Ep 5 subs · due ${new Date(two[4].airedAt + 2 * H).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`)
+assert.equal(lateSubNoticeFrom({ episodes: two, group: 'SubsPlease', now: two[4].airedAt + 30 * H })?.label, `Ep 5 subs · due ${new Date(two[4].airedAt + 2 * H).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`)
 // ...and for a viewer with no group, another group's release means the subs are out.
 assert.equal(lateSubNoticeFrom({ episodes: two, now: two[4].airedAt + 30 * H }), null)
 // Order: a break wins; a dub viewer never sees late subs.
