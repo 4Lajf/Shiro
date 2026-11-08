@@ -83,11 +83,13 @@
       try {
         let media = (await anilistClient.searchIDSingle({ id }))?.data?.Media
         if (!media) continue
+        // The changed copies get their own id (negative, never an AniList id): the poster reads a show from the shared cache by id, which
+        // would put the real entry back, and the release index's reads for a real id would replace the late-subs history.
         if (id === 195516) {
           const nodes = (media.airingSchedule?.nodes || []).filter((n) => n.airingAt * 1000 <= Date.now())
-          media = { ...media, status: 'HIATUS', nextAiringEpisode: null, airingSchedule: { ...media.airingSchedule, nodes } }
+          media = { ...media, id: -id, status: 'HIATUS', nextAiringEpisode: null, airingSchedule: { ...media.airingSchedule, nodes } }
         }
-        if (id === 152677) late = media
+        if (id === 152677) { media = { ...media, id: -id }; late = media }
         const aired = Math.max(0, (media.nextAiringEpisode?.episode ?? 1) - 1)
         const at = airingAt(media, {}) || null
         cards.push({ media, progress: aired, latestAired: aired, nextEpisode: null, upcomingEpisode: media.nextAiringEpisode?.episode ?? null,
