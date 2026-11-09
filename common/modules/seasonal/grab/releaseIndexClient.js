@@ -50,6 +50,8 @@ export function releaseIndexBase (url) {
 
 /** The index's file of one episode. @param {string | number} id @param {string | number} ep */
 export const episodePath = (id, ep) => `/anime/anilist/${id}/${ep}.json`
+/** The episode's prebuilt list (`rankFile`). */
+export const rankFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.rank.json`
 
 const keyOf = (target) => {
   const id = Number(target?.anilistId)
@@ -265,9 +267,34 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     }
   }
 
+  /**
+   * The episode's list as the server built it ahead of time with its default preferences (`/anime/anilist/{id}/{ep}.rank.json`: a
+   * `POST /rank` body plus `profile`, the preferences it was built with, and `builtAt`). Owner 2026-11-09 (R99): "the entire point of
+   * pre-bulding the torrents was to have this information reaay in miliseconds". Null when there is no file (404), it is not a list,
+   * or anything fails within `timeoutMs`: the caller then asks `/rank`. Never rejects.
+   * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
+   * @returns {Promise<any | null>}
+   */
+  async function rankFile (target) {
+    const id = Number(target?.anilistId)
+    const ep = Number(target?.episode ?? target?.nextEpisode)
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return null
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const body = await getJson(rankFilePath(id, ep), controller.signal)
+      return body && typeof body === 'object' && body.sections && typeof body.sections === 'object' && body.profile && typeof body.profile === 'object' ? body : null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   return {
     prefetch,
     rank,
+    rankFile,
     releases,
     /**
      * The server's answer for the target's episode (what its pipeline picked, walked and delivered), or null when none is in hand.

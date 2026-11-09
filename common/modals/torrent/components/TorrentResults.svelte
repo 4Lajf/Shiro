@@ -357,7 +357,7 @@
     }
     const localRows = await local
     if (run !== rankRun || search == null) return
-    debug(`POST /rank ${request.media.id}:${request.episode} ${got.status}, ${localRows.length} local`)
+    debug(`list ${request.media.id}:${request.episode} ${got.status} from ${got.source || 'none'}, ${localRows.length} local`)
     // A local copy of a listed release marks the server's row; an unlisted one leads Recommended; with no list, they are the list.
     ranked = localRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, localRows) } : got
     results.set({ resolved: true })

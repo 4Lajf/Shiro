@@ -261,6 +261,21 @@ export function rankedViewIsEmpty (view) {
   return !view || !VIEW_LISTS.some((k) => /** @type {any} */ (view)[k]?.length)
 }
 
+/** Keys of a request that never change the list: a hand pick's flag and the releases a retry skips. */
+const PROFILE_IGNORED = new Set(['userInitiated', 'excludeHashes'])
+
+/**
+ * Whether a viewer's `/rank` preferences are the ones a prebuilt list was made with (`profile`): the same keys and values, objects
+ * compared whatever their key order, lists in order. A key absent on one side and present on the other is a difference.
+ * @param {Record<string, any>} prefs @param {Record<string, any> | null | undefined} profile
+ */
+export function sameRankProfile (prefs, profile) {
+  if (!profile || typeof profile !== 'object') return false
+  const norm = (o) => JSON.stringify(Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => !PROFILE_IGNORED.has(k) && v !== undefined)),
+    (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
+  return norm(prefs) === norm(profile)
+}
+
 /**
  * Ask the server for the modal's list of one episode with this viewer's preferences.
  * @param {{ client: { rank: Function } | null, anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any,
@@ -270,8 +285,13 @@ export function rankedViewIsEmpty (view) {
 export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {} }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
+  // The server's prebuilt list, when it was built with exactly these preferences: no /rank at all (owner 2026-11-09, R99). Any other
+  // preferences (a last-used group, another resolution, the viewer's own trusted groups) ask /rank, which ranks with them; the app
+  // ranks nothing itself (owner 2026-11-03: "Finder only in the API").
+  const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
+  if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks }), source: 'file' }
   const got = await client.rank({ anilistId, episode }, prefs)
-  if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks }) }
+  if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks }), source: 'rank' }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}) }
 }

@@ -169,4 +169,47 @@ const check = (prefs) => {
   }
 }
 
+// 9. The prebuilt list (owner 2026-11-09, R99: "ready in miliseconds"): read first, used with no /rank when it was built with exactly the
+//    viewer's preferences; any other preferences, no file, or a broken one ask /rank.
+{
+  const { loadRankedModal, sameRankProfile } = await import('../common/modules/seasonal/grab/rankedModal.js')
+  const row = (c) => ({ key: `torrent:${hex(c)}`, hash: hex(c), title: `[G] Show - 01 [${c}]`, kind: 'torrent', group: 'G' })
+  const sections = { recommended: [row('a')], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [row('a')] }
+  const defaults = rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app: {} })
+  function fake ({ file = { sections, profile: defaults, builtAt: '2026-11-09T21:00:00Z' }, fileStatus = 200 } = {}) {
+    const calls = []
+    const fetch = async (url, init = {}) => {
+      calls.push(`${init.method || 'GET'} ${String(url).replace('http://idx', '')}`)
+      if (String(url).endsWith('/rank')) return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { ...sections, recommended: [row('b')] } }) }
+      if (String(url).endsWith('.rank.json')) return { status: fileStatus, ok: fileStatus === 200, json: async () => file }
+      return { status: 404, ok: false, json: async () => null }
+    }
+    return { client: createReleaseIndexClient({ base: 'http://idx', fetch }), calls }
+  }
+  // Built with the viewer's own preferences: the file, no /rank.
+  let f = fake()
+  let got = await loadRankedModal({ client: f.client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {} })
+  assert.equal(got.status, 'ok')
+  assert.equal(got.source, 'file')
+  assert.equal(got.view.results[0].hash, hex('a'))
+  assert.deepEqual(f.calls, ['GET /anime/anilist/7/1.rank.json'], 'no /rank')
+  // A last-used group (or any other difference): /rank ranks with it.
+  f = fake()
+  got = await loadRankedModal({ client: f.client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {}, lastUsed: { group: 'ASW' } })
+  assert.equal(got.source, 'rank')
+  assert.equal(got.view.results[0].hash, hex('b'))
+  assert.deepEqual(f.calls, ['GET /anime/anilist/7/1.rank.json', 'POST /rank'])
+  // No file, or one that is not a list or carries no profile: /rank.
+  for (const opts of [{ fileStatus: 404 }, { file: { sections } }, { file: { profile: defaults } }, { fileStatus: 500 }]) {
+    f = fake(opts)
+    got = await loadRankedModal({ client: f.client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {} })
+    assert.equal(got.source, 'rank', JSON.stringify(opts))
+  }
+  // Profiles compare by value, whatever their key order; a hand pick's flag and skipped releases don't count; any other key does.
+  assert.ok(sameRankProfile({ a: 1, show: { x: 1, y: 2 } }, { show: { y: 2, x: 1 }, a: 1 }))
+  assert.ok(sameRankProfile({ a: 1, userInitiated: true, excludeHashes: [hex('c')] }, { a: 1 }))
+  assert.ok(!sameRankProfile({ a: 1, resolution: '720' }, { a: 1 }))
+  assert.ok(!sameRankProfile({ a: 1 }, null))
+}
+
 console.log('release-index-rank selftest: ok')
