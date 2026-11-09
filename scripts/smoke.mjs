@@ -1,0 +1,227 @@
+// `pnpm smoke`: build the desktop app, start it on a fresh throwaway profile, open the main screens and a release list, and fail on
+// any error. The selftests never build or start the app (a Svelte parse error reached master on 2026-11-09); this does both.
+//
+//   node scripts/smoke.mjs [--skip-build] [--keep] [--out <dir>]
+//
+// Steps: production webpack build into .local/smoke/build (scripts/smoke-webpack.cjs, cached under .local/smoke-cache); the release
+// list stub (scripts/rank-stub-server.mjs) on a free port; Electron on a new temp profile with a debug port. Over that port it
+// records every uncaught error, console.error and failed local file load in the window and in the torrent worker, then opens:
+// Home, the Seasonal home (Seasonal turned on, AutoGrab off, autoplay off, the stub as the release list, downloads in a temp folder),
+// Schedule, Library, Settings, Search, and the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers).
+// One screenshot each and smoke-report.json go to --out (default .local/smoke/<time>). Exit 0 only when every screen showed its
+// content in time and no error was recorded. Needs the internet for AniList (Home, Search).
+import { spawn, execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'node:net'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const argv = process.argv.slice(2)
+const flag = (k) => argv.includes(k)
+const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d }
+const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+const outDir = resolve(arg('--out', join(root, '.local/smoke', stamp)))
+const buildDir = join(root, '.local/smoke/build')
+mkdirSync(outDir, { recursive: true })
+const started = Date.now()
+const HARD_LIMIT_MS = 10 * 60_000
+const report = { commit: null, steps: [], errors: [], ok: false }
+try { report.commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim() } catch {}
+const log = (m) => console.log(`${((Date.now() - started) / 1000).toFixed(1).padStart(6)}s ${m}`)
+
+// The main checkout holds node_modules when this runs from a git worktree that has none.
+let mainCheckout = root
+try { mainCheckout = resolve(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root }).toString().trim(), '..') } catch {}
+const pkgRoot = [root, mainCheckout].find((d) => existsSync(join(d, 'electron/node_modules'))) || root
+const req = createRequire(join(pkgRoot, 'electron/package.json'))
+
+const children = []
+const cleanup = () => { for (const c of children) { try { c.kill() } catch {} } }
+process.on('exit', cleanup)
+const guard = setTimeout(() => { report.errors.push(`smoke took over ${HARD_LIMIT_MS / 60000} min`); finish(1) }, HARD_LIMIT_MS)
+
+const freePort = () => new Promise((res) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)) }) })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function run (cmd, args, opts) {
+  return new Promise((res) => {
+    const c = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] })
+    let tail = ''
+    const keep = (d) => { tail = (tail + d.toString()).slice(-4000) }
+    c.stdout.on('data', keep); c.stderr.on('data', keep)
+    c.on('close', (code) => res({ code, tail }))
+  })
+}
+
+let profileDir = null
+let electron = null
+let cdp = null
+async function finish (code) {
+  clearTimeout(guard)
+  report.ok = code === 0
+  report.seconds = Math.round((Date.now() - started) / 100) / 10
+  writeFileSync(join(outDir, 'smoke-report.json'), JSON.stringify(report, null, 1))
+  // A closing app may never answer: wait at most 3 s, then the children are killed anyway.
+  try { await Promise.race([cdp?.send('Browser.close'), sleep(3000)]) } catch {}
+  await sleep(1500)
+  cleanup()
+  if (profileDir && !flag('--keep')) { await sleep(1000); try { rmSync(profileDir, { recursive: true, force: true }) } catch {} }
+  for (const e of report.errors.slice(0, 20)) console.log(`  ERROR ${e}`)
+  log(`${report.ok ? 'PASS' : 'FAIL'} — ${report.steps.map((s) => `${s.name} ${s.ok ? s.ms + 'ms' : 'FAILED'}`).join(', ')}; report ${join(outDir, 'smoke-report.json')}`)
+  process.exit(code)
+}
+
+// ---------- build ----------
+if (!flag('--skip-build')) {
+  log('building (production) into .local/smoke/build')
+  const t0 = Date.now()
+  const r = await run(process.execPath, [req.resolve('webpack-cli/bin/cli.js'), 'build', '--config', join(root, 'scripts/smoke-webpack.cjs')], {
+    cwd: join(pkgRoot, 'electron'),
+    env: { ...process.env, NODE_ENV: 'production', SMOKE_OUT: buildDir, SMOKE_MAIN_CHECKOUT: mainCheckout }
+  })
+  report.steps.push({ name: 'build', ok: r.code === 0, ms: Date.now() - t0 })
+  if (r.code !== 0) { report.errors.push(`build failed:\n${r.tail}`); await finish(1) }
+  log(`built in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+}
+if (!existsSync(join(buildDir, 'main.js'))) { report.errors.push('no build: run without --skip-build'); await finish(1) }
+
+// ---------- release list stub + app ----------
+const stubPort = await freePort()
+const stub = spawn(process.execPath, [join(root, 'scripts/rank-stub-server.mjs'), '--port', String(stubPort)], { stdio: 'ignore' })
+children.push(stub)
+const debugPort = await freePort()
+profileDir = mkdtempSync(join(tmpdir(), 'shiru-smoke-'))
+const downloads = join(profileDir, 'downloads')
+mkdirSync(downloads)
+electron = spawn(req('electron'), [join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`], {
+  env: { ...process.env, NODE_ENV: 'production', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
+  stdio: 'ignore'
+})
+children.push(electron)
+log(`app started (debug port ${debugPort}, stub ${stubPort}, profile ${profileDir})`)
+
+// ---------- debug-port client ----------
+async function targets () { try { return await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json() } catch { return [] } }
+async function connect (url) {
+  const ws = new WebSocket(url)
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
+  let id = 0
+  const pending = new Map()
+  const handlers = []
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data)
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) } else if (m.method) for (const h of handlers) h(m)
+  }
+  const send = (method, params = {}) => new Promise((res, rej) => { const n = ++id; pending.set(n, (m) => m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)); ws.send(JSON.stringify({ id: n, method, params })) })
+  return { send, on: (h) => handlers.push(h), ws }
+}
+// Errors that say nothing about the app: Chromium's resize-loop notice, remote images and pages that failed to load.
+const benign = (text) => /ResizeObserver loop/.test(text)
+function watchErrors (client, where) {
+  client.on((m) => {
+    if (m.method === 'Runtime.exceptionThrown') {
+      const d = m.params.exceptionDetails
+      const text = d.exception?.description || d.text
+      if (!benign(text)) report.errors.push(`${where} uncaught: ${String(text).split('\n').slice(0, 3).join(' | ')}`)
+    } else if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || m.params.type === 'assert')) {
+      const text = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ')
+      if (!benign(text)) report.errors.push(`${where} console.error: ${text.slice(0, 300)}`)
+    } else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
+      const e = m.params.entry
+      // A file of the app that did not load is a broken build; a remote image or API that failed is the network's business.
+      if (String(e.url || '').startsWith('file:') && !benign(e.text)) report.errors.push(`${where} failed load: ${e.url} ${e.text}`)
+    }
+  })
+}
+
+let page = null
+for (let t0 = Date.now(); !page && Date.now() - t0 < 60_000; await sleep(200)) page = (await targets()).find((t) => t.type === 'page' && /\/app\.html/.test(t.url))
+if (!page) { report.errors.push('the window never opened (60 s)'); await finish(1) }
+cdp = await connect(page.webSocketDebuggerUrl)
+watchErrors(cdp, 'window')
+await cdp.send('Runtime.enable'); await cdp.send('Log.enable'); await cdp.send('Page.enable')
+const worker = (await targets()).find((t) => t.type === 'page' && /\/background\.html/.test(t.url))
+if (worker) { const w = await connect(worker.webSocketDebuggerUrl); watchErrors(w, 'torrent worker'); await w.send('Runtime.enable'); await w.send('Log.enable') }
+
+const evaluate = async (expr) => {
+  const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
+  return r.result.value
+}
+async function waitFor (expr, ms) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) { try { if (await evaluate(`!!(${expr})`)) return Date.now() - t0 } catch {} await sleep(100) }
+  return null
+}
+async function clickAt (x, y) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+}
+// The centre of the smallest visible element whose own text is exactly `text` (inside `scope` when given).
+const centreOf = (text, scope = 'document') => evaluate(`(() => { const els = [...${scope}.querySelectorAll('*')].filter((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getBoundingClientRect().width > 0)
+  .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length); const e = els[0]; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+async function shot (name) {
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, 'base64'))
+}
+async function step (name, action, ready, ms = 20_000) {
+  const t0 = Date.now()
+  let ok = false
+  try { if (action) await action(); ok = (await waitFor(ready, ms)) != null } catch (e) { report.errors.push(`${name}: ${e.message}`) }
+  report.steps.push({ name, ok, ms: Date.now() - t0 })
+  if (!ok) report.errors.push(`${name}: its content did not show within ${ms / 1000} s`)
+  await sleep(400)
+  await shot(name).catch(() => {})
+  log(`${name} ${ok ? `in ${Date.now() - t0} ms` : 'FAILED'}`)
+  return ok
+}
+const nav = (label) => async () => {
+  const p = await evaluate(`(() => { const e = [...document.querySelectorAll('body *')].find((x) => x.children.length === 0 && x.textContent.trim() === ${JSON.stringify(label)} && x.getBoundingClientRect().left < 80 && x.getBoundingClientRect().width > 0); if (!e) return null; const r = (e.closest('a,button,[role=button]') || e.parentElement).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  if (!p) throw new Error(`no "${label}" in the sidebar`)
+  await clickAt(p.x, p.y)
+}
+const visibleText = (min) => `document.querySelector('.content-wrapper, main, #app, body').innerText.length > ${min}`
+const picturesOnScreen = (n) => `[...document.images].filter((i) => i.complete && i.naturalWidth > 40 && i.getBoundingClientRect().left > 70 && i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 60).length >= ${n}`
+
+// ---------- screens ----------
+await step('home', null, `${picturesOnScreen(6)} && !document.body.innerText.includes('Migrating Your Data')`, 45_000)
+
+// Seed this profile's settings (the app's own store, read at start), then reload: Seasonal on, AutoGrab off, autoplay off, the stub.
+const seed = `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
+  const tx = db.transaction('general', 'readwrite'); const st = tx.objectStore('general'); const get = st.get('settings')
+  get.onsuccess = () => { const v = get.result?.value || {}; st.put({ key: 'settings', value: { ...v, releaseIndexUrl: ${JSON.stringify(`http://127.0.0.1:${stubPort}`)}, rssAutoplay: false,
+    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false, homeMode: 'seasonal', scheduleView: 'week' } } }) }
+  tx.oncomplete = () => db.close() } })()`
+await sleep(3000) // the app writes its first settings a moment after start
+await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seed })
+await cdp.send('Page.reload')
+await step('seasonal-home', null, `document.body.innerText.includes('Seasonal') && ${visibleText(50)}`, 30_000)
+await step('schedule', nav('Schedule'), `/Mon|Tue|Wed/.test(document.body.innerText) && ${visibleText(200)}`)
+await step('library', nav('Library'), `!!document.querySelector('.library-page')`)
+await step('settings', nav('Settings'), `document.body.innerText.includes('Settings') && document.body.innerText.includes('Player')`)
+await step('search', nav('Search'), picturesOnScreen(6), 30_000)
+
+// The release list for Sousou no Frieren episode 1: Search for it, open the show, press Watch Now (autoplay is off, so the list stays).
+const listReady = `[...document.querySelectorAll('.modal-soft .card.bg-dark.p-15')].filter((c) => c.getBoundingClientRect().width > 0 && c.innerText.trim().length > 20).length > 0`
+await step('release-list', async () => {
+  const input = await evaluate(`(() => { const i = [...document.querySelectorAll('input')].find((x) => x.getBoundingClientRect().width > 0); if (!i) return null; const r = i.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  if (!input) throw new Error('no search field')
+  await clickAt(input.x, input.y)
+  await cdp.send('Input.insertText', { text: 'Sousou no Frieren' })
+  if ((await waitFor(`[...document.querySelectorAll('*')].some((e) => e.children.length === 0 && e.textContent.trim() === 'Sousou no Frieren' && e.getBoundingClientRect().width > 0)`, 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
+  await sleep(500)
+  const card = await centreOf('Sousou no Frieren')
+  await clickAt(card.x, card.y)
+  if ((await waitFor(`[...document.querySelectorAll('.modal.show button')].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))`, 20_000)) == null) throw new Error('the show page did not open')
+  // The show page slides in: click its play button only once it stands still (same place twice, 300 ms apart).
+  const playAt = `(() => { const b = [...document.querySelectorAll('.modal.show button')].find((x) => /Watch Now|Continue Now|Rewatch Now/.test(x.textContent)); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
+  let play = await evaluate(playAt)
+  for (let i = 0; i < 20; i++) { await sleep(300); const now = await evaluate(playAt); if (now.x === play.x && now.y === play.y) break; play = now }
+  await clickAt(play.x, play.y)
+}, listReady, 40_000)
+
+await finish(report.errors.length || report.steps.some((s) => !s.ok) ? 1 : 0)
