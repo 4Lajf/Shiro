@@ -113,7 +113,7 @@
   let requestId = 0
   // The app sources episode titles itself (owner 2026-11-04 ~15:45; `episodeTitle.js`): ani.zip's row, TVmaze's title (one cached
   // show list), AniList's streaming title, MyAnimeList's row (never the index server: release search only). Filler and
-  // recap marks are MyAnimeList's (Jikan, one page per 100 episodes, cached); a card waits for it at most MAL_WAIT_MS.
+  // recap marks are MyAnimeList's (its own page, one per 100 episodes, cached); a card waits for it at most MAL_WAIT_MS.
   /** The credit line of each source whose titles the list shows (TVmaze's CC BY-SA credit). */
   let titleCredits = []
   const malRow = (episode) => malEpisode(idMal, episode)
@@ -166,7 +166,7 @@
     }
 
     // AniList's count short of the list's: MyAnimeList's episode count fills it (its last page; its titles and air dates where that
-    // page holds the episode). A slow or down Jikan waits at most MAL_WAIT_MS and falls back to the watched progress.
+    // page holds the episode). A slow or missing page waits at most MAL_WAIT_MS and falls back to the watched progress.
     if ((alEpisodes.length < episodeCount) || (!alEpisodes.length && !episodeCount)) {
       const eps = await Promise.race([
         Promise.resolve(episodesList.getEpisodeData(idMal)).catch(() => null),

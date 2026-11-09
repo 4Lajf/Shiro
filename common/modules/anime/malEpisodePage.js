@@ -1,9 +1,10 @@
 /**
- * MyAnimeList's own episode list page (`myanimelist.net/anime/{id}/_/episode?offset=N`, 100 episodes a page), read when Jikan (the
- * proxy `episodes.js` asks first) fails or is late: Jikan times out on its own while MyAnimeList answers (memory
- * mal-direct-not-jikan; 2026-11-04 22:37, Jikan 20 s timeouts, MyAnimeList 200 in 0.8 s). Owner 2026-11-04: MyAnimeList filler
- * flags in the app, "keep". Pure: the page read is the Electron main process's (`common:malEpisodes`, no CORS in the renderer);
- * the race and the cache are `malEpisodesDirect.js`.
+ * MyAnimeList's own episode list page (`myanimelist.net/anime/{id}/_/episode?offset=N`, 100 episodes a page), the first source of
+ * `episodes.js`; Jikan, a proxy of the same page, is the backup. Owner 2026-11-09: "maybe just read the mal own page outright?".
+ * Measured 2026-11-09, one read a second: MyAnimeList answered 15 of 15 (median 480 ms, slowest 792 ms) while Jikan refused the
+ * connection; 2026-11-04 22:37, Jikan 20 s timeouts, MyAnimeList 200 in 0.8 s. Owner 2026-11-04: MyAnimeList filler flags in the app,
+ * "keep". Pure: the page read is the Electron main process's (`common:malEpisodes`, no CORS in the renderer); the pacing and the
+ * cache are `malEpisodesDirect.js`.
  *
  * `parseMalEpisodePage` returns the page in Jikan's `/v4/anime/{id}/episodes?page=N` shape, so every reader of `episodes.js` reads it
  * unchanged: `{ pagination: { last_visible_page, has_next_page }, data: [{ mal_id, title, title_japanese, title_romanji, aired,
@@ -11,9 +12,6 @@
  */
 
 export const MAL_EPISODES_PER_PAGE = 100
-
-/** How long Jikan has before MyAnimeList's own page is read too: the surfaces wait 3 s in all (`MAL_WAIT_MS`). */
-export const JIKAN_GRACE_MS = 1500
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 }
 
@@ -78,45 +76,17 @@ export function parseMalEpisodePage (html, page = 1) {
 export const isEpisodePage = (json) => Array.isArray(json?.data)
 
 /**
- * The first of the promises to resolve with a value other than null, or null when all do (rejections count as null).
- * @template T
- * @param {Promise<T | null>[]} promises
- * @returns {Promise<T | null>}
- */
-function firstUseful (promises) {
-  return new Promise((resolve) => {
-    let left = promises.length
-    for (const p of promises) {
-      Promise.resolve(p).then((v) => { if (v != null) resolve(v); else if (--left === 0) resolve(null) }, () => { if (--left === 0) resolve(null) })
-    }
-  })
-}
-
-/**
- * Jikan's episode page, else MyAnimeList's own: Jikan first; when it fails, answers without an episode page, or has not answered
- * within `graceMs`, MyAnimeList's page is read too and the first episode page wins. A page read from MyAnimeList is `save`d (the
- * same cache entry Jikan's would have been), and saved again if Jikan later writes a non-page over it. When neither has a page,
- * Jikan's own outcome is returned or thrown, as without the fallback. The show record (`root`) has no fallback.
+ * MyAnimeList's own episode page, else Jikan's: Jikan is not asked at all when the page answers. A page read from MyAnimeList is
+ * `save`d in the cache entry Jikan's would have been. When it has no page (a login wall, an error, no Electron to read it), Jikan's own
+ * outcome is returned or thrown. The show record (`root`) is only on Jikan.
  * @param {{ id: number, page: number, root?: boolean }} key
- * @param {Promise<any>} jikan the Jikan request (resolves with what `episodes.js` cached, rejects on a network error)
- * @param {{ direct: (id: number, page: number) => Promise<any>, save: (json: any) => Promise<any>, graceMs?: number }} deps
+ * @param {() => Promise<any>} jikan makes the Jikan request (resolves with what `episodes.js` cached, rejects on a network error)
+ * @param {{ direct?: ((id: number, page: number) => Promise<any>) | null, save: (json: any) => Promise<any> }} deps
  */
-export async function withMalDirectFallback ({ id, page, root }, jikan, { direct, save, graceMs = JIKAN_GRACE_MS }) {
-  if (root || !direct) return jikan
-  const outcome = Promise.resolve(jikan).then((json) => ({ json }), (error) => ({ error }))
-  const early = await Promise.race([outcome, new Promise((resolve) => setTimeout(() => resolve(null), graceMs))])
-  if (early && !early.error && isEpisodePage(early.json)) return early.json
-  const fromMal = Promise.resolve().then(() => direct(id, page)).then((json) => (isEpisodePage(json) ? { json, mal: true } : null), () => null)
-  const fromJikan = outcome.then((r) => (!r.error && isEpisodePage(r.json) ? { json: r.json } : null))
-  const winner = await firstUseful([fromMal, fromJikan])
-  if (winner?.mal) {
-    await Promise.resolve(save(winner.json)).catch(() => {})
-    // Jikan, still out when MyAnimeList answered, may write its error body over this page later: the page stays.
-    if (!early) outcome.then((r) => { if (r.error || !isEpisodePage(r.json)) return save(winner.json) }).catch(() => {})
-    return winner.json
-  }
-  if (winner) return winner.json
-  const last = await outcome
-  if (last.error) throw last.error
-  return last.json
+export async function malPageThenJikan ({ id, page, root }, jikan, { direct, save }) {
+  if (root || !direct) return jikan()
+  const json = await Promise.resolve().then(() => direct(id, page)).catch(() => null)
+  if (!isEpisodePage(json)) return jikan()
+  await Promise.resolve(save(json)).catch(() => {})
+  return json
 }

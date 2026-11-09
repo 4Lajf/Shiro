@@ -459,7 +459,7 @@
   }
   async function promptFiller () {
     emit('duration', { current, duration })
-    // MyAnimeList's filler and recap marks (Jikan, the episode's cached page); a slow or down Jikan waits at most 3 s and marks nothing.
+    // MyAnimeList's filler and recap marks (the episode's cached page); a slow or missing page waits at most 3 s and marks nothing.
     const fillerEpisode = media?.media?.idMal && Number(media?.episode) > 0 ? await malEpisode(media.media.idMal, Number(media.episode)) : null
     filler = fillerEpisode?.filler && 'Filler'
     recap = fillerEpisode?.recap && 'Recap'

@@ -93,8 +93,8 @@ ipcMain.handle('common:malTrailers', async (event, idMal) => {
   }
 })
 /**
- * MyAnimeList's own episode page (filler/recap marks, air dates, the count) when Jikan fails or is late (`malEpisodesDirect.js`):
- * Jikan times out on its own while MyAnimeList answers. In Jikan's shape (`parseMalEpisodePage`); null on any failure. The renderer
+ * MyAnimeList's own episode page (filler/recap marks, air dates, the count), the first source of `episodes.js`
+ * (`malEpisodesDirect.js`). In Jikan's shape (`parseMalEpisodePage`); null on any failure, and then Jikan is asked. The renderer
  * paces the reads (one a second) and caches them.
  */
 ipcMain.handle('common:malEpisodes', async (event, idMal, page) => {

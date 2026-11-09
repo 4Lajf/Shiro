@@ -2,18 +2,18 @@ import { cache, caches } from '@/modules/cache.js'
 import { codes, getRandomInt, sleep, isValidNumber } from '@/modules/util.js'
 import { printError, status, isOffline } from '@/modules/networking.js'
 import Bottleneck from 'bottleneck'
-import { malDirectFallback } from '@/modules/malEpisodesDirect.js'
+import { malPageFirst } from '@/modules/malEpisodesDirect.js'
 import { connectionHold } from '@/modules/connectionHold.js'
 import Debug from 'debug'
 const debug = Debug('ui:episodes')
 
-// Jikan out of reach: MyAnimeList's own page answers (malDirectFallback) without each list waiting on a connection that won't come.
+// Jikan out of reach: its callers don't each wait on a connection that won't come.
 const jikanHold = connectionHold({ holdMs: 10 * 60 * 1000 })
 
 /*
- * MyAnimeList episode information from api.jikan.moe: filler and recap marks, the episode count and air dates when AniList's and
- * ani.zip's fall short, and the show record (its trailer, for a preview card AniList gave none). One page per 100 episodes, cached
- * 1-3 days. Episode titles are not read from it (MyAnimeList's terms, .local/episode-title-sources-2026-11-04.md).
+ * MyAnimeList episode information, from MyAnimeList's own page (malEpisodesDirect.js) and, when that has none or without Electron, from
+ * api.jikan.moe: filler and recap marks, the episode count, air dates and titles when AniList's and ani.zip's fall short, and the show
+ * record (only on Jikan). One page per 100 episodes, cached 1-3 days.
  */
 class Episodes {
     limiter = new Bottleneck({
@@ -109,7 +109,7 @@ class Episodes {
         if (cachedEntry) return cachedEntry
         else if (status.value === 'offline') return
         if (this.concurrentRequests.has(`${id}:${page}:${root}`)) return this.concurrentRequests.get(`${id}:${page}:${root}`)
-        const requestPromise = malDirectFallback({ id, page, root }, this.limiter.wrap(async () => {
+        const requestPromise = malPageFirst({ id, page, root }, () => this.limiter.wrap(async () => { // eslint-disable-line indent
             await this.rateLimitPromise
             debug(`Fetching Episode ${episode} for ${id} with Page ${page}`)
             let res = {}
@@ -144,9 +144,9 @@ class Episodes {
                 const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true)
                 if (cachedEntry) return cachedEntry
             } else throw new Error(error)
-        }).finally(() => {
+        })).finally(() => { // eslint-disable-line indent
             this.concurrentRequests.delete(`${id}:${page}:${root}`)
-        }))
+        }) // eslint-disable-line indent
         this.concurrentRequests.set(`${id}:${page}:${root}`, requestPromise)
         return requestPromise
     }
@@ -162,7 +162,7 @@ class Episodes {
 
 export const episodesList = new Episodes()
 
-/** How long a surface waits for MyAnimeList's episode row: a slow or down Jikan costs the filler mark, never the list or the player. */
+/** How long a surface waits for MyAnimeList's episode row: a slow or missing page costs the filler mark, never the list or the player. */
 export const MAL_WAIT_MS = 3000
 
 /**
