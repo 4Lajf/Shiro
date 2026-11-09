@@ -70,6 +70,13 @@ function fakeIndex (routes) {
   assert.deepEqual(client.rows(T).map((r) => [r.btih[0], r.nyaa, r.existence?.status ?? null]), [['a', 11, 'present'], ['b', 12, null]])
   await client.prefetch(T)
   assert.equal(idx.calls.length, 1, 'a fresh answer is not asked again')
+  // A release event for the episode: the answer in hand is dropped and the next read asks again (other episodes are kept).
+  await client.prefetch({ anilistId: 70, nextEpisode: 4 })
+  client.forget(T)
+  assert.equal(client.status(T), 'idle')
+  await client.prefetch(T)
+  await client.prefetch({ anilistId: 70, nextEpisode: 4 })
+  assert.deepEqual(idx.calls.splice(1).map((c) => new URL(c.url).pathname), [P4, P5], 'only the forgotten episode is read again')
   now += 11 * 60 * 1000
   assert.equal(client.status(T), 'idle', 'past the TTL the answer is not used')
   await client.prefetch(T)

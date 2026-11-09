@@ -30,6 +30,8 @@ const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
 
 const MAX_ENQUEUES_PER_SWEEP = 8
+/** Seconds from app start (or from switching AutoGrab on) to the first check. */
+const FIRST_POLL_SEC = 10
 
 
 /**
@@ -567,11 +569,12 @@ function clearPollTimer () {
   }
 }
 
-function scheduleNextPoll () {
+/** @param {number | null} [afterSec] seconds until the check, when not the usual interval */
+function scheduleNextPoll (afterSec = null) {
   clearPollTimer()
   const settings = getSeasonalSettings()
   if (!settings.autoGrab || !settings.enabled) return
-  const sec = nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec)
+  const sec = afterSec ?? nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec)
   indexRetryAfterSec = null
   grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + sec * 1000 }
   pollTimer = setTimeout(() => {
@@ -594,11 +597,16 @@ export function startGrabClient () {
   // The store follows the whole settings object: only a change to what the timer depends on re-arms it, so an unrelated settings
   // write does not push the next poll back by a full interval.
   let pollKey = null
+  let on = false
   seasonalSettings.subscribe((s) => {
     const key = `${!!(s.autoGrab && s.enabled)}:${s.pollIntervalSec}`
     if (key === pollKey) return
     pollKey = key
-    if (s.autoGrab && s.enabled) scheduleNextPoll()
+    // At app start, and when AutoGrab is switched on, the first check comes soon: an episode released while the app was closed
+    // (or while AutoGrab was off) should not wait a whole interval.
+    const justOn = !on && !!(s.autoGrab && s.enabled)
+    on = !!(s.autoGrab && s.enabled)
+    if (on) scheduleNextPoll(justOn ? FIRST_POLL_SEC : null)
     else {
       clearPollTimer()
       grabMeta.value = { ...grabMeta.value, nextPollAt: null, running: false }
@@ -636,7 +644,9 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   if (!s.enabled || !s.autoGrab || !Helper.isAuthorized()) return
   const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
   if (!entry || Number(entry.progress || 0) >= episode) return
-  await checkNow({ manual: false, anilistId, episode })
+  // The event says the server has something new for this episode: what was read before it is dropped, so the check reads again.
+  releaseIndexClient()?.forget({ anilistId, nextEpisode: episode })
+  await checkEpisode({ anilistId, episode })
 }
 
 /**
