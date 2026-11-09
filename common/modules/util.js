@@ -667,7 +667,7 @@ export const defaults = {
   torrentSpeed: 0, // MB/s, 0 = unlimited
   /** One-shot marker for the raised throughput defaults migration in settings.js. Not user-facing. */
   torrentPerfDefaults: false,
-  torrentPersist: false,
+  torrentPersist: true,
   torrentDHT: false,
   torrentPeX: false,
   torrentUTP: false,

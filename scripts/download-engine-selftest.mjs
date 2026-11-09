@@ -5,7 +5,8 @@
 // One scenario by name: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/download-engine-selftest.mjs <name>
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -28,7 +29,7 @@ const PIECE = 16 * 1024
 const EPISODE_SIZES = [1_000_003, 1_300_007, 1_500_011]
 let releases = 0
 
-/** Seed a three-episode pack. @param {string} name @param {string[]} [fileNames] */
+/** Seed a three-episode pack. @param {string} name @param {string[]} [fileNames] paths inside the pack's folder */
 async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.mkv`)) {
   const fill = 0x21 + (releases++ * 3)
   const dir = path.join(root, 'seed', name)
@@ -36,6 +37,7 @@ async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.m
   const content = {}
   for (const [index, fileName] of fileNames.entries()) {
     content[fileName] = Buffer.alloc(EPISODE_SIZES[index], fill + index)
+    await mkdir(path.dirname(path.join(dir, fileName)), { recursive: true })
     await writeFile(path.join(dir, fileName), content[fileName])
   }
   const seed = await new Promise(resolve => seeder.seed(dir, { announce: [], pieceLength: PIECE }, resolve))
@@ -114,6 +116,8 @@ const connect = torrent => torrent.addPeer(`127.0.0.1:${seeder.torrentPort}`)
 /** An episode that was not wanted: not complete, and at most a few stray pieces of it fetched. */
 const untouched = file => !file.done && file.downloaded < file.length / 2
 const onDisk = async (dir, release, fileName) => (await readFile(path.join(dir, release.name, fileName))).equals(release.content[fileName])
+/** The worker told the app this release moved to the finished list. */
+const listedFinished = (messages, release) => messages.some(message => message.type === 'completed' && message.data?.infoHash === release.infoHash)
 
 const scenarios = {
   // Finding 1: one episode queued out of a pack arrives whole (its last piece is shared with the next episode) and nothing else does.
@@ -187,6 +191,106 @@ const scenarios = {
     await pause(1_000)
     assert.ok(untouched(torrent.files[0]) && untouched(torrent.files[2]), 'the other files were not downloaded after the restart')
     await second.destroy()
+  },
+
+  // Finding 2: "Remove from disk" on a finished download deletes its files and the folders that held them, and nothing else:
+  // not the viewer's own file beside them, not what a link inside the folder points at.
+  async 'remove-from-disk' () {
+    const dir = path.join(root, 'remove')
+    const outside = path.join(root, 'remove-outside')
+    const nested = ['Pack Five - 01.mkv', 'Pack Five - 02.mkv', 'Extras/Pack Five - NCOP.mkv']
+    const pack = await seedPack('Pack Five', nested)
+    const clean = await seedPack('Pack Six', nested.map(name => name.replace('Five', 'Six')))
+    // A seeding limit of 1: a finished download leaves the engine for the finished list at once.
+    const { stage, send, messages, destroy } = makeWorker({ dir, seedingLimit: 1 })
+    for (const release of [pack, clean]) {
+      connect(await stage(release))
+      await until(() => listedFinished(messages, release), `${release.name} finishes`)
+    }
+    assert.ok(await onDisk(dir, pack, 'Pack Five - 01.mkv') && await onDisk(dir, pack, 'Extras/Pack Five - NCOP.mkv'), 'the pack was downloaded')
+    // The viewer's own files: one inside the release's folder, one beside it, and one behind a link that replaced a subfolder.
+    await writeFile(path.join(dir, 'Pack Five', 'notes.txt'), 'mine')
+    await writeFile(path.join(dir, 'other.txt'), 'mine')
+    await mkdir(outside)
+    await writeFile(path.join(outside, 'Pack Five - NCOP.mkv'), 'mine')
+    const extras = path.join(dir, 'Pack Five', 'Extras')
+    assert.equal(path.dirname(path.dirname(extras)), dir)
+    await rm(extras, { recursive: true })
+    await symlink(outside, extras, 'junction')
+
+    await send('untrack', pack.infoHash)
+    assert.ok(!existsSync(path.join(dir, 'Pack Five', 'Pack Five - 01.mkv')) && !existsSync(path.join(dir, 'Pack Five', 'Pack Five - 02.mkv')), 'the episodes are deleted')
+    assert.equal(await readFile(path.join(dir, 'Pack Five', 'notes.txt'), 'utf8'), 'mine', 'a file of the viewer\'s in the same folder stays')
+    assert.equal(await readFile(path.join(dir, 'other.txt'), 'utf8'), 'mine', 'a file beside the release stays')
+    assert.equal(await readFile(path.join(outside, 'Pack Five - NCOP.mkv'), 'utf8'), 'mine', 'a link is not followed')
+    assert.ok((await lstat(extras)).isSymbolicLink(), 'and the link itself stays')
+
+    await send('untrack', clean.infoHash)
+    assert.ok(!existsSync(path.join(dir, 'Pack Six')), 'with nothing else in it, the release\'s folder is gone too')
+    assert.ok(existsSync(dir), 'the download folder stays')
+    assert.equal(messages.filter(message => message.type === 'untrack').length, 2, 'both left the list')
+    await destroy()
+
+    // The same for a download that is still loaded.
+    const loadedDir = path.join(root, 'remove-loaded')
+    const second = makeWorker({ dir: loadedDir })
+    const torrent = await second.stage(clean)
+    connect(torrent)
+    await until(() => torrent.done, 'the pack finishes while loaded')
+    await second.send('untrack', clean.infoHash)
+    assert.ok(!existsSync(path.join(loadedDir, 'Pack Six')), 'a loaded download\'s files and folders are gone')
+    await second.destroy()
+  },
+
+  // Finding 2: a download saved to its own folder (AutoGrab's) is found there after a restart: a finished one stays listed and
+  // an unfinished one resumes in that folder, not in the download location from Settings.
+  async 'restart-keeps-folder' () {
+    const dir = path.join(root, 'folder-settings')
+    const own = path.join(root, 'folder-own')
+    const finished = await seedSingle('Solo Three - 01')
+    const unfinished = await seedPack('Pack Seven')
+    const first = makeWorker({ dir })
+    const done = await first.stage(finished, { path: own })
+    connect(done)
+    await until(() => done.done, 'the download in its own folder finishes')
+    await first.stage(unfinished, { path: own, episodes: [1] })
+    await first.destroy()
+
+    const second = makeWorker({ dir })
+    await second.send('complete_all', [finished.infoHash])
+    assert.ok(second.messages.some(message => message.type === 'completedStats' && message.data.some(entry => entry.infoHash === finished.infoHash && !entry.incomplete)),
+      'the finished download is still listed after the restart')
+    await second.send('seed_all', [finished.infoHash])
+    await second.send('stage_all', [unfinished.infoHash])
+    assert.ok(!second.messages.some(message => message.type === 'untrack'), 'nothing was dropped from the lists')
+    const again = await second.loaded(finished)
+    assert.equal(path.resolve(again.path), path.resolve(own), 'the finished download is loaded from its own folder')
+    await until(() => again.done, 'and is complete from disk, with no peer')
+    const resumed = await second.loaded(unfinished)
+    assert.equal(path.resolve(resumed.path), path.resolve(own), 'the unfinished download resumes in its own folder')
+    connect(resumed)
+    await until(() => resumed.files[0].done, 'and finishes there')
+    assert.ok(await onDisk(own, unfinished, 'Pack Seven - 01.mkv'), 'in its own folder, byte for byte')
+    assert.ok(!existsSync(path.join(dir, 'Pack Seven')), 'nothing of it was downloaded again into the Settings folder')
+    await second.destroy()
+  },
+
+  // Finding 2: with "Persist Files" off, a finished download pushed out by the seeding limit keeps its files and moves to the
+  // finished list. Only the viewer removes a download.
+  async 'limit-keeps-finished-download' () {
+    const dir = path.join(root, 'limit')
+    const older = await seedSingle('Solo Four - 01')
+    const newer = await seedSingle('Solo Five - 01')
+    const { stage, messages, destroy } = makeWorker({ dir, persist: false, seedingLimit: 2 })
+    for (const release of [older, newer]) {
+      const torrent = await stage(release)
+      connect(torrent)
+      await until(() => torrent.done, `${release.name} finishes`)
+    }
+    await until(() => listedFinished(messages, older), 'the download pushed out by the limit is listed as finished')
+    await pause(500)
+    assert.ok((await readFile(path.join(dir, 'Solo Four - 01.mkv'))).equals(older.content), 'and its file is still on disk')
+    await destroy()
   }
 }
 
