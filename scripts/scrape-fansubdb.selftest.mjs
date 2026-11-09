@@ -1,4 +1,4 @@
-// The fansubdb scraper's rules (owner rule C2): green only, no simulcasts, no crossed-out group unless every group for that show
+// The fansubdb scraper's rules (owner rule): green only, no simulcasts, no crossed-out group unless every group for that show
 // is crossed out, no placeholder names; the payload's shows only name listed groups. Fixed HTML in fansubdb's row layout, no network.
 import assert from 'node:assert/strict'
 import { parseGroupCell, keptGroups, parseSeasonPage, buildPayload, isPlaceholderGroup, moduleSource, mergeMissingShows, decodeBody } from './scrape-fansubdb.mjs'

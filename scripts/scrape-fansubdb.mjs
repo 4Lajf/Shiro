@@ -15,7 +15,7 @@
  *   Dark blue  English simulcast        Purple  non-English CR simulcast
  *   Strikeout  dropped after releasing something
  *
- * Owner rule (C2): Green only, no Simulcast, not crossed out. So a span counts only when it
+ * Owner rule: Green only, no Simulcast, not crossed out. So a span counts only when it
  * is green and does not name a simulcast; a struck-through group is dropped for that show
  * unless every group for the show is struck (then those are the only fansub releases that
  * exist, and they stay). Placeholder names (`Anonymous`, `Unknown`, `N/A`, ...) are not

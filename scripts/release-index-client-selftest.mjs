@@ -349,7 +349,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   for (const k of ['episodeTitles', 'loadEpisodeTitles']) assert.equal(k in client, false, k)
 }
 
-// 9. The server's whole answer per episode (port audit 6 N2): kept as served, its pool read from the pool file once per bucket.
+// 9. The server's whole answer per episode: kept as served, its pool read from the pool file once per bucket.
 {
   const now = Date.parse('2026-11-01T12:00:00Z')
   const served = {
