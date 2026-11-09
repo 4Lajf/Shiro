@@ -111,7 +111,7 @@
   }
 
   let requestId = 0
-  // The app sources episode titles itself (owner 2026-11-04 ~15:45; `episodeTitle.js`): ani.zip's row, TVmaze's title (one cached
+  // The app sources episode titles itself (owner 2026-11-04; `episodeTitle.js`): ani.zip's row, TVmaze's title (one cached
   // show list), AniList's streaming title, MyAnimeList's row (never the index server: release search only). Filler and
   // recap marks are MyAnimeList's (its own page, one per 100 episodes, cached); a card waits for it at most MAL_WAIT_MS.
   /** The credit line of each source whose titles the list shows (TVmaze's CC BY-SA credit). */

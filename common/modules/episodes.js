@@ -52,7 +52,7 @@ class Episodes {
             const arr = lastRes?.data?.map(e => ({
                 filler: e.filler,
                 recap: e.recap,
-                episode_id: e.mal_id, // mal_id is the episode_id in the v4 API very stupid
+                episode_id: e.mal_id, // Jikan v4 names the episode number mal_id
                 title: e.title || e.title_romanji || e.title_japanese,
                 aired: e.aired,
             }))
@@ -61,7 +61,7 @@ class Episodes {
             return res?.data?.map(e => ({
                 filler: e.filler,
                 recap: e.recap,
-                episode_id: e.mal_id, // mal_id is the episode_id in the v4 API very stupid
+                episode_id: e.mal_id, // Jikan v4 names the episode number mal_id
                 title: e.title || e.title_romanji || e.title_japanese,
                 aired: e.aired,
             })) || []
@@ -75,20 +75,11 @@ class Episodes {
         return singleEpisode ? {
             filler: singleEpisode.filler,
             recap: singleEpisode.recap,
-            episode_id: singleEpisode.mal_id, // mal_id is the episode_id in the v4 API very stupid
+            episode_id: singleEpisode.mal_id, // Jikan v4 names the episode number mal_id
             title: singleEpisode.title || singleEpisode.title_romanji || singleEpisode.title_japanese,
             aired: singleEpisode.aired
         } : []
     }
-
-    // async getKitsuEpisodes(id) {
-    //     const mappings = await getKitsuMappings(id)
-    //     const kitsuId = mappings?.data?.[0]?.relationships?.data?.id || mappings?.included?.[0]?.id
-    //     if (kitsuId) {
-    //         return this.requestEpisodes(false, kitsuId, 1)
-    //     }
-    //     return null
-    // }
 
     async getMedia(idMal) {
         if (!idMal) return []
@@ -115,7 +106,6 @@ class Episodes {
             let res = {}
             try {
                 res = await jikanHold(() => fetch(`https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}`)) // eslint-disable-line indent, quotes
-                // res = await fetch(jikan ? `https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}` : `https://kitsu.app/api/edge/anime/${id}/episodes`)
             } catch (e) {
                 if (!res || res.status !== 404) throw e
             }

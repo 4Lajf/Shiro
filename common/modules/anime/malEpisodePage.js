@@ -1,10 +1,9 @@
 /**
  * MyAnimeList's own episode list page (`myanimelist.net/anime/{id}/_/episode?offset=N`, 100 episodes a page), the first source of
- * `episodes.js`; Jikan, a proxy of the same page, is the backup. Owner 2026-11-09: "maybe just read the mal own page outright?".
- * Measured 2026-11-09, one read a second: MyAnimeList answered 15 of 15 (median 480 ms, slowest 792 ms) while Jikan refused the
- * connection; 2026-11-04 22:37, Jikan 20 s timeouts, MyAnimeList 200 in 0.8 s. Owner 2026-11-04: MyAnimeList filler flags in the app,
- * "keep". Pure: the page read is the Electron main process's (`common:malEpisodes`, no CORS in the renderer); the pacing and the
- * cache are `malEpisodesDirect.js`.
+ * `episodes.js`; Jikan, a proxy of the same page, is the backup (owner 2026-11-09: "maybe just read the mal own page outright?").
+ * Measured 2026-11-09 at one read a second: MyAnimeList answered 15 of 15 (median 480 ms) while Jikan refused the connection.
+ * The filler marks stay in the app (owner 2026-11-04: "keep"). Pure: the page read is the Electron main process's
+ * (`common:malEpisodes`, no CORS in the renderer); the pacing and the cache are `malEpisodesDirect.js`.
  *
  * `parseMalEpisodePage` returns the page in Jikan's `/v4/anime/{id}/episodes?page=N` shape, so every reader of `episodes.js` reads it
  * unchanged: `{ pagination: { last_visible_page, has_next_page }, data: [{ mal_id, title, title_japanese, title_romanji, aired,
