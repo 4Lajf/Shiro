@@ -87,8 +87,8 @@
       if (!parsed.ok) {
         toast.error('Import failed', {
           description: parsed.reason === 'wrong_kind'
-            ? 'Clipboard JSON is not Shiru grab rules.'
-            : 'Clipboard does not contain valid grab-rules JSON.',
+            ? 'The clipboard holds something other than grab rules.'
+            : 'The clipboard does not hold copied grab rules.',
           duration: 5_000
         })
         return
@@ -102,9 +102,9 @@
       }
       persist()
       toast.success('Grab rules imported')
-    } catch (e) {
+    } catch {
       toast.error('Import failed', {
-        description: e?.message || 'Could not read clipboard JSON.',
+        description: 'Could not read the clipboard.',
         duration: 5_000
       })
     }
