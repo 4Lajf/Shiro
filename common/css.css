@@ -905,15 +905,23 @@ img[src=''], img[src=' '] {
 *:focus-visible {
   outline: none;
 }
-/* Keyboard focus is a plain lighter fill over the element's own background, never a ring (owner 2026-11-02:
-   "prefer just plain highlights"): an inset shadow wide enough to cover the whole box. Text fields show their
-   caret; tabindex -1 targets (modals, the seekbar) are focused by code, not tabbed to. */
+/* Keyboard and TV-remote focus shows a clear ring, so the focused item can be found; a mouse click shows none (owner
+   2026-11-03: "it still has a weird outline when clicked"). tabindex -1 targets (modals, the seekbar) are focused by
+   code, not moved to, and stay plain. */
 *:focus-visible:not(input, textarea, select, [tabindex='-1']) {
-  box-shadow: inset 0 0 0 100vmax hsla(var(--white-color-hsl), 0.08) !important;
+  border-radius: .5rem;
+  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
 }
-/* White buttons take their hover fill instead. */
+/* A text field or list counts as keyboard-focused even when it was clicked, so with a mouse it shows only its caret.
+   On a phone or TV, where there is no mouse, it gets the ring too. */
+@media (hover: none), (pointer: coarse) {
+  input:focus-visible, textarea:focus-visible, select:focus-visible {
+    border-radius: .5rem;
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  }
+}
 .btn-secondary:focus-visible {
-  background-color: var(--dm-button-secondary-bg-color-hover) !important;
+  box-shadow: inset 0 0 0 1.5px var(--black-color) !important;
 }
 
 .modal-soft-ellipse {

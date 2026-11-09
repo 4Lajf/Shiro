@@ -4,13 +4,13 @@
   import { click } from '@/modules/lib/click.js'
   import Spinner from '@/components/Spinner.svelte'
   import { status } from '@/modules/networking.js'
+  import { modal } from '@/modules/navigation.js'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
   import {
     weekColumns,
     weekStart,
     weekStatus,
-    weekError,
     weekListMode,
     refreshWeekSchedule,
     shiftWeek,
@@ -128,11 +128,14 @@
     {:else if $weekStatus === 'error'}
       <div class='py-40 text-center px-10'>
         <div class='font-weight-semi-bold font-size-18 text-danger mb-5'>Couldn’t load the schedule</div>
-        {#if $weekError}<div class='text-muted font-size-14 mb-15'>{$weekError}</div>{/if}
+        <div class='text-muted font-size-14 mb-15'>Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
         <button type='button' class='btn btn-primary' use:click={refresh} disabled={loading}>Try again</button>
       </div>
     {:else if $weekListMode === 'show' && !Helper.isAuthorized()}
-      <div class='text-muted py-40 text-center'>Sign in to see your list's schedule.</div>
+      <div class='text-muted py-40 text-center'>
+        <div class='mb-15'>Sign in to see your list's schedule.</div>
+        <button type='button' class='btn btn-primary' use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+      </div>
     {:else}
       <!-- The Library's framed table: one border, a sticky shaded head, the days as columns down to the bottom. -->
       <div class='week-frame flex-1 min-h-0' class:loading bind:this={frame}>

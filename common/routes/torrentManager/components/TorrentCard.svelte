@@ -862,11 +862,11 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, #2f6f9a, #5eb0ef);
+    background: #5eb0ef;
     transition: width 0.2s ease;
   }
   .episode-fill.done {
-    background: linear-gradient(90deg, #2f6f4e, #4caf7a);
+    background: #4caf7a;
   }
   .episode-play,
   .episode-fix,

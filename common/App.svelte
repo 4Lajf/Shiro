@@ -16,7 +16,6 @@
   import Menubar from '@/components/Menubar.svelte'
   import UpdateModal from '@/modals/UpdateModal.svelte'
   import ProfilesModal from '@/modals/ProfilesModal.svelte'
-  import PickerBench from '@/components/PickerBench.svelte'
   import NotificationModal from '@/modals/notification/NotificationModal.svelte'
   import EpisodePickerModal from '@/modals/episode/EpisodePickerModal.svelte'
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
@@ -26,6 +25,10 @@
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
+
+  // The release-picker bench is a developer tool: only a development build loads it.
+  let PickerBench = null
+  if (process.env.NODE_ENV === 'development') import('@/components/PickerBench.svelte').then((module) => { PickerBench = module.default })
 
   let currentStatus = status.value
   let transitionTimer
@@ -78,7 +81,7 @@
     <NotificationModal />
     <EpisodePickerModal />
     <ProfilesModal />
-    <PickerBench />
+    <svelte:component this={PickerBench} />
     <div class='router-slot flex-1 min-h-0 overflow-hidden position-relative'>
       <Router bind:statusTransition={$statusTransition} />
     </div>

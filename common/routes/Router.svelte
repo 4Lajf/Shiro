@@ -7,7 +7,6 @@
   import SchedulePage from '@/routes/SchedulePage.svelte'
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
-  import ShowcasePage from '@/routes/showcase/ShowcasePage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
   import { writable } from 'simple-store-svelte'
@@ -15,9 +14,12 @@
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { useSeasonalHome, useWeekSchedule } from '@/modules/seasonal/featureFlags.js'
   import { pageFadeIn, pageFadeOut } from '@/modules/pageTransition.js'
-  import { COMMON } from '@/modules/bridge.js'
 
   export let statusTransition = false
+
+  // The UI Kit is a developer page: only a development build loads it, so the app people install does not carry it.
+  let ShowcasePage = null
+  if (process.env.NODE_ENV === 'development') import('@/routes/showcase/ShowcasePage.svelte').then((module) => { ShowcasePage = module.default })
 
   const playbackPaused = writable(true)
   const miniplayerShelved = writable(false)
@@ -56,8 +58,8 @@
           <WatchTogetherPage />
         {:else if $page === page.TORRENT_MANAGER}
           <LibraryPage />
-        {:else if $page === page.UI_SHOWCASE && COMMON.getPlatformInfo().development}
-          <ShowcasePage />
+        {:else if $page === page.UI_SHOWCASE && ShowcasePage}
+          <svelte:component this={ShowcasePage} />
         {/if}
       </div>
     {/key}

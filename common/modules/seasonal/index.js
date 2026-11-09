@@ -24,13 +24,11 @@ export {
   airingCards,
   catchUpCards,
   missedStatus,
-  missedError,
   refreshMissedCards,
   keepSeasonalHomeCurrent,
   todayCards,
   todayDayStart,
   todayStatus,
-  todayError,
   refreshTodayCards,
   shiftTodayDay,
   goToToday

@@ -22,7 +22,6 @@ export default class Protocol {
     malanime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id, isMal: true}),
     torrent: magnet => this.add(magnet),
     search: id => this.play(id),
-    w2g: link => this.window.webContents.send('common:onLobbyInvite', { deprecated: true, code: link }),
     syncplay: link => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }),
     schedule: () => this.window.webContents.send('common:onRequestPage', 'schedule'),
     donate: () => shell.openExternal('https://github.com/sponsors/RockinChaos/'),

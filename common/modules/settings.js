@@ -50,38 +50,14 @@ sync.subscribe(value => {
 })
 
 const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
-// "Torrent Quality" (rssQuality) set nothing: the modal and AutoGrab read the AutoGrab resolution (modalView.js modalResolution).
-delete initialSettings.rssQuality
-// Migrate legacy Watch Together toggle → Syncplay
-if (initialSettings.w2g && storedSettings?.syncplay == null) {
-  initialSettings.syncplay = true
-}
-// Raise the old throughput defaults, which otherwise only ever reach fresh installs. The 5 MB/s
-// transfer cap silently held every existing install to ~42 Mbit/s, and 50 peers left most of a
-// healthy swarm untouched. Only move users still sitting on the exact old defaults, and only
-// once — so anyone who deliberately picks those values afterwards keeps them.
-if (!initialSettings.torrentPerfDefaults) {
-  if (storedSettings?.torrentSpeed === 5) initialSettings.torrentSpeed = defaults.torrentSpeed
-  if (storedSettings?.maxConns === 50) initialSettings.maxConns = defaults.maxConns
-  initialSettings.torrentPerfDefaults = true
-}
 
 // A stored tracker list keeps what the defaults once held, including trackers that no longer exist (retiredTrackers.js).
 initialSettings.trackers = withoutRetiredTrackers(initialSettings.trackers)
-
-// The release search has no Sort menu any more (owner 2026-11-03: "maybe the sort menu is useless entirely"): Recommended is
-// always the Best order, and the Raw list sorts by its columns. A stored Seeders, Smallest, Newest, Oldest or Batch reads as Best.
-initialSettings.torrentSort = 'best'
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)
 
 settings.subscribe(value => {
-  // Force always-on dangerous-file blocking (UI is informational only)
-  if (value && value.torrentBlockDangerous !== true) {
-    settings.value = { ...value, torrentBlockDangerous: true }
-    return
-  }
   cache.setEntry(caches.GENERAL, 'settings', value)
 })
 

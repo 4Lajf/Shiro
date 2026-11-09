@@ -648,8 +648,6 @@ export const defaults = {
   playerAutocomplete: true,
   playerAutocompleteThreshold: 85,
   playerDeband: false,
-  /** Debug-only: show the release-picker bench bar. See modules/debug/pickerBench.js. */
-  debugPickerBench: false,
   preferDubs: false,
   adult: 'none',
   hentaiBanner: false,
@@ -665,8 +663,6 @@ export const defaults = {
   hentaiAnnounce: 'none',
   customSections: [['Romance', ['Romance'], [], [], []], ['Isekai Comedy', ['Comedy'], ['Isekai'], [], []]],
   torrentSpeed: 0, // MB/s, 0 = unlimited
-  /** One-shot marker for the raised throughput defaults migration in settings.js. Not user-facing. */
-  torrentPerfDefaults: false,
   torrentPersist: false,
   torrentDHT: false,
   torrentPeX: false,
@@ -675,7 +671,6 @@ export const defaults = {
   disableStartupTorrent: SUPPORTS.isAndroid,
   torrentPort: 0,
   torrentStreamedDownload: true,
-  torrentSort: 'best',
   /**
    * What a click on a release in the torrent search does: 'download', 'play' (play now, downloading as it plays), or 'online'
    * (watch online, not built yet: a click shows a notice). Right-click a release for every option (owner 2026-11-01).
@@ -683,11 +678,6 @@ export const defaults = {
   torrentClickAction: 'download',
   /** Auto-expand the bottom download bar when a new download starts. */
   downloadDrawerAutoExpand: false,
-  /**
-   * Always-on malware protection (informational setting — cannot be disabled).
-   * Blocks torrents that contain executables, scripts, or similar dangerous files.
-   */
-  torrentBlockDangerous: true,
   seedingLimit: !SUPPORTS.isAndroid ? 5 : 2,
   dhtPort: 0,
   missingFont: true,
@@ -726,8 +716,7 @@ export const defaults = {
   libraryEpMiddleClick: 'playLatest',
   libraryEpRightClick: 'animeInfo',
   donate: true,
-  w2g: false,
-  /** Watch Together / Syncplay nav toggle (falls back to legacy `w2g`). */
+  /** Shows Lobby (Watch Together) in the sidebar. */
   syncplay: true,
   /** Last used server as `host:port` */
   syncplayServer: 'syncplay.pl:8997',

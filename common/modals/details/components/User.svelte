@@ -136,9 +136,8 @@
     width: 100%;
     max-width: 50rem;
   }
-  /* Lighter, not ringed (owner 2026-11-02: plain highlights only). */
   .popover:focus-visible {
-    filter: brightness(1.2);
+    box-shadow: 0 0 0 .4rem var(--tertiary-color) !important;
   }
   .popover-card {
     box-shadow: 0 .8rem 3rem hsla(var(--dark-color-light-hsl), 0.7);

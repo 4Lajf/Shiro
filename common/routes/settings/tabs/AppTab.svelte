@@ -3,12 +3,15 @@
   import { cache, caches } from '@/modules/cache.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
+  import { hideSecrets, withoutSecrets, keepLocalSecrets } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
 
   async function importSettings() {
     try {
-      const settings = JSON.parse(await navigator.clipboard.readText())
-      await cache.write(caches.GENERAL, 'settings', settings)
+      const imported = JSON.parse(await navigator.clipboard.readText())
+      if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error('The clipboard holds no settings')
+      // A backup carries no passwords or keys: the ones on this device stay.
+      await cache.write(caches.GENERAL, 'settings', keepLocalSecrets(imported, cache.getEntry(caches.GENERAL, 'settings')))
       location.reload()
     } catch (error) {
       toast.error('Import failed', {
@@ -72,6 +75,8 @@
   export let debugStore
 
   const debug = Debug('ui:app-settings')
+  // The release-picker bench is a developer tool: only a development build carries it.
+  const openPickerBench = process.env.NODE_ENV === 'development' ? () => import('@/modules/debug/pickerBench.js').then(m => m.openBench()) : null
   let debugPrev = null
 
   export let version = ''
@@ -92,7 +97,7 @@
 
   let unsubscribeDebug
   unsubscribeDebug = debugStore.subscribe(value => {
-    if (value && debugPrev === '') setTimeout(() => debug('Current Settings: ', JSON.stringify(settings)))
+    if (value && debugPrev === '') setTimeout(() => debug('Current Settings: ', JSON.stringify(hideSecrets(settings))))
     debugPrev = value
   })
 
@@ -106,7 +111,7 @@
         platform: COMMON.getPlatformInfo().platform,
         userAgent: navigator.userAgent,
         support: SUPPORTS,
-        settings
+        settings: hideSecrets(settings)
       }
       copyToClipboard(JSON.stringify(deviceInfo, null, 2), 'device info')
     })
@@ -170,9 +175,9 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings Backup' description='Copy your settings to the clipboard, load them from it, or reset them to the defaults.'>
+<SettingCard title='Settings Backup' description='Copy your settings to the clipboard, load them from it, or reset them to the defaults. Passwords and keys are left out of the copy, and loading settings keeps the ones on this device.'>
   <div class='d-inline-flex flex-column'>
-    <button use:click={() => copyToClipboard(JSON.stringify(cache.getEntry(caches.GENERAL, 'settings')), 'settings')} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to Clipboard</span></button>
+    <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'))), 'settings')} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to Clipboard</span></button>
     <button use:click={importSettings} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from Clipboard</span></button>
     <ConfirmButton click={() => resetSettings()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset to Defaults</span>
@@ -250,7 +255,7 @@
         <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>
       </div>
       {#if settings.debugPickerBench}
-        <button type='button' class='btn btn-secondary' on:click={() => import('@/modules/debug/pickerBench.js').then(m => m.openBench())}>Open bench</button>
+        <button type='button' class='btn btn-secondary' on:click={() => openPickerBench?.()}>Open bench</button>
       {/if}
     </div>
   </SettingCard>

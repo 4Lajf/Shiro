@@ -196,17 +196,9 @@
   }
 
   COMMON.onLobbyInvite((payload) => {
-    const enabled = $settings.syncplay || $settings.w2g || COMMON.getPlatformInfo().development
+    const enabled = $settings.syncplay || COMMON.getPlatformInfo().development
     if (!enabled) return
     page.navigateTo(page.WATCH_TOGETHER)
-
-    if (payload && typeof payload === 'object' && payload.deprecated) {
-      toast.error('Watch Together now uses Syncplay', {
-        description: 'Ask your friend for the Syncplay server host and room name (not a Shiru lobby code).',
-        duration: 20_000
-      })
-      return
-    }
 
     if (payload && typeof payload === 'object' && payload.syncplay) {
       const parsed = parseInviteQuery(payload.query)
@@ -298,11 +290,6 @@
   function applyPaste () {
     const text = String(joinText || '').trim()
     if (!text) return
-    if (/shiru:\/\/w2g\//i.test(text)) {
-      toast.error('That is an old lobby link — Syncplay uses server + room now')
-      joinText = ''
-      return
-    }
     const m = text.match(/shiru:\/\/syncplay\/(.+)/i)
     if (m) {
       const parsed = parseInviteQuery(m[1])
@@ -331,7 +318,6 @@
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>
     {#if connected}
       <div class='room-status flex-1 mw-0 d-flex align-items-center'>
-        <span class='live-dot flex-shrink-0' />
         <span class='room-name font-weight-semi-bold text-truncate'>{$syncplayState.room}</span>
         <span class='text-muted font-size-13 text-truncate'>{$syncplayState.host}:{$syncplayState.port}</span>
       </div>
@@ -484,12 +470,6 @@
   }
   .room-name {
     font-size: 1.6rem;
-  }
-  .live-dot {
-    width: 0.8rem;
-    height: 0.8rem;
-    border-radius: 50%;
-    background: #4ade80;
   }
   .tool-btn {
     gap: 0.6rem;
