@@ -39,7 +39,7 @@ const REASONS = {
   },
   not_trusted: {
     label: 'Not trusted',
-    summary: 'Only untrusted uploads matched, and AutoGrab takes trusted ones only (Settings → Seasonal → What counts as trusted).',
+    summary: 'Only untrusted uploads matched, and AutoGrab takes trusted ones only (Settings → Seasonal → Trusted Releases).',
     steps: [
       'Set Untrusted Downloads to Last resort or Allowed in Settings → Seasonal (with care), or',
       'Open Fix the search for this show and turn on Enable untrusted, or',

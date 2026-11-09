@@ -170,7 +170,7 @@
   function saveRow () {
     const id = editingId === -1 ? Number(addIdDraft) : editingId
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter a valid AniList id')
+      toast.error('Enter the number from the show's AniList link')
       return
     }
     const entry = buildEntry()
@@ -196,7 +196,7 @@
   async function resolveAddId () {
     const id = Number(addIdDraft)
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter a valid AniList id')
+      toast.error('Enter the number from the show's AniList link')
       return
     }
     addBusy = true
@@ -262,11 +262,12 @@
     aria-label="Fix the search"
     aria-modal={isModalShell || isSoftShell ? 'true' : undefined}
   >
+    <!-- Inside Settings the card above already says "Fix the search": no second heading (d-none lost to d-flex). -->
+    {#if mode !== 'embedded'}
     <div
       class="ov-head d-flex align-items-start justify-content-between"
       class:ov-head-sticky={isSoftShell || isModalShell}
       class:bg-very-dark={isSoftShell || isModalShell}
-      class:d-none={mode === 'embedded'}
     >
       <div class="min-w-0">
         <div
@@ -288,6 +289,7 @@
         </button>
       {/if}
     </div>
+    {/if}
 
     {#if view === 'list'}
       <div class="ov-toolbar input-group w-full">
@@ -295,7 +297,7 @@
           class="form-control bg-dark"
           type="number"
           min="1"
-          placeholder="AniList id"
+          placeholder="Number from the AniList link"
           bind:value={addIdDraft}
           on:keydown={(e) => { if (e.key === 'Enter') resolveAddId() }}
         />
@@ -451,14 +453,14 @@
 
           {#if editingId === -1}
             <div class="ov-field">
-              <label class="ov-field-label" for="ov-id-new">AniList id</label>
+              <label class="ov-field-label" for="ov-id-new">Number from the show's AniList link</label>
               <input
                 id="ov-id-new"
                 class="form-control bg-dark w-full"
                 type="number"
                 min="1"
                 bind:value={addIdDraft}
-                placeholder="AniList id"
+                placeholder="Number from the AniList link"
               />
             </div>
           {/if}
