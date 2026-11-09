@@ -881,7 +881,8 @@ export function airingAt(media, variables) {
     const airingAt = nextAiring(entry?.media?.media?.airingSchedule?.nodes, variables)?.airingAt
     return airingAt ? { time: new Date(airingAt), episode: episode(media, variables) } : null
   }
-  const airingAt = nextAiring(media.airingSchedule?.nodes, variables)?.airingAt
+  // AniList lists a show's air times oldest first and stops at 50, so a long runner has no future one among them: its next episode's own time is read then.
+  const airingAt = nextAiring(media.airingSchedule?.nodes, variables)?.airingAt ?? nextAiring([media.nextAiringEpisode].filter(Boolean), variables)?.airingAt
   if (!airingAt) return null
   const raw = new Date(airingAt * 1000)
   return { time: roundAiringDate(raw) || raw, episode: episode(media, variables) }

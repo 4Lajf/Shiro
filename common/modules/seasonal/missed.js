@@ -59,7 +59,10 @@ export function isCurrentlyAiring (media) {
 function resolveLatestAired (media) {
   if (!media) return 0
   if (media.nextAiringEpisode?.episode != null) {
-    return Math.max(0, Number(media.nextAiringEpisode.episode) - 1)
+    // The list is re-read every 15 minutes, so its "next" episode can already have aired: then it is the latest one out.
+    const next = Number(media.nextAiringEpisode.episode)
+    const at = Number(media.nextAiringEpisode.airingAt)
+    return Math.max(0, at && at * 1000 <= Date.now() ? next : next - 1)
   }
   const last = lastAired(media?.airingSchedule?.nodes)
   let aired = last?.episode ?? 0

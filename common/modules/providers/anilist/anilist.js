@@ -80,6 +80,7 @@ isAdult,
 bannerImage,
 nextAiringEpisode {
   timeUntilAiring,
+  airingAt,
   episode
 },
 mediaListEntry {

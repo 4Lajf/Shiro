@@ -80,8 +80,11 @@ export function toScheduleEntry (media, episode, airsAtMs, extra = {}) {
  * @param {{ onList?: boolean, progress?: number }} [extra]
  */
 function entriesFromMedia (media, fromMs, toMs, extra = {}) {
-  const nodes = media?.airingSchedule?.nodes
-  if (!nodes?.length) return []
+  const listed = media?.airingSchedule?.nodes || []
+  // A long runner's listed air times stop long before now (AniList gives the first 50): its next episode is added from the show's own field.
+  const next = media?.nextAiringEpisode
+  const nodes = next?.airingAt != null && !listed.some((n) => n.episode === next.episode) ? [...listed, next] : listed
+  if (!nodes.length) return []
   /** @type {import('./types.js').ScheduleEntry[]} */
   const out = []
   for (const node of nodes) {

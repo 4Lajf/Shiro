@@ -26,6 +26,7 @@ export {
   missedStatus,
   missedError,
   refreshMissedCards,
+  keepSeasonalHomeCurrent,
   todayCards,
   todayDayStart,
   todayStatus,

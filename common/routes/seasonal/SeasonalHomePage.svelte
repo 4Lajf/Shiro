@@ -15,6 +15,7 @@
     missedStatus,
     missedError,
     refreshMissedCards,
+    keepSeasonalHomeCurrent,
     todayCards,
     todayDayStart,
     todayStatus,
@@ -41,6 +42,7 @@
   onMount(() => {
     refreshMissedCards()
     refreshTodayCards({ force: true, dayAnchor: Date.now() })
+    return keepSeasonalHomeCurrent()
   })
 
   async function refresh () {
@@ -79,11 +81,12 @@
   $: grabBusy = checking || $grabStatus === 'running'
 
   $: catchUpSort = $seasonalSettings?.catchUpSort || 'recent'
-  $: sortedCatchUp = sortCatchUpCards($catchUpCards || [], {
-    mode: catchUpSort,
-    grabQueue: $grabQueue || [],
-    diskMap: $localDiskMap || {}
-  })
+  // Ordered when the cards or the sort change, never while a download finishes or a disk scan lands: posters do not move under the pointer.
+  $: sortedCatchUp = orderCatchUp($catchUpCards, catchUpSort)
+
+  function orderCatchUp (cards, mode) {
+    return sortCatchUpCards(cards || [], { mode, grabQueue: grabQueue.value || [], diskMap: localDiskMap.value || {} })
+  }
 
   function setCatchUpSort (mode) {
     updateSeasonalSettings({ catchUpSort: mode })
