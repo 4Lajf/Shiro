@@ -110,8 +110,8 @@
   }
 </script>
 
-<h4 class='mb-10 font-weight-bold'>Content Settings</h4>
-<SettingCard title='Auto-Select Torrents' description='Pick the release by quality and seeders without asking.'>
+<h4 class='mb-10 font-weight-bold'>Releases</h4>
+<SettingCard title='Auto-Select Torrents' description='Play the best release by quality and seeders without asking.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoplay' bind:checked={settings.rssAutoplay} />
     <label for='rss-autoplay'>{settings.rssAutoplay ? 'On' : 'Off'}</label>
@@ -123,20 +123,20 @@
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Auto-Scrape Results' description='Checks live seeder counts when releases load. Slower, but the counts are current.'>
+<SettingCard title='Live Seeder Counts' description='Check seeder counts when releases load. Slower, but the counts are current.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoscrape' bind:checked={settings.torrentAutoScrape} />
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Click on a Release' description='What clicking a release in the torrent search does.'>
+<SettingCard title='Click on a Release' description='What clicking a release in the search does.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>
     <option value='play'>Play now</option>
     <option value='online'>Watch online (coming soon)</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Audio' description='Audio language preferred in results and picked when a video loads. Japanese otherwise.'>
+<SettingCard title='Preferred Audio' description='Audio language preferred in results and picked when a video loads.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
     <option value='eng'>English</option>
     <option value='jpn' selected>Japanese</option>
@@ -164,7 +164,7 @@
     <option value='idn'>Indonesian</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Providers' description='Streaming services preferred when choosing the best release.'>
+<SettingCard title='Preferred Providers' description='Streaming services whose releases are preferred when choosing the best one.'>
   <div>
     {#each settings.torrentProvider as _, i}
       <div class='input-group mb-10 w-200 mw-full'>
@@ -178,9 +178,9 @@
   </div>
 </SettingCard>
 
-<h4 class='mb-10 font-weight-bold'>Extension Settings</h4>
+<h4 class='mb-10 font-weight-bold'>Extensions</h4>
 <div class='d-flex bg-dark-light rounded-3 p-4 mw-300 mb-20'>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={mainTab} class:text-white={mainTab} class:bg-transparent={!mainTab} use:click={()=> { mainTab = true }}>Extensions</button>
+  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={mainTab} class:text-white={mainTab} class:bg-transparent={!mainTab} use:click={()=> { mainTab = true }}>Installed</button>
   <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={!mainTab} class:text-white={!mainTab} class:bg-transparent={mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
 </div>
 {#if mainTab}
@@ -383,7 +383,7 @@
 {:else}
   <div class='alert bg-warning border-warning-dim text-warning-very-dim wm-1200 p-10 pl-15 mb-5 d-flex'>
     <TriangleAlert size='1.8rem' />
-    <span class='ml-10'>Extensions are sandboxed and should be safe from attacks, but it is not recommended to add <u>unknown</u> or <u>untrusted</u> extensions.</span>
+    <span class='ml-10'>Only add extensions from people you trust.</span>
   </div>
   {#if failedSource}
     <div class='alert bg-error border-error-light wm-1200 p-10 pl-15 mb-5 d-flex'>
