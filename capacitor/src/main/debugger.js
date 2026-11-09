@@ -17,8 +17,8 @@ enableWebviewListener()
 SecureLogger.setEventCacheFlushInterval(1_000)
 SecureLogger.configure({
   minLevel: 2,
-  maxFileSizeBytes: 4_000_000,
-  maxTotalCacheSizeBytes: 10_000_000,
+  maxFileSizeBytes: 4_000_000, // 4MB
+  maxTotalCacheSizeBytes: 10_000_000, // 10MB
   maxFileCount: 10
 }).catch(error => console.error('SecureLogger configure failed', JSON.stringify(error)))
 

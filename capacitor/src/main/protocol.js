@@ -96,11 +96,13 @@ export default class Protocol {
    * @param {string} text
    */
   handleProtocol(text) {
+    // Handle magnet links
     if (text.startsWith('magnet:')) {
       this.add(text)
       return
     }
 
+    // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
     if (match) this.protocolMap[match[1]]?.(match[2])
   }

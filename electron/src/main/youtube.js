@@ -3,14 +3,26 @@ import { development } from './util.js'
 import http from 'http'
 
 /**
- * YouTube embed workaround server (temporary). Not an example to follow.
+ * YOUTUBE EMBED WORKAROUND SERVER (Temporary)
  *
- * The problem: in production Electron loads files over file://, which sends no Referer header, and YouTube embeds now
- * require one. Without it they show "Error 153" in production builds and work in dev.
+ * This is a HORRIBLE HACKY FIX that should NOT be used as an example or best practice.
  *
- * How it works: a local HTTP server wraps the embed and serves it from http://localhost, which can send a Referer. It
- * keeps the HTTP response open until YouTube's iframe loads (signalled by a fetch callback), so the outer iframe's onload
- * waits for YouTube to be ready.
+ * THE PROBLEM:
+ * - In production, Electron loads files via file:// protocol
+ * - The file:// protocol does NOT send HTTP Referer headers (by design for security)
+ * - YouTube recently changed their embed requirements to REQUIRE valid Referer headers
+ * - Result: YouTube embeds show "Error 153" in production builds but work fine in dev
+ *
+ * WHY THIS "WORKS":
+ * - Creates a local HTTP server that wraps YouTube embeds
+ * - Serves content via http://localhost which CAN send Referer headers
+ * - Keeps HTTP response open until YouTube's iframe actually loads (via fetch callback)
+ * - This makes the outer iframe's onload event wait for YouTube to be ready
+ *
+ * WHY IT'S TERRIBLE:
+ * - Running a full HTTP server just to embed YouTube videos is absurd
+ * - Uses fetch() callback hack to signal when iframe loads
+ * - Only needed because Electron production uses file:// protocol
  */
 
 const pendingResponses = new Map()

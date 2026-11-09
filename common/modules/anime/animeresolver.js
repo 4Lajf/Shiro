@@ -3,6 +3,7 @@ import { cache, mediaCache } from '@/modules/cache.js'
 import { anitomyscript, hasZeroEpisode } from '@/modules/anime/anime.js'
 import { chunks, matchKeys, isValidNumber } from '@/modules/util.js'
 import { status } from '@/modules/networking.js'
+//import levenshtein from 'js-levenshtein'
 import { cleanFileName } from '@/modules/anime/cleanFileName.js'
 import Debug from 'debug'
 const debug = Debug('ui:animeresolver')
@@ -51,36 +52,42 @@ export default new class AnimeResolver {
       }
     }
 
+    // remove - :
     const specialMatch = modified.match(/[-:]/g)
     if (specialMatch) {
       modified = modified.replace(/[-:]/g, '').replace(/[ ]{2,}/, ' ')
       titles.add(modified)
     }
 
+    // remove (TV)
     const tvMatch = modified.match(/\(tv\)/i)
     if (tvMatch) {
       modified = modified.replace(/\(tv\)/i, '')
       titles.add(modified)
     }
 
+    // Remove (Movie)
     const movieMatch = modified.match(/\(movie\)/i) || modified.match(/movie/i)
     if (movieMatch) {
       modified = modified.replace(/\(movie\)/i, '').replace(/movie/i, '')
       titles.add(modified)
     }
 
+    // Remove (OVA)
     const ovaMatch = modified.match(/\(ova\)/i) || modified.match(/ova/i)
     if (ovaMatch) {
       modified = modified.replace(/\(ova\)/i, '').replace(/ova/i, '')
       titles.add(modified)
     }
 
+    // Remove (OAV)
     const oavMatch = modified.match(/\(oav\)/i) || modified.match(/oav/i)
     if (oavMatch) {
       modified = modified.replace(/\(oav\)/i, '').replace(/oav/i, '')
       titles.add(modified)
     }
 
+    // Remove (ONA)
     const onaMatch = modified.match(/\(ona\)/i) || modified.match(/ona/i)
     if (onaMatch) {
       modified = modified.replace(/\(ona\)/i, '').replace(/ona/i, '')
@@ -109,6 +116,22 @@ export default new class AnimeResolver {
     }
     return [...titles]
   }
+
+/*  /!**
+   * @param {import('../al.d.ts').Media} media
+   * @param {string} name
+   * @param {number} threshold (optional, percentage of title length)
+   * @returns {boolean}
+   *!/
+  matchesTitle(media, name, threshold = 0.2) { // Decent but is still hit-miss, #isVerified is more accurate.
+    if (!media) return false
+    const target = name.toLowerCase()
+    const maxDistance = Math.floor(target.length * threshold)
+    for (const title of [ ...Object.values(media.title || {}), ...(media.synonyms || [])].filter(Boolean)) {
+      if (levenshtein(title.toLowerCase(), target) <= maxDistance) return true
+    }
+    return false
+  }*/
 
   /**
    * resolve anime name based on file name and store it
@@ -164,7 +187,7 @@ export default new class AnimeResolver {
 
     if (missingTitles?.length > 0) debug(`Missing ${missingTitles?.length} titles as they were not found in the media cache, titles: ${missingTitles?.map(obj => `${obj.title} (year: ${obj.year ?? 'N/A'}, isAdult: ${obj.isAdult})`).join(', ')}`)
     for (const chunk of chunks(missingTitles, 55)) {
-      // single title has a complexity of 8.1, AniList limits complexity to 500, so a chunk could hold at most 62; undercut to 55. AniList pagination is 50, but at most we'll do 30 titles since isAdult duplicates each title
+      // single title has a complexity of 8.1, al limits complexity to 500, so this can be at most 62, undercut it to ~~60~~ 55, al pagination is 50, but at most we'll do 30 titles since isAdult duplicates each title
       let search
       try {
         search = await anilistClient.alSearchCompound(chunk)
@@ -222,7 +245,9 @@ export default new class AnimeResolver {
   }
 
   /**
-   * Fixes awful file names from groups like ToonsHub.
+   * Fixes issues with awful file names from groups like ToonsHub.
+   * Because.They.Cant.Take.Two.Seconds.To.Design.A.Better.Name.Scheme.
+   *
    * @param fileName Array or fileNames or a single fileName to be cleansed.
    * @returns {*}
    */
@@ -254,11 +279,13 @@ export default new class AnimeResolver {
       if (types.includes('OVA') && media?.format !== 'OVA') return false
     }
 
+    // Prepare title variations for matching
     const baseTitle = parseObj?.anime_title?.replace(/S\d+|season-\d+/gi, '')?.trim()
     const hasSeason = matchKeys(media, 'Season', titleKeys, threshold)
     const seasonNumber = Number(parseObj?.anime_season)
     const isMultiSeason = parseObj?.anime_season && (seasonNumber > 1)
 
+    // Build title variations to check
     const titleVariations = []
 
     // Variation 1: Title with season if applicable
@@ -279,8 +306,10 @@ export default new class AnimeResolver {
     return titleVariations.some(title => matchKeys(media, title, titleKeys, threshold))
   }
 
+  // ~~TODO~~ (LIKELY DONE VIA OUR NEW ZERO EPISODE HANDLING): anidb aka true episodes need to be mapped to anilist episodes a bit better, shit like mushoku offsets caused by episode 0's in between seasons
   // TODO: attempt to map series missing from anilist by searching myanimelist, example; 69: Itsuwari no Bishou
   /**
+   * Resolves anime metadata from a given file name.
    * @param {string | string[]} fileName
    * @returns {Promise<any[]>}
    */
@@ -544,6 +573,7 @@ export default new class AnimeResolver {
    * @returns {Promise<{ media: import('../providers/anilist/al.d.ts').Media, episode: number, offset: number, increment: boolean, rootMedia: import('./al.js').Media, failed?: boolean }>}
    */
   async resolveSeason (opts) {
+    // media, episode, increment, offset, force
     if (!opts.media || !(opts.episode || opts.force)) throw new Error('No episode or media for season resolve!')
 
     let { media, episode, increment, offset = 0, rootMedia = opts.media, force } = opts

@@ -88,7 +88,10 @@
   $: isNightlyVersion = $updateVersion && semver.prerelease($updateVersion)
   let updatePromise = createDeferred()
 
-  /** * @param {boolean} ignored Whether update was explicitly ignored by user */
+  /**
+   * Closes the update modal.
+   * @param {boolean} ignored Whether update was explicitly ignored by user
+   */
   function close(ignored = false) {
     if (updating) return
     if (ignored) {
@@ -98,6 +101,7 @@
     modal.close(modal.UPDATE_PROMPT)
   }
 
+  /** Confirms and initiates the update installation process. */
   function confirm() {
     if (updating) return
     updating = true

@@ -34,20 +34,24 @@
     }
   }
 
+  /** Re-sorts notifications when the modal closes */
   function onClose() {
     localNotifications.update((n) => sort([...n]))
   }
 
+  /** Initializes visible notifications and caches count when the modal opens */
   function onOpen() {
     notificationCount = NOTIFICATION_PAGE_SIZE
     cachedNotificationCount = localNotifications.value.length
     currentNotifications = filter(localNotifications.value, searchText).slice(0, notificationCount)
   }
 
+  /** Closes the notifications modal */
   function close() {
     modal.close(modal.NOTIFICATIONS)
   }
 
+  /** Marks all local notifications as read */
   function markAllAsRead() {
     if (!!searchText?.length || !unreadCount.value) return // TODO: If actively searching, allow markAllAsRead to function but only mark searchText matches.
     localNotifications.update((items) => {
@@ -99,6 +103,7 @@
       currentNotifications = filter(localNotifications.value, searchText).slice(0, notificationCount)
       return
     }
+    // Infinite scroll
     if (currentNotifications.length !== localNotifications.value.length && container.scrollTop + container.clientHeight + 10 >= container.scrollHeight) {
       const nextBatch = filter(localNotifications.value, searchText).slice(currentNotifications.length, currentNotifications.length + notificationCount)
       currentNotifications = [...new Set([...currentNotifications, ...nextBatch])]

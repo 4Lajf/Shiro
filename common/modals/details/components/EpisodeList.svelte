@@ -241,7 +241,7 @@
       }
       if (zeroEpisode && episode === 1 && /episode\s*0/i.test(newTitle?.en || newTitle?.['x-jat'] || (typeof oldTitle === 'string' ? oldTitle : ''))) {
         zeroAsFirstEpisode = true
-        continue
+        continue // skip setting this episode as it's Episode 0
       }
 
       const episodeNumber = episode - (zeroAsFirstEpisode ? 1 : 0)
