@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte'
   import { Play, Download, Trash2, Info, X, Wrench, RotateCcw } from 'lucide-svelte'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
@@ -12,13 +13,13 @@
   import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
-  import { getHash } from '@/modules/anime/animehash.js'
+  import { getHash, getId } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { settings } from '@/modules/settings.js'
-  import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload } from '@/modules/library/index.js'
+  import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
-  import { stagingTorrents, loadedTorrent } from '@/modules/torrent.js'
+  import { stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent } from '@/modules/torrent.js'
   import { grabShow } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -58,16 +59,41 @@
   // An unknown total is a dash, never a guess.
   $: totalLabel = knownTotal || '—'
   // Slot count: known total, else assume 12 (still show ? in the episodes field)
-  $: slotCount = Math.min(
-    100,
-    resolveBarTotal({
-      total: knownTotal,
-      aired: card?.aired || 0,
-      watched: card?.watched || 0,
-      assume: UNKNOWN_EPISODE_TOTAL
+  $: slotCount = resolveBarTotal({
+    total: knownTotal,
+    aired: card?.aired || 0,
+    watched: card?.watched || 0,
+    assume: UNKNOWN_EPISODE_TOTAL
+  })
+  // A long show is listed a hundred episodes at a time, with a menu of the hundreds, so every episode can be reached.
+  $: ranges = episodeRanges(slotCount)
+  let rangeIndex = 0
+  /** @type {HTMLElement | undefined} */
+  let listEl
+  let shownForId = null
+  // A newly selected show opens on the hundred the viewer is at, with the last episode they watched at the top.
+  $: if ((media?.id ?? null) !== shownForId) {
+    shownForId = media?.id ?? null
+    const next = nextEpisodeRange(card?.watched || 0, slotCount)
+    rangeIndex = next.index
+    scrollToEpisode(shownForId, next.episode - 1)
+  }
+  $: range = ranges[Math.min(rangeIndex, ranges.length - 1)] || { start: 1, end: 0 }
+  $: episodes = Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i)
+  // The number column is as wide as the longest number listed, so the titles line up.
+  $: numWidth = `${Math.max(2.8, String(range.end).length * 0.9)}rem`
+
+  function scrollToEpisode (id, ep) {
+    tick().then(() => {
+      if (!listEl || shownForId !== id) return
+      const row = listEl.children[Math.max(0, ep - range.start)]
+      listEl.scrollTop = row ? listEl.scrollTop + row.getBoundingClientRect().top - listEl.getBoundingClientRect().top : 0
     })
-  )
-  $: episodes = Array.from({ length: slotCount }, (_, i) => i + 1)
+  }
+
+  function showRangeFromTop () {
+    if (listEl) listEl.scrollTop = 0
+  }
   // Which group the next automatic download will take, and why. Shown here as well as in the search modal because this panel is
   // where a user reviews a whole season at once, which is when an inconsistent set of groups becomes visible.
   $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
@@ -96,13 +122,20 @@
     media?.trailer?.id ? `https://i.ytimg.com/vi/${media.trailer.id}/hqdefault.jpg` : null,
     media?.coverImage?.extraLarge
   ].filter(Boolean)
-  $: downloadByEp = buildDownloadMap(
-    media?.id,
-    $stagingTorrents,
-    $loadedTorrent,
-    grabbingEps,
-    episodes
-  )
+  $: fetching = fetchingTorrents($stagingTorrents, $loadedTorrent)
+  // Changes when the client's downloads change, or when one being fetched learns which episodes it holds. It does not change
+  // with a progress report: those arrive every second, and finding an episode's download reads the whole download history.
+  // Empty while nothing is being fetched.
+  $: downloadsKey = !fetching.length ? '' : [
+    $loadedTorrent?.infoHash || '',
+    ...[$stagingTorrents, $seedingTorrents, $completedTorrents].map(list => (list || []).map(t => t?.infoHash).join(',')),
+    ...fetching.map(t => {
+      const item = getId(t.infoHash, {}, true)
+      return `${item?.updatedAt || 0}:${item?.files?.length || 0}`
+    })
+  ].join('|')
+  $: hashByEp = episodeDownloads(media?.id, episodes, downloadsKey)
+  $: downloadByEp = buildDownloadMap(hashByEp, fetching, grabbingEps)
 
   // The id is captured: by the time the metadata arrives the selection may be gone (media undefined).
   $: if (media?.id && !media.unlinked && media.id !== metaForId) {
@@ -132,31 +165,43 @@
     return !isAired(ep)
   }
 
-  /**
-   * @param {number|undefined} mediaId
-   * @param {any[]} staging
-   * @param {any} loaded
-   * @param {Set<number>} grabbing
-   * @param {number[]} epList
-   */
-  function buildDownloadMap (mediaId, staging, loaded, grabbing, epList) {
-    /** @type {Map<number, { progress: number, statusText: string }>} */
-    const map = new Map()
-    if (!mediaId) return map
-
+  /** The downloads still being fetched: the queue, and the open one while it is incomplete. */
+  function fetchingTorrents (staging, loaded) {
     const torrents = [...(staging || [])]
     if (loaded?.infoHash && (loaded.progress ?? 1) < 1) torrents.push(loaded)
+    return torrents
+  }
 
+  /**
+   * The download each listed episode comes from, when there is one. `key` is only what makes this run again.
+   * @param {number|undefined} mediaId
+   * @param {number[]} epList
+   * @param {string} key empty while nothing is being fetched: then nothing is looked up
+   * @returns {Map<number, string>}
+   */
+  function episodeDownloads (mediaId, epList, key) {
+    const map = new Map()
+    if (!mediaId || !key) return map
+    for (const ep of epList) {
+      const hash = getHash(mediaId, { episode: ep, client: true, batchGuess: true }, false, true)
+      if (hash) map.set(ep, hash)
+    }
+    return map
+  }
+
+  /**
+   * @param {Map<number, string>} hashes
+   * @param {any[]} torrents
+   * @param {Set<number>} grabbing
+   */
+  function buildDownloadMap (hashes, torrents, grabbing) {
+    /** @type {Map<number, { progress: number, statusText: string }>} */
+    const map = new Map()
     for (const ep of grabbing) {
       map.set(ep, { progress: 0, statusText: 'Grabbing…' })
     }
-
-    if (!torrents.length) return map
-
-    for (const ep of epList || []) {
-      const resolved = getHash(mediaId, { episode: ep, client: true, batchGuess: true }, false, true)
-      if (!resolved) continue
-      const torrent = torrents.find(t => t.infoHash === resolved)
+    for (const [ep, hash] of hashes) {
+      const torrent = torrents.find(t => t.infoHash === hash)
       if (!torrent) continue
       const progress = Number(torrent.progress) || 0
       if (progress >= 1 && !grabbing.has(ep)) continue
@@ -372,9 +417,16 @@
       {#if !unlinkedNote}
       <div class='episodes flex-1 min-h-0 d-flex flex-column'>
         <div class='episodes-head flex-shrink-0'>
-          <div class='d-flex align-items-center'>
+          <div class='episodes-head-row d-flex align-items-center'>
             <h4 class='m-0 font-weight-semi-bold font-size-16 text-white'>Episodes</h4>
             <span class='ep-count text-muted'>{card.watched || 0} / {totalLabel} watched</span>
+            {#if ranges.length > 1}
+              <select class='form-control bg-dark-very-light range-select' aria-label='Episodes shown' bind:value={rangeIndex} on:change={showRangeFromTop}>
+                {#each ranges as r, i}
+                  <option value={i}>{r.start}–{r.end}</option>
+                {/each}
+              </select>
+            {/if}
             <!-- The group every episode here comes from, on the header's free end instead of a line of its own (owner 2026-11-09:
                  "Downloads from ASW" is kinda wasting space). -->
             {#if groupPref}
@@ -390,7 +442,7 @@
             {/if}
           </div>
         </div>
-        <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
+        <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto' style='--ep-num-width: {numWidth}' bind:this={listEl}>
           {#each episodes as ep}
             {@const dl = downloadByEp.get(ep)}
             <LibraryEpisodeCard
@@ -575,9 +627,21 @@
   .episodes-head {
     margin-bottom: 0.8rem;
   }
+  .episodes-head-row {
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
+  }
   .ep-count {
     margin-left: 0.8rem;
     font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .range-select {
+    width: auto;
+    height: 2.6rem;
+    margin-left: 0.8rem;
+    padding: 0.2rem 0.55rem;
+    font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
   }
   .ep-list {

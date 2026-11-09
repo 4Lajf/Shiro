@@ -203,6 +203,8 @@ export {
   resolveBarTotal,
   UNKNOWN_EPISODE_TOTAL,
   uniqueEpisodeCount,
-  barWidths
+  barWidths,
+  episodeRanges,
+  nextEpisodeRange
 } from './episodeMath.js'
 export { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, episodesGone } from './actions.js'

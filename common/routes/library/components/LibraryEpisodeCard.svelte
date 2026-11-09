@@ -190,7 +190,8 @@
     transform: none !important;
   }
   .ep-num {
-    width: 2.8rem;
+    /* Set by the list for a show with four-digit episode numbers (LibraryDetailsPanel). */
+    width: var(--ep-num-width, 2.8rem);
     flex-shrink: 0;
     font-size: 1.4rem;
     text-align: right;

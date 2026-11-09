@@ -11,6 +11,8 @@ import {
   uniqueEpisodeCount,
   episodeBarSlots,
   episodeBarDiskRuns,
+  episodeRanges,
+  nextEpisodeRange,
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
@@ -113,6 +115,22 @@ ok('resolveScanMatch: folder probe also fails -> unmatched', () => {
 })
 ok('resolveScanMatch: no media at all -> unmatched', () => {
   assert.equal(resolveScanMatch({}), null)
+})
+ok('episodeRanges: a long show is covered to its last episode, a hundred at a time', () => {
+  assert.deepEqual(episodeRanges(12), [{ start: 1, end: 12 }])
+  assert.deepEqual(episodeRanges(100), [{ start: 1, end: 100 }])
+  const long = episodeRanges(1155)
+  assert.equal(long.length, 12)
+  assert.deepEqual(long[1], { start: 101, end: 200 })
+  assert.deepEqual(long.at(-1), { start: 1101, end: 1155 })
+  assert.deepEqual(episodeRanges(0), [])
+})
+ok('nextEpisodeRange: the list opens on the range of the next episode to watch', () => {
+  assert.deepEqual(nextEpisodeRange(0, 12), { episode: 1, index: 0 })
+  assert.deepEqual(nextEpisodeRange(99, 1155), { episode: 100, index: 0 })
+  assert.deepEqual(nextEpisodeRange(100, 1155), { episode: 101, index: 1 })
+  assert.deepEqual(nextEpisodeRange(1150, 1155), { episode: 1151, index: 11 })
+  assert.deepEqual(nextEpisodeRange(1155, 1155), { episode: 1, index: 0 }, 'a show watched to its end opens from the start')
 })
 
 console.log('aggregate')

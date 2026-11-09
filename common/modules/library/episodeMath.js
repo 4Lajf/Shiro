@@ -36,6 +36,36 @@ export function resolveBarTotal ({ total = 0, aired = 0, watched = 0, assume = U
   return Math.max(assume, a, w, 1)
 }
 
+/** How many episodes the Library's episode list shows at once. */
+export const EPISODE_RANGE_SIZE = 100
+
+/**
+ * The ranges a show's episode list is shown in: at most `size` episodes each, together every episode from 1 to `count`,
+ * so a long show's latest episodes can be reached.
+ *
+ * @param {number} count
+ * @param {number} [size]
+ * @returns {Array<{ start: number, end: number }>}
+ */
+export function episodeRanges (count, size = EPISODE_RANGE_SIZE) {
+  const n = Math.max(0, Math.floor(Number(count) || 0))
+  return Array.from({ length: Math.ceil(n / size) }, (_, i) => ({ start: i * size + 1, end: Math.min(n, (i + 1) * size) }))
+}
+
+/**
+ * The next episode to watch and which of `episodeRanges` holds it. A show watched to its end starts over at episode 1.
+ *
+ * @param {number} watched
+ * @param {number} count
+ * @param {number} [size]
+ * @returns {{ episode: number, index: number }}
+ */
+export function nextEpisodeRange (watched, count, size = EPISODE_RANGE_SIZE) {
+  const next = (Number(watched) || 0) + 1
+  const episode = next > Math.floor(Number(count) || 0) ? 1 : Math.max(1, next)
+  return { episode, index: Math.floor((episode - 1) / size) }
+}
+
 export function uniqueEpisodeCount (files = []) {
   return new Set(files.map(f => Number(f.episode)).filter(n => Number.isFinite(n) && n > 0)).size
 }
