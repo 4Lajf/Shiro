@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs'
 import Debug from 'debug'
 import { mergePrivatelyAvailable } from '../../../../common/modules/seasonal/grab/privateAvailability.js'
 const debug = Debug('ui:seasonal:ledger')
@@ -44,7 +44,11 @@ export function saveLedger () {
     const dir = join(app.getPath('userData'), 'seasonal')
     mkdirSync(dir, { recursive: true })
     // Compact: the file is rewritten synchronously in the main process, and indentation doubled its size.
-    writeFileSync(ledgerPath(), JSON.stringify(cache), 'utf8')
+    // Written beside the ledger and renamed over it: a crash mid-write leaves the last whole file, not an empty one that
+    // forgets every "don't fetch again" and lets deleted episodes download again.
+    const tmp = `${ledgerPath()}.tmp`
+    writeFileSync(tmp, JSON.stringify(cache), 'utf8')
+    renameSync(tmp, ledgerPath())
   } catch (e) {
     debug('save failed', e)
   }
@@ -182,6 +186,33 @@ export function declineGrab (anilistId, episode, reason = 'user') {
   delete cache.grabs[key]
   cache.declined[key] = { at: Date.now(), reason }
   saveLedger()
+}
+
+/**
+ * The viewer removed a torrent in Downloads: every episode AutoGrab took from it (or only `episode`) is recorded as not wanted,
+ * as `declineGrab` records a file deleted in the Library, so the next check does not download it again. A release AutoGrab
+ * already gave up for moving nothing is left alone: clearing the stuck torrent away must not stop the next release.
+ * @param {string} hash
+ * @param {{ episode?: number | null, reason?: string }} [o]
+ * @returns {number} how many episodes were recorded
+ */
+export function declineGrabsOfHash (hash, { episode = null, reason = 'removed' } = {}) {
+  loadLedger()
+  const wanted = String(hash || '').toLowerCase()
+  if (!wanted) return 0
+  let declined = 0
+  for (const [key, row] of Object.entries(cache.grabs)) {
+    if (String(row?.hash || '').toLowerCase() !== wanted || row.reason === 'dead_swarm') continue
+    if (episode != null && Number(row.episode) !== Number(episode)) continue
+    delete cache.grabs[key]
+    cache.declined[key] = { at: Date.now(), reason }
+    declined++
+  }
+  if (declined) {
+    delete cache.seenHashes[wanted]
+    saveLedger()
+  }
+  return declined
 }
 
 /**

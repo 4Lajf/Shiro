@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -85,6 +85,33 @@ try {
   }
   // Tokyo Toshokan is no longer a source: nothing may register or invoke its channel.
   assert.equal(electron.handlers.has('seasonal:searchTokyoTosho'), false, 'the removed Tokyo Toshokan channel stays unregistered')
+
+  // A torrent the viewer removes in Downloads: the episodes AutoGrab took from it are not fetched again (as a file deleted in the
+  // Library is not). A release already given up for moving nothing is left alone, so the next release still comes.
+  const call = (channel, arg) => electron.handlers.get(channel)({}, arg)
+  const flags = (anilistId, episode) => call('seasonal:ledgerFlags', { anilistId, episode })
+  const taken = 'a'.repeat(40)
+  const stuck = 'd'.repeat(40)
+  await call('seasonal:upsertGrab', { anilistId: 7, episode: 3, status: 'downloading', hash: taken })
+  await call('seasonal:upsertGrab', { anilistId: 7, episode: 4, status: 'ready', hash: taken })
+  await call('seasonal:upsertGrab', { anilistId: 7, episode: 5, status: 'ready', hash: taken })
+  await call('seasonal:upsertGrab', { anilistId: 8, episode: 1, status: 'failed', reason: 'dead_swarm', hash: stuck })
+  await call('seasonal:declineGrab', { infoHash: taken, episode: 5, reason: 'removed' })
+  assert.deepEqual([flags(7, 3).declined, flags(7, 4).declined, flags(7, 5).declined], [false, false, true], 'one episode of the torrent stopped')
+  await call('seasonal:declineGrab', { infoHash: taken.toUpperCase(), reason: 'removed' })
+  assert.deepEqual([flags(7, 3).declined, flags(7, 4).declined], [true, true], 'the whole torrent removed')
+  assert.deepEqual([flags(7, 3).grabStatus, flags(7, 3).claimedEpisode], [null, false], 'and its rows are gone')
+  await call('seasonal:declineGrab', { infoHash: stuck, reason: 'removed' })
+  assert.deepEqual([flags(8, 1).declined, flags(8, 1).grabStatus, flags(8, 1).grabHash], [false, 'failed', stuck], 'a stuck release cleared away does not stop the next one')
+  await call('seasonal:undeclineGrab', { anilistId: 7, episode: 3 })
+  assert.equal(flags(7, 3).declined, false, 'Retry clears it')
+
+  // The ledger file is replaced whole on every save: what is on disk is the full ledger, and no half-written file is left beside it.
+  const ledgerDir = join(userData, 'seasonal')
+  const onDisk = JSON.parse(readFileSync(join(ledgerDir, 'ledger.json'), 'utf8'))
+  assert.deepEqual(Object.keys(onDisk.declined).sort(), ['7:4', '7:5'])
+  assert.deepEqual(Object.keys(onDisk.grabs), ['8:1'])
+  assert.deepEqual(readdirSync(ledgerDir), ['ledger.json'])
 
   console.log(`ipc selftest ok (${electron.handlers.size} handlers, ${invoked.length} preload channels)`)
 } finally {

@@ -858,6 +858,19 @@ export async function declineGrab ({ anilistId, episode, reason = 'user' } = {})
 }
 
 /**
+ * The viewer removed a torrent in Downloads, or stopped one of its episodes: what AutoGrab took from it is recorded as not
+ * wanted, like a file deleted in the Library, so the next check does not download it again. Retry and Download best still fetch it.
+ * @param {string} infoHash
+ * @param {{ episode?: number | null }} [o] `episode`: only that episode of the torrent
+ */
+export async function declineRemovedTorrent (infoHash, { episode = null } = {}) {
+  if (!infoHash) return false
+  await SEASONAL.declineGrab({ infoHash, ...(episode != null ? { episode } : {}), reason: 'removed' })
+  await refreshGrabQueue()
+  return true
+}
+
+/**
  * Retry a skipped / failed target. An explicit retry is the one thing that clears a
  * decline — the user is asking for this episode again.
  * @param {{ anilistId: number, episode: number }} opts

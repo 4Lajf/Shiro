@@ -14,6 +14,7 @@ import {
   upsertGrab,
   dismissGrab,
   declineGrab,
+  declineGrabsOfHash,
   undeclineGrab,
   isDeclined,
   pruneGrabsByProgress
@@ -138,8 +139,10 @@ export function registerSeasonalIpc (appCtx) {
     return true
   })
 
-  ipcMain.handle('seasonal:declineGrab', (_e, { anilistId, episode, reason } = {}) => {
-    if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
+  ipcMain.handle('seasonal:declineGrab', (_e, { anilistId, episode, infoHash, reason } = {}) => {
+    // By torrent (the viewer removed it in Downloads): every episode AutoGrab took from it, or the one named.
+    if (infoHash) declineGrabsOfHash(infoHash, { episode, reason })
+    else if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
     broadcastQueue(appCtx)
     return true
   })
