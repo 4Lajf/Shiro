@@ -17,6 +17,9 @@
     goToThisWeek
   } from '@/modules/seasonal/scheduleStores.js'
   import { startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
+  import { requestScheduleDelays } from '@/modules/seasonal/scheduleDelays.js'
+  import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { COMMON } from '@/modules/bridge.js'
 
   /** The list filter as tabs, all three in view. */
   const LIST_MODES = [
@@ -32,6 +35,8 @@
   let frame
 
   onMount(() => {
+    // AnimeSchedule.net's delays for the entries' Delayed chips (one list for every show).
+    requestScheduleDelays()
     weekListMode.value = Helper.isAuthorized() ? 'show' : 'all'
     refreshWeekSchedule({ force: true })
     nowTimer = setInterval(() => { nowMs = Date.now() }, 30_000)
@@ -140,6 +145,12 @@
           <div class='week-empty text-muted'>Nothing airing this week.</div>
         {/if}
       </div>
+      {#if Object.keys($scheduleCredited).length}
+        <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some Delayed chips above). -->
+        <div class='text-muted font-size-12 pt-10'>
+          Some delays from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+        </div>
+      {/if}
     {/if}
   </div>
 </div>

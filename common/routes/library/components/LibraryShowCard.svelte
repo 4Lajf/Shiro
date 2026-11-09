@@ -205,6 +205,9 @@
     background: transparent;
     outline: none;
     transition: background 0.12s ease;
+    /* Rows off screen skip layout and paint: a tab of 568 rows spent seconds laying out rows nobody saw. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 6rem;
   }
   .library-row:hover {
     background: hsla(0, 0%, 100%, 0.04);

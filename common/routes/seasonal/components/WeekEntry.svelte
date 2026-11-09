@@ -5,6 +5,13 @@
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
+  import { animeSchedule } from '@/modules/anime/animeschedule.js'
+  import { settings } from '@/modules/settings.js'
+  import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
+  import { scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
+
+  const dubAiring = animeSchedule.dubAiring
+  const subAiring = animeSchedule.subAiring
 
   /** @type {import('@/modules/seasonal/types.js').ScheduleEntry} */
   export let entry
@@ -46,6 +53,12 @@
   $: watched = entry.onList && entry.progress >= entry.episode
   // The clock already says when; a countdown only adds something for the next day.
   $: soon = !past && entry.airsAtMs - nowMs < DAY_MS ? `in ${countdown((entry.airsAtMs - nowMs) / 1000)}` : ''
+  // The Seasonal poster's delay, on the slot of the delayed episode (owner 2026-11-09: "Display delays in schedule too"). The
+  // slot already sits at the new time, so it says only that it was delayed. Sources the whole page shares (no per-show reads).
+  $: delayNotice = !past && entry.media?.id
+    ? ($scheduleDelaysByMedia, $dubAiring, $subAiring, resolveDelayNotice(entry.media.id, entry.episode, null, { dub: !!$settings.preferDubs, media: entry.media }))
+    : null
+  $: delayed = !!delayNotice && (!delayNotice.episode || delayNotice.episode === entry.episode)
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
@@ -71,6 +84,8 @@
     <div class='title'>{entry.title}</div>
     {#if watched}
       <span class='chip chip-watched rounded'>Watched</span>
+    {:else if delayed}
+      <span class='chip chip-delayed rounded'>Delayed{soon ? ` · ${soon}` : ''}</span>
     {:else if soon}
       <div class='soon'>{soon}</div>
     {/if}
@@ -180,4 +195,6 @@
     color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
   }
   .chip-watched { --chip: var(--current-color, #3DB4F2); }
+  /* The poster's delay banner colour. */
+  .chip-delayed { --chip: #c9a227; }
 </style>

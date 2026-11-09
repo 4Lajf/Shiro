@@ -125,8 +125,8 @@
   $: cards = buildCards(activeMedia, $libraryDiskMap, torrentSet)
 
   // Long tabs are drawn in batches, the first rows at once: drawing all 568 rows of Completed took 7 s before anything showed.
-  const FIRST_ROWS = 60
-  const MORE_ROWS = 120
+  const FIRST_ROWS = 24
+  const MORE_ROWS = 40
   let renderLimit = FIRST_ROWS
   let growFrame = 0
   $: resetRenderLimit(activeStatus, searchText)
