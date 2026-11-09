@@ -669,6 +669,11 @@
     width: 100%;
     line-height: 0;
   }
+  /* The poster fills its box, so the keyboard and remote focus ring is drawn on top of the image. */
+  .poster-hitbox:focus-visible {
+    outline: .4rem solid var(--tertiary-color);
+    outline-offset: -.4rem;
+  }
   /* Same corner family as the behind badge, on the left so the two never overlap. */
   .private-mark {
     position: absolute;

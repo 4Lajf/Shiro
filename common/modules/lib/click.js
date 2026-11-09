@@ -555,8 +555,9 @@ queueMicrotask(() => {
       activeEl.tagName === 'SELECT' ||
       activeEl.isContentEditable
     )
-    // Let arrow keys move the caret / change the select option instead of D-pad focus
-    if (inTextField) {
+    // With a keyboard, arrow keys move the caret or change the chosen option. A TV remote has only its arrows, so there
+    // they always move focus: otherwise it could never leave the search field.
+    if (inTextField && !SUPPORTS.isAndroid) {
       lastInteractionMethod = 'keyboard'
       return
     }
