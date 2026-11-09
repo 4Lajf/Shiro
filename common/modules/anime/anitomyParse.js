@@ -6,12 +6,6 @@ import _anitomyscript from 'anitomyscript'
 import { applyInferredReleaseGroup } from './anitomyGroup.js'
 import { explicitEpisodeFromTitle } from './episodeFromName.js'
 
-export {
-  applyInferredReleaseGroup,
-  inferUnbracketedReleaseGroup,
-  isWeakReleaseGroup
-} from './anitomyGroup.js'
-
 function addAnimeType (obj, type) {
   if (!obj.anime_type) {
     obj.anime_type = type
@@ -123,16 +117,6 @@ export async function anitomyscript (...args) {
 
   return parseObjs
 }
-
-export {
-  explicitEpisodeFromTitle,
-  isJunkExtraTitle,
-  isContentExtraTitle,
-  isReleaseExtraTitle,
-  isDedicatedJunkExtraTitle,
-  episodeFromFileName,
-  wantedEpisodeFileIndexes
-} from './episodeFromName.js'
 
 /**
  * A batch named by its spaced range (`Show - 05 - 08 - Batch`, `Show - 142 & 143v2 - Batch`):
@@ -317,35 +301,4 @@ function recoverBracketSoupTitle (obj, sourceTitle) {
   // stray tag is not a recovery, it is a different wrong answer.
   if (rebuilt.replace(/[^A-Za-z0-9]/g, '').length < 8) return
   obj.anime_title = rebuilt
-}
-
-function decodeHtmlEntities (s) {
-  return String(s || '')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#0*39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
-      const n = Number.parseInt(h, 16)
-      return Number.isFinite(n) ? String.fromCodePoint(n) : ''
-    })
-    .replace(/&#(\d+);/g, (_, n) => {
-      const code = Number(n)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : ''
-    })
-}
-
-export async function parseReleaseTitle (title) {
-  const [parsed] = await anitomyscript(decodeHtmlEntities(title))
-  return {
-    animeTitle: parsed?.anime_title || '',
-    episodeNumber: parsed?.episode_number || '',
-    releaseGroup: parsed?.release_group || '',
-    videoResolution: parsed?.video_resolution || '',
-    releaseVersion: parsed?.release_version || '',
-    animeSeason: parsed?.anime_season || '',
-    animeYear: parsed?.anime_year || '',
-    raw: parsed
-  }
 }
