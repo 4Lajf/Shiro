@@ -9,7 +9,7 @@
 /**
  * Episodes considered "already available" for a card: real on-disk files (`card.files`) plus
  * whatever `card.torrentEpisodes` reports (in-flight/seeding/completed torrents — see
- * `aggregate.js#buildLibraryCard`/`index.js#torrentInfoForMedia`). A torrent-only episode has no
+ * `aggregate.js#buildLibraryCard`/`torrentInfoByMedia`). A torrent-only episode has no
  * playable path yet, but it's not "missing" either — `handlePlay`/`handleDownload` should treat
  * it the same as an on-disk file rather than re-triggering a search/download for it.
  *
@@ -113,6 +113,33 @@ export function hashEpisodesForMedia (hashItem, mediaId) {
     out.add(Number(hashItem.episode))
   }
   return [...out].sort((a, b) => a - b)
+}
+
+/**
+ * Each show's episodes and downloads among the client's downloads, from their resolved-hash entries: one pass for all the
+ * Library's rows. A pack counts for every show its per-file records name; a download without per-file records counts for
+ * the show it was picked for.
+ *
+ * @param {Array<{ hash: string, item: { mediaId?: number, episode?: number, files?: Array<{ mediaId?: number, episode?: number }> } | null | undefined }>} torrents
+ * @returns {Map<number, { episodes: number[], hashes: string[] }>}
+ */
+export function torrentInfoByMedia (torrents = []) {
+  /** @type {Map<number, { episodes: Set<number>, hashes: Set<string> }>} */
+  const sets = new Map()
+  const add = (mediaId, hash, episode) => {
+    if (!mediaId) return
+    let info = sets.get(mediaId)
+    if (!info) sets.set(mediaId, info = { episodes: new Set(), hashes: new Set() })
+    info.hashes.add(hash)
+    if (Number.isFinite(episode) && episode > 0) info.episodes.add(episode)
+  }
+  for (const { hash, item } of torrents) {
+    if (!hash || !item) continue
+    if (Array.isArray(item.files) && item.files.length) {
+      for (const file of item.files) add(file?.mediaId, hash, file?.episode)
+    } else add(item.mediaId, hash, item.episode)
+  }
+  return new Map([...sets].map(([mediaId, info]) => [mediaId, { episodes: [...info.episodes].sort((a, b) => a - b), hashes: [...info.hashes] }]))
 }
 
 /**

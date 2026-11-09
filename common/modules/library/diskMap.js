@@ -1,6 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
-import { verifyMapEntries } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
 
 /** @typedef {import('./diskMapVerify.js').DiskMapEntry} DiskMapEntry */
 
@@ -23,18 +23,12 @@ export function persistDiskMap () {
 }
 
 /**
- * Merges scanned files into the disk map and persists the result.
+ * Merges scanned files into the disk map and persists the result, when the scan found something new or changed.
  *
  * @param {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} entries
  */
 export function upsertDiskEntries (entries = []) {
-  const next = { ...libraryDiskMap.value }
-  let changed = false
-  for (const e of entries) {
-    if (!e?.path || !e.mediaId || !e.episode) continue
-    next[e.path] = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0 }
-    changed = true
-  }
+  const { next, changed } = mergeDiskEntries(libraryDiskMap.value, entries)
   if (changed) {
     libraryDiskMap.value = next
     persistDiskMap()
@@ -62,16 +56,9 @@ export function removeDiskPaths (paths = []) {
   }
 }
 
-/**
- * Returns disk files tracked for a given media, in the shape consumed by `buildLibraryCard`.
- *
- * @param {number} mediaId
- * @returns {Array<{ path: string, episode: number, mtime: number, size: number, source: 'scan' }>}
- */
-export function filesForMedia (mediaId) {
-  return Object.entries(libraryDiskMap.value)
-    .filter(([, v]) => v.mediaId === mediaId)
-    .map(([path, v]) => ({ path, episode: v.episode, mtime: v.mtime, size: v.size, source: 'scan' }))
+/** Every tracked file grouped by show (`groupFilesByMedia`). */
+export function filesByMedia () {
+  return groupFilesByMedia(libraryDiskMap.value)
 }
 
 /**

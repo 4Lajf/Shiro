@@ -27,3 +27,42 @@ export function verifyMapEntries (map, existsResults) {
   }
   return { removed, kept }
 }
+
+/**
+ * A disk map with scanned entries merged in, and whether anything in it changed. A rescan that finds the same files again
+ * changes nothing, and then nothing is saved or redrawn.
+ *
+ * @param {Record<string, DiskMapEntry>} map
+ * @param {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} entries
+ * @returns {{ next: Record<string, DiskMapEntry>, changed: boolean }}
+ */
+export function mergeDiskEntries (map, entries = []) {
+  const next = { ...map }
+  let changed = false
+  for (const e of entries) {
+    if (!e?.path || !e.mediaId || !e.episode) continue
+    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0 }
+    const old = next[e.path]
+    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size) continue
+    next[e.path] = entry
+    changed = true
+  }
+  return { next, changed }
+}
+
+/**
+ * Every tracked file grouped by show, in the shape `buildLibraryCard` reads: one pass over the map for all the Library's rows.
+ *
+ * @param {Record<string, DiskMapEntry>} map
+ * @returns {Map<number, Array<{ path: string, episode: number, mtime: number, size: number, source: 'scan' }>>}
+ */
+export function groupFilesByMedia (map) {
+  const out = new Map()
+  for (const [path, v] of Object.entries(map || {})) {
+    const file = { path, episode: v.episode, mtime: v.mtime, size: v.size, source: 'scan' }
+    const list = out.get(v.mediaId)
+    if (list) list.push(file)
+    else out.set(v.mediaId, [file])
+  }
+  return out
+}

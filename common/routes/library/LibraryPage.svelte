@@ -19,8 +19,8 @@
     libraryTabCounts,
     buildLibraryCard,
     mediaSortTitle,
-    filesForMedia,
-    torrentInfoForMedia,
+    filesByMedia,
+    torrentInfoForAllMedia,
     libraryDiskMap,
     removeDiskPaths,
     nextPlayEpisode,
@@ -109,10 +109,12 @@
   }
 
   function buildCards (mediaList) {
+    // Grouped once for all the rows: looking each show up on its own read the whole file list and download history per row.
+    const files = filesByMedia()
+    const torrents = torrentInfoForAllMedia()
     return (mediaList || []).map(media => {
-      const diskFiles = filesForMedia(media.id)
-      const { episodes, hashes } = torrentInfoForMedia(media.id)
-      return buildLibraryCard({ media, diskFiles, torrentEpisodes: episodes, torrentHashes: hashes })
+      const info = torrents.get(media.id)
+      return buildLibraryCard({ media, diskFiles: files.get(media.id) || [], torrentEpisodes: info?.episodes || [], torrentHashes: info?.hashes || [] })
     })
   }
 

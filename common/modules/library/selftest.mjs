@@ -16,9 +16,9 @@ import {
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
-import { verifyMapEntries } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
-import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone } from './actions.js'
+import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone, torrentInfoByMedia } from './actions.js'
 
 let passed = 0
 /**
@@ -183,6 +183,26 @@ ok('handles an empty map', () => {
   assert.deepEqual(removed, [])
   assert.deepEqual(kept, {})
 })
+ok('mergeDiskEntries: a rescan that finds the same files changes nothing', () => {
+  const map = { '/a/01.mkv': { mediaId: 1, episode: 1, mtime: 5, size: 9 } }
+  const same = mergeDiskEntries(map, [{ path: '/a/01.mkv', mediaId: 1, episode: 1, mtime: 5, size: 9 }])
+  assert.equal(same.changed, false)
+  const grown = mergeDiskEntries(map, [{ path: '/a/01.mkv', mediaId: 1, episode: 1, mtime: 5, size: 9 }, { path: '/a/02.mkv', mediaId: 1, episode: 2 }])
+  assert.equal(grown.changed, true)
+  assert.deepEqual(grown.next['/a/02.mkv'], { mediaId: 1, episode: 2, mtime: 0, size: 0 })
+  assert.equal(mergeDiskEntries(map, [{ path: '/a/01.mkv', mediaId: 1, episode: 1, mtime: 6, size: 9 }]).changed, true, 'a rewritten file is a change')
+  assert.equal(mergeDiskEntries(map, [{ path: '/a/03.mkv', mediaId: 1 }]).changed, false, 'an entry with no episode is not stored')
+})
+ok('groupFilesByMedia: each show gets its own files', () => {
+  const grouped = groupFilesByMedia({
+    '/a/01.mkv': { mediaId: 1, episode: 1, mtime: 5, size: 9 },
+    '/b/01.mkv': { mediaId: 2, episode: 1, mtime: 0, size: 0 },
+    '/a/02.mkv': { mediaId: 1, episode: 2, mtime: 0, size: 0 }
+  })
+  assert.deepEqual(grouped.get(1).map(f => f.path), ['/a/01.mkv', '/a/02.mkv'])
+  assert.deepEqual(grouped.get(2), [{ path: '/b/01.mkv', episode: 1, mtime: 0, size: 0, source: 'scan' }])
+  assert.equal(grouped.get(3), undefined)
+})
 
 console.log('lists (flattenUserLists)')
 ok('buckets every status, empty response', () => {
@@ -344,6 +364,18 @@ ok('hashReferencesOtherMedia: batch release with another mediaId in files[]', ()
 })
 ok('hashReferencesOtherMedia: batch release exclusive to this mediaId across files[]', () => {
   assert.equal(hashReferencesOtherMedia({ mediaId: 1, files: [{ mediaId: 1 }, { mediaId: 1 }] }, 1), false)
+})
+ok('torrentInfoByMedia: a pack counts for each show in it, a single download for its own show', () => {
+  const info = torrentInfoByMedia([
+    { hash: 'pack', item: { mediaId: 1, files: [{ mediaId: 1, episode: 2 }, { mediaId: 1, episode: 1 }, { mediaId: 2, episode: 1 }] } },
+    { hash: 'single', item: { mediaId: 1, episode: 7 } },
+    { hash: 'whole', item: { mediaId: 3 } },
+    { hash: 'unknown', item: null }
+  ])
+  assert.deepEqual(info.get(1), { episodes: [1, 2, 7], hashes: ['pack', 'single'] })
+  assert.deepEqual(info.get(2), { episodes: [1], hashes: ['pack'] })
+  assert.deepEqual(info.get(3), { episodes: [], hashes: ['whole'] })
+  assert.equal(info.size, 3)
 })
 ok('hashEpisodesForMedia: a pack lists only this show\'s episodes', () => {
   const pack = { mediaId: 1, files: [{ mediaId: 1, episode: 2 }, { mediaId: 1, episode: 1 }, { mediaId: 2, episode: 1 }, { mediaId: 1 }] }
