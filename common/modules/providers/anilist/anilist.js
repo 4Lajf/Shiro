@@ -210,7 +210,7 @@ class AnilistClient {
       setInterval(() => {
         this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
           if (!this.#hasListData(updatedLists)) return
-          this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the whole query while we already have previous values (large lists take 15+ seconds)
+          this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
           this.#flushMutationQueue()
         }).catch(error => debug('Failed to update user lists at the scheduled interval, this is likely a temporary connection issue:', error))
       }, 1_000 * 60 * 15)
@@ -671,7 +671,7 @@ class AnilistClient {
     /** @type {Record<`v${number}`, string>} */
     const requestVariables = flattenedTitles.reduce((obj, { title, isAdult }, i) => {
       if (isAdult && i !== 0) return obj
-      obj[`v${i}`] = normalizeASCII(title) // normalised to ASCII for AniList's search
+      obj[`v${i}`] = normalizeASCII(title) // stupid fix because AniList search sucks.
       return obj
     }, {})
 
@@ -717,6 +717,15 @@ class AnilistClient {
       const titleObject = flattenedTitles[Number(variableName.slice(1))]
       if (searchResults[titleObject.key]) continue
       searchResults[titleObject.key] = media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id
+      // Convoluted and not as good as distance matching, better to return more than less.
+      //   if (searchResults[titleObject.key]) continue
+      //   for (const mediaItem of media) {
+      //     if (matchKeys(mediaItem, titleObject.title, ['title.userPreferred', 'title.english', 'title.romaji', 'title.native', 'synonyms'], titleObject.title.length > 15 ? 0.2 : titleObject.title.length > 9 ? 0.15 : 0.1)) {
+      //       searchResults[titleObject.key] = mediaItem.id
+      //       break
+      //     }
+      //   }
+      //   searchResults[titleObject.key] = !searchResults[titleObject.key] ? media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id : searchResults[titleObject.key]
     }
 
     const ids = Object.values(searchResults)
@@ -728,7 +737,7 @@ class AnilistClient {
   search(variables = {}) {
     if (settings.value.adult === 'none') variables.isAdult = false
     if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    if (variables.search) variables.search = normalizeASCII(variables.search) // normalised to ASCII for AniList's search
+    if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
 
     debug(`Searching ${JSON.stringify(variables)}`)
     const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH, JSON.stringify(variables), status.value.match(/offline/i))
@@ -785,7 +794,7 @@ class AnilistClient {
     variables.sort = variables.sort || 'OMIT'
     if (settings.value.adult === 'none') variables.isAdult = false
     if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    if (variables.search) variables.search = normalizeASCII(variables.search) // normalised to ASCII for AniList's search
+    if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
 
     debug(`Searching for IDs ${JSON.stringify(variables)}`)
     const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), status.value.match(/offline/i))
@@ -1155,6 +1164,96 @@ class AnilistClient {
       }
     })
   }
+
+  // Graveyard of no longer used/needed methods, good for reference.
+  //
+  // async searchName(variables = {}) {
+  //   debug(`Searching name for ${variables?.name}`)
+  //   const query = /* js */`
+  //   query($page: Int, $perPage: Int, $sort: [MediaSort], $name: String, $status: [MediaStatus], $year: Int, $isAdult: Boolean) {
+  //     Page(page: $page, perPage: $perPage) {
+  //       pageInfo {
+  //         hasNextPage
+  //       },
+  //       media(type: ANIME, search: $name, sort: $sort, status_in: $status, isAdult: $isAdult, format_not: MUSIC, seasonYear: $year) {
+  //         ${queryObjects}${settings.value.queryComplexity === 'Complex' ? `, ${queryComplexObjects}` : ``}
+  //       }
+  //     }
+  //   }`
+  //
+  //   variables.isAdult = variables.isAdult ?? false
+  //
+  //   /** @type {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
+  //   const res = await this.alRequest(query, variables)
+  //   cache.updateMedia(res?.data?.Page?.media)
+  //
+  //   return res
+  // }
+
+  // async alSearch(method) {
+  //   const res = await this.searchName(method)
+  //   const media = res.data.Page.media.map(media => getDistanceFromTitle(media, method.name))
+  //   if (!media.length) return null
+  //   return media.reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr)
+  // }
+
+  // async searchAiringSchedule(variables = {}) {
+  //   debug('Searching for airing schedule')
+  //   variables.to = (variables.from + 7 * 24 * 60 * 60)
+  //   const query = /* js */`
+  //   query($page: Int, $perPage: Int, $from: Int, $to: Int) {
+  //     Page(page: $page, perPage: $perPage) {
+  //       pageInfo {
+  //         hasNextPage
+  //       },
+  //       airingSchedules(airingAt_greater: $from, airingAt_lesser: $to) {
+  //         episode,
+  //         timeUntilAiring,
+  //         airingAt,
+  //         media {
+  //           ${queryObjects}${settings.value.queryComplexity === 'Complex' ? `, ${queryComplexObjects}` : ``}
+  //         }
+  //       }
+  //     }
+  //   }`
+  //
+  //   /** @type {import('./al.d.ts').PagedQuery<{ airingSchedules: { timeUntilAiring: number, airingAt: number, episode: number, media: import('./al.d.ts').Media}[]}>} */
+  //   const res = await this.alRequest(query, variables)
+  //
+  //   cache.updateMedia(res?.data?.Page?.airingSchedules?.map(({media}) => media))
+  //
+  //   return res
+  // }
+
+
+  // customList(variables = {}) {
+  //   debug('Updating custom list')
+  //   const query = /* js */`
+  //     mutation($lists: [String]) {
+  //       UpdateUser(animeListOptions: { customLists: $lists }) {
+  //         id
+  //       }
+  //     }`
+  //
+  //   return this.alRequest(query, variables)
+  // }
+
+  // /** @returns {Promise<import('./al.d.ts').Query<{ MediaList: { status: string, progress: number, repeat: number }}>>} */
+  // async searchIDStatus(variables = {}) {
+  //   variables.id = this.userID?.viewer?.data?.Viewer?.id
+  //   variables.sort = variables.sort || 'OMIT'
+  //   debug(`Searching for ID status: ${variables.id}`)
+  //   const query = /* js */`
+  //     query($id: Int, $mediaId: Int) {
+  //       MediaList(userId: $id, mediaId: $mediaId) {
+  //         status,
+  //         progress,
+  //         repeat
+  //       }
+  //     }`
+  //
+  //   return await this.alRequest(query, variables)
+  // }
 }
 
 export const anilistClient = new AnilistClient()

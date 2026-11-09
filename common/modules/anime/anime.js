@@ -209,7 +209,7 @@ export function getMediaMaxEp (media, playable) {
   else return Math.max(media.airingSchedule?.nodes?.[media.airingSchedule?.nodes?.length - 1]?.episode || 0, media.airingSchedule?.nodes?.length || 0, (!media.streamingEpisodes || (media.status === 'FINISHED' && media.episodes) ? 0 : media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) : false}).length), media.episodes || 0, media.nextAiringEpisode?.episode || 0) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
 }
 
-/** Shared WASM Anitomy + corrections (`anitomyParse.js`); keep debug here for torrent UI. */
+// utility method for correcting anitomyscript woes for what's needed
 export async function anitomyscript (...args) {
   const parseObjs = await parseAnitomy(...args)
   debug('AnitoMyScript corrected titles:', JSON.stringify(parseObjs))
@@ -217,6 +217,8 @@ export async function anitomyscript (...args) {
 }
 
 /**
+ * Checks if a series has a zero episode.
+ *
  * @param media
  * @param existingMappings
  * @returns {Promise<[unknown]|[{title: (string|string|*), thumbnail, length, summary, airingAt: *}]|null>}
@@ -226,7 +228,7 @@ export async function hasZeroEpisode(media, existingMappings) { // really wish t
   const mappings = existingMappings || (await getAniMappings(media.id)) || {}
   const hasZeroEpisode = media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) && Number(parseFloat(match[1])) === 0 : false})
   const zeroAsFirstEpisode = /episode\s*0/i.test(mappings?.episodes?.[1]?.title?.en || mappings?.episodes?.[1]?.title?.['x-jat']) // The first episode is titled as Episode 0 so this is likely a Prologue, fixes issues with series like `Fate/stay night: Unlimited Blade Works`
-  // Lets 'Episode 0 : Guardian Fits' (Mushoku Tensei) map to season 2 part 1. Check that a change does not make it appear on season 1 part 1.
+  // no clue what fixed Mushoku but this initial part seems to allow 'Episode 0 : Guardian Fits' to properly be mapped to season 2 part 1, ensure when making changes this doesn't appear on season 1 part 1.
   if (hasZeroEpisode?.length > 0 && ((media.episodes >= media.streamingEpisodes?.length) || zeroAsFirstEpisode)) {
     const title = hasZeroEpisode[0]?.title?.replace('Episode 0 - ', '')
     const prequel = title?.length > 4 && await AnimeResolver.getAnimeById(AnimeResolver.findEdge(media, 'PREQUEL', ['SPECIAL'])?.node?.id)
@@ -762,6 +764,9 @@ const episodeMetadataMap = new Map()
 export async function getEpisodeMetadataForMedia (media) {
   if (episodeMetadataMap.has(`${media?.id}`)) return episodeMetadataMap.get(`${media?.id}`)
   const promiseData = (async () => {
+    //const aniMappings = (await getAniMappings(media?.id) || {})?.episodes
+    //if (!aniMappings || !Object.keys(aniMappings).length) return kitsuToAniEpisodes(await episodesList.getKitsuEpisodes(media?.id))
+    //else return aniMappings
     return (await getAniMappings(media?.id) || {})?.episodes
   })()
   episodeMetadataMap.set(`${media?.id}`, promiseData)
@@ -958,7 +963,7 @@ export async function getKitsuMappings(anilistID) {
       const date = new Date()
       const media = cache.getMedia(anilistID)
       const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) > 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
-      return cache.cacheEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, finished ones for 24 to 48 hours once a year has passed (their mappings rarely change)
+      return cache.cacheEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, or 24 to 48 hours for series that finished at least a year ago (its highly unlikely the mappings will change drastically at that point).
     } catch (e) {
       const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, true)
       if (cachedEntry) {
@@ -1046,7 +1051,7 @@ export async function getAniMappings(anilistID) {
       const date = new Date()
       const media = cache.getMedia(anilistID)
       const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
-      return cache.cacheEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, finished ones for 24 to 48 hours once a year has passed (their mappings rarely change)
+      return cache.cacheEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, or 24 to 48 hours for series that finished at least a year ago (its highly unlikely the mappings will change drastically at that point).
     } catch (e) {
       const msg = String(e?.message || e?.statusText || e || '')
       if (!e?.status || /failed to fetch|ERR_CERT|ERR_SSL|ERR_ECH|certificate/i.test(msg)) {

@@ -39,6 +39,19 @@ status.subscribe(_status => {
   }
 })
 
+// Intercepts all AniList fetch requests and returns a 403 outage response.
+// Uncomment the block below to simulate an AniList outage locally.
+// const aniFetchTest = window.fetch
+// window.fetch = async (url, ...args) => {
+//   if (typeof url === 'string' && url.includes('anilist')) return new Response(
+//     JSON.stringify({
+//       errors: [{ message: 'The AniList API has been temporarily disabled due to severe stability issues. Please check the announcements channel in the official AniList Discord for more information.', status: 403 }] }),
+//     { status: 403, headers: { 'Content-Type': 'application/json' }
+//     }
+//   )
+//   return aniFetchTest(url, ...args)
+// }
+
 const fetch = window.fetch
 const fetchError = (error) => isOffline(error) || isAnilistDown(error)
 window.fetch = async (...args) => {

@@ -64,6 +64,7 @@
     onClick(notification, true)
   }
 
+  /** Toggles read/unread state for notification */
   function handleToggleRead() {
     prompt = false
     if (isUnread || !completed) {
@@ -82,6 +83,7 @@
     onClick(notification)
   }
 
+  /** Closes continue anyway prompt if active */
   function dismissPrompt() {
     if (prompt) setTimeout(() => prompt = false).unref?.()
   }
@@ -184,6 +186,7 @@
     gap: 0.6rem;
     min-width: 0;
   }
+
   .notification-title {
     font-size: 1.4rem;
     line-height: 1.25;

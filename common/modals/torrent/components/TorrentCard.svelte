@@ -284,7 +284,7 @@
     }
 
     // If the series has an English Dub and Other audio is detected like Chinese, we can't rely on "DUB" term alone as it could be an ONA with a Japanese Dub or a Chinese Dub.
-    for (const dubKey of [...(terms.some(t => t.term === termMapping.CHINESEAUDIO) ? ['DUB'] : []), ...(terms.some(t => t.term === termMapping.DUALAUDIO) && /dual\s*track/i.test(fileName) ? ['DUAL'] : [])]) {
+    for (const dubKey of [...(terms.some(t => t.term === termMapping.CHINESEAUDIO) ? ['DUB'] : []), ...(terms.some(t => t.term === termMapping.DUALAUDIO) && /dual\s*track/i.test(fileName) ? ['DUAL'] : [])]) { // Remove these keys
       if (terms.some(t => t.key === dubKey && t.term === termMapping[dubKey])) {
         terms = terms.filter(t => !(t.key === dubKey && t.term === termMapping[dubKey]))
       }
@@ -354,6 +354,7 @@
     // The streaming service has its own chip (sanitiseTerms), so its code leaves the name too: "[CR]" beside Crunchyroll.
     if (detectStreamingService(name)) simpleName = stripStreamingServiceTokens(simpleName)
 
+    // Clean file name...
     simpleName = simpleName
 
       // No checksums, whether or not the parse named one (owner 2026-11-01): a CRC32 in brackets, e.g. [D0EE360D] or (D0EE360D).
@@ -1178,6 +1179,7 @@
     }
   }
 
+  /* Behavior for narrow screens (mobile) */
   @media (max-width: 35rem) {
     .metadata-container {
       flex-direction: column !important;

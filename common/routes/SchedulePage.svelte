@@ -36,7 +36,7 @@
         const media = variables.hideSubs ? entry.media?.media : entry
         return media?.id ? { id: media.id, idMal: media.idMal ?? null } : null
     }).filter(item => item != null)
-    // Hide / Show My Anime — driven by search state (3-mode cycle on Schedule)
+    // Hide My Anime / Show My Anime
     if ((variables.hideMyAnime || variables.showMyAnime) && Helper.isAuthorized()) {
       const statusFilter = variables.hideMyAnime ? variables.hideStatus : (variables.showStatus?.length ? variables.showStatus : SHOW_MY_STATUSES)
       const userIds = await Helper.userLists(variables).then(res => {
