@@ -8,6 +8,10 @@ for (const text of ['Episode 5', 'Episode S37', 'Special 2', 'OVA 1', 'TBA', 'tb
 }
 assert.equal(usableEpisodeTitle('  Project  Magivision Kickoff '), 'Project Magivision Kickoff')
 assert.equal(usableEpisodeTitle('Episode 5: The Return'), 'Episode 5: The Return')
+// A backtick or acute accent used as an apostrophe shows as one (Hotaru no Yomeiri 4, Ao no Hako S2 3 and 5, viewer walk 2026-11-10).
+assert.equal(usableEpisodeTitle('I`ll Set You Free'), 'I’ll Set You Free')
+assert.equal(usableEpisodeTitle('They´re One and the Same'), 'They’re One and the Same')
+assert.equal(usableEpisodeTitle('`Quoted` title'), '`Quoted` title', 'a backtick not between letters stays')
 
 // ani.zip rows: English, then romanised, then native.
 assert.equal(episodeTitle({ row: { title: { en: 'The Journey', 'x-jat': 'Tabi', ja: '旅' } } }), 'The Journey')
