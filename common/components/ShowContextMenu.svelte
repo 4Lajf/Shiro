@@ -7,7 +7,7 @@
   import { toast } from 'svelte-sonner'
   import { modal } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
-  import { grabShow, grabMissing, openGrabDebug } from '@/modules/seasonal/grab/client.js'
+  import { grabShow, grabMissing } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
@@ -143,18 +143,12 @@
     modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
 
-  async function runGrab (fn, okMsg, debug = false) {
+  async function runGrab (fn, okMsg) {
     close()
     if (!media?.id || grabbing) return
     grabbing = true
     try {
-      const res = await fn(debug)
-      if (debug) {
-        toast.message('Debug run finished')
-        console.info('[AutoGrab debug]', res?.debug || res)
-        openGrabDebug({ anilistId: media?.id })
-        return
-      }
+      const res = await fn()
       if (res?.picker) openGrabPicker(res.picker)
       else if (res?.ok) toast.success(okMsg)
       else toast.message(reasonLabel(res?.reason || 'no_match'))
@@ -165,17 +159,10 @@
     }
   }
 
-  /** @param {{ shiftKey?: boolean }} [e] Shift: a debug grab. */
-  export function downloadBest (e) {
+  export function downloadBest () {
     if (grabTargetEp == null) return
     const ep = grabTargetEp
-    return runGrab(
-      // A click, not a poll: ask every host and wait, and fall through to the extended
-      // mirrors rather than reporting nothing found.
-      (dbg) => grabShow({ anilistId: media.id, episode: ep, debug: dbg, thorough: true }),
-      `Episode ${ep} queued`,
-      !!e?.shiftKey
-    )
+    return runGrab(() => grabShow({ anilistId: media.id, episode: ep }), `Episode ${ep} queued`)
   }
 
   function downloadMissing () {

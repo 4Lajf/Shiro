@@ -54,8 +54,6 @@ export const grabStatus = writable('idle')
 /** @type {import('simple-store-svelte').Writable<{ lastPollAt: number | null, nextPollAt: number | null, quiet: boolean, running: boolean }>} */
 export const grabMeta = writable({ lastPollAt: null, nextPollAt: null, quiet: false, running: false })
 
-/** The show menu's Shift + Download best still calls this; the debug window it opened is gone, so it does nothing. */
-export function openGrabDebug () {}
 
 let pollTimer = null
 let sweepPromise = null
