@@ -15,7 +15,7 @@ import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
  */
 export function releaseCardFacts (result, { media, episode, type = 'default', preferredHit = false } = {}) {
   const error = type === 'error'
-  // The ladder section that placed this row (owner C10: "badges per section with colours").
+  // The ladder section that placed this row (owner: "badges per section with colours").
   const sectionLabel = error ? '' : ladderSectionLabel(result?.ladderSection)
   const groupName = isWeakReleaseGroup(result?.parseObject?.release_group, result?.title || result?.parseObject?.file_name) ? '' : result?.parseObject?.release_group
   const seeds = result?.seeders == null ? null : (Number(result.seeders) || 0)
@@ -24,10 +24,10 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
     // Shown unless another chip already says it: the SeaDex chip, or Last used / Pinned.
     showSection: !!sectionLabel && result?.ladderSection !== 'seadex' && !(result?.ladderSection === 'recent' && preferredHit),
     groupName,
-    // A group on the fansub list gets a "Fansub" chip (owner C10). Every other row says nothing: owner 2026-11-01 "do not display
+    // A group on the fansub list gets a "Fansub" chip. Every other row says nothing: owner 2026-11-01 "do not display
     // not a fansub, display only fansub labels when present".
     isFansub: !error && !!groupName && isFansubGroup(groupName),
-    // The release's own page (nyaa, Anime Tosho): what LINKS opens even when no mirror was found (owner C12).
+    // The release's own page (nyaa, Anime Tosho): what LINKS opens even when no mirror was found.
     pageUrl: error ? '' : releasePageUrl(result),
     // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
     packSize: error ? null : packEpisodeSize(result, { episode, format: media?.format, mediaEpisodes: media?.episodes }),

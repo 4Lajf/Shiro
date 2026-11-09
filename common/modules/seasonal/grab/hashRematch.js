@@ -56,9 +56,7 @@ export function deadSwarmVerdict (torrent, ev, opts = {}) {
 /**
  * Whether this ledger row is an episode whose dead-swarm retries are used up.
  *
- * `deadSwarmVerdict` marks the last allowed dead pick `skipped`, but a sweep used to read
- * `skipped` as retriable like any other miss and search the episode again — and the next dead
- * pick reset nothing, so the cap was never a cap. A row this answers true for is held: no
+ * `deadSwarmVerdict` marks the last allowed dead pick `skipped`. A row this answers true for is held: no
  * unattended sweep searches it again, and it waits on the pending-decisions banner for the
  * user. An explicit retry dismisses the row, which clears the count.
  *

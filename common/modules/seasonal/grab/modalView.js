@@ -1,11 +1,9 @@
 /**
  * What the search modal shows, decided outside the component so a selftest can hold it.
  *
- * Every function here is a rule from the owner's modal spec (2026-08 .. 2026-10) that used to
- * live inline in `TorrentResults.svelte` / `TorrentCard.svelte`, where nothing could test it:
- * the resolution relaxation (C7), hiding superseded revisions (B8), the unconfirmed-seeder
- * fold (C5), the per-episode size of a pack (C9), the release-page link (C12), the section
- * chip (C10) and which card wears the "Best Release" badge (C1).
+ * Every function here is a rule from the owner's modal spec (2026-08 .. 2026-10): the resolution relaxation, hiding
+ * superseded revisions, the unconfirmed-seeder fold, the per-episode size of a pack, the release-page link, the section
+ * chip and which card wears the "Best Release" badge.
  *
  * Plain-Node loadable: only pure grab modules are imported.
  */
@@ -25,9 +23,7 @@ export const MIN_ROWS_AT_RESOLUTION = 3
  * The resolution the modal applies, from the same source AutoGrab reads.
  *
  * AutoGrab gates on `settings.seasonal.resolution` (or the target's own), so the modal does
- * too; the toolbar's Quality menu is an override for this modal session only. The old source,
- * `rssQuality`, was a second setting with its own default, so the two could disagree about
- * what "my resolution" was without either being wrong by its own lights.
+ * too; the toolbar's Quality menu is an override for this modal session only.
  *
  * @param {{ seasonal?: { resolution?: string } } | null | undefined} settings
  * @param {string | null | undefined} [override] the modal's session override; `''` = Any
@@ -139,13 +135,13 @@ export function applySeederCheck (row, checks, now = Date.now()) {
 }
 
 /**
- * Per-episode size of a row for the card, and whether it is an estimate (owner C9).
+ * Per-episode size of a row for the card, and whether it is an estimate.
  *
- * A pack's figure is its total over the episodes it covers — an estimate, so it carries a
+ * A pack's figure is its total over the episodes it covers, an estimate, so it carries a
  * `~`. A size that already measures one file (Torrentio) is exact. Single-episode rows are
  * their own size and need no per-episode line at all.
  *
- * A pack that states no range ("Season 1 + OVAs") has no span the ranking may divide by — the
+ * A pack that states no range ("Season 1 + OVAs") has no span the ranking may divide by: the
  * comparator refuses to guess one, rightly, since a guess there decides a download. A label is
  * not a decision, so here such a pack is divided by the show's episode count, still with `~`.
  *
@@ -170,13 +166,13 @@ export function packEpisodeSize (row, ctx = {}) {
 
 /**
  * How many episodes the modal divides a pack's size by: the span it states, else the show's
- * episode count. Read by the card's `~size/ep` and by the modal's score (A2), so the two cannot
+ * episode count. Read by the card's `~size/ep` and by the modal's score, so the two cannot
  * disagree.
  *
  * A pack that states no range ("Season 1 + OVAs") carries `episodesCovered: 1`: AutoGrab's
  * candidate factory refuses to guess a span, rightly, since there a guess decides a download.
- * The modal only orders and labels, and the modal passes no target, so the score divided the
- * pack's full size by one — a 17.5 GiB season pack scored as a 17.5 GiB episode, last on size.
+ * The modal only orders and labels and passes no target, so dividing by one would score a
+ * 17.5 GiB season pack as a 17.5 GiB episode, last on size.
  *
  * @param {any} row
  * @param {{ format?: string | null, episodes?: unknown }} [media]
@@ -192,7 +188,7 @@ export function modalPackSpan (row, media = {}) {
 }
 
 /**
- * The release's own listing page, for "Open listing page" (owner C12). Any http(s) page the
+ * The release's own listing page, for "Open listing page". Any http(s) page the
  * row carries, most informative first: AnimeTosho (it lists the mirrors), then the nyaa
  * listing, then the feed's guid when that is a page.
  * @param {any} row
@@ -236,7 +232,7 @@ export function scrapeableHash (row) {
   return /^[0-9a-f]{40}$/.test(h) ? h : ''
 }
 
-/** Chip text per ladder section (owner C10); section 6 carries none. */
+/** Chip text per ladder section; section 6 carries none. */
 export const LADDER_SECTION_LABELS = Object.freeze({
   recent: 'Recent',
   seadex: 'SeaDex',
@@ -254,7 +250,7 @@ export function ladderSectionLabel (section) {
 
 /**
  * The same release, by hash when both rows have one, else by link. Two hashless rows never
- * match on an empty hash — the bug that hid every hashless row behind a hashless "best" (C3).
+ * match on an empty hash, which would hide every hashless row behind a hashless "best".
  * @param {any} a
  * @param {any} b
  */
@@ -267,9 +263,9 @@ export function sameRelease (a, b) {
 }
 
 /**
- * The card type a ranked row renders with (C1): the "Best Release" badge sits on the crowned
+ * The card type a ranked row renders with: the "Best Release" badge sits on the crowned
  * row in its place in the ladder, never on a separate first card. Crowned means
- * `crownBestRelease`'s pick, so a curated SeaDex row never wears it — it has its own
+ * `crownBestRelease`'s pick, so a curated SeaDex row never wears it, it has its own
  * "Curated" badge. The autoplay countdown is a separate thing (`isAutoplayRow`): it follows
  * the audio-language pick, which can be a curated row.
  *

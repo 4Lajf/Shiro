@@ -1,12 +1,11 @@
 /**
  * What the release search's Mirrors dialog lists for a row (TorrentResults.svelte `openMirrors`). The row's own links come first; a
  * row with none asks the index (`GET /releases/{btih}/mirrors`, releaseIndexClient `mirrors`), which looks the release up on Anime
- * Tosho, in place of the lookup the app did itself before its own search was removed. Only while the Shiru source is on: off, the
- * app asks the server nothing (owner 2026-11-04 15:45).
+ * Tosho. Only while the Shiru source is on: off, the app asks the server nothing (owner 2026-11-04 15:45).
  *
  * - links found: they are listed (label and address), with the release's Anime Tosho page (`viewPage`) when the index names one.
  * - Nyaa removed the upload (410): `removed`, no links: the dialog says so plainly.
- * - anything else (not served, its checks failed, unreachable): the row's own list, as the dialog showed before.
+ * - anything else (not served, its checks failed, unreachable): the row's own list.
  */
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'

@@ -249,8 +249,8 @@ export function nzbSelectionByNames (manifest, selection) {
 }
 
 /**
- * The NZB indexes a post queued by hand downloads for the asked episode when the server proved none of its files (port audit 9 G6,
- * nzbDelivery.js `handQueueNzbSelection`): the files whose names state that episode, read as a torrent queued by hand is narrowed
+ * The NZB indexes a post queued by hand downloads for the asked episode when the server proved none of its files
+ * (nzbDelivery.js `handQueueNzbSelection`): the files whose names state that episode, read as a torrent queued by hand is narrowed
  * (`wantedEpisodeFileIndexes`, with its extras and season hints), and what `nzbSelectedFiles` keeps beside them. null means no
  * opinion, the whole post: names that state no episode, or an archive-only post (its names are inside the archive).
  * @param {ReturnType<typeof nzbManifest>} manifest

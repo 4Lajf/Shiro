@@ -1,7 +1,7 @@
-// Port audit 9 G6: a Usenet post queued by hand from the search modal downloads from the link the app builds for its site (never a
+// A Usenet post queued by hand from the search modal downloads from the link the app builds for its site (never a
 // served row's own `nzbUrl` / `link`) and only the asked episode's files: the files the server proved for that post (the /rank pick,
 // else the served answer, as AutoGrab takes them), else that episode's files read off the post's names. AutoGrab's enqueue reads
-// the same link helper. Fault checks: each case below fails on the code before the change (row link first, no selection).
+// the same link helper.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbDelivery.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

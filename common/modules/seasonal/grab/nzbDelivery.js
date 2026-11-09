@@ -1,8 +1,8 @@
 /**
- * How a Usenet post is downloaded, for AutoGrab (enqueue.js) and a post queued by hand from the search modal (TorrentResults.svelte,
- * port audit 9 G6): its link and the files of it that download. Pure.
+ * How a Usenet post is downloaded, for AutoGrab (enqueue.js) and a post queued by hand from the search modal (TorrentResults.svelte):
+ * its link and the files of it that download. Pure.
  *
- * - The link: a post the release index names (`{ indexer, id }`, port audit 8 N1) downloads from the link the app builds for that
+ * - The link: a post the release index names (`{ indexer, id }`) downloads from the link the app builds for that
  *   site (`servedNzbUrl`, the user's own key added at fetch for that host only); a served row's own `nzbUrl` / `link` is never used.
  *   Only an installed extension's own NZB row (no served identity, not a served row) downloads from its own link.
  * - The files: the episode's files the server proved for that post, exactly as AutoGrab takes them (the /rank pick's
@@ -43,7 +43,7 @@ export function servedNzbSelection (selectedFiles) {
 }
 
 /**
- * What a post queued by hand downloads of itself (port audit 9 G6): the server's proven files for this post and episode (the /rank
+ * What a post queued by hand downloads of itself: the server's proven files for this post and episode (the /rank
  * pick when it is this post, else the served answer when it delivered this post), else the asked episode's files by name.
  * @param {{ item: any, episode?: unknown, search?: { media?: any, episode?: unknown } | null, pick?: any, answer?: any }} o
  *   `pick`: the modal's /rank `pick`; `answer`: the episode's served answer (`releaseIndexClient` `answer(target)`)
