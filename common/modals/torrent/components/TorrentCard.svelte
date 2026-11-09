@@ -471,6 +471,7 @@
   import { tick } from 'svelte'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
+  import { knownMirrorCount, lookedUpMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -830,7 +831,7 @@
           {/if}
           <!-- The button only when the row has mirrors (owner 2026-11-09: "Display only Mirrors button when there are mirrors");
                the right-click menu's Mirrors… still looks a release up. -->
-          {#if openMirrors && result.mirrors?.some((m) => /^https?:\/\//i.test(String(m?.url || '')))}
+          {#if openMirrors && (knownMirrorCount(result, $lookedUpMirrors) || 0) > 0}
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
