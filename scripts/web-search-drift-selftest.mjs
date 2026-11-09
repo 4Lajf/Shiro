@@ -5,7 +5,7 @@
  * It builds the web page (web/webpack.config.cjs) into a scratch folder and reads webpack's module list, then checks, against the
  * shared modules (SHARED: common/modules/seasonal/grab, the modal's components, the AniList fields, the release-name cleaner):
  *   graph     the modules the page lists an episode with (REQUIRED) are bundled from common itself;
- *   finder    no finder, judge or ranking module (scripts/finder-moved.json, port audit 6 G5) is bundled;
+ *   finder    no finder, judge or ranking module (scripts/finder-moved.json) is bundled;
  *   hash      no bundled file outside common has the content of a shared module (whitespace ignored);
  *   name      no bundled file outside common is named like a shared module (web/src/rankedModal.js);
  *   names     no web/src file declares a function or constant named like a shared export;

@@ -1,5 +1,5 @@
 // The release list's "Set up Usenet" (Usenet tab, Usenet not set up) must land on the Usenet setup (owner 2026-11-02: "route the
-// user to settings"). Live 2026-11-07 on One Piece 435 it opened Settings showing Player's page, and the Seasonal page hid its
+// user to settings"). It once opened Settings showing Player's page, and the Seasonal page hid its
 // Usenet block behind the Seasonal mode switch, so a viewer without Seasonal mode found nothing to set up. Checks: the button asks
 // for the Seasonal tab, the Seasonal settings page has a tab of that name, and the Usenet block sits at the page's top level
 // (inside no {#if}). The tab switch itself is common/components/tabs/tabState.selftest.mjs.

@@ -1,6 +1,5 @@
 // A torrent whose episode sits beside a dangerous file (`setup.exe`, a DVD-ROM folder, a `.url` shortcut) is delivered with
-// that file left out, never written (refusal audit 2026-10-29, defect N2; owner: "deselect flagged files, only once provably
-// safe").
+// that file left out, never written (owner: "deselect flagged files, only once provably safe").
 //
 // The safety proof is a local swarm of synthetic bytes driving the real torrent worker (client/core/webtorrent.js, WebTorrent
 // 3.0.21, fs-chunk-store 5.0.1). No public tracker, DHT, LSD, NAT mapping or media download. Every dangerous file shares a
@@ -12,8 +11,8 @@
 //    from disk, and nothing dangerous appears.
 // 4. A torrent with no other video is still destroyed whole.
 //
-// Which releases are delivered beside a dangerous file is the index server's verdict now (its walk, port audit 6 G5); the worker's
-// guard here is the app's: a dangerous file is never written, whatever was staged (owner R32).
+// Which releases are delivered beside a dangerous file is the index server's verdict (its walk); the worker's
+// guard here is the app's: a dangerous file is never written, whatever was staged.
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises'
