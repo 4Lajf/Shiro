@@ -539,7 +539,6 @@ function navigateDPad(direction = 'up') {
   }
 
   // No wrap-around to the opposite end when nothing lies in that direction (tried, and it was a bad idea).
-
 }
 
 // hacky, but make sure keybinds system loads first so it can prevent this from running

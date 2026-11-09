@@ -88,8 +88,8 @@ export function setHash(hash, data) {
             } else pushFiles(files, data)
             existing.files = files
             if (!protectedRuntimeProof && (!data.failed || data.locked)) {
-                // One file's mapping must not move the whole torrent: re-pointing a pack's file to an OVA must not switch
-                // the card to the OVA. The torrent follows most of its files.
+                // One file's mapping must not move the whole torrent: re-pointing a pack's file to
+                // its OVA used to switch the card to the OVA. The torrent follows most of its files.
                 existing.mediaId = torrentMediaIdForFiles(files, existing.mediaId ?? stagedTargetMemory.recall(hash)?.mediaId, data.mediaId, data.torrentFileCount)
                 existing.updatedAt = Date.now()
             }

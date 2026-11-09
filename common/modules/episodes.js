@@ -52,7 +52,7 @@ class Episodes {
             const arr = lastRes?.data?.map(e => ({
                 filler: e.filler,
                 recap: e.recap,
-                episode_id: e.mal_id, // Jikan v4 names the episode number mal_id
+                episode_id: e.mal_id, // mal_id is the episode_id in the v4 API very stupid
                 title: e.title || e.title_romanji || e.title_japanese,
                 aired: e.aired,
             }))
@@ -61,7 +61,7 @@ class Episodes {
             return res?.data?.map(e => ({
                 filler: e.filler,
                 recap: e.recap,
-                episode_id: e.mal_id, // Jikan v4 names the episode number mal_id
+                episode_id: e.mal_id, // mal_id is the episode_id in the v4 API very stupid
                 title: e.title || e.title_romanji || e.title_japanese,
                 aired: e.aired,
             })) || []
@@ -75,7 +75,7 @@ class Episodes {
         return singleEpisode ? {
             filler: singleEpisode.filler,
             recap: singleEpisode.recap,
-            episode_id: singleEpisode.mal_id, // Jikan v4 names the episode number mal_id
+            episode_id: singleEpisode.mal_id, // mal_id is the episode_id in the v4 API very stupid
             title: singleEpisode.title || singleEpisode.title_romanji || singleEpisode.title_japanese,
             aired: singleEpisode.aired
         } : []
