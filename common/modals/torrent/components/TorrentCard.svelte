@@ -404,6 +404,10 @@
       // Collapse repeated separators (dashes, underscores, dots) into a single space
       .replace(/[-_.]{2,}/g, ' ')
 
+      // Dashes left with nothing between them once terms are cut: 'Episode 98 - - - ENG' -> 'Episode 98 - ENG'
+      .replace(/(?:\s+-){2,}(?=\s|$)/g, ' -')
+      .replace(/\s+-\s*$/, '')
+
       // Normalize ellipsis and multiple dots
       // Covers: … ‥
       .replace(/[…‥]/g, '...')

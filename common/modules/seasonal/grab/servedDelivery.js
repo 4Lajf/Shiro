@@ -173,14 +173,16 @@ function rankRows (body) {
 }
 
 /**
- * The name a pick known only by itself (not listed in the /rank sections) shows under: the server's `displayName` (Nyaa's own title,
- * when the store names the release by one of its files: 15565 ep 1 picked "Information - 01.mkv" for a [KH] Maken-ki! pack), else
- * its `name`. Only what AutoGrab records and shows (download list, history, the Usenet job name); nothing here matches on it.
+ * The name AutoGrab records and shows for a pick (download list, history, the Usenet job name; nothing here matches on it). A pick the
+ * store names by one of its files reads the server's `displayName`, Nyaa's own title (live 15565 ep 1: "Information - 01.mkv" for a
+ * [KH] Maken-ki! pack). Any other pick keeps its full `name`: its `displayName` is the card's short name, without the group
+ * (live 198706 ep 46: "The Great Ruler - Episode 98 - ..." for "[LeoSubs] The Great Ruler ...").
  * @param {{ name?: string, displayName?: string | null }} pick
  */
 export function pickTitle (pick) {
+  const name = String(pick?.name || '')
   const shown = typeof pick?.displayName === 'string' ? pick.displayName.trim() : ''
-  return shown || String(pick?.name || '')
+  return shown && /\.(?:mkv|mp4|avi|m4v|webm|ts|mov|wmv|flv)\s*$/i.test(name) ? shown : name
 }
 
 /**
@@ -273,6 +275,8 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     selectedFiles = Array.isArray(pick.selectedFiles) ? pick.selectedFiles : []
   }
   if (!item) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_unlisted', ranked: true } }
+  // A listed pick's row carries the store's name too (live 15565 ep 1: row title "Information - 01"), so the title is settled here for both.
+  if (pick?.name && pickTitle(pick) !== pick.name) item = { ...item, title: pickTitle(pick) }
   // The served answer's hand-off belongs to the release it delivered; it is used only for that same release.
   const servedSame = !usenet && HEX40.test(hash) && String(answer?.delivered?.hash || '').toLowerCase() === hash
   if (servedSame && Array.isArray(answer?.selectedFiles) && answer.selectedFiles.length) selectedFiles = answer.selectedFiles

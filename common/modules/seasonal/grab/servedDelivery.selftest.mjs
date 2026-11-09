@@ -380,6 +380,14 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(shown.item.infoHash, hex('6'))
   assert.equal(pickTitle({ name: 'Information - 01.mkv', displayName: '  ' }), 'Information - 01.mkv', 'a blank displayName keeps the name')
   assert.equal(pickTitle({ name: 'Show - 05.mkv' }), 'Show - 05.mkv')
+  // Live 198706 ep 46: a pick named by its release keeps the full name; displayName is the card's short one, without the group.
+  const leoName = '[LeoSubs] The Great Ruler - Episode 98 - 1080p HEVC 10Bit - 60FPS - ENG'
+  assert.equal(pickTitle({ name: leoName, displayName: 'The Great Ruler - Episode 98 - ENG' }), leoName)
+  // Live 15565 ep 1: the pick is listed, and its row's title is the store's file name too; AutoGrab still reads Nyaa's title.
+  const listedRow = { key: `torrent:${hex('6')}`, hash: hex('6'), title: 'Information - 01', kind: 'torrent', displayName: '[KH] Maken-ki! S1+S2+OVAs+SP' }
+  const listed = rankedDeliveryFor({ body: { pick: filePick, sections: { recommended: [listedRow] } }, rows: [] })
+  assert.equal(listed.decision, 'take')
+  assert.equal(listed.item.title, '[KH] Maken-ki! S1+S2+OVAs+SP')
   assert.equal(named.item.title, '[G] Show - 05 [NZB]', 'no displayName: the name, as before')
 }
 
