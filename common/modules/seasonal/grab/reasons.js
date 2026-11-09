@@ -183,10 +183,10 @@ const REASONS = {
     label: 'Download did not start',
     summary: 'A release was found, but its download did not start.'
   },
-  // A download that got no bytes for five minutes (statusBridge.js). Owner 2026-11-06: "dead swarm is too technical".
+  // A download that received nothing for five minutes (statusBridge.js). Owner 2026-11-06: "dead swarm is too technical".
   dead_swarm: {
     label: 'Stuck: no one sharing it',
-    summary: 'The download got nothing for 5 minutes because no one was sharing that release.'
+    summary: 'The download received nothing for 5 minutes, so it was given up.'
   },
   delivery_unverified: {
     label: 'Downloaded file not confirmed',

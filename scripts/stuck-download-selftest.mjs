@@ -1,6 +1,10 @@
-// A download that moves nothing is given up after five minutes and its episode is asked about again at once, so the next release
-// starts without waiting for a timer. The five minutes count while the app is running: a download restored at start is not given up
-// the moment it reappears. The third stuck release in a row ends the tries (the episode then waits for the viewer).
+// The stuck-download watchdog (statusBridge.js, hashRematch.js): a download that receives nothing for five minutes is given up
+// and its episode is asked about again at once, so the next release starts without waiting for a timer.
+// - It is judged by bytes: one that never started, one that stopped part-way, and one with seeders connected that send nothing.
+// - The five minutes count while the app runs: a download restored at start is not given up the moment it reappears.
+// - Not judged: a download the viewer paused, one queued behind higher-priority downloads, a slow one still receiving, and
+//   anything while the computer is offline.
+// - The third stuck release in a row ends the tries (the episode then waits for the viewer).
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stuck-download-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -8,6 +12,7 @@ import { register } from 'node:module'
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading'),
+  '/common/modules/networking.js': stub('export const status = globalThis.__stores.network'),
   '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return false }')
 }
 register(stub(`
@@ -23,7 +28,7 @@ const store = (initial) => {
   const subs = new Set()
   return { get value () { return value }, set value (next) { value = next; for (const fn of subs) fn(value) }, subscribe (fn) { subs.add(fn); fn(value); return () => subs.delete(fn) } }
 }
-const stores = { staging: store([]), seeding: store([]), completed: store([]), loaded: store({}), loading: store(false) }
+const stores = { staging: store([]), seeding: store([]), completed: store([]), loaded: store({}), loading: store(false), network: store('online') }
 globalThis.__stores = stores
 
 const realNow = Date.now
@@ -34,51 +39,114 @@ const MIN = 60_000
 const HASH = 'a'.repeat(40)
 const rows = new Map()
 const upserts = []
+let looks = 0
 globalThis.window = globalThis
 globalThis.seasonal = {
-  getQueue: async () => [...rows.values()].map((r) => ({ ...r })),
+  getQueue: async () => { looks++; return [...rows.values()].map((r) => ({ ...r })) },
   upsertGrab: async (ev) => { upserts.push({ ...ev }); rows.set(`${ev.anilistId}:${ev.episode}`, { ...ev }) },
   dismissGrab: async ({ anilistId, episode }) => { rows.delete(`${anilistId}:${episode}`) }
 }
 
 const { startStatusBridge, requestStatusBridgeSync } = await import('../common/modules/seasonal/grab/statusBridge.js')
-const settle = () => new Promise((resolve) => setTimeout(resolve, 700))
 const gaveUp = []
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+/** Wait for the tracker's next look at the lists (it follows every change by 400 ms), and for that look to finish. */
+const settle = async () => {
+  const before = looks
+  for (let i = 0; i < 60 && looks === before; i++) await sleep(50)
+  await sleep(250)
+}
+/** Let `minutes` pass and the tracker look again. */
+const pass = async (minutes) => { skew += minutes * MIN; requestStatusBridgeSync(); await settle() }
+/** A fresh case: the torrent leaves the lists (its wait is forgotten), then the episode's record and the lists are set. */
+async function fresh (row, lists) {
+  for (const key of ['staging', 'seeding', 'completed']) stores[key].value = []
+  stores.loaded.value = {}
+  stores.network.value = 'online'
+  await settle()
+  upserts.length = 0
+  gaveUp.length = 0
+  rows.clear()
+  rows.set('1:2', { anilistId: 1, episode: 2, hash: HASH, updatedAt: Date.now(), ...row })
+  for (const [key, value] of Object.entries(lists)) stores[key].value = value
+  await settle()
+}
+const verdicts = () => upserts.filter((e) => e.reason === 'dead_swarm').map((e) => [e.status, e.deadRetries])
+const idle = (extra = {}) => ({ infoHash: HASH, progress: 0, numSeeders: 0, downloadSpeed: 0, ...extra })
 
-// A download queued ten minutes ago in an earlier run of the app, restored with no bytes and no peers yet.
-rows.set('1:2', { anilistId: 1, episode: 2, status: 'queued', hash: HASH, updatedAt: Date.now() - 10 * MIN })
-stores.staging.value = [{ infoHash: HASH, progress: 0, numSeeders: 0 }]
 await startStatusBridge({ onGaveUp: (t) => gaveUp.push(t) })
-await settle()
-assert.deepEqual(upserts, [], 'a restored download gets its five minutes again')
 
-// Four minutes on: still waiting. Six minutes on: given up, and the episode is asked about again.
-skew += 4 * MIN
-requestStatusBridgeSync()
-await settle()
-assert.deepEqual(upserts, [])
-skew += 2 * MIN
-requestStatusBridgeSync()
-await settle()
+// Queued ten minutes ago in an earlier run of the app, restored with no bytes and no peers yet: it gets its five minutes again.
+await fresh({ status: 'queued', updatedAt: Date.now() - 10 * MIN }, { staging: [idle()] })
+assert.deepEqual(verdicts(), [], 'a restored download is not given up at once')
+await pass(4)
+assert.deepEqual(verdicts(), [], 'four minutes: still waiting')
+await pass(2)
 assert.deepEqual(upserts.map((e) => [e.status, e.reason, e.deadRetries, e.hash]), [['failed', 'dead_swarm', 1, HASH]])
 assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }], 'the next release is asked for at once')
 
-// Someone in the swarm has the data, or bytes arrived: never given up.
-for (const torrent of [{ infoHash: HASH, progress: 0, numSeeders: 1 }, { infoHash: HASH, progress: 0.004, numSeeders: 0 }]) {
-  upserts.length = 0
-  rows.set('1:2', { anilistId: 1, episode: 2, status: 'queued', hash: HASH, updatedAt: Date.now() - 10 * MIN })
-  stores.staging.value = [torrent]
-  await settle()
-  assert.deepEqual(upserts, [], JSON.stringify(torrent))
-}
+// Started, then stopped part-way with nobody sending.
+await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.4 })] })
+await pass(6)
+assert.deepEqual(verdicts(), [['failed', 1]], 'stalled after progress')
+assert.equal(gaveUp.length, 1)
+
+// Seeders are connected, but nothing arrives.
+await fresh({ status: 'queued' }, { staging: [idle({ numSeeders: 3 })] })
+await pass(6)
+assert.deepEqual(verdicts(), [['failed', 1]], 'seeders reported but no bytes')
+
+// Paused by the viewer (it sits in the completed list): never given up.
+await fresh({ status: 'downloading' }, { completed: [{ infoHash: HASH, progress: 0.4, incomplete: true, paused: true }] })
+await pass(30)
+assert.deepEqual(verdicts(), [], 'paused is not stuck')
+assert.equal(rows.get('1:2').reason, 'paused')
+
+// Queued behind higher-priority downloads: waiting, not stuck; once its turn comes it gets a full wait.
+await fresh({ status: 'queued' }, { staging: [idle({ priorityPaused: true })] })
+await pass(30)
+assert.deepEqual(verdicts(), [], 'held behind other downloads is not stuck')
+stores.staging.value = [idle({ priorityPaused: false })]
+await pass(4)
+assert.deepEqual(verdicts(), [])
+await pass(2)
+assert.deepEqual(verdicts(), [['failed', 1]])
+
+// Slow but receiving: not given up. The wait counts from the last bytes.
+await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.2, downloadSpeed: 2000 })] })
+await pass(6)
+assert.deepEqual(verdicts(), [], 'bytes are arriving')
+stores.staging.value = [idle({ progress: 0.21 })]
+await settle()
+await pass(4)
+assert.deepEqual(verdicts(), [], 'four minutes since the last bytes')
+await pass(2)
+assert.deepEqual(verdicts(), [['failed', 1]])
+
+// The computer is offline: nothing is judged, and the wait starts again once it is back.
+await fresh({ status: 'queued' }, { staging: [idle()] })
+stores.network.value = 'offline'
+await pass(20)
+assert.deepEqual(verdicts(), [], 'offline: nothing can arrive for any release')
+stores.network.value = 'online'
+await pass(4)
+assert.deepEqual(verdicts(), [])
+await pass(2)
+assert.deepEqual(verdicts(), [['failed', 1]])
+
+// A new try of the same release (the viewer's Retry) gets a full wait, however long the torrent sat idle before.
+await fresh({ status: 'queued' }, { staging: [idle()] })
+await pass(4)
+rows.set('1:2', { ...rows.get('1:2'), updatedAt: Date.now() })
+await pass(2)
+assert.deepEqual(verdicts(), [], 'counted from the new try')
+await pass(4)
+assert.deepEqual(verdicts(), [['failed', 1]])
 
 // The third stuck release in a row: the tries end, nothing more is asked.
-upserts.length = 0
-gaveUp.length = 0
-rows.set('1:2', { anilistId: 1, episode: 2, status: 'queued', hash: HASH, deadRetries: 2, updatedAt: Date.now() - 10 * MIN })
-stores.staging.value = [{ infoHash: HASH, progress: 0, numSeeders: 0 }]
-await settle()
-assert.deepEqual(upserts.map((e) => [e.status, e.reason, e.deadRetries]), [['skipped', 'dead_swarm', 3]])
+await fresh({ status: 'queued', deadRetries: 2 }, { staging: [idle()] })
+await pass(6)
+assert.deepEqual(verdicts(), [['skipped', 3]])
 assert.deepEqual(gaveUp, [], 'the episode now waits for the viewer')
 
 console.log('stuck-download selftest: ok')
