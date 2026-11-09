@@ -285,7 +285,8 @@ async function processTargetBody (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
 
-  // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
+  // Context-menu / Grab next / library download: user asked for this episode. Trust is a rule for every automatic
+  // download; a hand pick may take untrusted rows (and still honour autoGrabSize).
   if (opts.manual) {
     target = { ...target, userInitiated: true }
   }
@@ -321,7 +322,7 @@ async function processTargetBody (target, settings, opts, stats) {
     lastUsed, excludeHashes: tried })
   prefs.usenet = usenetStateOf(prefs.usenet, settings.usenet)
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
-  // Port audit 9 G1/G3: a served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
+  // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
   const nzbBlocked = (/** @type {any} */ item) => nzbBlockedReason(item, settings.usenet)
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
