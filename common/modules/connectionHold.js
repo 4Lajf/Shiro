@@ -12,7 +12,10 @@ export function connectionHold ({ holdMs, now = Date.now }) {
   let first = null
 
   return async function through (request) {
-    while (first) await first
+    if (first) {
+      await first
+      return through(request)
+    }
     if (now() < heldUntil) throw Object.assign(new Error('site unreachable, not asking again yet'), { held: true })
     if (answered) {
       try {

@@ -7,6 +7,9 @@ import { connectionHold } from '@/modules/connectionHold.js'
 import Debug from 'debug'
 const debug = Debug('ui:episodes')
 
+// Jikan out of reach: MyAnimeList's own page answers (malDirectFallback) without each list waiting on a connection that won't come.
+const jikanHold = connectionHold({ holdMs: 10 * 60 * 1000 })
+
 /*
  * MyAnimeList episode information from api.jikan.moe: filler and recap marks, the episode count and air dates when AniList's and
  * ani.zip's fall short, and the show record (its trailer, for a preview card AniList gave none). One page per 100 episodes, cached
@@ -23,12 +26,10 @@ class Episodes {
 
     rateLimitPromise = null
     concurrentRequests = new Map()
-    // Jikan out of reach: MyAnimeList's own page answers (malDirectFallback) without each list waiting on a connection that won't come.
-    jikanHold = connectionHold({ holdMs: 10 * 60 * 1000 })
 
     constructor() {
         this.limiter.on('failed', async (error, jobInfo) => {
-            if (error?.held) return
+            if (error?.held) return // eslint-disable-line indent
             // A network error is not a Response: reading its body would throw inside the handler.
             const info = (typeof error?.json === 'function' ? await error.json().catch(() => null) : null) || error
             if (await isOffline(info)) throw new Error('Failed making episode request, network is offline... not retrying.')
@@ -113,7 +114,7 @@ class Episodes {
             debug(`Fetching Episode ${episode} for ${id} with Page ${page}`)
             let res = {}
             try {
-                res = await this.jikanHold(() => fetch(`https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}`))
+                res = await jikanHold(() => fetch(`https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}`)) // eslint-disable-line indent, quotes
                 // res = await fetch(jikan ? `https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}` : `https://kitsu.app/api/edge/anime/${id}/episodes`)
             } catch (e) {
                 if (!res || res.status !== 404) throw e
