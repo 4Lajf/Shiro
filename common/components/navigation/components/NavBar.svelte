@@ -47,7 +47,7 @@
       page.SEARCH,
       page.SCHEDULE,
       ...($nowPlaying?.media || ($playPage && Object.keys($nowPlaying).length > 0)) ? [modal.ANIME_DETAILS] : [],
-      ...($settings.syncplay || $settings.w2g || COMMON.getPlatformInfo().development) ? [page.WATCH_TOGETHER] : [],
+      ...($settings.syncplay || COMMON.getPlatformInfo().development) ? [page.WATCH_TOGETHER] : [],
       page.TORRENT_MANAGER,
       ...(COMMON.getPlatformInfo().development ? [page.UI_SHOWCASE] : []),
     ]

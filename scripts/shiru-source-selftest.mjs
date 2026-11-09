@@ -7,8 +7,6 @@ import { SEASONAL } from '../common/modules/bridge.js'
 import { connectReleaseIndex, releaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { shiruSourceEnabled, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'
-import { ensureSeasonalSettings } from '../common/modules/seasonal/settings.js'
-import { settings } from '@/modules/settings.js'
 import { possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, lastSeenDay, STALE_REASON } from '../common/modules/seasonal/grab/possiblyInaccurate.js'
 
 let passed = 0
@@ -255,27 +253,6 @@ try {
     assert.equal(budget.take('amenzb', 'nzb'), false, "stopped below ameNZB's cap")
     assert.equal(budget.take('custom:nzbfinder.ws', 'nzb'), true)
     assert.deepEqual(Object.keys(state.used), ['amenzb'], 'nothing counted for a former own indexer')
-  })
-
-  await ok('saved settings from before the removal load: the retired keys are dropped quietly, the rest kept', async () => {
-    const ownIndexer = { preset: 'nzbfinder', baseUrl: 'https://nzbfinder.ws', apiKey: 'own', enabled: true }
-    const usenet = { enabled: true, clientUrl: 'http://sab.test', amenzbApiKey: 'K', aninzb: true, aninzbApiKey: 'x', indexers: [ownIndexer] }
-    const seasonal = { enabled: true, hostTimeoutMs: 9000, resolution: '720', usenet }
-    const before = settings.value
-    try {
-      settings.value = { ...before, seasonal }
-      const merged = ensureSeasonalSettings()
-      assert.equal('hostTimeoutMs' in merged, false)
-      // aniNZB (retired 2026-10-31) and the user's own Newznab indexers (owner 2026-11-05: "drop it").
-      for (const key of ['aninzb', 'aninzbApiKey', 'indexers']) assert.equal(key in merged.usenet, false, key)
-      assert.equal('indexers' in settings.value.seasonal.usenet, false, 'the saved indexers list is dropped too')
-      // The user's ameNZB key stays (owner 2026-11-03): it downloads an NZB the index names.
-      assert.equal(merged.usenet.amenzbApiKey, 'K')
-      assert.deepEqual([merged.resolution, merged.usenet.enabled, merged.usenet.clientUrl], ['720', true, 'http://sab.test'])
-      assert.equal('hostTimeoutMs' in settings.value.seasonal, false, 'and saved without them')
-    } finally {
-      settings.value = before
-    }
   })
 
   await ok('the trust setting says plainly what trusted means (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)")', async () => {

@@ -79,15 +79,6 @@
     <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard
-  title='Block Dangerous Files'
-  description='Downloads that contain programs, scripts or disk images are never started.'
->
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='torrent-block-dangerous' checked disabled />
-    <label for='torrent-block-dangerous'>Always on</label>
-  </div>
-</SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Library</h4>
 <SettingCard title='Library Folders' description='More folders to look in for episodes, besides the download location. Desktop only.'>

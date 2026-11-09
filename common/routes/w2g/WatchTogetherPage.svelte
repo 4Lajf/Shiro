@@ -196,17 +196,9 @@
   }
 
   COMMON.onLobbyInvite((payload) => {
-    const enabled = $settings.syncplay || $settings.w2g || COMMON.getPlatformInfo().development
+    const enabled = $settings.syncplay || COMMON.getPlatformInfo().development
     if (!enabled) return
     page.navigateTo(page.WATCH_TOGETHER)
-
-    if (payload && typeof payload === 'object' && payload.deprecated) {
-      toast.error('Watch Together now uses Syncplay', {
-        description: 'Ask your friend for the Syncplay server host and room name (not a Shiru lobby code).',
-        duration: 20_000
-      })
-      return
-    }
 
     if (payload && typeof payload === 'object' && payload.syncplay) {
       const parsed = parseInviteQuery(payload.query)
@@ -298,11 +290,6 @@
   function applyPaste () {
     const text = String(joinText || '').trim()
     if (!text) return
-    if (/shiru:\/\/w2g\//i.test(text)) {
-      toast.error('That is an old lobby link — Syncplay uses server + room now')
-      joinText = ''
-      return
-    }
     const m = text.match(/shiru:\/\/syncplay\/(.+)/i)
     if (m) {
       const parsed = parseInviteQuery(m[1])

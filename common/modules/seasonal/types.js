@@ -14,7 +14,6 @@
  * @property {number} [groupLadderStepMins] Minutes after an episode airs before the next
  *   ladder rung joins the admissible set. Only read when `groupPriority` is `ladder`.
  * @property {string[]} [blacklistGroups]
- * @property {boolean} trustedFirst Legacy flag, pinned true and read by no app ranking code (trust is a ranking factor, not forced first)
  * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (sent to the server, rankPrefs.js); not a
  *   Nyaa account. Trusted is a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted") or one of
  *   these groups

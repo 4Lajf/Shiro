@@ -42,11 +42,6 @@ export const DEFAULT_SEASONAL = {
    */
   trustedGroups: [],
   /**
-   * Legacy flag, pinned on; no app ranking code reads it and /rank is not sent it. Trust is a ranking factor, not a forced first
-   * place (owner 2026-11-04 15:09Z). The one trust setting is Untrusted Downloads.
-   */
-  trustedFirst: true,
-  /**
    * When true, every automatic download (AutoGrab of an airing or a finished show) ranks untrusted torrents (not a Nyaa trusted
    * uploader, not on SeaDex, not a trusted group) with trusted ones (`untrustedDownloads: 'allow'`). Off, `untrustedDownloads`
    * decides: unset or 'last' takes an untrusted torrent only after every trusted release (as the oversized tier is taken after the

@@ -56,7 +56,7 @@
 
 <SettingCard title='Watch Together' description='Show Lobby in the sidebar, to watch in sync with friends. Everyone needs the same episode.'>
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='syncplay' bind:checked={settings.syncplay} on:change={() => { settings.w2g = settings.syncplay }} />
+    <input type='checkbox' id='syncplay' bind:checked={settings.syncplay} />
     <label for='syncplay'>{settings.syncplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
