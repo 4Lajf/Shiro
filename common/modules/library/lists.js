@@ -155,7 +155,7 @@ export async function loadLibraryLists () {
  * A MyAnimeList library as AniList media: the cards' menus, the torrent modal (POST /rank) and the disk map key a show by its
  * AniList id, and a MAL node's `id` is a MyAnimeList id. Each node becomes the AniList entry whose `idMal` is its id
  * (malAniListIds.js), carrying the node's MAL progress, status and score. A node with no single AniList entry is shown with a
- * note instead (owner 2026-11-06 "Show it, with a note"): `unlinkedMalMedia`, never with its MAL id in the AniList id's place.
+ * note instead (owner: "Show it, with a note"): `unlinkedMalMedia`, never with its MAL id in the AniList id's place.
  * @param {Record<string, any[]>} lists `flattenUserLists` of a MyAnimeList response
  * @param {{ client?: { searchIDS: (variables: any) => any } }} [o]
  * @returns {Promise<Record<string, any[]>>}

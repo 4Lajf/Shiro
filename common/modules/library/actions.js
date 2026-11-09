@@ -13,8 +13,7 @@
  * playable path yet, but it's not "missing" either — `handlePlay`/`handleDownload` should treat
  * it the same as an on-disk file rather than re-triggering a search/download for it.
  *
- * Episode numbers are always coerced to Number so Set lookups stay consistent (string "2" vs 2
- * previously made an episode look "Watched" while still being deletable, or vice versa).
+ * Episode numbers are always coerced to Number so Set lookups stay consistent (string "2" vs 2).
  *
  * @param {{ files?: Array<{ episode?: number | string }>, torrentEpisodes?: Array<number | string> }} card
  * @returns {Set<number>}

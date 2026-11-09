@@ -1,6 +1,6 @@
 /**
  * Pure helpers for verifying the library disk map against filesystem existence checks.
- * Kept dependency-free (no cache/svelte imports) so it can run under plain Node for selftest.js.
+ * Kept dependency-free (no cache/svelte imports) so it can run under plain Node for selftest.mjs.
  */
 
 /**

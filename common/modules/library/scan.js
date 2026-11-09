@@ -113,15 +113,11 @@ export async function scanLibraryFolders ({ onProgress } = {}) {
   }
   if (batch.length) upsertDiskEntries(batch)
 
-  // Prune stale disk-map entries for roots this walk fully covered: a tracked path under one of
-  // those roots that wasn't seen in this listing (matched or not — `seenPaths` is every file
-  // `listVideoFiles` returned) means the file was moved/deleted outside the app. Roots that hit
-  // an error are excluded from pruning entirely — a partial listing isn't trustworthy enough to
-  // delete anything under it. Skipped altogether on Android/Capacitor, where
-  // `COMMON.listVideoFiles` is a permanent no-op stub (see `bridge.js#commonDefaults`) that
-  // always reports zero files regardless of configured roots — treating that as "everything is
-  // gone" would wipe disk-map entries a real desktop scan (or a synced settings profile)
-  // legitimately populated.
+  // Prune stale disk-map entries for roots this walk fully covered: a tracked path under one of those roots that was not in
+  // this listing (`seenPaths` is every file `listVideoFiles` returned) was moved or deleted outside the app. Roots that hit an
+  // error are excluded, since a partial listing is not trustworthy. Skipped on Android/Capacitor, where `COMMON.listVideoFiles`
+  // is a no-op stub (`bridge.js#commonDefaults`) that always reports zero files: pruning would wipe disk-map entries that a
+  // desktop scan (or a synced settings profile) populated.
   if (roots.length && !SUPPORTS.isAndroid) {
     const seenPaths = new Set(files.map(file => file.path))
     const erroredRoots = new Set(roots.filter(root => errors.some(err => isPathUnderRoot(err.root, root))))

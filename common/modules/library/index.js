@@ -41,8 +41,7 @@ function currentTorrentHashes () {
  * see `currentTorrentHashes`) and looks up its resolved anime-hash entry via `getId` from
  * `animehash.js` to see whether it belongs to this media: either the entry's own top-level
  * `mediaId`/`episode`, or — for batch releases recorded per-file — any `files[]` entry whose
- * `mediaId` matches. This replaces probing episodes 1..N through `getHash`, which could report
- * torrents for hashes no longer tracked by the client.
+ * `mediaId` matches.
  *
  * @param {number} mediaId
  * @returns {{ episodes: number[], hashes: string[] }}
