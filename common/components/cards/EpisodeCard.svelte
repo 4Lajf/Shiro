@@ -45,8 +45,8 @@
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
-  // // Only titles already in hand (ani.zip's row, TVmaze's cached show list, MyAnimeList's cached page): a page of cards
-  // // never asks one request per show.
+  // Only titles already in hand (ani.zip's row, TVmaze's cached show list, MyAnimeList's cached page): a page of cards
+  // never asks one request per show.
   $: epTitle = episodeTitle({ row: data.episodeData, tvmaze: isValidNumber(data?.episode) ? tvmazeEpisodeTitles(media?.id)?.[String(Number(data.episode))] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
 
   function viewMedia () {

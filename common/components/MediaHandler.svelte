@@ -69,7 +69,7 @@
                 duration: 30000
             })
           debug(e)
-        }) // }) // targetFile is defined to force its media to load instead of the one findPreferredPlaybackMedia would pick
+        }) // targetFile is defined to force its media to load instead of the one findPreferredPlaybackMedia would pick
     } else {
       playFile(targetFile)
     }
@@ -180,7 +180,7 @@
     } else nowPlaying.set({ failed: true }) // If the file exists, we should always play it.
   }
 
-  // // Pick the media in the batch to play: by list status (watching, rewatching, paused, dropped, planning), then the lowest unwatched id.
+  // Pick the media in the batch to play: by list status (watching, rewatching, paused, dropped, planning), then the lowest unwatched id.
   async function findPreferredPlaybackMedia (files, targetFile) {
     const videoFiles = targetFile ? (files.filter(file => file.media?.media?.id === targetFile?.media?.media?.id) || files) : files // force the requested target files to load.
 
@@ -229,7 +229,7 @@
 
     // unwatched
     let lowestUnwatched
-    // // Prefer the lowest media id: going by format is unreliable, and ids of a series should run in release order.
+    // Prefer the lowest media id: going by format is unreliable, and ids of a series should run in release order.
     for (const { media } of videoFiles) {
       const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
       if (!cachedMedia || cachedMedia.mediaListEntry) continue
