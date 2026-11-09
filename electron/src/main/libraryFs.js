@@ -14,9 +14,14 @@ const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.web
 // trusted for authorization (a compromised/malicious renderer could pass e.g. 'C:\\').
 // Roots are added ONLY via `addLibraryRoots`, which is only ever called by main-process
 // code after a successful native folder-picker selection (`common:pickFolder` in
-// dialog.js). No renderer-reachable IPC may add to this set — `listVideoFiles` walks
+// dialog.js), and via `loadLibraryRoots`, which reads back the folders picked in earlier
+// runs. No renderer-reachable IPC may add to this set — `listVideoFiles` walks
 // whatever roots the renderer asks it to scan, but must never widen this allowlist.
 const registeredRoots = new Set()
+// Where the picked folders are kept between runs, so deleting still works after a restart: the main process's own
+// persist.json (`loadLibraryRoots`). A file the renderer cannot write.
+let rootStore = null
+const ROOTS_KEY = 'libraryRoots'
 
 function isInsideRoot (filePath, root) {
   const resolved = path.resolve(filePath)
@@ -24,11 +29,12 @@ function isInsideRoot (filePath, root) {
   return resolved === rootResolved || resolved.startsWith(rootResolved + path.sep)
 }
 
+/** Why a delete was refused, for the page to tell apart from a file the system would not let go of. */
+export const NOT_ALLOWED = 'not-allowed'
+
 function assertAllowed (filePath) {
-  const roots = [...registeredRoots]
-  if (!roots.length) throw new Error('No library roots registered; refusing to delete')
-  if (!roots.some(r => isInsideRoot(filePath, r))) {
-    throw new Error('Path not under a registered library root')
+  if (![...registeredRoots].some(r => isInsideRoot(filePath, r))) {
+    throw Object.assign(new Error('Path not under a registered library root'), { code: NOT_ALLOWED })
   }
 }
 
@@ -45,6 +51,18 @@ function resolveRoots (roots = []) {
  */
 export function addLibraryRoots (roots = []) {
   for (const r of resolveRoots(roots)) registeredRoots.add(r)
+  rootStore?.set(ROOTS_KEY, [...registeredRoots])
+}
+
+/**
+ * Called once at start by the main process: the folders picked in earlier runs are allowed again, and every later pick is
+ * saved to the same store.
+ * @param {{ get: (key: string) => any, set: (key: string, value: any) => void }} store
+ */
+export function loadLibraryRoots (store) {
+  rootStore = store
+  const saved = store.get(ROOTS_KEY)
+  for (const r of resolveRoots(Array.isArray(saved) ? saved.filter(s => typeof s === 'string') : [])) registeredRoots.add(r)
 }
 
 export function getRegisteredRoots () {
@@ -86,12 +104,11 @@ export async function listVideoFiles (roots = []) {
 }
 
 /**
- * `allowedRoots` is accepted for renderer API compatibility only and is NOT used for
- * authorization — deletion is restricted to `registeredRoots` (populated only via
- * `addLibraryRoots` from the trusted `common:pickFolder` success path), which only the
- * main process controls.
+ * Deletes files inside the picked folders only (`registeredRoots`, which only the main process controls). A file that is
+ * already gone counts as deleted. `failed[].code` is `NOT_ALLOWED` for a path outside the picked folders, else the system's
+ * own code (EBUSY, EPERM, ...).
  */
-export async function deleteFiles (paths = [], allowedRoots = []) {
+export async function deleteFiles (paths = []) {
   const deleted = []
   const failed = []
   for (const p of paths) {
@@ -100,7 +117,8 @@ export async function deleteFiles (paths = [], allowedRoots = []) {
       await fs.unlink(p)
       deleted.push(p)
     } catch (e) {
-      failed.push({ path: p, message: e.message })
+      if (e.code === 'ENOENT') deleted.push(p)
+      else failed.push({ path: p, message: e.message, code: e.code || '' })
     }
   }
   return { deleted, failed }

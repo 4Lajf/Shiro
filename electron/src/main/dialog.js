@@ -1,10 +1,12 @@
 import { ipcMain, dialog } from 'electron'
 import { writeFile } from 'fs/promises'
 import * as libraryFs from './libraryFs.js'
+import { store } from './util.js'
 
 export default class Dialog {
 
   constructor (debug) {
+    libraryFs.loadLibraryRoots(store)
     ipcMain.handle('common:pickFile', async (event, title) => {
       const { filePaths, canceled } = await dialog.showOpenDialog({ title, properties: ['openFile'] })
       if (canceled || !filePaths.length) return { cancelled: true }
@@ -22,14 +24,13 @@ export default class Dialog {
             path += '/'
           }
         }
-        // Register the picked folder as an allowed library root so later deletes
-        // (which never trust renderer-supplied allowedRoots) can operate on it.
+        // Files may later be deleted inside a folder picked here, and nowhere else (libraryFs.js keeps the list).
         libraryFs.addLibraryRoots([path])
         return { path }
       }
     })
     ipcMain.handle('common:listVideoFiles', (_e, roots) => libraryFs.listVideoFiles(roots))
-    ipcMain.handle('common:deleteFiles', (_e, paths, allowedRoots) => libraryFs.deleteFiles(paths, allowedRoots))
+    ipcMain.handle('common:deleteFiles', (_e, paths) => libraryFs.deleteFiles(paths))
     ipcMain.handle('common:revealInFolder', (_e, filePath) => libraryFs.revealInFolder(filePath))
     ipcMain.handle('common:pathExists', (_e, filePath) => libraryFs.pathExists(filePath))
     ipcMain.handle('common:exportLog', async () => {

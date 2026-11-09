@@ -15,6 +15,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import * as libraryFs from './libraryFs.js'
+import Store from './store.js'
 
 let passed = 0
 function ok (name, fn) {
@@ -73,7 +74,7 @@ await okAsync('delete fails when no roots are registered', async () => {
   const { deleted, failed } = await libraryFs.deleteFiles([insideFile])
   assert.deepEqual(deleted, [])
   assert.equal(failed.length, 1)
-  assert.match(failed[0].message, /No library roots registered/)
+  assert.equal(failed[0].code, libraryFs.NOT_ALLOWED)
   await fs.access(insideFile) // still exists
 })
 
@@ -102,9 +103,43 @@ await okAsync('path outside registered roots still fails even after registration
   const { deleted, failed } = await libraryFs.deleteFiles([outsideFile])
   assert.deepEqual(deleted, [])
   assert.equal(failed.length, 1)
-  assert.match(failed[0].message, /not under a registered library root/)
+  assert.equal(failed[0].code, libraryFs.NOT_ALLOWED)
   await fs.access(outsideFile) // still exists
 })
+
+await okAsync('a file that is already gone counts as deleted', async () => {
+  const { deleted, failed } = await libraryFs.deleteFiles([insideFile])
+  assert.deepEqual(deleted, [insideFile])
+  assert.deepEqual(failed, [])
+})
+
+console.log('picked folders are kept between runs')
+const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-store-'))
+const laterRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-later-'))
+const savedRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-saved-'))
+const savedFile = path.join(savedRoot, 'saved.mkv')
+await fs.writeFile(savedFile, 'x')
+
+await okAsync('a folder picked in an earlier run allows deleting after a restart', async () => {
+  // The file an earlier run left behind: its picked folder, plus junk a damaged file could hold.
+  new Store(storeDir, 'persist.json', {}).set('libraryRoots', [savedRoot, 42, null])
+  libraryFs.loadLibraryRoots(new Store(storeDir, 'persist.json', {}))
+  assert.ok(libraryFs.getRegisteredRoots().includes(path.resolve(savedRoot)))
+  const { deleted, failed } = await libraryFs.deleteFiles([savedFile])
+  assert.deepEqual(deleted, [savedFile])
+  assert.deepEqual(failed, [])
+})
+
+await okAsync('a folder picked now is written to the store for the next run', async () => {
+  libraryFs.addLibraryRoots([laterRoot])
+  const reread = new Store(storeDir, 'persist.json', {}).get('libraryRoots')
+  assert.ok(reread.includes(path.resolve(laterRoot)))
+  assert.ok(reread.includes(path.resolve(savedRoot)), 'earlier folders are kept')
+})
+
+await fs.rm(storeDir, { recursive: true, force: true })
+await fs.rm(laterRoot, { recursive: true, force: true })
+await fs.rm(savedRoot, { recursive: true, force: true })
 
 await fs.rm(tmpRoot, { recursive: true, force: true })
 await fs.rm(outsideRoot, { recursive: true, force: true })
