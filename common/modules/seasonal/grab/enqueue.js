@@ -425,7 +425,7 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   if (!nzbUrl) {
     const detail = {
       cause: 'usenet_key_missing',
-      message: `This NZB is on ${item.nzb?.indexer || 'an indexer'}; add your own key for it in Seasonal settings to download it.`
+      message: `This release is on ${item.nzb?.indexer || 'a Usenet site'}; add your key for that site in Seasonal settings to download it.`
     }
     await SEASONAL.upsertGrab({
       ...(event || {}),

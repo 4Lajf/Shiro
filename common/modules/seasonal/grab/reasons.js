@@ -512,8 +512,38 @@ const ENQUEUE_CAUSES = {
       'Restart the app and Retry.',
       'If it keeps failing, use the search modal.'
     ]
+  },
+  torrent_metadata_identity_failed: {
+    label: 'Release could not be checked',
+    summary: 'Shiru could not read the release’s file list to confirm it is this episode, so it was not downloaded.',
+    steps: [
+      'Retry later.',
+      'Or pick a release in the search modal.'
+    ]
+  },
+  usenet_disabled: {
+    label: 'Usenet is off',
+    summary: 'The best release is on Usenet, and Usenet downloads are off in Seasonal settings.',
+    steps: ['Turn on Usenet in Seasonal settings, or pick a torrent in the search modal.']
+  },
+  usenet_key_missing: {
+    label: 'Usenet key needed',
+    summary: 'The best release is on a Usenet site you have no key for.',
+    steps: ['Add your key for that site in Seasonal settings, or pick a torrent in the search modal.']
+  },
+  nzb_client_error: {
+    label: 'Usenet app refused it',
+    summary: 'Your Usenet download app did not accept the release.',
+    steps: [
+      'Check that the app is running and its address and key in Seasonal settings are right.',
+      'Then Retry.'
+    ]
   }
 }
+
+// Causes whose stored message is written for the viewer (it names the indexer, the groups being waited for). Every other cause's
+// message is the code's own wording ("WebTorrent background window…", a raw exception) and is shown only in the debug panel.
+const PLAIN_MESSAGE_CAUSES = new Set(['usenet_key_missing'])
 
 /**
  * @param {string} [code]
@@ -588,24 +618,30 @@ export function enqueueCauseInfo (cause) {
 }
 
 /**
- * Best explanation for a grab ledger event (poster hover / toasts).
+ * Best explanation for a grab ledger event (poster hover / toasts). `detailMessage` is plain text for the hover; `debugMessage` is
+ * the stored technical message, for the debug panel only (owner: no technical terms on the poster).
  * @param {import('./types.js').GrabEvent | null | undefined} ev
- * @returns {ReasonInfo & { code?: string, detailMessage?: string }}
+ * @returns {ReasonInfo & { code?: string, detailMessage?: string, debugMessage?: string }}
  */
 export function eventReasonInfo (ev) {
   if (!ev) return { ...REASONS.unknown }
   const code = ev.reason || (ev.status === 'failed' ? 'enqueue_failed' : 'unknown')
   const base = reasonInfo(code)
   const cause = ev.detail?.cause ? enqueueCauseInfo(ev.detail.cause) : null
-  // A private-tracker-only refusal names the tracker host(s) it kept: "Only available on a private tracker (bakabt.me)."
-  const detailMessage = ev.detail?.message || (code === 'private_tracker_only' ? privatelyAvailableText(ev.privatelyAvailable) : '')
+  const stored = ev.detail?.message || ''
+  // The server's own message (served) names the groups being waited for or the private tracker; a private-tracker-only refusal
+  // names the tracker host(s) it kept: "Only available on a private tracker (bakabt.me)."
+  const plain = stored && (ev.detail?.served || PLAIN_MESSAGE_CAUSES.has(ev.detail?.cause))
+  const detailMessage = plain ? stored : (code === 'private_tracker_only' ? privatelyAvailableText(ev.privatelyAvailable) : '')
+  const debugMessage = stored && !plain ? stored : ''
   return {
     ...base,
     label: cause && code === 'enqueue_failed' ? cause.label : base.label,
     summary: cause && code === 'enqueue_failed' ? cause.summary : base.summary,
     steps: cause && code === 'enqueue_failed' && cause.steps.length ? cause.steps : base.steps,
     code,
-    detailMessage
+    detailMessage,
+    debugMessage
   }
 }
 

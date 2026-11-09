@@ -166,6 +166,9 @@
         {#if missInfo.detailMessage}
           <div class="text-muted font-size-13">{missInfo.detailMessage}</div>
         {/if}
+        {#if missInfo.debugMessage}
+          <div class="text-muted font-size-12 debug-message">{missInfo.debugMessage}</div>
+        {/if}
         <button type="button" class="btn btn-sm btn-secondary mt-10" on:click={freshCheck} disabled={checking}>
           {checking ? 'Checking…' : 'Check this episode again'}
         </button>
@@ -592,6 +595,9 @@
     border-radius: 0.35rem;
     background: rgba(72, 187, 120, 0.1);
     border: 1px solid rgba(72, 187, 120, 0.28);
+  }
+  .debug-message {
+    word-break: break-word;
   }
   .match-title {
     margin-top: 0.45rem;
