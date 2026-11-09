@@ -96,7 +96,6 @@
     stack = rebuilt
   }
 
-  /** Opens or closes the dropdown. */
   function toggle() { isOpen ? close() : open() }
 
   /** Resets navigation state and opens the panel, then positions it relative to the trigger. */
@@ -134,8 +133,6 @@
   }
 
   /**
-   * Converts pixels to rem using the current root font size.
-   *
    * @param {number} px
    * @returns {number}
    */

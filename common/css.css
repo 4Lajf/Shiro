@@ -438,13 +438,9 @@ a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-to
   --normal-border: none !important;
   --normal-text: var(--dm-base-text-color) !important;
 
-  /* --success-bg: var(--success-color) !important; */
   --success-border: none !important;
-  /* --success-text: var(--lm-base-text-color) !important; */
 
-  /* --error-bg: hsl(358, 76%, 10%); */
   --error-border: none !important;
-  /* --error-text: hsl(358, 100%, 81%); */
 }
 
 [data-sonner-toast] > button {

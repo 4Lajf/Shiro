@@ -1,7 +1,7 @@
 <script>
-  // The one right-click menu of a show, wherever a show is shown (owner 2026-11-02: "unify the context menus so they are
-  // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
-  // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed, 7f5c7466).
+  // // The one right-click menu of a show, wherever a show is shown (owner 2026-11-02: "unify the context menus so they are
+  // // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
+  // // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed).
   import { tick } from 'svelte'
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'

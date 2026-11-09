@@ -3,8 +3,7 @@
  *
  * A tab can be selected before its panel exists: Settings opened from another screen ("Set up Usenet" asks for Seasonal) mounts
  * every label, and the asked label selects itself, before any panel has registered. The asked position is then kept and its
- * panel is shown the moment it registers; until then no panel shows, so the first tab's page never flashes in its place. Before
- * this, the panel fell back to the first one (Player) while the sidebar marked Seasonal.
+ * panel is shown the moment it registers; until then no panel shows, so the first tab's page never flashes in its place.
  *
  * @param {<T>(value: T) => { set: (v: T) => void, update: (fn: (v: T) => T) => void }} writable the app's store factory
  */

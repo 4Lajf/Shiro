@@ -22,11 +22,7 @@
 
   const TYPE_EXCLUSIONS = ['ED', 'ENDING', 'NCED', 'NCOP', 'OP', 'OPENING', 'PREVIEW', 'PV', 'TRAILER']
 
-  /**
-   * This works pretty well now but isn't the most well designed, primarily this could be improved to decrease load times and the number of anilist queries by storing verified media mapped to their torrent.
-   *
-   * TODO: rewrite the MediaHandler, put less focus on "nowPlaying" and separately store verified (resolved) media.
-   */
+  /** TODO: store verified (resolved) media mapped to their torrent, and give "nowPlaying" less weight, to cut load times and AniList queries. */
   export const nowPlaying = writable({})
 
   export const files = writable([])
@@ -60,7 +56,6 @@
     if (!targetFile) {
       const resolvedHash = getHash(obj.media?.id, { episode: obj.episode, client: true, batchGuess: true }, false, true)
       if (resolvedHash) { // We have a cached and active hash with the requested media and episode, its predicted we should use this.
-          //add(resolvedHash, { media: obj.media, episode: obj.episode }, resolvedHash)
           window.dispatchEvent(new CustomEvent('add', { detail: { resolvedHash, search: { media: obj.media, episode: obj.episode } } })) // TODO: Circular Dependency (torrent.js)
           return true
       }
@@ -74,7 +69,7 @@
                 duration: 30000
             })
           debug(e)
-        }) // targetFile is defined to force the targetFile media to load instead of the lowestUnwatched, lowestPlanning, or lowestCurrent
+        }) // }) // targetFile is defined to force its media to load instead of the one findPreferredPlaybackMedia would pick
     } else {
       playFile(targetFile)
     }
@@ -185,9 +180,7 @@
     } else nowPlaying.set({ failed: true }) // If the file exists, we should always play it.
   }
 
-  // find the best media in batch to play
-  // currently in progress or unwatched
-  // tv, movie, ona, ova, special
+  // // Pick the media in the batch to play: by list status (watching, rewatching, paused, dropped, planning), then the lowest unwatched id.
   async function findPreferredPlaybackMedia (files, targetFile) {
     const videoFiles = targetFile ? (files.filter(file => file.media?.media?.id === targetFile?.media?.media?.id) || files) : files // force the requested target files to load.
 
@@ -236,13 +229,7 @@
 
     // unwatched
     let lowestUnwatched
-    // for (const format of ['TV', 'MOVIE', 'ONA', 'OVA', 'SPECIAL']) {
-    //   for (const { media } of videoFiles) {
-    //     const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
-    //     if (cachedMedia?.format === format && !cachedMedia.mediaListEntry && (!lowestUnwatched || (((Number(lowestUnwatched.episode) >= Number(media?.episode)) || (media?.episode && !lowestUnwatched.episode)) && ((Number(lowestUnwatched.season) >= Number(media?.season)) && (cachedMedia?.format !== 'SPECIAL' || (mediaCache.value[lowestUnwatched?.media?.id] || lowestUnwatched?.media)?.format === 'SPECIAL'))))) lowestUnwatched = { media: cachedMedia, episode: media?.episode, season: media?.season }
-    //   }
-    // }
-    // Probably better to prefer the lowest media id as going by format is unreliable... ids of series should be sequential (in order of release) so this should be fine?
+    // // Prefer the lowest media id: going by format is unreliable, and ids of a series should run in release order.
     for (const { media } of videoFiles) {
       const cachedMedia = mediaCache.value[media?.media?.id] || media?.media
       if (!cachedMedia || cachedMedia.mediaListEntry) continue
@@ -266,8 +253,7 @@
   }
 
   /**
-   * Attempts to fix any weird edge-cases with bad release groups (Judas).
-   * The fact that this is even needed is extremely disappointing.
+   * Works around release groups that name files in ways the resolver cannot take.
    *
    * @param videoFiles - The video files to be corrected.
    * @return The corrected video files.
