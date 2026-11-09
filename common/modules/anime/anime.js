@@ -217,18 +217,16 @@ export async function anitomyscript (...args) {
 }
 
 /**
- * Checks if a series has a zero episode.
- *
  * @param media
  * @param existingMappings
  * @returns {Promise<[unknown]|[{title: (string|string|*), thumbnail, length, summary, airingAt: *}]|null>}
  */
-export async function hasZeroEpisode(media, existingMappings) { // really wish they could make fetching zero episodes less painful.
+export async function hasZeroEpisode(media, existingMappings) {
   if (!media) return null
   const mappings = existingMappings || (await getAniMappings(media.id)) || {}
   const hasZeroEpisode = media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) && Number(parseFloat(match[1])) === 0 : false})
   const zeroAsFirstEpisode = /episode\s*0/i.test(mappings?.episodes?.[1]?.title?.en || mappings?.episodes?.[1]?.title?.['x-jat']) // The first episode is titled as Episode 0 so this is likely a Prologue, fixes issues with series like `Fate/stay night: Unlimited Blade Works`
-  // no clue what fixed Mushoku but this initial part seems to allow 'Episode 0 : Guardian Fits' to properly be mapped to season 2 part 1, ensure when making changes this doesn't appear on season 1 part 1.
+  // Lets 'Episode 0 : Guardian Fits' (Mushoku Tensei) map to season 2 part 1. Check that a change does not make it appear on season 1 part 1.
   if (hasZeroEpisode?.length > 0 && ((media.episodes >= media.streamingEpisodes?.length) || zeroAsFirstEpisode)) {
     const title = hasZeroEpisode[0]?.title?.replace('Episode 0 - ', '')
     const prequel = title?.length > 4 && await AnimeResolver.getAnimeById(AnimeResolver.findEdge(media, 'PREQUEL', ['SPECIAL'])?.node?.id)
@@ -764,9 +762,6 @@ const episodeMetadataMap = new Map()
 export async function getEpisodeMetadataForMedia (media) {
   if (episodeMetadataMap.has(`${media?.id}`)) return episodeMetadataMap.get(`${media?.id}`)
   const promiseData = (async () => {
-    //const aniMappings = (await getAniMappings(media?.id) || {})?.episodes
-    //if (!aniMappings || !Object.keys(aniMappings).length) return kitsuToAniEpisodes(await getKitsuEpisodes(media?.id))
-    //else return aniMappings
     return (await getAniMappings(media?.id) || {})?.episodes
   })()
   episodeMetadataMap.set(`${media?.id}`, promiseData)
@@ -806,36 +801,6 @@ export async function getEpisodeTitle (media, episode) {
   return episodeTitle({ row: rows?.[episode], media, episode, mal: cachedMalEpisode(media.idMal, episode) })
 }
 
-// function kitsuToAniEpisodes(data) {
-//   if (!data?.data) return {}
-//   const episodes = {}
-//   data.data.forEach((episode) => {
-//     const attributes = episode.attributes
-//     const episodeNumber = attributes.number
-//     if (!episodeNumber) return
-//     episodes[episodeNumber] = {
-//       episode: episodeNumber.toString(),
-//       seasonNumber: attributes.seasonNumber || 1,
-//       episodeNumber: episodeNumber,
-//       absoluteEpisodeNumber: episodeNumber,
-//       title: {
-//         en: attributes.canonicalTitle || attributes.titles?.en || null,
-//         ja: attributes.titles?.ja || null,
-//         "x-jat": attributes.titles?.["x-jat"] || attributes.titles?.ja_jp || null
-//       },
-//       airDate: attributes.airdate || null,
-//       airdate: attributes.airdate || null,
-//       length: attributes.length || null,
-//       runtime: attributes.length || null,
-//       overview: attributes.synopsis || attributes.description || null,
-//       summary: attributes.description || attributes.synopsis || null,
-//       image: attributes.thumbnail?.original || attributes.thumbnail?.large || null,
-//       kitsuId: episode.id
-//     }
-//   })
-//   return episodes
-// }
-
 /**
  * The date a dub episode with no new date was due: the delay's start, else its listed date (AnimeSchedule's empty date is 0001-01-01).
  * @param {any} entry the dub schedule's row @returns {Date | null}
@@ -850,7 +815,7 @@ export function dueDateOf (entry) {
 
 export function getAiringInfo(airingAt) {
   if (!airingAt) return null
-  // No new date: the date it was due ("Episode 5 due Fri, Oct 30"), never a status such as "Suspended" (owner 2026-11-08, R92).
+  // No new date: the date it was due ("Episode 5 due Fri, Oct 30"), never a status such as "Suspended" (owner: dates, never a status).
   if (airingAt.delayedIndefinitely) return { time: airingAt.dueAt instanceof Date ? airingAt.dueAt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '', episode: airingAt.episode }
   const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
   return { time: countdown(airingIn), episode: airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in')) }
@@ -992,7 +957,7 @@ export async function getKitsuMappings(anilistID) {
       const date = new Date()
       const media = cache.getMedia(anilistID)
       const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) > 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
-      return cache.cacheEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, or 24 to 48 hours for series that finished at least a year ago (its highly unlikely the mappings will change drastically at that point).
+      return cache.cacheEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, finished ones for 24 to 48 hours once a year has passed (their mappings rarely change)
     } catch (e) {
       const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, true)
       if (cachedEntry) {
@@ -1080,7 +1045,7 @@ export async function getAniMappings(anilistID) {
       const date = new Date()
       const media = cache.getMedia(anilistID)
       const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
-      return cache.cacheEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, or 24 to 48 hours for series that finished at least a year ago (its highly unlikely the mappings will change drastically at that point).
+      return cache.cacheEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, finished ones for 24 to 48 hours once a year has passed (their mappings rarely change)
     } catch (e) {
       const msg = String(e?.message || e?.statusText || e || '')
       if (!e?.status || /failed to fetch|ERR_CERT|ERR_SSL|ERR_ECH|certificate/i.test(msg)) {

@@ -25,7 +25,6 @@ export function liveAnimeProgress (mediaId) {
     if (!mediaId) return {}
     const results = data.filter(item => item.mediaId === mediaId)
     if (!results) return {}
-    // Return an object with the episode as the key and the progress as the value
     return Object.fromEntries(results.map(result => [
       result.episode,
       Math.ceil(result.currentTime / result.safeduration * 100)
@@ -53,11 +52,9 @@ export function getAnimeProgress ({ name, mediaId, episode }) {
   return dataId || dataName
 }
 
-// Set an individual episode's progress
 export function setAnimeProgress ({ name, mediaId, episode, currentTime, safeduration }) {
   if ((!name && !mediaId) || (!name && !isValidNumber(episode)) || (!currentTime && currentTime !== 0) || !safeduration) return
   const data = read()
-  // Update the existing entry or create a new one
   const existing = data.find(item => mediaId ? (item.mediaId === mediaId && item.episode === episode) : item.name === name)
   if (existing) {
     existing.currentTime = currentTime
@@ -70,7 +67,6 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
   write(data.length > maxEntries ? [...data].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, maxEntries) : data)
 }
 
-// reset progress
 export function resetAnimeProgress (mediaId) {
   if (!mediaId) return
   const data = read()

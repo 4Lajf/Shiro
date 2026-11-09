@@ -1,6 +1,6 @@
 /**
  * ani.zip's episode rows keyed as AniList numbers the entry, for display (episode titles). Ported from the matcher's
- * `aniListKeyedMappings` / `zeroPrologueKey` (deleted from the app with the finder, d18cffef) so each AniList episode shows its own
+ * `aniListKeyedMappings` / `zeroPrologueKey` (no longer in the app) so each AniList episode shows its own
  * ani.zip row: where AniList counts a prologue special as its episode 1, that special becomes key 1 and every regular key moves one up.
  * Other mappings are returned as they are.
  */

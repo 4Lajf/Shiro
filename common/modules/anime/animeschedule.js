@@ -118,7 +118,7 @@ class AnimeSchedule {
                 queueNotification({
                     id: media?.id,
                     title: anilistClient.title(media),
-          // The episode and its new date; with none, the date it was due (owner 2026-11-08, R92: dates, never a status).
+          // The episode and its new date; with none, the date it was due (owner: dates, never a status).
           message: `Episode ${entry.episodeNumber} dub · ` + (entry?.delayedIndefinitely ? `due ${(dueDateOf(entry) || new Date(entry?.delayedFrom)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}` : new Date(entry?.delayedUntil).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
                     icon: media?.coverImage?.medium,
                     iconXL: media?.coverImage?.extraLarge,
