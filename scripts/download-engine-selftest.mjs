@@ -137,9 +137,9 @@ const scenarios = {
     const pack = await seedPack('Pack Two')
     const single = await seedSingle('Solo One - 01')
     const { stage, play, destroy } = makeWorker({ dir })
-    const queued = await stage(pack, { episodes: [1] })
     // The watched episode has no peer yet, so it stays unfinished.
     const watched = await play(single, { episodes: [1] }, 0)
+    const queued = await stage(pack, { episodes: [1] })
     connect(queued)
     await pause(1_500)
     assert.ok(queued.downloaded < 4 * PIECE, `the queued pack waits while an episode is watched (${queued.downloaded} bytes fetched)`)
