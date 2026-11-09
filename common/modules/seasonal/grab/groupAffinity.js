@@ -53,8 +53,8 @@ function write (map) {
   }
 }
 
-// Re-export so existing `from './groupAffinity.js'` imports keep working. The fold helpers
-// live in `groupFold.js` so ranking / variety stay free of this store.
+// Re-exported so existing `from './groupAffinity.js'` imports keep working. The fold helpers
+// live in `groupFold.js` so code that only folds names stays free of this store.
 export { foldGroup, foldGroupFamily, groupsMatch } from './groupFold.js'
 
 /**

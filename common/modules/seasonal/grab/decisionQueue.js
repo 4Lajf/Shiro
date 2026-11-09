@@ -56,9 +56,8 @@ function recompute () {
   const media = mediaCache?.value || {}
   decisionQueue.value = pendingDecisions(queue, {
     now: Date.now(),
-    // The AniList airing time, else the first attempt (`decisionClock`). It used to fall back to
-    // the row's `updatedAt`, which every sweep rewrites, so a still-airing show without a cached
-    // schedule node pushed its own decision a day further out on every poll.
+    // The AniList airing time, else the first attempt (`decisionClock`). Not the row's `updatedAt`: every sweep rewrites it, so a
+    // still-airing show without a cached schedule node would push its own decision a day further out on every poll.
     airedAt: (ev) => decisionClock(ev, media?.[ev.anilistId]),
     dismissed: dismissedDecisions.value
   })

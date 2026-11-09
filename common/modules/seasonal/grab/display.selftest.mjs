@@ -1,5 +1,5 @@
-// The display helpers kept when the finder moved to the index server (port audit 6 G5): the folds and release facts moved out of the
-// deleted titleNormalize.js / variety.js answer as they did (values recorded from 0a834cf6's titleNormalize.js), and the AutoGrab
+// The display helpers kept when the finder moved to the index server: the folds and release facts answer as the old
+// titleNormalize.js / variety.js did (values recorded from 0a834cf6's titleNormalize.js), plus the AutoGrab
 // preferences the app still reads itself (grabPrefs.js), its work items (workQueue.js `workTarget`) and the release line.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/display.selftest.mjs
 import assert from 'node:assert/strict'

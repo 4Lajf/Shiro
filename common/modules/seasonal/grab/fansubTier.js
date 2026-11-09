@@ -101,21 +101,14 @@ export function isFansubGroup (group) {
  *
  * Takes every title the target carries (romaji, english, synonyms) because fansubdb lists
  * shows under the romaji form the season used, which is not always the one AniList settled
- * on. First title that resolves wins; the union across titles would mix in groups from a
- * different entry whenever two titles fold together.
+ * on. Each title resolves to its first matching entry, and the groups of all titles are combined.
  *
  * @param {Array<string | null | undefined> | string | null | undefined} titles
  * @returns {string[]}
  */
 export function fansubGroupsForShow (titles) {
   const list = Array.isArray(titles) ? titles : [titles]
-  /**
-   * Union across every title, not the first that resolves.
-   *
-   * The titles are all names for the same show, and fansubdb lists a show under whichever
-   * romaji form that season used — so romaji and english can land on different entries, each
-   * holding groups the other lacks. Taking the first hit quietly discarded the rest.
-   */
+  /** Union across every title: romaji and english can land on different entries, each holding groups the other lacks. */
   const union = []
   const add = (names) => {
     for (const n of names) if (!union.includes(n)) union.push(n)
@@ -138,14 +131,13 @@ export function fansubGroupsForShow (titles) {
    * Yaiba Aniplex Saturday Night Block`, none of them parenthesised in the page text. All
    * three are present in the archive and all three missed on exact folding.
    *
-   * The floor is what keeps this honest — below it a title is too generic to identify a
-   * show, and `Air` or `K-On!` would match whatever happened to start the same way. The
-   * shortest match wins, being the entry closest to the title actually asked for.
+   * The floor is what keeps this honest: below it a title is too generic to identify a
+   * show, and `Air` or `K-On!` would match whatever happened to start the same way.
    */
   for (const raw of list) {
     const key = foldAlnum(String(raw || ''))
     if (key.length < MIN_PREFIX_KEY) continue
-    // Every entry the title prefixes, not just the shortest. A franchise listed once per
+    // Every entry the title prefixes counts. A franchise listed once per
     // season ("Overlord", "Overlord II") was subbed by different groups each time, and all
     // of them are groups that subbed this show.
     for (const candidate of Object.keys(shows)) {

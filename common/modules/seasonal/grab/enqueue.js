@@ -123,7 +123,7 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
 /**
  * Stage the release the index server delivered (or POST /rank picked) into Shiru torrents, or SABnzbd/NZBGet for an NZB, and claim
  * the ledger on success. The server's hand-off is the plan: its episodes, season, extras and the files its walk proved
- * (`selectedFiles`); the app plans no delivery of its own (port audit 6 N8).
+ * (`selectedFiles`); the app plans no delivery of its own.
  * @param {{ item?: any, target?: any, event?: any, matchedEpisode?: number | null,
  *   served?: { handoff: any, selectedFiles: Array<{ index: number, path: string | null }> } | null }} [o]
  *   `served`: the server's hand-off for the release (servedDelivery.js `servedDeliveryFor` / `rankedDeliveryFor`).
@@ -149,8 +149,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   // A merged index row can retain more than one direct .torrent mirror for the same hash.
   // Keep their order here so the resolver exhausts every hash-bound direct option before it
   // falls back to a magnet for that exact selected hash.
-  // The index server's hand-off comes first: the listing's public .torrent its pipeline delivered (`answer.handoff.torrentUrl`,
-  // port audit 6 G9), used only when that answer delivered this same hash. The resolver still proves the bytes' hash.
+  // The index server's hand-off comes first: the listing's public .torrent its pipeline delivered (`answer.handoff.torrentUrl`),
+  // used only when that answer delivered this same hash. The resolver still proves the bytes' hash.
   const servedUrl = servedTorrentMetadataUrl(releaseIndexClient()?.answer(target), hash)
   const directMetadataUrls = [...new Set([servedUrl, ...directTorrentMetadataUrls(item)].filter(Boolean))]
   const torrentID = directMetadataUrls[0] || normalizeTorrentId(item, trackers)

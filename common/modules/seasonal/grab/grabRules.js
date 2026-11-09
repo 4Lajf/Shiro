@@ -1,12 +1,9 @@
 /**
- * Import / export of the grab-rule set — preferred groups and how to read them, the trust
+ * Import / export of the grab-rule set: preferred groups and how to read them, the trust
  * and resolution filters, and per-show search fixes.
  *
- * Split out of `notify.js`, where these two grew up beside the notification queue for no
- * reason beyond both being reached from the settings screen. They are pure functions over a
- * settings object, while `notify.js` reaches the notification manager, the AniList client
- * and the IndexedDB cache — so living there made the round-trip untestable in the node
- * harness, which is exactly where a serialisation format wants a test.
+ * Pure functions over a settings object, kept apart from `notify.js`, which reaches the notification
+ * manager, the AniList client and the IndexedDB cache, so the round-trip stays testable in the node harness.
  */
 import { getSeasonalSettings } from '../settings.js'
 
