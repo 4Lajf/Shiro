@@ -192,7 +192,7 @@ await ok('AniList up: the show loads from AniList and its release search asks th
   assert.equal(up.modal.status, 'ok')
   assert.deepEqual(up.queue.map((t) => [t.anilistId, t.nextEpisode]), [[SHOW.id, 2]], 'progress 1, episode 3 aired: episode 2 is next')
   assert.ok(anilistBodies.length > 0, 'AniList was asked')
-  assert.deepEqual(up.indexAsked.map((s) => s.split(' ').slice(0, 2).join(' ')), ['POST /rank', `GET /anime/anilist/${SHOW.id}/2.json`, 'POST /rank'])
+  assert.deepEqual(up.indexAsked.map((s) => s.split(' ').slice(0, 2).join(' ')), [`GET /anime/anilist/${SHOW.id}/2.rank.json`, 'POST /rank', `GET /anime/anilist/${SHOW.id}/2.json`, 'POST /rank'], 'the modal reads the prebuilt list first; without one it asks /rank')
   for (const s of up.indexAsked.filter((s) => s.startsWith('POST'))) {
     const { anilistId, episode } = JSON.parse(s.slice('POST /rank '.length))
     assert.deepEqual({ anilistId, episode }, { anilistId: SHOW.id, episode: 2 })
