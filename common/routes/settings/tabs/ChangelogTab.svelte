@@ -9,7 +9,7 @@
 <div class='{$$restProps.class}'>
   <div class='column px-20 px-sm-0'>
     <h4 class='mb-10 font-weight-bold'>Changelog</h4>
-    <div class='font-size-14 text-muted'>Your current App Version is <b>v{version}</b></div>
+    <div class='font-size-14 text-muted'>You have <b>v{version}</b>.</div>
   </div>
   {#await $changeLog}
     {#each Array(5) as _}
@@ -38,7 +38,7 @@
         <div class='col-sm-9 pre-wrap text-muted'>
           <h2 class='mt-0 font-weight-bold text-white font-scale-34'>{version}</h2>
           <div class='ml-10'>
-            Failed to load the changelog.
+            The changelog could not be loaded.
           </div>
         </div>
       </div>
