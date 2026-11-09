@@ -8,7 +8,7 @@
   import MissedPosterGrid from './components/MissedPosterGrid.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
   import { COMMON } from '@/modules/bridge.js'
-  import GrabDebugPanel from './components/GrabDebugPanel.svelte'
+
   import {
     airingCards,
     catchUpCards,
@@ -265,7 +265,6 @@
   </div>
 </div>
 
-<GrabDebugPanel />
 
 <style>
   .pb-100 {

@@ -69,10 +69,7 @@ async function nextState (ev, torrent) {
     return {
       status: 'failed',
       reason: 'delivery_unverified',
-      detail: {
-        cause: 'file_selection_vetoed',
-        message: 'Shiru could not safely select the requested episode from this torrent. No video was selected; inspect the release or choose another one.'
-      }
+      detail: { cause: 'file_selection_vetoed' }
     }
   }
   const progress = Number(torrent.progress) || 0
@@ -89,10 +86,7 @@ async function nextState (ev, torrent) {
     return {
       status: 'failed',
       reason: 'delivery_unverified',
-      detail: {
-        cause: 'delivery_unverified',
-        message: 'The torrent completed, but Shiru could not independently prove a completed file for this exact season and episode. It was not marked ready.'
-      }
+      detail: { cause: 'delivery_unverified' }
     }
   }
 
@@ -154,10 +148,7 @@ async function cleanupReadyOrphans (queue, byHash) {
         ...ev,
         status: 'failed',
         reason: 'delivery_unverified',
-        detail: {
-          cause: 'delivery_unverified',
-          message: 'The torrent is still available, but Shiru has no independently verified completed file for this exact season and episode.'
-        },
+        detail: { cause: 'delivery_unverified' },
         updatedAt: Date.now()
       })
       continue

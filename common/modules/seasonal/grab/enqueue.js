@@ -13,7 +13,6 @@ import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
-import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:enqueue')
@@ -124,17 +123,18 @@ async function waitUntilStaged (hash, api, timeoutMs = STAGE_WAIT_MS) {
  * Stage the release the index server delivered (or POST /rank picked) into Shiru torrents, or SABnzbd/NZBGet for an NZB, and claim
  * the ledger on success. The server's hand-off is the plan: its episodes, season, extras and the files its walk proved
  * (`selectedFiles`); the app plans no delivery of its own.
+ *
+ * A failure is recorded on the episode's row as a cause (`detail.cause`), which reasons.js words for the poster's mark. Nothing is
+ * toasted from here: this also runs in unattended checks, and after a click the caller says what happened. The technical
+ * particulars go to the log.
  * @param {{ item?: any, target?: any, event?: any, matchedEpisode?: number | null,
  *   served?: { handoff: any, selectedFiles: Array<{ index: number, path: string | null }> } | null }} [o]
  *   `served`: the server's hand-off for the release (servedDelivery.js `servedDeliveryFor` / `rankedDeliveryFor`).
  */
 export async function enqueueCandidate ({ item, target, event, matchedEpisode, served = null } = {}) {
   if (!item || !target?.anilistId || !served) {
-    const detail = {
-      cause: 'missing_candidate',
-      message: 'Enqueue called without a served release or an AniList target.'
-    }
-    return { ok: false, reason: /** @type {const} */ ('enqueue_failed'), detail }
+    debug('enqueue called without a served release or an AniList target')
+    return { ok: false, reason: /** @type {const} */ ('enqueue_failed'), detail: { cause: 'missing_candidate' } }
   }
 
   if (item.kind === 'nzb') {
@@ -156,11 +156,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   const torrentID = directMetadataUrls[0] || normalizeTorrentId(item, trackers)
 
   if (!torrentID) {
-    const detail = {
-      cause: 'missing_torrent_id',
-      message: 'No magnet or torrent link on the Nyaa item (missing infoHash and link).',
-      hash: hash || undefined
-    }
+    const detail = { cause: 'missing_torrent_id', hash: hash || undefined }
+    debug('no magnet or torrent link on the served release', detail)
     await SEASONAL.upsertGrab({
       ...(event || {}),
       anilistId: target.anilistId,
@@ -234,11 +231,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       portReady = false
     }
     if (!portReady) {
-      const detail = {
-        cause: 'webtorrent_unavailable',
-        message: 'WebTorrent background window is not connected. Torrents cannot be staged until it loads (often a dev-server race). Restart the app after webpack is ready.',
-        hash: hash || undefined
-      }
+      const detail = { cause: 'webtorrent_unavailable', hash: hash || undefined }
+      debug('the torrent worker is not connected yet; nothing staged', detail)
       await SEASONAL.upsertGrab({
         anilistId: target.anilistId,
         episode: target.nextEpisode,
@@ -252,7 +246,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
         cover: target.cover,
         updatedAt: Date.now()
       })
-      toast.error('Download could not start', { description: detail.message })
       return { ok: false, reason: 'enqueue_failed', detail }
     }
 
@@ -266,7 +259,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     if (!stageId) {
       const detail = {
         cause: 'torrent_metadata_identity_failed',
-        message: 'No metadata route could prove the selected torrent identity, so it was not queued.',
         hash: hash || undefined,
         expectedInfoHash: resolved.expectedInfoHash || hash || undefined,
         observedInfoHash: resolved.observedInfoHash || undefined,
@@ -276,6 +268,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
         ...(resolved.parseError ? { parseError: resolved.parseError } : {}),
         ...(Array.isArray(resolved.directAttempts) ? { directAttempts: resolved.directAttempts } : {})
       }
+      debug('no .torrent or magnet proved to be the picked release; nothing staged', detail)
       await SEASONAL.upsertGrab({
         anilistId: target.anilistId,
         episode: target.nextEpisode,
@@ -289,7 +282,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
         cover: target.cover,
         updatedAt: Date.now()
       })
-      toast.error('Download could not start', { description: detail.message })
       return { ok: false, reason: 'enqueue_failed', detail }
     }
     const stageLink = typeof stageId === 'string' ? stageId : torrentID
@@ -328,12 +320,12 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       if (!landed) {
         const detail = {
           cause: 'stage_timeout',
-          message: `Torrent client did not list hash within ${STAGE_WAIT_MS / 1000}s after stage(). WebTorrent may be down, or the torrent never resolved.`,
           hash,
           magnetPreview: String(stageLink).slice(0, 140),
           waitedMs: STAGE_WAIT_MS,
           stageKind: resolved.kind
         }
+        debug(`the torrent did not appear within ${STAGE_WAIT_MS / 1000} s of staging it`, detail)
         await SEASONAL.upsertGrab({
           anilistId: target.anilistId,
           episode: target.nextEpisode,
@@ -347,7 +339,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
           cover: target.cover,
           updatedAt: Date.now()
         })
-        toast.error('Download could not start', { description: detail.message })
         return { ok: false, reason: 'enqueue_failed', detail }
       }
     }
@@ -370,7 +361,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   } catch (e) {
     const detail = {
       cause: 'stage_exception',
-      message: e?.message || String(e),
       error: e?.stack || e?.message || String(e),
       hash: hash || undefined,
       magnetPreview: torrentID?.slice?.(0, 140)
@@ -389,8 +379,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       cover: target.cover,
       updatedAt: Date.now()
     })
-    toast.error('Download could not start', { description: detail.message })
-    return { ok: false, reason: 'enqueue_failed', detail, error: detail.message }
+    return { ok: false, reason: 'enqueue_failed', detail }
   }
 }
 
@@ -401,10 +390,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
 async function enqueueNzbCandidate ({ item, target, event, served }) {
   const usenet = getSeasonalSettings().usenet || {}
   if (!usenet.enabled) {
-    const detail = {
-      cause: 'usenet_disabled',
-      message: 'NZB pick won but Usenet archives are disabled in Seasonal settings.'
-    }
+    const detail = { cause: 'usenet_disabled' }
     await SEASONAL.upsertGrab({
       ...(event || {}),
       anilistId: target.anilistId,
@@ -423,6 +409,7 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   // row's own link is never used (nzbDelivery.js, the modal's hand queue reads the same).
   const nzbUrl = nzbDownloadUrl(item, usenet)
   if (!nzbUrl) {
+    // The one stored message the poster shows (reasons.js): it names the site that needs a key.
     const detail = {
       cause: 'usenet_key_missing',
       message: `This release is on ${item.nzb?.indexer || 'a Usenet site'}; add your key for that site in Seasonal settings to download it.`
@@ -456,10 +443,8 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   })
 
   if (!res?.ok) {
-    const detail = {
-      cause: 'nzb_client_error',
-      message: res?.error || 'Download client rejected NZB'
-    }
+    const detail = { cause: 'nzb_client_error' }
+    debug('the Usenet download client refused the NZB', res?.error)
     await SEASONAL.upsertGrab({
       ...(event || {}),
       anilistId: target.anilistId,
@@ -473,7 +458,6 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
       cover: target.cover,
       updatedAt: Date.now()
     })
-    toast.error('Could not send to the Usenet client', { description: detail.message })
     return { ok: false, reason: 'enqueue_failed', detail }
   }
 

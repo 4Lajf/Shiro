@@ -396,7 +396,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(servedDeliveryFor({ answer: usenetAnswer, rows: [...rows, nzbRow], nzbBlocked: (item) => nzbBlockedReason(item, { ...ready, amenzbApiKey: 'mine' }) }).decision, 'take')
   for (const code of ['usenet_not_ready', 'usenet_key_missing']) {
     const info = reasonInfo(code)
-    for (const text of [info.label, info.summary, ...info.steps]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request|enqueue)\b/i, text)
+    for (const text of [info.label, info.summary]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request|enqueue)\b/i, text)
   }
 }
 

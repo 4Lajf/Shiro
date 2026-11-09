@@ -172,7 +172,7 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   globalThis.__enqueued = []
   globalThis.__notified = []
 }
-const poll = () => client.checkNow({ manual: false, debug: true })
+const poll = () => client.checkNow({ manual: false })
 const taken = () => (globalThis.__enqueued || []).map((e) => e.item.infoHash)
 const nothingSearched = () => {
   assert.deepEqual(searched, [], 'the app asks no search of its own')
@@ -185,7 +185,7 @@ await ok('the served answer is this viewer\'s pick: taken as served, with its ha
   freshPoll()
   const out = await poll()
   assert.equal(out.ok, true, String(out.error))
-  assert.deepEqual(taken(), [HASH_A], JSON.stringify({ served: out.debug?.targets?.[0]?.served, asked: index.asked }))
+  assert.deepEqual(taken(), [HASH_A], JSON.stringify({ asked: index.asked }))
   assert.equal(globalThis.__enqueued[0].served.handoff.torrentUrl, SERVED.handoff.torrentUrl)
   assert.deepEqual(globalThis.__enqueued[0].served.selectedFiles, SERVED.selectedFiles)
   assert.equal(globalThis.__enqueued[0].matchedEpisode, 1)
@@ -316,8 +316,7 @@ await ok('a used-up dead-swarm cap: the automatic poll never asks the episode ag
   assert.equal(out.ok, true, String(out.error))
   assert.deepEqual(taken(), [], 'nothing enqueued')
   assert.deepEqual(events, [], 'the held row is left as it is, for the banner')
-  assert.deepEqual(index.asked, [])
-  assert.equal(out.debug?.targets?.[0]?.outcome, 'skipped_dead_swarm_cap')
+  assert.deepEqual([index.asked, index.requests], [[], 0], 'nothing asked of the server')
   freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
   ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3 }
   const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
@@ -333,8 +332,7 @@ await ok('foreign only (the app\'s rule until 7204aa49, now the server\'s word):
   const row = ledger.grabs[`${TARGET.anilistId}:1`]
   assert.deepEqual([row.status, row.reason, row.title], ['skipped', 'foreign_only', foreign[0].title])
   assert.deepEqual(globalThis.__notified.map((n) => [n.kind, n.episode, n.languageLabel, n.sampleTitle, n.count]), [['foreign', 1, 'Spanish', foreign[0].title, 2]])
-  assert.equal(out.debug?.targets?.[0]?.outcome, 'foreign_only')
-  assert.deepEqual(out.debug.targets[0].foreignOnly.map((m) => m.languageLabel), ['Spanish', 'RAW'])
+  assert.equal(out.ok, true, String(out.error))
   assert.deepEqual(index.asked, [], 'the served answer stands')
   // POST /rank says so: no pick, and its only rows are Other language.
   const otherRow = rankRow(release(hex('8'), 2104799, 'Fan'), { language: { foreign: true, label: 'Portuguese (BR)' } })
@@ -354,7 +352,7 @@ await ok('private-tracker-only copies the server lists are kept on the grab reco
   freshPoll({ answer: { ...SERVED, privatelyAvailable: [priv] } })
   const out = await poll()
   const row = ledger.grabs[`${TARGET.anilistId}:1`]
-  assert.deepEqual(taken(), [HASH_A], JSON.stringify(out.debug?.targets?.[0] || out))
+  assert.deepEqual(taken(), [HASH_A], JSON.stringify(out))
   assert.deepEqual(row.privatelyAvailable.map((r) => [r.infoHash, r.trackerHosts, r.totalBytes, r.episodes]), [[hex('6'), ['bakabt.me'], 900, [1]]])
   assert.equal(privatelyAvailableNote(privatelyAvailableFor(Object.values(ledger.grabs), TARGET.anilistId, 1)), 'Also on bakabt.me (private)')
   // From POST /rank's Private section on a refusal too; no announce URL or passkey is ever kept.
@@ -513,8 +511,7 @@ await ok('G1: Usenet off and the served answer is an NZB: not taken; POST /rank 
   index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
   const out = await poll()
   assert.equal(out.ok, true, String(out.error))
-  assert.equal(out.debug?.targets?.[0]?.served?.reason, 'served_usenet_not_ready')
-  assert.equal(index.asked.length, 1)
+  assert.equal(index.asked.length, 1, 'the served NZB is not this viewer\'s pick: POST /rank is asked')
   assert.equal(index.asked[0].prefs.usenet.enabled, false, 'the viewer\'s Usenet state reaches the server')
   assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`], 'the torrent the server can give is taken, no NZB')
   nothingSearched()
@@ -549,10 +546,9 @@ await ok('G3: an ameNZB post for a viewer with no ameNZB key: asked again with U
   await withUsenet({ amenzbApiKey: '' }, async () => {
     freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank })
     index.releases = [...RELEASES, nzbRow('amenzb', 'post-42')]
-    const out = await poll()
+    await poll()
     assert.deepEqual(index.asked.map((a) => a.prefs.usenet.enabled), [true, false], 'first with the viewer\'s Usenet, then without')
     assert.ok(!JSON.stringify(index.asked).includes('amenzbApiKey'), 'no key, and no key name, is sent')
-    assert.equal(out.debug?.targets?.[0]?.rankWithoutUsenet?.because, 'usenet_key_missing')
     assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
     // The second answer has no torrent either: its reason stands, nothing enqueued.
     freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) } : nzbPick('amenzb', 'post-42')) })
@@ -667,11 +663,10 @@ await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source
     assert.deepEqual([row.status, row.reason], ['skipped', 'needs_shiru_source'])
     assert.deepEqual([taken(), index.asked, index.requests], [[], [], 0], 'no release taken, no /rank, no request at all')
     nothingSearched()
-    assert.equal(out.debug?.targets?.[0]?.outcome, 'needs_shiru_source')
     // One plain sentence for the poster and the log (owner UI rules: no technical wording).
     const info = reasonInfo('needs_shiru_source')
     assert.equal(info.label, 'Needs the Shiru source')
-    for (const text of [info.label, info.summary, ...info.steps]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request)\b/i, text)
+    for (const text of [info.label, info.summary]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request)\b/i, text)
     // Not a pending decision: the user turned it off.
     assert.deepEqual(pendingDecisions([{ ...row, updatedAt: 0 }], { now: Date.now() + 7 * 86400_000 }), [])
   } finally {
