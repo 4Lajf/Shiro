@@ -53,7 +53,6 @@ export default class Protocol {
 
     // Handle locally loaded extensions (test extensions)
     protocol.handle('extension', (request) => {
-      // Extract path after 'extension://'
       let filePath = request.url.replace('extension://', '')
       // Fix drive paths
       if (/^[A-Z]\//i.test(filePath)) filePath = filePath.charAt(0) + ':' + filePath.slice(1)
@@ -142,14 +141,12 @@ export default class Protocol {
    * @param {string} text
    */
   handleProtocol (text) {
-    // Handle magnet links
     if (!text) return
     if (text.startsWith("magnet:")) {
       this.add(text)
       return
     }
 
-    // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
     if (match) this.protocolMap[match[1]]?.(match[2])
     return match

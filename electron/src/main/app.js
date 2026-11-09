@@ -413,9 +413,6 @@ export default class App {
     await win.loadURL(this.pageUrl(file))
   }
 
-  /**
-   * Load (or reload) the WebTorrent background window.
-   */
   async ensureWebTorrentLoaded () {
     if (!this.webtorrentWindow || this.webtorrentWindow.isDestroyed()) {
       this.webtorrentWindow = this.makeWebTorrentWindow()

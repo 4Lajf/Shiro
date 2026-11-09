@@ -37,7 +37,7 @@ export function registerSeasonalIpc (appCtx) {
       }
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
-      // A hand queue's asked episode (`{ episodes }`, port audit 9 G6): that episode's files by name, else the whole post.
+      // A hand queue's asked episode (`{ episodes }`): that episode's files by name, else the whole post.
       if (opts.selection) {
         if (!nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
         const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
@@ -88,7 +88,7 @@ export function registerSeasonalIpc (appCtx) {
         return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
       }
       // The selected episode's files, never the post's largest file, when the caller proved a selection or named the episode
-      // (a hand queue, port audit 9 G6: that episode's files by name; none named, the largest file as before).
+      // (`{ episodes }`: that episode's files by name). With neither, the largest file.
       let result
       const { keep, refused } = nzbSelectionFor(opts.selection ? nzbManifestFromXml(nzb, opts.name) : null, opts.selection)
       if (refused) return { ok: false, reason: 'bad_nzb', detail: 'The NZB no longer holds the selected files.' }

@@ -81,9 +81,6 @@ export default class Metadata {
     }
   }
 
-  /**
-   * Cleans up the parser and releases all resources.
-   */
   destroy () {
     if (this.destroyed) {
       debug('Parser already destroyed')

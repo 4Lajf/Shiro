@@ -397,7 +397,7 @@ export default class TorrentClient extends WebTorrent {
    *
    * A torrent built on `UnsafeFileGuardStore` (every torrent `addTorrent` creates) keeps its other files: the store never opens,
    * writes or selects the dangerous ones, boundary pieces included. A torrent without that guard, or with no other video to
-   * deliver, is destroyed as before.
+   * deliver, is destroyed.
    * @param {import('webtorrent').Torrent} torrent
    * @returns {Promise<{ ok: true, skipped?: string[] } | { ok: false, dangerous: string[] }>}
    */
@@ -668,8 +668,6 @@ export default class TorrentClient extends WebTorrent {
     const timeout = setTimeout(() => {
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
       if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
-      // `seeders` is already a count — reading `.length` off it yielded undefined, so this
-      // branch silently never fired.
       else if (!this.destroyed && !torrent.destroyed && torrent.current && torrent.progress < .95 && isValidNumber(seeders) && seeders < 5 && isValidNumber(torrent.numPeers) && torrent.numPeers < 25 && this.networking !== 'offline') this.dispatch('info', 'Availability Warning! This release is poorly seeded and likely will have playback issues such as buffering!')
     }, 30_000)
     this.timeouts.push(timeout)
@@ -744,9 +742,8 @@ export default class TorrentClient extends WebTorrent {
       interval = setInterval(cacheBitfield, 5_000)
       this.intervals.push(interval)
       interval.unref?.()
-      // Persist the stage intent even when no piece has arrived yet. The previous
-      // progress-only cache shortcut discarded it on restart, turning a narrow request
-      // back into a whole-pack download.
+      // Persist the stage intent even when no piece has arrived yet, so a restart keeps a narrow request narrow instead of
+      // turning it into a whole-pack download.
       await cacheBitfield(false)
     }
     this.bindTracker(torrent)
@@ -1076,21 +1073,14 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
-   * What is actually being downloaded out of this torrent, one row per video file.
+   * What is being downloaded out of this torrent, one row per video file. `selectWantedFiles` already narrows the
+   * selection to the wanted files, so this mostly reports what it did.
    *
-   * The tracked unit the user cares about is an episode, not a torrent: a batch is not one
-   * opaque 12-episode blob, and a progress bar over the whole pack answers none of the
-   * questions someone watching a season asks. `selectWantedFiles` already narrows the
-   * selection to the wanted files, so this is mostly a matter of reporting what it did.
+   * `done` comes from the client, never from the percentage. WebTorrent sets `File.done` from the file's own `done` event.
+   * Piece boundaries straddle files, so a file's byte range can read 100% while its last piece is still in flight.
    *
-   * Three details that are easy to get wrong:
-   *
-   * - **`done` comes from the client, never from the percentage.** WebTorrent sets `File.done`
-   *   from the file's own `done` event. Piece boundaries straddle files, so a file's byte
-   *   range can read 100% while its last piece is still in flight — good enough for a bar,
-   *   never good enough to tell someone their episode is ready to play.
-   * The transform itself lives in `describeEpisodeFiles` so it can be tested without a swarm;
-   * this is only the part that knows where a torrent keeps its staged intent.
+   * The transform lives in `describeEpisodeFiles` so it can be tested without a swarm; this only knows where a torrent
+   * keeps its staged intent.
    *
    * @param {import('webtorrent').Torrent} torrent
    * @returns {import('@/modules/anime/episodeFiles.js').EpisodeFileRow[]}

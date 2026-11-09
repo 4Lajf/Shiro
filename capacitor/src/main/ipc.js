@@ -49,8 +49,6 @@ export const ipcWire = {
   },
 
   /**
-   * Register a persistent listener.
-   *
    * @param {string} channel
    * @param {Function} listener
    * @returns {this}
@@ -77,8 +75,6 @@ export const ipcWire = {
   },
 
   /**
-   * Remove a specific listener.
-   *
    * @param {string} channel
    * @param {Function} listener
    * @returns {this}
@@ -135,8 +131,6 @@ export const ipcWire = {
   },
 
   /**
-   * Remove an invoke handler.
-   *
    * @param {string} channel
    * @returns {this}
    */

@@ -51,7 +51,7 @@ export function saveLedger () {
 }
 
 export function pruneLedger (now = Date.now()) {
-  // Seen hashes and seen guids age out alike (guids were never pruned and grew forever).
+  // Seen hashes and seen guids age out alike.
   for (const seen of [cache.seenHashes || {}, cache.seenGuids || {}]) {
     for (const [k, ts] of Object.entries(seen)) {
       if (now - Number(ts) > HASH_MAX_AGE_MS) delete seen[k]
