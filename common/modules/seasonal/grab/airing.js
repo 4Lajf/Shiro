@@ -1,10 +1,10 @@
 /**
  * Whether a show is still running, for the purposes of unattended grabbing.
  *
- * Deliberately dependency-free. `missed.js` holds the app-facing `isCurrentlyAiring`, but
- * it pulls in playback history, caches and the schedule collector, which drags a Svelte
- * component graph behind it — too heavy for the pure filter path and impossible to test in
- * the node harness. The rule here reads plain AniList fields and nothing else.
+ * Dependency-free on purpose. `missed.js` holds the app-facing `isCurrentlyAiring`, but it pulls in
+ * playback history, caches and the schedule collector, a Svelte component graph that is too heavy for
+ * the pure filter path and cannot be tested in the node harness. The rule here reads plain AniList
+ * fields and nothing else.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -186,22 +186,19 @@ export function episodeAiredAt (media, episode) {
 /**
  * Which side of the unattended-grabbing window this show is on.
  *
- * The three states are distinguished because the sweep treats them differently: `airing`
- * shows are picked up from the day's broadcast schedule as they always were, `grace` shows
- * have no schedule entry left to be found by and so must be admitted explicitly, and
- * `closed` shows are the search modal's business.
+ * The three states are told apart because the sweep treats them differently: `airing` shows are picked
+ * up from the day's broadcast schedule, `grace` shows have no schedule entry left to be found by and so
+ * must be admitted explicitly, and `closed` shows are the search modal's business.
  *
- * `grace` is one **local day**, not a fixed tail: the day the last episode aired, running to
- * local midnight. It replaces an arbitrary week-long fudge with the date AniList already
- * knows. The window is the whole day rather than "from the airing instant", so a sweep that
- * ran earlier the same day still grabs the episode and the grid and the queue agree on what
- * is in scope.
+ * `grace` is one **local day**, not a fixed tail: the day the last episode aired, running to local
+ * midnight. The window is the whole day rather than "from the airing instant", so a sweep that ran
+ * earlier the same day still grabs the episode and the grid and the queue agree on what is in scope.
  *
- * For a **finished** show `endDate` is the operative field, not the schedule: the lean bulk
- * list query carries `status`/`endDate` but no `airingSchedule`, and `resolveMediaPool` only
- * hydrates schedule nodes for shows that are still releasing. A finished show therefore
- * usually arrives here with no nodes at all, and keying on them would leave this permanently
- * `closed` — the finale would never be grabbable.
+ * For a **finished** show `endDate` is the operative field, not the schedule: the lean bulk list query
+ * carries `status`/`endDate` but no `airingSchedule`, and `resolveMediaPool` only hydrates schedule
+ * nodes for shows that are still releasing. A finished show therefore usually arrives here with no
+ * nodes at all, and keying on them would leave this permanently `closed`, so the finale would never be
+ * grabbable.
  *
  * @param {{ status?: string, nextAiringEpisode?: { episode?: number } | null, airingSchedule?: { nodes?: Array<{ episode?: number, airingAt?: number }> }, endDate?: { year?: number, month?: number, day?: number } } | null | undefined} media
  * @param {number} [now]

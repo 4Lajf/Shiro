@@ -6,9 +6,7 @@
  *   May 2027), which `redirect: 'error'` fetches treat as a failure. It serves the JSON API
  *   (`/json`, `/json/v1/*`) and the Torznab API (`/api`).
  * - NyaaCacheV2 (cache.animetosho.net), Anime Tosho's nyaa.si / sukebei mirror, is asked by
- *   nothing any more: a failed nyaa.si search is retried, and otherwise the app waits for the
- *   next poll (nyaaRetry.js) and the strict benchmark defers the row. Only recorded v9/v10
- *   strict runs name it (nyaaCache.js).
+ *   nothing any more.
  *
  * The original animetosho.org is a frozen archive whose content Anime Tosho NEW imported in
  * full (the extra `.org`-only rows were AniDB mis-tags), so nothing asks it any more.

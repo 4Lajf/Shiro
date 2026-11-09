@@ -38,9 +38,9 @@ const PREFLIGHT_DELETED_MEMO_MS = 24 * 60 * 60_000
 const preflightRefusalsByClient = new WeakMap()
 
 /**
- * /rank answers by (show, episode, preferences), reused until the episode's file or a release event changes it (B11 of the
- * 2026-11-06 waste audit): a viewer with any non-default pick setting would otherwise send every target to /rank on every sweep.
- * Kept per connected index client (a new connection starts empty), for the episode file's own reuse time (10 min).
+ * /rank answers by (show, episode, preferences), reused until the episode's file or a release event changes it, for at most
+ * the episode file's own reuse time (10 min). Without it a viewer with any non-default pick setting would send every
+ * target to /rank on every sweep. Kept per connected index client (a new connection starts empty).
  * @type {WeakMap<object, Map<string, { body: any, at: number, servedAt: string | null }>>}
  */
 const rankAnswersByClient = new WeakMap()
@@ -91,10 +91,7 @@ export const grabDebugOpen = writable(false)
 /** Optional AniList id to focus when opening the debug modal from a poster. */
 export const grabDebugFocusId = writable(/** @type {number | null} */ (null))
 
-/**
- * Open the centered AutoGrab debug modal.
- * @param {{ anilistId?: number | null }} [opts]
- */
+/** @param {{ anilistId?: number | null }} [opts] */
 export function openGrabDebug ({ anilistId = null } = {}) {
   grabDebugFocusId.value = anilistId != null ? Number(anilistId) : null
   grabDebugOpen.value = true
@@ -105,14 +102,14 @@ let sweepPromise = null
 let started = false
 /** @type {null | any[]} */
 let activeDebugTargets = null
-/** The last sweep's soonest "ask again in" from a busy index (port audit 9 G7), read once by the next poll's timer. @type {number | null} */
+/** The last sweep's soonest "ask again in" from a busy index, read once by the next poll's timer. @type {number | null} */
 let indexRetryAfterSec = null
 // The soonest a busy index's retry-after brings the next automatic poll forward to.
 const INDEX_RETRY_FLOOR_SEC = 15
 
 /**
  * Seconds until the next automatic poll: the poll interval (at least a minute), or sooner when the index answered busy and said when
- * to ask again (port audit 9 G7: its "served build is loading" 503 says 30 s; never later than the interval, never under 15 s).
+ * to ask again (its "served build is loading" 503 says 30 s; never later than the interval, never under 15 s).
  * @param {unknown} intervalSec `settings.pollIntervalSec` @param {unknown} [retryAfterSeconds] the sweep's `retryAfterSeconds`
  */
 export function nextPollDelaySec (intervalSec, retryAfterSeconds = null) {
@@ -288,14 +285,12 @@ async function processTargetBody (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
 
-  // Context-menu / Grab next / library download: user asked for this episode. Trust is a
-  // rule for every automatic download, airing or finished; a hand pick may take untrusted rows (and
-  // still honour autoGrabSize). Automatic polls leave `userInitiated` unset.
+  // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
   if (opts.manual) {
     target = { ...target, userInitiated: true }
   }
 
-  // The index server picks (port audit G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in the
+  // The index server picks (owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in the
   // API"); the app searches, picks and walks nothing itself, and has no fallback of its own.
   // 1. The served answer, read with the episode's own file (no extra request): the unattended profile's pick, taken as served when
   //    this viewer's settings pick the same way (`picksDifferently`), the release was not tried already and continuity does not
@@ -344,7 +339,7 @@ async function processTargetBody (target, settings, opts, stats) {
   if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
   if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
   let picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
-  // A Usenet pick this viewer cannot download (port audit 9 G3: a post on an indexer it has no key for, which its Usenet-on request
+  // A Usenet pick this viewer cannot download (a post on an indexer it has no key for, which its Usenet-on request
   // may still get): asked once more with Usenet off, so the server's pick is its best torrent (or its reason when there is none).
   // Only the key's presence decides this; the key never leaves the settings.
   const blocked = picked.decision === 'take' && picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
@@ -356,11 +351,10 @@ async function processTargetBody (target, settings, opts, stats) {
     picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
   }
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
-  // The only answer is a Usenet post this viewer cannot download (owner 2026-11-06: "Usenet should still answer but the app failing every
-  // check is a bug becuase that cant be downloaded without creds and app should know about it but it should not impede the display of
-  // such media"): the server listed it and held it back from the pick (`pick.usenetHeld`), so no torrent was there to take. Recorded in
-  // plain words ("Only on Usenet, which is not set up" / "Usenet copy needs your key") instead of the walk's own reason, and asked again
-  // on the next check; the post stays in the search modal's Usenet tab.
+  // The only answer is a Usenet post this viewer cannot download: the server listed it and held it back from the pick
+  // (`pick.usenetHeld`), so no torrent was there to take. Recorded in plain words ("Only on Usenet, which is not set up" /
+  // "Usenet copy needs your key") instead of the walk's own reason, and asked again on the next check; the post stays in the
+  // search modal's Usenet tab (owner 2026-11-06: "it should not impede the display of such media").
   const held = picked.decision === 'refuse' ? heldUsenetReason(ranked.body, blocked, nzbBlocked) : null
   if (held) return recordRefusal(target, { reason: held, detail: { cause: `ranked_usenet_held_${held}`, ranked: true, transient: true } }, stats, dbg, { privatelyAvailable })
   if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
@@ -373,7 +367,7 @@ async function processTargetBody (target, settings, opts, stats) {
 
 /**
  * Why AutoGrab took nothing when POST /rank held a Usenet post back from its pick (`pick.usenetHeld`, the viewer's `usenet.enabled: false`)
- * and had no torrent to pick instead: the reason that first blocked the post (`blocked`, port audit 9 G3), else the listed post's own
+ * and had no torrent to pick instead: the reason that first blocked the post (`blocked`), else the listed post's own
  * (`nzbBlocked` on the Usenet section's first NZB row), else `usenet_not_ready`. null when nothing was held.
  * @param {any} body the /rank response @param {string | null} blocked @param {(item: any) => string | null} nzbBlocked
  * @returns {string | null}
@@ -386,7 +380,7 @@ export function heldUsenetReason (body, blocked, nzbBlocked) {
 }
 
 /**
- * The viewer's Usenet as AutoGrab can use it, in its POST /rank preferences (port audit 9 G1): `usenet.enabled` is true only when an
+ * The viewer's Usenet as AutoGrab can use it, in its POST /rank preferences: `usenet.enabled` is true only when an
  * NZB can actually be downloaded (`usenetDownloadReady`: Usenet on and a download client set up), so the server, which picks no Usenet
  * post for `enabled: false` (it still lists it, owner 2026-11-06), never picks a post the enqueue would fail. Nothing else of the Usenet
  * settings is sent.
@@ -419,10 +413,10 @@ async function rankCached (indexClient, target, prefs, answer, rows) {
 }
 
 /**
- * Every AutoGrab download, served answer or /rank pick (port audit 8 N2), passes the app's own checks first: the server judged the
- * release earlier and its swarm may have died since, so the app scrapes the trackers itself (a session safety check, R57; not an
- * owner rule) and asks the server whether the upload is still on Nyaa (port audit G3);
- * servedPreflight.js. Never a wait past the check; an unknown answer never blocks.
+ * Every AutoGrab download, served answer or /rank pick, passes the app's own checks first: the server judged the
+ * release earlier and its swarm may have died since, so the app scrapes the trackers itself (its own safety check, not an
+ * owner rule) and asks the server whether the upload is still on Nyaa (servedPreflight.js). Never a wait past the check;
+ * an unknown answer never blocks.
  * @param {any} target @param {any} delivery `servedDeliveryFor` / `rankedDeliveryFor` `take` @param {any} stats @param {any} dbg
  * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
  */
@@ -450,8 +444,8 @@ async function preflightAndTake (target, delivery, stats, dbg, indexClient, extr
  *
  * When the server says only other-language or RAW releases matched (`foreignOnlyMatches`: the served answer's `foreign_only`, or a
  * /rank list of Other language rows and nothing else), the miss is recorded as `foreign_only` and notified once, so the poster and the
- * debug panel do not say "nothing found" (the app's own rule until 7204aa49, now read off the server's answer). The episode's
- * private-tracker-only copies the server lists are kept on the record (`privatelyAvailable`, hosts only).
+ * debug panel do not say "nothing found". The episode's private-tracker-only copies the server lists are kept on the record
+ * (`privatelyAvailable`, hosts only).
  * @param {any} target @param {{ reason: string, detail?: any }} refusal @param {any} stats @param {any} dbg
  * @param {{ foreign?: Array<{ hash: string | null, title: string | null, languageLabel: string | null, seeders: number | null }> | null, privatelyAvailable?: any[] }} [server]
  */
@@ -503,14 +497,14 @@ async function recordRefusal (target, refusal, stats, dbg, { foreign = null, pri
 async function recordIndexUnavailable (target, stats, dbg, detail) {
   console.warn(`[AutoGrab] release index unavailable for ${target.anilistId}:${target.nextEpisode} (${detail.status}), nothing picked`)
   stats.skipped++
-  // Busy with a stated "ask again in" (port audit 9 G7): the sweep's soonest one brings the next poll forward (`nextPollDelaySec`).
+  // Busy with a stated "ask again in": the sweep's soonest one brings the next poll forward (`nextPollDelaySec`).
   const after = Number(detail.retryAfterSeconds)
   if (detail.status === 'busy' && Number.isFinite(after) && after > 0) stats.retryAfterSeconds = Math.min(stats.retryAfterSeconds ?? Infinity, after)
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
     episode: target.nextEpisode,
     status: 'skipped',
-    // Busy (429 / 504) is the server's "come back shortly", not an outage (port audit 8 N6): its own plain words.
+    // Busy (429 / 504) is the server's "come back shortly", not an outage: its own plain words.
     reason: detail.status === 'busy' ? 'index_busy' : 'index_unavailable',
     detail: { ...detail, transient: true },
     displayTitle: target.displayTitle,
@@ -684,7 +678,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
 
     await refreshGrabQueue()
     grabStatus.value = 'idle'
-    // A busy index that said when to ask again (port audit 9 G7) brings the next automatic poll forward.
+    // A busy index that said when to ask again brings the next automatic poll forward.
     indexRetryAfterSec = stats.retryAfterSeconds ?? null
     grabMeta.value = {
       ...grabMeta.value,
@@ -813,9 +807,7 @@ export async function grabShow ({ anilistId, episode, debug = false, thorough = 
 /**
  * Grab every missing aired episode from progress+1 … latestAired (capped).
  *
- * A deliberate, user-initiated download rather than a sweep, so it searches the way the
- * torrent modal does: every host asked in parallel and waited on, with the extended mirrors
- * tried automatically when the anime-native hosts come back with nothing.
+ * A deliberate, user-initiated download rather than a sweep: each episode goes through `grabShow` as a hand grab.
  *
  * The group is locked to whatever the first episode settles on. Downloading a season one
  * episode at a time otherwise picks each independently, and a run can easily end up as a
