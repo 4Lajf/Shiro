@@ -1,12 +1,4 @@
 /**
- * @typedef {Object} SortEngineSettings
- * @property {'simple' | 'advanced'} mode
- * @property {Array<'alive' | 'seadex' | 'trusted' | 'group' | 'codec' | 'audio'>} simpleOrder
- * @property {string[]} preferredCodecs  e.g. ['av1','hevc','avc','mpeg'] — earlier = preferred (more efficient codecs → smaller files)
- * @property {Record<string, number>} weights  shared by simple + advanced (resolution, Blu-ray-over-WEB, seeders are implicit)
- */
-
-/**
  * @typedef {Object} SeasonalSettings
  * @property {boolean} enabled
  * @property {'seasonal' | 'stock'} homeMode
@@ -32,7 +24,6 @@
  * @property {boolean} allowRemake
  * @property {'2160' | '1080' | '720' | '540' | '480' | ''} resolution
  * @property {'' | 'tiny' | 'mini' | 'standard' | 'huge'} [autoGrabSize] preferred download size band for unattended grabs
- * @property {SortEngineSettings} [sortEngine]
  * @property {number} pollIntervalSec
  * @property {{ start: string, end: string } | null} quietHours
  * @property {boolean} autoGrab

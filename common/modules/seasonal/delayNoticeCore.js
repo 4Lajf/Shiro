@@ -366,7 +366,7 @@ export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now
  * usual wait); null once that has passed. Steady stream-rip groups are never that slow.
  * @param {{ episodes?: Array<{ episode: number, airedAt: number, arrivals?: { at?: string, first?: string | null, byGroup?: Record<string, string> } | null }>,
  *   group?: string | null, now?: number }} o
- * @returns {{ episode: number, usualMs: number, text: string } | null}
+ * @returns {{ episode: number, dueMs: number } | null}
  */
 export function usualSubWaitFrom ({ episodes = [], group = null, now = Date.now() }) {
   const eps = (Array.isArray(episodes) ? episodes : []).filter((e) => Number.isFinite(e?.episode) && Number.isFinite(e?.airedAt)).sort((a, b) => a.episode - b.episode)
