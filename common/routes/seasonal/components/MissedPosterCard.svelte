@@ -70,7 +70,7 @@
 
   function formatLiveCountdown (airingAt) {
     if (!airingAt) return null
-    // No date to count down to: no countdown line (owner 2026-11-08, R92: dates and countdowns, never a status such as "Suspended").
+    // No date to count down to: no countdown line (owner: dates and countdowns, never a status such as "Suspended").
     if (airingAt.delayedIndefinitely) return null
     const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
     const episode = airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in'))
@@ -85,10 +85,10 @@
 
   function refreshAiringInfo () {
     airingInfo = card.airingAtInfo ? formatLiveCountdown(card.airingAtInfo) : null
-    // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js; owner-visible bug 2026-11-06).
+    // A broadcast break for everyone; a dub's delay only for a viewer who prefers dubs (delayNoticeCore.js).
     delayNotice = resolveDelayNotice(media?.id, card?.nextEpisode, card.airingAtInfo, { dub: !!settings.value?.preferDubs, media })
-    // A break moved the episode later than AniList says (Syoboi knew, AniList did not): the countdown counts to the new time, so the line
-    // above the poster and the banner agree (seen 2026-11-07: Tensei Goblin "Episode 7 in 1d 21h" over "Ep 7 delayed a week · Mon, Nov 16").
+    // A break moved the episode later than AniList says (Syoboi knew, AniList did not): the countdown counts to the new time, so the
+    // line above the poster and the banner agree.
     if (delayNotice?.source === 'broadcast' && delayNotice.until instanceof Date && card.airingAtInfo?.time instanceof Date &&
       delayNotice.until.getTime() > card.airingAtInfo.time.getTime() + 3600_000) {
       airingInfo = formatLiveCountdown({ ...card.airingAtInfo, time: delayNotice.until })
@@ -199,8 +199,8 @@
   $: grabReason = grabEvent ? eventReasonInfo(grabEvent) : null
   $: showGrabBadge = grabTone === 'down' || grabTone === 'fail'
   $: showFailActions = grabEvent && (grabEvent.status === 'skipped' || grabEvent.status === 'failed') && !grabPaused
-  // Private-tracker copies AutoGrab saw but never downloads (owner F5): said whenever the
-  // grab carries any, not only when the private copy was all there was.
+  // Private-tracker copies AutoGrab saw but never downloads: said whenever the grab carries any, not only when the private copy
+  // was all there was.
   $: privateNote = privatelyAvailableNote(grabEvent?.privatelyAvailable)
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing

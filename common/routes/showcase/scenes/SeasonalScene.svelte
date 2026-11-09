@@ -51,7 +51,7 @@
   }
   $: if (state === 'live' && !liveCards.length) loadLive()
 
-  // Delay cases (owner 2026-11-08, R92 and its correction): real AniList entries with the inputs each case needs, through the real
+  // Delay cases: real AniList entries with the inputs each case needs, through the real
   // poster code. Chiikawa and Wanmei Shijie 7: the AnimeSchedule rows the release index served from the live API on 2026-11-07 23:20Z.
   // Hiatus: a real airing show (Kusuriya S3) marked as on hiatus, its future air times dropped (AniList had no hiatus show that day).
   // Late subs: a real show (Tantei wa Mou, Shindeiru S2) whose earlier episodes came from a steady group 1 h after airing and whose

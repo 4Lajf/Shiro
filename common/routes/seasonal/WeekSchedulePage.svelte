@@ -18,7 +18,7 @@
   } from '@/modules/seasonal/scheduleStores.js'
   import { startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
 
-  /** The list filter as tabs, all three in view (was one button cycling through them). */
+  /** The list filter as tabs, all three in view. */
   const LIST_MODES = [
     { id: 'show', label: 'My anime' },
     { id: 'hide', label: 'Not on my list' },

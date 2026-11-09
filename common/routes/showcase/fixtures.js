@@ -527,8 +527,8 @@ export const notificationAnnouncement = makeNotification({
   message: 'A new season was announced',
   episode: null
 })
-// The dub delay notification as animeschedule.js writes it since owner rule R92 (2026-11-08: the date, no "delayed" status), with a
-// second one for a dub with no new date.
+// The dub delay notification as animeschedule.js writes it (owner: the date, no "delayed" status), with a second one for a dub
+// with no new date.
 export const notificationDelayed = makeNotification({
   uid: 'showcase-n4',
   delayed: true,

@@ -193,12 +193,9 @@
   function handlePlay (card) {
     if (!card?.media || card.media.unlinked) return
     const episode = nextPlayEpisode(card)
-    // Resume (force=false) when the episode is already available — either a real on-disk file
-    // or a torrent Shiru already knows about (staging/seeding/completed; see
-    // `card.torrentEpisodes`). playAnime's own findInCurrent check will resolve the on-disk file
-    // directly or fall back to a known/loaded torrent hash via getHash, same as force=true would
-    // for a torrent-only episode. Force straight to search only for a genuinely missing
-    // "next needed" episode.
+    // Resume (force=false) when the episode is already available: a real on-disk file, or a torrent Shiru already knows about
+    // (staging/seeding/completed; see `card.torrentEpisodes`), which playAnime resolves through findInCurrent or getHash. Force
+    // straight to search only for a genuinely missing "next needed" episode.
     playAnime(card.media, episode, !availableEpisodes(card).has(episode))
   }
 

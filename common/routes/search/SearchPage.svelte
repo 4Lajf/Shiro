@@ -135,7 +135,6 @@
     if (mutations.some(mutation => [...mutation.addedNodes].some(node => node.classList?.contains('small-card') || node.classList?.contains('large-card') || node.classList?.contains('episode-card')))) updateRows()
   }, { subtree: true, childList: true })
 
-  /** Triggers initial load */
   onMount(() => loadTillFull($key))
 
   /** Resets search state if search was file-edit mode */

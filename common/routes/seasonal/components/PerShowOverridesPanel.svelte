@@ -224,12 +224,9 @@
   }
 
   /**
-   * The group AutoGrab learned from the user's last download for the show being edited.
-   *
-   * Surfaced here because this panel is where someone comes after noticing a show is
-   * grabbing from the wrong group — and the cause is far more often a remembered click
-   * than a missing setting. Without this the field above says "Preferred group: (empty)"
-   * while the app happily keeps taking Erai-raws, which reads as a bug.
+   * The group AutoGrab learned from the user's last download for the show being edited. Shown here because this panel is where
+   * someone comes after noticing a show is grabbing from the wrong group, and the cause is more often a remembered click than a
+   * missing setting.
    */
   $: editingRealId = editingId === -1 ? Number(addIdDraft) : editingId
   $: learnedGroup = ($groupAffinityVersion, Number.isFinite(editingRealId) && editingRealId > 0

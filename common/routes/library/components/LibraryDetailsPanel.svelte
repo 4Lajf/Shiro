@@ -68,9 +68,8 @@
     })
   )
   $: episodes = Array.from({ length: slotCount }, (_, i) => i + 1)
-  // Which group the next automatic download will take, and why. Shown here rather than
-  // only in the search modal because this panel is where a user reviews a whole season at
-  // once — which is exactly when an inconsistent set of groups becomes visible.
+  // Which group the next automatic download will take, and why. Shown here as well as in the search modal because this panel is
+  // where a user reviews a whole season at once, which is when an inconsistent set of groups becomes visible.
   $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
     media?.id,
     $seasonalSettings.perShow?.[media?.id]?.preferredGroup
@@ -363,9 +362,7 @@
           </button>
         </div>
 
-        <!-- Stated plainly rather than hidden behind the tooltip: this is the reason
-             every episode below came from the same group, and the user should not
-             have to hunt for it to change their mind. -->
+        <!-- Stated plainly rather than hidden behind the tooltip: this is the reason every episode below came from the same group. -->
         {#if groupPref}
           <div class='group-pref d-flex align-items-center flex-wrap' use:hoverTip={groupLineTip}>
             <span class='text-muted'>Downloads from</span>
