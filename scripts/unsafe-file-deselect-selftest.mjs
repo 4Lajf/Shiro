@@ -88,13 +88,13 @@ async function assertKept (dir, names, label) {
   }
 }
 
-function makeWorker (dir, streamed) {
+function makeWorker (dir, streamed, seedingLimit = 1) {
   const ipc = new EventEmitter()
   ipc.send = () => {}
   const messages = []
   const worker = new TorrentClient(ipc, async () => Infinity, 'node', {
     dht: false, torrentUTP: false, torrentPeX: false, maxConns: 20, downloadLimit: -1, uploadLimit: -1, torrentPort: 0, dhtPort: 0,
-    torrentPersist: true, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers: [], seedingLimit: 1, playerPath: ''
+    torrentPersist: true, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers: [], seedingLimit, playerPath: ''
   }, null)
   worker.lsd = false
   ipc.emit('torrent:port', { ports: [{ postMessage: message => messages.push(message) }] })
@@ -155,10 +155,10 @@ try {
       console.log(`Hazard reproduced: the default store wrote part of a deselected ${neighbour.name} through a boundary piece.`)
     }
 
-    // 2. The real worker, streamed download: episode 01 is delivered; then everything is selected, and still nothing dangerous lands.
+    // 2. The real worker, streamed download: episode 01 is delivered; then everything is asked for, and still nothing dangerous lands.
     {
       const dir = path.join(root, 'streamed')
-      const { worker, messages, destroy } = makeWorker(dir, true)
+      const { worker, messages, destroy } = makeWorker(dir, true, 5)
       await worker.addTorrent(seed.torrentFile, null, false, false, dir, [1], {})
       const torrent = worker.torrents.find(entry => entry.infoHash === seed.infoHash)
       assert.ok(torrent && !torrent.destroyed, 'the torrent is kept')
@@ -172,7 +172,9 @@ try {
       assert.ok(Buffer.from(await fileByName(torrent, 'Unsafe Show - 01.mkv').arrayBuffer()).equals(layout['Unsafe Show - 01.mkv']),
         'the episode reads back through the torrent')
       await assertNoDangerOnDisk(dir, 'streamed, episode delivered')
-      // Whatever asks: every file, the whole torrent, and critical pieces, as the resume and playback paths do.
+      // Whatever asks: the other episode queued through the worker (which decides the selection, and decides it again whenever
+      // a file finishes), then every file, the whole torrent and critical pieces asked of the torrent directly.
+      await worker.addTorrent(seed.torrentFile, null, false, false, dir, [2], {})
       for (const file of torrent.files) file.select()
       torrent.select(0, torrent.pieces.length - 1)
       torrent.critical(0, torrent.pieces.length - 1)
@@ -202,17 +204,16 @@ try {
       await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background')
       await assertNoDangerOnDisk(dir, 'background, complete')
 
-      const second = makeWorker(dir, false)
+      const second = makeWorker(dir, false, 5)
       const cache = await second.worker.torrentCache.get(seed.infoHash)
       assert.ok(cache?._bitfield, 'the bitfield was saved')
       await second.worker.addTorrent(seed.torrentFile, cache, false, false, dir)
       const again = second.worker.torrents.find(entry => entry.infoHash === seed.infoHash)
       // No peer: everything must come from disk.
-      if (again && !again.destroyed) {
-        const episodeFile = fileByName(again, 'Unsafe Show - 01.mkv')
-        assert.equal(episodeFile.done, true, 'the episode is complete from disk after a restart')
-        assert.ok(Buffer.from(await episodeFile.arrayBuffer()).equals(layout['Unsafe Show - 01.mkv']), 'and reads back through the store')
-      }
+      assert.ok(again && !again.destroyed, 'the torrent is loaded again after a restart')
+      const episodeFile = fileByName(again, 'Unsafe Show - 01.mkv')
+      assert.equal(episodeFile.done, true, 'the episode is complete from disk after a restart')
+      assert.ok(Buffer.from(await episodeFile.arrayBuffer()).equals(layout['Unsafe Show - 01.mkv']), 'and reads back through the store')
       await second.destroy()
       await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background, restarted')
       await assertNoDangerOnDisk(dir, 'background, restarted')

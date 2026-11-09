@@ -19,7 +19,7 @@ import { episodeFromFileName } from '@/modules/anime/episodeFromName.js'
  * What is actually being downloaded out of a torrent, one row per video file.
  *
  * The tracked unit a viewer cares about is an episode, not a torrent. A batch is not one
- * opaque twelve-episode blob — `selectWantedFiles` already narrows the fetch to the wanted
+ * opaque twelve-episode blob — the worker already narrows the fetch to the wanted
  * files — and a single bar over the pack hides that, reading as "downloading 12 episodes"
  * when eleven of them were never selected.
  *

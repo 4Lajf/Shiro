@@ -315,7 +315,12 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
       : { torrent: true }
     if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
     if (SUPPORTS.isAndroid && !settings.value.enableExternal) document.querySelector('.content-wrapper').requestFullscreen() // this WILL not work with auto-select torrents due to permissions check.
-    TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64)
+    // What this play is for, so the worker fetches that episode's file and never the whole release (torrentSelection.js): the
+    // release list's proven file when it has one, else the episode with the hints a hand-queued download gets. A row played
+    // from the download list names its file itself (`fileHash`); its episode label can be wrong.
+    const asked = search?.delivery?.opts || (search?.media?.format ? manualDeliveryOpts(search) : undefined)
+    const episodes = stagedEpisodeList(search?.delivery?.episodes, search?.fileHash ? undefined : search?.episode)
+    TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64, search ? { ...(asked || {}), episodes } : undefined)
   }
 }
 /**

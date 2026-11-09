@@ -319,7 +319,7 @@
   /**
    * The fallback opens the list by itself.
    *
-   * `selectWantedFiles` selects every video file when it cannot tell which one holds the
+   * The worker takes every video file when it cannot tell which one holds the
    * wanted episode, so on this path the whole pack really is coming down. That is the one
    * moment a collapsed summary would be actively misleading, so it is also the one moment
    * the list opens without being asked.

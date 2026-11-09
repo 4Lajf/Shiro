@@ -90,7 +90,7 @@ window.torrent = {
     listeners['scrape_done'].push(check)
     send('scrape', { id, infoHashes })
   }),
-  stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
+  stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   stage: (id, hash, path, episodes, opts) => send('stage', {
     id,
     hash,
