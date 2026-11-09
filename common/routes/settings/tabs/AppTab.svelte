@@ -75,6 +75,8 @@
   export let debugStore
 
   const debug = Debug('ui:app-settings')
+  // The release-picker bench is a developer tool: only a development build carries it.
+  const openPickerBench = process.env.NODE_ENV === 'development' ? () => import('@/modules/debug/pickerBench.js').then(m => m.openBench()) : null
   let debugPrev = null
 
   export let version = ''
@@ -253,7 +255,7 @@
         <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>
       </div>
       {#if settings.debugPickerBench}
-        <button type='button' class='btn btn-secondary' on:click={() => import('@/modules/debug/pickerBench.js').then(m => m.openBench())}>Open bench</button>
+        <button type='button' class='btn btn-secondary' on:click={() => openPickerBench?.()}>Open bench</button>
       {/if}
     </div>
   </SettingCard>
