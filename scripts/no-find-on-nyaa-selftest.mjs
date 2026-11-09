@@ -1,4 +1,4 @@
-// "Find on Nyaa" was deleted with the app's own search (b175a7ad, a59afa8f): no text under common/ may send the user there. The
+// "Find on Nyaa" was deleted with the app's own search: no text under common/ may send the user there. The
 // AutoGrab hints (seasonal/grab/reasons.js, shown in toasts, the debug panel and the ledger hover) name steps that exist instead:
 // the "Other names" and "Episode numbering" fields under Fix the search → Edit details.
 // Run: node --experimental-default-type=module scripts/no-find-on-nyaa-selftest.mjs

@@ -1,6 +1,6 @@
-// The app's fetch wrapper (common/modules/networking.js) keeps the caller's own abort signal. It used to replace it with the offline
-// signal, so no caller's timeout ever fired: the release index's 8 s requests (the Mirrors lookup waited 54 s for a 404 in
-// rss-restore's live shot 75, 2026-11-05), its existence check and /rank's 70 s cap.
+// The app's fetch wrapper (common/modules/networking.js) keeps the caller's own abort signal. Replacing it with the offline
+// signal would stop every caller's timeout from firing: the release index's 8 s requests (the Mirrors lookup once waited 54 s
+// for a 404), its existence check and /rank's 70 s cap.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/fetch-timeout-selftest.mjs
 import assert from 'node:assert/strict'
 

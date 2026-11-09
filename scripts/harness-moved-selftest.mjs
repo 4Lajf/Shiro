@@ -1,4 +1,4 @@
-// R12 guard (owner, relayed 2026-11-03: "The entire thing should be moved to the API and removed from Shiru entirely"; "Straight
+// Guard (owner, relayed 2026-11-03: "The entire thing should be moved to the API and removed from Shiru entirely"; "Straight
 // to the switch … No second place ever runs it"). The benchmark harness lives in the release index repo now (anime-release-index:
 // src/shiru, tools/daytona, docs/harness.md). This fails if a harness file or script comes back here; once the app switch has
 // removed the finder (cascadeSearch.js gone), it also fails if a finder/judge module comes back or is imported.

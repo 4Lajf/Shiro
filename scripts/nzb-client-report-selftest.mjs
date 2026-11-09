@@ -1,5 +1,5 @@
 /**
- * Self-test for the download-client report (spec audit I4, 2026-11-01): an indexer's NZB handed to SABnzbd / NZBGet is reported
+ * Self-test for the download-client report: an indexer's NZB handed to SABnzbd / NZBGet is reported
  * back to the indexer once the client's history says how it ended, as the built-in downloader's result is (usenetIndexers.js
  * `reportIndexerDownload`). The client's history is read by electron/src/main/seasonal/nzbClientHistory.js.
  *

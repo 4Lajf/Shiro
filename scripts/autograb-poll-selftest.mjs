@@ -1,5 +1,5 @@
 /**
- * One AutoGrab poll end to end (client.js `checkNow` / `grabShow`) on the index server (port audit G1; owner 2026-11-03 "Finder only
+ * One AutoGrab poll end to end (client.js `checkNow` / `grabShow`) on the index server (owner 2026-11-03 "Finder only
  * in the API"): the app searches, picks and walks nothing itself.
  *
  * - The served answer is taken as served when this viewer's settings pick as the unattended profile does; nothing else is asked.
@@ -84,7 +84,7 @@ const json = (status, body, headers = {}) => new Response(JSON.stringify(body), 
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
   index.requests++
-  // The server's Nyaa check of a release (port audit G3): `index.existence` per hash; unset: the index does not serve it (404).
+  // The server's Nyaa check of a release: `index.existence` per hash; unset: the index does not serve it (404).
   const exists = /^\/releases\/([a-f0-9]{40})\/existence$/.exec(path)
   if (exists) {
     index.existenceAsked.push(exists[1])
@@ -96,7 +96,7 @@ const indexFetch = async (url, init = {}) => {
   if (path === '/rank' && init.method === 'POST') {
     const asked = JSON.parse(String(init.body))
     index.asked.push(asked)
-    // A function answers by the request (port audit 9 G1/G3: by the viewer's `prefs.usenet.enabled`).
+    // A function answers by the request (by the viewer's `prefs.usenet.enabled`).
     const r = (typeof index.rank === 'function' ? index.rank(asked) : index.rank) || { status: 503, body: { error: 'refused' } }
     return json(r.status, r.body, r.headers || {})
   }
@@ -250,7 +250,7 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
 })
 
 await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable` (asked again next poll), no search of the app\'s own', async () => {
-  // Busy (429 / 504, port audit 8 N6) is its own plain reason, "Release list busy, retrying next check"; not "unavailable".
+  // Busy (429 / 504) is its own plain reason, "Release list busy, retrying next check"; not "unavailable".
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
   for (const [rank, reason] of [[{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, 'index_unavailable'],
     [{ status: 504, body: { error: 'cap', retryAfterSeconds: 30 } }, 'index_busy'], [{ status: 429, body: {}, headers: { 'retry-after': '20' } }, 'index_busy'],
@@ -450,7 +450,7 @@ await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11
   }
 })
 
-// —— Port audit 9: Usenet answers and the viewer's Usenet state (G1, G3), the NZB's source on Nyaa (G2), the loading 503 (G7) ——
+// —— Usenet answers and the viewer's Usenet state, the NZB's source on Nyaa, the loading 503 ——
 const HASH_S = hex('5')
 const NZB_NAME = '[Group] Boundary Show - 01 (1080p) [NZB]'
 const NZB_FILES = ['[Group] Boundary Show - 01 (1080p).mkv']
@@ -554,7 +554,7 @@ await ok('G3: an ameNZB post for a viewer with no ameNZB key: asked again with U
 
 // Owner 2026-11-06: "Usenet should still answer but the app failing every check is a bug becuase that cant be downloaded without creds and
 // app should know about it but it should not impede the display of such media". The server lists the Usenet post for every viewer and
-// holds it back from a Usenet-off viewer's pick (`pick.usenetHeld`, index pipeline.mjs): a torrent is taken when there is one; with none,
+// holds it back from a Usenet-off viewer's pick (`pick.usenetHeld`, the server's src/live/pipeline.mjs): a torrent is taken when there is one; with none,
 // the plain reason is recorded (never the walk's), transient, and the post stays in the Usenet section.
 await ok('a Usenet post held back from the pick: the torrent is taken when there is one; with none, "only on Usenet" or "needs your key" is recorded', async () => {
   const listed = (pick, indexer, id) => ({ status: 200, body: rankBody(pick, { usenet: [nzbSection(indexer, id)], raw: [nzbSection(indexer, id)] }) })
@@ -576,7 +576,7 @@ await ok('a Usenet post held back from the pick: the torrent is taken when there
   await poll()
   assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
   clearGroup(TARGET.anilistId)
-  // An ameNZB post for a viewer with Usenet set up and no ameNZB key: asked again with Usenet off (G3), held there: "needs your key".
+  // An ameNZB post for a viewer with Usenet set up and no ameNZB key: asked again with Usenet off, held there: "needs your key".
   await withUsenet({ amenzbApiKey: '' }, async () => {
     freshPoll({ answer: servedNzb('amenzb', 'post-42'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? listed(nothing, 'amenzb', 'post-42') : nzbPick('amenzb', 'post-42')) })
     index.releases = [...RELEASES, nzbRow('amenzb', 'post-42')]

@@ -1,4 +1,4 @@
-// The app ranks no release itself (port audit G1/G2; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in
+// The app ranks no release itself (owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in
 // the API", "No backwards compatibility"): the torrent modal lists POST /rank's sections and AutoGrab takes the served answer or
 // /rank's pick. A grep over imports, static and dynamic:
 //   modal     the modal's files and the modules that build its list and cards (MODAL_PATH, followed from the components through
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COMMON = join(root, 'common')
-/** The finder and ranking modules phase 2 deletes; nothing on these paths may load them. */
+/** The finder and ranking modules; nothing on these paths may load them. */
 const FORBIDDEN = ['modalList.js', 'rankCandidates.js', 'sortEngine.js', 'modalJudge.js', 'modalSearch.js', 'torrentSearch.js', 'pick.js', 'verifiedSelection.js', 'candidatePool.js']
 const MODAL = ['common/modals/torrent/TorrentModal.svelte', 'common/modals/torrent/components/TorrentResults.svelte', 'common/modals/torrent/components/TorrentCard.svelte',
   'common/modules/extensions/handler.js']

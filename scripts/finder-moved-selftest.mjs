@@ -1,5 +1,5 @@
 /**
- * The finder stays out of the app (port audit 6 G6; owner 2026-11-03 "Finder only in the API: the whole finder moves to the API and is
+ * The finder stays out of the app (owner 2026-11-03 "Finder only in the API: the whole finder moves to the API and is
  * deleted from Shiru"; 2026-11-03 "No backwards compatibility"). scripts/finder-moved.json lists the finder, judge and ranking modules
  * deleted from Shiru and the functions that were their entry points. Over every source file in common/, electron/src, client/ and
  * web/src (node_modules and build output aside) this fails when:

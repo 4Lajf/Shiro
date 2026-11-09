@@ -187,9 +187,9 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 }
 
 // 4b. One layout (owner 2026-11-03: no backwards compatibility): an episode is read from /anime/anilist/{id}/{ep}.json only, never a
-// bucket or the whole-show file. The
-// server answers POST /requests itself: 200 { episode } is kept at once; 202 { retryAfterSeconds, poll, queue } re-reads `poll` once
-// after the wait (5-300 s) and keeps the queue for the screen; 503 is not asked again before its retry-after.
+// bucket or the whole-show file. The server answers POST /requests itself: 200 { episode } is kept at once; 202 { retryAfterSeconds,
+// poll, queue } re-reads `poll` once after the wait (5-300 s) and keeps the queue for the screen; 503 is not asked again before
+// its retry-after.
 {
   const T5 = { anilistId: 2118, nextEpisode: 5 }
   // 200: the answer itself.
@@ -248,7 +248,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   now += 31 * 60 * 1000
   await client3.prefetch(T5); await settle()
   assert.equal(posts(), 2, 'after it: asked again')
-  // 503 "the served build is loading" (index vps-server.mjs BUILD_LOADING, retry-after 30; port audit 9 G7): asked again after ~30 s,
+  // 503 "the served build is loading" (index vps-server.mjs BUILD_LOADING, retry-after 30): asked again after ~30 s,
   // not after the usual 10-minute gap or the guard's hour.
   {
     let at = Date.parse('2026-11-06T00:00:00Z')
@@ -275,7 +275,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(client4.status(T), 'outage')
 }
 
-// 5. Existence is the server's (port audit 6 G3): the app checks no listing itself, and its main process has no channel for it.
+// 5. Existence is the server's: the app checks no listing itself, and its main process has no channel for it.
 {
   const ipc = readFileSync(new URL('../electron/src/main/seasonal/ipc.js', import.meta.url), 'utf8')
   for (const channel of ['nyaaExists', 'toshoHashRecord', 'toshoFind', 'toshoMirrors']) assert.doesNotMatch(ipc, new RegExp(`seasonal:${channel}`), `no ${channel} channel`)
@@ -342,7 +342,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.ok(!idx.calls.some((c) => /\/seeders$/.test(new URL(c.url).pathname)), 'no seeder count shared')
 }
 
-// 8. Release search only (owner 2026-11-04 15:45): episode titles are the app's own (titles-restore A13), so the client offers no
+// 8. Release search only (owner 2026-11-04 15:45): episode titles are the app's own, so the client offers no
 // titles read of the id file.
 {
   const client = createReleaseIndexClient({ base: 'http://index.test', fetch: fakeIndex({}).fetch, schedule: () => {} })
