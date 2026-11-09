@@ -1145,7 +1145,7 @@
   }
 
   let currentSkippable = null
-  $: currentSkippable && $settings.playerAutoSkip && skip()
+  $: currentSkippable && $settings.playerSkip && skip()
   function checkSkippableChapters () {
     const current = findChapter(currentTime)
     if (current) {
