@@ -1,5 +1,5 @@
 /**
- * The info page's videos (owner 2026-11-03: official streams are "reserved for the anime info page, the same thing with trailers (on
+ * The info page's videos (owner: official streams are "reserved for the anime info page, the same thing with trailers (on
  * anilist the trailer can be like the entire thing itself like in case of music videos) - combine them with trailers from MAL and let
  * users switch between them"): AniList's trailer, MyAnimeList's promotional videos (read from MAL itself, not Jikan), and AniList's
  * STREAMING links. Pure: the page fetch is the main process's (`common:malTrailers`, one read per opened info page).
@@ -53,7 +53,7 @@ export function youtubeIdOf (url) {
 const MUSIC_TYPE = /[\s:\-–([]*\b(OP|ED|[Oo]pening|[Ee]nding|OPENING|ENDING)(?:\s+(?:[Tt]heme|[Ss]ong|[Mm]ovie|[Aa]nimation))?(?:\s*(\d{1,2}))?\b[\s)\]]*/
 
 /**
- * A music entry's menu label (owner 2026-11-05): its title, led by "OP"/"ED" (and the number) when the title says which it is; the
+ * A music entry's menu label: its title, led by "OP"/"ED" (and the number) when the title says which it is; the
  * marker is not repeated inside the title.
  * @param {string} title
  */
@@ -73,7 +73,7 @@ const startKey = (node) => {
 }
 
 /**
- * The show's related MUSIC entries (its openings, endings and music videos) as videos (owner 2026-11-05: "music is actually on the
+ * The show's related MUSIC entries (its openings, endings and music videos) as videos (owner: "music is actually on the
  * anime page in the trailers section"). AniList keeps a music entry's video as that entry's own `trailer`, so a related MUSIC entry
  * with a YouTube trailer is one video, in release order; one with no YouTube trailer has nothing to play and is left out. These are
  * videos only: a MUSIC entry is never a release-search target (`episodePickerChoices`, AutoGrab's queue and the searches skip it).

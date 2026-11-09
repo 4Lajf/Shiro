@@ -1,11 +1,10 @@
 /**
- * TVmaze's episode titles for an AniList entry (the app's own fetch, no index needed). Measured on 601 episodes
- * (.local/episode-title-sources-2026-11-04.md): 471 titled, 322 exact, 2 with another episode's title; the fastest source for airing
+ * TVmaze's episode titles for an AniList entry (the app's own fetch, no index needed). Measured on 601 episodes:
+ * 471 titled, 322 exact, 2 with another episode's title; the fastest source for airing
  * shows (15 of the 20 most popular airing shows' latest episode titled, ani.zip 12). TVmaze data is CC BY-SA 4.0: a surface that
  * shows one of its titles names it (`TVMAZE_CREDIT`).
  *
  * Two requests per show, cached: the show by ani.zip's TVDB id (else its IMDb id), then its episode list. Never one per episode.
- * Same mapping as the index's port (anime-release-index src/live/episode-titles.mjs `mapTvmazeEpisodes`).
  */
 export const TVMAZE_API = 'https://api.tvmaze.com'
 export const TVMAZE_CREDIT = 'Episode titles from TVmaze (tvmaze.com), CC BY-SA 4.0'

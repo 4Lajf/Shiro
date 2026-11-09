@@ -1,7 +1,7 @@
 // A bit depth (`10-bit`, `10bit`, `8 bit`) after the tags is no episode number: `[mal lu zen] ODDTAXI - 01 v2 [720p] 10-bit.mkv` read as
 // episode 10, because episodesFromFileName's bare scan takes the last free number. The app narrows a pack's files with this reading
-// (torrentDelivery.js, nzbManifest.js), so a hand-queued or modal release named like that selected episode 10's file. Ported from the
-// release index's batch-5 copy (anime-release-index 2110482, its test/bit-depth-episode.test.mjs: these cases).
+// (torrentDelivery.js, nzbManifest.js), so a hand-queued or modal release named like that selected episode 10's file. The cases are
+// ported from the release index's test/bit-depth-episode.test.mjs.
 // Run: node --experimental-default-type=module common/modules/anime/episodeFromName.selftest.mjs
 import assert from 'node:assert/strict'
 import { episodesFromFileName } from './episodeFromName.js'
@@ -17,7 +17,7 @@ const cases = [
   ['Show - 10.mkv', [10]],
   ['Show - 10 v2.mkv', [10]],
   ['Show - 12 [1080p].mkv', [12]],
-  // A codec's number is no episode, but episodes 264 and 265 of a long series are (the old token list refused every 264/265).
+  // A codec's number is no episode, but episodes 264 and 265 of a long series are.
   ['Show 1080p H.264.mkv', []],
   ['Show 1080p x 265.mkv', []],
   ['Show - 05 (BD 1080p H.265).mkv', [5]],

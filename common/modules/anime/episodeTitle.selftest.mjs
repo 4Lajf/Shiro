@@ -34,8 +34,8 @@ assert.equal(episodeTitle({ media, episode: 4, mal: [] }), null, 'an empty row')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Arashi' } }, episode: 4, mal: { title: 'The Storm' } }), 'The Storm', 'English from MyAnimeList beats romanised ani.zip')
 assert.equal(episodeTitle({ media, episode: 1, mal: { title: 'MAL Arrival' } }), 'Arrival', 'AniList before MyAnimeList')
 
-// Source order (owner 2026-11-04 ~15:45, the app fetches its own titles; measured order): ani.zip, TVmaze, AniList's streaming
-// title, MyAnimeList. No index server title (it serves release search only; R33 port audit A13): an `index` passed in is not read.
+// Source order (the app fetches its own titles; measured order): ani.zip, TVmaze, AniList's streaming
+// title, MyAnimeList. No index server title (it serves release search only): an `index` passed in is not read.
 assert.equal(episodeTitle({ row: { title: { en: 'Arrival (ani.zip)' } }, tvmaze: 'Arrival (TVmaze)', media, episode: 1 }), 'Arrival (ani.zip)')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Touchaku' } }, tvmaze: 'Arrival (TVmaze)', media, episode: 1 }), 'Arrival (TVmaze)', 'TVmaze English beats romanised ani.zip')
 assert.equal(episodeTitle({ row: { title: { 'x-jat': 'Touchaku', en: 'Episode 1' } }, tvmaze: 'Arrival (TVmaze)', media, episode: 1 }), 'Arrival (TVmaze)', 'TVmaze before AniList')
@@ -120,8 +120,8 @@ assert.equal(episodeTitle(), null)
   assert.equal(aniListEpisodeRows(plain, null), null)
 }
 
-// Owner 2026-11-04 ~15:45: the app fetches its own titles, filler/recap marks and episode count (the index server only for release
-// search). Each surface reads the app's sources; nothing per episode beyond MyAnimeList's pages (one per 100 episodes, cached).
+// The app fetches its own titles, filler/recap marks and episode count (the index server is for release
+// search only). Each surface reads the app's sources; nothing per episode beyond MyAnimeList's pages (one per 100 episodes, cached).
 {
   const { readFileSync } = await import('node:fs')
   const { join, dirname } = await import('node:path')
@@ -143,7 +143,7 @@ assert.equal(episodeTitle(), null)
     assert.match(text, /withTvmazeTitles\(/, rel)
     assert.match(text, /\brow: (?:rows\?\.\[|epRows\?\.\[|\{ title: newTitle \})/, `${rel}: passes ani.zip's row`)
   }
-  // No surface reads the index server's per-show id file for titles (R33 port audit A13: up to 4.5 MB against the server's read
+  // No surface reads the index server's per-show id file for titles (up to 4.5 MB against the server's read
   // limit, for titles it no longer serves): the module is gone and nothing outside the index client names its title reads.
   const { existsSync, readdirSync, statSync } = await import('node:fs')
   assert.ok(!existsSync(join(commonDir, 'modules/anime/servedEpisodeTitles.js')), 'servedEpisodeTitles.js is gone')

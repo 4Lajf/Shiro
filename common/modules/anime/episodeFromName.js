@@ -373,14 +373,12 @@ export function episodesFromFileName (name, opts = {}) {
     }
   }
 
-  // Drop the extension and every bracketed tag before looking for a bare number, so
-  // `[1080p]` / `(BD 10bit)` cannot supply one.
+  // Drop the extension and every bracketed tag before looking for a bare number, so `[1080p]` / `(BD 10bit)`
+  // cannot supply one.
   //
-  // A trailing `.EP3` / `.EP03` is shaped exactly like an extension, so a torrent named
-  // `Show.Name.EP3` — no container suffix, nothing after the episode — had its episode
-  // eaten here and reached the `EP` pass below as a bare `Show.Name`. Anything followed by
-  // a real extension (`Show.Name.EP3.mkv`) was never affected, which is what made this look
-  // like a delimiter problem rather than an over-eager strip.
+  // A trailing `.EP3` / `.EP03` is shaped like an extension, so a torrent named `Show.Name.EP3` (no container
+  // suffix, nothing after the episode) had its episode eaten here and reached the `EP` pass below as a bare
+  // `Show.Name`. With a real extension (`Show.Name.EP3.mkv`) it was never affected.
   const stem = base
     .replace(/\.(?!EP\d{1,3}$)[a-z0-9]{2,4}$/i, '')
     .replace(/\[[^\]]*\]/g, ' ')
@@ -409,10 +407,9 @@ export function episodesFromFileName (name, opts = {}) {
     if (Number.isFinite(n) && n > 0) return [n]
   }
 
-  // A `v2` / `v3` revision suffix binds straight onto the episode number (`- 001v2 [BD]`),
-  // and the delimiter the scan wants is on the far side of it. Whole BD packs are released
-  // that way — every early file in the `[sam] Hunter x Hunter (2011)` season pack is
-  // `NNNv2` — and each one parsed as no episode at all, so the pack matched the show,
+  // A `v2` / `v3` revision suffix binds straight onto the episode number (`- 001v2 [BD]`), and the delimiter the
+  // scan wants is on the far side of it. Whole BD packs are named that way (every early file in the
+  // `[sam] Hunter x Hunter (2011)` pack is `NNNv2`); each parsed as no episode, so the pack matched the show,
   // selected nothing, and fell back to downloading all 28 files to watch one.
   // Only `v` + digit is allowed through; `1080p` and `x264` must stay unparsed.
   let found = null

@@ -1,4 +1,4 @@
-// Music videos on the info page (owner 2026-11-05: "music is actually on the anime page in the trailers section at least thats how
+// Music videos on the info page (owner: "music is actually on the anime page in the trailers section at least thats how
 // anilist shows it"): a show's related MUSIC entries with a YouTube trailer are videos in the info page's switcher (showVideos.js
 // `musicVideos`), labelled by the entry's title, and they stay out of release search.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/anime/musicVideos.selftest.mjs
@@ -11,7 +11,7 @@ import { episodePickerChoices } from '../torrentEpisodes.js'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 // AniList asks for the relations' trailers: a MUSIC entry's video is its own `trailer` (Oshi no Ko 150672 -> "Idol" 164117,
-// relationType CHARACTER, trailer { id: 'ZRtdQ81jPUQ', site: 'youtube' }, read from AniList 2026-11-05).
+// relationType CHARACTER, trailer { id: 'ZRtdQ81jPUQ', site: 'youtube' }).
 const relationsBlock = queryObjects.slice(queryObjects.indexOf('relations {'))
 assert.match(relationsBlock, /node\s*\{[\s\S]*trailer\s*\{\s*id,\s*site\s*\}/, 'the relations selection asks for each node\'s trailer')
 

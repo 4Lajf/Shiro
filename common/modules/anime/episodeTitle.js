@@ -2,14 +2,14 @@
  * An episode's display title, one source for every surface that shows one (Seasonal posters, the details episode list,
  * the Library panel, episode cards, the player).
  *
- * The app fetches its titles itself (owner 2026-11-04 ~15:45: the app relies on the index server only for episode release search).
- * Sources, in order, picked by the measurement on 601 episodes (.local/episode-title-sources-2026-11-04.md) and request cost:
- *   1. ani.zip's episode row (TVDB / AniDB titles; 541 titled, 387 exact, 0 wrong), keyed as AniList numbers the entry
+ * The app fetches its titles itself (owner: the app relies on the index server only for episode release search).
+ * Sources, in order, picked by a measurement on 601 episodes (titled / exact / wrong) and by request cost:
+ *   1. ani.zip's episode row (TVDB / AniDB titles; 541 / 387 / 0), keyed as AniList numbers the entry
  *      (`aniListKeyedMappings`); the per-show ani.zip request the app makes anyway (numbering, images, air dates).
- *   2. TVmaze (`tvmazeTitles.js`; 471 / 322 / 2 wrong, the fastest for airing shows), two requests per show, cached.
- *   3. AniList's own streaming episodes (`Episode 5 - Title`; 255 / 164 / 13 wrong), part of the media the app holds.
+ *   2. TVmaze (`tvmazeTitles.js`; 471 / 322 / 2, the fastest for airing shows), two requests per show, cached.
+ *   3. AniList's own streaming episodes (`Episode 5 - Title`; 255 / 164 / 13), part of the media the app holds.
  *   4. MyAnimeList's row where the filler/recap fetch already holds it (no request of its own).
- * No title is read from the index server: it serves release search only, and no titles (R33 port audit A13).
+ * No title is read from the index server: it serves release search only.
  * English first across the sources, then romanised, then native. A placeholder (`Episode 5`, `TBA`) is no title: the
  * surface shows nothing.
  */
@@ -29,7 +29,7 @@ const STREAMING_TITLE = /^Episode\s+(\d+(?:\.\d+)?)\s*[-–:]\s*(.+)$/i
  */
 export function usableEpisodeTitle (text) {
   if (typeof text !== 'string') return null
-  // A dangling separator ("Episode 3 - " once its title is dropped, coordinator ruling 2026-11-04) is never shown.
+  // A dangling separator ("Episode 3 - " once its title is dropped) is never shown.
   const title = text.replace(/\s+/g, ' ').trim().replace(/\s*[-–:|]+$/, '').trim()
   if (!title || PLACEHOLDER_TITLE.test(title) || UNKNOWN_TITLE.test(title)) return null
   return title

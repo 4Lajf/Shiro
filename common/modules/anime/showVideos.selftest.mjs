@@ -1,10 +1,10 @@
-// The info page's videos (showVideos.js, owner 2026-11-03): MAL's trailers read from its own page, and one switcher over AniList's
+// The info page's videos (showVideos.js): MAL's trailers read from its own page, and one switcher over AniList's
 // trailer, MAL's trailers and the official streams.
 // Run: node --experimental-default-type=module common/modules/anime/showVideos.selftest.mjs
 import assert from 'node:assert/strict'
 import { parseMalTrailers, showVideoSources, youtubeIdOf } from './showVideos.js'
 
-// The shape of MAL's /anime/{id}/_/video page (Sousou no Frieren, 2026-11-04), trimmed: the Trailers block, then another block.
+// The shape of MAL's /anime/{id}/_/video page (Sousou no Frieren), trimmed: the Trailers block, then another block.
 const unit = (id, title) => `<div class="video-list-outer po-r pv"><a class="iframe js-fancybox-video video-list di-ib po-r" href="https://www.youtube-nocookie.com/embed/${id}?enablejsapi=1&wmode=opaque&autoplay=1"><img class="thumbs lazyload" data-title="${title}"><div class="info-container"><span class="title">${title}</span></div><span class="btn-play">play</span></a></div>`
 const page = `<div class="video-block episode-video"><a href="https://www.youtube.com/embed/AAAAAAAAAAA"><span class="title">Episode 1</span></a></div>
 <div class="video-block promotional-video mt16"><h2 class="h2_overwrite">Trailers</h2><section>${unit('ZEkwCGJ3o7M', 'PV 5')}${unit('aEOyEtArBI8', 'PV&#x20;4')}${unit('ZEkwCGJ3o7M', 'PV 5')}</section></div>
