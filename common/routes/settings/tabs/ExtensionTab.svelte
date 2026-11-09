@@ -381,8 +381,8 @@
     </div>
   </div>
 {:else}
-  <div class='alert bg-warning border-warning-dim text-warning-very-dim wm-1200 p-10 pl-15 mb-5 d-flex'>
-    <TriangleAlert size='1.8rem' />
+  <div class='alert bg-dark-light border-0 text-muted wm-1200 p-10 pl-15 mb-10 d-flex align-items-center'>
+    <TriangleAlert size='1.8rem' class='flex-shrink-0' style='color: var(--warning-color)' />
     <span class='ml-10'>Only add extensions from people you trust.</span>
   </div>
   {#if failedSource}

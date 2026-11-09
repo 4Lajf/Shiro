@@ -233,7 +233,7 @@
   </SettingCard>
 
   <SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times.">
-    <div class="d-flex align-items-center flex-wrap quiet-row">
+    <div class="d-flex align-items-center justify-content-end flex-wrap quiet-row">
       <div class="custom-switch fit-content">
         <input
           type="checkbox"
@@ -466,10 +466,10 @@
         placeholder="Trusted groups, e.g. ASW, Judas"
         on:change={(e) => setTrustedGroups(e.currentTarget.value)}
       />
-      <div class="d-flex align-items-center fields">
-        <label class="mb-0 text-nowrap" for="seasonal-allow-untrusted">Untrusted Downloads</label>
+      <div class="field">
+        <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads</label>
         <select
-          class="form-control bg-dark w-160 mw-full text-truncate ml-auto"
+          class="form-control bg-dark w-full text-truncate"
           id="seasonal-allow-untrusted"
           value={settings.seasonal.allowUntrustedDownloads ? 'allow' : settings.seasonal.untrustedDownloads === 'never' ? 'never' : 'last'}
           on:change={(e) => {

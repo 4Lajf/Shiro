@@ -244,7 +244,7 @@
 
 {#if COMMON.getPlatformInfo().development}
   <SettingCard title='Release Picker Bench' description='Opens the search modal for twenty test shows, one at a time; Alt+← / Alt+→ switch between them and the bar shows the expected pick (some should come back empty).'>
-    <div class='d-flex align-items-center' style='gap: 10px'>
+    <div class='d-flex align-items-center justify-content-end' style='gap: 10px'>
       <div class='custom-switch fit-content'>
         <input type='checkbox' id='debug-picker-bench' bind:checked={settings.debugPickerBench} />
         <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>

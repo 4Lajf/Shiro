@@ -100,7 +100,7 @@
         }}><Trash2 size='1.8rem' /></button>
       </div>
     {/each}
-    <button type='button' class='btn btn-primary align-self-start add-folder' use:click={() => {
+    <button type='button' class='btn btn-primary' use:click={() => {
       COMMON.pickFolder('Select library folder').then(({ path, cancelled = false }) => {
         if (cancelled || !path) return
         const next = [...(settings.libraryFolders || [])]
@@ -233,11 +233,3 @@
   {/if}
 {/if}
 
-<style>
-  /* Beside the text on wide windows, Add Folder lines up with the other controls on the right. */
-  @media (min-width: 769px) {
-    .add-folder {
-      margin-left: auto;
-    }
-  }
-</style>

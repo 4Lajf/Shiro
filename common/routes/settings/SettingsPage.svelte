@@ -195,6 +195,28 @@
   .pb-100 {
     padding-bottom: 10rem;
   }
+  /* Buttons in Settings use the app's quiet fill (the Library panel's and Fix the search's look), not solid blue or red blocks
+     (owner 2026-11-09: "irregular blinding buttons"). A destructive action keeps soft red text instead of a red block. */
+  .page :global(.btn.btn-primary),
+  .page :global(.btn.btn-danger),
+  .page :global(.btn.btn-secondary) {
+    background-color: hsla(var(--white-color-hsl), 0.07) !important;
+    border-color: transparent !important;
+    color: var(--dm-base-text-color) !important;
+    box-shadow: none !important;
+  }
+  .page :global(.btn.btn-danger) {
+    color: hsl(0, 75%, 78%) !important;
+  }
+  .page :global(.btn.btn-primary:not(:disabled):hover),
+  .page :global(.btn.btn-secondary:not(:disabled):hover) {
+    background-color: hsla(var(--white-color-hsl), 0.12) !important;
+    color: var(--white-color) !important;
+  }
+  .page :global(.btn.btn-danger:not(:disabled):hover) {
+    background-color: hsla(var(--white-color-hsl), 0.12) !important;
+    color: hsl(0, 85%, 82%) !important;
+  }
   /* Every tab's section headings get the same room above them. */
   .page :global(h4:not(:first-child)) {
     margin-top: 3rem;
