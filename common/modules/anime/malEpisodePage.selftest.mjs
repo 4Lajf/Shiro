@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseMalEpisodePage, malAiredDate, malPageThenJikan, isEpisodePage } from './malEpisodePage.js'
+import { parseMalEpisodePage, malAiredDate, malPageThenJikan, isEpisodePage, heldWhileBlocked } from './malEpisodePage.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const commonDir = join(here, '..', '..')
@@ -81,6 +81,37 @@ function harness (directAnswer = parsed) {
   assert.equal(await malPageThenJikan({ id: 20, page: 1 }, h.jikan(), { ...h.deps, direct: null }), jikanPage)
   assert.equal(h.calls.direct, 0)
 }
+{
+  // MyAnimeList refuses this address: the reads stop until the hold ends, then start again.
+  let clock = 1000
+  const asked = []
+  let queued = 0
+  let answer = { blockedUntil: 5000 }
+  const read = heldWhileBlocked(async (id, page) => { asked.push(`${id}:${page}`); return answer }, (job) => { queued++; return job() }, () => clock)
+  assert.equal(await read(20, 1), null, 'a refusal reads as no page, so Jikan is asked')
+  assert.equal(await read(20, 2), null)
+  assert.equal(await read(21, 1), null)
+  assert.deepEqual(asked, ['20:1'], 'nothing is asked during the hold')
+  assert.equal(queued, 1, 'and nothing waits in the queue')
+  clock = 5000
+  answer = parsed
+  assert.equal(await read(20, 2), parsed, 'asked again once the hold has passed')
+  assert.deepEqual(asked, ['20:1', '20:2'])
+}
+{
+  // Reads already waiting in the queue when the refusal arrives are not sent.
+  let clock = 0
+  const asked = []
+  const jobs = []
+  const read = heldWhileBlocked(async (id) => { asked.push(id); return { blockedUntil: 9000 } }, (job) => new Promise((resolve) => jobs.push(() => resolve(job()))), () => clock)
+  const first = read(1, 1)
+  const second = read(2, 1)
+  jobs[0]()
+  assert.equal(await first, null)
+  jobs[1]()
+  assert.equal(await second, null)
+  assert.deepEqual(asked, [1])
+}
 
 // Wiring: one call in episodes.js around the Jikan request; the page is read by the main process like the trailers.
 {
@@ -98,6 +129,7 @@ function harness (directAnswer = parsed) {
   assert.match(main, /ipcMain\.handle\('common:malEpisodes'/)
   assert.match(main, /myanimelist\.net\/anime\/\$\{id\}\/_\/episode\?offset=/)
   assert.match(main, /parseMalEpisodePage\(await res\.text\(\), n\)/)
+  assert.match(main, /signal: AbortSignal\.timeout\(10_000\)/, 'a page read that hangs is given up')
 }
 
 console.log('malEpisodePage.selftest: ok')
