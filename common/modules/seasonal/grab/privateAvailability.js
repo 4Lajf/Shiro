@@ -145,8 +145,8 @@ export function privatelyAvailableText (list) {
 }
 
 /**
- * The note shown whenever a grab carries private copies, whatever else happened to it (owner
- * F5: "keep information that they ARE in fact available"): "Also on bakabt.me (private)", or
+ * The note shown whenever a grab carries private copies, whatever else happened to it (owner:
+ * "keep information that they ARE in fact available"): "Also on bakabt.me (private)", or
  * '' for an empty list. `privatelyAvailableText` stays the wording for the one case where the
  * private copy is all there is.
  * @param {any} list

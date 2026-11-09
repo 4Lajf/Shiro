@@ -123,7 +123,7 @@ const REASONS = {
       'Or adjust Quiet hours in Settings → Seasonal.'
     ]
   },
-  // The pool was empty: the release index listed nothing for the episode, its fallback found nothing, and no installed
+  // The pool was empty: the release index listed nothing for the episode and no installed
   // extension had a row. Not a Nyaa answer any more, so the words name no source.
   no_result: {
     label: 'No release found',
@@ -202,8 +202,8 @@ const REASONS = {
       'If you are a member of that tracker, you can download it there yourself.'
     ]
   },
-  // Verified delivery stopped because nyaa could not confirm the chosen torrent still exists
-  // (see nyaaExistence.js). Nothing was downloaded; the next poll retries.
+  // Verified delivery stopped because nyaa could not confirm the chosen torrent still exists.
+  // Nothing was downloaded; the next poll retries.
   nyaa_existence_unconfirmed: {
     label: 'Waiting to confirm the release on Nyaa',
     summary: 'Nyaa could not be reached to confirm the best release still exists, so nothing was downloaded yet.',
@@ -212,7 +212,7 @@ const REASONS = {
       'If Nyaa is down for a while, open the search modal and start a release yourself.'
     ]
   },
-  // A nyaa search failed after its retries with backoff (nyaaRetry.js), so the pool was missing
+  // A nyaa search failed after its retries with backoff, so the pool was missing
   // nyaa's answer and nothing was picked from the rest (the release index's Nyaa health check).
   // Transient: the next poll searches again.
   nyaa_unavailable: {
@@ -233,7 +233,7 @@ const REASONS = {
       'If it stays unavailable, open the search modal later and start a release yourself.'
     ]
   },
-  // The server picked a Usenet copy it does not name in a way the app can download (port audit 8 N1). Never swapped for a torrent;
+  // The server picked a Usenet copy it does not name in a way the app can download. Never swapped for a torrent;
   // transient: the next check asks again.
   usenet_unnamed: {
     label: 'Usenet copy not ready, retrying next check',
@@ -243,7 +243,7 @@ const REASONS = {
       'Or open the search modal and start a release yourself.'
     ]
   },
-  // The only copy Shiru could pick is on Usenet and this viewer cannot download Usenet (off, or no download client): port audit 9 G1.
+  // The only copy Shiru could pick is on Usenet and this viewer cannot download Usenet (off, or no download client).
   // AutoGrab asked for the best torrent instead and there was none. Transient: the next check asks again.
   usenet_not_ready: {
     label: 'Only on Usenet, which is not set up',
@@ -253,7 +253,7 @@ const REASONS = {
       'Otherwise AutoGrab checks again for a torrent on the next check.'
     ]
   },
-  // The only copy Shiru could pick is an ameNZB post and this viewer has no ameNZB key (port audit 9 G3; owner 2026-11-03: users
+  // The only copy Shiru could pick is an ameNZB post and this viewer has no ameNZB key (owner 2026-11-03: users
   // bring their own NZB keys). Transient: the next check asks again.
   usenet_key_missing: {
     label: 'Usenet copy needs your key',
@@ -263,7 +263,7 @@ const REASONS = {
       'Otherwise AutoGrab checks again for a torrent on the next check.'
     ]
   },
-  // The index server answered but was too busy to pick (POST /rank 429 / 504, port audit 8 N6): not an outage. Transient too.
+  // The index server answered but was too busy to pick (POST /rank 429 / 504): not an outage. Transient too.
   index_busy: {
     label: 'Release list busy, retrying next check',
     summary: "Shiru's release list was busy, so AutoGrab picked nothing this time.",
@@ -273,7 +273,7 @@ const REASONS = {
     ]
   },
   // The server's precomputed pick measured 0 seeders when the app checked its trackers just before downloading
-  // (servedPreflight.js, the session's live seeder check, R57). Nothing was taken; the
+  // (servedPreflight.js, the app's own live seeder check). Nothing was taken; the
   // next check asks again.
   release_no_seeders: {
     label: 'Waiting for seeders',

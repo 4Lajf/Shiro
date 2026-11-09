@@ -1,7 +1,7 @@
 /**
- * A viewer's preferences for the index server's `POST /rank` (port audit G1/G2; owner 2026-11-02 "App relies only on the index API",
+ * A viewer's preferences for the index server's `POST /rank` (owner 2026-11-02 "App relies only on the index API",
  * 2026-11-03 "Finder only in the API"): the app's own settings, mapped key by key as the server's `src/live/prefs.mjs` lists them
- * (index master), so the server ranks the modal's list and picks AutoGrab's release with the same settings the app used to rank with.
+ * (index master), so the server ranks the modal's list and picks AutoGrab's release with the viewer's own settings.
  *
  *   seasonal settings              -> pref
  *     resolution                      resolution            ('2160' | '1080' | '720' | '540' | '480' | '' = any)

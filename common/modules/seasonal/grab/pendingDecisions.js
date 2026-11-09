@@ -38,11 +38,10 @@ export function decisionKey (anilistId, episode) {
  *
  * `groupLadder` deliberately parks an episode while it waits for a group higher on the ladder,
  * and it already reports what it is waiting for and when the next rung opens. The banner is
- * for "this group is not coming", not "this group is late" — firing during the wait would ask
+ * for "this group is not coming", not "this group is late": firing during the wait would ask
  * the user to decide something the app is still working on, every poll, for every show.
  *
- * A hold with no stated end is not held forever: that read is what kept an episode whose group
- * never arrived off the banner for good. `heldForGroupDetail` states an end whenever the episode
+ * A hold with no stated end is not held forever. `heldForGroupDetail` states an end whenever the episode
  * has an airing clock; without one, the decision clock (`decisionClock`) decides.
  *
  * @param {import('./types.js').GrabEvent} ev

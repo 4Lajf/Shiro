@@ -2,7 +2,7 @@
  * "Possibly inaccurate": the words of the modal's section for releases that look like the target but that the index server cannot
  * prove (its walk's refusals for lack of proof, name-only answers, near-misses, stale rows). The server sorts rows into the section
  * (`POST /rank` `sections.possible`, a row's `possibleReason`); this is only the section's title, badges, chip colours and hover
- * words. Nothing here decides anything (port audit 6 G5: the walk and its records are the server's).
+ * words. Nothing here decides anything: the walk and its records are the server's.
  */
 
 export const POSSIBLY_INACCURATE_TITLE = 'Possibly inaccurate'
@@ -46,10 +46,9 @@ export function lastSeenDay (value, today = new Date()) {
 }
 
 /**
- * A stale row's hover words, from the index's `staleReason` (src/live/episode-answers.mjs staleReasonOf; stale audit 2026-11-06: every
- * stale row then read "not in the newest Shiru answer" while all were still listed). A reason the words do not know (an older row, a
- * build switch) keeps the older "Not seen since <day>". Same words and answers as the index's copy (anime-release-index
- * stale-label-on-8d7b1be cd8530f), written as one test per line for this repo's lint.
+ * A stale row's hover words, from the index's `staleReason` (src/live/episode-answers.mjs staleReasonOf). A reason the words do not
+ * know (an older row, a build switch) keeps the older "Not seen since <day>". Same words and answers as the index's copy
+ * (anime-release-index stale-label-on-8d7b1be cd8530f), written as one test per line for this repo's lint.
  * @param {string | null | undefined} staleReason @param {string | null | undefined} lastSeenAt @param {Date} [today]
  */
 export function staleWhy (staleReason, lastSeenAt, today = new Date()) {

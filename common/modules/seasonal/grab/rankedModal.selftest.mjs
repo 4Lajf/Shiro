@@ -1,4 +1,4 @@
-// The torrent modal's list from POST /rank (rankedModal.js, port audit G2): the server's sections in its order, one card object per
+// The torrent modal's list from POST /rank (rankedModal.js): the server's sections in its order, one card object per
 // row key, uncounted copies under their release, the autoplay row, "–"-able unknowns, hand checks on rows without a count, and the
 // modal's plain-words empty state for every status the client returns. Real answers: scripts/rank-stub.fixture.json.gz (index master
 // e2e96e4's own server, 2026-11-04).
@@ -88,7 +88,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.deepEqual(underTheirRelease([{ copyKey: 'x' }], []), [{ copyKey: 'x' }])
 }
 
-// 2. The viewer's own copies (the "Local (…)" rows, UI main 2026-11-04: nothing Shiru showed may go away in rank mode): a copy of a
+// 2. The viewer's own copies (the "Local (…)" rows: nothing Shiru showed may go away in rank mode): a copy of a
 // listed release marks the server's row local wherever it is listed; an unlisted copy leads Recommended; nothing else moves.
 {
   const local = (c, name = 'Completed', extra = {}) => ({ title: `[Grp] Show - 04 [${c}]`, hash: hex(c), link: `magnet:?xt=urn:btih:${hex(c)}`, seeders: 0, accuracy: 'high', source: { managed: true, name: `Local (${name})` }, ...extra })
@@ -144,8 +144,8 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   for (const m of Object.values(RANK_OUTAGE_MESSAGES)) assert.doesNotMatch(m, /\b(50[34]|HTTP|POST|rank|index|server)\b/i, 'plain words, no technical detail')
 }
 
-// 4. "Reset group" never moves or clears the open list (owner 2026-11-05: "never jump mid-action", R48; it overrules 2f34619e's
-//    re-rank at once). The click clears the learned group and updates the rows in place: same rows, same objects, same order in
+// 4. "Reset group" never moves or clears the open list (owner 2026-11-05: "never jump mid-action").
+//    The click clears the learned group and updates the rows in place: same rows, same objects, same order in
 //    every list, only the "Last used" chip gone (a Recent-rung row says "Recent" there). The next request goes out without
 //    `lastUsed`, so the new order shows on the next fresh render. The toast stays the click's feedback.
 {
@@ -236,7 +236,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.equal(nzbRowBlocked(view.usenetResults[0], ready), null, 'Anime Tosho needs no key')
   assert.deepEqual(nzbRowBlocked(view.usenetResults[1], ready), { reason: 'usenet_key_missing', label: 'Needs your ameNZB key' })
   assert.equal(nzbRowBlocked(view.usenetResults[1], { ...ready, amenzbApiKey: 'viewer-key' }), null)
-  // A post the app cannot name, and a served row's own link, never count as downloadable (nzbDelivery.js `nzbDownloadUrl`, port audit 9 G6).
+  // A post the app cannot name, and a served row's own link, never count as downloadable (nzbDelivery.js `nzbDownloadUrl`).
   assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzb: { indexer: 'nzbsite', id: '7' } }, ready), { reason: 'usenet_unnamed', label: "Can't be downloaded here" })
   assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzbUrl: 'https://amenzb.moe/getnzb/7.nzb', link: 'https://amenzb.moe/getnzb/7.nzb' }, ready).reason, 'usenet_key_missing')
   assert.equal(nzbRowBlocked({ kind: 'torrent', hash: hex('b'), nzbUrl: 'https://feed.animetosho.net/nzb/1' }, off), null, 'a torrent row is never blocked')

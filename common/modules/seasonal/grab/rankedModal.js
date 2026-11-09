@@ -1,5 +1,5 @@
 /**
- * The torrent modal's list from the index server (port audit G2; owner 2026-11-02 "App relies only on the index API", 2026-11-03
+ * The torrent modal's list from the index server (owner 2026-11-02 "App relies only on the index API", 2026-11-03
  * "Finder only in the API"): the built-in Shiru source's rows, sections, order, crowns and autoplay row are `POST /rank`'s
  * (index master: docs/api-schema.json `RankResponse`). The app ranks nothing: it maps each served row onto the fields the modal's
  * card reads and keeps the server's order. There is no fallback to a list of the app's own: an outage is the modal's empty state.
@@ -42,7 +42,7 @@ export function modalRowOf (row, { episode = null } = {}) {
     nzb: row?.nzb && typeof row.nzb === 'object' ? row.nzb : null,
     pageUrl: str(row?.pageUrl),
     toshoUrl: str(row?.toshoUrl),
-    // The Mirrors dialog lists these as served; the app looks no mirror up itself (port audit 6 G3).
+    // The Mirrors dialog lists these as served; the app looks no mirror up itself.
     mirrors: Array.isArray(row?.mirrors) ? row.mirrors.filter((m) => m && typeof m.url === 'string') : [],
     host: str(row?.host),
     // Unknown values are null: the card shows "–" for them, never 0.
@@ -75,8 +75,8 @@ export function modalRowOf (row, { episode = null } = {}) {
     fallbackLanguage: row?.language?.foreign === true,
     languageLabel: row?.language?.label ?? null,
     dangerousFiles: Array.isArray(row?.dangerousFiles) ? row.dangerousFiles : null,
-    // The files the server proved for this episode (index 482cb52); a hand queue or play passes them on (torrentDelivery.js
-    // `rowDeliveryStage`, port audit 8 A6). Null for an NZB, a row without a file list, or past the server's first rows.
+    // The files the server proved for this episode; a hand queue or play passes them on (torrentDelivery.js
+    // `rowDeliveryStage`). Null for an NZB, a row without a file list, or past the server's first rows.
     delivery: row?.delivery && typeof row.delivery === 'object' ? row.delivery : null,
     served: {
       cardType: row?.cardType === 'best' ? 'best' : 'default',
@@ -181,7 +181,7 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
       : null,
     autoplay: (body?.autoplay && byKey.get(String(body.autoplay))) || null,
     // The server's pick with these preferences: a Usenet post queued by hand downloads the files the pick proved for it, as AutoGrab
-    // does (nzbDelivery.js `handQueueNzbSelection`, port audit 9 G6). Not shown, never reordered.
+    // does (nzbDelivery.js `handQueueNzbSelection`). Not shown, never reordered.
     pick: body?.pick && typeof body.pick === 'object' ? body.pick : null
   }
   for (const row of byKey.values()) applySeederCheck(row, checks, now)
@@ -193,11 +193,10 @@ const VIEW_LISTS = ['results', 'unmeasuredResults', 'usenetResults', 'privateRes
 
 /**
  * The viewer's own copies of this episode (the "Local (Completed / Seeding / Staging / Now Playing)" rows, built from the
- * torrent client's lists as the extension view builds them) in the server's view, as Shiru showed them before the list came from
- * the server: a local copy of a listed release keeps the server's row, which says it is local (`source`, the card's drive icon,
- * in every section that lists it); a copy the server does not list leads Recommended, in the order given. Nothing else moves: the
- * server's order, sections and autoplay row stay as served. With no view (nothing found, or the list unavailable), the local copies
- * are the whole list.
+ * torrent client's lists as the extension view builds them) in the server's view: a local copy of a listed release keeps the
+ * server's row, which says it is local (`source`, the card's drive icon, in every section that lists it); a copy the server does
+ * not list leads Recommended, in the order given. Nothing else moves: the server's order, sections and autoplay row stay as
+ * served. With no view (nothing found, or the list unavailable), the local copies are the whole list.
  * @template {{ hash?: string, source?: any }} L
  * @param {ReturnType<typeof rankedModalView> | null | undefined} view @param {L[] | null | undefined} localRows
  */
@@ -228,7 +227,7 @@ export function withLocalRows (view, localRows) {
 }
 
 /**
- * "Reset group" on the open list (owner 2026-11-05: "never jump mid-action", over the reset re-ranking at once of 2f34619e): every
+ * "Reset group" on the open list (owner 2026-11-05: "never jump mid-action"): every
  * row stays in its place and section, in the same order, and only stops saying "Last used". A row the last-used rung placed says
  * its section ("Recent") in that chip's place instead, as a card with no last-used group does (modalCard.js `releaseCardFacts`).
  * A "Pinned" group is configuration and stays. The order without the group comes with the next request (reopening the modal,
