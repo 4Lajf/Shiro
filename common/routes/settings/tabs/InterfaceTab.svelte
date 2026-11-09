@@ -160,12 +160,14 @@
 </SettingCard>
 
 {#if Helper.isAniAuth()}
-  <SettingCard title='AniList Notifications' description='Notifications from your AniList account. Limited shows only important ones.'>
-    <select class='form-control bg-dark w-120 mw-120 mw-full text-truncate' bind:value={settings.aniNotify}>
-      <option value='all' selected>All</option>
-      <option value='limited'>Limited</option>
-      <option value='none'>None</option>
-    </select>
+  <!-- On/Off: with AniList's "is out in Japan" airing notices dropped (owner 2026-11-09: "Notify only when subs are out"), All and
+       Limited show the same thing. Stored values stay: off is 'none', on keeps a saved 'limited' and otherwise is 'all'. -->
+  <SettingCard title='AniList Notifications' description='Notifications from your AniList account, such as newly announced shows.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='ani-notify' checked={settings.aniNotify !== 'none'}
+        on:change={(e) => { settings.aniNotify = e.currentTarget.checked ? (settings.aniNotify === 'limited' ? 'limited' : 'all') : 'none' }} />
+      <label for='ani-notify'>{settings.aniNotify !== 'none' ? 'On' : 'Off'}</label>
+    </div>
   </SettingCard>
 {/if}
 
