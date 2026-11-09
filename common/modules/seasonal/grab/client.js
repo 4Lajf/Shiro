@@ -91,9 +91,13 @@ export const grabDebugOpen = writable(false)
 /** Optional AniList id to focus when opening the debug modal from a poster. */
 export const grabDebugFocusId = writable(/** @type {number | null} */ (null))
 
-/** @param {{ anilistId?: number | null }} [opts] */
-export function openGrabDebug ({ anilistId = null } = {}) {
+/** The poster's recorded miss the debug modal shows when no sweep captured that show (`openGrabDebug` with `event`). */
+export const grabDebugEvent = writable(/** @type {import('./types.js').GrabEvent | null} */ (null))
+
+/** @param {{ anilistId?: number | null, event?: import('./types.js').GrabEvent | null }} [opts] */
+export function openGrabDebug ({ anilistId = null, event = null } = {}) {
   grabDebugFocusId.value = anilistId != null ? Number(anilistId) : null
+  grabDebugEvent.value = event || null
   grabDebugOpen.value = true
 }
 

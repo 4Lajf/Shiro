@@ -8,7 +8,9 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { grabQueue } from './client.js'
-import { pendingDecisions, pruneDismissed, decisionKey, decisionClock } from './pendingDecisions.js'
+import { pendingDecisions, pruneDismissed, decisionKey, decisionClock, decisionResolved } from './pendingDecisions.js'
+import { hasEpisodeLocally } from './localDisk.js'
+import { seedingTorrents, stagingTorrents, completedTorrents, loadedTorrent } from '@/modules/torrent.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:decisions')
@@ -59,7 +61,8 @@ function recompute () {
     // The AniList airing time, else the first attempt (`decisionClock`). Not the row's `updatedAt`: every sweep rewrites it, so a
     // still-airing show without a cached schedule node would push its own decision a day further out on every poll.
     airedAt: (ev) => decisionClock(ev, media?.[ev.anilistId]),
-    dismissed: dismissedDecisions.value
+    dismissed: dismissedDecisions.value,
+    resolved: (ev) => decisionResolved(ev, media?.[ev.anilistId], { hasLocal: hasEpisodeLocally })
   })
 }
 
@@ -105,6 +108,8 @@ export function startDecisionQueue () {
     recompute()
   })
   if (mediaCache?.subscribe) mediaCache.subscribe(recompute)
+  // A download that lands, or one removed, settles or reopens a decision.
+  for (const store of [seedingTorrents, stagingTorrents, completedTorrents, loadedTorrent]) store.subscribe(recompute)
   const tick = setInterval(recompute, CLOCK_TICK_MS)
   tick.unref?.()
   recompute()

@@ -113,7 +113,29 @@
        half under them. -->
   <div class="d-flex align-items-center justify-content-between px-20 pb-10 status-transition" class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
     <h2 class="m-0 font-weight-semi-bold font-size-24">Seasonal</h2>
-    <div class="d-flex align-items-center">
+    <div class="d-flex align-items-center day-header-right">
+      {#if Helper.isAuthorized()}
+        {#if !autoOn}
+          <span class="status-chip muted">AutoGrab off</span>
+        {:else if $grabMeta.quiet}
+          <span class="status-chip muted">Quiet hours</span>
+        {:else if grabBusy}
+          <span class="status-chip active">Searching…</span>
+        {/if}
+        <button
+          type="button"
+          class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
+          on:click={runGrabCheck}
+          disabled={grabBusy}
+        >
+          {#if grabBusy}
+            <Spinner size="1.5rem" class="mr-5" />
+          {:else}
+            <Download size="1.5rem" class="mr-5" />
+          {/if}
+          <span class="font-size-12">Download missing</span>
+        </button>
+      {/if}
       <button
         type="button"
         class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
@@ -179,28 +201,6 @@
               title="Next day"
             >
               <ChevronRight size="2rem" />
-            </button>
-          </div>
-          <div class="d-flex align-items-center day-header-right">
-            {#if !autoOn}
-              <span class="status-chip muted">AutoGrab off</span>
-            {:else if $grabMeta.quiet}
-              <span class="status-chip muted">Quiet hours</span>
-            {:else if grabBusy}
-              <span class="status-chip active">Searching…</span>
-            {/if}
-            <button
-              type="button"
-              class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
-              on:click={runGrabCheck}
-              disabled={grabBusy}
-            >
-              {#if grabBusy}
-                <Spinner size="1.5rem" class="mr-5" />
-              {:else}
-                <Download size="1.5rem" class="mr-5" />
-              {/if}
-              <span class="font-size-12">Download missing</span>
             </button>
           </div>
         </div>

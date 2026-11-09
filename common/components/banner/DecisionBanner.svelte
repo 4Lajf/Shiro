@@ -87,6 +87,7 @@
       <!-- The count reads as part of the sentence, so it sits beside it rather than at the far edge of the bar. -->
       <span class='banner-label flex-1 text-truncate text-center'>
         <span class='banner-count'>{count}</span>{` episode${count === 1 ? '' : 's'} AutoGrab could not download`}
+
       </span>
       <ChevronUp size='1.6rem' class={open ? 'banner-chevron flex-shrink-0 flipped' : 'banner-chevron flex-shrink-0'} />
     </button>
@@ -112,17 +113,10 @@
     background: rgba(255, 255, 255, 0.04) !important;
     color: #fff;
   }
+  /* Plain text in the sentence, like the release search's tab counts. */
   .banner-count {
-    display: inline-block;
-    margin-right: 0.2rem;
-    min-width: 2.2rem;
-    padding: 0.1rem 0.6rem;
-    border-radius: 1rem;
-    background: rgba(255, 255, 255, 0.1);
     color: #fff;
-    font-weight: 700;
-    font-size: 1.2rem;
-    text-align: center;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .banner-bar :global(.banner-chevron) {

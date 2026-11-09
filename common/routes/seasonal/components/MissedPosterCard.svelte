@@ -20,9 +20,7 @@
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
   import {
-    grabShow,
     grabQueue,
-    grabDebugLog,
     openGrabDebug,
     retryGrab
   } from '@/modules/seasonal/grab/client.js'
@@ -30,9 +28,11 @@
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
-  import { hoverTip } from '@/modules/lib/hoverTip.js'
+  import { hoverTip, hideHoverTips } from '@/modules/lib/hoverTip.js'
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
-  import { localDiskMap, countBehindDisk, countOnDiskEpisodes } from '@/modules/seasonal/grab/localDisk.js'
+  import { localDiskMap, countBehindDisk, countOnDiskEpisodes, hasEpisodeLocally } from '@/modules/seasonal/grab/localDisk.js'
+  import { decisionResolved } from '@/modules/seasonal/grab/pendingDecisions.js'
+  import { seedingTorrents, completedTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { toast } from 'svelte-sonner'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard} */
@@ -186,10 +186,14 @@
 
   // --- AutoGrab: badges only for transient states (queued / downloading / error) ---
   $: showEvents = ($grabQueue || []).filter((ev) => ev?.anilistId === media?.id)
+  // A miss shows only for the episode the card is about, and only while it still needs the user: another episode's old miss, or
+  // one since watched or downloaded, is history (decisionResolved; it showed episode 2's miss while episode 2 was seeding).
   $: grabEvent = showEvents.find((ev) => grabTargetEp != null && Number(ev.episode) === grabTargetEp)
-    || showEvents.find((ev) => ['queued', 'downloading', 'matched', 'failed', 'skipped'].includes(ev.status))
+    || showEvents.find((ev) => ['queued', 'downloading', 'matched'].includes(ev.status))
     || null
-  $: grabTone = grabEvent
+  $: grabMissSettled = !!grabEvent && (grabEvent.status === 'failed' || grabEvent.status === 'skipped') &&
+    ($localDiskMap, $seedingTorrents, $completedTorrents, $stagingTorrents, decisionResolved(grabEvent, media, { hasLocal: hasEpisodeLocally }))
+  $: grabTone = grabEvent && !grabMissSettled
     ? (grabEvent.status === 'failed' || grabEvent.status === 'skipped') ? 'fail'
       : (grabEvent.status === 'downloading' || grabEvent.status === 'queued' || grabEvent.status === 'matched') ? 'down'
         : null
@@ -288,7 +292,10 @@
   let clickTimer = null
   const CLICK_DELAY_MS = 280
 
-  function handlePosterClick () {
+  /** @param {MouseEvent} [e] */
+  function handlePosterClick (e) {
+    // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's (Debug opened the search).
+    if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
       clickTimer = null
@@ -335,39 +342,12 @@
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
 
-  async function openFailDebug () {
+  // Debug opens the debug panel on this show and its recorded miss; it starts nothing. A fresh check (a real grab that can
+  // download) is the panel's own button.
+  function openFailDebug () {
     grabHover = false
     if (!media?.id) return
-    const log = grabDebugLog.value
-    const hasFocus = log?.targets?.some((t) => Number(t.anilistId) === Number(media.id))
-    if (hasFocus) {
-      openGrabDebug({ anilistId: media.id })
-      return
-    }
-    if (grabbing) {
-      openGrabDebug({ anilistId: media.id })
-      return
-    }
-    if (!canGrab && !grabEvent?.episode) {
-      openGrabDebug({ anilistId: media.id })
-      return
-    }
-    grabbing = true
-    try {
-      toast.message('Debug run started')
-      const res = await grabShow({
-        anilistId: media.id,
-        episode: grabEvent?.episode || grabTargetEp,
-        debug: true
-      })
-      console.info('[AutoGrab debug]', res?.debug || res)
-      openGrabDebug({ anilistId: media.id })
-    } catch (err) {
-      toast.error(err?.message || 'Debug grab failed')
-      openGrabDebug({ anilistId: media.id })
-    } finally {
-      grabbing = false
-    }
+    openGrabDebug({ anilistId: media.id, event: grabEvent })
   }
 
   function openFailFixSearch () {
@@ -382,6 +362,9 @@
 
   function onGrabBadgeEnter () {
     clearTimeout(grabHoverTimer)
+    // One popover at a time: not over an open menu or another card's popover, and a tip on screen gives way.
+    if (!grabHover && document.querySelector('[role="menu"], [data-popover]')) return
+    hideHoverTips()
     grabHover = true
   }
 
@@ -392,6 +375,8 @@
 
   function onProgressEnter () {
     clearTimeout(progressHoverTimer)
+    if (!progressHover && document.querySelector('[role="menu"], [data-popover]')) return
+    hideHoverTips()
     progressHover = true
   }
 
@@ -483,6 +468,7 @@
       {#if showGrabBadge && grabEvent}
         <div
           class="grab-mark-wrap"
+          data-popover-trigger
           class:open={grabHover}
           on:pointerenter={onGrabBadgeEnter}
           on:pointerleave={onGrabBadgeLeave}
@@ -505,6 +491,7 @@
           {#if grabHover}
             <div
               class="grab-hover"
+              data-popover
               on:pointerenter={onGrabBadgeEnter}
               on:pointerleave={onGrabBadgeLeave}
             >
@@ -571,6 +558,7 @@
       <div
         class="progress-hit"
         role="presentation"
+        data-popover-trigger
         class:open={progressHover}
         on:pointerenter={onProgressEnter}
         on:pointerleave={onProgressLeave}

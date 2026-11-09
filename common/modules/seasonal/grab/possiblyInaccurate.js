@@ -18,7 +18,7 @@ export const POSSIBLY_INACCURATE_BADGE = Object.freeze({
   // `listingRefusal` (pick.js): an adult tracker's row for a non-adult show that nothing proves, and an NZB nothing can read.
   adult_tracker_unproven: 'Show not confirmed',
   unread_delivery_unverified: 'Episode not confirmed',
-  wrong_episode: 'Other episode?',
+  wrong_episode: 'Other episode',
   wrong_season: 'Other season?',
   derivative_work: 'Fan re-dub',
   // Earlier index runs listed it, the latest doesn't (owner 2026-11-03: "a different colored label named stale").

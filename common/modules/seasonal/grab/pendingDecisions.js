@@ -81,6 +81,26 @@ export function decisionClock (ev, show) {
   return firstAttempt
 }
 
+/** A miss nobody retried for this long is history, not a decision: AutoGrab rewrites the row of an episode it is still trying. */
+export const DECISION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * Whether a missed episode no longer needs the user: they watched it, they have it (a download in the app, `hasLocal`), or nothing
+ * touched the row for `DECISION_MAX_AGE_MS`. Owner 2026-11-09 asked whether the poster's error "still applies": it showed episode
+ * 2's miss from Nov 3 while that episode was seeding, and the banner counted misses from July.
+ * @param {import('./types.js').GrabEvent & { updatedAt?: number }} ev
+ * @param {{ mediaListEntry?: { progress?: number | null } | null } | null | undefined} show
+ * @param {{ now?: number, hasLocal?: (anilistId: number, episode: number) => boolean }} [o]
+ */
+export function decisionResolved (ev, show, { now = Date.now(), hasLocal = () => false } = {}) {
+  const episode = Number(ev?.episode)
+  const progress = Number(show?.mediaListEntry?.progress)
+  if (Number.isFinite(progress) && Number.isFinite(episode) && episode > 0 && progress >= episode) return true
+  const touched = Number(ev?.updatedAt) || Number(ev?.firstAttemptAt) || 0
+  if (touched > 0 && now - touched > DECISION_MAX_AGE_MS) return true
+  try { return !!hasLocal(Number(ev?.anilistId), episode) } catch { return false }
+}
+
 /**
  * @typedef {object} PendingDecision
  * @property {string} key
@@ -102,11 +122,13 @@ export function decisionClock (ev, show) {
  * @param {(ev: import('./types.js').GrabEvent) => number} opts.airedAt when the decision clock
  *   started, in ms — `decisionClock` with the row's cached media.
  * @param {Set<string> | string[]} [opts.dismissed] keys the user has already waved away
+ * @param {(ev: import('./types.js').GrabEvent) => boolean} [opts.resolved] the miss no longer needs the user (`decisionResolved`)
  * @returns {PendingDecision[]}
  */
 export function pendingDecisions (queue, opts) {
   const now = Number(opts?.now) || Date.now()
   const airedAt = typeof opts?.airedAt === 'function' ? opts.airedAt : () => 0
+  const resolved = typeof opts?.resolved === 'function' ? opts.resolved : () => false
   const dismissed = opts?.dismissed instanceof Set
     ? opts.dismissed
     : new Set(Array.isArray(opts?.dismissed) ? opts.dismissed : [])
@@ -120,6 +142,7 @@ export function pendingDecisions (queue, opts) {
     // and the poster already says so).
     if (ev.reason === 'paused' || ev.reason === 'needs_shiru_source') continue
     if (stillHeld(ev, now)) continue
+    if (resolved(ev)) continue
 
     const key = decisionKey(ev.anilistId, ev.episode)
     if (dismissed.has(key)) continue

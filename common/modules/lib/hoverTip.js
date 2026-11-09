@@ -16,6 +16,27 @@
  * @param {HTMLElement} node
  * @param {string | { text?: string, delay?: number } | null} [param]
  */
+/**
+ * One popover at a time (owner 2026-11-09: "Do not trigger popover when another popover exists like hovering over the error
+ * icon"). A popover is an open menu, a hover card (`role="tooltip"` other than these tips) or anything marked `data-popover`.
+ */
+const POPOVER = '[role="menu"], [role="tooltip"]:not(.shiru-hover-tip), [data-popover]'
+
+/** Whether a popover other than these tips is on screen. */
+export function popoverOpen () {
+  return !!document.querySelector(POPOVER)
+}
+
+/** Whether the pointer is over something that opens its own popover (`data-popover-trigger`) or over a popover. @param {EventTarget | null} target */
+function overPopover (target) {
+  return target instanceof Element && !!target.closest(`${POPOVER}, [data-popover-trigger]`)
+}
+
+/** Removes every tip on screen, for a popover that is opening. */
+export function hideHoverTips () {
+  for (const tip of document.querySelectorAll('.shiru-hover-tip')) tip.remove()
+}
+
 export function hoverTip (node, param) {
   /** Long enough that it never fires while the pointer is crossing the card. */
   const DEFAULT_DELAY = 1400
@@ -54,7 +75,7 @@ export function hoverTip (node, param) {
   }
 
   function show (x, y) {
-    if (!text || tip) return
+    if (!text || tip || popoverOpen()) return
     // A title tip drawn by `installTitleTips` gives way to this one.
     for (const other of document.querySelectorAll('.shiru-hover-tip[data-shiru-global-tip]')) other.remove()
     tip = document.createElement('div')
@@ -72,15 +93,35 @@ export function hoverTip (node, param) {
     tip = null
   }
 
+  let x = 0
+  let y = 0
+  /** Clicked since the pointer came in: no tip until it leaves. */
+  let clicked = false
+
   function onEnter (e) {
     if (e.pointerType === 'touch' || !text) return
     clearTimeout(timer)
-    const { clientX, clientY } = e
-    timer = setTimeout(() => show(clientX, clientY), delay)
+    clicked = false
+    x = e.clientX
+    y = e.clientY
+    if (!overPopover(e.target)) timer = setTimeout(() => show(x, y), delay)
   }
 
   function onMove (e) {
-    if (tip) place(e.clientX, e.clientY)
+    x = e.clientX
+    y = e.clientY
+    // Over a part of the card with its own popover (the poster's AutoGrab mark): no tip, and the wait starts again on leaving it.
+    if (overPopover(e.target)) {
+      hide()
+      return
+    }
+    if (tip) place(x, y)
+    else if (!timer && !clicked && text && e.pointerType !== 'touch') timer = setTimeout(() => show(x, y), delay)
+  }
+
+  function onDown () {
+    clicked = true
+    hide()
   }
 
   // Any click means the user has moved on to doing something; a tip left hanging over a
@@ -88,7 +129,7 @@ export function hoverTip (node, param) {
   node.addEventListener('pointerenter', onEnter)
   node.addEventListener('pointermove', onMove)
   node.addEventListener('pointerleave', hide)
-  node.addEventListener('pointerdown', hide)
+  node.addEventListener('pointerdown', onDown)
 
   apply(param)
 
@@ -99,7 +140,7 @@ export function hoverTip (node, param) {
       node.removeEventListener('pointerenter', onEnter)
       node.removeEventListener('pointermove', onMove)
       node.removeEventListener('pointerleave', hide)
-      node.removeEventListener('pointerdown', hide)
+      node.removeEventListener('pointerdown', onDown)
     }
   }
 }
@@ -153,8 +194,8 @@ export function installTitleTips () {
   function show () {
     timer = null
     if (!owner || !owner.isConnected) return
-    // An element's own hoverTip is up: it says more than a title does.
-    if (document.querySelector(`.shiru-hover-tip:not([${GLOBAL_TIP}])`)) return
+    // An element's own hoverTip is up: it says more than a title does. Another popover is up: one at a time.
+    if (document.querySelector(`.shiru-hover-tip:not([${GLOBAL_TIP}])`) || popoverOpen()) return
     const text = owner.getAttribute(TITLE_STASH)
     if (!text) return
     tip = document.createElement('div')

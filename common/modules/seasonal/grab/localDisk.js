@@ -3,6 +3,7 @@
  * Used by the poster progress bar (yellow = on disk unwatched), not permanent badges.
  */
 import { writable } from 'simple-store-svelte'
+import { getHash } from '@/modules/anime/animehash.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:localDisk')
@@ -35,6 +36,19 @@ export function localDiskKey (anilistId, episode) {
 export function isOnDisk (anilistId, episode, map = localDiskMap.value) {
   if (anilistId == null || episode == null) return false
   return !!map?.[localDiskKey(anilistId, episode)]
+}
+
+/**
+ * Whether the app has this episode in any of its downloads, wherever it came from (AutoGrab, the release search, a hand-added
+ * torrent). Looser than `isAlreadyLocal`, which AutoGrab uses to skip a grab and counts only files its own check proved.
+ * @param {number} anilistId
+ * @param {number} episode
+ */
+export function hasEpisodeLocally (anilistId, episode) {
+  if (anilistId == null || episode == null) return false
+  if (isOnDisk(anilistId, episode)) return true
+  const found = getHash(anilistId, { episode: Number(episode), client: true, fileOnly: true }, false, true, true)
+  return Array.isArray(found) && found.length > 0
 }
 
 /**

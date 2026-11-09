@@ -1,7 +1,8 @@
 <script>
   import { X, ChevronDown } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
-  import { grabDebugLog, grabDebugOpen, grabDebugFocusId } from '@/modules/seasonal/grab/client.js'
+  import { grabDebugLog, grabDebugOpen, grabDebugFocusId, grabDebugEvent, grabShow } from '@/modules/seasonal/grab/client.js'
+  import { toast } from 'svelte-sonner'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import {
     reasonLabel,
@@ -9,7 +10,8 @@
     enqueueCauseInfo,
     formatReasonTally,
     debugTargetGuide,
-    formatMatchStory
+    formatMatchStory,
+    eventReasonInfo
   } from '@/modules/seasonal/grab/reasons.js'
 
   $: open = $grabDebugOpen
@@ -41,9 +43,30 @@
     fold = { ...fold, [k]: !isOpen(t, section) }
   }
 
+  // The poster's recorded miss, shown when no sweep captured this show (a poster's Debug starts nothing on its own).
+  $: missEvent = $grabDebugEvent
+  $: missInfo = missEvent ? eventReasonInfo(missEvent) : null
+  $: missShown = !!missEvent && !showingFocused
+  let checking = false
+
+  /** A real check of the episode, with its log kept for this panel: it can download, like Retry. */
+  async function freshCheck () {
+    if (!missEvent || checking) return
+    checking = true
+    try {
+      await grabShow({ anilistId: missEvent.anilistId, episode: missEvent.episode, debug: true })
+      grabDebugFocusId.value = Number(missEvent.anilistId)
+    } catch (err) {
+      toast.error(err?.message || 'The check failed')
+    } finally {
+      checking = false
+    }
+  }
+
   function close () {
     grabDebugOpen.value = false
     grabDebugFocusId.value = null
+    grabDebugEvent.value = null
   }
 
   function showAll () {
@@ -138,7 +161,24 @@
       </button>
     </div>
 
-    {#if !log}
+    {#if missShown && missInfo}
+      <div class="miss-block mb-10">
+        <div class="section-label">Last attempt · Episode {missEvent.episode}{#if missEvent.updatedAt} · {new Date(missEvent.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}{/if}</div>
+        <div class="font-weight-bold font-size-14">{missInfo.label}</div>
+        <div class="text-muted font-size-13">{missInfo.summary}</div>
+        {#if missInfo.detailMessage}
+          <div class="text-muted font-size-13">{missInfo.detailMessage}</div>
+        {/if}
+        <button type="button" class="btn btn-sm btn-secondary mt-10" on:click={freshCheck} disabled={checking}>
+          {checking ? 'Checking…' : 'Check this episode again'}
+        </button>
+        <div class="text-muted font-size-12 mt-5">Downloads the episode if a release is found now.</div>
+      </div>
+    {/if}
+
+    {#if missShown}
+      <!-- The recorded miss above is this show's story; the last sweep's other shows are not. -->
+    {:else if !log}
       <div class="text-muted font-size-13 py-10">
         <ol class="howto-list">
           <li>Right-click a poster → <strong>Grab next</strong> while holding <strong>Shift</strong>.</li>
@@ -628,4 +668,11 @@
   .mt-8 { margin-top: 0.8rem; }
   .mt-15 { margin-top: 1.5rem; }
   .ml-10 { margin-left: 1rem; }
+  .mt-10 { margin-top: 1rem; }
+  .miss-block {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.3rem;
+  }
 </style>

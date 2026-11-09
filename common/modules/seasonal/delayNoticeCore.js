@@ -82,23 +82,20 @@ export function countdownLabel (ms) {
 }
 
 /**
- * Every banner (owner 2026-11-08: "i would rather concrete dates on everything and not statuses like on hiatues or something / also
- * time only given in dates and counting down"): what, the date, and a countdown while the date is ahead ("Ep 5 · Sun, Nov 8 · in 2d 3h").
- * Never a status word or a lateness duration.
+ * Every banner starts with "Delayed" and gives no weekday or date (owner 2026-11-09, on "Ep 6 · Sat, Nov 14 · in 4d 19h": "Remove
+ * "Sat, Nov 14" leave only days and instead preface with delayed"). With no new date: "Delayed · Ep 7"; the banner still shows, so
+ * nobody takes the episode for on schedule (owner 2026-11-08: "actually still show banner to not make user miunderstand that episode
+ * iwll come"). Never a lateness duration ("7d late").
+ * @param {string} what "Ep 7", "Ep 5 subs"
+ * @param {number} _dueMs when it was due (kept for callers; not shown)
  */
-export function dueLabel (what, dueMs, withTime = false) {
-  const at = new Date(dueMs)
-  return `${what} · due ${withTime ? dayTimeLabel(at) : dayLabel(at)}`
+export function dueLabel (what, _dueMs) {
+  return `Delayed · ${what}`
 }
 
-/**
- * The date and a countdown while it is ahead; once it is past, the date it was due ("Ep 7 · due Sun, Nov 1"): with no new date the banner
- * still shows, so nobody takes the episode for on schedule (owner 2026-11-08: "actually still show banner to not make user miunderstand
- * that episode iwll come").
- */
+/** The new air time as a countdown while it is ahead ("Delayed · Ep 6 · in 4d 19h"); once past, as `dueLabel`. */
 export function dateLabel (what, atMs, now) {
-  const at = new Date(atMs)
-  return `${what} · ${dayLabel(at)}${atMs > now ? ` · ${countdownLabel(atMs - now)}` : ''}`
+  return `Delayed · ${what}${atMs > now ? ` · ${countdownLabel(atMs - now)}` : ''}`
 }
 
 /**
