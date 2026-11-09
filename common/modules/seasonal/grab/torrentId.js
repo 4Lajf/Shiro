@@ -1,11 +1,9 @@
 /**
  * How a candidate row becomes something a torrent client can actually accept.
  *
- * Split out of `enqueue.js` because it is pure string work with no side effects, while
- * that module reaches the cache, the settings store and the toast helper. Anything that
- * only needs to name a torrent — the modal's result mapping, a probe — should not have to
- * drag the whole download pipeline (and, under Node, an `indexedDB` that does not exist)
- * into its module graph.
+ * Pure string work, split out of `enqueue.js` (which reaches the cache, the settings store and the toast helper) so that a
+ * module that only needs to name a torrent, such as the modal's result mapping or a probe, does not drag in the whole download
+ * pipeline (and, under Node, an `indexedDB` that does not exist).
  */
 
 /**
@@ -73,7 +71,7 @@ function nyaaViewTorrentMetadataUrl (value) {
  * @returns {string[]}
  */
 /**
- * The index server's hand-off for a release (port audit 6 G9): the listing's public .torrent its pipeline delivered
+ * The index server's hand-off for a release: the listing's public .torrent its pipeline delivered
  * (`answer.handoff.torrentUrl`), only when that answer delivered this same hash and the URL is an http(s) .torrent; else null.
  * @param {any} answer the episode's served answer (`releaseIndexClient` `answer(target)`)
  * @param {string} hash the selected release's v1 info hash

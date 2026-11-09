@@ -5,10 +5,7 @@
 import { handlePlay } from '@/modules/anime/anime.js'
 import { modal } from '@/modules/navigation.js'
 
-/**
- * Open anime details modal.
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- */
+/** @param {import('@/modules/providers/anilist/al.d.ts').Media} media */
 export function openAnimeDetails (media) {
   if (!media) return
   modal.open(modal.ANIME_DETAILS, media)

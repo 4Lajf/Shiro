@@ -1,4 +1,4 @@
-// AutoGrab takes the index server's pick (servedDelivery.js, port audit G1): the served delivery is taken as served, a served
+// AutoGrab takes the index server's pick (servedDelivery.js): the served delivery is taken as served, a served
 // "nothing deliverable" stands, private-only and dangerous selections are refused, continuity on another listed line, a release
 // already tried or no usable answer send the episode to POST /rank, whose pick (`rankedDeliveryFor`) is taken with the same rules.
 import assert from 'node:assert/strict'
@@ -56,10 +56,10 @@ assert.equal(servedDeliveryFor({ answer: { ...answer, delivered: { hash: 'nope',
   assert.equal(servedDeliveryFor({ answer: { ...failed, failureReason: 'nyaa_existence_unconfirmed', retry: { transient: true } }, rows }).detail.transient, true)
 }
 
-// Private-tracker-only: never auto-downloaded (session safety addition).
+// Private-tracker-only: never auto-downloaded.
 assert.deepEqual(servedDeliveryFor({ answer: { ...answer, privatelyAvailable: [{ hash: hex('a'), title: 'x', trackerHosts: ['bakabt.me'] }] }, rows }).reason, 'private_tracker_only')
 
-// A dangerous file in the served selection refuses the release (R32: the file screens run on every release).
+// A dangerous file in the served selection refuses the release (the file screens run on every release).
 {
   const got = servedDeliveryFor({ answer: { ...answer, selectedFiles: [{ index: 0, path: 'Show - 05.mkv' }, { index: 1, path: 'setup.exe' }] }, rows })
   assert.equal(got.decision, 'refuse')
@@ -73,7 +73,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'SubsPl
   'no 720p SubsPlease release is listed: the served one is taken')
 assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas' } }).decision, 'take', 'a last group the answer does not list')
 
-// Port audit 9 G5: the line is group, resolution AND size band per episode (owner 2026-11-01: "the same sub group size preferences
+// The line is group, resolution AND size band per episode (owner 2026-11-01: "the same sub group size preferences
 // etc"), read as releaseLine.js `lineContinuityRank` reads it; an unknown size is no difference.
 {
   const GB = 1_000_000_000
@@ -200,7 +200,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.match(client, /rememberGroup\(target\.anilistId, served\.group, target\.nextEpisode, takenLineOf\(item, served\)\)/, 'AutoGrab remembers that line')
 }
 
-// The app's live seeder check before a served download (session safety check, R57; not an owner rule): 0 measured is not
+// The app's live seeder check before a served download (a session safety check, not an owner rule): 0 measured is not
 // taken; an unmeasured count (failed, timed out, no worker) never blocks, and nothing waits past the
 // check's deadline (owner 2026-11-01: never wait on a source).
 {
@@ -223,7 +223,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(TRACKER_CHECK_DEADLINE_MS, 20_000, 'the default deadline is the tracker check\'s budget')
 }
 
-// Before a served download the server is asked whether the upload is still on Nyaa (port audit G3: a deleted upload can be harmful).
+// Before a served download the server is asked whether the upload is still on Nyaa (a deleted upload can be harmful).
 // Gone: not taken, asked again next check. Unknown (not served, unreachable, stale, malformed): taken, the never-wait rule.
 {
   const item = { kind: 'torrent', infoHash: hex('a'), title: 'x' }
@@ -240,7 +240,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.deepEqual(await servedPreflight({ item, scrape: live, existence: async () => { throw new Error('down') } }), { take: true, seeders: 5, existence: null })
   assert.equal((await servedPreflight({ item, scrape: async () => [], existence: says({ status: 'deleted' }) })).reason, 'nyaa_deleted', 'gone wins over an unknown count')
   assert.equal(await servedExistenceOf('nope', { existence: says({ status: 'deleted' }) }), null, 'no hash, no question')
-  // Owner 2026-11-05 (port audit 8 N3): "Yes, download anyway". A stale answer, whatever it says, is taken: fail open; only a
+  // Owner 2026-11-05: "Yes, download anyway". A stale answer, whatever it says, is taken: fail open; only a
   // confirmed 'deleted' is refused.
   for (const stale of [{ status: 'deleted', stale: true }, { status: 'present', stale: true }, { status: null, stale: true }]) {
     assert.equal((await servedPreflight({ item, scrape: live, existence: says(stale) })).take, true, `stale is taken: ${JSON.stringify(stale)}`)
@@ -270,9 +270,9 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.match(enqueue, /fileIndexHints: servedFileIndexHints\(served\.selectedFiles\)/, 'the served proven files are the worker\'s file hints')
 }
 
-// A served Usenet delivery (port audit 8 N1; shape agreed by UI main with index-deploy: `{ indexer, id }`, the indexer one of five
-// sites, never a hostname). The app builds every link itself from the site and its id; a served `nzbUrl` is never used. The old
-// 40-hex fingerprint is not deliverable, and a Usenet pick the app cannot name is never swapped for the torrent it replaced.
+// A served Usenet delivery (shape `{ indexer, id }`, the indexer one of five sites, never a hostname). The app builds every
+// link itself from the site and its id; a served `nzbUrl` is never used. The old 40-hex fingerprint is not deliverable, and a
+// Usenet pick the app cannot name is never swapped for the torrent it replaced.
 {
   assert.deepEqual([...SERVED_NZB_INDEXERS], ['animetosho', 'amenzb', 'nzbking', 'nzbindex', 'binsearch'])
   // Each site's builder, with its own id check (the generic check lives in each).
@@ -287,7 +287,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
     ['nzbking', 'a/b'], ['nzbindex', 'a b'], ['amenzb', 'a b'], ['constructor', '1'], ['toString', '1']]) {
     assert.equal(url(indexer, id), '', `${indexer} ${id}`)
   }
-  // binsearch: at most 64 collections of at most 32 characters each (the server's rule, index f8d6164).
+  // binsearch: at most 64 collections of at most 32 characters each (the server's rule).
   assert.match(KEYLESS_NZB_SITES.binsearch(Array.from({ length: 64 }, (_, i) => `c${i}`).join(',')), /^https:\/\/binsearch\.info\/nzb\?c0=on&/)
   assert.equal(KEYLESS_NZB_SITES.binsearch(Array.from({ length: 65 }, (_, i) => `c${i}`).join(',')), '', 'too many collections')
   assert.equal(KEYLESS_NZB_SITES.binsearch('a'.repeat(32)), `https://binsearch.info/nzb?${'a'.repeat(32)}=on`)
@@ -342,7 +342,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(reasonInfo('usenet_unnamed').label, 'Usenet copy not ready, retrying next check')
 }
 
-// Port audit 9 G2: a Usenet post is a copy of a torrent; that source confirmed deleted from Nyaa is never auto-fetched (owner rule 7),
+// A Usenet post is a copy of a torrent; that source confirmed deleted from Nyaa is never auto-fetched (owner rule),
 // unknown existence is taken ("Yes, download anyway"). No swarm is counted for a post.
 {
   const post = { kind: 'nzb', title: 'x', infoHash: hex('5'), nzb: { indexer: 'animetosho', id: '664474' } }
@@ -391,7 +391,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(named.item.title, '[G] Show - 05 [NZB]', 'no displayName: the name, as before')
 }
 
-// Port audit 9 G1/G3: whether this viewer can download a served post. Only the key's presence is read.
+// Whether this viewer can download a served post. Only the key's presence is read.
 {
   const ready = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
   const at = { kind: 'nzb', nzb: { indexer: 'animetosho', id: '664474' }, nzbUrl: '', link: '' }

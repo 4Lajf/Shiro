@@ -72,7 +72,7 @@ export async function torrentPayloadSelftest () {
     ['https://nyaa.si/download/43.torrent'],
     'a Nyaa view URL becomes its deterministic metadata endpoint before any magnet fallback'
   )
-  // Port audit 6 G9: the index server's hand-off (`answer.handoff.torrentUrl`) is used for the hash its answer delivered, only.
+  // The index server's hand-off (`answer.handoff.torrentUrl`) is used for the hash its answer delivered, only.
   const served = { delivered: { hash: EXPECTED, via: 'torrent' }, handoff: { torrentUrl: 'https://nyaa.si/download/42.torrent' } }
   assert.equal(servedTorrentMetadataUrl(served, EXPECTED), 'https://nyaa.si/download/42.torrent')
   assert.equal(servedTorrentMetadataUrl(served, EXPECTED.toUpperCase()), 'https://nyaa.si/download/42.torrent', 'hash case does not matter')

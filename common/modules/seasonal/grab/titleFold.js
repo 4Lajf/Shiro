@@ -1,7 +1,6 @@
 /**
  * Title folding the display reads (a release's identity on the modal's rows, a fansub group's name): lower case, no diacritics, no
- * punctuation. Moved out of the finder's `titleNormalize.js` (port audit 6 G5: the finder lives in the index server); the same
- * folds, so a name folds as it did. Pure, bounded caches.
+ * punctuation. Pure, bounded caches.
  */
 const punctuationCache = new Map()
 const alnumCache = new Map()

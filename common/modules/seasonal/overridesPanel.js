@@ -6,7 +6,7 @@ export const overridesPanelOpen = writable(false)
 /** Optional AniList id to focus when opening. */
 export const overridesFocusId = writable(/** @type {number | null} */ (null))
 
-/** Optional season-relative episode for Nyaa wizard mapping. */
+/** Optional season-relative episode to focus when opening. */
 export const overridesFocusEpisode = writable(/** @type {number | null} */ (null))
 
 /**

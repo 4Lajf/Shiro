@@ -1,15 +1,15 @@
 /**
  * A slow tracker never stalls a seeder check (owner 2026-11-01: "dont wait, dont wait on any source just note the outage and
- * return 0"). Every scrape already ends at its check's budget (seederScrape.js, client/lib/announceScrape.js); this module is
- * the breaker on top of it, and the one place its numbers live (the strict benchmark's transport reads them too,
- * scripts/strict-transport-v11.mjs).
+ * return 0"). Every scrape already ends at its check's budget (the release index's seederScrape.js and client/lib/announceScrape.js);
+ * this module is the breaker on top of it, and the one place its numbers live (the strict benchmark's transport reads them too,
+ * scripts/strict-transport-v11.mjs in the release index).
  *
  * A tracker that missed its deadline in `TRACKER_OUTAGE_MISSES` checks in a row is skipped for `TRACKER_OUTAGE_COOLDOWN_MS`:
  * every check in that window records it as `tracker_outage` without asking, so its count is unknown (never 0), and the outage
  * is reported once through `onOutage` (the torrent worker shows it to the user and logs it). Any answer closes the breaker.
  * Trackers are keyed by host, never named.
  *
- * Measured on the final live run full-3828646d (last 600 probes): 3,768 network-answered tracker attempts, p50 76 ms, p90 329
+ * Measured on the last 600 probes of a full live run: 3,768 network-answered tracker attempts, p50 76 ms, p90 329
  * ms, p99 3,006 ms, p99.9 8,648 ms; one host's requests took up to 872 s of wall time while the strict transport kept waiting.
  */
 /** One attempt's cap: p99.9 of answered attempts (8.6 s) rounded down; p99 is 3.0 s. */

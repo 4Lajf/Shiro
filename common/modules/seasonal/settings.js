@@ -5,9 +5,8 @@ import { DEFAULT_SEASONAL } from './defaults.js'
 /**
  * Saved keys nothing reads any more, dropped quietly on load (owner 2026-11-03: "delete leftovers"): the per-host timeout of the
  * removed cascade, the trust level (one trust rule now, the index server's), the retired aniNZB, the user's own Newznab indexers
- * (owner 2026-11-05: "drop it"; release search is the server's, nothing asked them), and the app's own sort engine (the server
- * ranks; no setting edits it and `POST /rank` never received it). The user's ameNZB key stays: it downloads an NZB the release
- * index names (owner 2026-11-03, R15).
+ * (owner 2026-11-05: "drop it"), and the app's own sort engine (the server ranks; no setting edits it and `POST /rank` never
+ * received it). The user's ameNZB key stays: it downloads an NZB the release index names (owner 2026-11-03).
  */
 const RETIRED_KEYS = ['hostTimeoutMs', 'trustLevel', 'identityApi', 'sortEngine']
 const RETIRED_USENET_KEYS = ['aninzb', 'aninzbApiKey', 'indexers']
@@ -44,7 +43,7 @@ export function getSeasonalSettings () {
     }
   }
   // One trust setting, Untrusted Downloads (owner 2026-11-03: "only one level and one setting"). Trust is a ranking factor, not
-  // a forced first place (owner 2026-11-04 15:09Z, "14 it's good"). `trustedFirst` is pinned on only so grab-rule exports
+  // a forced first place (owner 2026-11-04). `trustedFirst` is pinned on only so grab-rule exports
   // round-trip; no app ranking code reads it (ranking is the server's /rank, which is not sent it).
   raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true
@@ -71,7 +70,7 @@ export const seasonalSettings = derived(settings, ($settings) => {
     }
   }
   // One trust setting, Untrusted Downloads (owner 2026-11-03: "only one level and one setting"). Trust is a ranking factor, not
-  // a forced first place (owner 2026-11-04 15:09Z, "14 it's good"). `trustedFirst` is pinned on only so grab-rule exports
+  // a forced first place (owner 2026-11-04). `trustedFirst` is pinned on only so grab-rule exports
   // round-trip; no app ranking code reads it (ranking is the server's /rank, which is not sent it).
   raw.trustedFirst = true
   if (raw.allowRemake == null) raw.allowRemake = true

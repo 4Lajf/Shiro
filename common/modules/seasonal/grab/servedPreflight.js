@@ -1,14 +1,14 @@
 /**
  * The app's own checks before AutoGrab downloads the server's precomputed answer (`servedDeliveryFor` `take`).
  *
- * A session safety check (R57; not an owner rule): the app checks seeders live before AutoGrab downloads. The served answer
+ * A session safety check, not an owner rule: the app checks seeders live before AutoGrab downloads. The served answer
  * was judged when the server last walked the episode; its swarm may have died since. So the app scrapes the release's trackers itself first (the torrent
  * worker's scrape, under the tracker breaker, trackerHealth.js) and does not take a release that measures 0 seeders: the episode
  * is recorded and asked again on the next check, as a /rank pick with no seeders is. At the same time it asks the server whether
- * the upload is still on Nyaa (port audit G3, `releaseIndexClient` `existence`): a deleted upload is never taken. An answer that is
- * not a confirmed 'deleted' (stale, unknown, an error) is taken: fail open (owner 2026-11-05, port audit 8 N3: "Yes, download anyway").
+ * the upload is still on Nyaa (`releaseIndexClient` `existence`): a deleted upload is never taken. An answer that is
+ * not a confirmed 'deleted' (stale, unknown, an error) is taken: fail open (owner 2026-11-05: "Yes, download anyway").
  *
- * A Usenet post is checked by its source torrent's Nyaa listing only (port audit 9 G2; no swarm to count).
+ * A Usenet post is checked by its source torrent's Nyaa listing only (no swarm to count).
  *
  * Never a wait (owner 2026-11-01: "dont wait, dont wait on any source"): the scrape ends at the check's deadline, and a count the
  * app could not measure (a failed or timed-out scrape, a tracker the breaker skips, no worker) does not block the download.
@@ -60,7 +60,7 @@ export async function servedExistenceOf (hash, { existence }) {
 
 /**
  * Whether AutoGrab may take the served release now: its live seeders (above) and, asked at the same time, whether the server
- * says it is still on Nyaa (port audit G3: a deleted upload can be harmful and is never taken). Gone: not taken, asked again on
+ * says it is still on Nyaa (a deleted upload can be harmful and is never taken). Gone: not taken, asked again on
  * the next check. Unknown or stale: taken (the same never-wait rule; owner 2026-11-05 "Yes, download anyway").
  * @param {{ item: any, scrape?: ((id: string, hashes: string[]) => Promise<any>) | null, existence?: ((btih: string) => Promise<any>) | null,
  *   deadlineMs?: number }} o
@@ -69,7 +69,7 @@ export async function servedExistenceOf (hash, { existence }) {
 export async function servedPreflight ({ item, scrape, existence, deadlineMs }) {
   if (item?.kind === 'nzb') {
     // A Usenet post has no swarm to count, but it is a copy of a torrent (its `infoHash`, the source the index served: pipeline.mjs
-    // usenetRow `btih`). Owner rule 7 (port audit 9 G2): a release confirmed deleted from Nyaa is never auto-fetched, not even from
+    // usenetRow `btih`). A release confirmed deleted from Nyaa is never auto-fetched (owner rule), not even from
     // Usenet; the same server check as a torrent's. Unknown (no source hash, not on Nyaa, stale, unreachable) is taken: "Yes,
     // download anyway" covers only unknown existence.
     const source = String(item?.infoHash || '').toLowerCase()

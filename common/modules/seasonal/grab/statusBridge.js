@@ -9,7 +9,7 @@ import { deadSwarmVerdict } from './hashRematch.js'
 
 const debug = Debug('ui:seasonal:status')
 
-/** Queued with no matching torrent for this long → treat as failed enqueue. */
+/** Queued with no matching torrent for this long: dismissed as an enqueue that never landed. */
 const ORPHAN_QUEUED_MS = 12_000
 
 let started = false

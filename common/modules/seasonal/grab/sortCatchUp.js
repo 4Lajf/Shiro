@@ -61,7 +61,6 @@ export function sortCatchUpCards (cards, opts = {}) {
       if (b.behind !== a.behind) return b.behind - a.behind
       return titleKey(a).localeCompare(titleKey(b), undefined, { sensitivity: 'base' })
     }
-    // recent (default): last activity, then title
     const aT = activityMs(a)
     const bT = activityMs(b)
     if (aT !== bT) return bT - aT

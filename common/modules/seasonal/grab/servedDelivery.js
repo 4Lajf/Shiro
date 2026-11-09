@@ -1,8 +1,8 @@
 /**
- * AutoGrab takes the index server's pick (port audit G1; owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only
+ * AutoGrab takes the index server's pick (owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only
  * in the API"). Two answers, both the server's; the app picks, walks and proves nothing itself:
  *
- * 1. The served answer (no request: the episode's answer in the episode file AutoGrab already read; index master
+ * 1. The served answer (no request: the episode's answer in the episode file AutoGrab already read; the release index's
  *    src/live/answer-detail.mjs / answer-verdict.mjs): the release the server's pipeline picked, walked and file-proved with the
  *    unattended profile. `servedDeliveryFor` decides between
  *    - `take`: enqueue the served release (its row from the index's own rows, its hand-off and its proven files);
@@ -13,11 +13,10 @@
  *    `rankedDeliveryFor` reads its `pick` (`btih`, `via`) and takes the release's row from the served rows, else from the list's own
  *    sections; the hand-off (.torrent URL, delivery plan, runtime proof) is the served answer's when it delivered the same hash.
  *
- * Rules kept on both: a private-tracker-only release is never auto-downloaded (session safety addition to the owner's 2026-11-03
- * own-section rule); a dangerous file in the delivered
- * selection refuses the release (R32: trust never bypasses the file screens; the torrent worker's unsafe-file guard runs on every
- * torrent as well); continuity first (owner 2026-11-01): the show's last group and line win where the answer lists them; a stale row
- * is never taken (session rule alongside the owner's R22 Stale section).
+ * Rules kept on both: a private-tracker-only release is never auto-downloaded (a safety addition to the owner's 2026-11-03
+ * own-section rule); a dangerous file in the delivered selection refuses the release (trust never bypasses the file screens; the
+ * torrent worker's unsafe-file guard runs on every torrent as well); continuity first (owner 2026-11-01): the show's last group and
+ * line win where the answer lists them; a stale row is never taken (a rule alongside the Stale section).
  */
 import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
@@ -26,7 +25,7 @@ import { lineContinuityRank, takenLineOf } from './releaseLine.js'
 
 const HEX40 = /^[0-9a-f]{40}$/
 
-/** A selection's file paths, screened (R32). @param {Array<{ path?: string | null } | string>} files @param {unknown} [extra] */
+/** A selection's file paths, screened. @param {Array<{ path?: string | null } | string>} files @param {unknown} [extra] */
 function dangerousIn (files, extra = null) {
   const paths = (files || []).map((f) => (typeof f === 'string' ? f : f?.path)).filter(Boolean)
   if (typeof extra === 'string' && extra && !paths.includes(extra)) paths.push(extra)
@@ -65,12 +64,12 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   let item = null
   let selectedFiles = []
   if (delivered.via === 'usenet') {
-    // `{ indexer, id }` (port audit 8 N1); a post it does not name (the old 40-hex fingerprint) is not an answer the app can take.
+    // `{ indexer, id }`; a post it does not name (the old 40-hex fingerprint) is not an answer the app can take.
     const nzb = servedNzbIdentity(answer.usenet?.delivered?.nzb)
     if (!nzb) return { decision: 'rank', reason: 'served_usenet_unnamed' }
     const guid = `nzb:${nzb.indexer}:${nzb.id}`
     const listed = list.find((r) => r?.kind === 'nzb' && r.guid === guid) || null
-    // Port audit 9 G1/G3: the served answer is the unattended profile's, which takes Usenet; a viewer who cannot download this post
+    // The served answer is the unattended profile's, which takes Usenet; a viewer who cannot download this post
     // (Usenet off or no client, or no key for its indexer) would fail it on every poll and lose the torrent it replaced. Not this
     // viewer's pick: POST /rank with the viewer's Usenet state picks again (the server runs no Usenet fallback for `usenet.enabled: false`).
     const blocked = listed && typeof nzbBlocked === 'function' ? nzbBlocked(listed) : null
@@ -80,7 +79,7 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   } else {
     const hash = String(delivered.hash || '').toLowerCase()
     if (!HEX40.test(hash)) return { decision: 'rank', reason: 'served_delivery_unnamed' }
-    // A release only a private tracker serves is never taken (session safety addition), whatever else the answer says.
+    // A release only a private tracker serves is never taken, whatever else the answer says.
     if ((answer.privatelyAvailable || []).some((r) => String(r?.hash || '').toLowerCase() === hash)) {
       return { decision: 'refuse', reason: 'private_tracker_only', detail: { cause: 'served_delivery_private', served: true } }
     }
@@ -98,7 +97,7 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
   const releaseLine = delivered.via === 'usenet' ? null : servedLineOf(answer.releaseLine)
   // Continuity first (owner 2026-11-01: "the same sub group size preferences etc"): the show's last group, in the resolution and
   // size band per episode it was last taken in, wins where the answer lists a release of it. The line is read exactly as the modal's
-  // `lineContinuityRank` reads it (port audit 9 G5): another resolution or another size band is another line; a size or resolution
+  // `lineContinuityRank` reads it: another resolution or another size band is another line; a size or resolution
   // that is not known is no difference. The served answer ranks without this viewer's history, so such an episode is POST /rank's
   // (its `lastUsed`).
   const lastGroup = String(prefs?.lastPlayedGroup || '').trim()
@@ -127,8 +126,8 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     group,
     matchedEpisode: Number.isFinite(Number(answer.pick?.winner?.matchedEpisode)) ? Number(answer.pick.winner.matchedEpisode) : null,
     episodesCovered: null,
-    // The line the server took it in (answer-verdict.mjs: `releaseLineOf` over the episodes the release covers, as client.js
-    // remembered it before the port): a torrent's only; the usenet delivery's answer serves none.
+    // The line the server took it in (answer-verdict.mjs: `releaseLineOf` over the episodes the release covers): a torrent's only;
+    // the usenet delivery's answer serves none.
     releaseLine
   }
 }
@@ -192,7 +191,7 @@ export function pickTitle (pick) {
 export function itemOfRankRow (row) {
   const hash = String(row?.hash || '').toLowerCase()
   if (row?.kind === 'nzb') {
-    // The served post (port audit 8 N1): the site and its id; the link is built from them at download (`servedNzbUrl`), never the
+    // The served post: the site and its id; the link is built from them at download (`servedNzbUrl`), never the
     // row's own `link` / `nzbUrl`.
     const post = servedNzbIdentity(row?.nzb)
     return {
@@ -234,7 +233,7 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
   const usenet = pick?.via === 'usenet' || pick?.kind === 'nzb'
   const nzbId = servedNzbIdentity(pick?.nzb)
   // A Usenet pick the app cannot name (no post id, or a bare fingerprint) is never taken as a torrent: its `btih` may be the dead
-  // torrent it replaced (port audit 8 N1). Recorded and asked again on the next check.
+  // torrent it replaced. Recorded and asked again on the next check.
   if (usenet && !nzbId && (HEX40.test(hash) || pick?.nzb)) {
     return { decision: 'refuse', reason: 'usenet_unnamed', detail: { cause: 'ranked_usenet_unnamed', ranked: true, transient: true } }
   }
@@ -254,12 +253,12 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
     if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pickTitle(pick), nzb: nzbId, size: pick.size, hash })
     selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
   } else {
-    // Session safety addition: a release only a private tracker has is never auto-downloaded.
+    // A release only a private tracker has is never auto-downloaded.
     const privateOnly = [...(Array.isArray(body?.sections?.private) ? body.sections.private : []), ...(answer?.privatelyAvailable || [])]
       .some((r) => String(r?.hash || '').toLowerCase() === hash)
     if (privateOnly) return { decision: 'refuse', reason: 'private_tracker_only', detail: { cause: 'ranked_pick_private', ranked: true } }
     row = sectionRows.find((r) => r?.kind !== 'nzb' && String(r?.hash || '').toLowerCase() === hash) || null
-    // Session rule (alongside the owner's R22 Stale section): a stale row (an earlier run's, no longer found) is never taken.
+    // A stale row (an earlier run's, no longer found) is never taken.
     if (row?.stale) return { decision: 'refuse', reason: 'no_match', detail: { cause: 'ranked_pick_stale', ranked: true } }
     item = list.find((r) => r?.kind !== 'nzb' && String(r?.infoHash || '').toLowerCase() === hash) || (row ? itemOfRankRow(row) : null)
     if (!item && pick?.name) {
@@ -298,7 +297,7 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
   }
 }
 
-/** No pick for these reasons: an episode whose only matches are other-language or RAW rows reads as `foreign_only` (7204aa49 client.js). */
+/** No pick for these reasons: an episode whose only matches are other-language or RAW rows reads as `foreign_only`. */
 const FOREIGN_ONLY_FROM = new Set(['no_result', 'no_match', 'no_seeders', 'foreign_only'])
 
 /**

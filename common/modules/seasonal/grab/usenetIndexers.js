@@ -9,8 +9,7 @@
  * Each indexer caps a day's use (ameNZB: 10,000 API requests and 100 NZB downloads, reset at 00:00 UTC). The app counts its own
  * use per UTC day (`createIndexerBudget`) and stops before the cap, keeping a margin for the user's own browsing.
  *
- * ameNZB is the only keyed indexer. The user's own Newznab indexers are gone (owner 2026-11-05: "drop it"): release search is the
- * server's, so nothing ever asked them.
+ * ameNZB is the only keyed indexer.
  *
  * Shared by the renderer (which picks the key for a request) and the main process (which counts, and refuses to append a key to
  * any other host), so the two cannot disagree on what a key's host is.
@@ -110,7 +109,7 @@ export function indexerUseDay (now) {
  * A daily budget of indexer use, counted per UTC day and kept in a store the caller owns (`load()` / `save(state)`; the main process
  * keeps it in the app's data folder). `take(indexer, kind)` counts one use and returns true, or returns false once the day's use has
  * reached the indexer's stop (`USENET_INDEXERS[i].stop`): nothing is counted then and the caller must not make the request. Any other
- * id is not counted. (The indexer's own stated count, `newznab:apilimits`, came only with search answers; the app no longer searches.)
+ * id is not counted.
  * @param {{ load?: () => any, save?: (state: any) => void, now?: () => number }} [store]
  */
 export function createIndexerBudget ({ load = () => null, save = () => {}, now = () => Date.now() } = {}) {
@@ -260,16 +259,16 @@ export const KEYLESS_NZB_SITES = Object.freeze({
   }
 })
 
-/** Anime Tosho's NZB host (index-deploy 2026-11-05, port audit 8 N1: measured on all 1,913 recorded nzb_url values). */
+/** Anime Tosho's NZB host (measured on all 1,913 recorded nzb_url values). */
 export const ANIMETOSHO_NZB_BASE = 'https://feed.animetosho.net'
-/** One binsearch collection id, and how many one post may join: the rule the server enforces (index-deploy, index f8d6164). */
+/** One binsearch collection id, and how many one post may join: the rule the server enforces. */
 const BINSEARCH_COLLECTION_ID = /^[A-Za-z0-9_-]{1,32}$/
 const BINSEARCH_MAX_COLLECTIONS = 64
 /** An ameNZB post id (the `t=get` id). */
 const NEWZNAB_POST_ID = /^[\w.-]{1,128}$/
 
 /**
- * The sites the release index names a Usenet post by (port audit 8 N1, agreed by UI main with index-deploy): `{ indexer, id }` on the
+ * The sites the release index names a Usenet post by: `{ indexer, id }` on the
  * served answer's `usenet.delivered.nzb`, its rows' `nzb` and every /rank row, the indexer always one of these keys, never a hostname.
  */
 export const SERVED_NZB_INDEXERS = Object.freeze(['animetosho', 'amenzb', 'nzbking', 'nzbindex', 'binsearch'])
@@ -294,7 +293,7 @@ export function servedNzbIdentity (nzb) {
 /**
  * The download link of an NZB the release index names by identity (`{ indexer, id }`; the index serves no link and no key): that
  * indexer's own `t=get` link, without a key. The fetch adds the user's key for that host only (`nzbFetchAuth` / `keyedNzbUrl`), so
- * the key never leaves the user's settings for anywhere else and the app never searches with it (owner 2026-11-03, R15: "user still
+ * the key never leaves the user's settings for anywhere else and the app never searches with it (owner 2026-11-03: "user still
  * needs their own NZB keys to download the episodes tho we wont share ours"). '' when the user has no key for that indexer.
  * @param {{ indexer?: string, id?: string | number } | null | undefined} nzb
  * @param {any} usenet `settings.seasonal.usenet`
@@ -303,7 +302,7 @@ export function servedNzbUrl (nzb, usenet) {
   const id = String(nzb?.id ?? '').trim()
   const indexer = String(nzb?.indexer || '').trim().toLowerCase()
   // Own keys only: a served indexer named like an Object method ('constructor', 'toString') is no keyless site. Each site checks
-  // its own id shape (port audit 8 N1).
+  // its own id shape.
   if (Object.hasOwn(KEYLESS_NZB_SITES, indexer)) return KEYLESS_NZB_SITES[indexer](id)
   // ameNZB keeps the user's key path: a keyed `t=get`, the key added for that host only (`nzbFetchAuth`).
   if (indexer !== 'amenzb' || !NEWZNAB_POST_ID.test(id) || !indexerApiKey(usenet, 'amenzb')) return ''

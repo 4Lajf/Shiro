@@ -19,7 +19,7 @@ export const latestAiredEpisode = (media) => latestAiredFromSchedule(media)
  * One AutoGrab work item: an episode of a show on the list, and what the app shows and records about it. Nothing here judges a
  * release: the index server builds its own target from the AniList id and episode (`POST /rank`, the served answer), so the app sends
  * those two alone and keeps the rest for its ledger rows, posters, the adult setting and the group it holds the show to
- * (port audit 6 G5: the identity target, its titles, mappings and alias ledger, lives in the server).
+ * (the identity target, its titles, mappings and alias ledger, lives in the server).
  * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
  * @param {{ episode: number, progress: number, latestAired: number, displayTitle: string, listStatus?: string, perShow?: Record<string, any>,
  *   settings: import('../types.js').SeasonalSettings, preferredGroup?: string }} ctx
@@ -67,7 +67,7 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
 /**
  * Build AutoGrab work queue.
  * Default: one target per show at progress+1.
- * With backfillMax>1: also queue subsequent missing aired eps (Phase E).
+ * With backfillMax>1: also queue subsequent missing aired eps.
  * @param {{ forceEpisode?: Record<number, number>, includeUpcoming?: boolean, backfillMax?: number, todayOnly?: boolean }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
@@ -90,15 +90,12 @@ export async function buildGrabWorkQueue (opts = {}) {
     /**
      * Unattended sweeps follow the day's broadcast schedule, plus the finale's own day.
      *
-     * A show flips to FINISHED the moment its last episode airs, and from then on it has no
-     * schedule entry `todayIds` can surface — yet that is exactly when the finale is still
-     * being subbed and uploaded. Without this branch the last episode of every season is
-     * silently unreachable to AutoGrab, which is the one episode a user is most likely to be
-     * waiting on. The window is that local day and no longer, so the back catalogue never
-     * re-enters scope.
+     * A show flips to FINISHED the moment its last episode airs, and from then on it has no schedule entry `todayIds` can surface,
+     * yet that is exactly when the finale is still being subbed and uploaded. Without this branch the last episode of every season
+     * would be unreachable to AutoGrab. The window is that local day and no longer, so the back catalogue never re-enters scope.
      *
-     * Grace shows are admitted only while they are still behind; once caught up they fall
-     * out on the `episodes` check below like anything else.
+     * Grace shows are admitted only while they are still behind; once caught up they fall out on the `episodes` check below like
+     * anything else.
      */
     if (todayIds && !todayIds.has(media.id) && windowState !== 'grace') continue
     // Finished shows belong to the search modal, where the user is present to choose. A

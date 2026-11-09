@@ -1,9 +1,8 @@
 /**
  * Whether NZB candidates can actually be downloaded with the current settings.
  *
- * Indexers (aniNZB / ameNZB) can be on while SABnzbd/NZBGet and the built-in NNTP
- * provider are unconfigured. Picking those NZBs used to claim the episode and then
- * fail at enqueue — and the download matrix scored them as selection failures.
+ * The indexer (ameNZB) can be on while SABnzbd/NZBGet and the built-in NNTP provider are unconfigured. Picking such an NZB
+ * would claim the episode and then fail at enqueue.
  */
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { nzbDownloadUrl } from './nzbDelivery.js'
@@ -25,8 +24,8 @@ export function usenetDownloadReady (usenet) {
 }
 
 /**
- * Why this viewer cannot download a Usenet post the release index served (port audit 9 G1/G3), or null when it can. A post is judged by
- * the link the app itself builds for it (nzbDelivery.js `nzbDownloadUrl`, port audit 9 G6: a served row's own `nzbUrl` / `link` is never
+ * Why this viewer cannot download a Usenet post the release index served, or null when it can. A post is judged by
+ * the link the app itself builds for it (nzbDelivery.js `nzbDownloadUrl`: a served row's own `nzbUrl` / `link` is never
  * used; only an installed extension's own NZB row keeps its link):
  * - `usenet_not_ready`: Usenet is off, or no download client is set up (`usenetDownloadReady`), so enqueue would fail every poll;
  * - `usenet_key_missing`: the post is on the one site that needs the viewer's own key (ameNZB) and none is set. Only the key's presence
@@ -44,10 +43,10 @@ export function nzbBlockedReason (item, usenet) {
 }
 
 /**
- * Why a release in the search modal cannot be downloaded over Usenet here, in the card's plain words (owner 2026-11-06: "Usenet should
- * still answer but the app failing every check is a bug becuase that cant be downloaded without creds and app should know about it but
- * it should not impede the display of such media"), or null when it can: the row stays listed, its chip says what is missing, and its
- * Usenet download is refused with these words. A torrent row is never blocked (its Usenet copy is the card's second route).
+ * Why a release in the search modal cannot be downloaded over Usenet here, in the card's plain words, or null when it can. The
+ * row stays listed and its chip says what is missing (owner 2026-11-06: the app should know it cannot download without
+ * credentials "but it should not impede the display of such media"); its Usenet download is refused with these words. A torrent
+ * row is never blocked (its Usenet copy is the card's second route).
  * @param {{ kind?: string, nzb?: any, nzbUrl?: string, link?: string } | null | undefined} row a modal row (rankedModal.js `modalRowOf`)
  * @param {any} usenet `settings.seasonal.usenet`
  * Only ameNZB needs a key of the viewer's own, so the words name it (plain words, no "indexer": owner 2026-11-06).
