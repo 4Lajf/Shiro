@@ -28,17 +28,11 @@ class Store {
     writeFileSync(this.path, JSON.stringify(this.data))
   }
 
-  /**
-   * Resets the store to its default values.
-   */
   reset() {
     this.data = {}
     writeFileSync(this.path, JSON.stringify(this.data))
   }
 
-  /**
-   * Deletes the JSON file completely.
-   */
   delete() {
     if (existsSync(this.path)) unlinkSync(this.path)
   }

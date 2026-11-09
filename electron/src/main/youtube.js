@@ -3,26 +3,14 @@ import { development } from './util.js'
 import http from 'http'
 
 /**
- * YOUTUBE EMBED WORKAROUND SERVER (Temporary)
+ * YouTube embed workaround server (temporary). Not an example to follow.
  *
- * This is a HORRIBLE HACKY FIX that should NOT be used as an example or best practice.
+ * The problem: in production Electron loads files over file://, which sends no Referer header, and YouTube embeds now
+ * require one. Without it they show "Error 153" in production builds and work in dev.
  *
- * THE PROBLEM:
- * - In production, Electron loads files via file:// protocol
- * - The file:// protocol does NOT send HTTP Referer headers (by design for security)
- * - YouTube recently changed their embed requirements to REQUIRE valid Referer headers
- * - Result: YouTube embeds show "Error 153" in production builds but work fine in dev
- *
- * WHY THIS "WORKS":
- * - Creates a local HTTP server that wraps YouTube embeds
- * - Serves content via http://localhost which CAN send Referer headers
- * - Keeps HTTP response open until YouTube's iframe actually loads (via fetch callback)
- * - This makes the outer iframe's onload event wait for YouTube to be ready
- *
- * WHY IT'S TERRIBLE:
- * - Running a full HTTP server just to embed YouTube videos is absurd
- * - Uses fetch() callback hack to signal when iframe loads
- * - Only needed because Electron production uses file:// protocol
+ * How it works: a local HTTP server wraps the embed and serves it from http://localhost, which can send a Referer. It
+ * keeps the HTTP response open until YouTube's iframe loads (signalled by a fetch callback), so the outer iframe's onload
+ * waits for YouTube to be ready.
  */
 
 const pendingResponses = new Map()
@@ -70,9 +58,9 @@ const DIRECT = 'https://www.youtube-nocookie.com'
 
 // A workaround that takes the whole app down with it is worse than the problem it solves.
 // An `error` event on an http.Server with no listener is thrown, and a port that never bound
-// leaves `address()` null — so the handler below would throw across the IPC boundary. Both
-// answer with the direct embed host, which is what shipped before this server existed; the
-// renderer also swaps a wrapper frame that never loads (`common/modules/lib/youtube.js`).
+// leaves `address()` null, so the handler below would throw across the IPC boundary. Both
+// answer with the direct embed host; the renderer also swaps a wrapper frame that never loads
+// (`common/modules/lib/youtube.js`).
 let serverFailed = false
 youtubeServer?.on?.('error', (error) => {
   serverFailed = true

@@ -16,7 +16,7 @@ export function nzbgetAuth (opts) {
 
 /** Failures that mean the provider could not serve the post (missing or damaged articles), in SABnzbd's `fail_message`. */
 const SAB_ARTICLE_FAILURE = /not on your server|cannot be completed|not complete|missing articles|repair failed|not enough repair blocks/i
-/** History statuses of a job SABnzbd is still working on. */
+/** History statuses of a job SABnzbd has finished. */
 const SAB_FINISHED = new Set(['completed', 'failed'])
 /** NZBGet history statuses that mean the provider could not serve the post. */
 const NZBGET_ARTICLE_FAILURE = new Set(['FAILURE/HEALTH', 'FAILURE/PAR', 'DELETED/HEALTH', 'WARNING/DAMAGED'])

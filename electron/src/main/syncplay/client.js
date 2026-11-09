@@ -218,9 +218,6 @@ export class SyncplayClient {
     this.#send({ Hello: hello })
   }
 
-  /**
-   * Upgrade the plain socket to TLS after server accepts startTLS.
-   */
   #upgradeTls () {
     const plain = this.#socket
     if (!plain || this.#tlsUpgrading) return

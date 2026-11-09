@@ -25,13 +25,9 @@ const nzb = (subject) => `<?xml version="1.0" encoding="iso-8859-1" ?>
 assert.equal(fileNameFromSubject('[1/1] - "Show - 01.mkv" yEnc (1/1)'), 'Show - 01.mkv')
 
 /**
- * Usenet is the path that needs the content guard most, and had none.
- *
- * The reason executables are rare on the trackers is that uploads get flagged and removed
- * within hours — a fact about community moderation, not about the files. Usenet has no
- * moderation, no uploader reputation and no reporting, articles persist for years, and the
- * candidate filter exempts NZB rows from the trusted-uploader requirement outright because
- * a Nyaa badge is not something Usenet has. So nothing upstream was checking these at all.
+ * Usenet needs the content guard most: it has no moderation, uploader reputation or reporting, articles persist for years,
+ * and the candidate filter exempts NZB rows from the trusted-uploader requirement because a Nyaa badge does not exist there.
+ * Tracker executables are rare only because uploads get flagged and removed within hours.
  *
  * `no_provider` is the pass signal: it means the payload cleared the content gate and got
  * as far as needing a configured server, which these cases deliberately do not supply.

@@ -112,16 +112,11 @@ async function downloadNzbFile (file, opts) {
   /**
    * The same content gate torrents get, applied before a single byte is fetched.
    *
-   * Torrents have had an always-on executable/script guard for a long time; this path had
-   * none, and it is the path that needs it more. The reason malware is rare on the
-   * trackers — uploads get flagged and taken down within hours — is a fact about community
-   * moderation, and Usenet has none of it: articles persist for years, there is no
-   * uploader reputation, no comments and no reporting. The candidate filter also exempts
-   * NZB rows from the trusted-uploader requirement outright, because a Nyaa badge is not a
-   * thing Usenet has, so nothing upstream was checking these at all.
+   * Usenet needs it more: tracker uploads get flagged and removed within hours, but Usenet has no moderation, uploader
+   * reputation, comments or reporting, and articles persist for years. The candidate filter also exempts NZB rows from the
+   * trusted-uploader requirement, because a Nyaa badge does not exist on Usenet.
    *
-   * Checked against the file name the writer would actually use, so it cannot disagree
-   * with what lands on disk.
+   * Checked against the file name the writer would actually use, so it cannot disagree with what lands on disk.
    */
   const declaredName = path.basename(fileNameFromSubject(file.subject) || '')
   if (declaredName && isDangerousTorrentFileName(declaredName)) {
@@ -205,9 +200,8 @@ async function downloadNzbFile (file, opts) {
   }
 
   const name = fileNameFromSubject(file.subject) || 'download.bin'
-  // Never let a subject line escape the destination directory. The class is exactly the
-  // set Windows rejects: a trailing `-` here would read as a range and is also a perfectly
-  // legal filename character — replacing it rewrote every "Show - 01.mkv" as "Show _ 01.mkv".
+  // Never let a subject line escape the destination directory. The class is exactly the set Windows rejects: a trailing `-`
+  // would read as a range, and is a legal filename character that must not be replaced ("Show - 01.mkv" stays as it is).
   const safe = path.basename(name).replace(/[<>:"|?*]/g, '_')
   // Re-checked after sanitising so what gets written is exactly what was cleared.
   if (isDangerousTorrentFileName(safe)) {

@@ -44,9 +44,7 @@ export function whenDevServerReady () {
 }
 
 const flags = [
-  // Wayland GPU workaround that targeted Intel Iris.
-  // Older Electron had weaker Wayland GPU support, newer versions handle it better. Using this now cause issues with hardware-accelerated decoding and shutdown hangs.
-  // ...(process.env.XDG_SESSION_TYPE?.toLowerCase() === 'wayland' ? [['in-process-gpu']] : []),
+  // Wayland's `in-process-gpu` switch is left out: it caused issues with hardware-accelerated decoding and shutdown hangs.
 
   // GPU / rendering pipeline overrides (behavior varies across hardware and driver versions)
   ['disable-gpu-sandbox'], ['disable-direct-composition-video-overlays'], ['double-buffer-compositing'], ['enable-zero-copy'], ['ignore-gpu-blocklist'], ['force_high_performance_gpu'],
@@ -58,7 +56,6 @@ const flags = [
 
   // Disables Chromium UI layering + Encrypted Client Hello (ECH fallback cert errors break some CDNs like api.ani.zip)
   ['disable-features', 'WidgetLayering,EncryptedClientHello'],
-  // Legacy Chromium media engagement: ['disable-features', 'MediaEngagementBypassAutoplayPolicies,PreloadMediaEngagementData,RecordMediaEngagementScores']
 
   // Chromium behavior overrides (permissions, process model, throttling, media policy)
   ['autoplay-policy', 'no-user-gesture-required'], ['disable-notifications'], ['disable-logging'], ['disable-permissions-api'], ['no-zygote'], ['disable-renderer-backgrounding'],
