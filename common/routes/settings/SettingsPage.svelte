@@ -195,6 +195,10 @@
   .pb-100 {
     padding-bottom: 10rem;
   }
+  /* Every tab's section headings get the same room above them. */
+  .page :global(h4:not(:first-child)) {
+    margin-top: 3rem;
+  }
   .settings :global(select.form-control:invalid) {
     color: var(--dm-input-placeholder-text-color);
   }

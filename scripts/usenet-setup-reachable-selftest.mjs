@@ -38,10 +38,10 @@ ok('the Settings page has a tab named Seasonal', () => {
 
 ok('the Usenet setup shows whether or not Seasonal mode is on (no condition around it)', () => {
   const tab = source('common/routes/seasonal/settings/SeasonalTab.svelte')
-  const at = tab.indexOf('>Usenet archives</h5>')
+  const at = tab.indexOf('>Usenet</h4>')
   assert.ok(at > 0, 'the Usenet heading exists')
   const markup = tab.indexOf('</script>')
-  assert.equal(blockDepthAt(tab.slice(markup), at - markup), 0, 'the Usenet archives block is inside no {#if}')
+  assert.equal(blockDepthAt(tab.slice(markup), at - markup), 0, 'the Usenet block is inside no {#if}')
 })
 
 console.log(`usenet-setup-reachable selftest: ok (${passed} cases)`)

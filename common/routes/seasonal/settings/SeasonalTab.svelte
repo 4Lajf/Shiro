@@ -111,13 +111,8 @@
   }
 </script>
 
-<h4 class="mb-10 font-weight-bold">Seasonal</h4>
-<p class="text-muted mb-20">
-  Seasonal mode turns the home page into a catch-up wall for shows on your list.
-  AutoGrab downloads your next unwatched episode.
-</p>
-
-<SettingCard title="Enable Seasonal Mode" description="Home shows the seasonal wall instead of the discovery home.">
+<h4 class="mb-10 font-weight-bold">Seasonal Home</h4>
+<SettingCard title="Enable Seasonal Mode" description="A home page of the shows you are catching up on, a week schedule, and AutoGrab to download new episodes.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -133,7 +128,7 @@
 </SettingCard>
 
 {#if settings.seasonal.enabled}
-  <SettingCard title="Home Mode" description="Seasonal shows your airing and unwatched shows as posters. Stock keeps the normal home sections.">
+  <SettingCard title="Home Mode" description="Seasonal shows your list as posters to catch up on. Normal keeps the usual home sections.">
     <select
       class="form-control bg-dark w-160 mw-full text-truncate"
       value={settings.seasonal.homeMode}
@@ -143,11 +138,11 @@
       }}
     >
       <option value="seasonal">Seasonal</option>
-      <option value="stock">Stock</option>
+      <option value="stock">Normal</option>
     </select>
   </SettingCard>
 
-  <SettingCard title="Schedule View" description="Week shows a Mon–Sun timetable of episodes from your list. Stock keeps the default schedule list.">
+  <SettingCard title="Schedule View" description="Week shows a Monday to Sunday timetable of your list. Normal keeps the usual schedule.">
     <select
       class="form-control bg-dark w-160 mw-full text-truncate"
       value={settings.seasonal.scheduleView}
@@ -156,13 +151,13 @@
         persist()
       }}
     >
-      <option value="stock">Stock</option>
       <option value="week">Week</option>
+      <option value="stock">Normal</option>
     </select>
   </SettingCard>
 
-  <SettingCard title="List Statuses" description="Which list statuses appear on the Seasonal home.">
-    <div class="d-flex flex-column gap-2">
+  <SettingCard title="List Statuses" description="Which of your lists appear on the Seasonal home.">
+    <div class="d-flex flex-column status-list">
       {#each [['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']] as [value, label]}
         <div class="custom-checkbox">
           <input
@@ -184,12 +179,24 @@
     </div>
   </SettingCard>
 
-  <h5 class="mt-30 mb-10 font-weight-bold">AutoGrab</h5>
-  <p class="text-muted mb-15 font-size-13">
-    Downloads the next unwatched episode of shows on your list that air today.
-  </p>
+  <SettingCard title="Continue Watching Sort" description="Starting order of Continue Watching on the Seasonal home. On disk · recent puts downloaded next episodes first, then the most recently watched.">
+    <select
+      class="form-control bg-dark w-200 mw-full text-truncate"
+      value={settings.seasonal.catchUpSort || 'recent'}
+      on:change={(e) => {
+        settings.seasonal.catchUpSort = /** @type {'recent' | 'behind' | 'title' | 'watched'} */ (e.currentTarget.value)
+        persist()
+      }}
+    >
+      <option value="recent">On disk · recent</option>
+      <option value="behind">Most behind</option>
+      <option value="title">A–Z</option>
+      <option value="watched">Episodes watched</option>
+    </select>
+  </SettingCard>
 
-  <SettingCard title="Enable AutoGrab" description="Checks on a timer. Download missing on the Seasonal home works either way.">
+  <h4 class="mb-10 font-weight-bold">AutoGrab</h4>
+  <SettingCard title="Enable AutoGrab" description="Downloads the next unwatched episode of shows on your list as they air. Download missing on the Seasonal home works either way.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -204,39 +211,30 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Grab Notifications" description="Notify when an AutoGrab download becomes ready. Skipped during quiet hours. Air reminders still use Interface → Releases Notifications.">
-    <div class="custom-switch fit-content">
+  <SettingCard title="Check Interval" description="How often AutoGrab looks for new episodes. At least 60 seconds.">
+    <div class="input-group w-150 mw-full">
       <input
-        type="checkbox"
-        id="seasonal-grab-notify"
-        checked={settings.seasonal.grabNotify !== false}
+        class="form-control text-right bg-dark"
+        type="number"
+        min="60"
+        step="30"
+        aria-label="Seconds between checks"
+        value={settings.seasonal.pollIntervalSec}
         on:change={(e) => {
-          settings.seasonal.grabNotify = e.currentTarget.checked
+          const n = Number(e.currentTarget.value)
+          settings.seasonal.pollIntervalSec = Number.isFinite(n) ? Math.max(60, Math.floor(n)) : 300
           persist()
         }}
       />
-      <label for="seasonal-grab-notify">{settings.seasonal.grabNotify !== false ? 'On' : 'Off'}</label>
+      <div class="input-group-append">
+        <span class="input-group-text bg-dark">sec</span>
+      </div>
     </div>
   </SettingCard>
 
-  <SettingCard title="Check Interval" description="Seconds between automatic checks (minimum 60). None run during quiet hours.">
-    <input
-      class="form-control bg-dark w-120"
-      type="number"
-      min="60"
-      step="30"
-      value={settings.seasonal.pollIntervalSec}
-      on:change={(e) => {
-        const n = Number(e.currentTarget.value)
-        settings.seasonal.pollIntervalSec = Number.isFinite(n) ? Math.max(60, Math.floor(n)) : 300
-        persist()
-      }}
-    />
-  </SettingCard>
-
-  <SettingCard title="Quiet Hours" description="No automatic checks in this local time window. Download missing on the Seasonal home still works.">
-    <div class="d-flex flex-column gap-2">
-      <div class="custom-switch fit-content mb-5">
+  <SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times.">
+    <div class="d-flex align-items-center flex-wrap quiet-row">
+      <div class="custom-switch fit-content">
         <input
           type="checkbox"
           id="seasonal-quiet-enabled"
@@ -253,37 +251,35 @@
         <label for="seasonal-quiet-enabled">{quietEnabled ? 'On' : 'Off'}</label>
       </div>
       {#if quietEnabled}
-        <div class="d-flex align-items-center gap-2 flex-wrap">
-          <label class="text-muted font-size-12 mb-0" for="seasonal-quiet-start">From</label>
-          <input
-            id="seasonal-quiet-start"
-            class="form-control bg-dark w-120"
-            type="time"
-            value={quiet.start}
-            on:change={(e) => {
-              settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
-              persist()
-            }}
-          />
-          <label class="text-muted font-size-12 mb-0" for="seasonal-quiet-end">To</label>
-          <input
-            id="seasonal-quiet-end"
-            class="form-control bg-dark w-120"
-            type="time"
-            value={quiet.end}
-            on:change={(e) => {
-              settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
-              persist()
-            }}
-          />
-        </div>
+        <label class="text-muted mb-0" for="seasonal-quiet-start">From</label>
+        <input
+          id="seasonal-quiet-start"
+          class="form-control bg-dark w-120"
+          type="time"
+          value={quiet.start}
+          on:change={(e) => {
+            settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
+            persist()
+          }}
+        />
+        <label class="text-muted mb-0" for="seasonal-quiet-end">to</label>
+        <input
+          id="seasonal-quiet-end"
+          class="form-control bg-dark w-120"
+          type="time"
+          value={quiet.end}
+          on:change={(e) => {
+            settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
+            persist()
+          }}
+        />
       {/if}
     </div>
   </SettingCard>
 
-  <SettingCard title="Episodes Per Check" description="How many missing aired episodes to queue per show at a time (1 = only the next one). Higher values search more.">
+  <SettingCard title="Episodes Per Check" description="How many missed episodes of one show AutoGrab downloads at a time. 1 takes only the next one.">
     <input
-      class="form-control bg-dark w-120"
+      class="form-control text-right bg-dark w-100 mw-full"
       type="number"
       min="1"
       max="10"
@@ -297,15 +293,86 @@
     />
   </SettingCard>
 
+  <SettingCard title="Grab Notifications" description="Tell you when an AutoGrab download is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
+    <div class="custom-switch fit-content">
+      <input
+        type="checkbox"
+        id="seasonal-grab-notify"
+        checked={settings.seasonal.grabNotify !== false}
+        on:change={(e) => {
+          settings.seasonal.grabNotify = e.currentTarget.checked
+          persist()
+        }}
+      />
+      <label for="seasonal-grab-notify">{settings.seasonal.grabNotify !== false ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+
+  <SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves episodes. Empty uses the Download Location in Client. AutoGrab turns on Persist Files, so its episodes are kept after you watch them.">
+    <div class="input-group w-400 mw-full flex-nowrap">
+      <div class="input-group-prepend">
+        <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
+          <span>Select Folder</span>
+        </button>
+      </div>
+      {#if !SUPPORTS.isAndroid}
+        <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Client" />
+      {:else}
+        <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Client" />
+      {/if}
+      <div class="input-group-prepend">
+        <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Client folder">
+          <Eraser size="1.8rem" />
+        </button>
+      </div>
+    </div>
+  </SettingCard>
+
+  <h4 class="mb-10 font-weight-bold">Release Preferences</h4>
+  <SettingCard title="Preferred Resolution" description="The resolution AutoGrab looks for first.">
+    <select
+      class="form-control bg-dark w-160 mw-full text-truncate"
+      value={settings.seasonal.resolution}
+      on:change={(e) => {
+        settings.seasonal.resolution = /** @type {any} */ (e.currentTarget.value)
+        persist()
+      }}
+    >
+      <option value="2160">2160p</option>
+      <option value="1080">1080p</option>
+      <option value="720">720p</option>
+      <option value="">Any</option>
+    </select>
+  </SettingCard>
+
+  <SettingCard title="Preferred Download Size" description="Size per 24-minute episode; a pack counts only the episodes taken from it. Other sizes are still taken when nothing else fits.">
+    <select
+      class="form-control bg-dark w-250 mw-full text-truncate"
+      value={settings.seasonal.autoGrabSize || ''}
+      on:change={(e) => {
+        settings.seasonal.autoGrabSize = /** @type {any} */ (e.currentTarget.value)
+        persist()
+      }}
+    >
+      <option value="standard">Standard, up to 1500 MB</option>
+      <option value="mini">Small, under 500 MB</option>
+      <option value="tiny">Tiny, under 300 MB</option>
+      <option value="huge">Highest quality, over 1500 MB</option>
+      <option value="">No preference</option>
+    </select>
+  </SettingCard>
+
   <SettingCard
     title="Preferred Groups"
     description={settings.seasonal.groupPriority === 'ladder'
-      ? 'Comma-separated fansub groups, best first — the order is the ladder. Blacklisted groups are never taken.'
-      : 'Comma-separated fansub groups (e.g. SubsPlease, Erai-raws). Order does not matter. Groups not listed rank lower but are still taken. Blacklisted groups are never taken.'}
+      ? 'Fansub groups, comma-separated, best first. Blacklisted groups are never taken.'
+      : 'Fansub groups you like, comma-separated. Groups not listed rank lower but are still taken. Blacklisted groups are never taken.'}
   >
     <input
       class="form-control bg-dark w-md-400 w-full"
       type="text"
+      aria-label="Preferred groups"
+      placeholder="e.g. SubsPlease, Erai-raws"
       value={settings.seasonal.groups.join(', ')}
       on:change={(e) => {
         settings.seasonal.groups = e.currentTarget.value
@@ -317,72 +384,62 @@
     />
   </SettingCard>
 
-  <SettingCard
-    title="Group Priority"
-    description="Equivalent ranks listed groups equally. Ladder waits for each group in order before taking the next."
-  >
-    <div class="d-flex flex-column w-full" style="gap: 1rem; max-width: 52rem;">
-      <div class="d-flex align-items-center" style="gap: 1rem;">
-        <label class="mb-0 font-size-13 text-muted" for="group-priority-mode">Mode</label>
-        <select
-          id="group-priority-mode"
-          class="form-control bg-dark w-200 mw-full text-truncate"
-          value={settings.seasonal.groupPriority || 'equivalent'}
-          on:change={(e) => {
-            settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
-            persist()
-          }}
-        >
-          <option value="equivalent">All groups equivalent</option>
-          <option value="ladder">Ladder — wait for higher priority</option>
-        </select>
-      </div>
-      {#if settings.seasonal.groupPriority === 'ladder'}
-        <div class="d-flex align-items-center" style="gap: 1rem;">
-          <label class="mb-0 font-size-13 text-muted" for="group-ladder-step">Step</label>
-          <input
-            id="group-ladder-step"
-            class="form-control bg-dark w-160"
-            type="number"
-            min="5"
-            max="1440"
-            step="5"
-            value={settings.seasonal.groupLadderStepMins ?? 180}
-            on:change={(e) => {
-              const n = Number(e.currentTarget.value)
-              settings.seasonal.groupLadderStepMins = Number.isFinite(n)
-                ? Math.min(1440, Math.max(5, Math.round(n)))
-                : 180
-              persist()
-            }}
-          />
-          <span class="font-size-13 text-muted">minutes after the episode airs before the next group joins</span>
-        </div>
-        <div class="font-size-13 text-muted">
-          {#if settings.seasonal.groups.length}
-            {@const step = settings.seasonal.groupLadderStepMins ?? 180}
-            Right now: <b>{settings.seasonal.groups[0]}</b> has each new episode to itself
-            {#if settings.seasonal.groups.length > 1}
-              for {step >= 60 ? `${(step / 60).toFixed(step % 60 ? 1 : 0)} h` : `${step} min`}, then
-              {settings.seasonal.groups.slice(1).map((g, i) => `${g} (+${(((i + 1) * step) / 60).toFixed(((i + 1) * step) % 60 ? 1 : 0)} h)`).join(', ')} join in turn.
-            {:else}
-              — and it is the only group listed, so nothing else will ever be taken.
-            {/if}
-          {:else}
-            No preferred groups are listed, so there is no ladder to climb and any group is taken.
-          {/if}
-        </div>
-        <div class="font-size-13 text-muted">
-          An episode no listed group releases waits until you pick a release in the search modal.
-        </div>
-      {/if}
-    </div>
+  <SettingCard title="Group Priority" description="All equal ranks your preferred groups the same. Ladder gives each group, in listed order, time to release an episode before the next one is taken.">
+    <select
+      id="group-priority-mode"
+      class="form-control bg-dark w-160 mw-full text-truncate"
+      value={settings.seasonal.groupPriority || 'equivalent'}
+      on:change={(e) => {
+        settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
+        persist()
+      }}
+    >
+      <option value="equivalent">All equal</option>
+      <option value="ladder">Ladder</option>
+    </select>
   </SettingCard>
 
-  <SettingCard title="Blacklist Groups" description="Comma-separated fansub groups AutoGrab never accepts. A per-show preferred group still overrides the blacklist for that show.">
+  {#if settings.seasonal.groupPriority === 'ladder'}
+    {@const step = settings.seasonal.groupLadderStepMins ?? 180}
+    {@const hours = (mins) => `${(mins / 60).toFixed(mins % 60 ? 1 : 0)} h`}
+    <SettingCard
+      title="Ladder Step"
+      description={settings.seasonal.groups.length > 1
+        ? `How long each group has an episode to itself before the next one joins. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. An episode none of them releases waits for you to pick one.`
+        : settings.seasonal.groups.length === 1
+          ? `How long each group has an episode to itself before the next one joins. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is taken.`
+          : 'How long each group has an episode to itself before the next one joins. No preferred groups are listed, so any group is taken.'}
+    >
+      <div class="input-group w-150 mw-full">
+        <input
+          id="group-ladder-step"
+          class="form-control text-right bg-dark"
+          type="number"
+          min="5"
+          max="1440"
+          step="5"
+          aria-label="Minutes per group"
+          value={step}
+          on:change={(e) => {
+            const n = Number(e.currentTarget.value)
+            settings.seasonal.groupLadderStepMins = Number.isFinite(n)
+              ? Math.min(1440, Math.max(5, Math.round(n)))
+              : 180
+            persist()
+          }}
+        />
+        <div class="input-group-append">
+          <span class="input-group-text bg-dark">min</span>
+        </div>
+      </div>
+    </SettingCard>
+  {/if}
+
+  <SettingCard title="Blacklist Groups" description="Fansub groups AutoGrab never takes, comma-separated. A group set for one show in Fix the search still wins for that show.">
     <input
       class="form-control bg-dark w-md-400 w-full"
       type="text"
+      aria-label="Blacklisted groups"
       value={(settings.seasonal.blacklistGroups || []).join(', ')}
       placeholder="e.g. HorribleSubs, FFF"
       on:change={(e) => {
@@ -398,10 +455,10 @@
   <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
        (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
        ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-  <SettingCard title="Trusted Releases" description="Trusted means a Nyaa trusted uploader, a release listed on SeaDex, or a group you add here. A group you add is matched only by the name in the release, so anyone can upload under it. Safety checks still run on every release. Untrusted Downloads sets when AutoGrab takes the rest.">
-    <div class="d-flex flex-column gap-10 w-full">
+  <SettingCard title="Trusted Releases" description="Trusted means a Nyaa trusted uploader, a release listed on SeaDex, or a group you add here. A group you add is matched only by the name in the release, so anyone can upload under it. Untrusted Downloads sets when AutoGrab takes the rest; safety checks run on every release.">
+    <div class="d-flex flex-column fields w-md-400 w-full">
       <input
-        class="form-control bg-dark w-md-400 w-full"
+        class="form-control bg-dark w-full"
         type="text"
         id="seasonal-trusted-groups"
         aria-label="Trusted groups"
@@ -409,10 +466,10 @@
         placeholder="Trusted groups, e.g. ASW, Judas"
         on:change={(e) => setTrustedGroups(e.currentTarget.value)}
       />
-      <div class="d-flex align-items-center gap-10">
+      <div class="d-flex align-items-center fields">
         <label class="mb-0 text-nowrap" for="seasonal-allow-untrusted">Untrusted Downloads</label>
         <select
-          class="form-control bg-dark w-200 mw-full text-truncate"
+          class="form-control bg-dark w-160 mw-full text-truncate ml-auto"
           id="seasonal-allow-untrusted"
           value={settings.seasonal.allowUntrustedDownloads ? 'allow' : settings.seasonal.untrustedDownloads === 'never' ? 'never' : 'last'}
           on:change={(e) => {
@@ -422,18 +479,15 @@
             persist()
           }}
         >
-          <option value="last">Last resort</option>
           <option value="never">Never</option>
+          <option value="last">Last resort</option>
           <option value="allow">Allowed</option>
         </select>
       </div>
     </div>
   </SettingCard>
 
-  <SettingCard
-    title="Allow re-encodes"
-    description="Accept re-encodes of another group's release. Often lower quality."
-  >
+  <SettingCard title="Allow Re-encodes" description="Take a group's re-encode of another group's release. Often lower quality.">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -448,85 +502,51 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Preferred Resolution" description="Resolution AutoGrab looks for first.">
-    <select
-      class="form-control bg-dark w-120 mw-full text-truncate"
-      value={settings.seasonal.resolution}
-      on:change={(e) => {
-        settings.seasonal.resolution = /** @type {any} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="2160">2160p</option>
-      <option value="1080">1080p</option>
-      <option value="720">720p</option>
-      <option value="">Any</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard
-    title="Preferred Download Size"
-    description="Prefer releases at or under this size per episode; a pack counts only its selected files. Bigger ones are still taken if nothing else fits."
-  >
-    <select
-      class="form-control bg-dark w-200 mw-full text-truncate"
-      value={settings.seasonal.autoGrabSize || ''}
-      on:change={(e) => {
-        settings.seasonal.autoGrabSize = /** @type {any} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="standard">Standard — 1500 MB or below / 24-min episode</option>
-      <option value="mini">Mini encode — under 500 MB / 24-min episode</option>
-      <option value="tiny">Tiny encode — under 300 MB / 24-min episode</option>
-      <option value="huge">Highest quality — over 1500 MB / 24-min episode</option>
-      <option value="">No preference</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves files; empty uses Client → Download Location. Persist Files turns on when AutoGrab downloads.">
-    <div class="input-group mw-100 w-400 mw-full">
-      <div class="input-group-prepend">
-        <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
-          <span>Select Folder</span>
-        </button>
-      </div>
-      {#if !SUPPORTS.isAndroid}
-        <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Client download location" />
-      {:else}
-        <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Client download location" />
-      {/if}
-      <div class="input-group-prepend">
-        <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use global download location">
-          <Eraser size="1.8rem" />
-        </button>
-      </div>
+  <SettingCard title="Import / Export Grab Rules" description="Copy these release preferences and your Fix the search changes as text, to move them to another computer. Download history is not included.">
+    <div class="d-inline-flex flex-column">
+      <button type="button" use:click={exportRules} class="btn btn-primary d-flex align-items-center justify-content-center">
+        <span class="text-truncate">Export to Clipboard</span>
+      </button>
+      <button type="button" use:click={importRules} class="btn btn-primary mt-5 d-flex align-items-center justify-content-center">
+        <span class="text-truncate">Import from Clipboard</span>
+      </button>
     </div>
   </SettingCard>
 
+  <SettingCard
+    title="Fix the search"
+    description="Change AutoGrab, the group or the episode numbering for one show. Also opens from a show's right-click menu."
+    stacked={true}
+    class="fix-search"
+  >
+    <div class="w-full" style="max-width: 52rem;">
+      <PerShowOverridesPanel mode="embedded" forceOpen={true} />
+    </div>
+  </SettingCard>
 {/if}
 
 <!-- Usenet shows with Seasonal mode on or off: the release list's "Set up Usenet" opens this page for everyone, and a release
      list download needs no Seasonal mode. Hidden behind the switch, the button led to a page with nothing to set up. -->
 <div class="usenet-settings">
-  <h5 class="mt-30 mb-10 font-weight-bold">Usenet archives</h5>
-  <p class="text-muted mb-15 font-size-13">
-    Optional. Lets Shiru download NZB releases alongside torrents, from the release list and with AutoGrab. With a Usenet provider account Shiru downloads them itself; releases that need repair or extraction go to SABnzbd or NZBGet.
+  <h4 class="mb-10 font-weight-bold">Usenet</h4>
+  <p class="text-muted mb-15 wm-1200">
+    Optional. Download releases from Usenet as well as torrents, in the release list and with AutoGrab. You need a paid Usenet provider, or SABnzbd or NZBGet.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}
     <button
       type="button"
-      class="long-button mb-15 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden bg-dark"
+      class="btn setup-toggle bg-dark-light rounded px-20 mb-15 wm-1200 w-full d-flex align-items-center font-size-16 font-weight-semi-bold shadow-none border-0"
+      aria-expanded={usenetSetupOpen}
       use:click={() => { usenetSetupOpen = !usenetSetupOpen }}
     >
-      <span class="ml-20 text-left text-truncate">Set up Usenet</span>
-      <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto mr-10 flex-shrink-0" size="2.2rem" />
+      <span class="text-left text-truncate">Set up Usenet</span>
+      <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto flex-shrink-0" size="2.2rem" />
     </button>
   {/if}
 
   {#if settings.seasonal.usenet?.enabled || usenetSetupOpen}
-    <SettingCard title="Enable Usenet" description="Needs a download client or a Usenet provider.">
+    <SettingCard title="Enable Usenet" description="Turn on once a Usenet provider, SABnzbd or NZBGet is filled in below.">
       <div class="custom-switch fit-content">
         <input
           type="checkbox"
@@ -542,15 +562,9 @@
       </div>
     </SettingCard>
 
-    {#if !settings.seasonal.usenet?.enabled}
-      <p class="text-muted font-size-12 mb-15">
-        Turn it on once you have a Usenet provider, SABnzbd or NZBGet.
-      </p>
-    {/if}
-
-    <SettingCard title="Default download route" description="For a release offered as both torrent and NZB: what a click in the search downloads, and AutoGrab's pick when both rank equally.">
+    <SettingCard title="Default Download Route" description="For a release that is both a torrent and on Usenet: which one a click in the search downloads, and which one AutoGrab takes when both are equally good.">
       <select
-        class="form-control bg-dark w-200 mw-full text-truncate"
+        class="form-control bg-dark w-250 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
         on:change={(e) => {
           settings.seasonal.usenet = {
@@ -560,99 +574,128 @@
           persist()
         }}
       >
-        <option value="auto">Auto (torrent while it has seeders)</option>
+        <option value="auto">Auto (torrent if it has seeders)</option>
         <option value="torrent">Torrent</option>
-        <option value="usenet">Usenet / NZB</option>
+        <option value="usenet">Usenet</option>
       </select>
     </SettingCard>
 
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
-    <SettingCard title="Usenet provider" description="The paid news-server account your NZB downloads come from. With one, Shiru downloads them itself; without, they go to SABnzbd or NZBGet below.">
-      <div class="d-flex flex-column gap-10 w-full">
-        <div class="d-flex flex-wrap align-items-center gap-5">
-          <input type="text" class="form-control bg-dark w-250 mw-full" placeholder="news.example.com" aria-label="Server" autocomplete="off"
-            value={settings.seasonal.usenet.provider?.host || ''}
-            on:change={(e) => setProvider({ host: e.currentTarget.value.trim() })} />
-          <input type="number" min="1" max="65535" class="form-control bg-dark w-100" placeholder="563" aria-label="Port"
-            value={settings.seasonal.usenet.provider?.port ?? 563}
-            on:change={(e) => setProvider({ port: Number(e.currentTarget.value) || 563 })} />
-          <div class="custom-switch fit-content ml-5">
+    <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from. With one, Shiru downloads them itself; without one, they go to SABnzbd or NZBGet." stacked={true}>
+      <div class="d-flex flex-column fields">
+        <div class="d-flex flex-wrap align-items-end fields">
+          <label class="field mb-0">
+            <span class="field-label">Server</span>
+            <input type="text" class="form-control bg-dark w-250 mw-full" placeholder="news.example.com" autocomplete="off"
+              value={settings.seasonal.usenet.provider?.host || ''}
+              on:change={(e) => setProvider({ host: e.currentTarget.value.trim() })} />
+          </label>
+          <label class="field mb-0">
+            <span class="field-label">Port</span>
+            <input type="number" min="1" max="65535" class="form-control text-right bg-dark w-100" placeholder="563"
+              value={settings.seasonal.usenet.provider?.port ?? 563}
+              on:change={(e) => setProvider({ port: Number(e.currentTarget.value) || 563 })} />
+          </label>
+          <div class="custom-switch fit-content switch-field">
             <input type="checkbox" id="seasonal-usenet-tls" checked={settings.seasonal.usenet.provider?.tls !== false}
               on:change={(e) => setProvider({ tls: e.currentTarget.checked })} />
             <label for="seasonal-usenet-tls">Secure</label>
           </div>
         </div>
-        <div class="d-flex flex-wrap align-items-center gap-5">
-          <input type="text" class="form-control bg-dark w-200 mw-full" placeholder="Username" aria-label="Username" autocomplete="off"
-            value={settings.seasonal.usenet.provider?.user || ''}
-            on:change={(e) => setProvider({ user: e.currentTarget.value.trim() })} />
-          <input type="password" class="form-control bg-dark w-200 mw-full" placeholder="Password" aria-label="Password" autocomplete="off"
-            value={settings.seasonal.usenet.provider?.pass || ''}
-            on:change={(e) => setProvider({ pass: e.currentTarget.value })} />
-          <input type="number" min="1" max="50" class="form-control bg-dark w-100" placeholder="8" aria-label="Connections"
-            value={settings.seasonal.usenet.provider?.connections ?? 8}
-            on:change={(e) => setProvider({ connections: Math.max(1, Math.min(50, Number(e.currentTarget.value) || 8)) })} />
+        <div class="d-flex flex-wrap align-items-end fields">
+          <label class="field mb-0">
+            <span class="field-label">Username</span>
+            <input type="text" class="form-control bg-dark w-200 mw-full" autocomplete="off"
+              value={settings.seasonal.usenet.provider?.user || ''}
+              on:change={(e) => setProvider({ user: e.currentTarget.value.trim() })} />
+          </label>
+          <label class="field mb-0">
+            <span class="field-label">Password</span>
+            <input type="password" class="form-control bg-dark w-200 mw-full" autocomplete="off"
+              value={settings.seasonal.usenet.provider?.pass || ''}
+              on:change={(e) => setProvider({ pass: e.currentTarget.value })} />
+          </label>
+          <label class="field mb-0">
+            <span class="field-label">Connections</span>
+            <input type="number" min="1" max="50" class="form-control text-right bg-dark w-100" placeholder="8"
+              value={settings.seasonal.usenet.provider?.connections ?? 8}
+              on:change={(e) => setProvider({ connections: Math.max(1, Math.min(50, Number(e.currentTarget.value) || 8)) })} />
+          </label>
         </div>
       </div>
     </SettingCard>
 
-    <SettingCard title="Download client" description="SABnzbd or NZBGet: its address and API key. Used when no provider is set, or for releases that need repair.">
-      <div class="d-flex flex-column gap-10 w-full">
-        <select
-          class="form-control bg-dark w-200 mw-full text-truncate"
-          value={settings.seasonal.usenet.client || 'sabnzbd'}
-          on:change={(e) => {
-            settings.seasonal.usenet = {
-              ...settings.seasonal.usenet,
-              client: /** @type {'sabnzbd'|'nzbget'} */ (e.currentTarget.value)
-            }
-            persist()
-          }}
-        >
-          <option value="sabnzbd">SABnzbd</option>
-          <option value="nzbget">NZBGet</option>
-        </select>
-        <input
-          type="url"
-          class="form-control bg-dark w-400 mw-full text-truncate"
-          placeholder="http://127.0.0.1:8080"
-          value={settings.seasonal.usenet.clientUrl || ''}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, clientUrl: e.currentTarget.value.trim() }
-            persist()
-          }}
-        />
-        <input
-          type="password"
-          class="form-control bg-dark w-400 mw-full text-truncate"
-          placeholder="API key / control password"
-          value={settings.seasonal.usenet.clientApiKey || ''}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
-            persist()
-          }}
-        />
-        <input
-          type="text"
-          class="form-control bg-dark w-200 mw-full text-truncate"
-          placeholder="Category (optional)"
-          value={settings.seasonal.usenet.category || ''}
-          on:change={(e) => {
-            settings.seasonal.usenet = { ...settings.seasonal.usenet, category: e.currentTarget.value.trim() }
-            persist()
-          }}
-        />
+    <SettingCard title="Download Client" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for releases that need repair or unpacking." stacked={true}>
+      <div class="d-flex flex-column fields">
+        <div class="d-flex flex-wrap align-items-end fields">
+          <label class="field mb-0">
+            <span class="field-label">App</span>
+            <select
+              class="form-control bg-dark w-150 mw-full text-truncate"
+              value={settings.seasonal.usenet.client || 'sabnzbd'}
+              on:change={(e) => {
+                settings.seasonal.usenet = {
+                  ...settings.seasonal.usenet,
+                  client: /** @type {'sabnzbd'|'nzbget'} */ (e.currentTarget.value)
+                }
+                persist()
+              }}
+            >
+              <option value="sabnzbd">SABnzbd</option>
+              <option value="nzbget">NZBGet</option>
+            </select>
+          </label>
+          <label class="field mb-0">
+            <span class="field-label">Address</span>
+            <input
+              type="url"
+              class="form-control bg-dark w-300 mw-full text-truncate"
+              placeholder="http://127.0.0.1:8080"
+              value={settings.seasonal.usenet.clientUrl || ''}
+              on:change={(e) => {
+                settings.seasonal.usenet = { ...settings.seasonal.usenet, clientUrl: e.currentTarget.value.trim() }
+                persist()
+              }}
+            />
+          </label>
+        </div>
+        <div class="d-flex flex-wrap align-items-end fields">
+          <label class="field mb-0">
+            <span class="field-label">API key or password</span>
+            <input
+              type="password"
+              class="form-control bg-dark w-300 mw-full text-truncate"
+              value={settings.seasonal.usenet.clientApiKey || ''}
+              on:change={(e) => {
+                settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
+                persist()
+              }}
+            />
+          </label>
+          <label class="field mb-0">
+            <span class="field-label">Category</span>
+            <input
+              type="text"
+              class="form-control bg-dark w-150 mw-full text-truncate"
+              placeholder="Optional"
+              value={settings.seasonal.usenet.category || ''}
+              on:change={(e) => {
+                settings.seasonal.usenet = { ...settings.seasonal.usenet, category: e.currentTarget.value.trim() }
+                persist()
+              }}
+            />
+          </label>
+        </div>
       </div>
     </SettingCard>
 
     <!-- The user's own ameNZB key (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont share
          ours"). The app never searches with it: the key downloads the NZB the release index names, from ameNZB only. -->
-    <SettingCard title="ameNZB key" description="Your own key. Shiru uses it only to download an NZB its release list points to on ameNZB, and never sends it anywhere else.">
+    <SettingCard title="ameNZB Key" description="Your own key. Used only to download releases Shiru found on ameNZB, and never sent anywhere else.">
       <input
         type="password"
-        class="form-control bg-dark w-400 mw-full text-truncate"
-        placeholder="API key"
+        class="form-control bg-dark w-300 mw-full text-truncate"
         aria-label="ameNZB API key"
         value={settings.seasonal.usenet.amenzbApiKey || ''}
         on:change={(e) => {
@@ -661,47 +704,44 @@
         }}
       />
     </SettingCard>
-
   {/if}
 </div>
 
-{#if settings.seasonal.enabled}
-  <h5 class="mt-30 mb-10 font-weight-bold">Continue Watching</h5>
-
-  <SettingCard title="Continue Watching Sort" description="Default order on the Seasonal home. On disk · recent puts downloaded next episodes first, then the most recently watched.">
-    <select
-      class="form-control bg-dark w-200 mw-full text-truncate"
-      value={settings.seasonal.catchUpSort || 'recent'}
-      on:change={(e) => {
-        settings.seasonal.catchUpSort = /** @type {'recent' | 'behind' | 'title' | 'watched'} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="recent">On disk · recent</option>
-      <option value="behind">Most behind</option>
-      <option value="title">A–Z</option>
-      <option value="watched">Episodes watched</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard title="Import / Export Grab Rules" description="Copies preferred groups, trust, re-encode and resolution settings and per-show search fixes as text. Download history is not included.">
-    <div class="d-flex flex-column">
-      <button type="button" use:click={exportRules} class="btn btn-primary d-flex align-items-center justify-content-center">
-        <span class="text-truncate">Export to Clipboard</span>
-      </button>
-      <button type="button" use:click={importRules} class="btn btn-primary mt-5 d-flex align-items-center justify-content-center">
-        <span class="text-truncate">Import from Clipboard</span>
-      </button>
-    </div>
-  </SettingCard>
-
-  <SettingCard
-    title="Fix the search"
-    description="Per-show AutoGrab, group and episode numbering. Also opens from a poster."
-    stacked={true}
-  >
-    <div class="w-full" style="max-width: 52rem;">
-      <PerShowOverridesPanel mode="embedded" forceOpen={true} />
-    </div>
-  </SettingCard>
-{/if}
+<style>
+  .usenet-settings {
+    margin-top: 3rem;
+  }
+  .status-list {
+    gap: 0.4rem;
+  }
+  .quiet-row {
+    gap: 1rem;
+  }
+  .fields {
+    gap: 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .field-label {
+    font-size: 1.3rem;
+    color: var(--dm-muted-text-color);
+  }
+  .switch-field {
+    height: 3.2rem;
+    display: flex;
+    align-items: center;
+  }
+  .setup-toggle {
+    height: 5rem;
+  }
+  .setup-toggle:hover {
+    background-color: var(--dark-color-very-light) !important;
+  }
+  /* The panel's own "Fix the search" heading would repeat the card's title right above it. */
+  :global(.fix-search .ov-embedded .ov-head) {
+    display: none !important;
+  }
+</style>
