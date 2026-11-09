@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { isRetiredTracker, withoutRetiredTrackers } from './retiredTrackers.js'
 
 for (const url of [
-  'http://open.acgnxtracker.com:80/announce', 'http://open.acgnxtracker.com/announce', 'http://anidex.moe:6969/announce',
+  'http://open.acgnxtracker.com:80/announce', 'http://open.acgnxtracker.com/announce', 'http://tracker.acgnx.se/announce', 'http://anidex.moe:6969/announce',
   'wss://tracker.files.fm:7073/announce', 'wss://tracker.btorrent.xyz/', 'wss://TRACKER.BTORRENT.XYZ/'
 ]) assert.equal(isRetiredTracker(url), true, url)
 for (const url of ['http://nyaa.tracker.wf:7777/announce', 'udp://tracker.opentrackr.org:1337/announce', 'wss://tracker.webtorrent.dev', 'not a url', '', null]) {

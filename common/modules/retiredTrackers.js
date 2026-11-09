@@ -1,9 +1,9 @@
 /**
  * Trackers that no longer exist, by host. Older settings and torrents already on disk still name them, and every announce to one
- * fails. Checked from this PC 2026-11-09: open.acgnxtracker.com has no address, anidex.moe:6969 and tracker.btorrent.xyz refuse the
- * connection, tracker.files.fm answers 503 to the tracker socket.
+ * fails. Checked from this PC 2026-11-09: open.acgnxtracker.com and tracker.acgnx.se have no address, anidex.moe:6969 and
+ * tracker.btorrent.xyz refuse the connection, tracker.files.fm answers 503 to the tracker socket.
  */
-const RETIRED_HOSTS = new Set(['open.acgnxtracker.com', 'anidex.moe', 'tracker.btorrent.xyz', 'tracker.files.fm'])
+const RETIRED_HOSTS = new Set(['open.acgnxtracker.com', 'tracker.acgnx.se', 'anidex.moe', 'tracker.btorrent.xyz', 'tracker.files.fm'])
 
 /** @param {unknown} url */
 export function isRetiredTracker (url) {
