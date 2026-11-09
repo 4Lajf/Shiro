@@ -261,17 +261,15 @@ export function rankedViewIsEmpty (view) {
   return !view || !VIEW_LISTS.some((k) => /** @type {any} */ (view)[k]?.length)
 }
 
-/** Keys of a request that never change the list: a hand pick's flag and the releases a retry skips. */
-const PROFILE_IGNORED = new Set(['userInitiated', 'excludeHashes'])
-
 /**
  * Whether a viewer's `/rank` preferences are the ones a prebuilt list was made with (`profile`): the same keys and values, objects
- * compared whatever their key order, lists in order. A key absent on one side and present on the other is a difference.
+ * compared whatever their key order, lists in order. A key absent on one side and present on the other is a difference: a hand pick
+ * (`userInitiated`, which may take untrusted rows) and skipped releases (`excludeHashes`, which change the pick) always ask /rank.
  * @param {Record<string, any>} prefs @param {Record<string, any> | null | undefined} profile
  */
 export function sameRankProfile (prefs, profile) {
   if (!profile || typeof profile !== 'object') return false
-  const norm = (o) => JSON.stringify(Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => !PROFILE_IGNORED.has(k) && v !== undefined)),
+  const norm = (o) => JSON.stringify(Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined)),
     (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
   return norm(prefs) === norm(profile)
 }

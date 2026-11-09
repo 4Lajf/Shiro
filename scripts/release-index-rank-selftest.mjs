@@ -205,9 +205,10 @@ const check = (prefs) => {
     got = await loadRankedModal({ client: f.client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {} })
     assert.equal(got.source, 'rank', JSON.stringify(opts))
   }
-  // Profiles compare by value, whatever their key order; a hand pick's flag and skipped releases don't count; any other key does.
+  // Profiles compare by value, whatever their key order. A hand pick or skipped releases change the answer: never the file.
   assert.ok(sameRankProfile({ a: 1, show: { x: 1, y: 2 } }, { show: { y: 2, x: 1 }, a: 1 }))
-  assert.ok(sameRankProfile({ a: 1, userInitiated: true, excludeHashes: [hex('c')] }, { a: 1 }))
+  assert.ok(!sameRankProfile({ a: 1, userInitiated: true }, { a: 1 }))
+  assert.ok(!sameRankProfile({ a: 1, excludeHashes: [hex('c')] }, { a: 1 }))
   assert.ok(!sameRankProfile({ a: 1, resolution: '720' }, { a: 1 }))
   assert.ok(!sameRankProfile({ a: 1 }, null))
 }
