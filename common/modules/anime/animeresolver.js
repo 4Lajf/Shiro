@@ -110,22 +110,6 @@ export default new class AnimeResolver {
     return [...titles]
   }
 
-/*  /!**
-   * @param {import('../al.d.ts').Media} media
-   * @param {string} name
-   * @param {number} threshold (optional, percentage of title length)
-   * @returns {boolean}
-   *!/
-  matchesTitle(media, name, threshold = 0.2) { // Decent but is still hit-miss, #isVerified is more accurate.
-    if (!media) return false
-    const target = name.toLowerCase()
-    const maxDistance = Math.floor(target.length * threshold)
-    for (const title of [ ...Object.values(media.title || {}), ...(media.synonyms || [])].filter(Boolean)) {
-      if (levenshtein(title.toLowerCase(), target) <= maxDistance) return true
-    }
-    return false
-  }*/
-
   /**
    * resolve anime name based on file name and store it
    * @param {import('anitomyscript').AnitomyResult[]} parseObjects
