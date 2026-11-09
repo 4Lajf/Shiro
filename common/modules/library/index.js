@@ -8,7 +8,7 @@
  */
 import { getId } from '@/modules/anime/animehash.js'
 import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
-import { isSafeToUntrack } from './actions.js'
+import { planRemoval, torrentInfoByMedia } from './actions.js'
 import { COMMON } from '@/modules/bridge.js'
 import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
@@ -19,7 +19,7 @@ const debug = Debug('ui:library:index')
 
 /**
  * Every torrent hash the client currently knows about: the loaded torrent plus whatever's in
- * the staging/seeding/completed lists. This is the live set `torrentInfoForMedia` resolves
+ * the staging/seeding/completed lists. This is the live set `torrentInfoForAllMedia` resolves
  * against — never an arbitrary probed range.
  *
  * @returns {string[]}
@@ -34,43 +34,13 @@ function currentTorrentHashes () {
 }
 
 /**
- * Collects the episodes and torrent hashes currently relevant to a media, for building a
- * library card's `torrentEpisodes`/`torrentHashes` (see `aggregate.js#buildLibraryCard`).
+ * Each show's episodes and torrent hashes among the torrents the client currently knows, for the library cards'
+ * `torrentEpisodes`/`torrentHashes` (`actions.js#torrentInfoByMedia`, `aggregate.js#buildLibraryCard`).
  *
- * Walks every torrent hash the client currently knows about (loaded/staging/seeding/completed —
- * see `currentTorrentHashes`) and looks up its resolved anime-hash entry via `getId` from
- * `animehash.js` to see whether it belongs to this media: either the entry's own top-level
- * `mediaId`/`episode`, or — for batch releases recorded per-file — any `files[]` entry whose
- * `mediaId` matches.
- *
- * @param {number} mediaId
- * @returns {{ episodes: number[], hashes: string[] }}
+ * @returns {Map<number, { episodes: number[], hashes: string[] }>}
  */
-export function torrentInfoForMedia (mediaId) {
-  if (!mediaId) return { episodes: [], hashes: [] }
-
-  const episodeSet = new Set()
-  const hashSet = new Set()
-
-  for (const hash of currentTorrentHashes()) {
-    const item = getId(hash, {}, true)
-    if (!item) continue
-
-    if (Array.isArray(item.files) && item.files.length) {
-      const matches = item.files.filter(file => file.mediaId === mediaId)
-      if (!matches.length) continue
-      hashSet.add(hash)
-      for (const file of matches) {
-        if (Number.isFinite(file.episode) && file.episode > 0) episodeSet.add(file.episode)
-      }
-    } else if (item.mediaId === mediaId) {
-      hashSet.add(hash)
-      if (Number.isFinite(item.episode) && item.episode > 0) episodeSet.add(item.episode)
-    }
-  }
-
-  debug(`Found ${hashSet.size} torrent hash(es) across ${episodeSet.size} episode(s) for media ${mediaId}`)
-  return { episodes: [...episodeSet].sort((a, b) => a - b), hashes: [...hashSet] }
+export function torrentInfoForAllMedia () {
+  return torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: getId(hash, {}, true) })))
 }
 
 /**
@@ -98,50 +68,25 @@ export function torrentHashesForEpisode (mediaId, episode) {
 }
 
 /**
- * Whether untracking `hash` would only remove `episode` for this media (safe single-ep remove),
- * or would wipe other episodes / other shows (batch — needs an explicit confirm).
- * @param {string} hash
- * @param {number} mediaId
- * @param {number} episode
- * @returns {{ exclusive: boolean, otherEpisodes: number[], otherMedia: boolean }}
- */
-export function torrentHashEpisodeScope (hash, mediaId, episode) {
-  const ep = Number(episode)
-  const item = getId(hash, {}, true)
-  if (!item) return { exclusive: false, otherEpisodes: [], otherMedia: true }
-
-  if (Array.isArray(item.files) && item.files.length) {
-    const otherMedia = item.files.some(f => f.mediaId != null && f.mediaId !== mediaId)
-    const otherEpisodes = [...new Set(
-      item.files
-        .filter(f => f.mediaId === mediaId && Number(f.episode) !== ep && Number(f.episode) > 0)
-        .map(f => Number(f.episode))
-    )].sort((a, b) => a - b)
-    return {
-      exclusive: !otherMedia && otherEpisodes.length === 0,
-      otherEpisodes,
-      otherMedia
-    }
-  }
-
-  const exclusive = item.mediaId === mediaId && Number(item.episode) === ep
-  return { exclusive, otherEpisodes: [], otherMedia: item.mediaId != null && item.mediaId !== mediaId }
-}
-
-/**
- * Whether a completed torrent hash is safe to `untrack` after removing `mediaId`'s files: looks
- * up the hash's resolved-hash entry (batch releases may map multiple mediaIds per hash) and
- * defers to `isSafeToUntrack` so a hash still relevant to another show is left tracked instead
- * of being blindly untracked alongside this card's other hashes.
+ * What deleting a show's downloads from the Library (or, with `episode`, one episode's) removes and what stays
+ * (`actions.js#planRemoval`): the show's scanned files and its downloads, except a download that also holds another show.
  *
- * @param {string} hash
- * @param {number} mediaId
- * @param {{ deleteFailed?: boolean }} [opts]
- * @returns {boolean}
+ * @param {import('./types.js').LibraryCard} card
+ * @param {number | null} [episode]
  */
-export function isHashSafeToUntrack (hash, mediaId, { deleteFailed = false } = {}) {
-  const hashItem = getId(hash, {}, true)
-  return isSafeToUntrack({ hashItem, mediaId, deleteFailed })
+export function removalPlanFor (card, episode = null) {
+  const mediaId = card?.media?.id
+  const hashes = episode == null ? card?.torrentHashes || [] : torrentHashesForEpisode(mediaId, episode)
+  const names = new Map()
+  for (const torrent of [loadedTorrent.value, ...stagingTorrents.value, ...seedingTorrents.value, ...completedTorrents.value]) {
+    if (torrent?.infoHash && torrent.name) names.set(torrent.infoHash, torrent.name)
+  }
+  return planRemoval({
+    mediaId,
+    episode,
+    files: card?.files || [],
+    torrents: hashes.map(hash => ({ hash, name: names.get(hash), item: getId(hash, {}, true) }))
+  })
 }
 
 /**
@@ -153,7 +98,7 @@ export function isHashSafeToUntrack (hash, mediaId, { deleteFailed = false } = {
  * Safe to call unconditionally on every platform: `getLibraryRoots`/`COMMON.listVideoFiles`
  * already no-op to an empty list on Android/Capacitor (see `commonDefaults` in bridge.js), so
  * this never throws when there's nothing to scan — cards there still populate from torrents via
- * `torrentInfoForMedia`.
+ * `torrentInfoForAllMedia`.
  *
  * @returns {Promise<void>}
  */
@@ -218,7 +163,7 @@ export {
   persistDiskMap,
   upsertDiskEntries,
   removeDiskPaths,
-  filesForMedia,
+  filesByMedia,
   verifyDiskMap
 } from './diskMap.js'
 export { buildLibraryCard, mediaSortTitle, formatMediaSeason } from './aggregate.js'
@@ -228,6 +173,8 @@ export {
   resolveBarTotal,
   UNKNOWN_EPISODE_TOTAL,
   uniqueEpisodeCount,
-  barWidths
+  barWidths,
+  episodeRanges,
+  nextEpisodeRange
 } from './episodeMath.js'
-export { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, diskPathsForEpisode, availableEpisodes, episodeHasDownload } from './actions.js'
+export { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, episodesGone } from './actions.js'

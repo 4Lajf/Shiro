@@ -1,5 +1,5 @@
 <script>
-  import { tick } from 'svelte'
+  import { tick, onDestroy } from 'svelte'
   import { Play, Trash2, FolderOpen } from 'lucide-svelte'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
@@ -36,7 +36,7 @@
   // A MyAnimeList show with no single AniList entry: a note in place of the details line, no menu, a read-only bar.
   $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   // An unknown total is a dash, never a guess.
-  $: episodeLabel = `${card?.watched || 0} / ${card?.total || '—'}`
+  $: episodeLabel = `${watched} / ${card?.total || '—'}`
   $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
   $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, scoreFormat)
   $: seasonLabel = formatMediaSeason(media)
@@ -87,13 +87,51 @@
     onRemove(card)
   }
 
+  // Each click on + or - counts on the row at once, and one save goes out when the clicks stop: saving per click, each
+  // from the count the last save had not yet returned, turned three quick clicks into +1.
+  const SAVE_DELAY_MS = 600
+  /** @type {number | null} the count clicked to and not yet saved */
+  let pendingWatched = null
+  let saveTimer = 0
+  let saving = false
+  $: watched = pendingWatched ?? (card?.watched || 0)
+
   function bumpEpisode (delta) {
     if (offline || !media || media.unlinked) return
     const max = Math.max(card?.total || 0, card?.aired || 0, card?.watched || 0)
-    const next = Math.max(0, Math.min(max, (card?.watched || 0) + delta))
-    if (next === (card?.watched || 0)) return
-    onEpisodeChange(card, next)
+    const next = Math.max(0, Math.min(max, watched + delta))
+    if (next === watched) return
+    pendingWatched = next
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      saveTimer = 0
+      saveProgress()
+    }, SAVE_DELAY_MS)
   }
+
+  // One save at a time: a click made while a save is on its way is saved after it, so an older count never lands last.
+  // A save that fails puts the row back on the saved count (the page says why).
+  async function saveProgress () {
+    if (saving) return
+    saving = true
+    try {
+      while (!saveTimer && pendingWatched != null) {
+        const target = pendingWatched
+        if (target !== (card?.watched || 0)) await onEpisodeChange(card, target)
+        if (pendingWatched === target) pendingWatched = null
+      }
+    } finally {
+      saving = false
+    }
+  }
+
+  // A row that goes away (another tab, a filter) with clicks not yet saved saves them now.
+  onDestroy(() => {
+    if (!saveTimer) return
+    clearTimeout(saveTimer)
+    saveTimer = 0
+    saveProgress()
+  })
 
   function onKeydown (e) {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -173,7 +211,7 @@
   </div>
   <div class='col col-progress'>
     <EpisodeBar
-      watched={card?.watched || 0}
+      {watched}
       availableEpisodes={episodeAvailability}
       aired={card?.aired || 0}
       total={card?.total || 0}

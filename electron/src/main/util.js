@@ -70,6 +70,22 @@ app.commandLine.appendSwitch('use-angle', store.get('angle') || 'default')
 ipcMain.handle('common:getAppVersion', () => getAppVersion())
 ipcMain.handle('common:openURI', (event, uri) => shell.openExternal(uri))
 /**
+ * One read of a myanimelist.net page, for the two handlers below. It gives up after 10 s, so a read that hangs cannot hold up
+ * the reads queued behind it. MyAnimeList answers 403 or 429 to an address that asks too often: after one, nothing is asked
+ * for an hour (or as long as its retry-after says, a day at most), as with Syoboi below. Null when held or refused.
+ */
+let malBlockedUntil = 0
+async function malFetch (url) {
+  if (Date.now() < malBlockedUntil) return null
+  const res = await electronNet.fetch(url, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(10_000) })
+  if (res.status === 403 || res.status === 429) {
+    const after = Number(res.headers.get('retry-after'))
+    malBlockedUntil = Date.now() + (Number.isFinite(after) && after > 0 ? Math.min(after, 24 * 3600) : 3600) * 1000
+    return null
+  }
+  return res
+}
+/**
  * MyAnimeList's trailers for the info page's videos (owner 2026-11-03: "combine them with trailers from MAL"), read from MAL itself
  * (Jikan fails on its own): one page per opened info page, kept 6 hours. The renderer cannot read MAL (no CORS), so this does.
  */
@@ -80,8 +96,8 @@ ipcMain.handle('common:malTrailers', async (event, idMal) => {
   const hit = malTrailerCache.get(id)
   if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.trailers
   try {
-    const res = await electronNet.fetch(`https://myanimelist.net/anime/${id}/_/video`, { headers: { accept: 'text/html' } })
-    if (!res.ok) return []
+    const res = await malFetch(`https://myanimelist.net/anime/${id}/_/video`)
+    if (!res?.ok) return []
     const trailers = parseMalTrailers(await res.text())
     malTrailerCache.set(id, { at: Date.now(), trailers })
     return trailers
@@ -92,14 +108,16 @@ ipcMain.handle('common:malTrailers', async (event, idMal) => {
 /**
  * MyAnimeList's own episode page (filler/recap marks, air dates, the count), the first source of `episodes.js`
  * (`malEpisodesDirect.js`). In Jikan's shape (`parseMalEpisodePage`); null on any failure, and then Jikan is asked. The renderer
- * paces the reads (one a second) and caches them.
+ * paces the reads (one a second) and caches them. While MyAnimeList refuses this address the answer is `{ blockedUntil }`, so
+ * the renderer stops queueing reads until then.
  */
 ipcMain.handle('common:malEpisodes', async (event, idMal, page) => {
   const id = Number(idMal)
   const n = Number(page) || 1
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(n) || n < 1) return null
   try {
-    const res = await electronNet.fetch(`https://myanimelist.net/anime/${id}/_/episode?offset=${(n - 1) * MAL_EPISODES_PER_PAGE}`, { headers: { accept: 'text/html' } })
+    const res = await malFetch(`https://myanimelist.net/anime/${id}/_/episode?offset=${(n - 1) * MAL_EPISODES_PER_PAGE}`)
+    if (!res) return Date.now() < malBlockedUntil ? { blockedUntil: malBlockedUntil } : null
     if (!res.ok) return null
     return parseMalEpisodePage(await res.text(), n)
   } catch {

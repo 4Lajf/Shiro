@@ -11,12 +11,14 @@ import {
   uniqueEpisodeCount,
   episodeBarSlots,
   episodeBarDiskRuns,
+  episodeRanges,
+  nextEpisodeRange,
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
-import { verifyMapEntries } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
-import { nextPlayEpisode, nextDownloadEpisode, diskPathsForCard, diskPathsForEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, isSafeToUntrack } from './actions.js'
+import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone, torrentInfoByMedia } from './actions.js'
 
 let passed = 0
 /**
@@ -114,6 +116,22 @@ ok('resolveScanMatch: folder probe also fails -> unmatched', () => {
 ok('resolveScanMatch: no media at all -> unmatched', () => {
   assert.equal(resolveScanMatch({}), null)
 })
+ok('episodeRanges: a long show is covered to its last episode, a hundred at a time', () => {
+  assert.deepEqual(episodeRanges(12), [{ start: 1, end: 12 }])
+  assert.deepEqual(episodeRanges(100), [{ start: 1, end: 100 }])
+  const long = episodeRanges(1155)
+  assert.equal(long.length, 12)
+  assert.deepEqual(long[1], { start: 101, end: 200 })
+  assert.deepEqual(long.at(-1), { start: 1101, end: 1155 })
+  assert.deepEqual(episodeRanges(0), [])
+})
+ok('nextEpisodeRange: the list opens on the range of the next episode to watch', () => {
+  assert.deepEqual(nextEpisodeRange(0, 12), { episode: 1, index: 0 })
+  assert.deepEqual(nextEpisodeRange(99, 1155), { episode: 100, index: 0 })
+  assert.deepEqual(nextEpisodeRange(100, 1155), { episode: 101, index: 1 })
+  assert.deepEqual(nextEpisodeRange(1150, 1155), { episode: 1151, index: 11 })
+  assert.deepEqual(nextEpisodeRange(1155, 1155), { episode: 1, index: 0 }, 'a show watched to its end opens from the start')
+})
 
 console.log('aggregate')
 ok('builds card counts', () => {
@@ -164,6 +182,26 @@ ok('handles an empty map', () => {
   const { removed, kept } = verifyMapEntries({}, {})
   assert.deepEqual(removed, [])
   assert.deepEqual(kept, {})
+})
+ok('mergeDiskEntries: a rescan that finds the same files changes nothing', () => {
+  const map = { '/a/01.mkv': { mediaId: 1, episode: 1, mtime: 5, size: 9 } }
+  const same = mergeDiskEntries(map, [{ path: '/a/01.mkv', mediaId: 1, episode: 1, mtime: 5, size: 9 }])
+  assert.equal(same.changed, false)
+  const grown = mergeDiskEntries(map, [{ path: '/a/01.mkv', mediaId: 1, episode: 1, mtime: 5, size: 9 }, { path: '/a/02.mkv', mediaId: 1, episode: 2 }])
+  assert.equal(grown.changed, true)
+  assert.deepEqual(grown.next['/a/02.mkv'], { mediaId: 1, episode: 2, mtime: 0, size: 0 })
+  assert.equal(mergeDiskEntries(map, [{ path: '/a/01.mkv', mediaId: 1, episode: 1, mtime: 6, size: 9 }]).changed, true, 'a rewritten file is a change')
+  assert.equal(mergeDiskEntries(map, [{ path: '/a/03.mkv', mediaId: 1 }]).changed, false, 'an entry with no episode is not stored')
+})
+ok('groupFilesByMedia: each show gets its own files', () => {
+  const grouped = groupFilesByMedia({
+    '/a/01.mkv': { mediaId: 1, episode: 1, mtime: 5, size: 9 },
+    '/b/01.mkv': { mediaId: 2, episode: 1, mtime: 0, size: 0 },
+    '/a/02.mkv': { mediaId: 1, episode: 2, mtime: 0, size: 0 }
+  })
+  assert.deepEqual(grouped.get(1).map(f => f.path), ['/a/01.mkv', '/a/02.mkv'])
+  assert.deepEqual(grouped.get(2), [{ path: '/b/01.mkv', episode: 1, mtime: 0, size: 0, source: 'scan' }])
+  assert.equal(grouped.get(3), undefined)
 })
 
 console.log('lists (flattenUserLists)')
@@ -312,26 +350,6 @@ ok('nextDownloadEpisode: still reports a gap neither files nor torrentEpisodes c
   const card = { watched: 1, aired: 4, files: [{ episode: 4 }], torrentEpisodes: [3] }
   assert.equal(nextDownloadEpisode(card), 2)
 })
-ok('diskPathsForCard: extracts non-empty paths only', () => {
-  const card = { files: [{ path: '/a/01.mkv' }, { path: '' }, { episode: 2 }] }
-  assert.deepEqual(diskPathsForCard(card), ['/a/01.mkv'])
-})
-ok('diskPathsForCard: empty card -> empty array', () => {
-  assert.deepEqual(diskPathsForCard({}), [])
-})
-ok('diskPathsForEpisode: only that episode\'s paths', () => {
-  const card = {
-    files: [
-      { episode: 1, path: '/a/01.mkv' },
-      { episode: 2, path: '/a/02.mkv' },
-      { episode: 2, path: '/a/02b.mkv' },
-      { episode: 3, path: '' }
-    ]
-  }
-  assert.deepEqual(diskPathsForEpisode(card, 2), ['/a/02.mkv', '/a/02b.mkv'])
-  assert.deepEqual(diskPathsForEpisode(card, 3), [])
-  assert.deepEqual(diskPathsForEpisode(card, 0), [])
-})
 ok('hashReferencesOtherMedia: unknown entry is conservative (treated as other media)', () => {
   assert.equal(hashReferencesOtherMedia(null, 1), true)
 })
@@ -347,14 +365,82 @@ ok('hashReferencesOtherMedia: batch release with another mediaId in files[]', ()
 ok('hashReferencesOtherMedia: batch release exclusive to this mediaId across files[]', () => {
   assert.equal(hashReferencesOtherMedia({ mediaId: 1, files: [{ mediaId: 1 }, { mediaId: 1 }] }, 1), false)
 })
-ok('isSafeToUntrack: skips when this show\'s own delete failed', () => {
-  assert.equal(isSafeToUntrack({ hashItem: { mediaId: 1 }, mediaId: 1, deleteFailed: true }), false)
+ok('torrentInfoByMedia: a pack counts for each show in it, a single download for its own show', () => {
+  const info = torrentInfoByMedia([
+    { hash: 'pack', item: { mediaId: 1, files: [{ mediaId: 1, episode: 2 }, { mediaId: 1, episode: 1 }, { mediaId: 2, episode: 1 }] } },
+    { hash: 'single', item: { mediaId: 1, episode: 7 } },
+    { hash: 'whole', item: { mediaId: 3 } },
+    { hash: 'unknown', item: null }
+  ])
+  assert.deepEqual(info.get(1), { episodes: [1, 2, 7], hashes: ['pack', 'single'] })
+  assert.deepEqual(info.get(2), { episodes: [1], hashes: ['pack'] })
+  assert.deepEqual(info.get(3), { episodes: [], hashes: ['whole'] })
+  assert.equal(info.size, 3)
 })
-ok('isSafeToUntrack: skips when hash still references another show', () => {
-  assert.equal(isSafeToUntrack({ hashItem: { mediaId: 2 }, mediaId: 1 }), false)
+ok('hashEpisodesForMedia: a pack lists only this show\'s episodes', () => {
+  const pack = { mediaId: 1, files: [{ mediaId: 1, episode: 2 }, { mediaId: 1, episode: 1 }, { mediaId: 2, episode: 1 }, { mediaId: 1 }] }
+  assert.deepEqual(hashEpisodesForMedia(pack, 1), [1, 2])
+  assert.deepEqual(hashEpisodesForMedia({ mediaId: 1, episode: 5 }, 1), [5])
+  assert.deepEqual(hashEpisodesForMedia({ mediaId: 2, episode: 5 }, 1), [])
+  assert.deepEqual(hashEpisodesForMedia(null, 1), [])
 })
-ok('isSafeToUntrack: allows when hash is exclusive and delete succeeded', () => {
-  assert.equal(isSafeToUntrack({ hashItem: { mediaId: 1 }, mediaId: 1 }), true)
+ok('pathInsideDownload: the download\'s name is one part of the path, on either kind of slash', () => {
+  assert.equal(pathInsideDownload('D:\\Anime\\[Group] Show S1+S2\\Season 2\\01.mkv', '[Group] Show S1+S2'), true)
+  assert.equal(pathInsideDownload('/media/anime/[Group] Show - 01.mkv', '[Group] Show - 01.mkv'), true)
+  assert.equal(pathInsideDownload('D:\\Anime\\[Group] Show S1+S2 extras\\01.mkv', '[Group] Show S1+S2'), false)
+  assert.equal(pathInsideDownload('D:\\Anime\\01.mkv', undefined), false)
+})
+
+// One show (1) with: a single episode of its own, a season pack of its own, and a pack it shares with show 2.
+const ownEpisode = { hash: 'own-ep', name: '[G] Show - 07.mkv', item: { mediaId: 1, episode: 7 } }
+const ownPack = { hash: 'own-pack', name: '[G] Show S1', item: { mediaId: 1, files: [{ mediaId: 1, episode: 1 }, { mediaId: 1, episode: 2 }, { mediaId: 1, episode: 3 }] } }
+const sharedPack = { hash: 'shared', name: '[G] Show S1+S2', item: { mediaId: 1, files: [{ mediaId: 1, episode: 8 }, { mediaId: 2, episode: 1 }] } }
+const showFiles = [
+  { path: 'D:\\dl\\[G] Show - 07.mkv', episode: 7 },
+  { path: 'D:\\dl\\[G] Show S1\\01.mkv', episode: 1 },
+  { path: 'D:\\dl\\[G] Show S1+S2\\S1\\08.mkv', episode: 8 },
+  { path: 'E:\\library\\Show\\09.mkv', episode: 9 },
+  { path: '', episode: 3 }
+]
+ok('planRemoval (whole show): a download shared with another show stays, with this show\'s files in it', () => {
+  const plan = planRemoval({ mediaId: 1, files: showFiles, torrents: [ownEpisode, ownPack, sharedPack] })
+  assert.deepEqual(plan.removeHashes, ['own-ep', 'own-pack'])
+  assert.deepEqual(plan.keptHashes, ['shared'])
+  assert.deepEqual(plan.keptPaths, ['D:\\dl\\[G] Show S1+S2\\S1\\08.mkv'])
+  assert.deepEqual(plan.paths, ['D:\\dl\\[G] Show - 07.mkv', 'D:\\dl\\[G] Show S1\\01.mkv', 'E:\\library\\Show\\09.mkv'])
+  assert.deepEqual(plan.torrentEpisodes, [1, 2, 3, 7])
+  assert.deepEqual(plan.alsoEpisodes, [])
+})
+ok('planRemoval (whole show): a download with no record of what it holds stays', () => {
+  const plan = planRemoval({ mediaId: 1, files: [], torrents: [{ hash: 'unknown', name: 'x', item: null }] })
+  assert.deepEqual(plan.removeHashes, [])
+  assert.deepEqual(plan.keptHashes, ['unknown'])
+})
+ok('planRemoval (one episode): names the other episodes its own pack takes along', () => {
+  const plan = planRemoval({ mediaId: 1, episode: 2, files: showFiles, torrents: [ownPack] })
+  assert.deepEqual(plan.removeHashes, ['own-pack'])
+  assert.deepEqual(plan.alsoEpisodes, [1, 3])
+  assert.deepEqual(plan.paths, [], 'only episode 2\'s scanned files are in question')
+})
+ok('planRemoval (one episode): an episode in a shared download is left alone', () => {
+  const plan = planRemoval({ mediaId: 1, episode: 8, files: showFiles, torrents: [sharedPack] })
+  assert.deepEqual(plan.removeHashes, [])
+  assert.deepEqual(plan.paths, [])
+  assert.deepEqual(plan.keptHashes, ['shared'])
+  assert.deepEqual(plan.keptPaths, ['D:\\dl\\[G] Show S1+S2\\S1\\08.mkv'])
+})
+ok('episodesGone (whole show): a file that failed to delete and a kept download are not reported', () => {
+  const plan = planRemoval({ mediaId: 1, files: showFiles, torrents: [ownEpisode, sharedPack] })
+  // Episode 9's delete failed; episode 1's file went; episode 7 went with its download; episode 8 stays in the shared pack.
+  const gone = episodesGone({ plan, files: showFiles, deleted: ['D:\\dl\\[G] Show S1\\01.mkv'] })
+  assert.deepEqual(gone, [1, 7])
+})
+ok('episodesGone (one episode): reports that episode only, and only when it went', () => {
+  const plan = planRemoval({ mediaId: 1, episode: 2, files: showFiles, torrents: [ownPack] })
+  assert.deepEqual(episodesGone({ plan, files: showFiles, deleted: [], episode: 2 }), [2])
+  const failedPlan = planRemoval({ mediaId: 1, episode: 9, files: showFiles, torrents: [] })
+  assert.deepEqual(episodesGone({ plan: failedPlan, files: showFiles, deleted: [], episode: 9 }), [])
+  assert.deepEqual(episodesGone({ plan: failedPlan, files: showFiles, deleted: ['E:\\library\\Show\\09.mkv'], episode: 9 }), [9])
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

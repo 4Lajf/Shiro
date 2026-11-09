@@ -1,6 +1,6 @@
 /**
- * Pure card-action helpers for the Library page (play/download next-episode picking, remove
- * path extraction). Side-effecting pieces — `playAnime`, `modal`, `COMMON.deleteFiles`,
+ * Pure card-action helpers for the Library page (play/download next-episode picking, what a
+ * delete removes and what it leaves). Side-effecting pieces — `playAnime`, `modal`, `COMMON.deleteFiles`,
  * `untrack` — need browser-only modules, so they stay in `LibraryPage.svelte`; this file mirrors
  * the aggregate.js/episodeMath.js split already used elsewhere in this module so the decision
  * logic is covered by the module's plain-Node selftest.
@@ -9,7 +9,7 @@
 /**
  * Episodes considered "already available" for a card: real on-disk files (`card.files`) plus
  * whatever `card.torrentEpisodes` reports (in-flight/seeding/completed torrents — see
- * `aggregate.js#buildLibraryCard`/`index.js#torrentInfoForMedia`). A torrent-only episode has no
+ * `aggregate.js#buildLibraryCard`/`torrentInfoByMedia`). A torrent-only episode has no
  * playable path yet, but it's not "missing" either — `handlePlay`/`handleDownload` should treat
  * it the same as an on-disk file rather than re-triggering a search/download for it.
  *
@@ -78,31 +78,6 @@ export function nextDownloadEpisode (card) {
 }
 
 /**
- * Disk file paths tracked for a card, in the shape `COMMON.deleteFiles` expects.
- *
- * @param {{ files?: Array<{ path?: string }> }} card
- * @returns {string[]}
- */
-export function diskPathsForCard (card) {
-  return (card?.files || []).map(f => f.path).filter(Boolean)
-}
-
-/**
- * Disk file paths for a single episode on a card.
- *
- * @param {{ files?: Array<{ path?: string, episode?: number }> }} card
- * @param {number} episode
- * @returns {string[]}
- */
-export function diskPathsForEpisode (card, episode) {
-  const ep = Number(episode)
-  if (!Number.isFinite(ep) || ep < 1) return []
-  return (card?.files || [])
-    .filter(f => Number(f.episode) === ep && f.path)
-    .map(f => f.path)
-}
-
-/**
  * Whether a resolved-hash entry (from `animehash.js#getId`) still references any media other
  * than `mediaId` — either the entry's own top-level `mediaId`, or (for batch releases recorded
  * per-file) any `files[]` entry's `mediaId`. An entry we couldn't look up at all is treated as
@@ -120,15 +95,135 @@ export function hashReferencesOtherMedia (hashItem, mediaId) {
 }
 
 /**
- * Whether it's safe to `untrack(hash)` when removing a show's files. Conservative by design:
- * skip untrack if the delete itself failed for any of this media's files (some may still be on
- * disk under that hash) or if the hash entry still references another mediaId — only untrack a
- * completed torrent hash once nothing library-relevant remains on it for anyone else.
+ * This show's episode numbers inside one download, from its resolved-hash entry (`animehash.js#getId`): the per-file
+ * records of a pack, else the entry's own episode.
  *
- * @param {{ hashItem: object|null|undefined, mediaId: number, deleteFailed?: boolean }} opts
+ * @param {{ mediaId?: number, episode?: number, files?: Array<{ mediaId?: number, episode?: number }> } | null | undefined} hashItem
+ * @param {number} mediaId
+ * @returns {number[]}
+ */
+export function hashEpisodesForMedia (hashItem, mediaId) {
+  if (!hashItem) return []
+  const out = new Set()
+  if (Array.isArray(hashItem.files) && hashItem.files.length) {
+    for (const file of hashItem.files) {
+      if (file?.mediaId === mediaId && Number(file.episode) > 0) out.add(Number(file.episode))
+    }
+  } else if (hashItem.mediaId === mediaId && Number(hashItem.episode) > 0) {
+    out.add(Number(hashItem.episode))
+  }
+  return [...out].sort((a, b) => a - b)
+}
+
+/**
+ * Each show's episodes and downloads among the client's downloads, from their resolved-hash entries: one pass for all the
+ * Library's rows. A pack counts for every show its per-file records name; a download without per-file records counts for
+ * the show it was picked for.
+ *
+ * @param {Array<{ hash: string, item: { mediaId?: number, episode?: number, files?: Array<{ mediaId?: number, episode?: number }> } | null | undefined }>} torrents
+ * @returns {Map<number, { episodes: number[], hashes: string[] }>}
+ */
+export function torrentInfoByMedia (torrents = []) {
+  /** @type {Map<number, { episodes: Set<number>, hashes: Set<string> }>} */
+  const sets = new Map()
+  const add = (mediaId, hash, episode) => {
+    if (!mediaId) return
+    let info = sets.get(mediaId)
+    if (!info) sets.set(mediaId, info = { episodes: new Set(), hashes: new Set() })
+    info.hashes.add(hash)
+    if (Number.isFinite(episode) && episode > 0) info.episodes.add(episode)
+  }
+  for (const { hash, item } of torrents) {
+    if (!hash || !item) continue
+    if (Array.isArray(item.files) && item.files.length) {
+      for (const file of item.files) add(file?.mediaId, hash, file?.episode)
+    } else add(item.mediaId, hash, item.episode)
+  }
+  return new Map([...sets].map(([mediaId, info]) => [mediaId, { episodes: [...info.episodes].sort((a, b) => a - b), hashes: [...info.hashes] }]))
+}
+
+/**
+ * Whether a scanned file sits inside a download: the client saves a download as a folder (or a single file) of the
+ * download's name, so that name is one of the path's parts.
+ *
+ * @param {string} filePath
+ * @param {string | undefined} downloadName
  * @returns {boolean}
  */
-export function isSafeToUntrack ({ hashItem, mediaId, deleteFailed = false }) {
-  if (deleteFailed) return false
-  return !hashReferencesOtherMedia(hashItem, mediaId)
+export function pathInsideDownload (filePath, downloadName) {
+  if (!downloadName) return false
+  return String(filePath || '').split(/[\\/]+/).includes(downloadName)
+}
+
+/**
+ * What deleting a show's downloads (or, with `episode`, one episode's) removes and what stays.
+ *
+ * The client can only remove a download whole, files and all. So a download that also holds another show's files is
+ * never removed for this show: it stays as it is, with this show's files in it, and the page says so. A download that
+ * holds only this show goes whole; with `episode` that can take other episodes of the show along (`alsoEpisodes`),
+ * which the page asks about first.
+ *
+ * @param {{
+ *   mediaId: number,
+ *   episode?: number | null,
+ *   files?: Array<{ path?: string, episode?: number | string }>,
+ *   torrents?: Array<{ hash: string, name?: string, item: object | null | undefined }>
+ * }} input `files`: the show's scanned files; `torrents`: the downloads in question, each with its resolved-hash entry
+ * @returns {{
+ *   paths: string[], keptPaths: string[], removeHashes: string[], keptHashes: string[],
+ *   torrentEpisodes: number[], alsoEpisodes: number[]
+ * }} `torrentEpisodes`: this show's episodes in the downloads being removed
+ */
+export function planRemoval ({ mediaId, episode = null, files = [], torrents = [] }) {
+  const ep = episode == null ? null : Number(episode)
+  const removeHashes = []
+  const keptHashes = []
+  const keptNames = []
+  const torrentEpisodes = new Set()
+  for (const torrent of torrents) {
+    if (!torrent?.hash) continue
+    if (hashReferencesOtherMedia(torrent.item, mediaId)) {
+      keptHashes.push(torrent.hash)
+      if (torrent.name) keptNames.push(torrent.name)
+    } else {
+      removeHashes.push(torrent.hash)
+      for (const n of hashEpisodesForMedia(torrent.item, mediaId)) torrentEpisodes.add(n)
+    }
+  }
+  const paths = []
+  const keptPaths = []
+  for (const file of files) {
+    if (!file?.path || (ep != null && Number(file.episode) !== ep)) continue
+    if (keptNames.some(name => pathInsideDownload(file.path, name))) keptPaths.push(file.path)
+    else paths.push(file.path)
+  }
+  const sorted = [...torrentEpisodes].sort((a, b) => a - b)
+  return {
+    paths,
+    keptPaths,
+    removeHashes,
+    keptHashes,
+    torrentEpisodes: sorted,
+    alsoEpisodes: ep == null ? [] : sorted.filter(n => n !== ep)
+  }
+}
+
+/**
+ * The episodes that really went after a removal, for AutoGrab's "do not fetch this back": those whose scanned file was
+ * deleted and those in a removed download. A file that could not be deleted, or one in a kept download, is not among
+ * them. With `episode` only that episode is ever reported, so the others a shared download took along can be fetched
+ * again.
+ *
+ * @param {{ plan: ReturnType<typeof planRemoval>, files?: Array<{ path?: string, episode?: number | string }>, deleted?: string[], episode?: number | null }} opts
+ * @returns {number[]}
+ */
+export function episodesGone ({ plan, files = [], deleted = [], episode = null }) {
+  const ep = episode == null ? null : Number(episode)
+  const gone = new Set(ep == null ? plan.torrentEpisodes : (plan.removeHashes.length ? [ep] : []))
+  const deletedSet = new Set(deleted)
+  for (const file of files) {
+    const n = Number(file?.episode)
+    if (file?.path && deletedSet.has(file.path) && n > 0 && (ep == null || n === ep)) gone.add(n)
+  }
+  return [...gone].sort((a, b) => a - b)
 }

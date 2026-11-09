@@ -71,6 +71,29 @@ export function parseMalEpisodePage (html, page = 1) {
   return { pagination: { last_visible_page: last, has_next_page: (Number(page) || 1) < last }, data }
 }
 
+/**
+ * The page read, paced by `queue` and held back while MyAnimeList refuses this address: the main process then answers
+ * `{ blockedUntil }`, and until that time no read is made or queued. Each answers null at once, so Jikan is asked without the
+ * queue's wait.
+ * @param {(id: number, page: number) => Promise<any>} read
+ * @param {(job: () => Promise<any>) => Promise<any>} queue runs the jobs one after another, a second apart
+ * @param {() => number} [now]
+ * @returns {(id: number, page: number) => Promise<any>}
+ */
+export function heldWhileBlocked (read, queue, now = Date.now) {
+  let blockedUntil = 0
+  return (id, page) => {
+    if (now() < blockedUntil) return Promise.resolve(null)
+    return queue(async () => {
+      if (now() < blockedUntil) return null
+      const json = await read(id, page)
+      if (!json?.blockedUntil) return json
+      blockedUntil = Number(json.blockedUntil) || 0
+      return null
+    })
+  }
+}
+
 /** Whether a Jikan-shaped answer holds an episode page (a Jikan error body or a non-page does not). */
 export const isEpisodePage = (json) => Array.isArray(json?.data)
 

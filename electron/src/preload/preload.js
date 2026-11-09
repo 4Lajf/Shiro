@@ -280,10 +280,8 @@ contextBridge.exposeInMainWorld('common', {
   pickFile: (title) => ipcRenderer.invoke('common:pickFile', title),
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
-  // Note: allowedRoots is kept for API compatibility only; the main process ignores it
-  // for authorization and enforces its own registered-roots allowlist (see libraryFs.js),
-  // which is only ever grown via a successful native pickFolder selection.
-  deleteFiles: (paths, allowedRoots) => ipcRenderer.invoke('common:deleteFiles', paths, allowedRoots),
+  // Only inside folders picked with pickFolder on this computer (the main process keeps the list, libraryFs.js).
+  deleteFiles: (paths) => ipcRenderer.invoke('common:deleteFiles', paths),
   revealInFolder: (filePath) => ipcRenderer.invoke('common:revealInFolder', filePath),
   pathExists: (filePath) => ipcRenderer.invoke('common:pathExists', filePath),
   linkAccount: (uri) => ipcRenderer.invoke('common:linkAccount', uri),
