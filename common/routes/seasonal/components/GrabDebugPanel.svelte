@@ -585,8 +585,7 @@
     transition: transform 0.15s ease;
     flex-shrink: 0;
   }
-  .fold-btn.open :global(.fold-chevron),
-  .fold-btn.open .fold-chevron {
+  .fold-btn.open :global(.fold-chevron) {
     transform: rotate(0deg);
   }
   .fold-btn:not(.open) :global(.fold-chevron) {

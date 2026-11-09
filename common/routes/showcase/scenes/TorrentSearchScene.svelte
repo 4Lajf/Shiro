@@ -204,5 +204,4 @@
   }
   .min-h-0 { min-height: 0; }
   .h-40 { height: 4rem; }
-  .h-50 { height: 5rem; }
 </style>

@@ -350,4 +350,45 @@ assert.doesNotMatch(animeJs, /time: 'Suspended'|`Episode \$\{nodes\[0\]\.episode
 assert.match(animeJs, /return \{ delayedIndefinitely: true, time: null, dueAt: dueDateOf\(entry\), episode: episode\(media, variables\) \}/)
 assert.doesNotMatch(read('common/modules/anime/animeschedule.js'), /further notice|production has been suspended|has been delayed until/)
 
+// The recent episode files: back from the episode before the newest, ending at the first one with no file.
+{
+  const { readArrivals } = await import('./delayNoticeCore.js')
+  const reader = (files) => {
+    const asked = []
+    return {
+      asked,
+      read: async (episode) => {
+        asked.push(episode)
+        if (files[episode] === 'error') throw new Error('down')
+        if (files[episode] === 500) return { ok: false, status: 500, json: async () => { throw new Error('no body') } }
+        return files[episode] ? { ok: true, status: 200, json: async () => ({ answer: { arrivals: files[episode] } }) } : { ok: false, status: 404, json: async () => ({}) }
+      }
+    }
+  }
+  const eps = [1, 2, 3, 4].map((episode) => ({ episode, airedAt: episode }))
+  const arrivalsOf = (out) => out.map((e) => e.arrivals)
+  // A show the index hasn't judged: one request.
+  let r = reader({})
+  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, null, null])
+  assert.deepEqual(r.asked, [3])
+  // Everything there: all read, in the episodes' own order.
+  r = reader({ 1: 'a', 2: 'b', 3: 'c', 4: 'd' })
+  const whole = await readArrivals(eps, r.read)
+  assert.deepEqual(arrivalsOf(whole), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(whole.map((e) => e.episode), [1, 2, 3, 4])
+  assert.deepEqual(r.asked, [3, 2, 1, 4])
+  // The newest not judged yet: the history is still read (lateSubNoticeFrom and usualSubWaitFrom use it).
+  r = reader({ 1: 'a', 2: 'b', 3: 'c' })
+  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), ['a', 'b', 'c', null])
+  // Older episodes from before the index knew the show (Ranma 1/2 3rd Season, 2026-11-09): one miss, and the newest still read.
+  r = reader({ 3: 'c', 4: 'd' })
+  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, 'c', null])
+  assert.deepEqual(r.asked, [3, 2], 'a 404 ends the reading')
+  // A failure that isn't a 404 says nothing about the others.
+  r = reader({ 1: 'a', 2: 'error', 3: 500, 4: 'd' })
+  const errors = []
+  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read, (episode) => errors.push(episode))), ['a', null, null, 'd'])
+  assert.deepEqual(errors, [2])
+}
+
 console.log('delayNotice.selftest: ok')

@@ -523,6 +523,21 @@
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
+  /**
+   * The same with the arrow keys, half a rem a press.
+   * @param {KeyboardEvent} e @param {{ key: string, width?: number }} col
+   */
+  function keyRawResize (e, col) {
+    const step = e.key === 'ArrowRight' ? 0.5 : e.key === 'ArrowLeft' ? -0.5 : 0
+    if (!step) return
+    e.preventDefault()
+    e.stopPropagation()
+    const cell = /** @type {HTMLElement} */ (e.currentTarget).parentElement
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+    const w = Math.max(col.key === 'title' ? 12 : 4, Math.min(60, cell.getBoundingClientRect().width / rem + step))
+    rawWidths = { ...rawWidths, [col.key]: Math.round(w * 10) / 10 }
+    try { localStorage.setItem(RAW_WIDTHS_KEY, JSON.stringify(rawWidths)) } catch {}
+  }
   /** Newest first, like a Nyaa listing; a header click sorts by that column, again flips it. */
   let rawSort = { key: 'date', desc: true }
   /** @param {string} key */
@@ -1183,7 +1198,7 @@
               <button type='button' class='raw-head-cell' class:num={col.num} class:sorted={rawSort.key === col.key} on:click={() => sortRaw(col.key)}>
                 {col.label}{#if rawSort.key === col.key}<svelte:component this={rawSort.desc ? ChevronDown : ChevronUp} size='1.3rem' class='ml-5 flex-shrink-0' />{/if}
               </button>
-              <span class='raw-resize' role='separator' aria-orientation='vertical' aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:click|stopPropagation />
+              <button type='button' class='raw-resize' aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:keydown={(e) => keyRawResize(e, col)} on:click|stopPropagation />
             </div>
           {/each}
         </div>
@@ -1404,6 +1419,9 @@
     right: -0.3rem;
     width: 0.6rem;
     height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
     cursor: col-resize;
     z-index: 1;
   }

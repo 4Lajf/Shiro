@@ -570,6 +570,7 @@
 
       <div
         class="progress-hit"
+        role="presentation"
         class:open={progressHover}
         on:pointerenter={onProgressEnter}
         on:pointerleave={onProgressLeave}

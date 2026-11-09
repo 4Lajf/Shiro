@@ -6,6 +6,7 @@
  */
 import { writable } from 'simple-store-svelte'
 import { releaseIndexConnectedBase } from '@/modules/seasonal/grab/releaseIndexClient.js'
+import { readArrivals } from './delayNoticeCore.js'
 import Debug from 'debug'
 const debug = Debug('ui:lateSubs')
 
@@ -49,17 +50,8 @@ function pump () {
 }
 
 async function readShow ({ base, id, eps }) {
-  const out = []
-  for (const e of eps) {
-    try {
-      const res = await fetch(`${base}/anime/anilist/${id}/${e.episode}.json`, { headers: { accept: 'application/json' } })
-      // Not judged (404) or unreadable: unknown, never "nothing yet".
-      const body = res.ok ? await res.json() : null
-      out.push({ ...e, arrivals: body?.answer?.arrivals ?? null })
-    } catch (error) {
-      debug('episode file unavailable', id, e.episode, error)
-      out.push({ ...e, arrivals: null })
-    }
-  }
+  const out = await readArrivals(eps, (episode) => fetch(`${base}/anime/anilist/${id}/${episode}.json`, { headers: { accept: 'application/json' } }), (episode, error) => {
+    debug('episode file unavailable', id, episode, error)
+  })
   arrivalsByMedia.value = { ...arrivalsByMedia.value, [id]: out }
 }

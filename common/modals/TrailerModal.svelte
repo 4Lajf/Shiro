@@ -130,6 +130,7 @@
               <iframe
                 class='position-absolute w-full h-full top-0 left-0 border-0 rounded-bottom-5'
                 class:d-none={loading}
+                title={current.label}
                 aria-label={current.label}
                 allow='autoplay'
                 allowfullscreen

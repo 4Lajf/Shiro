@@ -272,9 +272,6 @@
     margin-left: 0.5rem;
     margin-right: 0.5rem;
   }
-  .ml-10 {
-    margin-left: 1rem;
-  }
   .day-header-right {
     gap: 0.45rem;
   }

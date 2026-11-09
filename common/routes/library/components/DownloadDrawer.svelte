@@ -244,8 +244,7 @@
     transition: background 0.15s ease, filter 0.12s ease, box-shadow 0.12s ease;
   }
   .drawer-bar:hover,
-  .drawer-bar:hover .drawer-label,
-  .drawer-bar:hover .drawer-chevron {
+  .drawer-bar:hover .drawer-label {
     scale: 1 !important;
     transform: none !important;
   }

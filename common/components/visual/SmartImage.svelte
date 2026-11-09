@@ -1,4 +1,6 @@
 <script>
+  import { resolveImageSlot } from './resolveImageSlot.js'
+
   export let images = []
   export let hidden = false
   export let style = null
@@ -30,21 +32,19 @@
     painted = false
     filteredImages = all.filter(Boolean)
   }
+  let loadRun = 0
   $: loadNextImage(index, filteredImages)
   async function loadNextImage(index, filteredImages) {
-    let image = filteredImages[index]
+    const run = ++loadRun
     loading = true
-    try {
-      if (typeof image === 'function') image = image()
-      if (image && typeof image.then === 'function') image = await image
-      if (Array.isArray(image)) {
-        filteredImages.splice(index, 1, ...image.filter(Boolean))
-        image = filteredImages[index]
-      }
-    } catch { image = `${index}_404.jpg` }
+    let image = await resolveImageSlot(filteredImages, index)
+    // The list or the slot moved on while this one was being worked out: its answer no longer belongs here.
+    if (run !== loadRun) return
     if (typeof image === 'string' && image.includes('/cover/') && image.endsWith('/default.jpg')) image = 'no_image_cover.jpg'
     resolvedImages[index] = image
     loading = false
+    // Nothing to show in this slot: on to the next one, without asking for an address that cannot exist.
+    if (!image) handleError()
   }
   function handleError() {
     if (loading) return
@@ -69,5 +69,5 @@
     draggable='false'
     loading='lazy'
     referrerpolicy='no-referrer'
-    src={(!hidden && !failed) ? (loading ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : resolvedImages[index] || `${index}_404.jpg`) : ''}
+    src={(!hidden && !failed) ? (loading || !resolvedImages[index] ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : resolvedImages[index]) : ''}
 />

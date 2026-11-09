@@ -18,6 +18,10 @@ import Debug from './debugger.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 
+// Electron's own warnings, printed only by a development build: its web security is off on purpose below (webSecurity: !development)
+// and the page's two extra browser features are in use. A packaged app never prints them.
+if (development) process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true'
+
 function normalizedSeasonalProofSessionId (value) {
   const token = String(value || '').trim()
   return /^[A-Za-z0-9._:-]{8,160}$/.test(token) ? token : ''

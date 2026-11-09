@@ -68,6 +68,15 @@ export function normalizeSeasonalTargetReference (value) {
   return { targetMediaId: mediaId, targetEpisode: episode }
 }
 
+/**
+ * A delivery intent as the torrent cache stores it: without the live proof binding, and with no true/false in it, which the cache's
+ * format doesn't have (encoding one logs a data corruption warning). `extrasTarget` is read back as a truth value, so 1 or absent says the same.
+ * @param {any} intent
+ */
+export function storedDeliveryIntent ({ _seasonalProofBinding, extrasTarget, ...stored }) {
+  return extrasTarget ? { ...stored, extrasTarget: 1 } : stored
+}
+
 /** @param {any} file */
 const filePath = (file) => String(file?.path || file?.name || '')
 

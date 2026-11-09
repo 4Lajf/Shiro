@@ -2,6 +2,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { persisted } from 'svelte-persisted-store'
 import { writable } from 'simple-store-svelte'
 import { defaults } from '@/modules/util.js'
+import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { toast } from 'svelte-sonner'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import Debug from 'debug'
@@ -64,6 +65,9 @@ if (!initialSettings.torrentPerfDefaults) {
   if (storedSettings?.maxConns === 50) initialSettings.maxConns = defaults.maxConns
   initialSettings.torrentPerfDefaults = true
 }
+
+// A stored tracker list keeps what the defaults once held, including trackers that no longer exist (retiredTrackers.js).
+initialSettings.trackers = withoutRetiredTrackers(initialSettings.trackers)
 
 // The release search has no Sort menu any more (owner 2026-11-03: "maybe the sort menu is useless entirely"): Recommended is
 // always the Best order, and the Raw list sorts by its columns. A stored Seeders, Smallest, Newest, Oldest or Batch reads as Best.

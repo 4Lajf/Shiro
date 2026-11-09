@@ -5,7 +5,8 @@ import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, fileHashFor, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
-import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings } from '@/modules/torrentDelivery.js'
+import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
+import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
@@ -203,10 +204,7 @@ function applyDeliveryIntents (torrent, cachedIntents, episodes, opts) {
 }
 
 function serializableDeliveryIntents (torrent) {
-  return normalizeStoredDeliveryIntents(torrent?._seasonalDeliveryIntents).map((intent) => {
-    const { _seasonalProofBinding, ...serializable } = intent
-    return serializable
-  })
+  return normalizeStoredDeliveryIntents(torrent?._seasonalDeliveryIntents).map(storedDeliveryIntent)
 }
 
 function serializedDroppedFileIndexes (torrent) {
@@ -636,7 +634,7 @@ export default class TorrentClient extends WebTorrent {
     const path = (typeof downloadPath === 'string' && downloadPath.trim())
       ? downloadPath.trim()
       : (this.settings.torrentPathNew || undefined)
-    const torrent = await this.add(structuredClone(cache ?? id), {
+    const added = this.add(structuredClone(cache ?? id), {
       path,
       // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
       store: UnsafeFileGuardStore,
@@ -644,6 +642,11 @@ export default class TorrentClient extends WebTorrent {
       bitfield: cache?._bitfield,
       deselect: this.settings.torrentStreamedDownload
     })
+    // A cached torrent, a .torrent file or a magnet brings its own tracker list. It is complete here, before anything announces.
+    added.once('infoHash', () => {
+      added.announce = withoutRetiredTrackers(added.announce)
+    })
+    const torrent = await added
     torrent.current = current
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   manualDeliveryOpts, callerSetDeliveryOpts, normalizeFileIndexHints, servedFileIndexHints, intentFileSelection, servedTargetFileMappings,
-  normalizeSeasonalTargetReference, rowDeliveryStage, servedPlaybackFile
+  normalizeSeasonalTargetReference, rowDeliveryStage, servedPlaybackFile, storedDeliveryIntent
 } from './torrentDelivery.js'
 import { stagedEpisodeList } from './torrentEpisodes.js'
 
@@ -116,6 +116,17 @@ for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', '.
   assert.match(results, /add\(result\.link, \{ media: search\?\.media, episode: search\?\.episode, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\) \}, result\.hash\)/)
   assert.match(readFileSync(new URL('./seasonal/grab/rankedModal.js', import.meta.url), 'utf8'), /delivery: row\?\.delivery && typeof row\.delivery === 'object' \? row\.delivery : null/)
   assert.match(readFileSync(new URL('../components/MediaHandler.svelte', import.meta.url), 'utf8'), /servedPlaybackFile\(videoFiles, servedPin\)/)
+}
+
+// What the torrent cache stores: no live proof binding, no true/false (its format has neither, and false logged a corruption warning).
+{
+  const plain = storedDeliveryIntent({ wantedEpisodes: [3], extrasTarget: false, targetMediaId: 7, targetEpisode: 3, _seasonalProofBinding: { sessionId: 'a', runId: 'b' } })
+  assert.deepEqual(plain, { wantedEpisodes: [3], targetMediaId: 7, targetEpisode: 3 })
+  assert.equal(!!plain.extrasTarget, false, 'read back as not extras')
+  const extra = storedDeliveryIntent({ wantedEpisodes: [1], extrasTarget: true, extrasKind: 'ova' })
+  assert.deepEqual(extra, { wantedEpisodes: [1], extrasKind: 'ova', extrasTarget: 1 })
+  assert.equal(!!extra.extrasTarget, true, 'read back as extras')
+  assert.match(readFileSync(new URL('../../client/core/webtorrent.js', import.meta.url), 'utf8'), /_seasonalDeliveryIntents\)\.map\(storedDeliveryIntent\)/)
 }
 
 console.log('torrentDelivery selftest: ok')

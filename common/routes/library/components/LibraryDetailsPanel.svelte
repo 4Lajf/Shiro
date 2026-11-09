@@ -584,17 +584,6 @@
     padding-bottom: 0.4rem;
     overscroll-behavior: contain;
   }
-  /* The torrent modal's label chip (TorrentCard .chip). */
-  .chip {
-    padding: 0.35rem 0.65rem;
-    font-size: 1.15rem;
-    font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
-  }
-  .chip-neutral { --chip: #94a3b8; }
   @media (max-height: 820px), (max-width: 1200px) {
     .banner {
       height: 9rem;

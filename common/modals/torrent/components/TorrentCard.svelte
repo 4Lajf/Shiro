@@ -1128,12 +1128,6 @@
     padding-left: 1rem;
   }
   .kind-fansub { --chip: #f472b6; }
-  .seeders-pill .seed-warn {
-    font-size: 1.05rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    opacity: 0.95;
-  }
   .seed-dead {
     color: color-mix(in srgb, #f87171 60%, #ffffff);
     background: color-mix(in srgb, #f87171 20%, transparent);
