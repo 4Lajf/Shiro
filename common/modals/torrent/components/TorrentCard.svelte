@@ -33,30 +33,30 @@
     'Disney+': '#4f7cff', // Disney+ royal blue, lightened
     HIDIVE: '#00aeef', // cyan
     Hulu: '#1ce783', // green
-    ABEMA: '#33c27a', // ABEMA green
-    Bilibili: '#fb7299', // bilibili pink
+    ABEMA: '#33c27a',
+    Bilibili: '#fb7299',
     Bahamut: '#00b4d8', // Bahamut Anime Crazy cyan
     'U-NEXT': '#e0e0e0', // black-and-white brand: light grey
-    ADN: '#1e90ff', // ADN blue
-    Max: '#5b3dff', // Max indigo
-    Funimation: '#a34ff2', // Funimation purple
-    iQIYI: '#00cc36', // iQIYI green
-    TVer: '#22b8e5', // TVer light blue
-    WeTV: '#ff6a00', // WeTV orange
-    Viki: '#2e9cff', // Viki blue
-    Shahid: '#10c296', // Shahid teal
+    ADN: '#1e90ff',
+    Max: '#5b3dff',
+    Funimation: '#a34ff2',
+    iQIYI: '#00cc36',
+    TVer: '#22b8e5',
+    WeTV: '#ff6a00',
+    Viki: '#2e9cff',
+    Shahid: '#10c296',
     'Apple TV+': '#d1d5db', // monochrome brand: silver
-    VRV: '#ffd800', // VRV yellow
+    VRV: '#ffd800',
     MGTV: '#ff5f00', // Mango TV orange
-    KKTV: '#e8e317', // KKTV yellow
+    KKTV: '#e8e317',
     DMM: '#ff4d4d', // DMM red
     'Hami Video': '#00a5e3', // Hami blue
-    Animax: '#e4007f', // Animax magenta
+    Animax: '#e4007f',
     'Ani-One': '#ff7a00', // Ani-One orange
-    AnimeLab: '#ff3b30', // AnimeLab red
-    Wakanim: '#e63946', // Wakanim red
-    'LINE TV': '#06c755', // LINE green
-    AnimeOnegai: '#ff4f8b' // AnimeOnegai pink
+    AnimeLab: '#ff3b30',
+    Wakanim: '#e63946',
+    'LINE TV': '#06c755',
+    AnimeOnegai: '#ff4f8b'
   })
   const SOURCE_TERMS = new Set(['Blu-ray', 'Raw', 'WEB-DL', 'WEBRip'])
   const LANGUAGE_TERMS = new Set(['Multi Sub', 'Dual Audio', 'English Audio', 'Chinese Audio', 'Uncensored'])
@@ -77,7 +77,7 @@
     return lines >= 1080 ? CHIP_COLORS.good : lines >= 720 ? CHIP_COLORS.warn : CHIP_COLORS.bad
   }
   /**
-   * The technical terms in one fixed order (resolution, source, service, video, audio, language), each once, with its colour.
+   * The technical terms in one fixed order (resolution, source, video, audio, language, service), each once, with its colour.
    * @param {Array<{ key?: string, term: { text: string, color?: string } }> | null | undefined} termObjects
    * @param {{ drop?: string }} [opts] a term another chip already says (the "Blu-ray" section drops the "Blu-ray" term)
    */
@@ -212,7 +212,7 @@
   termMapping['[RAW]'] = termMapping[' RAW ']
   termMapping.UNCENSORED = { text: 'Uncensored', color: 'var(--octonary-color)' }
   termMapping.UNCENSOR = termMapping.UNCENSORED
-  // The web source a release states (owner C10: "colour-coded tags (HEVC, WEBRip...)"):
+  // The web source a release states (owner: "colour-coded tags (HEVC, WEBRip...)"):
   // WEB-DL is the service's own file, WEBRip a capture of its stream.
   termMapping['WEB-DL'] = { text: 'WEB-DL', color: 'var(--septenary-color)' }
   termMapping.WEBDL = termMapping['WEB-DL']
@@ -284,7 +284,7 @@
     }
 
     // If the series has an English Dub and Other audio is detected like Chinese, we can't rely on "DUB" term alone as it could be an ONA with a Japanese Dub or a Chinese Dub.
-    for (const dubKey of [...(terms.some(t => t.term === termMapping.CHINESEAUDIO) ? ['DUB'] : []), ...(terms.some(t => t.term === termMapping.DUALAUDIO) && /dual\s*track/i.test(fileName) ? ['DUAL'] : [])]) { // Remove these keys
+    for (const dubKey of [...(terms.some(t => t.term === termMapping.CHINESEAUDIO) ? ['DUB'] : []), ...(terms.some(t => t.term === termMapping.DUALAUDIO) && /dual\s*track/i.test(fileName) ? ['DUAL'] : [])]) {
       if (terms.some(t => t.key === dubKey && t.term === termMapping[dubKey])) {
         terms = terms.filter(t => !(t.key === dubKey && t.term === termMapping[dubKey]))
       }
@@ -354,7 +354,6 @@
     // The streaming service has its own chip (sanitiseTerms), so its code leaves the name too: "[CR]" beside Crunchyroll.
     if (detectStreamingService(name)) simpleName = stripStreamingServiceTokens(simpleName)
 
-    // Clean file name...
     simpleName = simpleName
 
       // No checksums, whether or not the parse named one (owner 2026-11-01): a CRC32 in brackets, e.g. [D0EE360D] or (D0EE360D).
@@ -506,8 +505,8 @@
   // server worked out for it; an installed extension's row is described here (`modalCard.js`).
   $: facts = result?.served ? servedCardFacts(result, type) : releaseCardFacts(result, { media, episode, type, preferredHit })
   $: ({ sectionLabel, groupName, pageUrl, packSize, seeds, seedInfo, showSeeders } = facts)
-  // The index's count with no live check after it, measured over a day ago: dimmed, its age on hover (session design: an old count
-  // shows as old). An unknown count stays "Seeders unknown".
+  // The index's count with no live check after it, measured over a day ago: dimmed, its age on hover. An unknown count stays
+  // "Seeders unknown".
   $: countAt = !result?.seedersCheckedAt && result?.seedersAt != null ? new Date(result.seedersAt) : null
   $: oldCount = seeds != null && !!countAt && Number.isFinite(countAt.getTime()) && Date.now() - countAt.getTime() > 86_400_000
   // A Usenet release this app cannot download (owner 2026-11-06: listed, never hidden): its chip says what is missing, in plain words.
@@ -876,14 +875,12 @@
           {#if packSize?.perEpisode}
             <div class='text-light d-flex align-items-center text-nowrap' title='Whole pack: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
-            <!-- A size nobody stated is a dash, never "0 B": the dash implements R4, no made-up numbers (owner 2026-10-31:
-                 "you were just making shit up"). -->
+            <!-- A size nobody stated is a dash, never "0 B" (owner: no made-up numbers). -->
             <div class='text-light d-flex align-items-center text-nowrap'>{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
           {/if}
           {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-            <!-- A button when the row can be scraped (audit item B5, paraphrased: clicking the badge asks
-                 the trackers); a plain label otherwise. -->
+            <!-- A button when the row can be scraped (clicking the badge asks the trackers); a plain label otherwise. -->
             <svelte:element
               this={canScrape ? 'button' : 'div'}
               type={canScrape ? 'button' : undefined}
@@ -1180,7 +1177,6 @@
     }
   }
 
-  /* Behavior for narrow screens (mobile) */
   @media (max-width: 35rem) {
     .metadata-container {
       flex-direction: column !important;

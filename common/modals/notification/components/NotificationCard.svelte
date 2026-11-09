@@ -41,7 +41,7 @@
     else if (n.format === 'MOVIE') list.push({ text: 'Movie', chip: 'neutral' })
     else if (isValidNumber(n.season)) list.push({ text: `Season ${n.season}`, chip: 'neutral' })
     else {
-      // No "Delayed" chip: the message line gives the new date (owner 2026-11-08, R92: dates, not statuses).
+      // No "Delayed" chip: the message line gives the new date (owner: dates, not statuses).
       if (!(Array.isArray(n.episode) || isValidNumber(n.episode))) list.push({ text: 'Batch', chip: 'neutral' })
     }
     list.push({ text: n.dub ? 'Dub' : 'Sub', chip: 'neutral' })
@@ -64,7 +64,6 @@
     onClick(notification, true)
   }
 
-  /** Toggles read/unread state for notification */
   function handleToggleRead() {
     prompt = false
     if (isUnread || !completed) {
@@ -83,7 +82,6 @@
     onClick(notification)
   }
 
-  /** Closes continue anyway prompt if active */
   function dismissPrompt() {
     if (prompt) setTimeout(() => prompt = false).unref?.()
   }

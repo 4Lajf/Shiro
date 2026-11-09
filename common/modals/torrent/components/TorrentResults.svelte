@@ -46,7 +46,6 @@
     if (media.format === 'MOVIE') return true
     const titles = [...Object.values(media.title || {}), ...(media.synonyms || [])]
     if (titles.some(title => title?.toLowerCase().includes('movie') && !title?.toLowerCase().includes('short'))) return true // TODO: revisit this, it causes false positives since the term "movie" is used randomly on shorts that are clearly not movie length.
-    // if (!getParentForSpecial(media)) return true // TODO: this is good for checking movies, but false positives with normal TV shows
     return media.duration > 80 && media.episodes === 1
   }
 
@@ -245,8 +244,7 @@
       cachedTorrents.push({
         title,
         link: torrent.magnetURI,
-        // Unknown stays unknown: a local torrent with no swarm count shows a dash, not 0. The dash implements R4, no made-up
-        // numbers (owner 2026-10-31: "you were just making shit up").
+        // Unknown stays unknown: a local torrent with no swarm count shows a dash, not 0 (owner: no made-up numbers).
         seeders: torrent.totalSeeders ?? null,
         leechers: torrent.totalLeechers ?? null,
         hash: torrent.infoHash,
@@ -385,8 +383,7 @@
   let rowsTouched = 0
   $: queryResults = (rowsTouched, rankMode ? (ranked?.view || null) : extensionModalView($results?.torrents))
   $: lookup = queryResults?.results
-  // Private-tracker copies AutoGrab recorded for this episode (owner F5). Never offered for
-  // download; the row only says they exist.
+  // Private-tracker copies AutoGrab recorded for this episode. Never offered for download; the row only says they exist.
   $: privateCopies = privatelyAvailableFor($grabQueue, search?.media?.id, search?.episode)
   $: privateNote = privatelyAvailableNote(privateCopies)
   $: resolutionView = queryResults?.resolution
@@ -401,11 +398,8 @@
   $: lookupPossible = queryResults?.possibleResults
   $: lookupPrivate = queryResults?.privateResults
   /**
-   * Enabled *and* configured — the same predicate AutoGrab uses to decide an NZB is
-   * downloadable at all. `enabled` alone was letting the section present rows as available
-   * when no SABnzbd/NZBGet client existed to fetch them, which is a promise the modal cannot
-   * keep; it is also what the section's fold state keys on, so the setup steps stay visible
-   * exactly while they are still needed.
+   * Enabled and configured, the same test AutoGrab uses to decide an NZB is downloadable at all. The section's fold state keys
+   * on it too, so the setup steps stay visible exactly while they are still needed.
    */
   $: usenetConfigured = usenetDownloadReady($settings.seasonal?.usenet)
   /**
@@ -562,15 +556,13 @@
   /** Hashes measured this session: hash -> seeders. */
   let scrapedSeeders = {}
 
-  /** Every listed row once (the Raw list holds each section's rows, one object per release). */
   function scrapePool () {
     return queryResults?.rawResults || []
   }
 
   /**
-   * One row's seeder badge, clicked (audit item B5, paraphrased: the user can click the badge to scrape).
-   * Scrapes that torrent alone, measured or not — a stale count is as worth refreshing as a
-   * missing one.
+   * One row's seeder badge, clicked. Scrapes that torrent alone, measured or not, since a stale count is as worth refreshing as
+   * a missing one.
    * @param {Result} row
    */
   async function scrapeRow (row) {
@@ -596,8 +588,7 @@
       const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
       for (const row of result || []) {
         const h = String(row.hash || row.infoHash || '').toLowerCase()
-        // A tracker that gave no count leaves the hash unmeasured (R4, no made-up numbers, owner 2026-10-31 "you were just
-        // making shit up"; the dash, never 0, implements it).
+        // A tracker that gave no count leaves the hash unmeasured (the dash, never 0; owner: no made-up numbers).
         if (h) next[h] = count(row.complete ?? row.seeders)
         if (h) leechers[h] = count(row.incomplete ?? row.leechers)
         if (h) downloads[h] = count(row.downloaded ?? row.downloads)
@@ -690,7 +681,7 @@
     rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    // The row's proven file (port audit 8 A6) is the one played, when the server named exactly one.
+    // The row's proven file is the one played, when the server named exactly one.
     const served = rowDeliveryStage(result.delivery)
     add(result.link, { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}) }, result.hash)
     close()
@@ -732,8 +723,8 @@
     rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    // The row's own delivery (port audit 8 A6): the files the server proved, as AutoGrab's served take stages them; none: the
-    // file-name selection of a hand stage, as before.
+    // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; none: the file-name selection
+    // of a hand stage.
     const served = rowDeliveryStage(result.delivery)
     stage(result.link, { media: search?.media, episode: search?.episode }, result.hash, undefined, served?.episodes, served?.opts)
     toast.success('Queued for download')
@@ -768,19 +759,15 @@
   }
 
   /**
-   * Take a Usenet result.
-   *
-   * Tries the built-in downloader first — it needs no extra software and no download
-   * client — and only falls back to SABnzbd / NZBGet for the cases it deliberately does
-   * not handle (missing parts, archives). If neither route is available the user is told
-   * what to install rather than being left with a dead button, and the best remaining
-   * torrent is offered so the episode is still reachable.
+   * Take a Usenet result. Tries the built-in downloader first (no extra software or download client) and falls back to
+   * SABnzbd / NZBGet only for the cases it does not handle (missing parts, archives). If neither route is available the user is
+   * told what to install, and the best remaining torrent is offered so the episode is still reachable.
    * @param {import('../../../../extensions').TorrentResult} result
    */
   async function queueNzb (result) {
     const usenet = $settings.seasonal?.usenet || {}
     // An index-served post carries its identity only: the link the app builds for its site, keyed with the user's key at fetch
-    // time; a served row's own `nzbUrl` / `link` is never used (port audit 9 G6, nzbDelivery.js, as AutoGrab's enqueue).
+    // time; a served row's own `nzbUrl` / `link` is never used (nzbDelivery.js, as AutoGrab's enqueue).
     const nzbUrl = nzbDownloadUrl(result, usenet)
     if (!nzbUrl) {
       // Only ameNZB needs the viewer's own key (usenetIndexers.js USENET_INDEXERS); plain words, no "indexer" (owner 2026-11-06).
@@ -857,7 +844,7 @@
   }
 
   /**
-   * What of a post queued by hand downloads (nzbDelivery.js `handQueueNzbSelection`, port audit 9 G6): the files the server proved
+   * What of a post queued by hand downloads (nzbDelivery.js `handQueueNzbSelection`): the files the server proved
    * for it (this list's pick, else the episode's served answer, read for at most a few seconds), else the asked episode's files.
    * @param {any} result
    */
@@ -1021,9 +1008,7 @@
         </div>
       {/if}
       <div class='toolbar-right d-flex align-items-center flex-shrink-0 ml-auto'>
-        <!-- Only offered once something has actually been learned. A permanently visible
-             reset for a preference that does not exist is noise, and the affordance is
-             most legible at the moment it has an effect. -->
+        <!-- Only offered once something has been learned: a reset for a preference that does not exist is noise. -->
         {#if learnedGroup}
           <div
             class='d-flex align-items-center mr-5'
@@ -1088,8 +1073,10 @@
       <TorrentCardSk />
     {/if}
     {#if tab === 'main'}
-    <!-- Too few releases at the chosen resolution: every resolution is shown (owner C7),
-         ranked with the chosen one first, and the list says so rather than going blank. -->
+    <!--
+      Too few releases at the chosen resolution: every resolution is shown, ranked with the chosen one first, and the list says so
+      rather than going blank.
+    -->
     {#if resolutionView?.relaxed && $results?.resolved && lookup?.length}
       <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13'>
         <MonitorCog size='1.6rem' class='mr-10 flex-shrink-0' />
@@ -1108,9 +1095,11 @@
         </span>
       </div>
     {/if}
-    <!-- The ladder in its own order (owner C1): recently selected, SeaDex, fansubs, the disc
-         pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
-         autoplay would take, in its place, never as a separate first card. -->
+    <!--
+      The ladder in its own order: recently selected, SeaDex, fansubs, the disc
+      pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
+      autoplay would take, in its place, never as a separate first card.
+    -->
     {#each filterResults(lookup, searchText) as result}
       <TorrentCard {result} type={cardTypeOf(result)} countdown={result === best && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
     {/each}
@@ -1273,9 +1262,11 @@
       {/if}
       {/if}
       <div class='d-flex justify-content-end mt-15'>
-        <!-- The manual route (owner C12): the release's own listing page, where the user can
-             read the description, the file list and the comments, and take a link from there.
-             Offered whether or not any mirror was published; not for an upload Nyaa removed. -->
+        <!--
+          The manual route: the release's own listing page, where the user can
+          read the description, the file list and the comments, and take a link from there.
+          Offered whether or not any mirror was published; not for an upload Nyaa removed.
+        -->
         {#if releasePageUrl(mirrorFor) && !mirrorsRemoved}
           <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
             <ExternalLink size='1.5rem' class='mr-5' />

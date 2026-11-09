@@ -24,9 +24,9 @@
       const delayed = isDelayed(entry.episodeDate) || (airingEntry && isDelayed(airingSchedule?.airingAt))
       const numberOfEpisodes = entry.subtractedEpisodeNumber || 1
       if (entry.episodeDate && entry.episodeNumber <= episode) {
-        // Owner 2026-11-08, R92: dates and countdowns, never "Suspended" or "(Delayed)". A new date: that date, counting down. No new
-        // date: the first missing episode shows the date it was due (the delay's start); later ones show no dub date, since a projected
-        // weekly date would read as a schedule for a dub that stopped (Yu-Gi-Oh! Go Rush!! showed "due Wed, Jun 7").
+        // Dates and countdowns, never "Suspended" or "(Delayed)" (owner). A new date: that date, counting down. No new date: the first
+        // missing episode shows the date it was due (the delay's start); later ones show no dub date, since a projected weekly date
+        // would read as a schedule for a dub that stopped (Yu-Gi-Oh! Go Rush!! showed "due Wed, Jun 7").
         if (entry.delayedIndefinitely) {
           if (episode !== entry.episodeNumber) return
           const dueAt = dueDateOf(entry)
@@ -241,7 +241,7 @@
       }
       if (zeroEpisode && episode === 1 && /episode\s*0/i.test(newTitle?.en || newTitle?.['x-jat'] || (typeof oldTitle === 'string' ? oldTitle : ''))) {
         zeroAsFirstEpisode = true
-        continue // skip setting this episode as it's Episode 0
+        continue
       }
 
       const episodeNumber = episode - (zeroAsFirstEpisode ? 1 : 0)
@@ -460,8 +460,10 @@
     padding-top: .25rem;
     padding-right: .25rem;
   }
-  /* No blur, and the release line sits above the stripes (a positioned box paints over unpositioned text): blurred and striped,
-     the red "will be released on" line was hard to read (SA05 2026-11-06). */
+  /*
+   * No blur, and the release line sits above the stripes (a positioned box paints over unpositioned text): blurred and striped,
+   * the red "will be released on" line was hard to read.
+   */
   .unreleased {
     filter: grayscale(50%);
   }
