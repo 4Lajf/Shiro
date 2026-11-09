@@ -2,12 +2,10 @@
  * The release line a show is taken in: its group, resolution and size band per episode.
  *
  * Owner, 2026-11-01: AutoGrab "should pick the release that will be best overall and also the most seemless and consistent (the
- * same sub group size preferences etc)". The group already leads (`lastPlayedGroup`, sortEngine.js); a group often carries more than
- * one encode of an episode (1080p and 720p, an HEVC mini and an AVC encode), and with no resolution chosen a season could still
- * switch between them episode to episode. So where a release is taken (AutoGrab's enqueue, the modal's play or queue) the line is
- * remembered with the group (`rememberGroup`), and the shared prelude ranks, inside that group, the row in the same resolution and
- * size band first. Both pickers order through it, so the modal's "Recently selected" row is the release AutoGrab's continuity
- * takes. It only orders: a row out of the line is never refused, and a row outside the last group is untouched by it.
+ * same sub group size preferences etc)". A group often carries more than one encode of an episode (1080p and 720p, an HEVC mini
+ * and an AVC encode), and with no resolution chosen a season could still switch between them episode to episode. So where a
+ * release is taken (AutoGrab's enqueue, the modal's play or queue) the line is remembered with the group (`rememberGroup`), and
+ * `lineContinuityRank` tells whether a row sits on it (servedDelivery.js). It only orders: a row out of the line is never refused.
  */
 import { detectResolution } from './releaseQuality.js'
 import { sizeBand, bytesPerEpisode } from './releaseFacts.js'

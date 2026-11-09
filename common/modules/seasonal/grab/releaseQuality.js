@@ -2,8 +2,7 @@
  * What a release name states about where it came from and its resolution: the streaming service (`detectStreamingService`, the
  * modal's chip, and `stripStreamingServiceTokens` for the name beside it) and the resolution (`detectResolution`).
  *
- * The in-app quality score, codec / source / audio detection and resolution ladder that used to live here ranked releases in the
- * app; the release index ranks now (owner 2026-11-03: the finder lives in the API), so they were removed (waste audit 2026-11-06).
+ * Ranking by quality is the release index's job, not the app's (owner 2026-11-03: the finder lives in the API).
  */
 
 /**

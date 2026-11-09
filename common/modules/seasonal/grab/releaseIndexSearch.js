@@ -74,12 +74,10 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
     const atId = Number(row?.atId)
     const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
-    // A row the latest index run no longer finds is shown in Possibly inaccurate only (owner 2026-11-03); AutoGrab never takes it
-    // (session rule).
+    // A row the latest index run no longer finds is shown in Possibly inaccurate only (owner 2026-11-03); AutoGrab never takes it.
     if (row?.stale === true) continue
-    // A Usenet post the index serves by identity (`nzb: { indexer, id }`, port audit 6 U9): no link and no key are served; the
-    // fetch builds the indexer's own link with the user's key (usenetIndexers.js `servedNzbUrl`). Its torrent hash may be unknown.
-    // `{ indexer, id }` (port audit 8 N1): one of the served sites and its own id; the link is built at download, never served.
+    // A Usenet post the index serves by identity (`nzb: { indexer, id }`: one of the served sites and its own id): no link and no key
+    // are served; the fetch builds the indexer's own link with the user's key (usenetIndexers.js `servedNzbUrl`). Its torrent hash may be unknown.
     const post = servedNzbIdentity(row?.nzb)
     const postId = post?.id || ''
     const postIndexer = post?.indexer || ''

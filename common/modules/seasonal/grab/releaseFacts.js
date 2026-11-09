@@ -1,7 +1,6 @@
 /**
  * Facts about one release the display reads: its size per episode, the coarse size band of that, and what makes two rows the same
- * release. Moved out of the finder's `variety.js` (port audit 6 G5: ranking lives in the index server); the same arithmetic, so a
- * size reads as it did. Ranks nothing. Pure.
+ * release. Ranks nothing. Pure.
  */
 import { foldAlnum } from './titleFold.js'
 

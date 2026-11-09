@@ -1,13 +1,12 @@
 /**
  * The release index's instant events: its `latest.json` (the newest 200, re-read every few minutes) of releases the index's
  * precomputed Shiru judgement matched to a new episode of an airing show, minutes after the upload. Each event becomes a lead for
- * its (AniList id, episode): the same row `releaseIndexSearch.js` makes of the index's answers (an untrusted Nyaa row). The old
- * `GET /events` SSE client is gone (owner 2026-11-03: no backwards compatibility; only `latest.json` was ever connected).
+ * its (AniList id, episode): the same row `releaseIndexSearch.js` makes of the index's answers (an untrusted Nyaa row).
  *
  * The file carries every show (the request names none, so the index learns nothing about what this user watches); the app keeps
  * the leads in memory for `LEAD_TTL_MS` and wakes AutoGrab for an event of a show on the user's list.
  *
- * Nothing connects until the index is hosted (`connectReleaseIndexEvents` is called with no URL, it does nothing).
+ * With no URL, `connectReleaseIndexEvents` does nothing.
  */
 import { addReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 

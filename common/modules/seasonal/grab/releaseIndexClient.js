@@ -6,8 +6,7 @@
  * Reads are the index server's per-episode files: `/anime/anilist/{id}/{ep}.json`, the episode's entry flattened (releases,
  * possiblyInaccurate, answer with privatelyAvailable and its pool ref; header fields the app ignores). A 404 means the episode was
  * never judged: the app asks for it (`POST /requests`); the server answers it at once (200) or queues it and names the same
- * per-episode file to read again and when (202 `poll`, `retryAfterSeconds`). The whole-show file is not read (owner: no backwards
- * compatibility; the server deletes it after the switch).
+ * per-episode file to read again and when (202 `poll`, `retryAfterSeconds`). The whole-show file is not read.
  *
  * Also: the index's instant events (`latest.json`, `releaseIndexEvents.js`), and the shared seeder counts: a count the app measured
  * is posted to the index, and an answer lists the latest count anyone posted (`seedersShared`).
@@ -40,7 +39,7 @@ export const RELEASE_INDEX_SHARE_MAX = Infinity
 // a little longer than that before it calls the server unreachable. Measured 2026-11-06: p50 6.2 s, p90 24.6 s, max 30.3 s (n 14).
 export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
 // A 503 whose retry-after is at most this is the server saying "come back shortly" (its served build is loading: 30 s), not its
-// publish guard's refusal (an hour): busy, asked again after the retry-after it states (port audit 9 G7).
+// publish guard's refusal (an hour): busy, asked again after the retry-after it states.
 export const BUSY_RETRY_MAX_SECONDS = 300
 
 /** The base URL of a setting, or '' (only http(s), no trailing slash). */
@@ -124,7 +123,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         if (body?.queue) queued.set(key, body.queue)
         const seconds = Number(body?.retryAfterSeconds)
         const wait = Math.min(300, Math.max(5, Number.isFinite(seconds) ? seconds : 5))
-        // Only the per-episode file is read: a `poll` naming anything else (the old whole-show file) reads the episode's own path.
+        // Only the per-episode file is read: a `poll` naming anything else reads the episode's own path.
         const poll = typeof body?.poll === 'string' && body.poll.split('?')[0] === episodePath(id, ep) ? body.poll : episodePath(id, ep)
         schedule(() => { pollEpisode(id, ep, poll) }, wait * 1000)
         return
@@ -133,7 +132,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         const header = Number(res.headers?.get?.('retry-after'))
         const stated = Number(body?.retryAfterSeconds)
         const after = Number.isFinite(header) && header > 0 ? header : Number.isFinite(stated) && stated > 0 ? stated : null
-        // A 503 that says "come back shortly" (the served build is loading, 30 s: port audit 9 G7) is asked again after it; the
+        // A 503 that says "come back shortly" (the served build is loading, 30 s) is asked again after it; the
         // guard's refusal (an hour) and a 429 never sooner than the usual gap: a busy server is not asked more often than an idle one.
         const loading = res.status === 503 && after != null && after <= BUSY_RETRY_MAX_SECONDS
         const waitMs = loading ? after * 1000 : Math.max(RELEASE_INDEX_REQUEST_GAP_MS, (after ?? (res.status === 429 ? 0 : 3600)) * 1000)
@@ -250,7 +249,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         return { status: 'unreachable' }
       }
       if (res.status === 404) return { status: 'none' }
-      // A 503 that asks to be asked again within minutes is the server's "come back shortly" (port audit 9 G7: "the served build is
+      // A 503 that asks to be asked again within minutes is the server's "come back shortly" ("the served build is
       // loading", retry-after 30 s), busy like a 429; one that says an hour or says nothing is the publish guard's refusal.
       if (res.status === 503) return after(3600) <= BUSY_RETRY_MAX_SECONDS ? { status: 'busy', retryAfterSeconds: after(3600) } : { status: 'refused', retryAfterSeconds: after(3600) }
       if (res.status === 504 || res.status === 429) return { status: 'busy', retryAfterSeconds: after(30) }
@@ -310,7 +309,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       downloads: Number.isSafeInteger(r.downloads) ? r.downloads : null,
       // The index's own scrape of nyaa's tracker; null when unknown, never 0.
       seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
-      // When the index measured that count, so the card can show an old count as old (session design); null when unknown.
+      // When the index measured that count, so the card can show an old count as old; null when unknown.
       scrapedAt: r.scrapedAt ?? null,
       // Where the index found the release (`['nyaa', 'animetosho']`).
       source: Array.isArray(r.source) ? r.source.map(String) : [],
@@ -338,7 +337,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * The index's check of a release's nyaa listing (`GET /releases/{btih}/existence?maxAge=`): `{ nyaa, status: 'present' |
      * 'deleted' | null, checkedAt, stale? }`: the server rechecks Nyaa within the request; `stale: true` means it could not ask
      * Nyaa. Null when the index does not serve the release or cannot be reached. Never rejects. AutoGrab (servedPreflight.js) fails
-     * open: only a confirmed 'deleted' is not taken; stale, unknown or an error is taken (owner 2026-11-05, port audit 8 N3: "Yes,
+     * open: only a confirmed 'deleted' is not taken; stale, unknown or an error is taken (owner 2026-11-05: "Yes,
      * download anyway").
      * @param {string} btih @param {number} [maxAgeSeconds]
      */
@@ -508,7 +507,7 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   }
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
-  // `latest.json`, re-read every few minutes (a static file: free), in place of the SSE stream every app held open.
+  // `latest.json`, re-read every few minutes (a static file: free).
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
   connected = client
   connectedBase = base
