@@ -127,7 +127,7 @@ Object.assign(seasonal, {
   ledgerFlags: async ({ anilistId, episode, infoHash }) => {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
     return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false,
-      grabStatus: ev?.status || null, grabReason: ev?.reason || null, deadRetries: Number(ev?.deadRetries) || 0 }
+      grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0 }
   },
   upsertGrab: async (ev) => {
     events.push(structuredClone(ev))
@@ -365,34 +365,41 @@ await ok('private-tracker-only copies the server lists are kept on the grab reco
   assert.ok(!/announce|passkey/.test(JSON.stringify(refused)))
 })
 
-await ok('the served answer is scraped live first (owner 2026-11-02): 0 seeders is not taken and is asked again; a count or no count is taken', async () => {
+await ok('the pick is taken as the server picked it: no tracker is asked for seeders, whatever it would say', async () => {
   try {
     freshPoll()
     globalThis.__scraped = []
     globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 0, incomplete: 2, downloaded: 9 }))
     const out = await poll()
     assert.equal(out.ok, true, String(out.error))
-    assert.deepEqual(globalThis.__scraped, [[HASH_A]], 'the served release\'s trackers were asked')
-    const row = ledger.grabs[`${TARGET.anilistId}:1`]
-    assert.deepEqual([row.status, row.reason, row.detail.cause, row.detail.transient], ['failed', 'release_no_seeders', 'served_live_scrape_zero', true])
-    assert.deepEqual(taken(), [])
+    assert.deepEqual(globalThis.__scraped, [], 'no tracker scrape before a download')
+    assert.deepEqual(taken(), [HASH_A], 'a release a tracker would count at 0 is still taken; a download that moves nothing is replaced later')
     nothingSearched()
-    // The next check: the swarm is back.
-    freshPoll()
-    globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 4 }))
-    await poll()
-    assert.deepEqual(taken(), [HASH_A])
-    // The tracker did not answer: unknown, never a block.
-    freshPoll()
-    globalThis.__scrape = () => []
-    await poll()
-    assert.deepEqual(taken(), [HASH_A])
   } finally {
     delete globalThis.__scrape
   }
 })
 
-await ok('before a served download the server is asked whether it is still on Nyaa (G3): gone is not taken and asked again; unknown is taken', async () => {
+await ok('whether the pick is still on Nyaa is read from the episode\'s own rows: deleted is not taken, present or unknown is, and the server is not asked', async () => {
+  const withExistence = (existence) => RELEASES.map((r) => (r.btih === HASH_A ? { ...r, existence } : r))
+  freshPoll()
+  index.releases = withExistence({ status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' })
+  await poll()
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([row.status, row.reason, row.detail.cause, row.detail.transient], ['failed', 'nyaa_deleted', 'served_existence_gone', true])
+  assert.deepEqual(taken(), [])
+  assert.deepEqual(index.existenceAsked, [], 'the rows said so: nothing asked')
+  for (const existence of [{ status: 'present', checkedAt: '2026-11-05T00:00:00Z' }, { status: null, checkedAt: '2026-11-05T00:00:00Z' }]) {
+    freshPoll()
+    index.releases = withExistence(existence)
+    await poll()
+    assert.deepEqual(taken(), [HASH_A], JSON.stringify(existence))
+    assert.deepEqual(index.existenceAsked, [], 'the rows said so: nothing asked')
+  }
+  nothingSearched()
+})
+
+await ok('rows that say nothing about the pick: the server is asked (G3); gone is not taken and asked again; unknown is taken', async () => {
   freshPoll()
   index.existence = { [HASH_A]: { nyaa: 2104724, status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
   await poll()
@@ -415,7 +422,7 @@ await ok('before a served download the server is asked whether it is still on Ny
   }
 })
 
-await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11-02 "every AutoGrab download"): 0 live seeders or gone from Nyaa is not taken', async () => {
+await ok('a POST /rank pick gets the same check (port audit 8 N2): gone from Nyaa is not taken; no tracker is asked', async () => {
   const before = getSeasonalSettings().resolution
   updateSeasonalSettings({ resolution: '720' })
   const rank = { status: 200, body: rankBody({ btih: HASH_E, pass: true, unknownSwarm: false, reason: null, name: RELEASES[2].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }
@@ -423,24 +430,18 @@ await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11
     freshPoll({ rank })
     globalThis.__scraped = []
     globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 0, incomplete: 1 }))
-    await poll()
-    assert.equal(index.asked.length, 1, 'the pick came from POST /rank')
-    assert.deepEqual(globalThis.__scraped, [[HASH_E]], 'the picked release\'s trackers were asked')
-    let row = ledger.grabs[`${TARGET.anilistId}:1`]
-    assert.deepEqual([row.status, row.reason, row.detail.transient], ['failed', 'release_no_seeders', true])
-    assert.deepEqual(taken(), [])
-    freshPoll({ rank })
-    globalThis.__scrape = (hashes) => hashes.map((hash) => ({ hash, complete: 3 }))
     index.existence = { [HASH_E]: { status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
     await poll()
+    assert.equal(index.asked.length, 1, 'the pick came from POST /rank')
     assert.deepEqual(index.existenceAsked, [HASH_E], 'the picked release is asked about')
-    row = ledger.grabs[`${TARGET.anilistId}:1`]
+    const row = ledger.grabs[`${TARGET.anilistId}:1`]
     assert.deepEqual([row.status, row.reason], ['failed', 'nyaa_deleted'])
     assert.deepEqual(taken(), [])
     freshPoll({ rank })
     index.existence = { [HASH_E]: { status: 'present', checkedAt: '2026-11-05T00:00:00Z' } }
     await poll()
-    assert.deepEqual(taken(), [HASH_E], 'live seeders and still listed: taken')
+    assert.deepEqual(taken(), [HASH_E], 'still listed: taken')
+    assert.deepEqual(globalThis.__scraped, [], 'no tracker scrape before a download')
     nothingSearched()
   } finally {
     delete globalThis.__scrape
@@ -448,6 +449,25 @@ await ok('a POST /rank pick gets the same checks (port audit 8 N2, owner 2026-11
     // The take remembered its group (continuity); the next tests start without it.
     clearGroup(TARGET.anilistId)
   }
+})
+
+await ok('a download that moved nothing: the next check asks for a pick without that release, also when the episode\'s rows do not list it', async () => {
+  const outside = hex('d')
+  // The stuck release is one of the episode's rows.
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'dead_swarm', deadRetries: 1, hash: HASH_A }
+  ledger.seen.add(HASH_A)
+  await poll()
+  assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
+  assert.deepEqual(taken(), [HASH_B], 'the next release is taken')
+  // The stuck release came from POST /rank and is not among the episode's rows (the served one had been tried before it).
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'dead_swarm', deadRetries: 2, hash: outside }
+  ledger.seen.add(HASH_A)
+  ledger.seen.add(outside)
+  await poll()
+  assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A, outside])
+  assert.deepEqual(taken(), [HASH_B])
 })
 
 // —— Usenet answers and the viewer's Usenet state, the NZB's source on Nyaa, the loading 503 ——
@@ -601,10 +621,8 @@ await ok('G2: an NZB whose source torrent Nyaa confirms deleted is not taken; un
       [{ status: 'deleted', stale: true }, [`nzb:${HASH_S}`]], [{ status: 'present', checkedAt: '2026-11-06T00:00:00Z' }, [`nzb:${HASH_S}`]]]) {
       freshPoll({ answer: null, rank: nzbPick('animetosho', '664474') })
       index.existence = existence ? { [HASH_S]: existence } : null
-      globalThis.__scraped = []
       await poll()
       assert.deepEqual(index.existenceAsked, [HASH_S], 'the post\'s source torrent is asked about')
-      assert.deepEqual(globalThis.__scraped, [], 'no swarm to count')
       assert.deepEqual(enqueuedKinds(), want, JSON.stringify(existence))
       if (!want.length) {
         const row = ledger.grabs[`${TARGET.anilistId}:1`]

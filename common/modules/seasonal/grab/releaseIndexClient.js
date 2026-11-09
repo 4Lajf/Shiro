@@ -363,9 +363,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     /**
      * The index's check of a release's nyaa listing (`GET /releases/{btih}/existence?maxAge=`): `{ nyaa, status: 'present' |
      * 'deleted' | null, checkedAt, stale? }`: the server rechecks Nyaa within the request; `stale: true` means it could not ask
-     * Nyaa. Null when the index does not serve the release or cannot be reached. Never rejects. AutoGrab (servedPreflight.js) fails
-     * open: only a confirmed 'deleted' is not taken; stale, unknown or an error is taken (owner 2026-11-05: "Yes,
-     * download anyway").
+     * Nyaa. Null when the index does not serve the release or cannot be reached. Never rejects. AutoGrab asks only about a pick
+     * the episode's own rows say nothing about (servedPreflight.js) and fails open: only a confirmed 'deleted' is not taken; stale,
+     * unknown or an error is taken (owner 2026-11-05: "Yes, download anyway").
      * @param {string} btih @param {number} [maxAgeSeconds]
      */
     async existence (btih, maxAgeSeconds = 600) {
@@ -484,8 +484,8 @@ export const releaseIndexConnectedBase = () => connectedBase
 export const releaseIndexEventStore = () => events?.store || null
 
 /**
- * Share a seeder count the app measured, whatever measured it (owner 2026-11-02: "Can the app like always send the data if it has
- * it already"): AutoGrab's tracker scrapes as well as the modal's Check seeders. Fire and forget; nothing when no index is connected.
+ * Share a seeder count the app measured (owner 2026-11-02: "Can the app like always send the data if it has it already"): the
+ * modal's Check seeders. Fire and forget; nothing when no index is connected.
  * @param {string} btih @param {number} seeders @param {{ downloads?: number | null, checkedAt?: string }} [extra]
  */
 export function shareMeasuredSeeders (btih, seeders, extra = {}) {

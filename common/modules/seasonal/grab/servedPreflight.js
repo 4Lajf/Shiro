@@ -1,54 +1,44 @@
 /**
- * The app's own checks before AutoGrab downloads the server's precomputed answer (`servedDeliveryFor` `take`).
+ * Before AutoGrab downloads the server's pick: is the release still listed on Nyaa? A deleted upload can be harmful and is never
+ * taken (not even its Usenet copy).
  *
- * A session safety check, not an owner rule: the app checks seeders live before AutoGrab downloads. The served answer
- * was judged when the server last walked the episode; its swarm may have died since. So the app scrapes the release's trackers itself first (the torrent
- * worker's scrape, under the tracker breaker, trackerHealth.js) and does not take a release that measures 0 seeders: the episode
- * is recorded and asked again on the next check, as a /rank pick with no seeders is. At the same time it asks the server whether
- * the upload is still on Nyaa (`releaseIndexClient` `existence`): a deleted upload is never taken. An answer that is
- * not a confirmed 'deleted' (stale, unknown, an error) is taken: fail open (owner 2026-11-05: "Yes, download anyway").
+ * The server checked the listing when it judged the episode and says so on the episode's own rows (`existence`); that answer is
+ * used as it is, with no request. Only a pick those rows say nothing about (a /rank pick outside the episode's rows) is asked about
+ * (`GET /releases/{btih}/existence`). Only a confirmed deletion refuses: unknown, stale or unreachable downloads anyway (owner
+ * 2026-11-05: "Yes, download anyway").
  *
- * A Usenet post is checked by its source torrent's Nyaa listing only (no swarm to count).
- *
- * Never a wait (owner 2026-11-01: "dont wait, dont wait on any source"): the scrape ends at the check's deadline, and a count the
- * app could not measure (a failed or timed-out scrape, a tracker the breaker skips, no worker) does not block the download.
+ * Seeders are not counted here. The server counted them when it picked, and a download that moves no bytes is given up for the next
+ * release by the stuck-download watchdog (statusBridge.js, hashRematch.js).
  */
-import { TRACKER_CHECK_DEADLINE_MS } from './trackerHealth.js'
+const HEX40 = /^[a-f0-9]{40}$/
 
 /**
- * The release's seeders as the trackers answer now, or null when unmeasured.
- * @param {string} hash
- * @param {{ scrape?: ((id: string, hashes: string[]) => Promise<any>) | null, deadlineMs?: number }} o
- * @returns {Promise<number | null>}
+ * What the episode's rows say about a release's Nyaa listing: 'present', 'deleted', 'unknown' (the server checked and could not
+ * confirm either), or null when no row of that hash states a check.
+ * @param {string} hash @param {Array<{ btih?: string, existence?: { status?: string | null } | null }>} rows `releaseIndexClient` `rows(target)`
+ * @returns {'present' | 'deleted' | 'unknown' | null}
  */
-export async function liveSeedersOf (hash, { scrape, deadlineMs = TRACKER_CHECK_DEADLINE_MS }) {
+export function listedExistenceOf (hash, rows) {
   const h = String(hash || '').toLowerCase()
-  if (!/^[a-f0-9]{40}$/.test(h) || typeof scrape !== 'function') return null
-  let timer = null
-  try {
-    const rows = await Promise.race([
-      Promise.resolve(scrape(`autograb-${h}-${Date.now()}`, [h])),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(null), deadlineMs) })
-    ])
-    const row = (Array.isArray(rows) ? rows : []).find((r) => String(r?.hash || '').toLowerCase() === h)
-    return Number.isSafeInteger(row?.complete) && row.complete >= 0 ? row.complete : null
-  } catch {
-    return null
-  } finally {
-    if (timer) clearTimeout(timer)
+  let stated = null
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (String(row?.btih || '').toLowerCase() !== h || !row.existence || typeof row.existence !== 'object') continue
+    const status = row.existence.status
+    if (status === 'present' || status === 'deleted') return status
+    stated = 'unknown'
   }
+  return stated
 }
 
 /**
- * The server's word on whether the release is still listed on Nyaa (`GET /releases/{btih}/existence`, the server rechecks Nyaa
- * within the request): 'present', 'deleted', or null when unknown (not served, unreachable, stale, malformed). Never rejects.
- * @param {string} hash
- * @param {{ existence?: ((btih: string) => Promise<any>) | null }} o
+ * The server's word on a release's Nyaa listing, asked now: 'present', 'deleted', or null when unknown (not served, unreachable,
+ * stale, malformed). Never rejects.
+ * @param {string} hash @param {{ existence?: ((btih: string) => Promise<any>) | null }} o
  * @returns {Promise<'present' | 'deleted' | null>}
  */
 export async function servedExistenceOf (hash, { existence }) {
   const h = String(hash || '').toLowerCase()
-  if (!/^[a-f0-9]{40}$/.test(h) || typeof existence !== 'function') return null
+  if (!HEX40.test(h) || typeof existence !== 'function') return null
   try {
     const got = await existence(h)
     if (got?.stale) return null
@@ -59,27 +49,15 @@ export async function servedExistenceOf (hash, { existence }) {
 }
 
 /**
- * Whether AutoGrab may take the served release now: its live seeders (above) and, asked at the same time, whether the server
- * says it is still on Nyaa (a deleted upload can be harmful and is never taken). Gone: not taken, asked again on
- * the next check. Unknown or stale: taken (the same never-wait rule; owner 2026-11-05 "Yes, download anyway").
- * @param {{ item: any, scrape?: ((id: string, hashes: string[]) => Promise<any>) | null, existence?: ((btih: string) => Promise<any>) | null,
- *   deadlineMs?: number }} o
- * @returns {Promise<{ take: true, seeders: number | null, existence: 'present' | null } | { take: false, reason: string, detail: Record<string, any> }>}
+ * Whether AutoGrab may take the release. A Usenet post is judged by its source torrent (`infoHash`); one that names none is taken.
+ * @param {{ item: any, rows?: any[], existence?: ((btih: string) => Promise<any>) | null }} o `rows`: the episode's rows
+ *   (`releaseIndexClient` `rows(target)`); `existence`: the server's check, asked only when the rows say nothing about the release
+ * @returns {Promise<{ take: true } | { take: false, reason: 'nyaa_deleted', detail: Record<string, any> }>}
  */
-export async function servedPreflight ({ item, scrape, existence, deadlineMs }) {
-  if (item?.kind === 'nzb') {
-    // A Usenet post has no swarm to count, but it is a copy of a torrent (its `infoHash`, the source the index served: pipeline.mjs
-    // usenetRow `btih`). A release confirmed deleted from Nyaa is never auto-fetched (owner rule), not even from
-    // Usenet; the same server check as a torrent's. Unknown (no source hash, not on Nyaa, stale, unreachable) is taken: "Yes,
-    // download anyway" covers only unknown existence.
-    const source = String(item?.infoHash || '').toLowerCase()
-    const listed = await servedExistenceOf(source, { existence })
-    if (listed === 'deleted') return { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_nzb_source_gone', hash: source, transient: true, served: true } }
-    return { take: true, seeders: null, existence: listed }
-  }
+export async function servedPreflight ({ item, rows = [], existence = null }) {
   const hash = String(item?.infoHash || '').toLowerCase()
-  const [listed, seeders] = await Promise.all([servedExistenceOf(hash, { existence }), liveSeedersOf(hash, { scrape, deadlineMs })])
-  if (listed === 'deleted') return { take: false, reason: 'nyaa_deleted', detail: { cause: 'served_existence_gone', hash, transient: true, served: true } }
-  if (seeders === 0) return { take: false, reason: 'release_no_seeders', detail: { cause: 'served_live_scrape_zero', hash, seeders: 0, transient: true, served: true } }
-  return { take: true, seeders, existence: listed }
+  if (!HEX40.test(hash)) return { take: true }
+  const listed = listedExistenceOf(hash, rows) ?? await servedExistenceOf(hash, { existence })
+  if (listed !== 'deleted') return { take: true }
+  return { take: false, reason: 'nyaa_deleted', detail: { cause: item?.kind === 'nzb' ? 'served_nzb_source_gone' : 'served_existence_gone', hash, transient: true, served: true } }
 }

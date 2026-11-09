@@ -120,7 +120,7 @@ const seasonalDefaults = {
   getQueue: async () => [],
   enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
   downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
-  ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, deadRetries: 0 }),
+  ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, grabHash: null, deadRetries: 0 }),
   markSeen: noopAsyncVoid,
   upsertGrab: noopAsyncVoid,
   dismissGrab: noopAsyncVoid,

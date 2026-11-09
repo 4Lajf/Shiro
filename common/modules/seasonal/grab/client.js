@@ -1,5 +1,5 @@
 import { writable } from 'simple-store-svelte'
-import { SEASONAL, TORRENT } from '@/modules/bridge.js'
+import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'
@@ -18,7 +18,7 @@ import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
-import { followShiruSource, releaseIndexClient, shareMeasuredSeeders, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
@@ -31,11 +31,6 @@ const SEARCH_GAP_MS = 600
 
 const MAX_ENQUEUES_PER_SWEEP = 8
 
-/** Preflight refusals by info hash (preflightAndTake): 0 seeders asked again after 30 min, gone from Nyaa after a day. */
-const PREFLIGHT_REFUSAL_MEMO_MS = 30 * 60_000
-const PREFLIGHT_DELETED_MEMO_MS = 24 * 60 * 60_000
-/** Per connected index client (a new connection starts empty). @type {WeakMap<object, Map<string, { pre: any, until: number }>>} */
-const preflightRefusalsByClient = new WeakMap()
 
 /**
  * /rank answers by (show, episode, preferences), reused until the episode's file or a release event changes it, for at most
@@ -315,6 +310,10 @@ async function processTargetBody (target, settings, opts, stats) {
       const f = await SEASONAL.ledgerFlags({ infoHash: h })
       if (f?.seenHash) tried.push(h)
     }
+    // The release whose download just moved nothing, also when the episode's rows do not list it (a /rank pick from outside them):
+    // without this the same stuck release would be picked again.
+    const stuck = flags?.grabReason === 'dead_swarm' ? String(flags.grabHash || '').toLowerCase() : ''
+    if (stuck && !tried.includes(stuck)) tried.push(stuck)
   }
   // Continuity: the group the show was last taken in (or a multi-episode run's lock) and its line, as AutoGrab's own gate reads them.
   const groupPrefs = groupPreferencesFor(target, settings)
@@ -418,29 +417,17 @@ async function rankCached (indexClient, target, prefs, answer, rows) {
 }
 
 /**
- * Every AutoGrab download, served answer or /rank pick, passes the app's own checks first: the server judged the
- * release earlier and its swarm may have died since, so the app scrapes the trackers itself (its own safety check, not an
- * owner rule) and asks the server whether the upload is still on Nyaa (servedPreflight.js). Never a wait past the check;
- * an unknown answer never blocks.
+ * Every AutoGrab download, served answer or /rank pick, is taken as the server picked it. The one thing looked at first is whether
+ * the release is still listed on Nyaa (servedPreflight.js): the episode's own rows say so, and the server is asked only about a pick
+ * they do not describe. A confirmed deletion is not taken; unknown downloads anyway. No tracker is asked for seeders: a download
+ * that moves nothing is replaced by the next release (statusBridge.js).
  * @param {any} target @param {any} delivery `servedDeliveryFor` / `rankedDeliveryFor` `take` @param {any} stats @param {any} dbg
  * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
  */
 async function preflightAndTake (target, delivery, stats, dbg, indexClient, extra) {
-  // An automatic sweep that finds the same release it refused a little earlier (0 seeders, gone from Nyaa) reuses that answer instead of
-  // scraping its trackers and asking the server again every 5 minutes; a viewer's own grab always checks afresh.
-  const memoKey = String(delivery.item?.infoHash || '').toLowerCase()
-  const preflightRefusals = mapFor(preflightRefusalsByClient, indexClient)
-  const remembered = !target.userInitiated && memoKey ? preflightRefusals.get(memoKey) : null
-  const pre = remembered && remembered.until > Date.now()
-    ? { ...remembered.pre, detail: { ...remembered.pre.detail, remembered: true } }
-    : await servedPreflight({ item: delivery.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
-  if (!remembered && !pre.take && memoKey) {
-    preflightRefusals.set(memoKey, { pre, until: Date.now() + (pre.reason === 'nyaa_deleted' ? PREFLIGHT_DELETED_MEMO_MS : PREFLIGHT_REFUSAL_MEMO_MS) })
-    if (preflightRefusals.size > 500) preflightRefusals.delete(preflightRefusals.keys().next().value)
-  } else if (remembered && remembered.until <= Date.now()) preflightRefusals.delete(memoKey)
+  const pre = await servedPreflight({ item: delivery.item, rows: indexClient.rows(target), existence: (btih) => indexClient.existence(btih) })
   if (dbg) dbg.preflight = pre
   if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: extra.privatelyAvailable })
-  if (pre.seeders != null) shareMeasuredSeeders(delivery.item.infoHash, pre.seeders)
   return takeServedDelivery(target, delivery, stats, dbg, extra)
 }
 
@@ -743,7 +730,9 @@ export function startGrabClient () {
   if (started) return
   started = true
   refreshGrabQueue()
-  startStatusBridge()
+  // A download given up because it moved nothing: its episode is looked at again at once, so the next release starts without
+  // waiting for the timer (which only covers shows airing today).
+  startStatusBridge({ onGaveUp: checkEpisode })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
@@ -776,6 +765,16 @@ function connectReleaseIndexEventStream () {
   appSettings.subscribe((s) => {
     followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent })
   })
+}
+
+/**
+ * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
+ * would not be looked at.
+ * @param {{ anilistId: number, episode: number }} o
+ */
+async function checkEpisode ({ anilistId, episode }) {
+  while (sweepPromise) await sweepPromise.catch(() => {})
+  return checkNow({ manual: false, anilistId, episode })
 }
 
 /** @param {{ anilistId: number, episode: number }} lead */

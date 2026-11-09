@@ -23,6 +23,14 @@ let lastSyncAt = 0
 const IDLE_SYNC_MS = 60_000
 /** @type {null | { stagingTorrents: any, seedingTorrents: any, completedTorrents: any, loadedTorrent: any, loadingSession: any }} */
 let stores = null
+/** Called with `{ anilistId, episode }` when a download is given up for moving nothing, so the next release is asked for at once. */
+let onGaveUp = null
+/**
+ * When this run of the app first saw each torrent. A stuck download is judged over time the app was running: one restored at
+ * start gets its five minutes again instead of being given up the moment it reappears with no peers yet.
+ * @type {Map<string, number>}
+ */
+const firstSeenAt = new Map()
 
 function sessionReady () {
   // Avoid false "torrent_removed" while WebTorrent restores / reconnects (stores are empty).
@@ -168,7 +176,11 @@ async function cleanupReadyOrphans (queue, byHash) {
 async function syncOnce () {
   // During restore/reconnect the stores are deliberately empty. Do not transition a ledger
   // row based on a half-restored worker or a stale volatile proof witness.
-  if (!sessionReady()) return
+  if (!sessionReady()) {
+    // Torrents coming back after a restore start their stuck-download clock again.
+    firstSeenAt.clear()
+    return
+  }
   let queue = []
   try {
     queue = await SEASONAL.getQueue()
@@ -181,6 +193,8 @@ async function syncOnce () {
   const byHash = new Map(torrents.map((t) => [String(t.infoHash || '').toLowerCase(), t]))
   const now = Date.now()
   const ready = sessionReady()
+  for (const hash of byHash.keys()) if (!firstSeenAt.has(hash)) firstSeenAt.set(hash, now)
+  for (const hash of firstSeenAt.keys()) if (!byHash.has(hash)) firstSeenAt.delete(hash)
 
   const active = (queue || []).filter((ev) =>
     ev?.hash && (
@@ -208,7 +222,7 @@ async function syncOnce () {
       // next ranked candidate gets a turn — the alternative is an episode that sits
       // queued forever behind a torrent nobody is seeding.
       if (next.status !== 'ready' && next.status !== 'failed') {
-        const { dead, exhausted } = deadSwarmVerdict(torrent, ev, { now })
+        const { dead, exhausted } = deadSwarmVerdict(torrent, { ...ev, updatedAt: Math.max(Number(ev.updatedAt) || 0, firstSeenAt.get(hash) || now) }, { now })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
           debug(`${ev.anilistId}:${ev.episode} dead swarm (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
@@ -221,6 +235,7 @@ async function syncOnce () {
             deadRetries,
             updatedAt: now
           })
+          if (!exhausted) Promise.resolve().then(() => onGaveUp?.({ anilistId: ev.anilistId, episode: ev.episode })).catch((e) => debug('retry after a stuck download failed', e))
           continue
         }
       }
@@ -306,10 +321,13 @@ export function requestStatusBridgeSync () {
 
 /**
  * Start watching torrent stores. Idempotent.
+ * @param {{ onGaveUp?: (t: { anilistId: number, episode: number }) => any }} [o] `onGaveUp`: asked to look at an episode again
+ *   when its download is given up for moving nothing
  */
-export async function startStatusBridge () {
+export async function startStatusBridge ({ onGaveUp: gaveUp = null } = {}) {
   if (started) return
   started = true
+  onGaveUp = gaveUp
   try {
     const mod = await import('@/modules/torrent.js')
     stores = {

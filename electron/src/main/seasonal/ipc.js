@@ -115,6 +115,8 @@ export function registerSeasonalIpc (appCtx) {
       grabStatus: grab?.status || null,
       // With the status, enough for the sweep to tell a used-up dead-swarm cap (`deadRetriesExhausted`).
       grabReason: grab?.reason || null,
+      // The release the episode's last try took: after a download that moved nothing, the next pick is asked for without it.
+      grabHash: grab?.hash || null,
       deadRetries: Number(grab?.deadRetries) || 0
     }
   })
