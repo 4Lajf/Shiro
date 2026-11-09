@@ -170,7 +170,7 @@
   function saveRow () {
     const id = editingId === -1 ? Number(addIdDraft) : editingId
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter the number from the show's AniList link')
+      toast.error('Enter the number from the show\'s AniList link')
       return
     }
     const entry = buildEntry()
@@ -196,7 +196,7 @@
   async function resolveAddId () {
     const id = Number(addIdDraft)
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter the number from the show's AniList link')
+      toast.error('Enter the number from the show\'s AniList link')
       return
     }
     addBusy = true
