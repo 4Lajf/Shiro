@@ -222,7 +222,6 @@ export default class Helper {
   }
 
   static async updateEntry(filemedia) {
-    // check if values exist
     if (filemedia.media && this.isAuthorized()) {
       const { media, failed } = filemedia
       const cachedMedia = await cache.requestMedia(media?.id)

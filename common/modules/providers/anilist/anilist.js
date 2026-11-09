@@ -198,7 +198,7 @@ class AnilistClient {
         setTimeout(() => {
           this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
             if (!this.#hasListData(updatedLists)) return // keep prior good value instead of poisoning the store
-            this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
+            this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the whole query while we already have previous values (large lists take 15+ seconds)
             this.#flushMutationQueue()
           }).catch(error => debug('Failed to update user lists on init, this is likely a temporary connection issue:', error))
         }, this.#hasListData(initialLists) ? 5_000 : 0).unref?.()
@@ -209,7 +209,7 @@ class AnilistClient {
       setInterval(() => {
         this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
           if (!this.#hasListData(updatedLists)) return
-          this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
+          this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the whole query while we already have previous values (large lists take 15+ seconds)
           this.#flushMutationQueue()
         }).catch(error => debug('Failed to update user lists at the scheduled interval, this is likely a temporary connection issue:', error))
       }, 1_000 * 60 * 15)
@@ -333,7 +333,7 @@ class AnilistClient {
   }
 
   async findNewNotifications() {
-    // Read after the block below, so both live at function scope (they were block-scoped, and the line after the block threw).
+    // Read after the block below, so both live at function scope.
     let lastNotified
     let newNotifications = []
     if (settings.value.aniNotify !== 'none') {
@@ -466,7 +466,7 @@ class AnilistClient {
         for (let attempt = 1; attempt <= 3; attempt++) { // VERY large user lists can sometimes result in a timeout, typically trying again succeeds.
           res = await this.alRequest(query, variables)
           if (this.#hasListData(res)) break
-          if (attempt < 3) { // stupid fix... probably could be improved...
+          if (attempt < 3) {
             debug(`Error fetching user lists, attempt ${attempt} failed. Retrying in 5 seconds...`)
             await new Promise(resolve => setTimeout(resolve, 5_000).unref?.())
           } else {
@@ -668,7 +668,7 @@ class AnilistClient {
     /** @type {Record<`v${number}`, string>} */
     const requestVariables = flattenedTitles.reduce((obj, { title, isAdult }, i) => {
       if (isAdult && i !== 0) return obj
-      obj[`v${i}`] = normalizeASCII(title) // stupid fix because AniList search sucks.
+      obj[`v${i}`] = normalizeASCII(title) // normalised to ASCII for AniList's search
       return obj
     }, {})
 
@@ -714,15 +714,6 @@ class AnilistClient {
       const titleObject = flattenedTitles[Number(variableName.slice(1))]
       if (searchResults[titleObject.key]) continue
       searchResults[titleObject.key] = media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id
-      // Convoluted and not as good as distance matching, better to return more than less.
-      //   if (searchResults[titleObject.key]) continue
-      //   for (const mediaItem of media) {
-      //     if (matchKeys(mediaItem, titleObject.title, ['title.userPreferred', 'title.english', 'title.romaji', 'title.native', 'synonyms'], titleObject.title.length > 15 ? 0.2 : titleObject.title.length > 9 ? 0.15 : 0.1)) {
-      //       searchResults[titleObject.key] = mediaItem.id
-      //       break
-      //     }
-      //   }
-      //   searchResults[titleObject.key] = !searchResults[titleObject.key] ? media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id : searchResults[titleObject.key]
     }
 
     const ids = Object.values(searchResults)
@@ -734,7 +725,7 @@ class AnilistClient {
   search(variables = {}) {
     if (settings.value.adult === 'none') variables.isAdult = false
     if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
+    if (variables.search) variables.search = normalizeASCII(variables.search) // normalised to ASCII for AniList's search
 
     debug(`Searching ${JSON.stringify(variables)}`)
     const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH, JSON.stringify(variables), status.value.match(/offline/i))
@@ -791,7 +782,7 @@ class AnilistClient {
     variables.sort = variables.sort || 'OMIT'
     if (settings.value.adult === 'none') variables.isAdult = false
     if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
+    if (variables.search) variables.search = normalizeASCII(variables.search) // normalised to ASCII for AniList's search
 
     debug(`Searching for IDs ${JSON.stringify(variables)}`)
     const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), status.value.match(/offline/i))

@@ -92,7 +92,6 @@ export class MutationQueue {
     if (type === 'favourite') {
       const index = queue.findIndex(mutation => mutation.type === 'favourite' && mutation.mediaId === mediaId)
       if (index !== -1) {
-        // Two toggles cancel out
         debug(`[${this.#provider}] favourite toggles for media ${mediaId} cancel out`)
         queue.splice(index, 1)
         this.#queue.value = queue
@@ -189,7 +188,6 @@ export class MutationQueue {
       try {
         debug(`[${this.#provider}] executing offline ${mutation.type} for media ${mutation.mediaId}`)
         await executeFn(this.#resolveTokenFields(mutation))
-        // Successfully executed, remove from the persisted queue
         this.#queue.value = this.#queue.value.filter(_mutation => !(_mutation.type === mutation.type && _mutation.mediaId === mutation.mediaId && _mutation.queuedAt === mutation.queuedAt))
         executedThisWindow++
       } catch (error) {

@@ -8,7 +8,7 @@
  * entry whose `idMal` is that id, looked up with the app's AniList client (`searchIDS` with `idMal_in`, 50 ids per request, its
  * QUERY_SEARCH_IDS cache, and mediaCache while AniList is down). A MAL id with no AniList entry, or with more than one, has no
  * mapping: the caller never uses the MAL id in the AniList id's place. AutoGrab skips that row; the library shows it with a note
- * (library/lists.js `unlinkedMalMedia`, owner 2026-11-06 "Show it, with a note"), and `misses` says which of the two it was.
+ * (library/lists.js `unlinkedMalMedia`, owner: "Show it, with a note"), and `misses` says which of the two it was.
  */
 import Debug from 'debug'
 
