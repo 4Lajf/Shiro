@@ -2,8 +2,9 @@
  * Delay notices for seasonal posters.
  *
  * Data sources: Shiru’s AnimeSchedule feeds (`animeSchedule.dubAiring` / `subAiring`, from RockinChaos/AniSchedule) for dub delays, the
- * AniList entry's air times for broadcast breaks, Syoboi Calendar (syoboi.js) for the breaks AniList missed, and the release index's
- * history of the show's recent episodes (lateSubs.js) for subs later than usual. Only the English-dub schedule carries delay fields
+ * AniList entry's air times for broadcast breaks, Syoboi Calendar (syoboi.js) for the breaks AniList missed, the release index's
+ * history of the show's recent episodes (lateSubs.js) for subs later than usual, and the AnimeSchedule.net delay list the release
+ * index serves (scheduleDelays.js) for TV, stream and dub delays. Only the English-dub schedule feed carries delay fields
  * (`delayedFrom`, `delayedUntil`, `delayedIndefinitely`, from AnimeSchedule.net). The decision is in delayNoticeCore.js: a broadcast
  * break shows to everyone, late subs to a sub viewer, a dub delay to a viewer who prefers dubs.
  */

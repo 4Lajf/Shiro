@@ -4,7 +4,7 @@
  * The AniSchedule feed (RockinChaos/AniSchedule) carries delays only in its English-dub schedule (`delayedFrom`, `delayedUntil`,
  * `delayedIndefinitely`, from AnimeSchedule.net); its sub schedule comes from AniList, which has no delay flag. A dub's delay says
  * nothing about the Japanese broadcast, so it is shown only to a viewer who prefers dubs (`settings.preferDubs`), as stock Shiru reads
- * the dub schedule only for its dub view (anime.js `airingAt`, `hideSubs`). Before 2026-11-06 every viewer saw it.
+ * the dub schedule only for its dub view (anime.js `airingAt`, `hideSubs`).
  *
  * Broadcast breaks (owner 2026-11-07: "show delays for anime like coming at all") show to every viewer: AniList moves the next episode's
  * air time when a week is skipped, and Syoboi Calendar (the Japanese TV listings) names the skipped day when AniList did not move it.
@@ -34,7 +34,7 @@ export function matchDelayInList (lists, mediaId, episode, source, now = Date.no
       if (Number(episode) < epStart || Number(episode) > epEnd) continue
     }
 
-    // No new date: the date it was due, never a status such as "on hold" (owner 2026-11-08, R92 and its correction).
+    // No new date: the date it was due, never a status such as "on hold" (owner 2026-11-08).
     if (entry.delayedIndefinitely) {
       const due = [entry.delayedFrom, entry.episodeDate].map((x) => (x && !String(x).startsWith('0001-01-01') ? Date.parse(x) : NaN)).find(Number.isFinite)
       if (!Number.isFinite(due)) return null
@@ -66,8 +66,10 @@ const JST = 9 * HOUR
 
 /** "Sun, Nov 8" in the viewer's locale. */
 const dayLabel = (date) => date.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
-/** "Nov 7, 2:30 PM": the late-subs banner's due time (the hour matters for subs that come hours after airing; no weekday, so the
- *  banner stays one line on a poster, seen 2026-11-08 in the UI Kit). */
+/**
+ * "Nov 7, 2:30 PM": the late-subs banner's due time (the hour matters for subs that come hours after airing; no weekday, so the
+ * banner stays one line on a poster).
+ */
 const dayTimeLabel = (date) => date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 /** "in 2d 3h", "in 5h 12m", "in 12m": how long until a time, like the poster's countdown ("in 1d 21h"). */
@@ -80,7 +82,7 @@ export function countdownLabel (ms) {
 }
 
 /**
- * Every banner (owner 2026-11-08, R92: "i would rather concrete dates on everything and not statuses like on hiatues or something / also
+ * Every banner (owner 2026-11-08: "i would rather concrete dates on everything and not statuses like on hiatues or something / also
  * time only given in dates and counting down"): what, the date, and a countdown while the date is ahead ("Ep 5 · Sun, Nov 8 · in 2d 3h").
  * Never a status word or a lateness duration.
  */
@@ -100,8 +102,8 @@ export function dateLabel (what, atMs, now) {
 }
 
 /**
- * The banner of a broadcast break (research 2026-11-07, docs/episode-delays-research-2026-11-07.md): the episode, the day it airs instead
- * and a countdown to it ("Ep 5 · Sun, Nov 8 · in 2d 3h"; owner 2026-11-08, R92: dates and countdowns, no "7d late").
+ * The banner of a broadcast break (docs/episode-delays-research-2026-11-07.md): the episode, the day it airs instead
+ * and a countdown to it ("Ep 5 · Sun, Nov 8 · in 2d 3h"), no "7d late".
  */
 const breakNotice = (episode, untilMs, via, now) => {
   const what = episode ? `Ep ${episode}` : 'Next ep'
@@ -228,8 +230,8 @@ export function breakNoticeFrom ({ nodes = [], nextAiringEpisode = null, syoboi 
 }
 
 /**
- * A weekly show that stopped with no next date (owner 2026-11-07: build "Next episode date not announced"; 2026-11-08, R92: no status
- * words, and its correction: "still show banner to not make user miunderstand that episode iwll come"): "Ep 7 · due Sun, Nov 1", the
+ * A weekly show that stopped with no next date (owner 2026-11-07: build "Next episode date not announced"; 2026-11-08: no status
+ * words, and "still show banner to not make user miunderstand that episode iwll come"): "Ep 7 · due Sun, Nov 1", the
  * slot the next episode missed. Shown only when a source proves the stop, not because AniList simply has no date entered (180 of 305
  * airing AniList entries had none on 2026-11-07, most of them never scheduled at all):
  * - AniList calls the show on hiatus: that is the proof, however long ago the last episode aired.
@@ -360,7 +362,8 @@ export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now
  * Subs that normally come a while after airing (owner 2026-11-07: build "Usually out 2 days after airing"): the show's usual wait, the
  * viewer's group's when that group has three of the last six episodes, else the first release's (lateSubNoticeFrom's second way). Given
  * for the newest aired episode while it has no release yet and only when the usual wait is 12 hours or more, so the countdown line can
- * say "Episode 5 subs usually 2 days after airing" instead of "out for 3h". Steady stream-rip groups are never that slow.
+ * say "Episode 5 subs in 1d 13h" instead of "out for 3h". `dueMs` is when its subs usually come (the episode's air time plus the
+ * usual wait); null once that has passed. Steady stream-rip groups are never that slow.
  * @param {{ episodes?: Array<{ episode: number, airedAt: number, arrivals?: { at?: string, first?: string | null, byGroup?: Record<string, string> } | null }>,
  *   group?: string | null, now?: number }} o
  * @returns {{ episode: number, usualMs: number, text: string } | null}
@@ -387,7 +390,8 @@ export function usualSubWaitFrom ({ episodes = [], group = null, now = Date.now(
  * (Japanese TV, for everyone), 'sub' (the official stream, for a sub viewer) or 'dub' (for a dub viewer). Of the show's rows of that
  * kind, the earliest episode whose delay is still ahead, or has no end date; shown from a week before the missed slot. Same wording
  * as the other banners: "Ep 3 · Thu, Dec 31 · in 53d 1h", "Ep 5 subs · Sun, Nov 8 · in 8h 30m"; a row with no end date gives the date
- * it was due, "Ep 383 · due Sun, Oct 5" (owner 2026-11-08, R92 and its correction). Measured 2026-11-07: it alone knew Chiikawa's TV break (no end date) and Wanmei Shijie 7's.
+ * it was due, "Ep 383 · due Sun, Oct 5" (owner 2026-11-08). Measured 2026-11-07: it alone knew Chiikawa's TV break (no end date) and
+ * Wanmei Shijie 7's.
  * @param {{ entries?: any[], air: 'raw' | 'sub' | 'dub', now?: number }} o
  * @returns {DelayNotice | null}
  */
@@ -411,8 +415,9 @@ export function scheduledNoticeFrom ({ entries = [], air, now = Date.now() }) {
 }
 
 /**
- * The banner for a poster: a broadcast break for everyone (the raw, and so every sub and dub after it), then a dub delay only for a
- * viewer who prefers dubs, then whatever the sub schedule states.
+ * The banner for a poster, first match wins: a broadcast break or AnimeSchedule.net's TV delay (everyone), a stopped show with no
+ * next date (everyone), late subs and the official stream's delay (sub viewer only), the dub's delay (dub viewer only), then
+ * whatever the sub schedule states.
  * @param {{ dubLists?: any[], subLists?: any[], mediaId: number, episode?: number, airingAtInfo?: { delayedIndefinitely?: boolean } | null,
  *   dub?: boolean, now?: number, media?: any, syoboi?: any[] | null, arrivals?: any[] | null, group?: string | null, scheduled?: any[] | null }} o `dub`: the viewer
  *   prefers dubs (`settings.preferDubs`); `media`: the AniList entry (its `airingSchedule.nodes`, `nextAiringEpisode`); `syoboi`: the

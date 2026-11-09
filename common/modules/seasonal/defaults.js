@@ -25,12 +25,11 @@ export const DEFAULT_SEASONAL = {
    */
   groupPriority: 'equivalent',
   /**
-   * Minutes an episode must age past its AniList broadcast time before the next ladder rung
-   * becomes admissible. 180 = the three hours asked for: rung 1 alone at broadcast, rungs
-   * 1–2 at +3h, 1–3 at +6h, and so on until the ladder is fully open.
+   * Minutes an episode must age past its AniList broadcast time before the next ladder rung becomes admissible: rung 1 alone at
+   * broadcast, rungs 1-2 at +3h, 1-3 at +6h, and so on until the ladder is fully open (180 = three hours).
    *
-   * Measured from broadcast rather than from the sweep, so a user who opens the app a day
-   * late does not get every rung at once and lose the lock entirely.
+   * Measured from broadcast rather than from the sweep, so a user who opens the app a day late does not get every rung at once
+   * and lose the lock entirely.
    */
   groupLadderStepMins: 180,
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
@@ -60,33 +59,24 @@ export const DEFAULT_SEASONAL = {
   allowRemake: true,
   resolution: '1080',
   /**
-   * Download size to prefer when committing without the search modal, by per-episode band.
+   * Download size to prefer when committing without the search modal, by per-episode band: tiny under 300 MB, mini under 500 MB,
+   * standard 1500 MB or below, huge above (megabytes, the release index's variety.js). Default `standard` steers away from huge
+   * remuxes / BD boxes while still taking a full-quality encode.
    *
-   * Default `standard` steers away from huge remuxes / BD boxes while still taking a
-   * full-quality encode. Band ceilings are megabytes calibrated for ~24-minute TV episodes
-   * (tiny under 300 MB, mini under 500 MB, standard 1500 MB or below; `variety.js`
-   * `megabytes`, AutoGrab's units since 2026-10-31) and scale with AniList `duration` (a
-   * 110-minute movie's "standard" is ~6,900 MB, not 1500 MB) — otherwise every movie encode
-   * lands in `huge` and the preference finds nothing. The setting stores only the band's name,
-   * so the ceilings reach every install with no migration: whoever kept the default (or chose
-   * `standard`) gets 1500 MB, and whoever chose another band, or no preference, keeps that
-   * choice. A pack is judged by the bytes the streamed delivery downloads (the
-   * episode's selected files plus every non-video file, which always downloads) when streamed
-   * download is on; otherwise by its whole size per episode.
-   * Applies to automatic AutoGrab *and* context-menu / library download actions
-   * (user-initiated picks may be untrusted, but still should not land a huge file by
-   * default). Empty `''` means no preference. In the modal a person can see the sizes
-   * and choose.
+   * The ceilings are calibrated for ~24-minute TV episodes and scale with AniList `duration` (a 110-minute movie's "standard" is
+   * ~6,900 MB), otherwise every movie encode lands in `huge` and the preference finds nothing. The setting stores only the band's
+   * name, so changed ceilings reach every install with no migration. A pack is judged by the bytes the streamed delivery downloads
+   * (the episode's selected files plus every non-video file, which always downloads) when streamed download is on, otherwise by
+   * its whole size per episode. Applies to automatic AutoGrab and to context-menu / library download actions (user-initiated
+   * picks may be untrusted, but still should not land a huge file by default). Empty `''` means no preference.
    *
-   * An order, never a refusal (pick.js `sizeOrdersOnly`, 2026-10-31): among releases of the same
-   * standing (SeaDex, the pinned group, a known group) and health, those at or under it are tried
-   * first, then unknown sizes, then bigger ones, least overshoot first. A bigger release of higher
-   * standing still comes before a smaller no-name one. Bands are in megabytes, standard inclusive
-   * (`variety.js`). An NZB is ordered the same way, by the files it would download (the selected
-   * episode files, read from the NZB, plus their PAR2 sets). There is deliberately no
-   * separate on/off setting for that fallback: a new key here would change the canonical
-   * benchmark settings and their digest. The picker's `oversizeFallback` call option covers
-   * the places (discovery probes, historical replays) that need the strict refusal.
+   * An order, never a refusal (the release index's pick.js `sizeOrdersOnly`): among releases of the same standing (SeaDex, the
+   * pinned group, a known group) and health, those at or under the band are tried first, then unknown sizes, then bigger ones,
+   * least overshoot first. A bigger release of higher standing still comes before a smaller no-name one. An NZB is ordered the
+   * same way, by the files it would download (the selected episode files, read from the NZB, plus their PAR2 sets). There is
+   * deliberately no separate on/off setting for that fallback: a new key here would change the canonical benchmark settings and
+   * their digest. The picker's `oversizeFallback` call option covers the places (discovery probes, historical replays) that need
+   * the strict refusal.
    *
    * @type {'' | 'tiny' | 'mini' | 'standard' | 'huge'}
    */

@@ -1,5 +1,5 @@
 // The poster's delay banner (delayNoticeCore.js): the AniSchedule feed states delays only for the English dub, so a sub viewer must not
-// see a dub's delay (seen 2026-11-06: the banner read the dub schedule first for everyone); a dub viewer sees it; the sub schedule's own
+// see a dub's delay (the banner once read the dub schedule first for everyone); a dub viewer sees it; the sub schedule's own
 // delay fields, when present, show to everyone.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -19,7 +19,7 @@ assert.equal(delayNoticeFrom({ dubLists: dubSuspended, mediaId: 200, episode: 3,
 const d = delayNoticeFrom({ dubLists: dubDelayed, mediaId: 100, episode: 5, dub: true, now: NOW })
 assert.equal(d.source, 'dub')
 assert.equal(d.indefinite, false)
-// The episode, the date, a countdown while it is ahead (owner 2026-11-08, R92: "concrete dates on everything ... time only given in
+// The episode, the date, a countdown while it is ahead (owner 2026-11-08: "concrete dates on everything ... time only given in
 // dates and counting down"). A dub with no date at all: no banner, never "on hold".
 assert.equal(d.label, `Ep 5 dub · ${new Date('2026-11-20T00:00:00Z').toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · in 13d 12h`)
 assert.equal(delayNoticeFrom({ dubLists: dubSuspended, mediaId: 200, episode: 3, dub: true, now: NOW }), null, 'no date anywhere')
@@ -55,7 +55,7 @@ assert.equal(ao.source, 'broadcast')
 assert.equal(ao.via, 'anilist')
 assert.equal(ao.episode, 5)
 assert.equal(ao.until.toISOString(), '2026-11-08T07:30:00.000Z')
-// The episode, the day it airs instead and a countdown to it (owner 2026-11-08, R92).
+// The episode, the day it airs instead and a countdown to it (owner 2026-11-08).
 assert.equal(ao.label, `Ep 5 · ${ao.until.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · in 1d 5h`)
 // The week before the skipped slot it already shows (6 h after ep 4 aired), and not once ep 5 aired.
 assert.equal(breakNoticeFrom({ nodes: aoNoHako.airingSchedule.nodes, now: Date.parse('2026-10-25T14:00:00Z') })?.episode, 5)
@@ -159,7 +159,7 @@ assert.match(breakNoticeFrom({ nodes: lateNodes, nextAiringEpisode: { episode: 7
 assert.equal(syoboiBreaks([{ chId: 1, st: jstMs('2026-09-01T22:00:00'), count: 12 }, { chId: 1, st: jstMs('2026-11-10T22:00:00'), count: 13 }]).days.size, 0)
 
 // A stopped show with no next date, or AniList's hiatus: the banner still shows, with the date the next episode was due (owner
-// 2026-11-08: "actually still show banner to not make user miunderstand that episode iwll come"; R92: no status words).
+// 2026-11-08: "actually still show banner to not make user miunderstand that episode iwll come"; no status words).
 const { usualSubWaitFrom, unannouncedNoticeFrom } = await import('./delayNoticeCore.js')
 const dayOf = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 const stopped = (lastIso, extra = {}) => ({ status: 'RELEASING', episodes: 12, nextAiringEpisode: null, airingSchedule: { nodes: weeklyNodes(lastIso, 6).map((n) => ({ ...n, airingAt: n.airingAt - 5 * 7 * 86400 })) }, ...extra })
@@ -279,7 +279,7 @@ assert.match(read('common/modules/seasonal/delayNotice.js'), /arrivals: mediaId 
 assert.match(read('common/modules/seasonal/delayNotice.js'), /lastGroupFor\(mediaId\)\?\.group/)
 assert.match(read('common/modules/seasonal/lateSubs.js'), /if \(eps\.length < 2\) return/)
 
-// "Usually out 2 days after airing" (owner 2026-11-07), as a countdown (R92): a group that always takes two weeks, newest episode 3 days old with
+// "Usually out 2 days after airing" (owner 2026-11-07), as a countdown: a group that always takes two weeks, newest episode 3 days old with
 // nothing yet: the countdown line gets the usual wait. A fast show, or once the release came: nothing.
 const wait = usualSubWaitFrom({ episodes: ya, group: 'Yameii', now: ya[6].airedAt + 3 * 24 * H })
 assert.deepEqual(wait && { episode: wait.episode, dueMs: wait.dueMs }, { episode: 7, dueMs: ya[6].airedAt + 336 * H })
@@ -334,11 +334,11 @@ assert.match(read('common/routes/seasonal/SeasonalHomePage.svelte'), /COMMON\.op
 // No token in the app (the API terms keep tokens out of public code).
 assert.doesNotMatch(sdSrc + read('common/modules/seasonal/delayNoticeCore.js'), /Authorization|Bearer/)
 
-// R92 on the core's source: no label text with a status word or a lateness duration (the old wording fails this).
+// No label text with a status word or a lateness duration (the old wording fails this).
 const coreSrc = read('common/modules/seasonal/delayNoticeCore.js').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n')
 assert.doesNotMatch(coreSrc, /on hiatus|no date yet|on hold|Delayed indefinitely|Delayed until|\} late|later than usual/)
 
-// R92 beyond the poster (coordinator 2026-11-08: same rule): the dub-schedule screens give dates and countdowns. The old texts fail these.
+// The same rule beyond the poster (coordinator 2026-11-08): the dub-schedule screens give dates and countdowns. The old texts fail these.
 const episodeList = read('common/modals/details/components/EpisodeList.svelte')
 assert.doesNotMatch(episodeList, /'Suspended'|\(\$\{entry\.delayedText \|\| 'Delayed'\}\)/)
 assert.match(episodeList, /if \(episode !== entry\.episodeNumber\) return/)
