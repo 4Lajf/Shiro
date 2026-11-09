@@ -1,5 +1,6 @@
 <script context='module'>
   import { settings, debugStore } from '@/modules/settings.js'
+  import { hideSecrets } from '@/modules/settingsSecrets.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { capitalize, debounce } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
@@ -22,7 +23,7 @@
   const debounceRPC = debounce((state) => ELECTRON.setDiscordRPC(state), 100)
   COMMON.getAppVersion().then(_version => {
     version = _version
-    debug(`v${version} ${platformMap[COMMON.getPlatformInfo().platform] || 'dev'} ${COMMON.getPlatformInfo().arch || 'dev'} ${capitalize(COMMON.getPlatformInfo().session) || ''}`, JSON.stringify(settings))
+    debug(`v${version} ${platformMap[COMMON.getPlatformInfo().platform] || 'dev'} ${COMMON.getPlatformInfo().arch || 'dev'} ${capitalize(COMMON.getPlatformInfo().session) || ''}`, JSON.stringify(hideSecrets(settings.value)))
   })
   debounceRPC(settings.value.enableRPC)
   if (settings.value.enableDoH) ELECTRON.setDoH(settings.value.doHURL)
