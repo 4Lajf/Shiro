@@ -11,7 +11,7 @@ const SHARED_DB_NAME = 'shiru-shared'
 /** @type {Map<string, Promise<IDBDatabase>>} */
 const openDBs = new Map()
 /** @type {number} */
-const version = 2 // DONT TOUCH THIS
+const version = 2 // IndexedDB schema version: a database below it runs the upgrade in `open`.
 /** @type {import('simple-store-svelte').Writable<string|null>} */
 export const migrationStatus = writable(null)
 
@@ -41,15 +41,15 @@ const stripUserFields = (media) => /** @type {import('./providers/anilist/al.d.t
 const extractUserFields = (media) => ({ ...(media.mediaListEntry && { mediaListEntry: media.mediaListEntry }), ...(media.isFavourite && { isFavourite: media.isFavourite }) })
 
 /**
- * Map of user IDs to their corresponding batch writer instances.
+ * Batch writers by database name.
  *
  * @type {Map<string, object>}
  */
 const batchWriters = new Map()
 
 /**
- * A collection of cache configurations used in the application.
- * Each entry represents a cache with its unique key, if its shared globally, and optional eviction params.
+ * The caches. Each has its unique key, `shared` when it lives in the shared database, and optional eviction params
+ * (`expiryOffset`, `maxEntries`).
  *
  * @constant
  * @type {Object<string, {key: string, database?: boolean}>}
@@ -401,9 +401,6 @@ function createBatchWriter(dbName, firstFlushDelay = 10_000, subsequentFlushDela
         flushTimer?.unref?.()
       }
     },
-    /**
-     * Immediately flushes all queued cache entries to IndexedDB.
-     */
     async flushNow() {
       await flush()
     },

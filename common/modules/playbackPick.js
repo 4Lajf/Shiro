@@ -2,9 +2,9 @@
  * Which file of a release the player starts on (MediaHandler.svelte `handleFiles`).
  *
  * Order: the file the viewer pinned (download list), then the file for the episode they asked for (the release list, a feed,
- * AutoGrab), then the old guesses (their list progress, episode 1, the first file). Before, the asked episode was skipped unless
- * the server had proven its file: One Piece 435 played from the "[Koten Gars] One Piece - Season 13 {S19 - Whole Cake}" pack
- * (live 2026-11-06) opened episode 783.
+ * AutoGrab), then the old guesses (their list progress, episode 1, the first file). The asked episode is not skipped when the
+ * server has not proven its file: One Piece 435 played from the "[Koten Gars] One Piece - Season 13 {S19 - Whole Cake}" pack
+ * once opened episode 783.
  *
  * When the asked episode is known and the release is a pack whose files read as other episodes only, nothing is guessed: the
  * answer is `{ missing }` and the player says the episode isn't in this release. A single file, a release whose files carry no

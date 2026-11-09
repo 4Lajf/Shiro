@@ -1,10 +1,9 @@
 /**
  * The search modal's section tabs (TorrentResults.svelte) share the toolbar row with the controls while they fit, and take a
- * second toolbar row of their own when they don't. Owner 2026-11-02: the tabs live in the Autoplay row, "the 3 levels of buttons
- * 2 is fine but not 3". When even their own row is too narrow (live 2026-11-07: seven tabs took a third row below a ~900 px wide
- * window and a fourth at 400 px), the tabs that don't fit go into a "More" menu at the row's end; the selected tab always stays
- * on the row. Nothing is cut off or scrolled (UI main 2026-11-05: "Raw list" sat cut off behind Refresh): every tab is on the
- * row or in the menu.
+ * second toolbar row of their own when they don't (owner: the tabs live in the Autoplay row, "the 3 levels of buttons
+ * 2 is fine but not 3"). When even their own row is too narrow (seven tabs took a third row below a ~900 px wide window and a
+ * fourth at 400 px), the tabs that don't fit go into a "More" menu at the row's end; the selected tab always stays
+ * on the row. Nothing is cut off or scrolled: every tab is on the row or in the menu.
  */
 
 /**

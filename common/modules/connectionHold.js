@@ -1,5 +1,5 @@
 /**
- * For a site that sometimes can't be reached at all (Jikan, 2026-11-09 from this PC: every connection ran out after about 21 s). Until a
+ * For a site that sometimes can't be reached at all (Jikan: every connection ran out after about 21 s when measured). Until a
  * request has come back, one goes at a time and the others wait for it. After a request that never got an answer, every request fails
  * at once for `holdMs`, so a viewer's lists use the other source straight away and don't each wait 21 s.
  * @param {{ holdMs: number, now?: () => number }} o

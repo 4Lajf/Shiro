@@ -245,7 +245,6 @@ export const modal = (() => {
      * @returns {boolean}
      */
     exists: (type) => type in store.value,
-    /** Closes all modals */
     clear: () => update(() => ({}))
   }
 })()
@@ -546,9 +545,6 @@ class HistoryManager {
     }
   }
 
-  /**
-   * Resets modals.
-   */
   resetModals() {
     if (!modal.length) return
     this.setIgnoreNext(() => modal.clear())
@@ -580,9 +576,6 @@ class HistoryManager {
     this.setIgnoreNext(() => modal.set(value))
   }
 
-  /**
-   * Updates the writable states for canGoBack and canGoForward.
-   */
   syncState() {
     this.canGoBack.set(this.currentIndex > 0)
     this.canGoForward.set(this.currentIndex < this.history.length - 1)
@@ -621,9 +614,6 @@ class HistoryManager {
     }
   }
 
-  /**
-   * Destroys the history manager, unsubscribing from all stores.
-   */
   destroy() {
     this.unsubscribers.forEach(unsubscribe => unsubscribe())
     this.unsubscribers = []

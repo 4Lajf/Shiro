@@ -419,7 +419,6 @@ export function dragScroll(node) {
 }
 
 const Directions = { up: 1, right: 2, down: 3, left: 4 }
-// const InverseDirections = { up: 'down', down: 'up', left: 'right', right: 'left' }
 const DirectionKeyMap = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' }
 
 /**
@@ -486,13 +485,6 @@ function isInViewport({ top, left, bottom, right, width, height }) {
   return top + height >= 0 && left + width >= 0 && bottom - height <= window.innerHeight && right - width <= window.innerWidth
 }
 
-// function isVisible({ top, left, bottom, right }, element) {
-//   for (const [x, y] of [[left, top], [right, top], [left, bottom], [right, bottom]]) {
-//     if (document.elementFromPoint(x, y)?.isSameNode(element)) return true
-//   }
-//   return false
-// }
-
 /**
  * @param {ElementPosition[]} keyboardFocusable
  * @param {ElementPosition} currentElement
@@ -544,20 +536,10 @@ function navigateDPad(direction = 'up') {
     element.focus()
     if (isInput && !wasReadOnly) setTimeout(() => { element.readOnly = false })
     element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
-    // return
   }
 
-  // no elements in desired direction, go to opposite end [wrap around] // this wasnt a good idea in the long run
-  // const elementsInOppositeDirection = getElementsInDesiredDirection(keyboardFocusable, currentElement, InverseDirections[direction])
-  // if (elementsInOppositeDirection.length) {
-  //   const furthestElement = elementsInOppositeDirection.reduce((reducer, position) => {
-  //     const distance = getDistance(currentElement, position)
-  //     if (distance > reducer.distance) return { distance, element: position.element }
-  //     return reducer
-  //   }, { distance: -Infinity, element: null })
+  // No wrap-around to the opposite end when nothing lies in that direction (tried, and it was a bad idea).
 
-  //   furthestElement.element.focus()
-  // }
 }
 
 // hacky, but make sure keybinds system loads first so it can prevent this from running

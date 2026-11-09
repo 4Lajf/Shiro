@@ -10,7 +10,7 @@ import Debug from 'debug'
 
 const debug = Debug('ui:syncplay:session')
 
-/** Shared with PlayerPage (same role as old w2gEmitter). */
+/** Shared with PlayerPage. */
 export const syncplayEmitter = new EventTarget()
 
 /** @type {import('simple-store-svelte').Writable<null | {
@@ -100,7 +100,6 @@ function ensureListener () {
     if (payload && typeof payload === 'object' && 'connected' in payload) {
       syncplayState.value = payload
     } else if (syncplayState.value) {
-      // refresh snapshot periodically via getState is optional
     }
   })
 }

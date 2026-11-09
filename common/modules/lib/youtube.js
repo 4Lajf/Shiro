@@ -13,9 +13,8 @@ import { ELECTRON } from '@/modules/bridge.js'
  *      call `/loaded`. If that call never comes the outer `load` event never fires, and every
  *      caller here gates its reveal on `load` — so the poster image stays up forever.
  *
- * Both have the same answer: `https://www.youtube-nocookie.com` directly, which is what shipped
- * before the wrapper existed and still works everywhere except production `file://`. The
- * wrapper is worth trying first; it is not worth a blank player.
+ * Both have the same answer: `https://www.youtube-nocookie.com` directly, which works everywhere except production
+ * `file://`. The wrapper is worth trying first; it is not worth a blank player.
  */
 
 /** The plain embed host — the fallback, and what the web and Android builds use anyway. */

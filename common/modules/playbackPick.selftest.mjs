@@ -1,4 +1,4 @@
-// Which file the player starts on (playbackPick.js). Live 2026-11-06: One Piece 435 from the release list, autoplayed into the
+// Which file the player starts on (playbackPick.js). One Piece 435 from the release list, autoplayed into the
 // "[Koten Gars] One Piece - Season 13 {S19 - Whole Cake}" pack (episodes 783-877), opened episode 783; the asked episode was
 // never looked for. Run: node --experimental-default-type=module common/modules/playbackPick.selftest.mjs
 import assert from 'node:assert/strict'

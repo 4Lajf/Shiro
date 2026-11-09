@@ -1,7 +1,4 @@
-/**
- * Built-in Syncplay public servers (official syncplay.pl cluster).
- * Four mid-range ports — 8995/8999 are often busier.
- */
+/** Built-in Syncplay public servers (official syncplay.pl cluster). */
 export const DEFAULT_SYNCPLAY_SERVERS = [
   { label: 'syncplay.pl:8996 (France)', value: 'syncplay.pl:8996' },
   { label: 'syncplay.pl:8997 (France)', value: 'syncplay.pl:8997' },
