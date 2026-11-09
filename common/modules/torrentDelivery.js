@@ -1,5 +1,5 @@
 /**
- * Which files of a staged torrent download, and which of them a seasonal target may claim as its episode (port audit 6 N8).
+ * Which files of a staged torrent download, and which of them a seasonal target may claim as its episode.
  *
  * The app selects nothing on proof of its own (owner 2026-11-03 "Finder only in the API"). An AutoGrab stage carries the index
  * server's hand-off: the files its walk proved (`answer.selectedFiles`, `{ index, path }` in the torrent's own file order), passed as
@@ -193,9 +193,9 @@ export function manualDeliveryOpts (search, opts) {
 }
 
 /**
- * A release queued or played by hand from the search modal, with the delivery its /rank row carries (`row.delivery`, index 482cb52:
- * Shiru's inspection of the row's file list against the episode, in answer.handoff's field names). Port audit 8 A6: without it the
- * worker picked a pack's files by name. Returns the stage's wanted episodes and options (the proven files as `fileIndexHints`, the
+ * A release queued or played by hand from the search modal, with the delivery its /rank row carries (`row.delivery`:
+ * Shiru's inspection of the row's file list against the episode, in answer.handoff's field names). Without it the
+ * worker would pick a pack's files by name. Returns the stage's wanted episodes and options (the proven files as `fileIndexHints`, the
  * season and extras hints), and `paths` for playback (`servedPlaybackFile`); null when the row has no proven file. Never adds
  * `targetMediaId` / `targetEpisode`: a hand stage never claims a file for a target.
  * @param {any} delivery

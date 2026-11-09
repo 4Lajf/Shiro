@@ -326,11 +326,9 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
       ? `bytes:${torrentID.byteLength}`
       : (typeof torrentID === 'string' ? torrentID.slice(0, 120) : typeof torrentID)
     debug('Pre-Adding torrent', JSON.stringify({ idKind, search: !!search, hash, downloadPath: downloadPath || null }))
-    // Do not mark an entire swarm as this media+episode before the worker has identified a
-    // concrete file. A season/OVA pack can be staged for several targets; the old root hash
-    // mapping made the next target look already-local and prevented its intent from joining.
-    // Pass known infoHash when available (URL/magnet ≠ hash). Old code only passed hash when
-    // torrentID === hash (session restore), so new stages never gave the worker the Nyaa hash.
+    // Do not mark an entire swarm as this media+episode before the worker has identified a concrete file. A season/OVA pack
+    // can be staged for several targets; a root hash mapping would make the next target look already-local and keep its intent from joining.
+    // Pass the known infoHash when available (a URL or magnet is not a hash).
     // Episode 0 (a prologue, an S00 special) is a wanted episode too; a missing episode is not.
     const wanted = stagedEpisodeList(episodes, search?.episode)
     if (hash && search?.media?.id) stagedTargetMemory.remember(hash, { mediaId: search.media.id, episode: search.episode })

@@ -1,6 +1,6 @@
-// Delivery file selection (torrentDelivery.js, port audit 6 N8): an AutoGrab stage downloads the files the index server's walk proved
+// Delivery file selection (torrentDelivery.js): an AutoGrab stage downloads the files the index server's walk proved
 // (`answer.selectedFiles` as `source: 'index'` hints) and only those may become the target's episode; a release queued by hand
-// (owner rule D5) narrows a pack by its file names, an OVA / Special entry extracting the extra. No finder module is read.
+// narrows a pack by its file names, an OVA / Special entry extracting the extra. No finder module is read.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
@@ -82,7 +82,7 @@ for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', '.
   assert.doesNotMatch(src, /deliveryPlan\.js|benchmarkVerifier\.js|catalogReference\.js|episodeMapping\.js/, `${rel} imports no finder module`)
 }
 
-// 5. A release queued or played by hand from the search modal (port audit 8 A6): its /rank row's `delivery` (index 482cb52) is passed
+// 5. A release queued or played by hand from the search modal: its /rank row's `delivery` is passed
 //    on as AutoGrab's served take passes it, the proven files as `source: 'index'` hints; never a target reference.
 {
   const delivery = {

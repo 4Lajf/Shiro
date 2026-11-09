@@ -96,7 +96,7 @@ assert.equal(episodeListSummary(live).skipped, '1 skipped in this pack')
 assert.equal(episodeListSummary(live, { completed: true }).head, '1 episode downloaded')
 assert.equal(episodeListSummary([row(0, 1), row(1, 2)], { completed: true }).skipped, '')
 // A clicked card pauses: it moves to the completed list unfinished, and must not read as downloaded
-// (the "vanished pack" of the 2026-10-31 app check was this: paused at 1.9%, labelled "downloaded").
+// (a pack paused at 1.9% was labelled "downloaded" and looked vanished).
 assert.equal(episodeListSummary(live, { completed: true, finished: false }).head, '1 episode paused')
 assert.equal(episodeListSummary(live, { completed: true, finished: true }).head, '1 episode downloaded')
 assert.equal(episodeListSummary(live, { completed: false, finished: false }).head, '1 episode downloading')
@@ -237,7 +237,7 @@ assert.deepEqual(Object.keys(saves.at(-1)).sort(), [HASH, pickerAutoOpenKey('c'.
   assert.deepEqual(wantedEpisodeFileIndexes(names, ['']), [])
 }
 
-// Item 2 (coordinator 2026-10-31): a season hint that matches no file never leaves a silent nothing.
+// A season hint that matches no file never leaves a silent nothing.
 {
   const { episodePickerCandidate: candidate, restageAfterChoice } = await import('./torrentEpisodes.js')
   const vetoed = [
@@ -260,7 +260,7 @@ assert.deepEqual(Object.keys(saves.at(-1)).sort(), [HASH, pickerAutoOpenKey('c'.
   assert.equal(restageAfterChoice({ restageOnChoice: true }, { episode: null }), null)
 }
 
-// Item 3 (coordinator 2026-10-31): re-pointing one file to an OVA changes that file only.
+// Re-pointing one file to an OVA changes that file only.
 {
   const { torrentMediaIdForFiles } = await import('./torrentEpisodes.js')
   const TV = 154587
@@ -278,7 +278,7 @@ assert.deepEqual(Object.keys(saves.at(-1)).sort(), [HASH, pickerAutoOpenKey('c'.
   // A pack that really is mostly the OVA collection follows its files.
   assert.equal(torrentMediaIdForFiles([{ mediaId: OVA }, { mediaId: OVA }, { mediaId: TV }], TV, OVA), OVA)
   assert.equal(torrentMediaIdForFiles([], TV, OVA), OVA)
-  // The case the app showed (2026-10-31): a staged 3-file pack has no mappings yet, so the one
+  // A staged 3-file pack has no mappings yet, so the one
   // re-pointed file is the only one. Its 2 unmapped siblings vote for the staged entry.
   const onlyRepointed = [{ fileHash: 'f1', mediaId: OVA, episode: 1, locked: true }]
   assert.equal(torrentMediaIdForFiles(onlyRepointed, TV, OVA), OVA, 'without the file count the lone mapping wins (the bug)')
