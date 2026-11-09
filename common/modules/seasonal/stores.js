@@ -15,8 +15,6 @@ export const catchUpCards = writable([])
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const missedStatus = writable('idle')
 
-/** @type {import('simple-store-svelte').Writable<string | null>} */
-export const missedError = writable(null)
 
 /** Cards airing on the selected calendar day (release order) */
 export const todayCards = writable([])
@@ -27,18 +25,12 @@ export const todayDayStart = writable(startOfLocalDay(Date.now()))
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const todayStatus = writable('idle')
 
-/** @type {import('simple-store-svelte').Writable<string | null>} */
-export const todayError = writable(null)
 
 let refreshPromise = null
 let todayPromise = null
 /** The newest Today load asked for: an older one that answers later (day arrows pressed quickly) is dropped. */
 let todayAsk = 0
 
-/** @param {any} error */
-function formatListError (error) {
-  return error?.message || (typeof error === 'string' ? error : null) || String(error)
-}
 
 /**
  * Refresh seasonal home sections. Concurrent callers share one in-flight request.
@@ -50,7 +42,6 @@ export async function refreshMissedCards ({ force = false, quiet = false } = {})
 
   if (!quiet) {
     missedStatus.value = 'loading'
-    missedError.value = null
   }
 
   refreshPromise = (async () => {
@@ -59,7 +50,6 @@ export async function refreshMissedCards ({ force = false, quiet = false } = {})
       airingCards.value = airing
       catchUpCards.value = catchUp
       missedStatus.value = 'ready'
-      missedError.value = null
       armAirTimer()
       scheduleLocalDiskScan([...airing, ...catchUp, ...(todayCards.value || [])])
       startLocalDiskWatch().catch(() => {})
@@ -69,7 +59,6 @@ export async function refreshMissedCards ({ force = false, quiet = false } = {})
       debug('Failed to refresh seasonal home', error)
       // Cards already on screen stay: a failed re-read is no reason to empty the page.
       if (quiet || airingCards.value.length || catchUpCards.value.length) return { airing: airingCards.value, catchUp: catchUpCards.value }
-      missedError.value = formatListError(error)
       missedStatus.value = 'error'
       return { airing: [], catchUp: [] }
     } finally {
@@ -91,7 +80,6 @@ export async function refreshTodayCards ({ force = false, dayAnchor, quiet = fal
   todayDayStart.value = start
   if (!quiet) {
     todayStatus.value = 'loading'
-    todayError.value = null
   }
 
   const mine = todayPromise = (async () => {
@@ -100,7 +88,6 @@ export async function refreshTodayCards ({ force = false, dayAnchor, quiet = fal
       if (ask !== todayAsk) return cards
       todayCards.value = cards
       todayStatus.value = 'ready'
-      todayError.value = null
       armAirTimer()
       scheduleLocalDiskScan([...(airingCards.value || []), ...(catchUpCards.value || []), ...cards])
       startLocalDiskWatch().catch(() => {})
@@ -109,7 +96,6 @@ export async function refreshTodayCards ({ force = false, dayAnchor, quiet = fal
     } catch (error) {
       debug('Failed to refresh today cards', error)
       if (ask !== todayAsk || quiet) return todayCards.value
-      todayError.value = formatListError(error)
       todayStatus.value = 'error'
       todayCards.value = []
       return []

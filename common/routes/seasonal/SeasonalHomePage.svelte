@@ -3,6 +3,7 @@
   import { RefreshCw, ChevronLeft, ChevronRight, Download } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { status } from '@/modules/networking.js'
+  import { modal } from '@/modules/navigation.js'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from './components/MissedPosterGrid.svelte'
@@ -13,13 +14,11 @@
     airingCards,
     catchUpCards,
     missedStatus,
-    missedError,
     refreshMissedCards,
     keepSeasonalHomeCurrent,
     todayCards,
     todayDayStart,
     todayStatus,
-    todayError,
     refreshTodayCards,
     shiftTodayDay,
     goToToday,
@@ -74,7 +73,7 @@
   $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
   $: loadingEmpty = ($missedStatus === 'loading' || $todayStatus === 'loading') && empty
   $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
-  $: listErrorMessage = $missedError || $todayError
+
   $: dayLabel = formatDayLabel($todayDayStart)
   $: isToday = startOfDayMs($todayDayStart) === startOfDayMs(Date.now())
   $: autoOn = !!$seasonalSettings?.autoGrab
@@ -158,16 +157,15 @@
   <div class="px-20 pb-100">
     {#if !Helper.isAuthorized()}
       <div class="text-muted py-40 text-center">
-        Sign in with AniList or MyAnimeList to see your seasonal list.
+        <div class="mb-15">Sign in with AniList or MyAnimeList to see your seasonal list.</div>
+        <button type="button" class="btn btn-primary" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
       </div>
     {:else if loadingEmpty}
       <div class="text-muted py-40 text-center">Loading your list…</div>
     {:else if listLoadError}
       <div class="list-error py-40 text-center px-10">
         <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load your anime list</div>
-        <div class="text-muted font-size-14 mb-15">
-          {listErrorMessage || ''}
-        </div>
+        <div class="text-muted font-size-14 mb-15">Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
         <button
           type="button"
           class="btn btn-primary"

@@ -15,8 +15,6 @@ export const weekStart = writable(startOfWeekMonday(Date.now()))
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const weekStatus = writable('idle')
 
-/** @type {import('simple-store-svelte').Writable<string | null>} */
-export const weekError = writable(null)
 
 /**
  * Global schedule list filter: show = my list, hide = exclude my list, all = everything.
@@ -38,7 +36,6 @@ export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode
   const start = startOfWeekMonday(anchor)
   weekStart.value = start
   weekStatus.value = 'loading'
-  weekError.value = null
 
   weekPromise = (async () => {
     try {
@@ -54,7 +51,6 @@ export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode
       return result
     } catch (error) {
       debug('Failed to refresh week schedule', error)
-      weekError.value = error?.message || String(error)
       weekStatus.value = 'error'
       weekColumns.value = []
       return null
