@@ -3,14 +3,12 @@
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
   import {
     overridesPanelOpen,
-    overridesFocusId,
-    overridesFocusEpisode
+    overridesFocusId
   } from '@/modules/seasonal/overridesPanel.js'
 
   function close () {
     overridesPanelOpen.value = false
     overridesFocusId.value = null
-    overridesFocusEpisode.value = null
   }
 </script>
 

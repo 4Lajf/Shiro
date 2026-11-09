@@ -362,19 +362,6 @@
           </button>
         </div>
 
-        <!-- Stated plainly rather than hidden behind the tooltip: this is the reason every episode below came from the same group. -->
-        {#if groupPref}
-          <div class='group-pref d-flex align-items-center flex-wrap' use:hoverTip={groupLineTip}>
-            <span class='text-muted'>Downloads from</span>
-            <strong class='group-pref-name'>{groupPref.group}</strong>
-            {#if groupPref.source === 'learned'}
-              <button type='button' class='btn btn-sm bg-dark-very-light d-flex align-items-center group-pref-reset' on:click={resetGroupPreference}>
-                <RotateCcw size='1.3rem' />
-                <span>Reset</span>
-              </button>
-            {/if}
-          </div>
-        {/if}
         {/if}
 
         {#if synopsis}
@@ -385,9 +372,22 @@
       {#if !unlinkedNote}
       <div class='episodes flex-1 min-h-0 d-flex flex-column'>
         <div class='episodes-head flex-shrink-0'>
-          <div class='d-flex align-items-baseline'>
+          <div class='d-flex align-items-center'>
             <h4 class='m-0 font-weight-semi-bold font-size-16 text-white'>Episodes</h4>
             <span class='ep-count text-muted'>{card.watched || 0} / {totalLabel} watched</span>
+            <!-- The group every episode here comes from, on the header's free end instead of a line of its own (owner 2026-11-09:
+                 "Downloads from ASW" is kinda wasting space). -->
+            {#if groupPref}
+              <span class='group-pref d-flex align-items-center ml-auto' use:hoverTip={groupLineTip}>
+                <span class='text-muted'>From</span>
+                <strong class='group-pref-name text-truncate'>{groupPref.group}</strong>
+                {#if groupPref.source === 'learned'}
+                  <button type='button' class='btn btn-square btn-link text-muted d-flex align-items-center justify-content-center group-pref-reset' title='Reset' aria-label='Forget this group' on:click={resetGroupPreference}>
+                    <RotateCcw size='1.3rem' />
+                  </button>
+                {/if}
+              </span>
+            {/if}
           </div>
         </div>
         <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto'>
@@ -541,17 +541,21 @@
     opacity: 0.4;
   }
   .group-pref {
-    gap: 0.6rem;
-    margin-bottom: 1rem;
+    gap: 0.4rem;
+    min-width: 0;
+    padding-left: 1rem;
     font-size: 1.25rem;
   }
   .group-pref-name {
     color: #fff;
     font-weight: 600;
+    max-width: 14rem;
   }
   .group-pref-reset {
-    gap: 0.35rem;
-    font-size: 1.15rem;
+    width: 2.4rem;
+    height: 2.4rem;
+    min-height: 2.4rem;
+    padding: 0;
   }
   .synopsis {
     font-size: 1.25rem;

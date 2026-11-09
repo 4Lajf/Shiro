@@ -89,7 +89,30 @@
 </script>
 
 <script>
+  import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { COMMON } from '@/modules/bridge.js'
+
   $search.load = (_, __, variables) => SectionsManager.wrapResponse(fetchAllScheduleEntries(variables), 150)
 </script>
 
-<SearchPage key={key} search={search}/>
+<div class='schedule-page position-relative w-full h-full'>
+  <SearchPage key={key} search={search}/>
+  {#if Object.keys($scheduleCredited).length}
+    <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners here). -->
+    <div class='schedule-credit text-muted font-size-12'>
+      Some delay dates from <button type='button' class='btn btn-link p-0 font-size-12 align-baseline' on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .schedule-credit {
+    position: absolute;
+    right: 2rem;
+    bottom: 1rem;
+    z-index: 5;
+    padding: 0.3rem 0.8rem;
+    border-radius: 0.4rem;
+    background: var(--dark-color, #17191c);
+  }
+</style>

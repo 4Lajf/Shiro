@@ -188,14 +188,16 @@ export function modalPackSpan (row, media = {}) {
 }
 
 /**
- * The release's own listing page, for "Open listing page". Any http(s) page the
- * row carries, most informative first: AnimeTosho (it lists the mirrors), then the nyaa
- * listing, then the feed's guid when that is a page.
+ * The release's own listing page, for "Open listing page": Nyaa's page first (from the row's Nyaa links, or its Nyaa download
+ * link), then the other pages it carries. Anime Tosho's page is last: the server gave older releases an id from Anime Tosho's
+ * old database copy, which opens a different release on the live site (owner 2026-11-09: a PMR Frieren row opened ToonsHub's
+ * 100 Girlfriends S03E09).
  * @param {any} row
  * @returns {string}
  */
 export function releasePageUrl (row) {
-  for (const url of [row?.toshoUrl, row?.pageUrl, row?.nyaaUrl, row?.sourceNyaaUrl, row?.guid]) {
+  const nyaaView = /^https?:\/\/(?:www\.)?nyaa\.si\/download\/(\d+)(?:\.torrent)?$/i.exec(String(row?.link || ''))
+  for (const url of [row?.nyaaUrl, row?.sourceNyaaUrl, nyaaView ? `https://nyaa.si/view/${nyaaView[1]}` : '', row?.pageUrl, row?.toshoUrl, row?.guid]) {
     if (/^https?:\/\//i.test(String(url || ''))) return String(url)
   }
   return ''

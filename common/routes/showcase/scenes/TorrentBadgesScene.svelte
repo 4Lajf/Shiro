@@ -103,7 +103,7 @@
     { group: 'trust', heading: 'A group you trust', chips: 'green check (hover: A group you trust)', result: row('[ASW] Showcase Anime - 03 [1080p HEVC x265 10Bit][AAC]', 'ASW', { trusted: true, trustedBy: 'group', seeders: 97, nyaaUrl }) },
     { group: 'trust', heading: 'Private tracker only', chips: 'the tracker domain, unknown seeders; no click, no menu', reason: { badge: 'bakabt.me', cls: 'chip-neutral' }, result: row('[Kametsu] Showcase Anime - 03 (BD 1080p Hi10 FLAC) [5E6F7A8B].mkv', 'Kametsu', { link: '', seeders: null, privateTracker: 'bakabt.me', host: 'bakabt.me' }) },
     // Quality terms
-    { group: 'terms', heading: 'Web release', chips: 'resolution, source, service, codec, audio, language — in that order', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Erai-raws', { seeders: 99, nyaaUrl }) },
+    { group: 'terms', heading: 'Web release', chips: 'resolution, source, codec, audio, language, service — in that order', result: row('[Erai-raws] Showcase Anime - 03 [1080p CR WEB-DL AVC AAC][MultiSub]', 'Erai-raws', { seeders: 99, nyaaUrl }) },
     { group: 'terms', heading: 'Blu-ray encode', chips: 'BD, 10bit, HEVC, FLAC, dual audio', result: row('[Okay-Subs] Showcase Anime - 03 (BD 1080p HEVC 10bit FLAC) [Dual Audio]', 'Okay-Subs', { seeders: 33, nyaaUrl }) },
     { group: 'terms', heading: 'Remux, surround audio', chips: 'Remux, TrueHD 5.1, DTS-HD MA', result: row('[Beatrice-Raws] Showcase Anime 03 [BDRemux 1080p AVC TrueHD 5.1 DTS-HD MA]', 'Beatrice-Raws', { seeders: 9, nyaaUrl }) },
     { group: 'terms', heading: '4K stream', chips: '2160p, HDR, AV1, E-AC-3', result: row('[Doomdos] Showcase Anime - 03 [2160p NF WEB-DL AV1 HDR E-AC-3]', 'Doomdos', { seeders: 7, nyaaUrl }) },

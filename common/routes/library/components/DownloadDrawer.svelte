@@ -8,7 +8,6 @@
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
   import { page } from '@/modules/navigation.js'
-  import { cache, caches } from '@/modules/cache.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
   import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
@@ -21,8 +20,9 @@
   let searchText = ''
   let open = false
   let pinnedClosed = false
-  // On the Library page the drawer is always docked; its open/collapsed state is kept per user (GENERAL cache).
-  let libraryOpen = cache.getEntry(caches.GENERAL, 'downloadDrawerLibraryOpen') ?? true
+  // On the Library page the drawer is always docked, and it starts folded each time the app opens (owner 2026-11-09: "Start library
+  // tab with downloading tab folded").
+  let libraryOpen = false
   let showAdvanced = false
   let scanning = false
   let scanErrors = []
@@ -89,7 +89,6 @@
   function toggleOpen () {
     if (onLibrary) {
       libraryOpen = !libraryOpen
-      cache.setEntry(caches.GENERAL, 'downloadDrawerLibraryOpen', libraryOpen)
       return
     }
     open = !open
@@ -211,16 +210,16 @@
           <div class='torrent-list'>
             {#if foundResults}
               {#if hasLoaded && (!searchText?.length || filteredLoaded)}
-                <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {containerEl} {showAdvanced} />
+                <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {showAdvanced} />
               {/if}
               {#each filteredStaging as torrent (torrent.infoHash)}
-                <TorrentCard data={torrent} {disableRescan} {containerEl} {showAdvanced} />
+                <TorrentCard data={torrent} {disableRescan} {showAdvanced} />
               {/each}
               {#each filteredSeeding as torrent (torrent.infoHash)}
-                <TorrentCard data={torrent} {disableRescan} {containerEl} {showAdvanced} />
+                <TorrentCard data={torrent} {disableRescan} {showAdvanced} />
               {/each}
               {#each filteredCompleted as torrent (torrent.infoHash)}
-                <TorrentCard data={torrent} completed={true} {disableRescan} {containerEl} {showAdvanced} />
+                <TorrentCard data={torrent} completed={true} {disableRescan} {showAdvanced} />
               {/each}
             {:else}
               <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />

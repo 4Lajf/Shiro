@@ -129,12 +129,9 @@
     return outcomeLabel(t)
   }
 
-  function openOverrides (anilistId, episode = null) {
+  function openOverrides (anilistId) {
     if (anilistId == null) return
-    openOverridesPanel({
-      anilistId: Number(anilistId),
-      seasonEpisode: Number(episode) > 0 ? Number(episode) : null
-    })
+    openOverridesPanel({ anilistId: Number(anilistId) })
   }
 </script>
 
@@ -223,7 +220,7 @@
                     <li>{step}</li>
                   {/each}
                 </ol>
-                <button type="button" class="guide-btn" on:click={() => openOverrides(t.anilistId, t.episode)}>
+                <button type="button" class="guide-btn" on:click={() => openOverrides(t.anilistId)}>
                   Fix the search for this show…
                 </button>
               </div>

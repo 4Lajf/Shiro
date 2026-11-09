@@ -507,7 +507,8 @@
                   </ol>
                 {/if}
               {:else}
-                {#if grabEvent.group}
+                <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
+                {#if grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)}
                   <div class="grab-hover-meta text-muted">{grabEvent.group}</div>
                 {/if}
               {/if}

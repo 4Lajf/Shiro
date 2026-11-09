@@ -1,14 +1,13 @@
 <script>
-  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine, Play } from 'lucide-svelte'
+  import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine, Play, Pause } from 'lucide-svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority, dropEpisode, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
-  import { episodeRowsForCard, episodeListSummary, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
+  import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { mediaCache } from '@/modules/cache.js'
-  import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -20,7 +19,6 @@
   export let current = false
   export let completed = false
   export let disableRescan = false
-  export let containerEl
   /** Show seeders / ratio / up speed / etc. */
   export let showAdvanced = false
 
@@ -83,7 +81,6 @@
     untrack(infoHash, { destroyStore: true })
   }
 
-  let viewOptions = false
   let menuOpen = false
   let menuX = 0
   let menuY = 0
@@ -127,16 +124,25 @@
     setPressed(true)
   }
 
-  /** Left-click: pause active torrents, resume completed ones. */
+  /** Left-click unfolds the episodes (owner 2026-11-09: "Make clicking not pause but unfold the torrent"); pausing has its own button. */
   function handleClick () {
-    if (!infoHash || menuOpen) return
+    if (!infoHash || menuOpen || !hasEpisodeList) return
+    episodesOpen = !episodesOpen
+  }
+
+  /** The row's pause / resume button: an active download pauses, a paused or finished one starts again. */
+  function togglePaused () {
+    if (!infoHash) return
     setPressed(true)
-    // Let the press animation paint before pause/resume remounts the row.
-    const run = () => {
-      if (completed) resumeTorrent()
-      else pauseTorrent()
-    }
-    requestAnimationFrame(() => setTimeout(run, 90))
+    // Let the press paint before the row moves lists.
+    requestAnimationFrame(() => setTimeout(() => (completed ? resumeTorrent() : pauseTorrent()), 90))
+  }
+
+  /** The ⋮ button opens the same menu as a right-click, under the button. @param {MouseEvent} e */
+  function openMenuFromButton (e) {
+    if (!infoHash) return
+    const rect = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect()
+    placeMenu(rect.left, rect.bottom + 4)
   }
 
   onDestroy(() => clearTimeout(pressTimer))
@@ -174,7 +180,6 @@
     menuY = clientY
     menuStack = [{ label: 'Options', items: menuItems }]
     menuOpen = true
-    viewOptions = false
     await tick()
     ensureBody(menuLayerEl)
     clampMenu(clientX, clientY)
@@ -294,10 +299,16 @@
    * do not vanish the moment the download finishes (`episodeRowsForCard`).
    */
   $: remembered = liveRows.length ? null : episodeRowMemory.recall(data.infoHash)
-  $: finished = !!(completed && !data.incomplete && !data.missing_pieces && (data.progress ?? 0) >= 1)
+  // Every piece is here, seeding or completed: its episodes are done, not "0%" from the last report while it was downloading.
+  $: finished = !!(!data.incomplete && !data.missing_pieces && (data.progress ?? 0) >= 1)
+  /**
+   * The episode the row holds, for its badge when the mapping names none: one wanted episode gives its number, several their range
+   * (owner 2026-11-09: "show episode number instead of batch icon").
+   */
+  $: rowEpisodes = episodeRows.filter((row) => row.wanted && isEpisodeNumber(row.episode)).map((row) => Number(row.episode)).sort((a, b) => a - b)
+  $: rowEpisodeLabel = !rowEpisodes.length ? '' : rowEpisodes.length === 1 ? String(rowEpisodes[0]) : `${rowEpisodes[0]} ~ ${rowEpisodes[rowEpisodes.length - 1]}`
   $: episodeRows = episodeRowsForCard({ liveRows, remembered, mappingFiles: resolved?.files, finished })
   $: wantedRows = episodeRows.filter((row) => row.wanted)
-  $: summary = episodeListSummary(episodeRows, { completed, finished })
   $: wholePackFallback = !!(data.wholePackFallback || (!liveRows.length && remembered?.wholePackFallback))
   /**
    * Every download lists its episodes, a single file too: the row is where "Wrong episode?"
@@ -412,11 +423,11 @@
   tabindex='0'
   class='torrent-card'
   class:pressed={pressed}
-  class:not-reactive={viewOptions || menuOpen}
+  class:not-reactive={menuOpen}
   class:current={current}
   class:option={!!infoHash}
-  class:pointer={!!infoHash}
-  aria-label={completed ? 'Resume torrent' : 'Pause torrent'}
+  class:pointer={!!infoHash && hasEpisodeList}
+  aria-expanded={hasEpisodeList ? episodesOpen : undefined}
   use:click={handleClick}
   on:pointerdown={onPointerDown}
   on:contextmenu={openMenu}
@@ -446,6 +457,8 @@
         <span class='ep-badge'><Clapperboard size='1.3rem' /><span>{episodeRange || episode}</span></span>
       {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
         <span class='ep-badge'><Projector size='1.3rem' /></span>
+      {:else if rowEpisodeLabel}
+        <span class='ep-badge'><Clapperboard size='1.3rem' /><span>{rowEpisodeLabel}</span></span>
       {:else}
         <span class='ep-badge'><Database size='1.3rem' /></span>
       {/if}
@@ -470,13 +483,16 @@
     <span class='row-stat status'>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
-    <!-- Only keeps a click or Enter on the ⋮ menu from also opening the row. -->
+    <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
     <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown|stopPropagation>
-      <NestedDropdown title='Options' direction='left' alignStart={true} panelWidth={22} panelHeightPadding={6} {containerEl} bind:isOpen={viewOptions} items={menuItems}>
-        <span class='menu-btn' title='Options'>
-          <EllipsisVertical size='1.6rem' />
-        </span>
-      </NestedDropdown>
+      {#if canPause || canResume}
+        <button type='button' class='menu-btn' title={canPause ? 'Pause' : isPausedState ? 'Resume' : 'Start seeding'} aria-label={canPause ? 'Pause' : 'Resume'} on:click={togglePaused}>
+          <svelte:component this={canPause ? Pause : Play} size='1.5rem' />
+        </button>
+      {/if}
+      <button type='button' class='menu-btn' title='More' aria-label='More' on:click={openMenuFromButton}>
+        <EllipsisVertical size='1.6rem' />
+      </button>
     </div>
   </div>
 
@@ -504,12 +520,6 @@
 
   {#if hasEpisodeList && episodesOpen}
     <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
-      <div class='episode-summary'>
-        <span>{summary.head}</span>
-        {#if summary.skipped}
-          <span class='text-muted'>{summary.skipped}</span>
-        {/if}
-      </div>
       <ul class='episode-list'>
         {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
           <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
@@ -572,9 +582,9 @@
   {#if showAdvanced}
     <div class='row-advanced'>
       <span><span class='adv-label'>Size</span> {sizeLabel}</span>
-      <span><span class='adv-label'>Ratio</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label'> {ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
+      <span><span class='adv-label'>Ratio</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label adv-after'>{ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
       <span><span class='adv-label'>Up</span> {upLabel}</span>
-      <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label'> ({data.totalSeeders || 0})</span>{/if}</span>
+      <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label adv-after'>of {data.totalSeeders || 0}</span>{/if}</span>
     </div>
   {/if}
 </div>
@@ -755,9 +765,15 @@
     text-align: right;
   }
   .menu-slot {
+    display: flex;
+    gap: 0.2rem;
     flex-shrink: 0;
   }
   .menu-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
     display: grid;
     place-items: center;
     width: 2.6rem;
@@ -775,12 +791,6 @@
     gap: 0.35rem;
     padding: 0 0 0.7rem 2.8rem;
   }
-  .episode-summary {
-    display: flex;
-    gap: 0.6rem;
-    font-size: 1.15rem;
-    color: rgba(255, 255, 255, 0.7);
-  }
   .row-advanced {
     display: flex;
     flex-wrap: wrap;
@@ -792,6 +802,9 @@
   }
   .adv-label {
     color: rgba(255, 255, 255, 0.4);
+  }
+  .adv-after {
+    margin-left: 0.4rem;
   }
   .episode-warning {
     margin: 0;

@@ -1363,7 +1363,6 @@
     }
   }
 
-  const menubarOffset = 0
 
   let completed = false
   function checkCompletion () {
@@ -1579,7 +1578,6 @@
   <video
     crossorigin='anonymous'
     class='position-absolute h-full w-full'
-    style={`margin-top: ${menubarOffset}px`}
     preload='auto'
     {src}
     bind:videoHeight

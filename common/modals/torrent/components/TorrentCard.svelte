@@ -828,9 +828,9 @@
           {:else if result.source?.managed}
             <div class='d-flex mr-10' title={result.source.name}><HardDrive size='2.5rem'/></div>
           {/if}
-          <!-- One button for the release's other download places (owner 2026-11-01: "LINKS" / "FIND LINKS" read as two
-               features). It always opens the dialog; the dialog looks the release up when nothing is known yet. -->
-          {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
+          <!-- The button only when the row has mirrors (owner 2026-11-09: "Display only Mirrors button when there are mirrors");
+               the right-click menu's Mirrors… still looks a release up. -->
+          {#if openMirrors && result.mirrors?.some((m) => /^https?:\/\//i.test(String(m?.url || '')))}
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'

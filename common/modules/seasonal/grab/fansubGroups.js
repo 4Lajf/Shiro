@@ -7,7 +7,7 @@
  * Regenerate with:
  *   node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/scrape-fansubdb.mjs
  *
- * Owner rule (C2): green only ("released at least 1 episode"), no simulcasts, nothing crossed
+ * Owner's rule: green only ("released at least 1 episode"), no simulcasts, nothing crossed
  * out. A group struck through ("dropped after releasing something") is dropped for that show
  * unless every group for the show is struck, and placeholder names (Anonymous, Unknown, N/A)
  * are not groups.

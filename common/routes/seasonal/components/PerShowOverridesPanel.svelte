@@ -6,8 +6,7 @@
   import { seasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import {
     overridesPanelOpen,
-    overridesFocusId,
-    overridesFocusEpisode
+    overridesFocusId
   } from '@/modules/seasonal/overridesPanel.js'
   import { pickEpisodeRules } from '@/modules/seasonal/grab/rankPrefs.js'
   import { toast } from 'svelte-sonner'
@@ -76,7 +75,6 @@
     } else {
       overridesPanelOpen.value = false
       overridesFocusId.value = null
-      overridesFocusEpisode.value = null
     }
     editingId = null
     view = 'list'
@@ -127,7 +125,6 @@
   function cancelEdit () {
     editingId = null
     overridesFocusId.value = null
-    overridesFocusEpisode.value = null
     view = 'list'
   }
 
@@ -185,7 +182,6 @@
     toast.success(savedName === '–' ? 'Saved search fix' : `Saved search fix for ${savedName}`)
     editingId = null
     overridesFocusId.value = null
-    overridesFocusEpisode.value = null
     view = 'list'
   }
 

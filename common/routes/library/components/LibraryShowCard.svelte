@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte'
   import { Play, Trash2, FolderOpen } from 'lucide-svelte'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
@@ -49,9 +50,19 @@
   $: menuCard = media && !media.unlinked ? showCardFromMedia(media, { progress: card?.watched, aired: card?.aired || null }) : null
   $: hasFiles = (card?.files || []).some(f => f?.path) || !!(card?.torrentEpisodes || []).length || !!(card?.torrentHashes || []).length
 
-  function openMenu (e) {
+  // The menu is built on the first right-click, not with the row: a Completed tab of 568 rows carried 568 menus, each listening to
+  // the window and the settings (the Library took 7 s to switch tabs, owner 2026-11-09).
+  let menuMounted = false
+  async function openMenu (e) {
     if (!menuCard) return
-    showMenu?.open(e)
+    e.preventDefault()
+    e.stopPropagation()
+    const at = { clientX: e.clientX, clientY: e.clientY }
+    if (!menuMounted) {
+      menuMounted = true
+      await tick()
+    }
+    showMenu?.open(at)
     onContextMenu(e)
   }
 
@@ -109,7 +120,7 @@
   on:keydown={onKeydown}
   use:hoverTip={groupTip}
 >
-  {#if menuCard}
+  {#if menuCard && menuMounted}
     <ShowContextMenu bind:this={showMenu} card={menuCard}>
       <svelte:fragment slot='extra'>
         {#if hasDownloads}

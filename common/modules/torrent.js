@@ -78,6 +78,9 @@ function rotateSeasonalProofSession () {
 export const loadingSession = writable(true)
 export const loadedTorrent = writable({})
 export const stagingTorrents = writable([])
+/** Torrents resumed here and not yet listed again by the worker: hash -> when (`stage`, `onStats`). */
+const resumedAt = new Map()
+const RESUME_GRACE_MS = 20_000
 export const seedingTorrents = writable([])
 export const completedTorrents = writable([])
 
@@ -203,7 +206,13 @@ connectTorrentPort().then(() => {
       }
     }
     loadedTorrent.update(() => ({ ...detail.current }))
-    stagingTorrents.update(() => Array.from(new Map(detail.staging.map(torrent => [torrent.infoHash, torrent])).values()))
+    // A torrent resumed here moves to the downloading list at once; the worker lists it only once it has loaded it again. Until
+    // then (at most RESUME_GRACE_MS) the card stays, instead of vanishing from the Library for a few seconds (owner 2026-11-09).
+    const reported = new Set([...(detail.staging || []), ...(detail.seeding || [])].map((torrent) => torrent?.infoHash))
+    const now = Date.now()
+    for (const [hash, at] of resumedAt) if (reported.has(hash) || now - at > RESUME_GRACE_MS) resumedAt.delete(hash)
+    const waiting = stagingTorrents.value.filter((torrent) => resumedAt.has(torrent.infoHash) && !reported.has(torrent.infoHash))
+    stagingTorrents.update(() => Array.from(new Map([...detail.staging, ...waiting].map(torrent => [torrent.infoHash, torrent])).values()))
     seedingTorrents.update(() => Array.from(new Map(detail.seeding.map(torrent => [torrent.infoHash, torrent])).values()))
   })
 
@@ -370,6 +379,7 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     if (hash) {
       const existingTorrent = seedingTorrents.value.find(torrent => torrent.infoHash === hash) || completedTorrents.value.find(torrent => torrent.infoHash === hash)
       if (existingTorrent) {
+        resumedAt.set(hash, Date.now())
         stagingTorrents.update(list => [...list, existingTorrent])
         seedingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
         completedTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))

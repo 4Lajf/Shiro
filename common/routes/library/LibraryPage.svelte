@@ -1,5 +1,5 @@
 <script context='module'>
-  import { onMount } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
   import { toast } from 'svelte-sonner'
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { matchPhrase } from '@/modules/util.js'
@@ -118,8 +118,29 @@
   }
 
   $: activeMedia = mediaForLibraryTab(activeStatus, lists)
-  // Re-derive cards whenever the disk map or any torrent list changes, not just when the active tab/lists change.
-  $: cards = buildCards(activeMedia, $libraryDiskMap, $loadedTorrent, $stagingTorrents, $seedingTorrents, $completedTorrents)
+  // Which torrents the client has, not their progress: the torrent lists are rewritten every second with fresh speeds, and
+  // rebuilding every row on each one froze the page for 1.7 s (owner 2026-11-09: "Switching views in library takes a long time").
+  $: torrentSet = [$loadedTorrent?.infoHash || '', ...[$stagingTorrents, $seedingTorrents, $completedTorrents].map((list) => (list || []).map((t) => t?.infoHash).join(','))].join('|')
+  // Re-derive cards whenever the disk map or the set of torrents changes, not just when the active tab/lists change.
+  $: cards = buildCards(activeMedia, $libraryDiskMap, torrentSet)
+
+  // Long tabs are drawn in batches, the first rows at once: drawing all 568 rows of Completed took 7 s before anything showed.
+  const FIRST_ROWS = 60
+  const MORE_ROWS = 120
+  let renderLimit = FIRST_ROWS
+  let growFrame = 0
+  $: resetRenderLimit(activeStatus, searchText)
+  function resetRenderLimit () {
+    renderLimit = FIRST_ROWS
+    cancelAnimationFrame(growFrame)
+    growFrame = requestAnimationFrame(grow)
+  }
+  function grow () {
+    if (renderLimit >= filteredCards.length) return
+    renderLimit += MORE_ROWS
+    growFrame = requestAnimationFrame(grow)
+  }
+  onDestroy(() => cancelAnimationFrame(growFrame))
 
   function cardMatches (card, search) {
     if (!search?.length) return true
@@ -423,7 +444,7 @@
                     </div>
                   {/each}
                 </div>
-                {#each filteredCards as card (card.media.id)}
+                {#each filteredCards.slice(0, renderLimit) as card (card.media.id)}
                   <LibraryShowCard
                     {card}
                     selected={card.media.id === selectedMediaId}

@@ -12,6 +12,9 @@
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   import { CalendarDays, Tv, Clock, ThumbsUp, ThumbsDown } from 'lucide-svelte'
+  import { animeSchedule } from '@/modules/anime/animeschedule.js'
+  import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
+  import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -58,15 +61,29 @@
   $: airingDate = (_variables?.scheduleList && _airingAt?.time instanceof Date) ? _airingAt.time : null
   $: airingWeekday = formatAiringWeekday(airingDate)
   $: airingClock = formatAiringClock(airingDate)
+  // The Schedule shows the same delay banner as the Seasonal posters (owner 2026-11-09: "Display delays in schedule too"), from the
+  // sources that cost one request for the whole page: AniList's air times, the dub schedule and AnimeSchedule.net's delay list. Not
+  // Syoboi or the release history, which are read per show (Syoboi blocks an address that asks too often).
+  let delayNotice = null
+  let delayUnsubs = []
+  function refreshDelay () {
+    if (!_variables?.scheduleList || !media?.id || media.status !== 'RELEASING') { delayNotice = null; return }
+    delayNotice = resolveDelayNotice(media.id, _airingAt?.episode, _airingAt, { dub: !!_variables?.hideSubs, media })
+  }
   onMount(() => {
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
     if (_airingAt) {
-      airingInterval = setInterval(() => airingInfo = getAiringInfo(_airingAt), 60_000)
+      airingInterval = setInterval(() => { airingInfo = getAiringInfo(_airingAt); refreshDelay() }, 60_000)
       airingInterval.unref?.()
+    }
+    if (_variables?.scheduleList) {
+      requestScheduleDelays()
+      delayUnsubs = [scheduleDelaysByMedia, animeSchedule.dubAiring, animeSchedule.subAiring].map((store) => store?.subscribe?.(() => refreshDelay())).filter(Boolean)
     }
   })
   onDestroy(() => {
     clearTimeout(airingInterval)
+    for (const unsub of delayUnsubs) unsub()
   })
 </script>
 
@@ -81,6 +98,9 @@
     <div use:trackWidth class='d-inline-block position-relative mb-5'>
       <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/out for/i)}>AIRING</span>
       <SmartImage class='d-inline-block cover-img cover-ratio w-full h-full rounded' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
+      {#if delayNotice}
+        <div class='delay-banner'>{delayNotice.label}</div>
+      {/if}
       {#if !_variables?.scheduleList}
         <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
       {/if}
@@ -134,6 +154,24 @@
     25%  { box-shadow: 0 0 0 .7rem var(--dark-color); opacity: 0.6; }
     40% { box-shadow: 0 0 0 0 var(--dark-color); opacity: 0.4; }
     100% { box-shadow: 0 0 0 0 var(--dark-color); opacity: 0; }
+  }
+  /* The Seasonal poster's delay banner (MissedPosterCard .delay-banner). */
+  .delay-banner {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 6;
+    padding: 0.35rem 0.45rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+    color: rgba(255, 255, 255, 0.96);
+    background: color-mix(in srgb, #c9a227 72%, rgba(0, 0, 0, 0.55));
+    border-radius: 0.4rem 0.4rem 0 0;
+    pointer-events: none;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   }
   .airing-badge {
     position: absolute;

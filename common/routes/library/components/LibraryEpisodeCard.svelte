@@ -84,9 +84,9 @@
   $: progressPct = Math.min(100, Math.max(0, (Number(progress) || 0) * 100))
   $: notAired = blank || !aired
   $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Grabbing…')
-  // One quiet cue per row in the progress bar's two lanes (owner 2026-11-03: not two badges): the number turns blue when
-  // watched; the dot is filled amber when the episode is on disk and an empty ring when it is still to get.
-  $: missing = !notAired && !downloading && !watched && !onDisk
+  // Two cues, each always shown (owner 2026-11-03: not two badges; 2026-11-09: the dots came and went): the number turns blue when
+  // watched; every aired episode has a dot, filled amber when its file is on disk, an empty ring when it is not.
+  $: missing = !notAired && !downloading && !onDisk
 </script>
 
 <div
@@ -109,9 +109,9 @@
   >
     <div class='ep-num font-weight-bold'>{episode}</div>
     <div class='ep-body mw-0 flex-1'>
-      <div class='ep-title text-truncate'>
-        <!-- The number column already names the episode: a row without a title shows only its number. -->
-        {#if !blank}{title || ''}{/if}
+      <div class='ep-title text-truncate' class:ep-title-missing={!title && !notAired}>
+        <!-- A row whose title no source has yet says so (owner 2026-11-09: "Display something if episodes titles are not avaliable"). -->
+        {#if !blank}{title || (notAired ? '' : 'No title yet')}{/if}
       </div>
       {#if downloading}
         <div class='ep-progress' aria-hidden='true'>
@@ -204,6 +204,10 @@
     font-size: 1.3rem;
     font-weight: 600;
     line-height: 1.25;
+  }
+  .ep-title-missing {
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.35);
   }
   .ep-delete {
     width: 2.8rem;

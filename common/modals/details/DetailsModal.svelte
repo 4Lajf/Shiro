@@ -191,7 +191,7 @@
                 </div>
               </div>
               <div class='pl-sm-20 ml-sm-20'>
-                <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40'>{anilistClient.title(staticMedia)}</h1>
+                <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={anilistClient.title(staticMedia)?.length > 60} title={anilistClient.title(staticMedia)?.length > 60 ? anilistClient.title(staticMedia) : undefined}>{anilistClient.title(staticMedia)}</h1>
                 <div class='d-flex flex-row font-size-18 flex-wrap mt-5'>
                   {#if staticMedia.averageScore && (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers))}
                     <div class='d-flex flex-row mt-10'>
@@ -377,5 +377,18 @@
   }
   .cover {
     aspect-ratio: 7/10;
+  }
+  /* A light-novel title runs to six lines over the banner (owner 2026-11-09: "DO something with text overflow"): long ones are
+     smaller and stop at three lines; the whole title is on hover. */
+  .details-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .details-title.long-title {
+    font-size: clamp(2.2rem, 2.4vw, 3.2rem) !important;
+    line-height: 1.2;
   }
 </style>

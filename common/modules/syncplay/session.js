@@ -163,7 +163,3 @@ export function reportFile (file) {
   SYNCPLAY.setFile(file)
 }
 
-/** @deprecated alias for PlayerPage during rename */
-export const w2gEmitter = syncplayEmitter
-/** @deprecated */
-export const state = syncplayState

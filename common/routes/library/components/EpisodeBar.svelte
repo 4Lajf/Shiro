@@ -4,6 +4,8 @@
 
   // Past this many episodes a cell per episode gets too thin to read; the strip then draws merged on-disk runs.
   const SEGMENT_MAX = 52
+  /** The space between cells, as a share of one cell. */
+  const CELL_GAP = 0.12
 
   export let watched = 0
   /** Episode numbers available on disk or via torrent. */
@@ -56,11 +58,13 @@
         <div class='bar-fill bar-watched position-absolute top-0 left-0 h-full' style='width: {watchedPct}%'></div>
       </div>
       {#if segmented}
-        <div class='lane-disk d-flex w-full'>
-          {#each slots as slot (slot.episode)}
-            <div class='disk-cell flex-1' class:on-disk={slot.onDisk} class:unaired={slot.blank}></div>
+        <!-- One drawing scaled to the width, so every cell is the same width: boxes laid out in whole pixels came out a pixel
+             apart on long series (owner 2026-11-09: "In longer series the section are not equeal"). -->
+        <svg class='lane-disk lane-cells w-full' viewBox='0 0 {slots.length} 1' preserveAspectRatio='none' aria-hidden='true'>
+          {#each slots as slot, i (slot.episode)}
+            <rect x={i + CELL_GAP / 2} y='0' width={1 - CELL_GAP} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
           {/each}
-        </div>
+        </svg>
       {:else}
         <div class='lane-disk position-relative w-full overflow-hidden'>
           <div class='bar-fill disk-aired position-absolute top-0 left-0 h-full' style='width: {airedPct || 100}%'></div>
@@ -127,18 +131,26 @@
     transition: width 0.2s ease;
   }
   .bar-aired,
-  .disk-aired,
-  .disk-cell {
+  .disk-aired {
     background: rgba(255, 255, 255, 0.24);
   }
+  .lane-cells {
+    display: block;
+    background: transparent;
+  }
+  .disk-cell {
+    fill: rgba(255, 255, 255, 0.24);
+  }
   .disk-cell.unaired {
-    background: rgba(255, 255, 255, 0.07);
+    fill: rgba(255, 255, 255, 0.07);
   }
   .bar-watched {
     background: #3db4f2;
   }
-  .bar-disk,
-  .disk-cell.on-disk {
+  .bar-disk {
     background: #f2c12e;
+  }
+  .disk-cell.on-disk {
+    fill: #f2c12e;
   }
 </style>
