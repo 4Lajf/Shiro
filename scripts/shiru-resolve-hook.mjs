@@ -1,12 +1,9 @@
 /**
- * Resolve hook for shiru-node-hooks.mjs (async, loader thread) and shiru-node-hooks-sync.mjs
+ * Resolve hook for shiru-node-hooks.mjs (async, loader thread) and the index server's shiru-node-hooks-sync.mjs
  * (synchronous, in-thread). Both make the same decisions:
  *
  * `anitomyscript` -> the Node-bootstrapped vendor copy (WASM glue expects require).
  * `@/…`           -> `common/…`, the same alias Vite gives the renderer.
- *
- * The benchmark-only redirects (cross-fetch-ponyfill and networking.js stubs) moved to the
- * release index repo with the harness (scripts/harness-moved.json).
  */
 function redirect (specifier) {
   if (specifier === 'anitomyscript') {

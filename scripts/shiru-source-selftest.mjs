@@ -1,5 +1,5 @@
 // The built-in Shiru source (shiruSource.js) and the index's rows AutoGrab's served path reads (client.js: the id file, then
-// `releaseIndexSearchRows(target, { primary: true })`): the release index's rows and nothing else (port audit 6 G4: no fallback
+// `releaseIndexSearchRows(target, { primary: true })`): the release index's rows and nothing else (no fallback
 // search of the app's own), and the display helpers its rows feed.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/shiru-source-selftest.mjs
 import assert from 'node:assert/strict'
@@ -94,9 +94,8 @@ try {
     assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct')
     assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct 2025')
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], {}), '', 'no date, no hover')
-    // The hover is worded from the server's `staleReason` (index staleReasonOf), in the index's words (anime-release-index
-    // claude/stale-label-on-8d7b1be cd8530f). The 2026-11-06 stale audit found all 35 served stale rows still listed, where "Not seen
-    // since" was false; no code or raw reason is ever shown (owner 2026-11-05).
+    // The hover is worded from the server's `staleReason` (index staleReasonOf), in the index's words. An audit on 2026-11-06 found all
+    // 35 served stale rows still listed, where "Not seen since" was false; no code or raw reason is ever shown (owner 2026-11-05).
     const day = lastSeenDay('2026-10-12T04:00:00Z')
     const why = (staleReason) => possiblyInaccurateWhy(STALE_REASON, [], { ...staleRow, staleReason })
     assert.equal(why('still found, another copy was picked'), `Last picked ${day}. Still listed, but a newer check picked another copy.`)
@@ -135,7 +134,7 @@ try {
     assert.ok(rows.some((r) => r.infoHash === hex('1')), 'torrent rows unchanged')
     assert.equal(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: '' }), '', 'no key, no link')
     assert.match(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), /\/api\?t=get&id=abc123$/, 'the key is added by the fetch, never in the link')
-    // N11 (coordinator ruling 2026-11-04): the fetch and the outcome report (electron newznab.js reportNzbDownload) use the user's own
+    // Coordinator ruling 2026-11-04: the fetch and the outcome report (electron newznab.js reportNzbDownload) use the user's own
     // key; the app never calls the server's /usenet/nzb routes (the server's key is never used for users' downloads).
     const { nzbFetchAuth } = await import('../common/modules/seasonal/grab/usenetIndexers.js')
     const { readFileSync } = await import('node:fs')
@@ -270,7 +269,7 @@ try {
       // aniNZB (retired 2026-10-31) and the user's own Newznab indexers (owner 2026-11-05: "drop it").
       for (const key of ['aninzb', 'aninzbApiKey', 'indexers']) assert.equal(key in merged.usenet, false, key)
       assert.equal('indexers' in settings.value.seasonal.usenet, false, 'the saved indexers list is dropped too')
-      // The user's ameNZB key stays (owner 2026-11-03, R15): it downloads an NZB the index names.
+      // The user's ameNZB key stays (owner 2026-11-03): it downloads an NZB the index names.
       assert.equal(merged.usenet.amenzbApiKey, 'K')
       assert.deepEqual([merged.resolution, merged.usenet.enabled, merged.usenet.clientUrl], ['720', true, 'http://sab.test'])
       assert.equal('hostTimeoutMs' in settings.value.seasonal, false, 'and saved without them')

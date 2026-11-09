@@ -1,4 +1,4 @@
-// The index server's POST /rank as the app asks it (port audit G1/G2): the client's status mapping (it never rejects), and the
+// The index server's POST /rank as the app asks it: the client's status mapping (it never rejects), and the
 // preferences built from the app's settings (rankPrefs.js), each of which the server's own `checkPrefs` accepts.
 // The server's checker is imported from the index checkout (index master src/live/prefs.mjs, no imports of its own) when that file
 // is on this machine; elsewhere the test uses the key list copied below from it (master e2e96e4) and says so.
@@ -123,7 +123,7 @@ const check = (prefs) => {
   assert.deepEqual(await client(reply(404, { error: 'no grab target' })).rank(T), { status: 'none' })
   assert.deepEqual(await client(reply(503, { error: 'refused' }, { 'retry-after': '3600' })).rank(T), { status: 'refused', retryAfterSeconds: 3600 })
   assert.deepEqual(await client(reply(503, { error: 'refused' })).rank(T), { status: 'refused', retryAfterSeconds: 3600 })
-  // Port audit 9 G7: the server's "served build is loading" 503 (retry-after 30) is busy, asked again after its 30 s, not refused for an hour.
+  // The server's "served build is loading" 503 (retry-after 30) is busy, asked again after its 30 s, not refused for an hour.
   assert.deepEqual(await client(reply(503, { error: 'the served build is loading', retryAfterSeconds: 30 }, { 'retry-after': '30' })).rank(T), { status: 'busy', retryAfterSeconds: 30 })
   assert.deepEqual(await client(reply(503, { error: 'the served build is loading', retryAfterSeconds: 30 })).rank(T), { status: 'busy', retryAfterSeconds: 30 }, 'the body\'s retry-after alone (a header CORS hides)')
   assert.deepEqual(await client(reply(504, { error: 'cap', retryAfterSeconds: 30 }, { 'retry-after': '30' })).rank(T), { status: 'busy', retryAfterSeconds: 30 })
@@ -145,9 +145,8 @@ const check = (prefs) => {
   assert.ok(RELEASE_INDEX_RANK_TIMEOUT_MS > 60_000, 'the client outwaits the server\'s own 60 s cap, so a slow list is the server\'s 504')
 }
 
-// 6. Title overrides reach the server (the Fix-the-search names). The app's override titles were only ever the show's own
-// (`perShow[id].titleOverrides`, read by 7204aa49's titleOverrides.js `overrideTitlesFor`, which client.js merged into the search as
-// "per-show / global override titles"): there is no global list in the settings. They go as `show.titleOverrides`, within the
+// 6. Title overrides reach the server (the Fix-the-search names). The app's override titles are only ever the show's own
+// (`perShow[id].titleOverrides`): there is no global list in the settings. They go as `show.titleOverrides`, within the
 // server's limits (src/live/prefs.mjs: at most 10, each 1-200 characters, no control characters), and the server lays them onto
 // AutoGrab's target as the app's run did (`settingsFor`, `withTitleOverrides`).
 {
