@@ -108,7 +108,7 @@
   <NavLink click={getClick(item)} page={page.TORRENT_MANAGER} text='Library' class={$$restProps.class} {drawer} {sidebar} let:hovering let:active>
     {#if downloadActive}
       <div class='d-flex align-items-center noselect-transition' class:noselect={!active}>
-        <Library class='{iconCss} fill-1 library-active' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--primary-color-light)` }' />
+        <Library class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--primary-color-light)` }' />
       </div>
     {:else}
       <Library class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
@@ -170,14 +170,6 @@
   :global(.notify) {
     will-change: drop-shadow;
     animation: purple_glow 1s ease-in-out infinite alternate, bell_shake 10s infinite;
-  }
-  :global(.library-active) {
-    will-change: drop-shadow;
-    animation: library_glow 1s ease-in-out infinite alternate;
-  }
-  @keyframes library_glow {
-    from { filter: drop-shadow(0 0 1.5rem var(--primary-color-light)); }
-    to { filter: drop-shadow(0 0 0.4rem var(--primary-color-light)); }
   }
   :global(.fill-1) {
     color: var(--fill-button-color);
