@@ -1,4 +1,4 @@
-// The extension handler's merge of results naming the same release (`dedupe`, handler.js). Found in the real app on ERASED: Anime
+// The extension handler's merge of results naming the same release (`dedupe`, extensionResults.js). Found in the real app on ERASED: Anime
 // Tosho lists an NZB beside each torrent under the same info hash, the merge keyed by hash alone, and the torrent rows came out
 // carrying the NZB URL as their link (26 of 33 rows failed to play from the modal). A torrent and an NZB are two ways to download one
 // release: two rows, each with its own link. Rows with no hash are never merged under one empty key.

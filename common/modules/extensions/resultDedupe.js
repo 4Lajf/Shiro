@@ -1,6 +1,4 @@
-/**
- * Merging the extension results that name the same release (`dedupe`, handler.js), clear of the renderer so a selftest can hold it.
- */
+/** Merging the extension results that name the same release (`dedupe`, extensionResults.js), clear of the renderer so a selftest can hold it. */
 const ACCURACY = { high: 2, medium: 1, low: 0 }
 
 /**
@@ -25,7 +23,7 @@ function isNyaaPeerSource (entry) {
 }
 
 /**
- * Same policy as cascade `mergeSeeders`: Nyaa live counts win (including 0);
+ * Same policy as the server's `mergeSeeders` (cascadeSearch.js): Nyaa live counts win (including 0);
  * `null` stays unmeasured and never invents a number via Math.max.
  * @param {Result} a
  * @param {Result} b
@@ -108,7 +106,7 @@ export function dedupeResults (entries, cleanTitle = (title) => title) {
       entry.title = cleanTitle(entry.title)
       entry.seeders = normalizePeerCount(entry.seeders)
       entry.leechers = normalizePeerCount(entry.leechers)
-      // Completed is what a source or tracker stated; unknown stays null, never an invented 0 (owner 2026-11-02).
+      // Completed is what a source or tracker stated; unknown stays null, never an invented 0 (owner).
       entry.downloads = entry.downloads == null || entry.downloads === '' || !Number.isSafeInteger(Number(entry.downloads)) || Number(entry.downloads) < 0 ? null : Number(entry.downloads)
       entry.date ||= new Date(Date.now() - 1_000).toUTCString()
       deduped[key] = entry

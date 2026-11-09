@@ -1,9 +1,9 @@
 /**
- * The built-in "Shiru" source (owner 2026-11-02: "make OUR way the default turned on thing and treat it as extension (it can be
+ * The built-in "Shiru" source (owner: "make OUR way the default turned on thing and treat it as extension (it can be
  * turned off to allow something else to take over results)"; "thing is tho we want to have it built-in").
  *
  * Its list is the hosted release index's `POST /rank` answer (rankedModal.js, read by the torrent modal) and nothing else: the app
- * searches no host itself (owner 2026-11-02 "App relies only on the index API", 2026-11-03 "Finder only in the API"). An index outage
+ * searches no host itself (owner: "App relies only on the index API", "Finder only in the API"). An index outage
  * is the server's error, shown as one, never answered by a search of the app's own. Settings → Extensions turns it off like any
  * extension (`settings.extensionsNew.shiru.enabled`; on unless turned off), and installed extensions run only while it is off
  * (sourceConflict.js).

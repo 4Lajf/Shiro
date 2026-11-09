@@ -672,7 +672,6 @@ class ExtensionManager {
     const extensionIds = Object.keys(currentExtensions || {})
     if (!extensionIds?.length || status.value === 'offline') return false
     try {
-      // Check for source repository updates
       const sourceUrls = Object.keys(repositorySources || {})
       if (sourceUrls.length) {
         debug(`Checking ${sourceUrls.length} stored source repositories for updates...`)
@@ -686,7 +685,6 @@ class ExtensionManager {
         }
       }
 
-      // Check for extension source updates
       const latestManifests = await Promise.all([...new Set(Object.values(currentExtensions).map(extension => extension?.locale || extension?.update).filter(Boolean))].map(url => getManifest(url, true)))
       const validManifests = latestManifests.filter(manifest => manifest != null && Array.isArray(manifest))
       if (validManifests.length === 0) {

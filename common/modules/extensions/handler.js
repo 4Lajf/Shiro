@@ -99,7 +99,7 @@ async function queryExtensions(type, options, queryTypes, processResults) {
   const promises = new Map()
 
   const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
-  // Never beside the built-in source (owner 2026-11-03: "don't let any other extensions run while the default one is on"), whatever
+  // Never beside the built-in source (owner: "don't let any other extensions run while the default one is on"), whatever
   // their saved switches say (sourceConflict.js).
   const allExtensionKeys = type === 'torrent' && !installedExtensionsMayRun() ? [] : Object.keys(extensionSources)
 
@@ -290,7 +290,7 @@ async function ALtoAniDBEpisode ({ media, episode }, { episodes, episodeCount, s
  **/
 export function episodeByAirDate (alDate, episodes, episode) {
   // TODO handle special cases where anilist reports that 3 episodes aired at the same time because of pre-releases
-  if (!+alDate) return episodes[Number(episode)] || episodes[1] // what the fuck, are you braindead anilist?, the source episode number to play is from an array created from AL ep count, so how come it's missing?
+  if (!+alDate) return episodes[Number(episode)] || episodes[1] // the episode number to play comes from an array built from AniList's episode count, so a missing air date is unexpected
   // 1 is key for episode 1, not index
 
   // find the closest episodes by air date, multiple episodes can have the same air date distance

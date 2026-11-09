@@ -1,5 +1,5 @@
 /**
- * The installed extensions' rows in the torrent modal, while the built-in Shiru source is off (owner 2026-11-03: "If the defualt
+ * The installed extensions' rows in the torrent modal, while the built-in Shiru source is off (owner: "If the defualt
  * extension if off than the other extensions can do whatever they want"; they never run beside it, sourceConflict.js): merged when
  * two name the same release, parsed by Anitomy for the card, and listed as they came. No Shiru ranking, section, crown or verdict:
  * the Shiru source's list is the index server's (`POST /rank`, rankedModal.js).
