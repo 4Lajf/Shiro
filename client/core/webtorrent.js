@@ -680,11 +680,14 @@ export default class TorrentClient extends WebTorrent {
     // A finished download from the shelf: its pause is in its row, and it stays in the finished list while it loads.
     const shelved = this.finished.get(infoHash)
     const paused = shelved ? !!shelved.paused : !!cache?.paused
+    // A saved download asks the release's own trackers again, beside the list from Settings. (Reading a saved entry drops its
+    // tracker list, so a restart used to leave a download with the Settings list alone.)
+    const ownTrackers = [cacheText(cache?.['announce-list'])].flat(2).filter(url => typeof url === 'string' && url)
     const added = this.add(structuredClone(cache ?? id), {
       path,
       // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
       store: UnsafeFileGuardStore,
-      announce: this.settings.trackers,
+      announce: [...(this.settings.trackers || []), ...ownTrackers],
       bitfield: cache?._bitfield,
       // Nothing downloads until `applySelection` has decided which files should.
       deselect: true,
@@ -1003,10 +1006,13 @@ export default class TorrentClient extends WebTorrent {
   async saveTorrent (torrent) {
     if (!torrent?.infoHash || torrent.destroyed || !torrent.info) return
     torrent._cachedAt ||= Date.now()
+    // The release's own trackers only. The list from Settings is added when the download is loaded, as it is then: a tracker
+    // the viewer has taken out of Settings since is not asked again.
+    const fromSettings = new Set(this.settings.trackers || [])
     await (torrent._torrentCache || this.torrentCache).set(torrent.infoHash, {
       info: torrent.info,
       'url-list': torrent.urlList ?? [],
-      'announce-list': (torrent.announce ?? []).map(url => [text2arr(url)]),
+      'announce-list': (torrent.announce ?? []).filter(url => !fromSettings.has(url)).map(url => [text2arr(url)]),
       _bitfield: torrent.bitfield?.buffer,
       ...this.savedRecord(torrent),
       cachedAt: torrent._cachedAt,

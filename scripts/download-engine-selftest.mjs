@@ -49,14 +49,14 @@ async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.m
   return { infoHash: seed.infoHash, torrentFile: seed.torrentFile, name, content, paths: seed.files.map(file => file.path) }
 }
 
-/** Seed a single episode. @param {string} name */
-async function seedSingle (name) {
+/** Seed a single episode. @param {string} name @param {string[]} [announce] the release's own trackers */
+async function seedSingle (name, announce = []) {
   const fill = 0x21 + (releases++ * 3)
   await mkdir(path.join(root, 'seed'), { recursive: true })
   const file = path.join(root, 'seed', `${name}.mkv`)
   const content = Buffer.alloc(900_001, fill)
   await writeFile(file, content)
-  const seed = await new Promise(resolve => seeder.seed(file, { announce: [], pieceLength: PIECE }, resolve))
+  const seed = await new Promise(resolve => seeder.seed(file, { announce, pieceLength: PIECE }, resolve))
   seed.on('error', error => rejectFailure(error))
   return { infoHash: seed.infoHash, torrentFile: seed.torrentFile, name, content, paths: seed.files.map(file => file.path) }
 }
@@ -838,6 +838,31 @@ const scenarios = {
     assert.equal(await readFile(path.join(dir, 'other.txt'), 'utf8'), 'mine', 'a file beside the releases stays')
     assert.ok(existsSync(dir), 'the download folder stays')
     await destroy()
+  },
+
+  // After a restart a download asks the release's own trackers again, beside the list from Settings (before, only that list: a
+  // release from a tracker of its own had nobody to ask). A tracker taken out of Settings since is not asked again.
+  async 'restart-asks-release-trackers' () {
+    const dir = path.join(root, 'own-trackers')
+    const own = await startTracker()
+    const kept = await startTracker()
+    const removed = await startTracker()
+    const single = await seedSingle('Solo Ten - 01', [own.url])
+    const first = makeWorker({ dir, trackers: [kept.url, removed.url] })
+    await first.stage(single)
+    await until(() => [own, kept, removed].every(tracker => tracker.events(single).includes('start')), 'the tracker of the release and both from Settings hear the new download')
+    await first.destroy()
+    const before = new Map([own, kept, removed].map(tracker => [tracker, tracker.events(single).length]))
+    const startedAgain = tracker => tracker.events(single).slice(before.get(tracker)).includes('start')
+
+    const second = makeWorker({ dir, trackers: [kept.url] })
+    await second.send('stage_all', [single.infoHash])
+    await second.loaded(single)
+    await until(() => startedAgain(kept), 'after the restart the tracker from Settings hears the download again')
+    await until(() => startedAgain(own), 'and so does the tracker of the release', 8_000)
+    await pause(1_000)
+    assert.ok(!startedAgain(removed), 'a tracker taken out of Settings is not asked again')
+    await second.destroy()
   }
 }
 
