@@ -1131,7 +1131,7 @@
           <!-- No download of the episode at all, but the show streams officially: say where (coordinator 2026-11-10; 10 of 30
                sampled episodes with no release exist only as official streams). -->
           {#if errorResult.errors?.[0]?.message === 'found no results' && streams.length}
-            <div class='text-center text-muted font-size-16 mt-10 official-streams'>
+            <div class='text-center text-muted font-size-16 official-streams'>
               Streamed officially on
               {#each streams as stream, i}
                 <button type='button' class='btn btn-link p-0 border-0 shadow-none font-size-16 align-baseline stream-link' title={stream.url} on:click={() => COMMON.openURI(stream.url)}>{stream.site}</button>{i < streams.length - 2 ? ', ' : i === streams.length - 2 ? ' and ' : '.'}
@@ -1352,6 +1352,11 @@
 {/if}
 
 <style>
+  /* Right under "No results found." (the card above is a fixed-height box with that one line in its middle). */
+  .official-streams {
+    margin-top: -17rem;
+    position: relative;
+  }
   .official-streams .stream-link {
     color: var(--dm-base-text-color);
     text-decoration: underline;
