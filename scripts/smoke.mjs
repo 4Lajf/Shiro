@@ -120,7 +120,7 @@ if (!existsSync(join(buildDir, 'main.js'))) { report.errors.push('no build: run 
       const left = Number(res.headers.get('x-ratelimit-remaining'))
       ready = res.ok && (!limit || left >= limit - 3)
       if (!ready) log(`waiting for AniList's allowance (${left} of ${limit} left)`)
-    } catch { ready = true }
+    } catch (e) { log(`AniList did not answer (${e.message}); asking again`) } // a network blip, not a full allowance: the app started on one failed Home
     if (!ready) await sleep(15_000)
   }
   if (!ready) report.anilistNote = 'started with AniList\'s allowance not full after 3 minutes'
