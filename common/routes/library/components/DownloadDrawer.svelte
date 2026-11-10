@@ -141,6 +141,13 @@
   $: visible = onLibrary || activeDownloads > 0
   $: expanded = onLibrary ? libraryOpen : open
   $: downloading = activeDownloads
+  // The heading counts every finished row the drawer lists, not only the seeding list: the episode being played and a finished
+  // queued torrent are listed (and say Seeding) from the loaded and staging lists (viewer walk 2026-11-10: "No downloads" above a
+  // 100 % Seeding row).
+  $: loadedListedApart = hasLoaded && !($stagingTorrents || []).some((t) => t.infoHash === $loadedTorrent?.infoHash)
+  $: finishedListed = seeding +
+    ($stagingTorrents || []).filter((t) => t?.infoHash && !isDownloadingTorrent(t)).length +
+    (loadedListedApart && !isDownloadingTorrent($loadedTorrent) ? 1 : 0)
 </script>
 
 {#if visible}
@@ -157,7 +164,7 @@
     >
       <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
       <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {#if downloading || seeding}{downloading} downloading{seeding ? ` · ${seeding} seeding` : ''}{:else}No downloads{/if}
+        {#if downloading && finishedListed}{downloading} downloading · {finishedListed} seeding{:else if downloading}{downloading} downloading{:else if finishedListed}{finishedListed} seeding{:else}No downloads{/if}
       </span>
     </button>
     <div class='drawer-panel' class:open={expanded} aria-hidden={!expanded}>
