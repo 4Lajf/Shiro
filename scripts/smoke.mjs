@@ -233,7 +233,7 @@ const picturesOnScreen = (n) => `[...document.images].filter((i) => i.complete &
 
 // ---------- screens ----------
 // A new install opens on the Seasonal home with automatic downloads off (coordinator decision #130); signed out, it asks to sign in.
-await step('new-install', null, `document.body.innerText.includes('to see your seasonal list') && !document.body.innerText.includes('Migrating Your Data')`, 45_000)
+await step('new-install', null, '/to see your seasonal list/.test(document.body.innerText) && !/Migrating Your Data/.test(document.body.innerText)', 45_000)
 
 // Seed this profile's settings (the app's own store, read at start), then reload: autoplay off, the stub as the release list,
 // downloads in the temp folder, AutoGrab off, and Seasonal off (the original home) or on.
