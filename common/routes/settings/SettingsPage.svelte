@@ -58,10 +58,11 @@
   import ChangelogTab from '@/routes/settings/tabs/ChangelogTab.svelte'
   import ExtensionTab from '@/routes/settings/tabs/ExtensionTab.svelte'
   import SeasonalTab from '@/routes/seasonal/settings/SeasonalTab.svelte'
+  import ReleasesTab from '@/routes/seasonal/settings/ReleasesTab.svelte'
   import { status } from '@/modules/networking.js'
   import { modal, requestedSettingsTab } from '@/modules/navigation.js'
   import semver from 'semver'
-  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, LayoutDashboard, CalendarDays } from 'lucide-svelte'
+  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, LayoutDashboard, CalendarDays, SlidersHorizontal } from 'lucide-svelte'
 
   export let statusTransition = false
 
@@ -81,6 +82,10 @@
     extensions: {
       name: 'Extensions',
       icon: Puzzle
+    },
+    releases: {
+      name: 'Releases',
+      icon: SlidersHorizontal
     },
     seasonal: {
       name: 'Seasonal',
@@ -159,6 +164,13 @@
         <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
           <div class='page pb-100'>
             <ExtensionTab bind:settings={$settings} />
+          </div>
+        </div>
+      </Tab>
+      <Tab>
+        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+          <div class='page pb-100'>
+            <ReleasesTab bind:settings={$settings} />
           </div>
         </div>
       </Tab>

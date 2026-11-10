@@ -61,12 +61,6 @@
     <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Auto-Expand Download Bar' description='Open the download bar at the bottom when a download starts.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='download-drawer-auto-expand' bind:checked={settings.downloadDrawerAutoExpand} />
-    <label for='download-drawer-auto-expand'>{settings.downloadDrawerAutoExpand ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
 <SettingCard title='Streamed Download' description="From a batch, download only the episode you're watching.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
@@ -104,43 +98,6 @@
       })
     }}>Add Folder</button>
   </div>
-</SettingCard>
-<SettingCard title='Scan Library on Startup' description='Look through the library folders each time the app starts. Slow with big libraries.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='library-scan-startup' bind:checked={settings.libraryScanOnStartup} />
-    <label for='library-scan-startup'>{settings.libraryScanOnStartup ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-<SettingCard title='On-Disk Shows First' description='In the Library, list shows with downloaded episodes first in each tab.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='library-hoist-ondisk' bind:checked={settings.libraryHoistOnDisk} />
-    <label for='library-hoist-ondisk'>{settings.libraryHoistOnDisk ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-<p class='text-muted mt-20 mb-10'>What clicking an episode in a show's Library panel does. Right-clicking an episode opens its menu, which lists these too.</p>
-<SettingCard title='Click' description='Default: search for releases.'>
-  <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpClick}>
-    <option value='torrentSearch'>Search for releases</option>
-    <option value='download'>Download this episode</option>
-    <option value='playOnline'>Play this episode</option>
-    <option value='animeInfo'>Open show page</option>
-  </select>
-</SettingCard>
-<SettingCard title='Double Click' description='Default: download this episode.'>
-  <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpDblClick}>
-    <option value='torrentSearch'>Search for releases</option>
-    <option value='download'>Download this episode</option>
-    <option value='playOnline'>Play this episode</option>
-    <option value='animeInfo'>Open show page</option>
-  </select>
-</SettingCard>
-<SettingCard title='Middle Click' description='Default: play this episode, from disk when it is there.'>
-  <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpMiddleClick}>
-    <option value='torrentSearch'>Search for releases</option>
-    <option value='download'>Download this episode</option>
-    <option value='playOnline'>Play this episode</option>
-    <option value='animeInfo'>Open show page</option>
-  </select>
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Connection</h4>

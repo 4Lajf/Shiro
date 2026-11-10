@@ -13,21 +13,15 @@
   import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
 </script>
 <script>
-  /** When true and settings allow, expand when staging count rises. */
-  export let autoExpand = true
-
   let containerEl
   let searchText = ''
   let open = false
-  let pinnedClosed = false
   // On the Library page the drawer is always docked, and it starts folded each time the app opens (owner 2026-11-09: "Start library
   // tab with downloading tab folded").
   let libraryOpen = false
   let showAdvanced = false
   let scanning = false
   let scanErrors = []
-  let stagingCountInitialized = false
-  let prevStagingCount = 0
 
   const PRIORITY_RANK = { high: 0, normal: 1, low: 2 }
 
@@ -92,7 +86,6 @@
       return
     }
     open = !open
-    pinnedClosed = !open
   }
 
   let barPressed = false
@@ -108,17 +101,6 @@
     clearTimeout(barPressTimer)
     barPressTimer = setTimeout(() => { barPressed = false }, 80)
     barPressTimer.unref?.()
-  }
-
-  $: autoExpandEnabled = autoExpand && !!$settings.downloadDrawerAutoExpand
-  $: {
-    const count = $stagingTorrents?.length || 0
-    if (!stagingCountInitialized) {
-      stagingCountInitialized = true
-    } else if (autoExpandEnabled && count > prevStagingCount && !pinnedClosed) {
-      open = true
-    }
-    prevStagingCount = count
   }
 
   $: disableRescan = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist

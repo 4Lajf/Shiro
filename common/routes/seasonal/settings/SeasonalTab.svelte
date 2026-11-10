@@ -8,8 +8,6 @@
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { COMMON, SEASONAL } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
-  import { exportGrabRules, parseGrabRulesImport } from '@/modules/seasonal/grab/grabRules.js'
-  import { copyToClipboard } from '@/modules/lib/clipboard.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
@@ -25,21 +23,6 @@
   function setProvider (patch) {
     settings.seasonal.usenet = { ...settings.seasonal.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider, ...(settings.seasonal.usenet.provider || {}), ...patch } }
     persist()
-  }
-  /** The Trusted Releases list. A group is trusted by the name in the release alone (owner 2026-11-04 asked whether adding one warns
-   * that anyone can upload under it): each change that adds a name says so once. @param {string} text */
-  function setTrustedGroups (text) {
-    const before = new Set((settings.seasonal.trustedGroups || []).map((g) => g.toLowerCase()))
-    const list = text.split(',').map((g) => g.trim()).filter(Boolean)
-    const added = list.filter((g) => !before.has(g.toLowerCase()))
-    settings.seasonal.trustedGroups = list
-    persist()
-    if (added.length) {
-      toast(added.length === 1 ? `${added[0]} is trusted by name` : `${added.length} groups are trusted by name`, {
-        description: 'Anyone can upload under that name. Safety checks still run.',
-        duration: 5_000
-      })
-    }
   }
   /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
   function persist () {
@@ -76,39 +59,6 @@
     persist()
   }
 
-  function exportRules () {
-    copyToClipboard(JSON.stringify(exportGrabRules(settings.seasonal), null, 2), 'grab rules')
-  }
-
-  async function importRules () {
-    try {
-      const text = await navigator.clipboard.readText()
-      const parsed = parseGrabRulesImport(text)
-      if (!parsed.ok) {
-        toast.error('Import failed', {
-          description: parsed.reason === 'wrong_kind'
-            ? 'The clipboard holds something other than grab rules.'
-            : 'The clipboard does not hold copied grab rules.',
-          duration: 5_000
-        })
-        return
-      }
-      settings.seasonal = {
-        ...settings.seasonal,
-        ...parsed.patch,
-        perShow: parsed.patch.perShow != null
-          ? { ...(settings.seasonal.perShow || {}), ...parsed.patch.perShow }
-          : settings.seasonal.perShow
-      }
-      persist()
-      toast.success('Grab rules imported')
-    } catch {
-      toast.error('Import failed', {
-        description: 'Could not read the clipboard.',
-        duration: 5_000
-      })
-    }
-  }
 </script>
 
 <h4 class="mb-10 font-weight-bold">Seasonal Home</h4>
@@ -179,22 +129,6 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Continue Watching Sort" description="Starting order of Continue Watching on the Seasonal home. On disk · recent puts downloaded next episodes first, then the most recently watched.">
-    <select
-      class="form-control bg-dark w-200 mw-full text-truncate"
-      value={settings.seasonal.catchUpSort || 'recent'}
-      on:change={(e) => {
-        settings.seasonal.catchUpSort = /** @type {'recent' | 'behind' | 'title' | 'watched'} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="recent">On disk · recent</option>
-      <option value="behind">Most behind</option>
-      <option value="title">A–Z</option>
-      <option value="watched">Episodes watched</option>
-    </select>
-  </SettingCard>
-
   <h4 class="mb-10 font-weight-bold">AutoGrab</h4>
   <SettingCard title="Enable AutoGrab" description="Downloads the next unwatched episode of shows on your list as they air. Download missing on the Seasonal home works either way.">
     <div class="custom-switch fit-content">
@@ -208,27 +142,6 @@
         }}
       />
       <label for="seasonal-autograb">{settings.seasonal.autoGrab ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-
-  <SettingCard title="Check Interval" description="How often AutoGrab looks for new episodes. At least 60 seconds.">
-    <div class="input-group w-150 mw-full">
-      <input
-        class="form-control text-right bg-dark"
-        type="number"
-        min="60"
-        step="30"
-        aria-label="Seconds between checks"
-        value={settings.seasonal.pollIntervalSec}
-        on:change={(e) => {
-          const n = Number(e.currentTarget.value)
-          settings.seasonal.pollIntervalSec = Number.isFinite(n) ? Math.max(60, Math.floor(n)) : 300
-          persist()
-        }}
-      />
-      <div class="input-group-append">
-        <span class="input-group-text bg-dark">sec</span>
-      </div>
     </div>
   </SettingCard>
 
@@ -277,22 +190,6 @@
     </div>
   </SettingCard>
 
-  <SettingCard title="Episodes Per Check" description="How many missed episodes of one show AutoGrab downloads at a time. 1 takes only the next one.">
-    <input
-      class="form-control text-right bg-dark w-100 mw-full"
-      type="number"
-      min="1"
-      max="10"
-      step="1"
-      value={settings.seasonal.backfillMax ?? 1}
-      on:change={(e) => {
-        const n = Number(e.currentTarget.value)
-        settings.seasonal.backfillMax = Number.isFinite(n) ? Math.min(10, Math.max(1, Math.floor(n))) : 1
-        persist()
-      }}
-    />
-  </SettingCard>
-
   <SettingCard title="Grab Notifications" description="Tell you when an AutoGrab download is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
     <div class="custom-switch fit-content">
       <input
@@ -325,191 +222,6 @@
           <Eraser size="1.8rem" />
         </button>
       </div>
-    </div>
-  </SettingCard>
-
-  <h4 class="mb-10 font-weight-bold">Release Preferences</h4>
-  <SettingCard title="Preferred Resolution" description="The resolution AutoGrab looks for first.">
-    <select
-      class="form-control bg-dark w-160 mw-full text-truncate"
-      value={settings.seasonal.resolution}
-      on:change={(e) => {
-        settings.seasonal.resolution = /** @type {any} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="2160">2160p</option>
-      <option value="1080">1080p</option>
-      <option value="720">720p</option>
-      <option value="">Any</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard title="Preferred Download Size" description="Size per 24-minute episode; a pack counts only the episodes taken from it. Other sizes are still taken when nothing else fits.">
-    <select
-      class="form-control bg-dark w-250 mw-full text-truncate"
-      value={settings.seasonal.autoGrabSize || ''}
-      on:change={(e) => {
-        settings.seasonal.autoGrabSize = /** @type {any} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="standard">Standard, up to 1500 MB</option>
-      <option value="mini">Small, under 500 MB</option>
-      <option value="tiny">Tiny, under 300 MB</option>
-      <option value="huge">Highest quality, over 1500 MB</option>
-      <option value="">No preference</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard
-    title="Preferred Groups"
-    description={settings.seasonal.groupPriority === 'ladder'
-      ? 'Fansub groups, comma-separated, best first. Blacklisted groups are never taken.'
-      : 'Fansub groups you like, comma-separated. Groups not listed rank lower but are still taken. Blacklisted groups are never taken.'}
-  >
-    <input
-      class="form-control bg-dark w-md-400 w-full"
-      type="text"
-      aria-label="Preferred groups"
-      placeholder="e.g. SubsPlease, Erai-raws"
-      value={settings.seasonal.groups.join(', ')}
-      on:change={(e) => {
-        settings.seasonal.groups = e.currentTarget.value
-          .split(',')
-          .map((g) => g.trim())
-          .filter(Boolean)
-        persist()
-      }}
-    />
-  </SettingCard>
-
-  <SettingCard title="Group Priority" description="All equal ranks your preferred groups the same. Ladder gives each group, in listed order, time to release an episode before the next one is taken.">
-    <select
-      id="group-priority-mode"
-      class="form-control bg-dark w-160 mw-full text-truncate"
-      value={settings.seasonal.groupPriority || 'equivalent'}
-      on:change={(e) => {
-        settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="equivalent">All equal</option>
-      <option value="ladder">Ladder</option>
-    </select>
-  </SettingCard>
-
-  {#if settings.seasonal.groupPriority === 'ladder'}
-    {@const step = settings.seasonal.groupLadderStepMins ?? 180}
-    {@const hours = (mins) => `${(mins / 60).toFixed(mins % 60 ? 1 : 0)} h`}
-    <SettingCard
-      title="Ladder Step"
-      description={settings.seasonal.groups.length > 1
-        ? `How long each group has an episode to itself before the next one joins. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. An episode none of them releases waits for you to pick one.`
-        : settings.seasonal.groups.length === 1
-          ? `How long each group has an episode to itself before the next one joins. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is taken.`
-          : 'How long each group has an episode to itself before the next one joins. No preferred groups are listed, so any group is taken.'}
-    >
-      <div class="input-group w-150 mw-full">
-        <input
-          id="group-ladder-step"
-          class="form-control text-right bg-dark"
-          type="number"
-          min="5"
-          max="1440"
-          step="5"
-          aria-label="Minutes per group"
-          value={step}
-          on:change={(e) => {
-            const n = Number(e.currentTarget.value)
-            settings.seasonal.groupLadderStepMins = Number.isFinite(n)
-              ? Math.min(1440, Math.max(5, Math.round(n)))
-              : 180
-            persist()
-          }}
-        />
-        <div class="input-group-append">
-          <span class="input-group-text bg-dark">min</span>
-        </div>
-      </div>
-    </SettingCard>
-  {/if}
-
-  <SettingCard title="Blacklist Groups" description="Fansub groups AutoGrab never takes, comma-separated. A group set for one show in Fix the search still wins for that show.">
-    <input
-      class="form-control bg-dark w-md-400 w-full"
-      type="text"
-      aria-label="Blacklisted groups"
-      value={(settings.seasonal.blacklistGroups || []).join(', ')}
-      placeholder="e.g. HorribleSubs, FFF"
-      on:change={(e) => {
-        settings.seasonal.blacklistGroups = e.currentTarget.value
-          .split(',')
-          .map((g) => g.trim())
-          .filter(Boolean)
-        persist()
-      }}
-    />
-  </SettingCard>
-
-  <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
-       (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
-       ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-  <SettingCard title="Trusted Releases" description="Trusted means a Nyaa trusted uploader, a release listed on SeaDex, or a group you add here. A group you add is matched only by the name in the release, so anyone can upload under it. Untrusted Downloads sets when AutoGrab takes the rest; safety checks run on every release.">
-    <div class="d-flex flex-column fields w-md-400 w-full">
-      <input
-        class="form-control bg-dark w-full"
-        type="text"
-        id="seasonal-trusted-groups"
-        aria-label="Trusted groups"
-        value={(settings.seasonal.trustedGroups || []).join(', ')}
-        placeholder="Trusted groups, e.g. ASW, Judas"
-        on:change={(e) => setTrustedGroups(e.currentTarget.value)}
-      />
-      <div class="field">
-        <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads</label>
-        <select
-          class="form-control bg-dark w-full text-truncate"
-          id="seasonal-allow-untrusted"
-          value={settings.seasonal.allowUntrustedDownloads ? 'allow' : settings.seasonal.untrustedDownloads === 'never' ? 'never' : 'last'}
-          on:change={(e) => {
-            const value = /** @type {'allow' | 'last' | 'never'} */ (e.currentTarget.value)
-            settings.seasonal.allowUntrustedDownloads = value === 'allow'
-            settings.seasonal.untrustedDownloads = value
-            persist()
-          }}
-        >
-          <option value="never">Never</option>
-          <option value="last">Last resort</option>
-          <option value="allow">Allowed</option>
-        </select>
-      </div>
-    </div>
-  </SettingCard>
-
-  <SettingCard title="Allow Re-encodes" description="Take a group's re-encode of another group's release. Often lower quality.">
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-remake"
-        checked={settings.seasonal.allowRemake !== false}
-        on:change={(e) => {
-          settings.seasonal.allowRemake = e.currentTarget.checked
-          persist()
-        }}
-      />
-      <label for="seasonal-remake">{settings.seasonal.allowRemake !== false ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-
-  <SettingCard title="Import / Export Grab Rules" description="Copy these release preferences and your Fix the search changes as text, to move them to another computer. Download history is not included.">
-    <div class="d-inline-flex flex-column">
-      <button type="button" use:click={exportRules} class="btn btn-primary d-flex align-items-center justify-content-center">
-        <span class="text-truncate">Export to Clipboard</span>
-      </button>
-      <button type="button" use:click={importRules} class="btn btn-primary mt-5 d-flex align-items-center justify-content-center">
-        <span class="text-truncate">Import from Clipboard</span>
-      </button>
     </div>
   </SettingCard>
 

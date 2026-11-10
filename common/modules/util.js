@@ -672,12 +672,10 @@ export const defaults = {
   torrentPort: 0,
   torrentStreamedDownload: true,
   /**
-   * What a click on a release in the torrent search does: 'download', 'play' (play now, downloading as it plays), or 'online'
-   * (watch online, not built yet: a click shows a notice). Right-click a release for every option (owner 2026-11-01).
+   * What a click on a release in the torrent search does: 'download' or 'play' (play now, downloading as it plays). Right-click a
+   * release for every option (owner 2026-11-01).
    */
   torrentClickAction: 'download',
-  /** Auto-expand the bottom download bar when a new download starts. */
-  downloadDrawerAutoExpand: false,
   seedingLimit: !SUPPORTS.isAndroid ? 5 : 2,
   dhtPort: 0,
   missingFont: true,
@@ -695,7 +693,6 @@ export const defaults = {
   toggleList: !SUPPORTS.isAndroid,
   titleLang: 'romaji',
   hideMyAnime: false,
-  airingTimeOneLine: true,
   toasts: 'All',
   closeAction: 'Prompt',
   offlineSync: true,
@@ -704,29 +701,14 @@ export const defaults = {
   expandingSidebar: false,
   torrentPathNew: undefined,
   libraryFolders: [],
-  libraryScanOnStartup: false,
-  /** Library list: keep shows with on-disk episodes at the top. */
-  libraryHoistOnDisk: true,
-  /**
-   * Library episode list mouse bindings; each acts on the episode clicked (owner 2026-11-10), and the right-click menu names them.
-   * Actions: torrentSearch | download | playOnline | animeInfo. Right-click always opens that menu: libraryEpRightClick is read
-   * by nothing (left for the settings-cut list).
-   */
-  libraryEpClick: 'torrentSearch',
-  libraryEpDblClick: 'download',
-  libraryEpMiddleClick: 'playOnline',
-  libraryEpRightClick: 'animeInfo',
   donate: true,
   /** Shows Lobby (Watch Together) in the sidebar. */
   syncplay: true,
   /** Last used server as `host:port` */
   syncplayServer: 'syncplay.pl:8997',
-  syncplayHost: 'syncplay.pl',
-  syncplayPort: 8997,
   syncplayRoom: '',
   syncplayUsername: '',
-  /** User-saved Syncplay servers (`host:port`), rooms, and nicknames */
-  syncplayCustomServers: [],
+  /** User-saved Syncplay rooms and nicknames */
   syncplayCustomRooms: [],
   syncplayCustomUsernames: [],
   /** Passwords keyed by `host:port` for custom / remembered servers */

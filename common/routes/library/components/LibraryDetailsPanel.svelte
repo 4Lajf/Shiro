@@ -16,7 +16,6 @@
   import { getHash, getId } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-  import { settings } from '@/modules/settings.js'
   import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent } from '@/modules/torrent.js'
@@ -305,16 +304,13 @@
     }
   }
 
-  // Every gesture acts on the episode that was clicked (owner 2026-11-10: "double-click acts on the row that was clicked"). The
-  // old "latest episode" choices a stored setting may still hold act on the clicked row too.
-  const ON_THIS_ROW = { downloadLatest: 'download', playLatest: 'playOnline' }
-  /** @param {string | undefined} value @param {string} fallback */
-  const gestureAction = (value, fallback) => ON_THIS_ROW[value] || value || fallback
-  $: clickAction = gestureAction($settings.libraryEpClick, 'torrentSearch')
-  $: dblClickAction = gestureAction($settings.libraryEpDblClick, 'download')
-  $: middleClickAction = gestureAction($settings.libraryEpMiddleClick, 'playOnline')
+  // Every gesture acts on the episode that was clicked (owner 2026-11-10: "double-click acts on the row that was clicked"), with one
+  // fixed meaning each (the settings cut of 2026-11-10); the right-click menu names them.
+  const clickAction = 'torrentSearch'
+  const dblClickAction = 'download'
+  const middleClickAction = 'playOnline'
   // Which gesture does what, for the right-click menu (owner 2026-11-10: gestures are fine "as long as context menu documents this").
-  $: episodeGestures = [['Click', clickAction], ['Double-click', dblClickAction], ['Middle-click', middleClickAction]]
+  const episodeGestures = [['Click', clickAction], ['Double-click', dblClickAction], ['Middle-click', middleClickAction]]
     .reduce((map, [name, action]) => ({ ...map, [action]: [...(map[action] || []), name] }), /** @type {Record<string, string[]>} */ ({}))
 
   function onEpClick (ep) {

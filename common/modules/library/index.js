@@ -10,7 +10,6 @@ import { getId } from '@/modules/anime/animehash.js'
 import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
 import { planRemoval, torrentInfoByMedia } from './actions.js'
 import { COMMON } from '@/modules/bridge.js'
-import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getLibraryRoots, scanLibraryFolders } from './scan.js'
 import { loadDiskMap, verifyDiskMap } from './diskMap.js'
@@ -92,8 +91,8 @@ export function removalPlanFor (card, episode = null) {
 /**
  * App-startup hook: loads the persisted disk map, drops entries whose files vanished outside
  * the app (via `COMMON.pathExists` — a no-op stub that returns `false` on Android/Capacitor,
- * so nothing is dropped there since there's nothing to verify against a real filesystem), and
- * — only if the user opted in via `libraryScanOnStartup` — runs a full folder rescan.
+ * so nothing is dropped there since there's nothing to verify against a real filesystem). No full folder rescan at start: the
+ * folder watch and the manual Rescan cover it (the settings cut of 2026-11-10).
  *
  * Safe to call unconditionally on every platform: `getLibraryRoots`/`COMMON.listVideoFiles`
  * already no-op to an empty list on Android/Capacitor (see `commonDefaults` in bridge.js), so
@@ -111,11 +110,6 @@ export async function initLibrary () {
     if (removed.length) debug(`Startup verify dropped ${removed.length} missing disk-map entr${removed.length === 1 ? 'y' : 'ies'}`)
   }
 
-  if (settings.value.libraryScanOnStartup) {
-    const { matched, unmatched, errors } = await scanLibraryFolders()
-    lastLibraryOpenScanAt = Date.now()
-    debug(`Startup scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
-  }
 }
 
 /** Minimum gap between automatic scans when opening the Library tab (ms). */

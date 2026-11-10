@@ -42,14 +42,15 @@ export const DEFAULT_SEASONAL = {
    */
   trustedGroups: [],
   /**
-   * When true, every automatic download (AutoGrab of an airing or a finished show) ranks untrusted torrents (not a Nyaa trusted
-   * uploader, not on SeaDex, not a trusted group) with trusted ones (`untrustedDownloads: 'allow'`). Off, `untrustedDownloads`
-   * decides: unset or 'last' takes an untrusted torrent only after every trusted release (as the oversized tier is taken after the
-   * in-band one), 'never' refuses them. Per-show `allowUntrusted` overrides either (`untrustedPolicy` in the release index's
-   * grab/filters.js; owner 2026-11-05: "apply that to every auto-downloaded show even that ended airing / the trust setting").
-   * Downloads the user starts by hand (context menu, library, search modal) may always take untrusted rows.
+   * Untrusted torrents (not a Nyaa trusted uploader, not on SeaDex, not a trusted group) in every automatic download (AutoGrab of an
+   * airing or a finished show): 'last' takes one only after every trusted release (as the oversized tier is taken after the in-band
+   * one), 'allow' ranks them with the trusted ones, 'never' refuses them. One setting (owner 2026-11-03: "only one level and one
+   * setting"); per-show `allowUntrusted` overrides it (`untrustedPolicy` in the release index's grab/filters.js; owner 2026-11-05:
+   * "apply that to every auto-downloaded show even that ended airing / the trust setting"). Downloads the user starts by hand
+   * (context menu, library, search modal) may always take untrusted rows.
+   * @type {'allow' | 'last' | 'never'}
    */
-  allowUntrustedDownloads: false,
+  untrustedDownloads: 'last',
   /** Accept Nyaa remake-flagged torrents (often re-encodes / lossy). */
   allowRemake: true,
   resolution: '1080',
@@ -76,11 +77,8 @@ export const DEFAULT_SEASONAL = {
    * @type {'' | 'tiny' | 'mini' | 'standard' | 'huge'}
    */
   autoGrabSize: 'standard',
-  pollIntervalSec: 300,
   quietHours: null,
   autoGrab: true,
-  /** How many missing aired episodes to queue per show per sweep (1 = progress+1 only). */
-  backfillMax: 1,
   /** Continue Watching: recent (on-disk then last watch) | behind | title | watched */
   catchUpSort: 'recent',
   /** Optional AutoGrab download folder; falls back to settings.torrentPathNew */

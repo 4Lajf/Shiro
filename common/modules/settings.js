@@ -54,12 +54,11 @@ const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
 // A stored tracker list keeps what the defaults once held, including trackers that no longer exist (retiredTrackers.js).
 initialSettings.trackers = withoutRetiredTrackers(initialSettings.trackers)
 
-// Library episode gestures act on the episode clicked (owner 2026-11-10: "double-click acts on the row that was clicked"): a stored
-// "latest episode" choice, no longer offered, reads as the same action on the clicked episode.
-for (const key of ['libraryEpClick', 'libraryEpDblClick', 'libraryEpMiddleClick']) {
-  if (initialSettings[key] === 'downloadLatest') initialSettings[key] = 'download'
-  else if (initialSettings[key] === 'playLatest') initialSettings[key] = 'playOnline'
-}
+// Settings the app no longer has (the cut of 2026-11-10: the app does one thing there): dropped from the stored copy, so nothing
+// keeps an old choice nobody can see or change.
+for (const key of ['downloadDrawerAutoExpand', 'airingTimeOneLine', 'libraryScanOnStartup', 'libraryHoistOnDisk', 'libraryEpClick', 'libraryEpDblClick',
+  'libraryEpMiddleClick', 'libraryEpRightClick', 'syncplayHost', 'syncplayPort', 'syncplayCustomServers']) delete initialSettings[key]
+if (initialSettings.torrentClickAction === 'online') initialSettings.torrentClickAction = 'download' // "Watch online" was never built
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)

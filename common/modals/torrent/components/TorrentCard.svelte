@@ -638,9 +638,8 @@
 
   function onCardActivate () {
     if (type === 'error' || result?.privateTracker) return
-    // The click action setting (owner 2026-11-01). Watch online is not built yet: it says so and does nothing.
+    // The click action setting (owner 2026-11-01).
     const action = settings.value?.torrentClickAction
-    if (action === 'online') return watchOnline()
     if (action === 'play' && hasTorrent) return play(result)
     if (typeof queue === 'function') queue(result)
     else play(result)
@@ -660,10 +659,6 @@
     if (!pageUrl) return
     COMMON.openURI(pageUrl)
     toast('Opened in your browser', { duration: 3_000 })
-  }
-
-  function watchOnline () {
-    toast.message('Watch online is coming soon')
   }
 
   let card
@@ -693,12 +688,8 @@
           <span class='flex-grow-1'>Play now</span>
           {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
         </button>
+        <div class='route-menu-sep' />
       {/if}
-      <button type='button' class='route-menu-item' role='menuitem' disabled>
-        <span class='flex-grow-1'>Watch online</span>
-        <span class='route-default'>{clickAction === 'online' ? 'default · ' : ''}coming soon</span>
-      </button>
-      <div class='route-menu-sep' />
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
           <span class='flex-grow-1'>Download as torrent</span>

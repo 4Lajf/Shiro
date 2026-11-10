@@ -121,8 +121,6 @@ export async function connectSyncplay (opts) {
     syncplayState.value = snap
     settings.update((s) => ({
       ...s,
-      syncplayHost: opts.host,
-      syncplayPort: opts.port || 8999,
       syncplayServer: `${opts.host}:${opts.port || 8999}`,
       syncplayRoom: opts.room,
       syncplayUsername: opts.username || defaultUsername()

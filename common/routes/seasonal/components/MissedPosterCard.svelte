@@ -422,11 +422,11 @@
       </div>
     {/if}
     {#if airingInfo}
-      <div class="w-full text-center airing-line" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
+      <div class="w-full text-center airing-line text-nowrap" class:tight-top={previewMode === 'episode'}>
         {airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/out for/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/out for/i) && !airingInfo.live}>{airingInfo.time}</span>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
-      <div class="w-full text-center airing-line text-muted" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
+      <div class="w-full text-center airing-line text-muted text-nowrap" class:tight-top={previewMode === 'episode'}>
         Episode {grabTargetEp}
       </div>
     {:else}

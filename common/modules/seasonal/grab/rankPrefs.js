@@ -5,8 +5,8 @@
  *
  *   seasonal settings              -> pref
  *     resolution                      resolution            ('2160' | '1080' | '720' | '540' | '480' | '' = any)
- *     allowUntrustedDownloads         allowUntrusted
- *     untrustedDownloads              untrustedDownloads    ('allow' | 'last' | 'never')
+ *     untrustedDownloads              untrustedDownloads    ('allow' | 'last' | 'never'; the server's allowUntrusted is not sent:
+ *                                                           one setting, owner 2026-11-03, and the server reads 'allow' the same)
  *     trustedGroups                   trustedGroups         (at most 50 names)
  *     groups                          groups                (at most 20 names)
  *     groupPriority                   groupPriority         ('equivalent' | 'ladder')
@@ -132,7 +132,6 @@ export function rankPrefsFor ({ anilistId, seasonal = {}, app = {}, resolution =
   const set = (k, v) => { if (v !== undefined) p[k] = v }
   const res = resolution ?? s.resolution
   set('resolution', RANK_RESOLUTIONS.includes(String(res ?? '\u0000')) ? String(res) : undefined)
-  set('allowUntrusted', bool(s.allowUntrustedDownloads))
   set('untrustedDownloads', oneOf(s.untrustedDownloads, UNTRUSTED))
   set('trustedGroups', names(s.trustedGroups, 50))
   set('groups', names(s.groups, 20))
@@ -168,7 +167,7 @@ export function rankPrefsFor ({ anilistId, seasonal = {}, app = {}, resolution =
  * The preferences that decide which release AutoGrab takes (every seasonal one, the request's hand pick, and whether a pack downloads
  * only its selected files); the languages, the adult setting and the providers only order the modal's list and its autoplay row.
  */
-export const PICK_PREF_KEYS = Object.freeze(['resolution', 'allowUntrusted', 'untrustedDownloads', 'trustedGroups', 'groups', 'groupPriority',
+export const PICK_PREF_KEYS = Object.freeze(['resolution', 'untrustedDownloads', 'trustedGroups', 'groups', 'groupPriority',
   'groupLadderStepMins', 'blacklist', 'size', 'allowRemake', 'usenet', 'show', 'torrentStreamedDownload', 'userInitiated'])
 
 /**
