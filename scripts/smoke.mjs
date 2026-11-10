@@ -287,7 +287,7 @@ if (fakeStep) {
   cdp.on((m) => {
     if (m.method !== 'Fetch.requestPaused') return
     const drop = dropStep && faking && !dropped
-    if (drop) dropped = true
+    if (drop) { dropped = true; log(`${dropStep}: the step's first AniList request is left unanswered (connection reset)`) }
     const reply = drop
       ? cdp.send('Fetch.failRequest', { requestId: m.params.requestId, errorReason: 'ConnectionReset' })
       : faking && !dropStep
