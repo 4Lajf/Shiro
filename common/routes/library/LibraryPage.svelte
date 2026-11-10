@@ -250,7 +250,7 @@
       endSelect()
     }
     await refreshDrives()
-    const free = drives.length === 1 ? ` Free on ${drives[0].drive.replace(/\\$/, '')}: ${formatBytes(drives[0].free)}.` : ''
+    const free = drives.length === 1 ? ` Free on ${drives[0].drive.replace(/\\$/, '')} ${formatBytes(drives[0].free)}.` : ''
     if (failedCount) toast.error('Some files were not deleted', { description: `Deleted ${formatBytes(freed)}. ${failedCount} file${failedCount === 1 ? '' : 's'} could not be deleted: one may be open in the player or another program.`, duration: 9000 })
     else toast.success(`Deleted ${formatBytes(freed)}`, { description: free.trim() || undefined, duration: 6000 })
   }
