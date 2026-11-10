@@ -14,24 +14,12 @@
  */
 /** One attempt's cap: p99.9 of answered attempts (8.6 s) rounded down; p99 is 3.0 s. */
 export const TRACKER_ATTEMPT_MS = 8_000
-/** One check's wall-clock budget, waits included: two attempts and a back-off. */
-export const TRACKER_CHECK_DEADLINE_MS = 20_000
 export const TRACKER_OUTAGE_MISSES = 3
 export const TRACKER_OUTAGE_COOLDOWN_MS = 10 * 60_000
-export const TRACKER_OUTAGE_REASON = 'tracker_outage'
 
 /** The breaker's key for a tracker URL (announce or scrape): its host and port. */
 export function trackerKey (url) {
   try { return new URL(String(url)).host.toLowerCase() } catch { return String(url || '').toLowerCase() }
-}
-
-/**
- * Whether a tracker row's failure is a missed deadline or an unanswered request (rather than a definitive answer such as a
- * 404 or a malformed body): a deadline, no reply, no name, a throttle (429) or a server error.
- * @param {string | null | undefined} reason the row's failure reason
- */
-export function trackerMissed (reason) {
-  return /^(?:deadline|fetch_failed|udp_failed|dns_failed|http_429|http_5\d\d)$/.test(String(reason || ''))
 }
 
 /**

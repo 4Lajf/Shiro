@@ -10,12 +10,6 @@ const debug = Debug('ui:seasonal:workQueue')
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * The newest aired episode, as AutoGrab reads it (airing.js).
- * @param {import('@/modules/providers/anilist/al.d.ts').Media} media
- */
-export const latestAiredEpisode = (media) => latestAiredFromSchedule(media)
-
-/**
  * One AutoGrab work item: an episode of a show on the list, and what the app shows and records about it. Nothing here judges a
  * release: the index server builds its own target from the AniList id and episode (`POST /rank`, the served answer), so the app sends
  * those two alone and keeps the rest for its ledger rows, posters, the adult setting and the group it holds the show to
