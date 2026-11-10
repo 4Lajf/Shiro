@@ -4,7 +4,7 @@
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
   import { add, unload, untrack, complete, reannounce, pause, resume, setDownloadPriority, dropEpisode, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
-  import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
+  import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber, rowEpisodeLabelFor } from '@/modules/torrentEpisodes.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -312,8 +312,7 @@
    * The episode the row holds, for its badge when the mapping names none: one wanted episode gives its number, several their range
    * (owner 2026-11-09: "show episode number instead of batch icon").
    */
-  $: rowEpisodes = episodeRows.filter((row) => row.wanted && isEpisodeNumber(row.episode)).map((row) => Number(row.episode)).sort((a, b) => a - b)
-  $: rowEpisodeLabel = !rowEpisodes.length ? '' : rowEpisodes.length === 1 ? String(rowEpisodes[0]) : `${rowEpisodes[0]} ~ ${rowEpisodes[rowEpisodes.length - 1]}`
+  $: rowEpisodeLabel = rowEpisodeLabelFor(episodeRows, resolvedId)
   $: episodeRows = episodeRowsForCard({ liveRows, remembered, mappingFiles: resolved?.files, finished })
   $: wantedRows = episodeRows.filter((row) => row.wanted)
   $: wholePackFallback = !!(data.wholePackFallback || (!liveRows.length && remembered?.wholePackFallback))

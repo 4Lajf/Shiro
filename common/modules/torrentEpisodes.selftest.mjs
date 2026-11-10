@@ -8,7 +8,7 @@
 //     the filename parse on the row.
 import assert from 'node:assert/strict'
 import {
-  isEpisodeNumber, playbackEpisode, stagedEpisodeList, rowsFromMappings, mergeEpisodeRows, episodeRowsForCard,
+  isEpisodeNumber, playbackEpisode, stagedEpisodeList, rowsFromMappings, mergeEpisodeRows, episodeRowsForCard, rowEpisodeLabelFor,
   episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, PICKER_AUTO_OPEN_COOLDOWN_MS,
   createEpisodeRowMemory, createOnceGate, createStagedTargetMemory, episodePickerChoices
 } from './torrentEpisodes.js'
@@ -276,6 +276,26 @@ assert.deepEqual(Object.keys(saves.at(-1)).sort(), [HASH, pickerAutoOpenKey('c'.
   assert.equal(torrentMediaIdForFiles(onlyRepointed, TV, OVA, 1), OVA)
   // No known entry to keep: the written one stands.
   assert.equal(torrentMediaIdForFiles(onlyRepointed, undefined, OVA, 3), OVA)
+}
+
+// The card's episode badge: only the card's own show counts.
+{
+  const ELFEN = 226
+  const KATANA = 6594
+  const w = (episode, mediaId) => ({ wanted: true, episode, ...(mediaId != null ? { mediaId } : {}) })
+  // A pack holding Elfen Lied 03 and Katanagatari 02 read "2 ~ 3" on the Elfen Lied card.
+  assert.equal(rowEpisodeLabelFor([w(3, ELFEN), w(2, KATANA)], ELFEN), '3')
+  assert.equal(rowEpisodeLabelFor([w(3, ELFEN), w(2, KATANA)], KATANA), '2')
+  // One show: a run is a range, a single episode its number, gaps are listed.
+  assert.equal(rowEpisodeLabelFor([w(1, ELFEN), w(2, ELFEN), w(3, ELFEN)], ELFEN), '1 ~ 3')
+  assert.equal(rowEpisodeLabelFor([w(5, ELFEN)], ELFEN), '5')
+  assert.equal(rowEpisodeLabelFor([w(1, ELFEN), w(5, ELFEN)], ELFEN), '1, 5')
+  assert.equal(rowEpisodeLabelFor([1, 3, 5, 7, 9].map((n) => w(n, ELFEN)), ELFEN), '1 ~ 9')
+  // Rows not identified yet (no show on them) count as the card's; rows not wanted or without a number do not count.
+  assert.equal(rowEpisodeLabelFor([w(1), w(2), { wanted: false, episode: 9 }, { wanted: true, episode: null }], ELFEN), '1 ~ 2')
+  assert.equal(rowEpisodeLabelFor([], ELFEN), '')
+  // The card's show unknown: every wanted row counts (as before).
+  assert.equal(rowEpisodeLabelFor([w(3, ELFEN), w(4, ELFEN)], undefined), '3 ~ 4')
 }
 
 console.log('torrentEpisodes selftest: ok')
