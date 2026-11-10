@@ -237,7 +237,6 @@ try {
     const dir = folder()
     const controller = new AbortController()
     let sawPart = false
-    const started = Date.now()
     const result = await downloadNzb({
       nzb: release.nzb,
       destDir: dir,
@@ -248,11 +247,15 @@ try {
         if (p.done === 2) controller.abort()
       }
     })
+    // Counted, not timed (a wall-clock bound failed on a busy PC with no fault, 2026-11-10): when the download returns, at most the
+    // article in flight at the cancel was asked for after the two done ones, so it did not wait for the rest of the post.
+    const askedAtReturn = fake.stats.bodies
     await fake.close()
     assert.equal(sawPart, true, 'the download was being written to <name>.part in the folder')
     assert.equal(result.reason, 'aborted')
-    assert.ok(Date.now() - started < 2_000, 'cancel does not wait for the rest of the post')
-    assert.ok(fake.stats.bodies <= 3, `no articles asked for after the cancel (${fake.stats.bodies})`)
+    assert.ok(release.ids.length > 3, 'the post has more articles than the cancel lets through')
+    assert.ok(askedAtReturn <= 3, `cancel does not wait for the rest of the post (${askedAtReturn} of ${release.ids.length} articles asked when it returned)`)
+    assert.equal(fake.stats.bodies, askedAtReturn, `no articles asked for after the cancel (${fake.stats.bodies})`)
     assert.deepEqual(leftover(dir), [], 'cancel leaves no file and no .part')
     checks++
   }
