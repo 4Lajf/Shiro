@@ -1,6 +1,5 @@
 <script>
   import { onMount } from 'svelte'
-  import { settings } from '@/modules/settings.js'
   import { getSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
@@ -287,8 +286,6 @@
   }
   main { max-width: 72rem; margin: 0 auto; padding: 1rem; }
   h1 { font-size: 1.4rem; margin: 0.4rem 0 0.8rem; }
-  h1 .ep { color: var(--web-muted); font-weight: 600; margin-left: 0.5rem; }
-  h2 { font-size: 1rem; color: var(--web-muted); margin: 1.2rem 0 0.6rem; }
   .note { color: var(--web-muted); }
   .bad { color: #f87171; }
   .tabs { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
