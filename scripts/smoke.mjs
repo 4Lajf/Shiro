@@ -19,9 +19,10 @@ import { createRequire } from 'node:module'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join, resolve, dirname } from 'node:path'
+import { join, resolve, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
+import { endLeftovers, processesMatching } from './smoke-leftovers.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
@@ -67,16 +68,39 @@ function run (cmd, args, opts) {
 let profileDir = null
 let electron = null
 let cdp = null
+// How long a closed app gets to end by itself. On a PC with every processor busy a window took 16-63 s to go (measured
+// 2026-11-10); the run used to kill the app's main process 4.5 s after closing it, and that left one of its windows running
+// without a parent, for two hours at more than a full processor.
+const EXIT_LIMIT_MS = 75_000
+let finishing = false
 async function finish (code) {
+  if (finishing) return
+  finishing = true
   clearTimeout(guard)
+  const before = report.errors.length
+  const gone = new Promise((resolve) => { if (!electron || electron.exitCode != null || electron.signalCode != null) resolve(true); else electron.once('exit', () => resolve(true)) })
+  // A closing app may never answer the request itself: at most 3 s for that, then only its exit is waited for.
+  try { await Promise.race([cdp?.send('Browser.close'), sleep(3000)]) } catch {}
+  if (electron && !(await Promise.race([gone, sleep(EXIT_LIMIT_MS).then(() => false)]))) report.errors.push(`the app was still running ${EXIT_LIMIT_MS / 1000} s after it was closed, and was ended`)
+  cleanup()
+  // What this run started and is still alive, found by the run's own profile folder in its command line: ended, and named as a
+  // failure of the run. Windows of an app that has just ended get 10 s to go by themselves first.
+  if (profileDir) {
+    const marker = basename(profileDir)
+    try {
+      await sleep(1500)
+      if ((await processesMatching(marker)).length) {
+        await sleep(10_000)
+        const left = await endLeftovers(marker)
+        if (left.length) report.errors.push(`${left.length} process(es) of this run were still running after the app ended, and were ended: ${left.map((x) => `${x.kind} ${x.pid}`).join(', ')}`)
+      }
+    } catch (e) { report.errors.push(`could not check for processes left by this run: ${e.message}`) }
+  }
+  if (report.errors.length > before && code !== 1) code = 1
   report.ok = code === 0
   report.verdict = code === 0 ? 'PASS' : code === 3 ? `NOT JUDGED (${[...new Set(report.steps.map((x) => x.notJudgedWhy).filter(Boolean))].join(', ') || 'AniList limited'})` : 'FAIL'
   report.seconds = Math.round((Date.now() - started) / 100) / 10
   writeFileSync(join(outDir, 'smoke-report.json'), JSON.stringify(report, null, 1))
-  // A closing app may never answer: wait at most 3 s, then the children are killed anyway.
-  try { await Promise.race([cdp?.send('Browser.close'), sleep(3000)]) } catch {}
-  await sleep(1500)
-  cleanup()
   if (profileDir && !flag('--keep')) { await sleep(1000); try { rmSync(profileDir, { recursive: true, force: true }) } catch {} }
   for (const e of report.errors.slice(0, 20)) console.log(`  ERROR ${e}`)
   for (const n of report.notJudged) console.log(`  NOT JUDGED ${n}`)
