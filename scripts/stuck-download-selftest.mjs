@@ -31,9 +31,12 @@ const store = (initial) => {
 const stores = { staging: store([]), seeding: store([]), completed: store([]), loaded: store({}), loading: store(false), network: store('online') }
 globalThis.__stores = stores
 
-const realNow = Date.now
+// The clock is this test's own: it stands still except where the test moves it (`pass`), so "four minutes" is four minutes however
+// long the machine takes over a look. Nothing below waits a fixed time for the tracker either (`settle`). With the real clock running
+// under the skew and fixed 250 ms waits for a look to end, the "stalled after progress" case failed on a busy PC (2026-11-10).
+const START = Date.now()
 let skew = 0
-Date.now = () => realNow() + skew
+Date.now = () => START + skew
 const MIN = 60_000
 
 const HASH = 'a'.repeat(40)
@@ -49,15 +52,27 @@ globalThis.seasonal = {
 
 const { startStatusBridge, requestStatusBridgeSync } = await import('../common/modules/seasonal/grab/statusBridge.js')
 const gaveUp = []
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-/** Wait for the tracker's next look at the lists (it follows every change by 400 ms), and for that look to finish. */
+/** Wait for `ok()` to hold. The limit is no time the test depends on: it only ends a run in which the awaited thing never happens. */
+const until = async (ok, what) => {
+  for (let i = 0; !ok(); i++) {
+    if (i >= 24_000) throw new Error(`never happened: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+/**
+ * Wait until the tracker has finished a look at the lists that began after this call. A look begins by reading the episodes'
+ * records (`looks`), and the tracker runs one look at a time: once a second look has begun, the first one has ended. Both begin after
+ * the change the caller just made, so both see it, and the second finds nothing left to do.
+ */
 const settle = async () => {
   const before = looks
-  for (let i = 0; i < 60 && looks === before; i++) await sleep(50)
-  await sleep(250)
+  requestStatusBridgeSync()
+  await until(() => looks > before, 'the tracker looks at the lists')
+  requestStatusBridgeSync()
+  await until(() => looks > before + 1, 'that look ended and the next one began')
 }
 /** Let `minutes` pass and the tracker look again. */
-const pass = async (minutes) => { skew += minutes * MIN; requestStatusBridgeSync(); await settle() }
+const pass = async (minutes) => { skew += minutes * MIN; await settle() }
 /** A fresh case: the torrent leaves the lists (its wait is forgotten), then the episode's record and the lists are set. */
 async function fresh (row, lists) {
   for (const key of ['staging', 'seeding', 'completed']) stores[key].value = []
