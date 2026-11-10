@@ -49,14 +49,14 @@ async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.m
   return { infoHash: seed.infoHash, torrentFile: seed.torrentFile, name, content, paths: seed.files.map(file => file.path) }
 }
 
-/** Seed a single episode. @param {string} name @param {string[]} [announce] the release's own trackers */
-async function seedSingle (name, announce = []) {
+/** Seed a single episode. @param {string} name @param {string[]} [announce] the release's own trackers @param {{ private?: boolean }} [flags] */
+async function seedSingle (name, announce = [], flags = {}) {
   const fill = 0x21 + (releases++ * 3)
   await mkdir(path.join(root, 'seed'), { recursive: true })
   const file = path.join(root, 'seed', `${name}.mkv`)
   const content = Buffer.alloc(900_001, fill)
   await writeFile(file, content)
-  const seed = await new Promise(resolve => seeder.seed(file, { announce, pieceLength: PIECE }, resolve))
+  const seed = await new Promise(resolve => seeder.seed(file, { announce, pieceLength: PIECE, ...flags }, resolve))
   seed.on('error', error => rejectFailure(error))
   return { infoHash: seed.infoHash, torrentFile: seed.torrentFile, name, content, paths: seed.files.map(file => file.path) }
 }
@@ -878,6 +878,84 @@ const scenarios = {
     await pause(100)
     assert.deepEqual(shown(), ['The disk is full'], 'any other error still is')
     await destroy()
+  },
+
+  // A private release (its own flag says so) is announced to its own trackers only, never to the list from Settings: that would
+  // hand its hash to public trackers. At add, after a restart, and for an entry an older version saved with both lists in it.
+  async 'private-release-own-trackers-only' () {
+    const dir = path.join(root, 'private')
+    const own = await startTracker()
+    const fromSettings = await startTracker()
+    const secret = await seedSingle('Solo Eleven - 01', [own.url], { private: true })
+    const open = await seedSingle('Solo Twelve - 01')
+    const first = makeWorker({ dir, trackers: [fromSettings.url] })
+    const torrent = await first.stage(secret)
+    await first.stage(open)
+    await until(() => own.events(secret).includes('start'), 'the tracker of the private release hears of it')
+    await until(() => fromSettings.events(open).includes('start'), 'the tracker from Settings hears of the other release')
+    await pause(1_000)
+    assert.equal(torrent.private, true, 'the release says it is private')
+    assert.deepEqual(fromSettings.events(secret), [], 'the tracker from Settings never hears of a private release')
+    assert.deepEqual(torrent.announce, [own.url], 'it asks its own tracker only')
+    await first.destroy()
+
+    const second = makeWorker({ dir, trackers: [fromSettings.url] })
+    let heard = own.events(secret).length
+    await second.send('stage_all', [secret.infoHash])
+    await second.loaded(secret)
+    await until(() => own.events(secret).slice(heard).includes('start'), 'after a restart its own tracker hears of it again')
+    await pause(1_000)
+    assert.deepEqual(fromSettings.events(secret), [], 'and the tracker from Settings still does not')
+    await second.destroy()
+
+    // An entry as older versions saved it: the Settings list of that day mixed into the release's own.
+    const saved = path.join(dir, 'shiru-cache', secret.infoHash)
+    const entry = bencode.decode(await readFile(saved))
+    entry['announce-list'] = [own.url, fromSettings.url].map(url => [Buffer.from(url)])
+    await writeFile(saved, bencode.encode(entry))
+    const third = makeWorker({ dir, trackers: [fromSettings.url] })
+    heard = own.events(secret).length
+    await third.send('stage_all', [secret.infoHash])
+    await third.loaded(secret)
+    await until(() => own.events(secret).slice(heard).includes('start'), 'loaded from an older entry, its own tracker hears of it')
+    await pause(1_000)
+    assert.deepEqual(fromSettings.events(secret), [], 'and the tracker from Settings does not')
+    await third.destroy()
+  },
+
+  // Queueing a release that was only played, with no episode named, selects nothing more. The viewer is told what is so, not
+  // "This torrent is already queued and downloading in the background..." (nothing of it was).
+  async 'queueing-a-played-release-says-what-is-so' () {
+    const OLD = 'already queued and downloading'
+    const said = messages => messages.filter(message => message.type === 'info').map(message => String(message.data))
+    const pack = await seedPack('Pack Eighteen')
+    const kept = makeWorker({ dir: path.join(root, 'played-queued') })
+    const torrent = await kept.play(pack, { episodes: [3] }, 2)
+    connect(torrent)
+    await until(() => torrent.files[2].done, 'the watched episode finishes')
+    await kept.stage(pack)
+    await pause(300)
+    assert.deepEqual([...torrent._wantedFileIndexes], [2], 'nothing more is selected')
+    assert.ok(!said(kept.messages).some(text => text.includes(OLD)), `the played release is not called queued and downloading (${JSON.stringify(said(kept.messages))})`)
+    assert.ok(said(kept.messages).some(text => text.includes('what you played from it is kept')), 'the viewer is told it is kept with what was played')
+    // Queued for an episode it is a download, and queued once more the old words are true.
+    await kept.stage(pack, { episodes: [1] })
+    await kept.stage(pack, { episodes: [1] })
+    await pause(300)
+    assert.ok(said(kept.messages).some(text => text.includes(OLD)), 'a release that is queued is still said to be')
+    await kept.destroy()
+
+    // Persist Files off: it is not kept, and that is what is said.
+    const single = await seedSingle('Solo Thirteen - 01')
+    const passing = makeWorker({ dir: path.join(root, 'played-queued-off'), persist: false })
+    const played = await passing.play(single, { episodes: [1] }, 0)
+    connect(played)
+    await until(() => played.files[0].done, 'the played release finishes')
+    await passing.stage(single)
+    await pause(300)
+    assert.ok(!said(passing.messages).some(text => text.includes(OLD)), 'with Persist Files off it is not called queued either')
+    assert.ok(said(passing.messages).some(text => text.includes('is not kept')), 'the viewer is told it is not kept')
+    await passing.destroy()
   }
 }
 

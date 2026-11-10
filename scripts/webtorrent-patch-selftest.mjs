@@ -6,7 +6,10 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { register } from 'node:module'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 const root = new URL('../', import.meta.url)
 const read = file => readFileSync(new URL(file, root), 'utf8').split('\r\n').join('\n')
@@ -58,7 +61,8 @@ for (const change of all) {
 // download (walk in the app, 2026-11-10).
 const guard = all.find(change => change.file === 'lib/peer.js' && change.after.includes('if (!peer.conn) return'))
 assert.ok(guard, 'the patch guards the cleanup of a WebRTC peer that was dropped first')
-register(new URL('./webtorrent-patch-node-hook.mjs', import.meta.url), { data: guard })
+// From here on WebTorrent is loaded as the whole patch leaves it.
+register(new URL('./webtorrent-patch-node-hook.mjs', import.meta.url), { data: all })
 const { default: Peer } = await import('../client/node_modules/webtorrent/lib/peer.js')
 for (const report of ['error', 'connect']) {
   const connection = Object.assign(new EventEmitter(), { id: `peer-${report}`, connected: false, destroy () {} })
@@ -67,4 +71,65 @@ for (const report of ['error', 'connect']) {
   assert.doesNotThrow(() => connection.emit(report, new Error('Connection failed.')), `a dropped peer's connection reporting "${report}" ends quietly`)
 }
 
+// A peer that only accepts TCP is reached soon with µTP on. Unpatched, WebTorrent tried µTP four times first (43 s, measured),
+// and an address that was announced again between two tries started over with µTP: a new download sat with no connection
+// for minutes (walk in the app, 2026-11-10; its tracker hands the address out every 15 s).
+const { default: WebTorrent } = await import('../client/node_modules/webtorrent/index.js')
+let reached = 'not run: µTP is not available here'
+if (WebTorrent.UTP_SUPPORT) {
+  const quiet = { dht: false, lsd: false, tracker: false, natUpnp: false, natPmp: false }
+  const seeder = new WebTorrent({ ...quiet, utp: false })
+  const leecher = new WebTorrent({ ...quiet, utp: true })
+  const dir = await mkdtemp(path.join(tmpdir(), 'shiru-patch-test-'))
+  try {
+    const content = Object.assign(Buffer.alloc(300_000, 7), { name: 'probe.bin' })
+    const seed = await new Promise(resolve => seeder.seed(content, { announce: [] }, resolve))
+    const torrent = await new Promise(resolve => leecher.add(seed.torrentFile, { path: dir, announce: [] }, resolve))
+    const address = `127.0.0.1:${seeder.torrentPort}`
+    const started = Date.now()
+    const wire = new Promise(resolve => torrent.once('wire', resolve))
+    torrent.addPeer(address)
+    // As a tracker that is asked every 2 s would hand the address out again.
+    const again = setInterval(() => torrent.addPeer(address), 2_000)
+    const limit = new Promise(resolve => setTimeout(resolve, 12_000, null))
+    const connected = await Promise.race([wire, limit])
+    clearInterval(again)
+    const took = Date.now() - started
+    assert.ok(connected, 'with µTP on, a peer that only accepts TCP is connected within 12 s')
+    assert.equal(connected.type, 'tcpOutgoing', 'over TCP')
+    assert.ok(took >= 3_000, `after one µTP try (${took} ms)`)
+    reached = `a TCP-only peer was connected after ${(took / 1000).toFixed(1)} s with µTP on`
+  } finally {
+    await new Promise(resolve => leecher.destroy(resolve))
+    await new Promise(resolve => seeder.destroy(resolve))
+    // Only the exact directory returned by mkdtemp.
+    assert.equal(path.dirname(dir), path.resolve(tmpdir()))
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+// A private torrent is kept out of local peer discovery, as WebTorrent itself keeps it out of the DHT and peer exchange.
+// (Shiru's worker gives it its own trackers only: scripts/download-engine-selftest.mjs, private-release-own-trackers-only.)
+assert.ok(all.some(change => change.file === 'lib/torrent.js' && change.after.includes('lsd: !this.private && this.client.lsd')), 'the patch keeps a private torrent out of local peer discovery')
+{
+  const quiet = { dht: false, tracker: false, utp: false, natUpnp: false, natPmp: false }
+  const maker = new WebTorrent({ ...quiet, lsd: false })
+  // Local peer discovery is on in this client; with the patch nothing of it starts for a private torrent.
+  const client = new WebTorrent({ ...quiet, lsd: true })
+  const dir = await mkdtemp(path.join(tmpdir(), 'shiru-patch-test-'))
+  try {
+    const content = Object.assign(Buffer.alloc(100_000, 9), { name: 'private.bin' })
+    const made = await new Promise(resolve => maker.seed(content, { announce: [], private: true }, resolve))
+    const torrent = await new Promise(resolve => client.add(made.torrentFile, { path: dir, announce: [] }, resolve))
+    assert.equal(torrent.private, true)
+    assert.ok(torrent.discovery && torrent.discovery.lsd === null && !torrent.discovery.dht, 'a private torrent has no local peer discovery and no DHT')
+  } finally {
+    await new Promise(resolve => client.destroy(resolve))
+    await new Promise(resolve => maker.destroy(resolve))
+    assert.equal(path.dirname(dir), path.resolve(tmpdir()))
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+console.log(`webtorrent-patch selftest: ${reached}`)
 console.log(`webtorrent-patch selftest: ok${pending ? ` (${pending} change(s) of the patch are not in the installed copy yet: run pnpm install)` : ''}`)

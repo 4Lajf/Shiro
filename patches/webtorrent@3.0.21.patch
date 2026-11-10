@@ -28,7 +28,7 @@ index 212f038d9ef74198ff063841351e6d141423ffe6..84704f0cda047253b5a3399996ab82f6
        peer.conn.removeListener('error', onError)
      }
 diff --git a/lib/torrent.js b/lib/torrent.js
-index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..07d0395366123c4c461cedebd84ab4f02c873dba 100644
+index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..8aee94b5b184071778460d5989f3aeeca1345173 100644
 --- a/lib/torrent.js
 +++ b/lib/torrent.js
 @@ -224,6 +224,8 @@ export default class Torrent extends EventEmitter {
@@ -40,7 +40,17 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..07d0395366123c4c461cedebd84ab4f0
          downloaded += (piece.length - piece.missing)
        }
      }
-@@ -1938,6 +1940,8 @@ export default class Torrent extends EventEmitter {
+@@ -417,7 +419,8 @@ export default class Torrent extends EventEmitter {
+       tracker: trackerOpts,
+       port: this.client.torrentPort,
+       userAgent: this.client.userAgent,
+-      lsd: this.client.lsd
++      // Shiru: a private torrent is not announced on the local network either (as with the DHT above).
++      lsd: !this.private && this.client.lsd
+     })
+ 
+     this.discovery.on('error', (err) => {
+@@ -1938,6 +1941,8 @@ export default class Torrent extends EventEmitter {
      // var endGame = (wire.requests.length === 0 && self.store.numMissing < 30)
  
      const piece = self.pieces[index]
@@ -49,3 +59,31 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..07d0395366123c4c461cedebd84ab4f0
      let reservation = isWebSeed ? piece.reserveRemaining() : piece.reserve()
  
      if (reservation === -1 && hotswap && self._hotswap(wire, index)) {
+@@ -2130,8 +2135,11 @@ export default class Torrent extends EventEmitter {
+     this._numPending += 1
+     const donePending = once(() => { this._numPending -= 1 })
+ 
++    // Shiru: a uTP try that never connects is followed by TCP at once (see the close handler below).
++    let utpNeverConnected = this.client.utp && peer.type === Peer.TYPE_UTP_OUTGOING
+     conn.once('connect', () => {
+       donePending()
++      utpNeverConnected = false
+       if (!this.destroyed) peer.onConnect()
+     })
+     conn.once('error', err => {
+@@ -2145,6 +2153,15 @@ export default class Torrent extends EventEmitter {
+     conn.on('close', () => {
+       if (this.destroyed) return
+ 
++      // Shiru: upstream tried uTP four times (5 s each, with waits of 1, 5 and 15 s) before TCP: 43 s to reach a peer
++      // that only accepts TCP, and an address announced again between two tries started over with uTP. TCP now follows
++      // the first uTP try that never connected, with the same count of tries.
++      if (utpNeverConnected) {
++        const newPeer = this._addPeer(peer.addr, 'tcp', peer.source)
++        if (newPeer) newPeer.retries = peer.retries
++        return
++      }
++
+       if (peer.retries >= RECONNECT_WAIT.length) {
+         if (this.client.utp) {
+           const newPeer = this._addPeer(peer.addr, 'tcp', peer.source)
