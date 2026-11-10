@@ -1,17 +1,19 @@
 <script context='module'>
   import { writable } from 'simple-store-svelte'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   // Both kinds of Watch Together (owner 2026-11-10: "we can have both actually becuase they serve different purposes"): the online
   // lobby (upstream's, a code shared between Shiru users, the host's torrent) and Syncplay (a Syncplay server, each with own files).
   const KEY = 'watchTogetherKind'
   const remembered = (() => { try { return localStorage.getItem(KEY) } catch { return null } })()
   /** @type {import('simple-store-svelte').Writable<'online' | 'syncplay'>} */
-  export const lobbyKind = writable(remembered === 'online' ? 'online' : 'syncplay')
+  // Syncplay runs on the desktop app only; on Android and TV the page is the online lobby, which works there.
+  export const lobbyKind = writable(SUPPORTS.isAndroid || remembered === 'online' ? 'online' : 'syncplay')
   lobbyKind.subscribe((kind) => { try { localStorage.setItem(KEY, kind) } catch {} })
 
   // An invite opens its own kind: a Syncplay link carries { syncplay }, a lobby code or link is a string.
-  COMMON.onLobbyInvite((payload) => { lobbyKind.value = payload && typeof payload === 'object' && payload.syncplay ? 'syncplay' : 'online' })
+  COMMON.onLobbyInvite((payload) => { lobbyKind.value = !SUPPORTS.isAndroid && payload && typeof payload === 'object' && payload.syncplay ? 'syncplay' : 'online' })
 </script>
 
 <script>
@@ -20,7 +22,8 @@
   import { status } from '@/modules/networking.js'
   import { click } from '@/modules/lib/click.js'
 
-  const KINDS = [['online', 'Online lobby'], ['syncplay', 'Syncplay']]
+
+  const KINDS = [['online', 'Online lobby'], ...(SUPPORTS.isAndroid ? [] : [['syncplay', 'Syncplay']])]
 </script>
 
 <div class='bg-dark d-flex flex-column h-full w-full overflow-hidden'>

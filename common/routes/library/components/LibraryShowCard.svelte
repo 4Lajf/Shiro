@@ -198,9 +198,11 @@
   <div class='col col-title'>
     <div class='title-cell d-flex align-items-center mw-0'>
       {#if selectable}
-        <!-- Its own click, so ticking never opens the side panel; Shift-click ticks a range (named in the page's Select bar). -->
+        <!-- Its own click and keys, so ticking never opens the side panel (Space on the box ticks it; the row's own key handler
+             opened the panel instead); Shift-click ticks a range (named in the page's Select bar). -->
         <input type='checkbox' class='row-check flex-shrink-0' checked={checked} disabled={!bytes} aria-label='Select {title}'
-          on:click|stopPropagation={(e) => onCheck(card, e.currentTarget.checked, e)} />
+          on:click|stopPropagation={(e) => onCheck(card, e.currentTarget.checked, e)}
+          on:keydown|stopPropagation />
       {/if}
       <div class='poster-ct flex-shrink-0'>
         <SmartImage

@@ -1,5 +1,5 @@
 <script context='module'>
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { matchPhrase } from '@/modules/util.js'
@@ -217,10 +217,22 @@
   function selectWatchedFinished () {
     checked = new Set([...checked, ...watchedAndFinished(allCards)])
   }
+  // The Select bar and the storage line replace each other, taking the pressed button with them: keyboard and remote focus goes
+  // to the first button of the bar that appears instead of being lost.
+  let storageLine
+  async function focusBar () {
+    await tick()
+    storageLine?.querySelector('button:not([disabled])')?.focus()
+  }
+  function startSelect () {
+    selectMode = true
+    focusBar()
+  }
   function endSelect () {
     selectMode = false
     checked = new Set()
     lastChecked = null
+    focusBar()
   }
 
   /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, plans: Array<{ card: any, plan: any }> }} */
@@ -505,7 +517,7 @@
     {:else}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
            (opens the download bar, biggest first). In select mode the line is the selection's bar. -->
-      <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
+      <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <span class='storage-hint'>Shift-click ticks a range.</span>
@@ -525,7 +537,7 @@
           {#if otherBytes > 0}
             <button type='button' class='btn btn-link btn-sm text-muted p-0 other-link' on:click={() => { drawerRequest.value = { sort: 'size' } }}>Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={() => { selectMode = true }}>Select</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={startSelect}>Select</button>
         {/if}
       </div>
       <div class='library-split flex-1 min-h-0 d-flex'>
