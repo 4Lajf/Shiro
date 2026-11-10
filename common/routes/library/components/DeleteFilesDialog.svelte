@@ -43,8 +43,9 @@
     {/if}
     <div class='text-muted font-size-13 mt-5'>Your list does not change.</div>
     <div class='d-flex justify-content-end mt-20 gap-10'>
-      <button type='button' class='btn btn-secondary' disabled={busy} on:click={onCancel}>Cancel</button>
-      <button type='button' class='btn btn-danger-dim' disabled={busy || !freed} on:click={onConfirm}>{busy ? 'Deleting…' : `Delete ${formatBytes(freed)}`}</button>
+      <!-- Muted, as the app's other dialogs: the brightest thing on screen was Cancel (owner 2026-11-09: no blinding buttons). -->
+      <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy} on:click={onCancel}>Cancel</button>
+      <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy || !freed} on:click={onConfirm}>{busy ? 'Deleting…' : `Delete ${formatBytes(freed)}`}</button>
     </div>
   </div>
 </div>
