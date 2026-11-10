@@ -70,6 +70,7 @@ const commonDefaults = {
   deleteFiles: async () => ({ deleted: [], failed: [] }),
   /** Free/total space per drive holding a picked folder; none where the platform cannot tell (the storage line hides). */
   diskSpace: async () => [],
+  defaultDownloadFolder: async () => null,
   revealInFolder: noopAsyncVoid,
   pathExists: noopAsyncBool,
   linkAccount: noopAsyncVoid,

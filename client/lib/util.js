@@ -3,19 +3,14 @@ import { videoRx } from '@/modules/util.js'
 import querystring from 'querystring'
 import parseTorrent from 'parse-torrent'
 import { stat } from 'fs/promises'
-import { statSync } from 'fs'
 import path from 'path'
-import os from 'os'
+import { defaultDownloadDir } from './defaultDownloadDir.js'
 
 /**
- * Temporary directory path for WebTorrent usage (used for fallback).
+ * Temporary directory path for WebTorrent usage (used for fallback): the download folder when none is set, the same one the
+ * Library counts (defaultDownloadDir.js).
  */
-export let TMP
-try {
-  TMP = path.join(statSync('/tmp') && '/tmp', 'webtorrent')
-} catch (err) {
-  TMP = path.join(typeof os.tmpdir === 'function' ? os.tmpdir() : '/', 'webtorrent')
-}
+export const TMP = defaultDownloadDir()
 
 /**
  * Converts an object into a URL query string with safe encoding for special characters.

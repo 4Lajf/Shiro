@@ -18,10 +18,22 @@ const debug = Debug('ui:library:scan')
 
 const UPSERT_BATCH_SIZE = 50
 
-/** @returns {string[]} Unique, non-empty library root folders configured by the user. */
+/** The app's own download folder when none is set (the main process names it; null where there is none, as on Android). */
+let defaultDownloadFolder = null
+/** Asks the main process once, at start (initLibrary), before any scan. */
+export async function loadDefaultDownloadFolder () {
+  try { defaultDownloadFolder = (await COMMON.defaultDownloadFolder?.()) || null } catch { defaultDownloadFolder = null }
+  return defaultDownloadFolder
+}
+
+/**
+ * @returns {string[]} Unique, non-empty library root folders: the download folder (the app's own when none is set: a viewer
+ * who never picked one still sees what the app downloaded, coordinator 2026-11-10) and the folders the user added.
+ */
 export function getLibraryRoots () {
   const roots = []
   if (settings.value.torrentPathNew) roots.push(settings.value.torrentPathNew)
+  else if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
   for (const folder of settings.value.libraryFolders || []) {
     if (folder) roots.push(folder)
   }

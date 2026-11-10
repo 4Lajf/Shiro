@@ -1,5 +1,6 @@
 import fs from 'fs/promises'
 import path from 'path'
+import { defaultDownloadDir } from '../../../client/lib/defaultDownloadDir.js'
 // Imported lazily inside revealInFolder so this module (and its allowlist/delete logic)
 // can be exercised by a plain-node selftest without needing the Electron runtime.
 let _shell
@@ -22,6 +23,10 @@ const registeredRoots = new Set()
 // persist.json (`loadLibraryRoots`). A file the renderer cannot write.
 let rootStore = null
 const ROOTS_KEY = 'libraryRoots'
+// The app's own download folder when none is picked (the engine writes there: client/lib/defaultDownloadDir.js), allowed from the
+// start and never saved: a viewer who set no folder still sees and frees what the app downloaded (coordinator 2026-11-10).
+export const DEFAULT_DOWNLOAD_DIR = path.resolve(defaultDownloadDir())
+registeredRoots.add(DEFAULT_DOWNLOAD_DIR)
 
 function isInsideRoot (filePath, root) {
   const resolved = path.resolve(filePath)
@@ -51,7 +56,7 @@ function resolveRoots (roots = []) {
  */
 export function addLibraryRoots (roots = []) {
   for (const r of resolveRoots(roots)) registeredRoots.add(r)
-  rootStore?.set(ROOTS_KEY, [...registeredRoots])
+  rootStore?.set(ROOTS_KEY, [...registeredRoots].filter((r) => r !== DEFAULT_DOWNLOAD_DIR))
 }
 
 /**
@@ -63,6 +68,11 @@ export function loadLibraryRoots (store) {
   rootStore = store
   const saved = store.get(ROOTS_KEY)
   for (const r of resolveRoots(Array.isArray(saved) ? saved.filter(s => typeof s === 'string') : [])) registeredRoots.add(r)
+}
+
+/** The app's own download folder when none is set, for the Library to scan (read-only: it adds nothing). */
+export function defaultDownloadFolder () {
+  return DEFAULT_DOWNLOAD_DIR
 }
 
 export function getRegisteredRoots () {
@@ -140,7 +150,8 @@ export async function diskSpace () {
   const out = []
   for (const entry of byDrive.values()) {
     try {
-      const st = await fs.statfs(entry.roots[0])
+      // A folder that does not exist yet (nothing downloaded): its drive's figures.
+      const st = await fs.statfs(entry.roots[0]).catch(() => fs.statfs(entry.drive))
       out.push({ ...entry, free: st.bavail * st.bsize, total: st.blocks * st.bsize })
     } catch {}
   }

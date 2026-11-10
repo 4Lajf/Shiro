@@ -18,6 +18,8 @@ import * as libraryFs from './libraryFs.js'
 import Store from './store.js'
 
 let passed = 0
+// The folders the user picked: everything allowed except the app's own download folder, which is allowed from the start.
+const picked = () => libraryFs.getRegisteredRoots().filter((r) => r !== libraryFs.DEFAULT_DOWNLOAD_DIR)
 function ok (name, fn) {
   try {
     fn()
@@ -52,14 +54,14 @@ ok('addLibraryRoots remains available for pickFolder to call internally', () => 
 
 console.log('listVideoFiles must not widen the delete allowlist')
 ok('listVideoFiles(["C:\\\\"]) does not register the whole drive as a delete root', () => {
-  assert.deepEqual(libraryFs.getRegisteredRoots(), [])
+  assert.deepEqual(picked(), [])
   // Intentionally NOT awaited: walking an entire physical drive is impractical in a
   // test. The vulnerable version registered roots *synchronously*, before starting the
   // recursive walk, so asserting immediately after this call (without awaiting the walk
   // itself) is sufficient to catch a regression. The dangling walk promise is swallowed
   // and the process force-exits at the end of this file so it can't hang the test run.
   libraryFs.listVideoFiles(['C:\\']).catch(() => {})
-  assert.deepEqual(libraryFs.getRegisteredRoots(), [])
+  assert.deepEqual(picked(), [])
 })
 
 console.log('deleteFiles authorization')
@@ -82,20 +84,23 @@ await okAsync('scanning a wide renderer-supplied root via listVideoFiles does no
   // Simulates a renderer asking to scan a broad, non-picker root (e.g. a settings
   // library folder). Listing must still work, but must not grant delete rights.
   await libraryFs.listVideoFiles([outsideRoot])
-  assert.deepEqual(libraryFs.getRegisteredRoots(), [])
+  assert.deepEqual(picked(), [])
   const { deleted, failed } = await libraryFs.deleteFiles([outsideFile])
   assert.deepEqual(deleted, [])
   assert.equal(failed.length, 1)
   await fs.access(outsideFile) // still exists
 })
 
-await okAsync('diskSpace reads the drives of the picked folders only (none picked: nothing)', async () => {
-  assert.deepEqual(await libraryFs.diskSpace(), [])
+await okAsync("diskSpace before any pick: only the drive of the app's own download folder, even before that folder exists", async () => {
+  const drives = await libraryFs.diskSpace()
+  assert.equal(drives.length, 1)
+  assert.deepEqual(drives[0].roots, [libraryFs.DEFAULT_DOWNLOAD_DIR])
+  assert.ok(drives[0].total > 0)
 })
 
 await okAsync('addLibraryRoots (simulated pickFolder) unlocks delete for that root only', async () => {
   libraryFs.addLibraryRoots([tmpRoot])
-  assert.deepEqual(libraryFs.getRegisteredRoots(), [path.resolve(tmpRoot)])
+  assert.deepEqual(picked(), [path.resolve(tmpRoot)])
 
   const { deleted, failed } = await libraryFs.deleteFiles([insideFile])
   assert.deepEqual(deleted, [insideFile])
@@ -104,9 +109,8 @@ await okAsync('addLibraryRoots (simulated pickFolder) unlocks delete for that ro
 })
 
 await okAsync('diskSpace: one entry for the picked folder\'s drive, with free and total from the system', async () => {
-  const drives = await libraryFs.diskSpace()
+  const drives = (await libraryFs.diskSpace()).filter((d) => d.roots.includes(path.resolve(tmpRoot)))
   assert.equal(drives.length, 1)
-  assert.deepEqual(drives[0].roots, [path.resolve(tmpRoot)])
   assert.ok(drives[0].total > 0 && drives[0].free >= 0 && drives[0].free <= drives[0].total)
 })
 
@@ -141,10 +145,11 @@ await okAsync('a folder picked in an earlier run allows deleting after a restart
   assert.deepEqual(failed, [])
 })
 
-await okAsync('a folder picked now is written to the store for the next run', async () => {
+await okAsync("a folder picked now is written to the store for the next run; the app's own download folder is not", async () => {
   libraryFs.addLibraryRoots([laterRoot])
   const reread = new Store(storeDir, 'persist.json', {}).get('libraryRoots')
   assert.ok(reread.includes(path.resolve(laterRoot)))
+  assert.ok(!reread.includes(libraryFs.DEFAULT_DOWNLOAD_DIR))
   assert.ok(reread.includes(path.resolve(savedRoot)), 'earlier folders are kept')
 })
 
