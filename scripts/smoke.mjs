@@ -7,7 +7,8 @@
 // list stub (scripts/rank-stub-server.mjs) on a free port; Electron on a new temp profile with a debug port. Over that port it
 // records every uncaught error, console.error and failed local file load in the window and in the torrent worker, then opens:
 // Home, the Seasonal home (Seasonal turned on, AutoGrab off, autoplay off, the stub as the release list, downloads in a temp folder),
-// Schedule, Library, Settings, Search, and the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers).
+// Schedule, Library, Settings, Search, the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers), and
+// last the Seasonal home of a made-up signed-in account with a stored list (scripts/smoke-fixture.json; see "signed in" below).
 // One screenshot each and smoke-report.json go to --out (default .local/smoke/<time>). Exit 0 only when every screen showed its
 // content in time and no error was recorded. Needs the internet for AniList (Home, Search).
 import { spawn, execFileSync } from 'node:child_process'
@@ -260,5 +261,56 @@ await step('release-list', async () => {
   for (let i = 0; i < 20; i++) { await sleep(300); const now = await evaluate(playAt); if (now.x === play.x && now.y === play.y) break; play = now }
   await clickAt(play.x, play.y)
 }, listReady, 40_000)
+
+// ---------- signed in, with a list ----------
+// The Seasonal home of a signed-in viewer is built from their list; a profile with no list never builds it (a long runner on the
+// owner's list blanked it on every launch from 945f0761 to 8111f2d5 and this run passed). So: a made-up signed-in state — a user id
+// AniList does not have and an invalid token marked expired (the app then sends no token: nothing can be written to any account) —
+// with a stored list of three shows from scripts/smoke-fixture.json: a long runner whose 50 listed air times are all past while its
+// next episode is two days ahead, an airing show (episode 7 in two days), a finished one. Air times are set here, relative to now.
+const FIXTURE_USER = 990001
+const fixture = JSON.parse(readFileSync(join(root, 'scripts/smoke-fixture.json'), 'utf8'))
+const nowS = Math.floor(Date.now() / 1000)
+const DAY = 86_400
+fixture.longRunner.airingSchedule = { nodes: Array.from({ length: 50 }, (_, i) => ({ episode: 1101 + i, airingAt: nowS - 7 * DAY * (50 - i) })) }
+fixture.longRunner.nextAiringEpisode = { episode: 1151, timeUntilAiring: 2 * DAY, airingAt: nowS + 2 * DAY }
+fixture.airing.airingSchedule = { nodes: Array.from({ length: 12 }, (_, i) => ({ episode: i + 1, airingAt: nowS + 2 * DAY + 7 * DAY * (i - 6) })) }
+fixture.airing.nextAiringEpisode = { episode: 7, timeUntilAiring: 2 * DAY, airingAt: nowS + 2 * DAY }
+const viewer = { token: 'smoke-fixture-invalid-token', expires_in: 1, reauth: true, viewer: { data: { Viewer: { id: FIXTURE_USER, name: 'Smoke', avatar: {}, mediaListOptions: { scoreFormat: 'POINT_10', animeList: { customLists: [] } } } } } }
+let signedIn = false
+try {
+  await evaluate(`localStorage.setItem('ALviewer', ${JSON.stringify(JSON.stringify(viewer))})`)
+  await cdp.send('Page.reload')
+  // The app makes the account's own store on its first start signed in.
+  for (let t0 = Date.now(); !signedIn && Date.now() - t0 < 30_000; await sleep(250)) signedIn = await evaluate(`indexedDB.databases().then((l) => l.some((d) => d.name === '${FIXTURE_USER}'))`).catch(() => false)
+  if (!signedIn) throw new Error(`the app made no store for the signed-in account ${FIXTURE_USER} within 30 s`)
+  await sleep(3000) // its first writes
+  await evaluate(`(async () => {
+    const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+    const done = (tx) => new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error) })
+    const now = Date.now()
+    const shows = ${JSON.stringify(fixture)}
+    const shared = await req(indexedDB.open('shiru-shared'))
+    const stx = shared.transaction(['medias'], 'readwrite')
+    for (const m of Object.values(shows)) stx.objectStore('medias').put({ key: String(m.id), value: { ...m, cachedAt: now, expiry: now + 365 * 864e5 } })
+    await done(stx); shared.close()
+    const entry = (id, progress, status, ago) => ({ mediaListEntry: { id, progress, repeat: 0, status, customLists: [], score: 0, updatedAt: Math.floor(now / 1000) - ago } })
+    const entries = { [shows.longRunner.id]: entry(1, 1100, 'CURRENT', 0), [shows.airing.id]: entry(2, 5, 'CURRENT', 60), [shows.finished.id]: entry(3, 24, 'COMPLETED', 120) }
+    const lists = [{ status: 'CURRENT', entries: [{ media: shows.longRunner.id }, { media: shows.airing.id }] }, { status: 'COMPLETED', entries: [{ media: shows.finished.id }] }]
+    const user = await req(indexedDB.open('${FIXTURE_USER}'))
+    const fallback = await req(indexedDB.open('default'))
+    const defaults = await req(fallback.transaction('general').objectStore('general').get('settings')); fallback.close()
+    const tx = user.transaction(['user_lists', 'general'], 'readwrite')
+    tx.objectStore('user_lists').put({ key: 'entries', value: entries })
+    // the key the app reads the list under (anilist.js getUserLists: JSON of { sort, id })
+    tx.objectStore('user_lists').put({ key: JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: ${FIXTURE_USER} }), value: { data: { data: { MediaListCollection: { lists } } }, expiry: now + 365 * 864e5, cachedAt: now } })
+    const v = defaults?.value || {}
+    tx.objectStore('general').put({ key: 'settings', value: { ...v, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false, homeMode: 'seasonal' } } })
+    await done(tx); user.close()
+  })()`)
+  await cdp.send('Page.reload')
+} catch (e) { report.errors.push(`signed-in setup: ${e.message}`) }
+// The cards of both shows on the list that are airing, and not the page's "Couldn't load your anime list".
+await step('seasonal-home-signed-in', null, `document.body.innerText.includes(${JSON.stringify(fixture.longRunner.title.userPreferred)}) && document.body.innerText.includes(${JSON.stringify(fixture.airing.title.userPreferred)}) && !/load your anime list/i.test(document.body.innerText) && ${picturesOnScreen(2)}`, 45_000)
 
 await finish(report.errors.length || report.steps.some((s) => !s.ok) ? 1 : 0)
