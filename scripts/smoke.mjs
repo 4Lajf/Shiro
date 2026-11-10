@@ -264,13 +264,23 @@ await step('release-list', async () => {
   await cdp.send('Input.insertText', { text: 'Sousou no Frieren' })
   if ((await waitFor('[...document.querySelectorAll("*")].some((e) => e.children.length === 0 && e.textContent.trim() === "Sousou no Frieren" && e.getBoundingClientRect().width > 0)', 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
   await sleep(500)
-  // The results can re-render between finding the title and measuring it (two runs on 2026-11-10 got null here while AniList's
-  // answer was still loading): ask again for up to 20 s.
-  let card = null
-  for (let i = 0; !card && i < 80; i++) { card = await centreOf('Sousou no Frieren'); if (!card) await sleep(250) }
-  if (!card) throw new Error('the "Sousou no Frieren" result went away before it could be clicked')
-  await clickAt(card.x, card.y)
-  if ((await waitFor('[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))', 20_000)) == null) throw new Error('the show page did not open')
+  // The results re-render while AniList's answer loads and the grid moves into place (runs on 2026-11-10 measured null, or clicked
+  // where the card had been): click the result once it stands still (same place twice, 300 ms apart), and again if no page opens.
+  const showOpen = '[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))'
+  let opened = false
+  for (let attempt = 0; !opened && attempt < 3; attempt++) {
+    let card = null
+    for (let i = 0; i < 80; i++) {
+      const now = await centreOf('Sousou no Frieren')
+      if (now && card && Math.abs(now.x - card.x) < 1 && Math.abs(now.y - card.y) < 1) break
+      card = now
+      await sleep(300)
+    }
+    if (!card) throw new Error('the "Sousou no Frieren" result went away before it could be clicked')
+    await clickAt(card.x, card.y)
+    opened = (await waitFor(showOpen, 10_000)) != null
+  }
+  if (!opened) throw new Error('the show page did not open')
   // The show page slides in: click its play button only once it stands still (same place twice, 300 ms apart).
   const playAt = '(() => { const b = [...document.querySelectorAll(".modal.show button")].find((x) => /Watch Now|Continue Now|Rewatch Now/.test(x.textContent)); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()'
   let play = await evaluate(playAt)
