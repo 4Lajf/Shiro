@@ -93,9 +93,10 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
 
 /**
  * A hand-off that failed: its cause goes on the episode's row (`detail.cause`, which reasons.js words for the poster's mark) and
- * back to the caller. The technical particulars are logged by the caller, never stored: nothing reads them from a row.
+ * back to the caller. The technical particulars are logged by the caller, not stored: nothing reads them from a row. The one
+ * exception is `error`, a single short line of why, kept for whoever looks at the row after the log is gone.
  * @param {any} target
- * @param {{ cause: string, hash?: string, message?: string }} detail
+ * @param {{ cause: string, hash?: string, message?: string, error?: string }} detail
  * @param {Record<string, any>} [row] what else the row carries (the release's hash, title and link, or the earlier event)
  */
 async function failed (target, detail, row = {}) {
@@ -235,7 +236,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     const stageId = resolved.payload
     if (!stageId) {
       debug('no .torrent or magnet proved to be the picked release; nothing staged', hash, resolved.error)
-      return failed(target, { cause: 'torrent_metadata_identity_failed', hash: hash || undefined }, release)
+      return failed(target, { cause: 'torrent_metadata_identity_failed', hash: hash || undefined, error: resolved.error }, release)
     }
     const stageLink = typeof stageId === 'string' ? stageId : torrentID
     const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
@@ -295,7 +296,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     return { ok: true, event: queued }
   } catch (e) {
     debug('stage failed', hash, e?.stack || e?.message || String(e))
-    return failed(target, { cause: 'stage_exception', hash: hash || undefined }, release)
+    return failed(target, { cause: 'stage_exception', hash: hash || undefined, error: String(e?.message || e).slice(0, 180) }, release)
   }
 }
 

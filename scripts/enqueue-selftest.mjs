@@ -138,14 +138,15 @@ assert.ok(!t.staged[0][0].includes(OTHER))
 // A row with no usable hash at all: nothing is staged.
 reset()
 res = await enqueueCandidate({ item: { title: item.title, infoHash: 'not-a-hash', link: URL_ }, target, event, served })
-assert.deepEqual(res.detail, { cause: 'torrent_metadata_identity_failed', hash: undefined })
+assert.deepEqual(res.detail, { cause: 'torrent_metadata_identity_failed', hash: undefined, error: 'expected_infohash_missing' })
+assert.deepEqual(lastRow(), failedRow({ cause: 'torrent_metadata_identity_failed', hash: undefined, error: 'expected_infohash_missing' }, { hash: undefined, title: item.title, link: URL_ }))
 assert.deepEqual([t.staged.length, fetched.length], [0, 0])
 
 reset()
 t.stageThrows = true
 res = await enqueueCandidate({ item, target, event, served })
-assert.deepEqual(res.detail, { cause: 'stage_exception', hash: HASH })
-assert.deepEqual(lastRow(), failedRow({ cause: 'stage_exception', hash: HASH }, release))
+assert.deepEqual(res.detail, { cause: 'stage_exception', hash: HASH, error: 'engine fault' })
+assert.deepEqual(lastRow(), failedRow({ cause: 'stage_exception', hash: HASH, error: 'engine fault' }, release))
 
 // Usenet: off, no key for the post's site, the client refusing, and queued.
 const nzb = { kind: 'nzb', title: '[Group] Show - 03 (nzb)', infoHash: HASH, nzb: { indexer: 'ExampleNZB', id: '1' } }
@@ -155,8 +156,9 @@ assert.deepEqual(lastRow(), failedRow({ cause: 'usenet_disabled' }, { group: 'Gr
 reset()
 t.seasonalSettings.usenet = { enabled: true, client: 'sabnzbd', clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
 res = await enqueueCandidate({ item: nzb, target, event, served })
-assert.equal(res.detail.cause, 'usenet_key_missing')
-assert.match(lastRow().detail.message, /This release is on ExampleNZB; add your key/)
+const keyMissing = { cause: 'usenet_key_missing', message: 'This release is on ExampleNZB; add your key for that site in Seasonal settings to download it.' }
+assert.deepEqual(res.detail, keyMissing)
+assert.deepEqual(lastRow(), failedRow(keyMissing, { group: 'Group' }))
 t.nzbUrl = 'https://nzb.example/get/1'
 t.nzbAnswer = { ok: false, error: 'refused' }
 res = await enqueueCandidate({ item: nzb, target, event, served })

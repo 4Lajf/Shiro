@@ -72,11 +72,12 @@ export async function torrentPayloadSelftest () {
 
   // It answers with another release's .torrent, or with something that is none: neither is staged, the picked hash's magnet is.
   for (const body of [other.bytes, 'an error page']) {
-    let calls = 0
-    const swapped = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async () => { calls++; return answer(body) }, title: 'Fixture' })
+    const signals = []
+    const swapped = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async (_url, { signal }) => { signals.push(signal); return answer(body) }, title: 'Fixture' })
     assert.equal(swapped.kind, 'magnet')
     assert.match(String(swapped.payload), magnetFor(EXPECTED))
-    assert.equal(calls, 1, 'an answer that is not the release is not asked for again')
+    assert.equal(signals.length, 1, 'an answer that is not the release is not asked for again')
+    assert.equal(signals[0].aborted, true, 'and its request is ended')
   }
 
   // No picked hash: nothing is asked and nothing is staged.
@@ -104,10 +105,12 @@ export async function torrentPayloadSelftest () {
     sleepImpl: async (ms) => { pauses.push(ms) }
   })
   assert.deepEqual([retried.kind, busy, pauses], ['torrent_bytes', 2, [400]])
-  for (const [status, tries] of [[503, 3], [429, 3], [404, 1], [403, 1]]) {
-    let calls = 0
-    const failed = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async () => { calls++; return answer('no', { status }) }, sleepImpl: noWait })
-    assert.deepEqual([failed.kind, calls], ['magnet', tries], `HTTP ${status}`)
+  for (const [status, tries, waits] of [[503, 3, [400, 800]], [429, 3, [400, 800]], [404, 1, []], [403, 1, []]]) {
+    const signals = []
+    const waited = []
+    const failed = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async (_url, { signal }) => { signals.push(signal); return answer('no', { status }) }, sleepImpl: async (ms) => { waited.push(ms) } })
+    assert.deepEqual([failed.kind, signals.length, waited], ['magnet', tries, waits], `HTTP ${status}`)
+    assert.ok(signals.every((signal) => signal.aborted), 'each refused request is ended')
   }
   let down = 0
   const unreachable = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async () => { down++; throw new TypeError('fetch failed') }, sleepImpl: noWait })
@@ -130,15 +133,26 @@ export async function torrentPayloadSelftest () {
   })
   assert.deepEqual([alternate.kind, order], ['torrent_bytes', [directUrl, alternateUrl]])
 
-  // An answer longer than a .torrent is not read to its end, whether it says its length or not; one with no stream is not read.
+  // An answer longer than a .torrent is not taken. One that states such a length is not read at all: here the body itself is the
+  // picked release's .torrent and would be taken if it were read.
+  let stated = 0
+  let read = 0
+  const statedLong = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, {
+    maxBytes: 4096,
+    fetchImpl: async () => { stated++; return { ok: true, status: 200, headers: { get: (name) => (name === 'content-length' ? '5000' : null) }, body: { getReader: () => { read++; return new Response(picked.bytes).body.getReader() } } } }
+  })
+  assert.deepEqual([statedLong.kind, stated, read], ['magnet', 1, 0])
+  // One that states no length is read up to the limit and no further: of three pieces, the third is never asked for.
   assert.ok(picked.bytes.byteLength > 64)
-  for (const headers of [{ 'content-length': '999' }, {}]) {
-    let calls = 0
-    const tooLong = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { maxBytes: 64, fetchImpl: async () => { calls++; return answer(picked.bytes, { status: 200, headers }) } })
-    assert.deepEqual([tooLong.kind, calls], ['magnet', 1])
-  }
-  const noStream = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, body: null }) })
-  assert.equal(noStream.kind, 'magnet')
+  let pieces = 0
+  const piecemeal = { getReader: () => ({ read: async () => { pieces++; return pieces <= 3 ? { done: false, value: picked.bytes.subarray(0, 40) } : { done: true } } }) }
+  let unstated = 0
+  const unstatedLong = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { maxBytes: 64, fetchImpl: async () => { unstated++; return { ok: true, status: 200, headers: { get: () => null }, body: piecemeal } } })
+  assert.deepEqual([unstatedLong.kind, unstated, pieces], ['magnet', 1, 2])
+  // One with no stream cannot be read within a limit: not read, and not asked for again.
+  let streamless = 0
+  const noStream = await resolveVerifiedTorrentStagePayload(directUrl, EXPECTED, { fetchImpl: async () => { streamless++; return { ok: true, status: 200, headers: { get: () => null }, body: null } }, sleepImpl: async () => { throw new Error('no pause: it is not tried again') } })
+  assert.deepEqual([noStream.kind, streamless], ['magnet', 1])
 
   // A link that is no known .torrent address is never asked.
   const unknown = await resolveVerifiedTorrentStagePayload('https://example.test/download?id=42', EXPECTED, {
