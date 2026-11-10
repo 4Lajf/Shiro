@@ -704,8 +704,8 @@ const untouched = (file) => !file.done && file.downloaded <= 2 * PIECE
 const fetched = (t) => t.files.reduce((sum, f) => sum + f.downloaded, 0)
 const video = (app) => app.evaluate('(() => { const v = document.querySelector("video"); return v ? { t: v.currentTime, paused: v.paused, ready: v.readyState, error: v.error?.message || null } : null })()')
 
-/** Search -> the show -> its episode: the release list for that episode. */
-async function releaseList (app, episode) {
+/** Search with the show among its results (typed again when the page does not hold it yet). */
+async function showInSearch (app) {
   await app.key('Escape'); await sleep(300)
   await app.key('Escape'); await sleep(300)
   const titleSeen = `[...document.querySelectorAll('.title')].some((e) => e.textContent.trim() === ${JSON.stringify(SHOW)} && e.getBoundingClientRect().width > 0)`
@@ -728,11 +728,18 @@ async function releaseList (app, episode) {
     await nav(app, 'Home')
     await sleep(1500)
   }
+}
+
+/** Search -> the show -> its episode: the release list for that episode. */
+async function releaseList (app, episode) {
+  await showInSearch(app)
   await sleep(600)
   // The show is pressed once its title stands still, and the press is checked: the show's page (the details window) must open.
+  // The title is scrolled into view first: Search's own first list can hold the show below the window's edge, and a press there
+  // lands outside the window and opens nothing (ppress, 2026-11-10: nothing lay under the pointer in the one dead press of 14).
   // Seen three times on 2026-11-10: the press did nothing, the Search results stayed on screen, and the walk then reported
   // "the show page lists no episode". A press that opens nothing is noted (how often the app meets it) and made again.
-  const titleAt = `(() => { const e = [...document.querySelectorAll('.title')].find((x) => x.textContent.trim() === ${JSON.stringify(SHOW)} && x.getBoundingClientRect().width > 0); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
+  const titleAt = `(() => { const e = [...document.querySelectorAll('.title')].find((x) => x.textContent.trim() === ${JSON.stringify(SHOW)} && x.getBoundingClientRect().width > 0); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
   const pageOpen = `!!document.querySelector('.modal.modal-full.show')`
   for (let press = 1; ; press++) {
     let spot = await app.evaluate(titleAt)
@@ -2076,6 +2083,82 @@ points.pepisodes = async () => {
   check('the show page lists its episodes and episode 1 opens while ani.zip does not answer', !failure && held > 0, failure || (held ? '' : 'no ani.zip request was seen: nothing was held'))
   console.log(`PEPISODES held=${held} ${failure ? 'FAILED' : 'listed'} seconds=${seconds}`)
   await app.cdp.send('Fetch.disable').catch(() => {})
+  await finish([app])
+}
+
+// A search result pressed many times in one start: how often a press opens nothing, and what lay under the pointer then.
+// Two kinds of press, in turn: "moved" = the pointer goes to the result and presses (a viewer who moves and clicks);
+// "resting" = the pointer already rests on the result while the results are drawn again, then presses without moving.
+//   node scripts/engine-walk.mjs ppress [--presses 15]
+points.ppress = async () => {
+  const at = process.argv.indexOf('--presses')
+  const PRESSES = at > 0 ? Number(process.argv[at + 1]) || 15 : 15
+  const cpu0 = cpuNow()
+  const { app } = await setup('ppress', { only: ['single1'] })
+  const titleSeen = `[...document.querySelectorAll('.title')].some((e) => e.textContent.trim() === ${JSON.stringify(SHOW)} && e.getBoundingClientRect().width > 0)`
+  const titleAt = `(() => { const e = [...document.querySelectorAll('.title')].find((x) => x.textContent.trim() === ${JSON.stringify(SHOW)} && x.getBoundingClientRect().width > 0); if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
+  const pageOpen = `!!document.querySelector('.modal.modal-full.show')`
+  const underAt = (p) => `(() => { const e = document.elementFromPoint(${p.x}, ${p.y}); if (!e) return null
+    const c = (x) => x ? x.tagName.toLowerCase() + (typeof x.className === 'string' && x.className.trim() ? '.' + x.className.trim().split(' ').filter(Boolean).slice(0, 4).join('.') : '') : null
+    const card = e.closest('.small-card-ct, .full-card-ct, .episode-card')
+    return { el: c(e), card: c(card), cardTitle: card?.querySelector('.title')?.textContent.trim() || null, toast: !!e.closest('[data-sonner-toast], [data-sonner-toaster]'), modal: c(e.closest('.modal')), cards: document.querySelectorAll('.small-card-ct, .full-card-ct').length } })()`
+  const still = async () => {
+    let spot = await app.evaluate(titleAt)
+    for (let i = 0; i < 20; i++) {
+      await sleep(250)
+      const now = await app.evaluate(titleAt)
+      if (now && spot && now.x === spot.x && now.y === spot.y) return now
+      spot = now
+    }
+    return spot
+  }
+  const tally = { moved: { opened: 0, dead: 0 }, resting: { opened: 0, dead: 0 } }
+  const times = []
+  for (let n = 1; n <= PRESSES; n++) {
+    const kind = n % 2 ? 'moved' : 'resting'
+    await app.key('Escape'); await sleep(300)
+    await app.key('Escape'); await sleep(300)
+    await showInSearch(app)
+    let spot = await still()
+    if (!spot) throw new Error(`"${SHOW}" is not among the Search results (press ${n})`)
+    if (kind === 'resting') {
+      // The pointer rests on the result; the results are drawn again under it (the title typed again, keys only); then the press, no move.
+      await app.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y })
+      await sleep(500)
+      await app.evaluate(`(() => { for (const i of document.querySelectorAll('input[type=search]')) { const r = i.getBoundingClientRect(); if (r.width < 20 || r.top < 0 || r.top > 300) continue; i.focus(); i.select(); return true } return false })()`)
+      await app.type(SHOW.slice(0, -1))
+      await sleep(900)
+      await app.type(SHOW.slice(-1))
+      if ((await app.waitFor(titleSeen, 80_000)) == null) throw new Error(`Search lost "${SHOW}" after it was typed again (press ${n})`)
+      spot = await still()
+      if (!spot) throw new Error(`"${SHOW}" is not among the Search results after typing again (press ${n})`)
+    }
+    const before = await app.evaluate(underAt(spot)).catch(() => null)
+    const t0 = Date.now()
+    if (kind === 'moved') await app.clickAt(spot.x, spot.y)
+    else {
+      await app.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: spot.x, y: spot.y, button: 'left', clickCount: 1 })
+      await app.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: spot.x, y: spot.y, button: 'left', clickCount: 1 })
+    }
+    const open = (await app.waitFor(pageOpen, 8000)) != null
+    const ms = Date.now() - t0
+    if (open) { tally[kind].opened++; times.push(ms) } else {
+      tally[kind].dead++
+      const after = await app.evaluate(underAt(spot)).catch(() => null)
+      await app.shot(`ppress-dead-${n}`).catch(() => {})
+      note(`press ${n} (${kind}) opened nothing in 8 s: under the pointer before ${JSON.stringify(before)}, after ${JSON.stringify(after)}`)
+      // The same spot pressed once more, moved: does a second press open it?
+      await app.clickAt(spot.x, spot.y)
+      const second = (await app.waitFor(pageOpen, 8000)) != null
+      note(`press ${n}: a second press ${second ? 'opened the page' : 'opened nothing either'}`)
+    }
+    log(`  press ${n} ${kind}: ${open ? `page in ${ms} ms` : 'NOTHING'} (under the pointer: ${before?.el}, card "${before?.cardTitle}", toast ${before?.toast})`)
+  }
+  const dead = tally.moved.dead + tally.resting.dead
+  times.sort((a, b) => a - b)
+  note(`${PRESSES} presses on "${SHOW}" in Search: moved ${JSON.stringify(tally.moved)}, resting ${JSON.stringify(tally.resting)}; page open in ${times[0] ?? '-'} to ${times[times.length - 1] ?? '-'} ms`)
+  check('every press on a Search result opens the show page', dead === 0, dead ? `${dead} of ${PRESSES} opened nothing` : '')
+  console.log(`PPRESS presses=${PRESSES} dead=${dead} moved=${JSON.stringify(tally.moved)} resting=${JSON.stringify(tally.resting)} machineLoad=${loadSince(cpu0)}%`)
   await finish([app])
 }
 
