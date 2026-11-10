@@ -7,17 +7,7 @@
  *
  * Plain-Node loadable: only pure grab modules are imported.
  */
-import { bytesPerEpisode, sizeMeasuresOneFile, releaseIdentity } from './releaseFacts.js'
-import { foldAlnum } from './titleFold.js'
-
-/**
- * Below this many rows at the chosen resolution the modal shows every resolution instead.
- *
- * Three, the same bar the modal already uses for "the list came back thin" (the ameNZB hint).
- * One or two rows is not a choice; a blank list at 1080p for a show that only exists at 720p
- * is the failure the owner reported.
- */
-export const MIN_ROWS_AT_RESOLUTION = 3
+import { bytesPerEpisode, sizeMeasuresOneFile } from './releaseFacts.js'
 
 /**
  * The resolution the modal applies, from the same source AutoGrab reads.
@@ -32,22 +22,6 @@ export const MIN_ROWS_AT_RESOLUTION = 3
 export function modalResolution (settings, override) {
   if (override != null) return String(override)
   return String(settings?.seasonal?.resolution ?? '')
-}
-
-/**
- * The key that makes two rows copies of one release, looser than `releaseIdentity`.
- *
- * The same upload reaches the pool from several indexes, re-hashed or re-titled: a CRC added
- * or dropped, `.mkv` on the end, a revision tag. `dedupeByIdentity` (hash or exact folded
- * title) catches the exact repeats; this catches the copies.
- * @param {any} row
- */
-export function releaseCopyKey (row) {
-  const title = String(row?.title || '')
-    .replace(/\[[0-9a-f]{8}\]/gi, ' ')
-    .replace(/\.(?:mkv|mp4|avi|m4v|webm)$/i, '')
-  const folded = foldAlnum(title)
-  return folded ? `${releaseIdentity(row).kind}:${folded}` : ''
 }
 
 /**
@@ -251,38 +225,14 @@ export function ladderSectionLabel (section) {
 }
 
 /**
- * The same release, by hash when both rows have one, else by link. Two hashless rows never
- * match on an empty hash, which would hide every hashless row behind a hashless "best".
- * @param {any} a
- * @param {any} b
- */
-export function sameRelease (a, b) {
-  if (!a || !b) return false
-  const ha = String(a.hash || '').toLowerCase()
-  const hb = String(b.hash || '').toLowerCase()
-  if (ha && hb) return ha === hb
-  return !!a.link && a.link === b.link
-}
-
-/**
  * The card type a ranked row renders with: the "Best Release" badge sits on the crowned
  * row in its place in the ladder, never on a separate first card. Crowned means
  * `crownBestRelease`'s pick, so a curated SeaDex row never wears it, it has its own
- * "Curated" badge. The autoplay countdown is a separate thing (`isAutoplayRow`): it follows
- * the audio-language pick, which can be a curated row.
+ * "Curated" badge.
  *
  * @param {any} row
  * @returns {'best' | 'default'}
  */
 export function displayCardType (row) {
   return row?.type === 'best' && !row?.seadex ? 'best' : 'default'
-}
-
-/**
- * The row autoplay would take, which wears the countdown wherever it sits.
- * @param {any} row
- * @param {any} best the autoplay pick, or null while it resolves
- */
-export function isAutoplayRow (row, best) {
-  return !!best && sameRelease(row, best)
 }

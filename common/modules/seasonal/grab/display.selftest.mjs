@@ -1,34 +1,18 @@
-// The display helpers kept when the finder moved to the index server: the folds and release facts answer as the old
-// titleNormalize.js / variety.js did (values recorded from 0a834cf6's titleNormalize.js), plus the AutoGrab
+// The display helpers kept when the finder moved to the index server: the release facts answer as the old variety.js did, plus the AutoGrab
 // preferences the app still reads itself (grabPrefs.js), its work items (workQueue.js `workTarget`) and the release line.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/display.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { foldAlnum, foldedTitleKeys, foldPunctuation } from './titleFold.js'
-import { bytesPerEpisode, sizeBand, sizeMeasuresOneFile, releaseIdentity, SIZE_BAND_NAMES } from './releaseFacts.js'
+import { bytesPerEpisode, sizeBand, sizeMeasuresOneFile, SIZE_BAND_NAMES } from './releaseFacts.js'
 import { groupPreferencesFor, configuredGroup, inQuietHours } from './grabPrefs.js'
 import { rememberGroup, clearGroup } from './groupAffinity.js'
 import { releaseLineOf } from './releaseLine.js'
-import { releaseCopyKey } from './modalView.js'
 import { pickEpisodeRules } from './rankPrefs.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
 
-ok('folds answer as titleNormalize.js did (recorded at 0a834cf6)', () => {
-  assert.equal(foldAlnum('Kakegurui ××'), 'kakeguruixx')
-  assert.equal(foldAlnum('Re:Zero kara Hajimeru Isekai Seikatsu'), 'rezerokarahajimeruisekaiseikatsu')
-  assert.equal(foldAlnum('Pokémon: The Movie'), 'pokemonthemovie')
-  assert.equal(foldAlnum('Kouchou_sensei_to_kujira'), 'kouchousenseitokujira')
-  assert.equal(foldAlnum('Comic Deformed Theatre'), 'comicdeformedtheater')
-  assert.equal(foldAlnum('Tom & Jerry ☆ Special'), 'tomandjerryspecial')
-  assert.equal(foldAlnum('ＡＢＣ　テスト'), 'abc')
-  assert.deepEqual(foldedTitleKeys('Show (TV) (2024)'), ['showtv2024', 'showtv', 'show'])
-  assert.deepEqual(foldedTitleKeys('Fate/stay night (2006)'), ['fatestaynight2006', 'fatestaynight'])
-  assert.equal(foldPunctuation('Re:Zero - Starting Life'), 're zero starting life')
-})
-
-ok('release facts: size per episode, its band, a release\'s identity', () => {
+ok('release facts: size per episode and its band', () => {
   const GiB = 1024 ** 3
   assert.equal(bytesPerEpisode({ size: 12 * GiB, episodesCovered: 12 }), GiB)
   assert.equal(bytesPerEpisode({ size: 2 * GiB, episodesCovered: 12, sizeIsPerFile: true }), 2 * GiB, 'a per-file size is not divided again')
@@ -42,8 +26,6 @@ ok('release facts: size per episode, its band, a release\'s identity', () => {
   assert.equal(sizeBand(1.6 * GiB), 'huge')
   assert.equal(sizeBand(1500 * 1000 ** 2, null, 'megabytes'), 'standard', 'the megabytes ceiling is inside its band')
   assert.equal(sizeBand(0), 'unknown')
-  assert.deepEqual(releaseIdentity({ kind: 'NZB', infoHash: 'ABC', title: '[G] Show - 01' }), { kind: 'nzb', hash: 'abc', title: 'gshow01' })
-  assert.equal(releaseCopyKey({ title: '[G] Show - 01 (1080p)' }), releaseCopyKey({ title: '[G]  Show – 01 (1080p)' }), 'the same release spelled twice is one copy key')
 })
 
 ok('the release line a taken release was in: resolution and size per episode', () => {
