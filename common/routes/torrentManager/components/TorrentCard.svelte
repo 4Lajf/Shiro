@@ -225,7 +225,10 @@
     tick().then(() => clampMenu(lastMenuX, lastMenuY))
   }
 
-  $: canResume = !!infoHash && (completed ? !disableRescan && (data.incomplete || data.paused || settings.value.seedingLimit !== 1) : !!data.paused)
+  // A paused or unfinished download can always be resumed: it is a download, and the seeding limit is about sharing. (Walk
+  // 2026-11-10: a profile from the old build with Persist Files off, a limit of 5, three finished downloads and one downloading
+  // offered no Resume for its paused download, in the menu or on the row.) "Start Seeding" for a finished row is as it was.
+  $: canResume = !!infoHash && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
   $: canPause = !completed && !!infoHash && !data.paused
   $: currentPriority = data.priority || 'normal'
   $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
