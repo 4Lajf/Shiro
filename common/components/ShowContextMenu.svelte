@@ -18,6 +18,9 @@
   /** True while a download this menu started is being looked for (the card can show it too). */
   export let grabbing = false
   export let menuOpen = false
+  /** The gestures the card answers to, by action ('search', 'download', 'play'), named beside those entries (owner 2026-11-10:
+   *  gestures are fine "as long as context menu documents this"). @type {Record<string, string>} */
+  export let gestures = {}
 
   $: media = card?.media
   $: airedCount = Math.max(0, card?.latestAired || 0)
@@ -209,10 +212,12 @@
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || !hasAiredActions}>
         <Search size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Search episode ${grabTargetEp}` : 'Search'}</span>
+        {#if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || !hasAiredActions}>
         <Download size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download best'}</span>
+        {#if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || behindCount < 1}>
         <Download size='1.4rem' class='menu-icon' />
@@ -221,6 +226,7 @@
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || !hasAiredActions}>
         <Play size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play best'}</span>
+        {#if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' disabled title='Coming soon'>
         <MonitorPlay size='1.4rem' class='menu-icon' />
@@ -308,6 +314,13 @@
   .card-menu :global(.menu-item-text) {
     flex: 1;
     min-width: 0;
+  }
+  /* The gesture that does the same thing as the entry. */
+  .card-menu :global(.menu-gesture) {
+    flex-shrink: 0;
+    margin-left: 1.5rem;
+    font-size: 1.2rem;
+    color: var(--dm-muted-text-color);
   }
   .menu-sep {
     height: 1px;

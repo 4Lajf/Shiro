@@ -318,10 +318,4 @@
   .dot {
     margin: 0 0.4rem;
   }
-  :global(.card-menu .menu-gesture) {
-    flex-shrink: 0;
-    margin-left: 1.5rem;
-    font-size: 1.2rem;
-    color: var(--dm-muted-text-color);
-  }
 </style>
