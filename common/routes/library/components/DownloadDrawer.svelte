@@ -7,6 +7,7 @@
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
+  import { downloadCounts, downloadsHeading } from '@/modules/downloadCounts.js'
   import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
@@ -44,15 +45,6 @@
       if (pa !== pb) return pa - pb
       return (b.progress || 0) - (a.progress || 0)
     })
-  }
-
-  /** True while a torrent is still pulling data (not finished / seeding). */
-  function isDownloadingTorrent (t) {
-    if (!t?.infoHash || t.paused) return false
-    if (t.done === true || t.seeding === true) return false
-    if (t.incomplete === false && (t.progress ?? 0) >= 1) return false
-    if ((t.progress ?? 0) >= 1) return false
-    return true
   }
 
   async function rescan () {
@@ -129,25 +121,15 @@
   $: filteredCompleted = filterResults($completedTorrents, searchText) || []
   $: foundResults = !(searchText?.length && !filteredLoaded && !filteredStaging.length && !filteredSeeding.length && !filteredCompleted.length)
 
-  $: staging = $stagingTorrents?.length || 0
-  $: seeding = $seedingTorrents?.length || 0
-  $: activeDownloads = ($stagingTorrents || []).filter(isDownloadingTorrent).length +
-    (isDownloadingTorrent($loadedTorrent) &&
-      !($stagingTorrents || []).some((t) => t.infoHash === $loadedTorrent?.infoHash)
-      ? 1
-      : 0)
+  // The heading says what the rows say (downloadCounts.js): downloading, paused, seeding, and completed for a finished row the
+  // seeding limit stopped. It counts every row the drawer lists from the player, the downloading list and the seeding list
+  // (viewer walk 2026-11-10: "No downloads" above a 100 % Seeding row; engine walk: "1 seeding" above a row reading 26 % Paused).
+  $: counts = downloadCounts({ loaded: $loadedTorrent, staging: $stagingTorrents, seeding: $seedingTorrents })
+  $: activeDownloads = counts.downloading
   // Always docked on the Library page; elsewhere only while something is actively downloading — seeding alone never opens the bar.
   $: onLibrary = $page === page.TORRENT_MANAGER
   $: visible = onLibrary || activeDownloads > 0
   $: expanded = onLibrary ? libraryOpen : open
-  $: downloading = activeDownloads
-  // The heading counts every finished row the drawer lists, not only the seeding list: the episode being played and a finished
-  // queued torrent are listed (and say Seeding) from the loaded and staging lists (viewer walk 2026-11-10: "No downloads" above a
-  // 100 % Seeding row).
-  $: loadedListedApart = hasLoaded && !($stagingTorrents || []).some((t) => t.infoHash === $loadedTorrent?.infoHash)
-  $: finishedListed = seeding +
-    ($stagingTorrents || []).filter((t) => t?.infoHash && !isDownloadingTorrent(t)).length +
-    (loadedListedApart && !isDownloadingTorrent($loadedTorrent) ? 1 : 0)
 </script>
 
 {#if visible}
@@ -164,7 +146,7 @@
     >
       <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
       <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {#if downloading && finishedListed}{downloading} downloading · {finishedListed} seeding{:else if downloading}{downloading} downloading{:else if finishedListed}{finishedListed} seeding{:else}No downloads{/if}
+        {downloadsHeading(counts)}
       </span>
     </button>
     <div class='drawer-panel' class:open={expanded} aria-hidden={!expanded}>
