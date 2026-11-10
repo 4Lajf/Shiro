@@ -100,7 +100,11 @@
       color: var(--dark-color);
     }
   }
-  .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text),
+  /* Keyboard focus is the app's focus ring (css.css), not the white fill the current page wears: with the fill, the focused item
+     looked like a second selected page (live check 2026-11-10). */
+  .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  }
   .nav-link.drawer:focus-visible {
     background: var(--highlight-color);
     color: var(--dark-color);
