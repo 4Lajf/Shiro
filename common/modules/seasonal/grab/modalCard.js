@@ -4,7 +4,6 @@
  * two cannot label a row differently (owner 2026-11-02: "shared code that the shiru app can use and the website can use").
  */
 import { ladderSectionLabel, packEpisodeSize, releasePageUrl } from './modalView.js'
-import { isFansubGroup } from './fansubTier.js'
 import { seederTier } from './seedTier.js'
 import { isWeakReleaseGroup } from '@/modules/anime/anitomyGroup.js'
 
@@ -24,9 +23,6 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
     // Shown unless another chip already says it: the SeaDex chip, or Last used / Pinned.
     showSection: !!sectionLabel && result?.ladderSection !== 'seadex' && !(result?.ladderSection === 'recent' && preferredHit),
     groupName,
-    // A group on the fansub list gets a "Fansub" chip. Every other row says nothing: owner 2026-11-01 "do not display
-    // not a fansub, display only fansub labels when present".
-    isFansub: !error && !!groupName && isFansubGroup(groupName),
     // The release's own page (nyaa, Anime Tosho): what LINKS opens even when no mirror was found.
     pageUrl: error ? '' : releasePageUrl(result),
     // A pack downloads only the wanted episode's files, so its size per episode is what it costs.
@@ -42,9 +38,9 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
 
 /**
  * The card's labels before its terms, in one fixed order (owner 2026-11-01: "places of badges predictable"): why the row is unsure,
- * Best, why it is placed here, Curated, Fansub, then warnings. A label that would repeat another is left out: the Curated chip says
- * what the ladder's "SeaDex" would, the "Fansub" section what the Fansub chip would. `judgeModalResults` never crowns a curated row
- * and `crownBestRelease` re-asserts it, so Best and the Curated chip never meet on one card.
+ * Best, why it is placed here, Curated, then warnings. A label that would repeat another is left out: the Curated chip says what the
+ * ladder's "SeaDex" would. These are the labels of a row an installed extension found; a row the server served carries the server's
+ * own labels (its "Fansub" chip among them: the server knows the groups, the app keeps no list).
  * `cls`: the chip's class (TorrentCard.svelte's palette).
  * @param {any} result @param {ReturnType<typeof releaseCardFacts>} facts
  * @param {{ type?: string, reason?: { badge: string, why?: string, cls?: string } | null, preferredHit?: boolean,
@@ -65,7 +61,6 @@ export function releaseCardLabels (result, facts, { type = 'default', reason = n
   }
   if (facts.showSection) out.push({ text: facts.sectionLabel, cls: `section-${result.ladderSection}` })
   if (result?.seadex) out.push({ text: result.seadexBest ? 'Curated Best' : 'Curated Alt', cls: result.seadexBest ? 'seadex-badge seadex-badge-best' : 'seadex-badge', title: result.seadexBest ? 'SeaDex best' : 'SeaDex alt' })
-  if (facts.isFansub && result?.ladderSection !== 'fansub') out.push({ text: 'Fansub', cls: 'kind-fansub' })
   // "Remake" is Nyaa's word for its uploader-declared flag: someone's re-encode of another group's release, never a remake of the
   // show. The field stays `remake`; every surface says re-encode.
   if (result?.remake) out.push({ text: 're-encode', cls: 'chip-warn' })
