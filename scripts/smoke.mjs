@@ -43,7 +43,10 @@ const req = createRequire(join(pkgRoot, 'electron/package.json'))
 const children = []
 const cleanup = () => { for (const c of children) { try { c.kill() } catch {} } }
 process.on('exit', cleanup)
-const guard = setTimeout(() => { report.errors.push(`smoke took over ${HARD_LIMIT_MS / 60000} min`); finish(1) }, HARD_LIMIT_MS)
+// The limit is for the app's part: started after the build, which takes over 6 minutes in a new worktree with no build cache (a run
+// on 2026-11-10 hit the limit while still building, next to the test suite).
+let guard = null
+const startGuard = () => { guard = setTimeout(() => { report.errors.push(`smoke took over ${HARD_LIMIT_MS / 60000} min after the build`); finish(1) }, HARD_LIMIT_MS) }
 
 const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -105,6 +108,8 @@ if (!flag('--skip-build')) {
   if (built !== codeState()) { report.errors.push('--skip-build: the build in .local/smoke/build is of other code; run without --skip-build'); await finish(1) }
 }
 if (!existsSync(join(buildDir, 'main.js'))) { report.errors.push('no build: run without --skip-build'); await finish(1) }
+
+startGuard()
 
 // ---------- AniList's allowance ----------
 // Home and Search read AniList, which allows a fixed number of requests a minute per address (30 on 2026-11-10), shared with any
