@@ -13,6 +13,7 @@ import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { libraryDiskMap, upsertDiskEntries, removeDiskPaths } from './diskMap.js'
 import { resolveScanMatch } from './episodeMath.js'
 import Debug from 'debug'
+import { fileNameOf } from './paths.js'
 const debug = Debug('ui:library:scan')
 
 const UPSERT_BATCH_SIZE = 50
@@ -83,7 +84,7 @@ export async function scanLibraryFolders ({ onProgress } = {}) {
     const file = files[i]
     onProgress?.({ current: i + 1, total: files.length })
 
-    const fileResolved = (await AnimeResolver.resolveFileAnime(file.path))?.[0]
+    const fileResolved = (await AnimeResolver.resolveFileAnime(fileNameOf(file.path)))?.[0]
 
     const folder = parentFolderName(file.path)
     let folderResolved

@@ -20,6 +20,7 @@ import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
 import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
+import { fileNameOf } from './paths.js'
 import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone, torrentInfoByMedia } from './actions.js'
 
 let passed = 0
@@ -501,5 +502,14 @@ ok('episodesGone (one episode): reports that episode only, and only when it went
     assert.equal(formatBytes(1.5 * 1024 ** 4), '1.5 TB')
   })
 }
+
+// The folder scan names a file to the resolver by its own name, never its whole path (on Windows the path became the title and
+// no scanned file matched, 2026-11-10).
+ok('fileNameOf: a Windows path, a forward-slash path and a bare name give the file name', () => {
+  assert.equal(fileNameOf('C:\\Users\\me\\Anime\\[Test] Angel Beats! - 01.mkv'), '[Test] Angel Beats! - 01.mkv')
+  assert.equal(fileNameOf('/home/me/Anime/Show/[SubsPlease] Show - 05 (1080p).mkv'), '[SubsPlease] Show - 05 (1080p).mkv')
+  assert.equal(fileNameOf('Show - 01.mkv'), 'Show - 01.mkv')
+  assert.equal(fileNameOf(''), '')
+})
 
 if (!process.exitCode) console.log(`\n${passed} passed`)
