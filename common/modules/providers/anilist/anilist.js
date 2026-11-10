@@ -844,14 +844,16 @@ class AnilistClient {
     let fetchedIDS = []
     let currentPage = 1
     let failedRes
+    let fromFallback = false
     while (true) { // cycle until all paged ids are resolved.
       const res = await this.searchIDS({ ...variables, page: currentPage, perPage: 50, ...( variables?.id && variables?.id?.length !== 0 ? { id: [...new Set(variables.id)] } : { idMal: [...new Set(variables.idMal)] }) })
       if (!res?.data && res?.errors) { failedRes = res }
+      if (res?.fromFallback) fromFallback = true
       if (res?.data?.Page.media) fetchedIDS = fetchedIDS.concat(res?.data?.Page.media)
       if (!res?.data?.Page.pageInfo.hasNextPage) break
       currentPage++
     }
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? {errors: failedRes?.errors ? failedRes.errors : failedRes} : {}), data: { Page: {  pageInfo: { hasNextPage: false }, media: fetchedIDS } } }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? {errors: failedRes?.errors ? failedRes.errors : failedRes} : {}), data: { Page: {  pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
   }
 
   /** @returns {Promise<import('./al.d.ts').PagedQuery<{ airingSchedules: { airingAt: number, episode: number }[]}>>} */
@@ -1166,13 +1168,16 @@ class AnilistClient {
     const perPage = variables.perPage || 50
     const start = ((variables.page || 1) - 1) * perPage
     const end = start + perPage
-    return Promise.resolve(single ? { data: { Media: media[0] || null } } : {
+    // `fromFallback`: shown in place of AniList's answer, never stored as one (cache.js cacheEntry). Stored for the query's 75-100
+    // minutes, an empty fallback after a burst of refusals kept Home's rows at "Nothing here." even after a restart (2026-11-10).
+    return Promise.resolve(single ? { data: { Media: media[0] || null }, fromFallback: true } : {
       data: {
         Page: {
           pageInfo: { hasNextPage: end < media.length },
           media: media.slice(start, end)
         }
-      }
+      },
+      fromFallback: true
     })
   }
 

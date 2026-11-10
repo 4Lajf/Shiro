@@ -1122,6 +1122,9 @@ class Cache {
         debug(`Detected an error in the promised data, returning cached data if available.`, error)
         return this.cachedEntry(cache, key, true)
       }
+      // An answer made from the local media cache because AniList failed (anilist.js fallbackSearch) is shown, never stored: stored, it
+      // stood in for AniList's answer for the query's whole lifetime, empty rows included.
+      if (res?.fromFallback) return res
       const cacheRes = deepClone(res)
       if (this.status?.value?.match(/offline/i) || (!variables?.mappings && (!res || ((res.errors?.length > 0) && !res.errors?.[0]?.title?.match(/record not found/i))))) return this.cachedEntry(cache, key, true) || res
       if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') {
