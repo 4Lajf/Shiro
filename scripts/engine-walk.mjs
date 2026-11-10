@@ -840,6 +840,11 @@ const points = {
     const disk = sizesOf(downloads, L)
     note(`pack L in the folder (sizes as the folder shows them): ${JSON.stringify(disk)}; bytes of data in each: ${JSON.stringify(L.files.map((f) => dataBytes(join(downloads, f))))}`)
     check('on disk: file 3 whole, the others hold at most an edge piece of data', disk[L.files[2]] === L.lengths[2] && [0, 1, 3, 4, 5].every((i) => edgeOnly(downloads, L, i)), L.files.map((f) => dataBytes(join(downloads, f))))
+    // What each file really takes (Explorer's "Size on disk"): a file that was not wanted takes the room of its edge pieces,
+    // not its whole length. A file system keeps such a file in units of up to 64 KiB per piece written.
+    const room = L.files.map((f) => { try { return statSync(join(downloads, f)).blocks * 512 } catch { return 0 } })
+    note(`room each file of pack L takes on disk: ${JSON.stringify(room)}`)
+    check('on disk: a file that was not wanted takes the room of its edge pieces, not its length', [0, 1, 3, 4, 5].every((i) => room[i] <= 4 * 65_536), room)
     await openDrawer(app)
     note(`Downloads: ${JSON.stringify(await cards(app))}`)
     check('the pack reads finished', /100%/.test(await card(app, L) || ''), await card(app, L))
@@ -956,7 +961,8 @@ const points = {
       await until(async () => (await tor(app, release))?.seeding, `${release.name} is finished`, 60_000)
       await sleep(1200)
     }
-    const stoppedOf = async (list) => (await Promise.all(list.map((r) => tor(app, r)))).map((t) => t ? t.seedStopped : null)
+    // A finished download past the limit is no longer loaded into the engine (client/lib/finishedShelf.js): not loaded = stopped.
+    const stoppedOf = async (list) => (await Promise.all(list.map((r) => tor(app, r)))).map((t) => !t)
     const allThere = (list) => list.every((r) => { try { return statSync(join(downloads, r.name)).size === r.size } catch { return false } })
     await openDrawer(app)
     check('no limit (the default 0): all four share', (await stoppedOf([s1, s2, s3, s4])).every((v) => v === false), await cards(app))
