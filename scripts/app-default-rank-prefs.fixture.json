@@ -1,0 +1,17 @@
+{
+  "resolution": "1080",
+  "untrustedDownloads": "last",
+  "trustedGroups": [],
+  "groups": ["SubsPlease", "Erai-raws", "ASW", "New-raws"],
+  "groupPriority": "equivalent",
+  "groupLadderStepMins": 180,
+  "blacklist": [],
+  "size": "standard",
+  "allowRemake": true,
+  "usenet": { "enabled": false, "preferDelivery": "auto" },
+  "adult": "none",
+  "audioLanguage": "jpn",
+  "subtitleLanguage": "eng",
+  "preferDubs": false,
+  "torrentStreamedDownload": true
+}

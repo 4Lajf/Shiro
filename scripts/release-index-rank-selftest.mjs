@@ -226,4 +226,26 @@ const check = (prefs) => {
   assert.ok(!sameRankProfile({ a: 1 }, null))
 }
 
+// 10. The profile the server stamps on every prebuilt list is what this app sends for a viewer on default settings. The profile is one
+//     file whose text is the same in both repos: here scripts/app-default-rank-prefs.fixture.json, in the index
+//     test/fixtures/app-default-rank-prefs.json (its test holds the server's DEFAULT_APP_PROFILE to it). Until 2026-11-10 the server's
+//     profile said `allowUntrusted: false` while the app sends `untrustedDownloads: 'last'`, so no default viewer ever used a file and
+//     every list still asked /rank; section 9 could not see it, because it builds the file's profile from this app's own output.
+//     When this fails the app's defaults changed: change the fixture in BOTH repos and the server's DEFAULT_APP_PROFILE with it.
+{
+  const { readFileSync } = await import('node:fs')
+  const { sameRankProfile } = await import('../common/modules/seasonal/grab/rankedModal.js')
+  const { defaults: appDefaults } = await import('../common/modules/util.js')
+  const shared = JSON.parse(readFileSync(new URL('./app-default-rank-prefs.fixture.json', import.meta.url), 'utf8'))
+  const sent = rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app: appDefaults })
+  assert.ok(sameRankProfile(sent, shared), `a default viewer's preferences are the shared profile\n  app sends: ${JSON.stringify(sent)}\n  shared:    ${JSON.stringify(shared)}`)
+  // The profile of 2026-11-09 is not the app's: one key spelled the server's other way.
+  const { untrustedDownloads, ...rest } = shared
+  assert.equal(untrustedDownloads, 'last')
+  assert.ok(!sameRankProfile(sent, { ...rest, allowUntrusted: false }))
+  // The index checkout on this machine, when there is one: its copy of the file is the same profile.
+  const theirs = 'D:/Projekty/anime-release-index/test/fixtures/app-default-rank-prefs.json'
+  if (existsSync(theirs)) assert.ok(sameRankProfile(JSON.parse(readFileSync(theirs, 'utf8')), shared), 'the index checkout\'s copy of the shared profile differs from this one')
+}
+
 console.log('release-index-rank selftest: ok')
