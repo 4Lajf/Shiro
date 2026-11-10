@@ -97,6 +97,25 @@ export function musicVideos (relations, { titleOf, hideAdult = false, hideHentai
 }
 
 /**
+ * The show's official streams (AniList's STREAMING links), one per site, web links only: what the release list names when no
+ * download of an episode exists (coordinator 2026-11-10: 10 of 30 sampled episodes with no release exist only as official streams).
+ * @param {any} media an AniList media (`externalLinks`)
+ * @returns {Array<{ site: string, url: string }>}
+ */
+export function officialStreams (media) {
+  /** @type {Array<{ site: string, url: string }>} */
+  const out = []
+  for (const link of Array.isArray(media?.externalLinks) ? media.externalLinks : []) {
+    const url = String(link?.url || '')
+    const site = String(link?.site || '').trim()
+    if (link?.type !== 'STREAMING' || !/^https?:\/\//i.test(url) || !site) continue
+    if (out.some((s) => s.site.toLowerCase() === site.toLowerCase())) continue
+    out.push({ site, url })
+  }
+  return out
+}
+
+/**
  * Every video the info page can switch between, in order: AniList's trailer, MAL's trailers (one entry per video, a video AniList
  * already gave is not repeated), the related MUSIC entries' videos (`musicVideos`), then the official streams: a YouTube stream plays
  * in the page, any other opens in the browser.

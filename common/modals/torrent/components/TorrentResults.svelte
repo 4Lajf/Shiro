@@ -111,7 +111,8 @@
   import { onDestroy, tick } from 'svelte'
   import { page, requestedSettingsTab } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
-  import { SEASONAL } from '@/modules/bridge.js'
+  import { SEASONAL, COMMON } from '@/modules/bridge.js'
+  import { officialStreams } from '@/modules/anime/showVideos.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import {
@@ -375,6 +376,7 @@
   $: queries = rankMode ? null : queryExtensions({ ...search })
   $: if (rankMode && search) rankList({ ...search }, wantRes)
   $: errors = rankMode ? rankErrors(ranked) : getErrors({ ...search }, queries)
+  $: streams = officialStreams(search?.media)
 
   /**
    * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
@@ -1126,6 +1128,16 @@
         <div class='mt-80'>
           {hideErrors()}
           <ErrorCard promise={Promise.resolve(errorResult)} />
+          <!-- No download of the episode at all, but the show streams officially: say where (coordinator 2026-11-10; 10 of 30
+               sampled episodes with no release exist only as official streams). -->
+          {#if errorResult.errors?.[0]?.message === 'found no results' && streams.length}
+            <div class='text-center text-muted font-size-16 mt-10 official-streams'>
+              Streamed officially on
+              {#each streams as stream, i}
+                <button type='button' class='btn btn-link p-0 border-0 shadow-none font-size-16 align-baseline stream-link' title={stream.url} on:click={() => COMMON.openURI(stream.url)}>{stream.site}</button>{i < streams.length - 2 ? ', ' : i === streams.length - 2 ? ' and ' : '.'}
+              {/each}
+            </div>
+          {/if}
         </div>
       {/if}
     {/await}
@@ -1340,6 +1352,10 @@
 {/if}
 
 <style>
+  .official-streams .stream-link {
+    color: var(--dm-base-text-color);
+    text-decoration: underline;
+  }
 
   .mirror-layer {
     position: fixed;
