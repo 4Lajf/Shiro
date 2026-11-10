@@ -7,6 +7,7 @@ import { settings } from '@/modules/settings.js'
 import { loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
 import Helper from '@/modules/providers/helper.js'
 import Debug from 'debug'
+import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
 
 const debug = Debug('ui:syncplay:session')
 
@@ -117,6 +118,8 @@ export async function connectSyncplay (opts) {
     password: opts.password || ''
   })
   if (res?.ok) {
+    // Connected: now leave the online lobby, if in one (only after success: a failed connect keeps the lobby).
+    await claimWatchTogether('syncplay')
     const snap = await SYNCPLAY.getState()
     syncplayState.value = snap
     settings.update((s) => ({
@@ -133,6 +136,12 @@ export async function disconnectSyncplay () {
   await SYNCPLAY.disconnect()
   syncplayState.value = null
 }
+
+registerLeave('syncplay', async () => {
+  if (!syncplayState.value?.connected) return false
+  await disconnectSyncplay()
+  return true
+})
 
 /**
  * Local player → Syncplay (ignore while applying remote).

@@ -11,6 +11,7 @@
   import { loadedTorrent } from '@/modules/torrent.js'
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
+  import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
   import Debug from 'debug'
   const debug = Debug('ui:w2g')
 
@@ -19,8 +20,17 @@
   /** @type {import('simple-store-svelte').Writable<W2GClient | null>} */
   export const state = writable(null)
 
-  function joinLobby (code) {
+  // One kind of Watch Together at a time: joining a Syncplay room leaves this lobby.
+  registerLeave('online', () => {
+    if (!state.value) return false
+    state.value.destroy()
+    state.value = null
+    return true
+  })
+
+  async function joinLobby (code) {
     debug('Joining lobby with code:', code)
+    await claimWatchTogether('online')
     if (state.value) state.value.destroy()
     const w2g = new W2GClient(code)
     state.value = w2g
