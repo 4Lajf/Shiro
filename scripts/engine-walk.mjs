@@ -712,7 +712,27 @@ async function releaseList (app, episode) {
     await sleep(1500)
   }
   await sleep(600)
-  await clickText(app, SHOW, '.title')
+  // The show is pressed once its title stands still, and the press is checked: the show's page (the details window) must open.
+  // Seen three times on 2026-11-10: the press did nothing, the Search results stayed on screen, and the walk then reported
+  // "the show page lists no episode". A press that opens nothing is noted (how often the app meets it) and made again.
+  const titleAt = `(() => { const e = [...document.querySelectorAll('.title')].find((x) => x.textContent.trim() === ${JSON.stringify(SHOW)} && x.getBoundingClientRect().width > 0); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
+  const pageOpen = `!!document.querySelector('.modal.modal-full.show')`
+  for (let press = 1; ; press++) {
+    let spot = await app.evaluate(titleAt)
+    for (let i = 0; i < 20; i++) {
+      await sleep(250)
+      const now = await app.evaluate(titleAt)
+      if (now && spot && now.x === spot.x && now.y === spot.y) break
+      spot = now
+    }
+    if (!spot) throw new Error(`"${SHOW}" is no longer among the Search results`)
+    const cards = await app.evaluate(`document.querySelectorAll('.small-card, .large-card').length`).catch(() => null)
+    await app.clickAt(spot.x, spot.y)
+    if ((await app.waitFor(pageOpen, 6000)) != null) break
+    const after = await app.evaluate(`({ cards: document.querySelectorAll('.small-card, .large-card').length, title: ${titleAt} })`).catch(() => null)
+    note(`pressing "${SHOW}" in Search opened nothing (press ${press}): ${cards} cards before the press, after it ${JSON.stringify(after)}`)
+    if (press === 3) throw new Error(`pressing "${SHOW}" in Search did not open its page (3 presses)`)
+  }
   // The row is pressed at its title. A toast can lie over the title of the first rows: it is closed first (`covered`).
   const episodeAt = `(() => { const e = [...document.querySelectorAll('.title')].find((x) => /^${episode}\\. /.test(x.textContent.trim()) && x.getBoundingClientRect().width > 0); if (!e) return null; e.scrollIntoView({ block: 'center' })
     const r = e.getBoundingClientRect(); const x = Math.round(r.x + Math.min(r.width / 2, 120)); const y = Math.round(r.y + r.height / 2); const top = document.elementFromPoint(x, y)
