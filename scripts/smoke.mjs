@@ -12,7 +12,8 @@
 // content in time and no error was recorded. Needs the internet for AniList (Home, Search).
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -75,16 +76,32 @@ async function finish (code) {
 }
 
 // ---------- build ----------
+// Which code a build is of: the commit plus the uncommitted changes. --skip-build reuses a build only of this same code (a build
+// left by an earlier run of other code, such as a fault test, once passed for this one).
+const codeState = () => {
+  try {
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim()
+    const dirty = execFileSync('git', ['diff', 'HEAD', '--', 'common', 'electron', 'client', 'capacitor'], { cwd: root, maxBuffer: 64 << 20 }).toString()
+    return `${head}:${createHash('sha1').update(dirty).digest('hex')}`
+  } catch { return 'unknown' }
+}
+const stampFile = join(buildDir, 'smoke-build-of.txt')
 if (!flag('--skip-build')) {
   log('building (production) into .local/smoke/build')
   const t0 = Date.now()
+  const state = codeState()
   const r = await run(process.execPath, [req.resolve('webpack-cli/bin/cli.js'), 'build', '--config', join(root, 'scripts/smoke-webpack.cjs')], {
     cwd: join(pkgRoot, 'electron'),
     env: { ...process.env, NODE_ENV: 'production', SMOKE_OUT: buildDir, SMOKE_MAIN_CHECKOUT: mainCheckout }
   })
   report.steps.push({ name: 'build', ok: r.code === 0, ms: Date.now() - t0 })
   if (r.code !== 0) { report.errors.push(`build failed:\n${r.tail}`); await finish(1) }
+  writeFileSync(stampFile, state)
   log(`built in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+} else {
+  let built = null
+  try { built = readFileSync(stampFile, 'utf8').trim() } catch {}
+  if (built !== codeState()) { report.errors.push('--skip-build: the build in .local/smoke/build is of other code; run without --skip-build'); await finish(1) }
 }
 if (!existsSync(join(buildDir, 'main.js'))) { report.errors.push('no build: run without --skip-build'); await finish(1) }
 
