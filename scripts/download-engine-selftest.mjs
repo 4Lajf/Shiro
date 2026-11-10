@@ -61,7 +61,7 @@ async function seedSingle (name) {
  * The real worker, with the settings the app would hand it.
  * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number> }} opts
  */
-function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 5, freeSpace = async () => Infinity }) {
+function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity }) {
   const ipc = new EventEmitter()
   ipc.send = () => {}
   const messages = []
@@ -232,11 +232,14 @@ const scenarios = {
     const nested = ['Pack Five - 01.mkv', 'Pack Five - 02.mkv', 'Extras/Pack Five - NCOP.mkv']
     const pack = await seedPack('Pack Five', nested)
     const clean = await seedPack('Pack Six', nested.map(name => name.replace('Five', 'Six')))
-    // A seeding limit of 1: a finished download leaves the engine for the finished list at once.
-    const { stage, send, messages, destroy } = makeWorker({ dir, seedingLimit: 1 })
+    const { stage, send, messages, destroy } = makeWorker({ dir })
     for (const release of [pack, clean]) {
-      connect(await stage(release))
-      await until(() => listedFinished(messages, release), `${release.name} finishes`)
+      const torrent = await stage(release)
+      connect(torrent)
+      await until(() => torrent.done, `${release.name} finishes`)
+      // "Stop Seeding": it leaves the engine for the finished list.
+      await send('complete', release.infoHash)
+      await until(() => listedFinished(messages, release), `${release.name} is in the finished list`)
     }
     assert.ok(await onDisk(dir, pack, 'Pack Five - 01.mkv') && await onDisk(dir, pack, 'Extras/Pack Five - NCOP.mkv'), 'the pack was downloaded')
     // The viewer's own files: one inside the release's folder, one beside it, and one behind a link that replaced a subfolder.
@@ -306,21 +309,61 @@ const scenarios = {
     await second.destroy()
   },
 
-  // Finding 2: with "Persist Files" off, a finished download pushed out by the seeding limit keeps its files and moves to the
-  // finished list. Only the viewer removes a download.
-  async 'limit-keeps-finished-download' () {
-    const dir = path.join(root, 'limit')
-    const older = await seedSingle('Solo Four - 01')
-    const newer = await seedSingle('Solo Five - 01')
-    const { stage, messages, destroy } = makeWorker({ dir, persist: false, seedingLimit: 2 })
-    for (const release of [older, newer]) {
+  // Finding 2 (owner 2026-11-10: "make no seeding limit by default"): with the app's default settings every finished download
+  // stays listed and shared, however many there are.
+  async 'no-seeding-limit-by-default' () {
+    const { defaults } = await import('../common/modules/util.js')
+    const dir = path.join(root, 'limit-default')
+    const releases = []
+    for (let n = 1; n <= 6; n++) releases.push(await seedSingle(`Solo Default - 0${n}`))
+    const { stage, messages, destroy } = makeWorker({ dir, persist: defaults.torrentPersist, seedingLimit: defaults.seedingLimit })
+    for (const release of releases) {
       const torrent = await stage(release)
       connect(torrent)
       await until(() => torrent.done, `${release.name} finishes`)
     }
-    await until(() => listedFinished(messages, older), 'the download pushed out by the limit is listed as finished')
-    await pause(500)
-    assert.ok((await readFile(path.join(dir, 'Solo Four - 01.mkv'))).equals(older.content), 'and its file is still on disk')
+    await until(() => releases.every(release => listed(messages, 'seeding', release)), 'all six are listed as seeding', 8_000)
+    assert.ok(releases.every(release => !listed(messages, 'seeding', release).stopped), 'and all six are shared')
+    assert.ok(!messages.some(message => message.type === 'completed' || message.type === 'untrack'), 'none left its list')
+    for (const release of releases) assert.ok((await readFile(path.join(dir, `${release.name}.mkv`))).equals(release.content), `${release.name} is on disk`)
+    await destroy()
+  },
+
+  // Finding 2 (owner 2026-11-10: "just seed only newest added torrents when limit hit"): with a seeding limit of 2 the two most
+  // recently added finished downloads share. Older ones stop (no connections) and keep their files and their place in the
+  // list; a newer download rotates which ones share. Nothing is deleted, with "Persist Files" off too.
+  async 'seeding-limit-rotates' () {
+    const dir = path.join(root, 'limit-rotates')
+    const [a, b, c, d] = [await seedSingle('Solo Limit - 01'), await seedSingle('Solo Limit - 02'), await seedSingle('Solo Limit - 03'), await seedSingle('Solo Limit - 04')]
+    const { stage, send, messages, worker, destroy } = makeWorker({ dir, persist: false, seedingLimit: 2 })
+    const finish = async (release) => {
+      const torrent = await stage(release)
+      connect(torrent)
+      await until(() => torrent.done, `${release.name} finishes`)
+      await until(() => listed(messages, 'seeding', release), `${release.name} is listed as seeding`)
+      return torrent
+    }
+    const stopped = release => listed(messages, 'seeding', release)?.stopped === true
+    const shared = release => listed(messages, 'seeding', release)?.stopped === false
+    const oldest = await finish(a)
+    await finish(b)
+    assert.ok(shared(a) && shared(b), 'two finished downloads, a limit of two: both are shared')
+    await finish(c)
+    await until(() => stopped(a), 'a third finishes: the oldest stops sharing')
+    assert.ok(shared(b) && shared(c), 'the two newest are shared')
+    assert.ok(worker.torrents.includes(oldest) && !oldest.destroyed, 'the stopped one keeps its place in the list')
+    await until(() => oldest.wires.length === 0, 'its connections are closed')
+    assert.equal(connect(oldest), false, 'and it takes no new one')
+    await finish(d)
+    await until(() => stopped(b), 'a fourth finishes: the next oldest stops sharing')
+    assert.ok(stopped(a) && shared(c) && shared(d), 'the two newest are shared, the two oldest are not')
+    for (const release of [a, b, c, d]) assert.ok((await readFile(path.join(dir, `${release.name}.mkv`))).equals(release.content), `${release.name} is still on disk`)
+    assert.ok(!messages.some(message => message.type === 'completed' || message.type === 'untrack'), 'none left its list')
+    // The newest is removed from the list (its file kept): the next older one is shared again.
+    await send('untrack', { hash: d.infoHash, destroyStore: false })
+    await until(() => shared(b), 'with the newest gone, the one before it is shared again', 8_000)
+    assert.ok(stopped(a) && shared(c), 'and the rest are as they were')
+    assert.ok((await readFile(path.join(dir, `${d.name}.mkv`))).equals(d.content), 'the removed download kept its file')
     await destroy()
   },
 
@@ -381,13 +424,16 @@ const scenarios = {
     assert.ok(entry && !entry.incomplete && entry.progress === 1, `after a restart the finished list shows it complete (${JSON.stringify(entry)})`)
     await second.destroy()
 
-    // Past the seeding limit it moves to the finished list as complete, not as an unfinished download.
-    const limited = makeWorker({ dir: path.join(root, 'pack-done-limit'), seedingLimit: 1 })
-    connect(await limited.stage(pack, { episodes: [2] }))
-    await until(() => listedFinished(limited.messages, pack), 'the pack moves to the finished list')
-    const moved = limited.messages.find(message => message.type === 'completed' && message.data.infoHash === pack.infoHash).data
+    // Stopped from seeding, it moves to the finished list as complete, not as an unfinished download.
+    const third = makeWorker({ dir: path.join(root, 'pack-done-stopped') })
+    const again = await third.stage(pack, { episodes: [2] })
+    connect(again)
+    await until(() => again.files[1].done, 'the wanted episode finishes')
+    await third.send('complete', pack.infoHash)
+    await until(() => listedFinished(third.messages, pack), 'the pack moves to the finished list')
+    const moved = third.messages.find(message => message.type === 'completed' && message.data.infoHash === pack.infoHash).data
     assert.ok(!moved.incomplete && moved.progress === 1, 'as complete')
-    await limited.destroy()
+    await third.destroy()
   }
 }
 

@@ -221,7 +221,7 @@
     tick().then(() => clampMenu(lastMenuX, lastMenuY))
   }
 
-  $: canResume = !!infoHash && (completed ? !disableRescan && (data.incomplete || data.paused || settings.value.seedingLimit > 1) : !!data.paused)
+  $: canResume = !!infoHash && (completed ? !disableRescan && (data.incomplete || data.paused || settings.value.seedingLimit !== 1) : !!data.paused)
   $: canPause = !completed && !!infoHash && !data.paused
   $: currentPriority = data.priority || 'normal'
   $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
@@ -269,7 +269,7 @@
     : data.paused ? 'Paused' : data.priorityPaused
       ? 'Queued'
       : data.progress === 1
-        ? 'Seeding'
+        ? (data.stopped ? 'Completed' : 'Seeding')
         : data.size && (data.downloadSpeed || data.uploadSpeed)
           ? 'Downloading'
           : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload

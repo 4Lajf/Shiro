@@ -121,7 +121,7 @@
     prevStagingCount = count
   }
 
-  $: disableRescan = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
+  $: disableRescan = settings.value.seedingLimit > 0 && ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
   $: hasLoaded = !!$loadedTorrent?.infoHash
   $: filteredLoaded = hasLoaded && matchPhrase(searchText, $loadedTorrent?.name, 0.4, false, true)
   $: filteredStaging = sortByPriority(filterResults($stagingTorrents, searchText) || [])

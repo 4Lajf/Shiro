@@ -688,7 +688,8 @@ export const defaults = {
    * Blocks torrents that contain executables, scripts, or similar dangerous files.
    */
   torrentBlockDangerous: true,
-  seedingLimit: !SUPPORTS.isAndroid ? 5 : 2,
+  /** How many finished downloads share at once, the newest first; 0 is no limit. */
+  seedingLimit: !SUPPORTS.isAndroid ? 0 : 2,
   dhtPort: 0,
   missingFont: true,
   maxConns: 100,

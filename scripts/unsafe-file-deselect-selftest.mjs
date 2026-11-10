@@ -188,18 +188,17 @@ try {
     }
 
     // 3. The real worker, background download of a whole torrent (no wanted episode: a manual add; with one, the worker narrows
-    //    even a background torrent to it): the torrent completes and is handed on as complete, then a restart with a dead swarm
+    //    even a background torrent to it): the torrent completes and is seeded, then a restart with a dead swarm
     //    finds the kept files complete from disk.
     {
       const dir = path.join(root, 'background')
       const first = makeWorker(dir, false)
       await first.worker.addTorrent(seed.torrentFile, null, false, false, dir)
       const torrent = first.worker.torrents.find(entry => entry.infoHash === seed.infoHash)
-      const finished = once(torrent, 'close')
       torrent.addPeer(seedPeer)
       await doneTorrent(torrent)
-      await finished
-      assert.ok(first.messages.some(message => message.type === 'completed' && message.data.infoHash === seed.infoHash), 'completed')
+      // Finished and saved: the app is told it is seeding.
+      while (!first.messages.some(message => message.type === 'seeding' && message.data === seed.infoHash)) await new Promise(resolve => setTimeout(resolve, 25))
       await first.destroy()
       await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background')
       await assertNoDangerOnDisk(dir, 'background, complete')

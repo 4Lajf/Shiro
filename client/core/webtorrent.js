@@ -702,7 +702,7 @@ export default class TorrentClient extends WebTorrent {
     // this was recorded counts as played only when it is loaded to be played and was queued for nothing.
     torrent._streamOnly = !torrent._seasonalDeliveryIntents.length && (cache?.streamOnly !== undefined ? !!cache.streamOnly : current)
     torrent._torrentCache = this.torrentCache
-    torrent._cachedAt = cache?.cachedAt
+    torrent._cachedAt = Number(cache?.cachedAt) || Date.now()
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
     // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
@@ -824,10 +824,11 @@ export default class TorrentClient extends WebTorrent {
     if (!torrent || torrent.destroyed) return {}
     const paused = !!torrent._userPaused
     if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused }
-    if (torrent.done) return { paused, progress: 1, eta: 0 }
+    // `stopped`: finished and past the seeding limit, so it is on disk and not shared.
+    if (torrent.done) return { paused, stopped: !!torrent._seedStopped, progress: 1, eta: 0 }
     const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
     const speed = torrent.downloadSpeed
-    return { paused, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
+    return { paused, stopped: !!torrent._seedStopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
   }
 
   /**
@@ -910,15 +911,6 @@ export default class TorrentClient extends WebTorrent {
       this.dispatch(done ? 'seeding' : 'staging', torrent.infoHash)
     }
     this.applySelectionAll()
-    if (paused) {
-      for (const wire of [...(torrent.wires || [])]) wire.destroy()
-    } else {
-      // Peers that came by while it was paused were turned away: ask for them again.
-      try {
-        torrent.discovery?.tracker?.start?.()
-        torrent.discovery?._dhtAnnounce?.()
-      } catch (_) {}
-    }
     await this.saveTorrent(torrent)
     if (!paused) await this.settle(torrent)
     this.reportActivity()
@@ -966,34 +958,28 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
-   * Marks a torrent for seeding, respecting seeding limits.
-   * Removes oldest seeding torrent if limit exceeded.
+   * A finished torrent joins the seeding list. With a seeding limit of N, the N most recently added share; older ones stop
+   * (no upload, no connections) and keep their files and their place in the list (`applySelectionAll`). No limit: all share.
+   *
+   * "Persist Files" off, for a release that was only ever played: it is deleted once it is past the limit, and without a
+   * limit above 1 as soon as it leaves the player, as it always was.
    *
    * @param {import('webtorrent').Torrent} torrent - Torrent to seed.
-   * @param {boolean} [swapping=false] - True when switching from the current torrent to an existing torrent.
    */
-  async seedTorrent(torrent, swapping = false) {
+  async seedTorrent(torrent) {
     if (!torrent || torrent.destroyed) return
-    let seedingOffset = 1
-    const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
-    const seedingTorrents = this.torrents.filter(_torrent => _torrent.seeding && !_torrent.destroyed)
-    if (!torrent.seeding && !torrent.destroyed) {
-      if (seedingLimit > 1) {
-        torrent.current = false
-        torrent.staging = false
-        torrent.seeding = true
-        if (!swapping) seedingOffset++
-        this.bumpTorrent(torrent)
-        this.dispatch('seeding', torrent.infoHash)
-        debug(`Seeding torrent: ${torrent.infoHash}`, torrent.magnetURI)
-      } else seedingTorrents.push(torrent)
+    if (!this.keepsFiles(torrent) && !(this.settings.seedingLimit > 1)) return this.completeTorrent(torrent)
+    if (!torrent.seeding) {
+      torrent.current = false
+      torrent.staging = false
+      torrent.seeding = true
+      this.bumpTorrent(torrent)
+      this.dispatch('seeding', torrent.infoHash)
+      debug(`Seeding torrent: ${torrent.infoHash}`, torrent.magnetURI)
     }
-
-    const offloadSeeds = (seedingTorrents.length + seedingOffset) - seedingLimit
-    if (offloadSeeds > 0) {
-      for (const completed of seedingTorrents.sort((a, b) => (b.ratio || 0) - (a.ratio || 0)).slice(0, offloadSeeds)) {
-        await this.completeTorrent(completed)
-      }
+    this.applySelectionAll()
+    for (const stale of this.torrents.filter(_torrent => _torrent.seeding && _torrent._seedStopped && !_torrent.destroyed && !this.keepsFiles(_torrent))) {
+      await this.completeTorrent(stale)
     }
   }
 
@@ -1017,8 +1003,8 @@ export default class TorrentClient extends WebTorrent {
           this.dispatch('staging', torrent.infoHash)
           debug(`Loaded torrent did not finish downloading, moving to staging: ${torrent.infoHash}`, torrent.magnetURI)
         } else this.completeTorrent(torrent)
-      } else if (loaded) await this.seedTorrent(torrent, swapping)
-    } else await this.seedTorrent(torrent, swapping)
+      } else if (loaded) await this.seedTorrent(torrent)
+    } else await this.seedTorrent(torrent)
     this.applySelectionAll()
   }
 
@@ -1104,13 +1090,26 @@ export default class TorrentClient extends WebTorrent {
     const tier = torrent => rank[torrent._downloadPriority || 'normal'] || 2
     const fetching = torrents.filter(torrent => torrent.staging && !torrent._userPaused && !this.wantedDone(torrent))
     const top = Math.max(0, ...fetching.map(tier))
+    // A seeding limit of N: the N most recently added finished downloads share. Older ones stop and stay as they are.
+    const limit = Number(this.settings.seedingLimit) > 0 ? Number(this.settings.seedingLimit) : Infinity
+    const seeding = torrents.filter(torrent => torrent.seeding).sort((a, b) => (b._cachedAt || 0) - (a._cachedAt || 0))
     const watched = this.watchedFile()
     for (const torrent of torrents) {
       torrent._priorityPaused = fetching.includes(torrent) && tier(torrent) < top
+      torrent._seedStopped = seeding.indexOf(torrent) >= limit
       this.applySelection(torrent, watched)
       try {
-        if (torrent._userPaused || torrent._priorityPaused) torrent.pause()
-        else if (torrent.paused) torrent.resume()
+        if (torrent._userPaused || torrent._seedStopped) {
+          // Paused by the viewer, or past the seeding limit: no new connections, and the open ones go, so nothing is shared.
+          torrent.pause()
+          for (const wire of [...(torrent.wires || [])]) wire.destroy()
+        } else if (torrent._priorityPaused) torrent.pause()
+        else if (torrent.paused) {
+          torrent.resume()
+          // Peers that came by while it was stopped were turned away: ask for them again.
+          torrent.discovery?.tracker?.start?.()
+          torrent.discovery?._dhtAnnounce?.()
+        }
       } catch (_) {}
     }
   }
@@ -1529,7 +1528,8 @@ export default class TorrentClient extends WebTorrent {
         } else {
           // Not loaded (stopped at the seeding limit, or the app started without loading its downloads): load it again.
           const cache = await this.torrentCache.get(hash)
-          if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0 })
+          // It counts as added now, so a seeding limit lets it share.
+          if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
           else this.dispatch('untrack', hash)
         }
         break

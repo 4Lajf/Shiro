@@ -47,7 +47,7 @@
     export let action = 'download'
     /** @type {(() => void) | null} */
     export let onWatch = null
-    $: disabled = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
+    $: disabled = settings.value.seedingLimit > 0 && ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
     $: activeHash = $loadedTorrent && $stagingTorrents && $seedingTorrents && $completedTorrents && (Array.isArray(hash) ? getActiveHash(hash) : hash)
     $: downloaded = ($completedTorrents.some(torrent => torrent.infoHash === activeHash) && !$completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete) || $seedingTorrents.some(torrent => torrent.infoHash === activeHash) || $stagingTorrents.some(torrent => torrent.infoHash === activeHash) || $loadedTorrent.infoHash === activeHash
     $: idleIcon = action === 'watch' ? Play : Download
