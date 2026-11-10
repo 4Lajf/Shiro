@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import {
   isEpisodeNumber, playbackEpisode, stagedEpisodeList, rowsFromMappings, mergeEpisodeRows, episodeRowsForCard,
-  episodeListSummary, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, PICKER_AUTO_OPEN_COOLDOWN_MS,
+  episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, PICKER_AUTO_OPEN_COOLDOWN_MS,
   createEpisodeRowMemory, createOnceGate, createStagedTargetMemory, episodePickerChoices
 } from './torrentEpisodes.js'
 
@@ -89,17 +89,6 @@ let bounded = null
 const small = createEpisodeRowMemory({ load: () => bounded, save: (value) => { bounded = value }, limit: 2 })
 for (const hash of ['b', 'c', 'd']) small.remember(hash.repeat(40), [row(0, 1)])
 assert.deepEqual(Object.keys(bounded).sort(), ['c'.repeat(40), 'd'.repeat(40)])
-
-// Summary text in the torrent's own tense.
-assert.equal(episodeListSummary(live).head, '1 episode downloading')
-assert.equal(episodeListSummary(live).skipped, '1 skipped in this pack')
-assert.equal(episodeListSummary(live, { completed: true }).head, '1 episode downloaded')
-assert.equal(episodeListSummary([row(0, 1), row(1, 2)], { completed: true }).skipped, '')
-// A clicked card pauses: it moves to the completed list unfinished, and must not read as downloaded
-// (a pack paused at 1.9% was labelled "downloaded" and looked vanished).
-assert.equal(episodeListSummary(live, { completed: true, finished: false }).head, '1 episode paused')
-assert.equal(episodeListSummary(live, { completed: true, finished: true }).head, '1 episode downloaded')
-assert.equal(episodeListSummary(live, { completed: false, finished: false }).head, '1 episode downloading')
 
 // --- D3: a correction wins over the parse; the picker offers 0 and the specials ------------------------------------
 const merged = mergeEpisodeRows([row(0, 3), row(1, null), row(2, 4), row(3, 5)], [
