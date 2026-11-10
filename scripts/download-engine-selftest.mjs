@@ -458,6 +458,23 @@ const scenarios = {
     await destroy()
   },
 
+  // A paused download stops announcing itself: the tracker is told it stopped, and told again when it is resumed.
+  async 'paused-stops-announcing' () {
+    const dir = path.join(root, 'pause-announce')
+    const single = await seedSingle('Solo Eight - 01')
+    const tracker = await startTracker()
+    const { stage, send, destroy } = makeWorker({ dir, trackers: [tracker.url] })
+    const torrent = await stage(single)
+    connect(torrent)
+    await until(() => torrent.done, 'the download finishes')
+    await until(() => tracker.events(single).includes('complete'), 'the tracker hears it finished')
+    await send('pause', single.infoHash)
+    await until(() => tracker.events(single).includes('stop'), 'paused, the tracker is told it stopped', 5_000)
+    await send('resume', single.infoHash)
+    await until(() => tracker.events(single).filter(event => event === 'start').length === 2, 'resumed, it announces itself again', 5_000)
+    await destroy()
+  },
+
   // Finding 3: a paused download stays loaded and in its list, fetches nothing, is still paused after a restart, and resumes
   // where it is.
   async 'pause-in-place' () {

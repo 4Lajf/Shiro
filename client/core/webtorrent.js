@@ -1103,15 +1103,23 @@ export default class TorrentClient extends WebTorrent {
       torrent._seedStopped = seeding.indexOf(torrent) >= limit
       this.applySelection(torrent, watched)
       try {
+        const tracker = torrent.discovery?.tracker
         if (torrent._userPaused || torrent._seedStopped) {
-          // Paused by the viewer, or past the seeding limit: no new connections, and the open ones go, so nothing is shared.
+          // Paused by the viewer, or past the seeding limit: no new connections, the open ones go, and it stops announcing
+          // itself to trackers.
           torrent.pause()
           for (const wire of [...(torrent.wires || [])]) wire.destroy()
+          if (tracker && !torrent._announcesStopped) {
+            torrent._announcesStopped = true
+            tracker.stop()
+            tracker.setInterval(0)
+          }
         } else if (torrent._priorityPaused) torrent.pause()
-        else if (torrent.paused) {
+        else if (torrent.paused || torrent._announcesStopped) {
           torrent.resume()
+          torrent._announcesStopped = false
           // Peers that came by while it was stopped were turned away: ask for them again.
-          torrent.discovery?.tracker?.start?.()
+          tracker?.start?.()
           torrent.discovery?._dhtAnnounce?.()
         }
       } catch (_) {}
