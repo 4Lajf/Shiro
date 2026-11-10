@@ -63,19 +63,6 @@ export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode
 }
 
 /**
- * Cycle Show All → Hide My Anime → Show My Anime (same as stock Schedule).
- */
-export function cycleWeekListMode () {
-  if (!Helper.isAuthorized()) {
-    weekListMode.value = 'all'
-    return refreshWeekSchedule({ force: true, listMode: 'all' })
-  }
-  const cur = weekListMode.value
-  const next = cur === 'all' ? 'hide' : cur === 'hide' ? 'show' : 'all'
-  return refreshWeekSchedule({ force: true, listMode: next })
-}
-
-/**
  * @param {number} deltaWeeks
  */
 export async function shiftWeek (deltaWeeks) {

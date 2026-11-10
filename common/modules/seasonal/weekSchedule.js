@@ -6,7 +6,6 @@ import { getSeasonalListEntries } from './listTargets.js'
 import { finishedCouldAirIn } from './grab/airing.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const HOUR_MS = 60 * 60 * 1000
 
 /**
  * Start of local calendar day.
@@ -232,9 +231,4 @@ export async function buildWeekSchedule (weekAnchor = Date.now(), opts = {}) {
     columns: bucketIntoWeekColumns(entries, weekStart),
     entries
   }
-}
-
-/** Default week schedule to the user's list when logged in. */
-export function scheduleListOnlyDefault () {
-  return Helper.isAuthorized()
 }

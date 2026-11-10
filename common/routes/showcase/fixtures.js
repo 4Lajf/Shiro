@@ -139,7 +139,6 @@ export function makeLibraryCard (m, extra = {}) {
   }
 }
 
-export const libraryCard = makeLibraryCard(media)
 export const libraryCardOffline = makeLibraryCard(makeMedia({
   id: 900005,
   title: { userPreferred: 'Offline Showcase' }
