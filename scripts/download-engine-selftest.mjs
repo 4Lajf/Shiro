@@ -136,8 +136,9 @@ async function fabricateFinished (dir, count, label) {
 }
 
 /** A tracker on this machine that remembers every announce it gets, by info hash. */
-async function startTracker () {
-  const server = new TrackerServer({ udp: false, http: true, ws: false, stats: false })
+async function startTracker ({ interval } = {}) {
+  // `interval`: how often the tracker asks its clients to announce again (it says so in every answer, to a stop too).
+  const server = new TrackerServer({ udp: false, http: true, ws: false, stats: false, ...(interval ? { interval } : {}) })
   const heard = new Map()
   for (const event of ['start', 'complete', 'update', 'stop']) {
     server.on(event, (addr, params) => heard.set(params.info_hash, [...(heard.get(params.info_hash) || []), event]))
@@ -652,6 +653,25 @@ const scenarios = {
     await send('resume', single.infoHash)
     await until(() => tracker.events(single).filter(event => event === 'start').length === 2, 'resumed, it announces itself again', 5_000)
     await destroy()
+
+    // Paused for longer than the tracker's interval (walk 2026-11-10: the tracker's answer to the stop named its interval, the
+    // regular announce started again from it, and a paused download announced itself every interval as if it were sharing).
+    const often = await startTracker({ interval: 1_000 })
+    const other = await seedSingle('Solo Eight B - 01')
+    const second = makeWorker({ dir: path.join(root, 'pause-announce-interval'), trackers: [often.url] })
+    const again = await second.stage(other)
+    connect(again)
+    await until(() => again.done, 'the second download finishes')
+    await until(() => often.events(other).includes('update'), 'while it shares it announces itself at the tracker\'s interval', 8_000)
+    await second.send('pause', other.infoHash)
+    await until(() => often.events(other).includes('stop'), 'paused, the tracker is told it stopped', 5_000)
+    await pause(3_500)
+    const afterStop = often.events(other).slice(often.events(other).lastIndexOf('stop') + 1)
+    assert.deepEqual(afterStop, [], 'paused for three intervals, it announces nothing more')
+    await second.send('resume', other.infoHash)
+    await until(() => often.events(other).filter(event => event === 'start').length === 2, 'resumed, it announces itself again', 5_000)
+    await until(() => often.events(other).slice(often.events(other).lastIndexOf('start') + 1).includes('update'), 'and at the tracker\'s interval again', 8_000)
+    await second.destroy()
   },
 
   // Finding 3: a paused download stays loaded and in its list, fetches nothing, is still paused after a restart, and resumes

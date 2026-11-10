@@ -1190,6 +1190,13 @@ export default class TorrentClient extends WebTorrent {
             torrent._announcesStopped = true
             tracker.stop()
             tracker.setInterval(0)
+            // Every answer of a tracker, the one to this stop too, names its interval, and the tracker client starts its
+            // regular announce again from it: a paused download would announce itself every interval as if it were sharing.
+            // So while it is paused the regular announce is stopped again after each answer.
+            if (!tracker._quietWhilePaused) {
+              tracker._quietWhilePaused = true
+              tracker.on('update', () => { if (torrent._announcesStopped && !torrent.destroyed) tracker.setInterval(0) })
+            }
           }
         } else if (torrent._priorityPaused) torrent.pause()
         else if (torrent.paused || torrent._announcesStopped) {
