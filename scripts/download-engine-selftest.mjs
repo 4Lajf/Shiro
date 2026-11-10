@@ -790,6 +790,54 @@ const scenarios = {
     await pause(500)
     assert.ok(await onDisk(dir, pack, 'Pack Fifteen - 02.mkv') && await onDisk(dir, pack, 'Pack Fifteen - 03.mkv'), 'both are on disk byte for byte')
     await destroy()
+  },
+
+  // Persist Files off: a release that was only played is deleted once the viewer moves on, and so are the folders it leaves empty.
+  // By the rules of "Remove from disk": only the release's own files, no link followed, a folder holding anything else stays, the
+  // download folder stays.
+  async 'played-only-release-leaves-nothing' () {
+    const dir = path.join(root, 'played-only')
+    const outside = path.join(root, 'played-only-outside')
+    const nested = n => [`Season 1/Pack ${n} - 01.mkv`, `Season 1/Pack ${n} - 02.mkv`, `Extras/Pack ${n} - NCOP.mkv`]
+    const shared = await seedPack('Pack Sixteen', nested('Sixteen'))
+    const clean = await seedPack('Pack Seventeen', nested('Seventeen'))
+    // A torrent lists its files by path, so the first episode is not the first file.
+    const episode = release => release.paths.findIndex(file => file.endsWith('- 01.mkv'))
+    const { play, send, worker, destroy } = makeWorker({ dir, persist: false })
+    const first = await play(shared, { episodes: [1] }, episode(shared))
+    connect(first)
+    await until(() => first.files[episode(shared)].done, 'the first episode plays to its end')
+    await pause(300)
+    assert.ok(await onDisk(dir, shared, 'Season 1/Pack Sixteen - 01.mkv'), 'it was written into its folder')
+    // The viewer's own files: one inside the release's folder, one beside it, and one behind a link that stands where a subfolder would.
+    await writeFile(path.join(dir, 'Pack Sixteen', 'notes.txt'), 'mine')
+    await writeFile(path.join(dir, 'other.txt'), 'mine')
+    await mkdir(outside)
+    await writeFile(path.join(outside, 'Pack Sixteen - NCOP.mkv'), 'mine')
+    const extras = path.join(dir, 'Pack Sixteen', 'Extras')
+    assert.equal(path.dirname(path.dirname(extras)), dir)
+    await rm(extras, { recursive: true, force: true })
+    await symlink(outside, extras, 'junction')
+
+    // Playing the next release retires the first.
+    const second = await play(clean, { episodes: [1] }, episode(clean))
+    await until(() => !worker.torrents.includes(first), 'the first release leaves the engine')
+    await until(() => !existsSync(path.join(dir, 'Pack Sixteen', 'Season 1', 'Pack Sixteen - 01.mkv')), 'its played episode is deleted', 8_000)
+    await pause(500)
+    assert.equal(await readFile(path.join(outside, 'Pack Sixteen - NCOP.mkv'), 'utf8').catch(() => 'deleted'), 'mine', 'a link is not followed')
+    assert.ok((await lstat(extras)).isSymbolicLink(), 'and the link itself stays')
+    assert.equal(await readFile(path.join(dir, 'Pack Sixteen', 'notes.txt'), 'utf8'), 'mine', 'a file of the viewer in the same folder stays')
+    assert.ok(!existsSync(path.join(dir, 'Pack Sixteen', 'Season 1')), 'the folder the episodes left empty is gone')
+
+    // Closing the player retires the one being watched.
+    connect(second)
+    await until(() => second.files[episode(clean)].done, 'the second release plays to its end')
+    await send('unload')
+    assert.ok(!worker.torrents.includes(second), 'the second release leaves the engine')
+    assert.ok(!existsSync(path.join(dir, 'Pack Seventeen')), 'with nothing else in them, all its folders are gone')
+    assert.equal(await readFile(path.join(dir, 'other.txt'), 'utf8'), 'mine', 'a file beside the releases stays')
+    assert.ok(existsSync(dir), 'the download folder stays')
+    await destroy()
   }
 }
 

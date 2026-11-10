@@ -986,6 +986,19 @@ export default class TorrentClient extends WebTorrent {
     })
   }
 
+  /**
+   * A release that was only played leaves the engine and the disk (Persist Files off): its own files, then the folders they
+   * left empty, by the rules of "Remove from disk" (`removeTorrentFiles`). The file store's own delete removed whatever stood
+   * at each path, through a link too, and left the folders.
+   */
+  async discardTorrent (torrent) {
+    const files = (torrent.files || []).map(file => ({ path: file.path }))
+    const folder = torrent.path
+    await this.unloadTorrent(torrent)
+    const { failed } = await removeTorrentFiles(folder, files)
+    if (failed.length) debug(`Files of ${torrent.infoHash} that could not be deleted: ${failed.join(', ')}`)
+  }
+
   /** Write a loaded torrent's saved entry now, so a restart finds it as it is: a narrow request stays narrow. */
   async saveTorrent (torrent) {
     if (!torrent?.infoHash || torrent.destroyed || !torrent.info) return
@@ -1317,7 +1330,8 @@ export default class TorrentClient extends WebTorrent {
     debug(`Completed torrent: ${torrent.infoHash}:${keep}`)
     torrent._removal = true
     this.finished.remove(torrent.infoHash)
-    await this.remove(torrent, { destroyStore: !keep })
+    if (keep) await this.remove(torrent, { destroyStore: false })
+    else await this.discardTorrent(torrent)
   }
 
   /**
@@ -1554,7 +1568,7 @@ export default class TorrentClient extends WebTorrent {
             current._removal = true
             this.dispatch('loaded', {})
             this.torrentCache.delete(current.infoHash)
-            await this.remove(current, { destroyStore: true })
+            await this.discardTorrent(current)
           }
         } else if (data.data) {
           const cache = await this.torrentCache.get(data.data?.infoHash || (data.data?.hash && data.data?.torrent) || (await getInfoHash(data.data?.torrent || data.data)))
@@ -1565,7 +1579,8 @@ export default class TorrentClient extends WebTorrent {
               const unload = this.torrents.find(torrent => torrent.infoHash === data.data.torrent)
               if (unload) {
                 unload._removal = true
-                await this.remove(unload, { destroyStore: !this.keepsFiles(unload) })
+                if (this.keepsFiles(unload)) await this.remove(unload, { destroyStore: false })
+                else await this.discardTorrent(unload)
               }
             }
             this.dispatch('completed', stats)
