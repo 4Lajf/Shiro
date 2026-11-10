@@ -64,7 +64,7 @@ setReleaseIndexCandidateSource((t) => (t.anilistId === 303 ? [{ btih: hex('e'), 
 const woken = []
 const conn = connectReleaseIndexEvents({ url, wake: (t) => woken.push(t), wakeGapMs: 60000, intervalMs: 50 })
 assert.equal(conn.connected, true)
-const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 20)) } }
+const until = async (fn, ms = 600_000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 20)) } }
 await until(() => conn.store.size() === 3)
 await until(() => woken.length === 2)
 

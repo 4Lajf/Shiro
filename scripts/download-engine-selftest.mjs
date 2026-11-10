@@ -77,6 +77,11 @@ function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, f
   worker.lsd = false
   ipc.emit('torrent:port', { ports: [{ postMessage: message => messages.push(message) }] })
   worker.on('error', error => rejectFailure(error))
+  // The list reports the worker sends because something changed (at once, or a moment later for a burst). Its regular report
+  // every 5 s goes out by a timer of its own and is not counted here.
+  let prompt = 0
+  const report = worker.reportActivity
+  worker.reportActivity = (...args) => { prompt++; return report(...args) }
   const destroy = async () => {
     clients.delete(worker)
     const done = once(ipc, 'destroyed')
@@ -104,7 +109,7 @@ function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, f
     await send('current', { current: { infoHash: release.infoHash, path: torrent.files[fileIndex].path }, external: true })
     return torrent
   }
-  return { worker, messages, destroy, send, loaded, stage, play }
+  return { worker, messages, destroy, send, loaded, stage, play, promptReports: () => prompt }
 }
 
 /**
@@ -254,8 +259,10 @@ const scenarios = {
     const dir = path.join(root, 'no-peers')
     const pack = await seedPack('Pack Thirteen')
     const { play, messages, destroy } = makeWorker({ dir })
-    const started = Date.now()
     const torrent = await play(pack, { episodes: [3] }, 2)
+    // Counted from here, after the torrent is loaded: the worker's own 30 s began no later, so on any machine it has looked by
+    // the time this test's 31.5 s are over. (Counted from before the load, a load of over 1.5 s let the checks run first.)
+    const started = Date.now()
     connect(torrent)
     await until(() => torrent.files[2].done, 'the watched episode of the pack finishes')
     // The only seeder leaves the swarm.
@@ -466,7 +473,7 @@ const scenarios = {
   async 'settings-apply-while-running' () {
     const dir = path.join(root, 'settings-live')
     const [a, b, c] = [await seedSingle('Solo Live - 01'), await seedSingle('Solo Live - 02'), await seedSingle('Solo Live - 03')]
-    const { stage, send, messages, worker, destroy } = makeWorker({ dir })
+    const { stage, send, messages, worker, destroy, promptReports } = makeWorker({ dir })
     for (const release of [a, b, c]) {
       const torrent = await stage(release)
       connect(torrent)
@@ -475,11 +482,17 @@ const scenarios = {
     }
     assert.ok([a, b, c].every(release => listed(messages, 'seeding', release).stopped === false), 'no limit: all three are shared')
     // The message the app sends when a setting changes.
+    // Each change is reported because it happened. (A limit of 4 s on these two waits used to show that, by luck: the regular
+    // report comes every 5 s.)
+    let told = promptReports()
     await send('updateSettings', { ...worker.settings, seedingLimit: 2 })
     await until(() => listed(messages, 'seeding', a)?.stopped === true, 'a seeding limit of 2 set while the app runs stops the oldest')
+    await until(() => promptReports() > told, 'and the app is told then, not only by the next regular report')
     assert.ok(listed(messages, 'seeding', b).stopped === false && listed(messages, 'seeding', c).stopped === false, 'the two newest are still shared')
+    told = promptReports()
     await send('updateSettings', { ...worker.settings, seedingLimit: 0 })
     await until(() => listed(messages, 'seeding', a)?.stopped === false, 'the limit taken away again, all three are shared')
+    await until(() => promptReports() > told, 'and the app is told then, not only by the next regular report')
     for (const release of [a, b, c]) assert.ok((await readFile(path.join(dir, `${release.name}.mkv`))).equals(release.content), `${release.name} is still on disk`)
     await destroy()
   },
@@ -496,7 +509,7 @@ const scenarios = {
     // An earlier run of the app, which leaves the summary behind.
     const first = makeWorker({ dir })
     await first.send('seed_all', hashes)
-    await until(() => summarySaved(dir, 30), 'the summary is saved').catch(() => {})
+    await until(() => summarySaved(dir, 30), 'the summary is saved')
     await first.destroy()
 
     const tracker = await startTracker()
@@ -505,11 +518,24 @@ const scenarios = {
     // loads a quarter of a second apart could read as one moment.)
     const taken = []
     worker.on('add', torrent => taken.push({ torrent, at: Date.now() }))
+    // The saved entries of single downloads the engine has read, as counted at the moment it sends the list of all 30.
+    let entriesRead = 0
+    let readForList = null
+    const readEntry = worker.torrentCache.get.bind(worker.torrentCache)
+    worker.torrentCache.get = (...args) => { entriesRead++; return readEntry(...args) }
+    const noteMessage = messages.push
+    messages.push = function (message) {
+      if (readForList == null && message.type === 'activity' && message.data.seeding.length === 30) readForList = entriesRead
+      return noteMessage.call(this, message)
+    }
     await send('seed_all', hashes)
     // "Within a second" without a clock: the list is sent while the engine handles the app's message, before it has loaded
     // anything. Measured against the clock (under 1,000 ms) this failed on a busy machine, 1,238 and 1,410 ms in 2 of 6 copies.
     assert.equal(finishedRows(messages).length, 30, 'all 30 finished downloads are listed as soon as the engine has handled the message')
     assert.ok(taken.length <= 2, `the list is on screen with at most 2 of them loaded (${taken.length} are)`)
+    // What the bar of one second stood for, counted and not timed: the list is made from the one summary file. Reading every
+    // download's saved entry for it is the slow way, and it passed the second with 30 small entries.
+    assert.equal(readForList, 0, `the list comes from the summary alone (${readForList} saved entries were read for it)`)
     // About 10 s on an idle machine.
     await until(() => new Set(taken.map(({ torrent }) => torrent.infoHash)).size === 30 && finishedRows(messages).every(row => !row.stopped), 'all 30 are loaded and shared').catch(error => {
       throw new Error(`${error.message} (${taken.length} were loaded, ${finishedRows(messages).filter(row => row.stopped).length} of ${finishedRows(messages).length} rows read as not shared)`)
@@ -525,6 +551,7 @@ const scenarios = {
     for (const message of messages.filter(message => message.type === 'activity' && message.data.seeding.length === 30)) {
       assert.deepEqual(message.data.seeding.map(row => row.infoHash), newestFirst, 'the rows keep their order while they load')
     }
+    await until(() => releases.every(release => tracker.events(release).length >= 2), 'every one is announced as started and as completed')
     await pause(1_500)
     for (const release of releases) assert.deepEqual([...tracker.events(release)].sort(), ['complete', 'start'], `${release.name} is announced twice, not three times`)
     await destroy()
@@ -540,13 +567,14 @@ const scenarios = {
     const newest = hashes.slice(-2).sort()
     const first = makeWorker({ dir, seedingLimit: 2 })
     await first.send('seed_all', hashes)
-    await until(() => summarySaved(dir, 30), 'the summary is saved').catch(() => {})
+    await until(() => summarySaved(dir, 30), 'the summary is saved')
     await first.destroy()
 
     const tracker = await startTracker()
     const { worker, send, messages, loaded, destroy } = makeWorker({ dir, seedingLimit: 2, trackers: [tracker.url] })
     await send('seed_all', hashes)
     await until(() => worker.torrents.filter(torrent => torrent.seeding).length >= 2, 'the two newest are loaded')
+    await until(() => releases.slice(-2).every(release => tracker.events(release).length >= 2), 'both are announced as started and as completed')
     await pause(2_500)
     assert.deepEqual(worker.torrents.map(torrent => torrent.infoHash).sort(), newest, 'exactly the two newest are in the engine')
     assert.deepEqual([...tracker.heard.keys()].sort(), newest, 'the tracker hears of those two only')
@@ -707,10 +735,15 @@ const scenarios = {
     await until(() => held() === 1, 'the piece is checked and written')
     await pause(6_000)
     assert.equal(held(), 1, 'paused, nothing more arrives')
-    const entry = bencode.decode(await readFile(path.join(dir, 'shiru-cache', single.infoHash)))
-    let saved = 0
-    for (const byte of entry._bitfield) for (let bits = byte; bits; bits >>= 1) saved += bits & 1
-    assert.equal(saved, 1, 'paused, the piece it holds is in its saved entry at the next regular save')
+    const savedPieces = async () => {
+      const entry = bencode.decode(await readFile(path.join(dir, 'shiru-cache', single.infoHash)))
+      let saved = 0
+      for (const byte of entry._bitfield) for (let bits = byte; bits; bits >>= 1) saved += bits & 1
+      return saved
+    }
+    // The regular save comes every 5 s; on a busy machine it may not have come within the 6 s above. An entry caught half
+    // written reads as not there yet.
+    await until(async () => await savedPieces().catch(() => -1) === 1, 'paused, the piece it holds is in its saved entry at the next regular save')
     await destroy()
   },
 
@@ -883,6 +916,7 @@ const scenarios = {
     const second = await play(clean, { episodes: [1] }, episode(clean))
     await until(() => !worker.torrents.includes(first), 'the first release leaves the engine')
     await until(() => !existsSync(path.join(dir, 'Pack Sixteen', 'Season 1', 'Pack Sixteen - 01.mkv')), 'its played episode is deleted')
+    await until(() => !existsSync(path.join(dir, 'Pack Sixteen', 'Season 1')), 'the folder the episodes left empty is gone')
     await pause(500)
     assert.equal(await readFile(path.join(outside, 'Pack Sixteen - NCOP.mkv'), 'utf8').catch(() => 'deleted'), 'mine', 'a link is not followed')
     assert.ok((await lstat(extras)).isSymbolicLink(), 'and the link itself stays')

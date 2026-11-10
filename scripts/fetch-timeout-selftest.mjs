@@ -11,13 +11,16 @@ async function ok (name, fn) {
   console.log(`  ok ${name}`)
 }
 
-// networking.js wraps window.fetch at import: a fetch that answers only when its signal aborts, or after `ms`.
+// networking.js wraps window.fetch at import: a fetch that answers when its signal aborts, or after 3 s. The one request the
+// first check times out (HELD) is answered only when its signal aborts: with no signal reaching it, it answers after 10 minutes,
+// which ends the run as 'answered' and fails it by name.
+const HELD = '/releases/x/mirrors'
 const seen = []
 globalThis.location ??= { hostname: 'localhost' }
 globalThis.addEventListener ??= () => {}
 const slowFetch = (url, init = {}) => new Promise((resolve, reject) => {
   seen.push(init.signal || null)
-  const timer = setTimeout(() => resolve(new Response('{}', { status: 200 })), 3000)
+  const timer = setTimeout(() => resolve(new Response('{}', { status: 200 })), String(url).includes(HELD) ? 600_000 : 3000)
   init.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal.reason ?? new DOMException('aborted', 'AbortError')) })
 })
 globalThis.window.fetch = slowFetch
@@ -27,12 +30,11 @@ const { status } = await import('../common/modules/networking.js')
 try {
   await ok('a caller\'s timeout ends an external request through the app\'s fetch wrapper', async () => {
     assert.notEqual(window.fetch, slowFetch, 'networking.js wrapped fetch')
-    const started = Date.now()
     const outcome = await window.fetch('https://index.example.test/releases/x/mirrors', { signal: AbortSignal.timeout(100) })
       .then(() => 'answered', (e) => e?.name || 'error')
-    const ms = Date.now() - started
+    // Ended by the caller's timeout and by nothing else: the stand-in ends only when the signal it was handed aborts. (It was
+    // "within 1,500 ms" against an answer after 3 s, a margin a busy machine can use up.)
     assert.equal(outcome, 'TimeoutError', 'the caller\'s timeout fired')
-    assert.ok(ms < 1500, `ended by the caller's timeout (${ms} ms), not by the slow answer`)
     assert.ok(seen.at(-1) && seen.at(-1) !== null, 'the request carried a signal')
   })
 

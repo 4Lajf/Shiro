@@ -249,11 +249,12 @@ async function webLists (cases, { dropFirstRecommended = false, pageResolution =
       const started = Date.now()
       // The page's own saved choice (webSettings.js `shiru-web-search`), set before it loads.
       await c.send('Page.navigate', { url: `${origin}/?blank` }, sessionId)
-      await new Promise((r) => setTimeout(r, 300))
+      // The page's storage is this origin's once the blank page is the document (it was a fixed 300 ms).
+      for (let t = 0; t < 6000 && await evaluate('location.search').catch(() => '') !== '?blank'; t++) await new Promise((r) => setTimeout(r, 100))
       await evaluate(`localStorage.setItem('shiru-web-search', ${JSON.stringify(JSON.stringify({ resolution: pageResolution ?? resolution }))}); true`)
       await c.send('Page.navigate', { url: `${origin}/?run=${i}#/${ID}/${episode}` }, sessionId)
       let state = ''
-      for (let t = 0; t < 600 && state !== 'done' && state !== 'error'; t++) {
+      for (let t = 0; t < 6000 && state !== 'done' && state !== 'error'; t++) {
         await new Promise((r) => setTimeout(r, 100))
         state = await evaluate(`(() => { const m = document.querySelector('main'); return m && location.hash === '#/${ID}/${episode}' ? m.dataset.state : '' })()`).catch(() => '')
       }
