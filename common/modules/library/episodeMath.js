@@ -136,6 +136,38 @@ export function episodeBarSlots ({ watched = 0, availableEpisodes = [], aired = 
 }
 
 /**
+ * The cell strip under the Library progress bar, laid out in whole screen pixels: equal gaps, cells within one pixel of each
+ * other (the extra pixels spread evenly), the first cell at the bar's left end and the last at its right end. Cells drawn at
+ * fractional pixels blended at their edges, so some looked wider and some gaps narrower (owner 2026-11-09: "In longer series
+ * the section are not equeal"; 2026-11-10: "the visual glitch of the secndary progress bar"); measured 22 of 24 edges off the
+ * pixel grid and the strip 2.5 px inside the bar.
+ *
+ * @param {number} count cells
+ * @param {number} cssWidth the strip's width in CSS pixels
+ * @param {number} [dpr] screen pixels per CSS pixel
+ * @param {number} [gapShare] the gap as a share of one cell
+ * @returns {{ width: number, cells: Array<{ x: number, w: number }> } | null} in screen pixels; null when it cannot be laid out
+ */
+export function pixelCells (count, cssWidth, dpr = 1, gapShare = 0.12) {
+  const n = Math.floor(Number(count) || 0)
+  const width = Math.round((Number(cssWidth) || 0) * (Number(dpr) || 1))
+  if (n < 1 || width < n) return null
+  let gap = n > 1 ? Math.max(1, Math.round((width / n) * gapShare)) : 0
+  if (width - gap * (n - 1) < n) gap = 0
+  const room = width - gap * (n - 1)
+  const base = Math.floor(room / n)
+  const extra = room - base * n
+  const cells = []
+  let x = 0
+  for (let i = 0; i < n; i++) {
+    const w = base + (Math.floor(((i + 1) * extra) / n) - Math.floor((i * extra) / n))
+    cells.push({ x, w })
+    x += w + gap
+  }
+  return { width, cells }
+}
+
+/**
  * Merged on-disk spans for the thin availability strip under the smooth progress bar.
  * Consecutive available episodes become one run; gaps appear only where episodes are missing.
  *
