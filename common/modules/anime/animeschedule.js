@@ -35,15 +35,18 @@ class AnimeSchedule {
         this.lastUpdated.value = cache.cachedEntry(caches.QUERY_RSS, 'anischedule-manifest', true)?.then(value => value || {}) || {}
         this.lastUpdated.subscribe(lastUpdated => cache.cacheEntry(caches.QUERY_RSS, 'anischedule-manifest', { mappings: true }, lastUpdated, Date.now() + 315_000))
 
-        this.subAiringLists.value = this.feedFromManifest('sub', true)
-        this.dubAiringLists.value = this.feedFromManifest('dub', true)
-        this.subAiredLists.value = this.feedFromManifest('sub')
-        this.dubAiredLists.value = this.feedFromManifest('dub')
-        this.hentaiAiredLists.value = this.feedFromManifest('hentai')
+        // A failed fetch (offline at launch, the host down) is logged here: the stored promise still rejects for its readers, which show
+        // their own error, but it is no longer an uncaught error (7 of them on a launch with the network off, 2026-11-10).
+        const logged = (promise, what) => { promise.catch((error) => debug(`Failed to load the ${what}, this is likely a temporary connection issue.`, error)); return promise }
+        this.subAiringLists.value = logged(this.feedFromManifest('sub', true), 'sub schedule')
+        this.dubAiringLists.value = logged(this.feedFromManifest('dub', true), 'dub schedule')
+        this.subAiredLists.value = logged(this.feedFromManifest('sub'), 'sub episode feed')
+        this.dubAiredLists.value = logged(this.feedFromManifest('dub'), 'dub episode feed')
+        this.hentaiAiredLists.value = logged(this.feedFromManifest('hentai'), 'hentai episode feed')
 
         setTimeout(() => {
-            this.findNewNotifications()
-            this.findNewDelayedEpisodes()
+            this.findNewNotifications().catch((error) => debug('Failed to check for new schedule notifications.', error))
+            this.findNewDelayedEpisodes().catch((error) => debug('Failed to check for delayed dub episodes.', error))
         }, 3_000).unref?.()
 
         /**
@@ -87,8 +90,8 @@ class AnimeSchedule {
                     }
                 }
                 if (manifest.force || feedTypes.filter(feed => feed.key !== 'hentai').some(feed => manifest.previousManifest?.[feed.key]?.schedule !== manifest.currentManifest?.[feed.key]?.schedule)) {
-                    this.findNewNotifications()
-                    this.findNewDelayedEpisodes()
+                    this.findNewNotifications().catch((error) => debug('Failed to check for new schedule notifications.', error))
+                    this.findNewDelayedEpisodes().catch((error) => debug('Failed to check for delayed dub episodes.', error))
                 }
                 const updateFeeds = feedTypes.filter(feed => manifest.force || manifest.previousManifest?.[feed.key]?.episodes !== manifest.currentManifest?.[feed.key]?.episodes).map(feed => feed.title)
                 if (updateFeeds.length) updateSections(updateFeeds, manifest)
@@ -100,8 +103,9 @@ class AnimeSchedule {
         }
 
         scheduleNextCheck()
-        this.dubAiringLists.subscribe(async value  => this.dubAiring.value = await value)
-        this.subAiringLists.subscribe(async value  => this.subAiring.value = await value)
+        // A list that failed to load keeps the last one shown (its failure is logged where it was stored).
+        this.dubAiringLists.subscribe(async value => { try { this.dubAiring.value = await value } catch {} })
+        this.subAiringLists.subscribe(async value => { try { this.subAiring.value = await value } catch {} })
     }
 
     async findNewDelayedEpisodes() { // currently only dubs are handled as they typically get delayed...
