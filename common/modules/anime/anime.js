@@ -873,6 +873,13 @@ export function episode(media, variables) {
 
   const firstEpisode = nextAiring(nodes, variables)?.episode
   const firstAiring = nodes.find(node => node.episode === firstEpisode)
+  // None of the listed air times is still ahead: AniList lists at most 50, so a long runner's are all past, and airingAt() reaches
+  // here through the show's own next episode (945f0761). Reading firstAiring.airingAt then threw, and the whole Seasonal home
+  // showed "Couldn't load your anime list" (2026-11-10).
+  if (!firstAiring) {
+    const known = (!variables?.hideSubs && media?.nextAiringEpisode?.episode) || lastAired(nodes, variables)?.episode || nodes[nodes.length - 1]?.episode
+    return `Episode ${known ?? 1} {suffix}`
+  }
   const matchingNodes = nodes.filter(node => new Date(variables?.hideSubs ? node.airingAt : node.airingAt * 1000).getTime() === new Date(variables?.hideSubs ? firstAiring.airingAt : firstAiring.airingAt * 1000).getTime())
   const lastEpisode = Math.max(...matchingNodes.map(node => node.episode))
   return `Episode ${firstEpisode === lastEpisode ? `${firstEpisode}` : `${firstEpisode} ~ ${lastEpisode}`} {suffix}`
