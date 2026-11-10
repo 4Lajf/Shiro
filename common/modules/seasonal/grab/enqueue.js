@@ -196,11 +196,6 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     return { ok: true, alreadyLocal: true, event: ready }
   }
 
-  if (!settings.value.torrentPersist) {
-    settings.value = { ...settings.value, torrentPersist: true }
-    debug('enabled torrentPersist for AutoGrab enqueue')
-  }
-
   let media = cache.getMedia(target.anilistId)
   if (!media?.id) {
     try {

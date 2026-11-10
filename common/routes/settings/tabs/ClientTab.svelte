@@ -55,7 +55,7 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Persist Files' description='Keep episodes after you play something else. Fills your disk quickly.'>
+<SettingCard title='Persist Files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-persist' bind:checked={settings.torrentPersist} />
     <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
@@ -171,8 +171,8 @@
 <SettingCard title='Max Connections' description="Peers to connect to per download. More is faster but can overload your router.">
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='Seeding Limit' description='How many finished downloads keep sharing at once. More uses more memory.'>
-  <ClampedNumber bind:bindTo={settings.seedingLimit} min={1} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+<SettingCard title='Seeding Limit' description='Share at most this many finished downloads, the newest first. Older ones stop uploading and stay on disk. 0 is no limit.'>
+  <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title='Torrent Port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>

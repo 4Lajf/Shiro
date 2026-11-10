@@ -663,7 +663,7 @@ export const defaults = {
   hentaiAnnounce: 'none',
   customSections: [['Romance', ['Romance'], [], [], []], ['Isekai Comedy', ['Comedy'], ['Isekai'], [], []]],
   torrentSpeed: 0, // MB/s, 0 = unlimited
-  torrentPersist: false,
+  torrentPersist: true,
   torrentDHT: false,
   torrentPeX: false,
   torrentUTP: false,
@@ -678,7 +678,8 @@ export const defaults = {
   torrentClickAction: 'download',
   /** Auto-expand the bottom download bar when a new download starts. */
   downloadDrawerAutoExpand: false,
-  seedingLimit: !SUPPORTS.isAndroid ? 5 : 2,
+  /** How many finished downloads share at once, the newest first; 0 is no limit. */
+  seedingLimit: !SUPPORTS.isAndroid ? 0 : 2,
   dhtPort: 0,
   missingFont: true,
   maxConns: 100,

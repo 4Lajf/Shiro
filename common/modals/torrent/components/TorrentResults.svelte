@@ -684,7 +684,7 @@
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     // The row's proven file is the one played, when the server named exactly one.
     const served = rowDeliveryStage(result.delivery)
-    add(result.link, { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}) }, result.hash)
+    add(result.link, { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }, result.hash)
     close()
   }
 

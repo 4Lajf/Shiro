@@ -151,7 +151,7 @@ contextBridge.exposeInMainWorld('torrent', {
     listeners['scrape_done'].push(check)
     send('scrape', { id, infoHashes })
   }),
-  stream: (id, hash, magnet, base64) => send('torrent', { id, hash, magnet, base64 }),
+  stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
   stage: (id, hash, path, episodes, opts) => {
     // Do not let `null` coerce to zero across the bridge. A served index is not enough to
     // select anything: the worker also requires the file at it to sit under the same path.
@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld('torrent', {
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
   pause: (hash) => send('pause', hash),
+  resume: (hash) => send('resume', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
   dropEpisode: (hash, index) => send('drop_episode', { hash, index }),
   reannounce: (hash) => send('reannounce', hash),

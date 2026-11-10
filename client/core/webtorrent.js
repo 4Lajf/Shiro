@@ -2,18 +2,21 @@ import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
 import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
-import { makeHash, fileHashFor, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
-import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
+import { makeHash, fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
+import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
+import { wantedFiles, selectedFiles, wantedProgress, savedFiles } from '@/modules/torrentSelection.js'
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
+import { dirname } from 'node:path'
 import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
+import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
 import Debug from 'debug'
 import { TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerHealth, trackerKey } from '@/modules/seasonal/grab/trackerHealth.js'
 const debug = Debug('torrent:worker')
@@ -104,6 +107,23 @@ function seasonalDeliveryIntent (episodes, opts = {}) {
   }
 }
 
+/**
+ * What a play asked to watch (an episode, the server's proven file), in the shape of a queued request. It never names an
+ * AutoGrab target and never carries a proof run: a play claims no file for anything.
+ */
+function playRequest (episodes, opts) {
+  const { targetMediaId, targetEpisode, mediaId, anilistId, episode, nextEpisode, _seasonalProofBinding, ...asked } = opts || {}
+  return seasonalDeliveryIntent(episodes, asked)
+}
+
+/** Text comes back from the torrent cache as bytes (its format has no text type): text again, at any depth. */
+function cacheText (value) {
+  if (value instanceof Uint8Array) return new TextDecoder().decode(value)
+  if (Array.isArray(value)) return value.map(cacheText)
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cacheText(entry)]))
+  return value
+}
+
 function intentBaseKey (intent) {
   const target = normalizeSeasonalTargetReference(intent)
   return `${target ? `${target.targetMediaId}:${target.targetEpisode}` : 'legacy'}\u0000${intent.wantedEpisodes.join(',')}\u0000${intent.extrasTarget ? 'extra' : 'regular'}\u0000${intent.extrasKind || ''}`
@@ -131,7 +151,7 @@ function normalizeStoredDeliveryIntents (value) {
  * automatic local assertion possible.
  */
 function normalizeCachedDeliveryIntents (value) {
-  return normalizeStoredDeliveryIntents(value).map((intent) => {
+  return normalizeStoredDeliveryIntents(cacheText(value)).map((intent) => {
     const { _seasonalProofBinding, ...cached } = intent
     return cached
   })
@@ -292,7 +312,8 @@ export default class TorrentClient extends WebTorrent {
     }, 200)
     this.intervals.push(statsInterval)
     statsInterval.unref?.()
-    const activityInterval = setInterval(() => {
+    /** Tell the app what every loaded torrent is doing: every 5 s, and at once after a pause or a resume. */
+    this.reportActivity = () => {
       if (this.destroyed) return
       const currentTorrent = this.torrents.find(torrent => torrent.current)
       if (currentTorrent?.pieces) this.dispatch('progress', this.currentFile?.progress)
@@ -315,6 +336,7 @@ export default class TorrentClient extends WebTorrent {
           eta: currentTorrent?.timeRemaining,
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
+          ...this.downloadState(currentTorrent),
           wholePackFallback: !!currentTorrent?._wholePackFallback,
           selectionVetoed: !!currentTorrent?._seasonalSelectionVetoed,
           selectionVetoedTargets: currentTorrent?._seasonalSelectionVetoedTargets || [],
@@ -342,6 +364,7 @@ export default class TorrentClient extends WebTorrent {
           // Staging is where a batch spends its whole download, so this is the list that
           // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
           episodes: this.episodeRows(torrent),
+          ...this.downloadState(torrent),
           wholePackFallback: !!torrent._wholePackFallback,
           selectionVetoed: !!torrent._seasonalSelectionVetoed,
           selectionVetoedTargets: torrent._seasonalSelectionVetoedTargets || [],
@@ -362,10 +385,12 @@ export default class TorrentClient extends WebTorrent {
           uploadSpeed: torrent.uploadSpeed,
           magnetURI: torrent.magnetURI,
           date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
-          ratio: torrent.ratio
+          ratio: torrent.ratio,
+          ...this.downloadState(torrent)
         }))
       })
-    }, 5_000)
+    }
+    const activityInterval = setInterval(this.reportActivity, 5_000)
     this.intervals.push(activityInterval)
     activityInterval.unref?.()
 
@@ -581,6 +606,13 @@ export default class TorrentClient extends WebTorrent {
     if (this.destroyed || !id) return
     debug(`${current ? 'Adding' : 'Staging'} torrent: ${!cache ? JSON.stringify(id) : `${cache.infoHash}:${cache.name}`}`)
 
+    // A play names what to watch (`resolveWanted` turns it into played files); only a queued download adds to what the torrent
+    // was queued for.
+    const play = current ? playRequest(episodes, opts) : null
+    if (current) {
+      episodes = undefined
+      opts = undefined
+    }
     const infoHash = cache?.infoHash || await getInfoHash(id)
     const existing = infoHash ? this.torrents.find(torrent => torrent.infoHash === infoHash) : await this.get(structuredClone(id))
     const currentTorrent = current && this.torrents.find(torrent => torrent.current)
@@ -603,15 +635,9 @@ export default class TorrentClient extends WebTorrent {
       // payload immediately so a prior run's child mapping cannot remain live while this
       // torrent resumes; selection/observation then records only new completion events.
       if (bound && Array.isArray(existing.files)) this.publishSeasonalFileMappings(existing)
-      if (deliveryIntentChanged || bound) {
-        if (Array.isArray(existing.files)) {
-          if (this.settings.torrentStreamedDownload) this.selectWantedFiles(existing)
-          else this.observeSeasonalFileMappings(existing)
-        }
-      }
-      if (deliveryIntentChanged) {
-        await this.persistSeasonalDeliveryState(existing)
-      }
+      if (play) (existing._playRequests ||= []).push(play)
+      // Queued for download now, not only played.
+      if (deliveryIntentChanged) existing._streamOnly = false
       if (current) {
         existing.staging = false
         existing.seeding = false
@@ -620,6 +646,11 @@ export default class TorrentClient extends WebTorrent {
         this.dispatch('loaded', { id: existing.magnetURI, ...(existing.local ? { local: true } : {}), infoHash: existing.infoHash })
         if (existing.ready) this.torrentReady(existing)
       } else if (!rescan) this.dispatch('info', 'This torrent is already queued and downloading in the background...')
+      // More was asked of it: that has to fit too. Not while it is being watched: playback is not cut off for a queue.
+      if (deliveryIntentChanged && !existing.current) await this.pauseIfNoSpace(existing)
+      this.applySelectionAll()
+      if (deliveryIntentChanged || play) await this.saveTorrent(existing)
+      await this.settle(existing)
       return
     } else if (existing?._removal) {
       const start = Date.now()
@@ -631,16 +662,19 @@ export default class TorrentClient extends WebTorrent {
       }
     }
 
-    const path = (typeof downloadPath === 'string' && downloadPath.trim())
+    // A torrent seen before stays in the folder it was saved to (AutoGrab has its own), so a restart resumes it there.
+    const path = cacheText(cache?.downloadPath) || ((typeof downloadPath === 'string' && downloadPath.trim())
       ? downloadPath.trim()
-      : (this.settings.torrentPathNew || undefined)
+      : (this.settings.torrentPathNew || undefined))
     const added = this.add(structuredClone(cache ?? id), {
       path,
       // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
       store: UnsafeFileGuardStore,
       announce: this.settings.trackers,
       bitfield: cache?._bitfield,
-      deselect: this.settings.torrentStreamedDownload
+      // Nothing downloads until `applySelection` has decided which files should.
+      deselect: true,
+      paused: !!cache?.paused
     })
     // A cached torrent, a .torrent file or a magnet brings its own tracker list. It is complete here, before anything announces.
     added.once('infoHash', () => {
@@ -651,6 +685,7 @@ export default class TorrentClient extends WebTorrent {
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
     torrent._downloadPriority = torrent._downloadPriority || 'normal'
+    torrent._userPaused = !!cache?.paused
     const bound = this.bindSeasonalProofRun(torrent, opts)
     const acceptedOpts = acceptedSeasonalProofOptions(opts, bound
       ? normalizedSeasonalProofBinding({
@@ -661,6 +696,13 @@ export default class TorrentClient extends WebTorrent {
     applyDeliveryIntents(torrent, cache?.seasonalDeliveryIntents, episodes, acceptedOpts)
     const droppedFromCache = stageEpisodes(cache?.seasonalDroppedFileIndexes)
     if (droppedFromCache.length) torrent._seasonalDroppedFileIndexes = new Set(droppedFromCache)
+    torrent._playedFileIndexes = new Set(stageEpisodes(cache?.playedFileIndexes))
+    if (play) torrent._playRequests = [play]
+    // Only ever played, never queued: it wants the played files, not the release (torrentSelection.js). An entry saved before
+    // this was recorded counts as played only when it is loaded to be played and was queued for nothing.
+    torrent._streamOnly = !torrent._seasonalDeliveryIntents.length && (cache?.streamOnly !== undefined ? !!cache.streamOnly : current)
+    torrent._torrentCache = this.torrentCache
+    torrent._cachedAt = Number(cache?.cachedAt) || Date.now()
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
     // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
@@ -686,12 +728,6 @@ export default class TorrentClient extends WebTorrent {
       const again = await this.enforceTorrentSafety(torrent)
       if (!again.ok) return
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
-      if (torrent.staging && (!this.currentFile || this.currentFile.progress === 1)) {
-        if (this.settings.torrentStreamedDownload) this.selectWantedFiles(torrent)
-        else this.observeSeasonalFileMappings(torrent)
-      }
-      if (!rescan && torrent.progress < 1 && (!this.settings.torrentStreamedDownload || torrent.staging) && (torrent.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
-      this.applyDownloadPriorities()
     })
     if (!torrent.ready) await new Promise(resolve => {
       if (torrent.destroyed) return resolve()
@@ -699,45 +735,38 @@ export default class TorrentClient extends WebTorrent {
     })
     if (this.destroyed || torrent.destroyed) return
 
-    // The selection path also owns File#done listeners and exact-file proof publishing.
-    // Streamed mode narrows the swarm; ordinary background mode intentionally keeps every
-    // file selected, but still needs the same observation path to prove its requested child.
-    if (torrent.staging) {
-      if (this.settings.torrentStreamedDownload) this.selectWantedFiles(torrent)
-      else this.observeSeasonalFileMappings(torrent)
-    }
+    // The files are known: from here `applySelection` decides what downloads, and decides again whenever a file finishes.
+    for (const file of torrent.files) file.once('done', () => this.onFileDone(torrent))
+    // A download that does not fit on disk is not started.
+    await this.pauseIfNoSpace(torrent)
+    if (this.destroyed || torrent.destroyed) return
+    torrent._downloadReady = true
+    this.applySelectionAll()
 
     let interval
-    let dataStored = cache
     let torrentProgress = torrent.progress
-    const torrentStore = this.torrentCache
-    let deliveryState = ''
+    let savedRecord = ''
     const cacheBitfield = async (task = true) => {
       if (torrent.destroyed) clearInterval(interval)
-      const intents = serializableDeliveryIntents(torrent)
-      const dropped = serializedDroppedFileIndexes(torrent)
-      const nextDeliveryState = JSON.stringify({ intents, dropped })
-      if (torrent.destroyed || (task && torrentProgress === torrent.progress && deliveryState === nextDeliveryState)) return
-      dataStored = {
-        info: torrent.info,
-        'url-list': torrent.urlList ?? [],
-        'announce-list': (torrent.announce ?? []).map(url => [text2arr(url)]),
-        _bitfield: torrent.bitfield?.buffer,
-        ...(intents.length ? { seasonalDeliveryIntents: intents } : {}),
-        ...(dropped.length ? { seasonalDroppedFileIndexes: dropped } : {}),
-        cachedAt: dataStored?.cachedAt || Date.now(),
-        updatedAt: Date.now()
-      }
+      const record = JSON.stringify(this.savedRecord(torrent))
+      if (torrent.destroyed || (task && torrentProgress === torrent.progress && savedRecord === record)) return
       torrentProgress = torrent.progress
-      deliveryState = nextDeliveryState
-      await torrentStore.set(torrent.infoHash, dataStored)
+      savedRecord = record
+      await this.saveTorrent(torrent)
+    }
+    // Everything it is wanted for is here: it moves on to seeding (or, past the seeding limit, to the finished list).
+    const finish = async () => {
+      await cacheBitfield(false)
+      await this.promoteTorrent(torrent)
+      // The app drops the row from the downloading list when told it is seeding: send the lists so it shows up there at once.
+      this.reportActivity()
     }
     const wrapTorrent  = async () => {
       clearInterval(interval)
-      await cacheBitfield(false)
-      await this.promoteTorrent(torrent)
+      await finish()
     }
-    if (torrent.progress === 1) await wrapTorrent()
+    torrent._finish = finish
+    if (torrent.done) await wrapTorrent()
     else {
       interval = setInterval(cacheBitfield, 5_000)
       this.intervals.push(interval)
@@ -745,64 +774,212 @@ export default class TorrentClient extends WebTorrent {
       // Persist the stage intent even when no piece has arrived yet, so a restart keeps a narrow request narrow instead of
       // turning it into a whole-pack download.
       await cacheBitfield(false)
+      // A pack taken for one episode is finished when that episode is, though WebTorrent calls it done only when every file is.
+      if (this.wantedDone(torrent)) await finish()
     }
     this.bindTracker(torrent)
     if (torrent.current) {
       this.dispatch('loaded', { id: torrent.magnetURI, ...(torrent.local ? { local: true } : {}), infoHash: torrent.infoHash })
       this.torrentReady(torrent)
-    } else if (torrent.staging && torrent.progress < 1) {
-      this.dispatch('staging', torrent.infoHash)
-      this.applyDownloadPriorities()
-    }
+    } else if (torrent.staging && torrent.progress < 1) this.dispatch('staging', torrent.infoHash)
 
     torrent.once('done', wrapTorrent)
     torrent.once('close', wrapTorrent)
   }
 
-  /** Persist staged-file intent immediately after a second target joins an active swarm. */
-  async persistSeasonalDeliveryState (torrent) {
-    if (!torrent?.infoHash || torrent.destroyed) return
-    const existing = await this.torrentCache.get(torrent.infoHash)
-    if (!existing?.infoHash) return
+  /** What a torrent's saved entry remembers besides its pieces: what it was queued for, what was played or dropped from it, its folder, a pause. */
+  savedRecord (torrent) {
     const intents = serializableDeliveryIntents(torrent)
     const dropped = serializedDroppedFileIndexes(torrent)
-    await this.torrentCache.set(torrent.infoHash, {
-      ...existing,
+    const played = stageEpisodes([...(torrent?._playedFileIndexes || [])])
+    return {
       ...(intents.length ? { seasonalDeliveryIntents: intents } : {}),
       ...(dropped.length ? { seasonalDroppedFileIndexes: dropped } : {}),
+      ...(played.length ? { playedFileIndexes: played } : {}),
+      streamOnly: torrent?._streamOnly ? 1 : 0,
+      ...(torrent?._userPaused ? { paused: 1 } : {}),
+      ...(torrent?.path ? { downloadPath: String(torrent.path) } : {})
+    }
+  }
+
+  /** The folder a saved torrent's files are in: the one it was downloaded to, else the download location in Settings. */
+  folderOf (cache) {
+    return cacheText(cache?.downloadPath) || this.torrentPath
+  }
+
+  /**
+   * Whether a limit must leave this torrent's files alone. Always for a download that was queued: only the viewer removes
+   * it. A release that was only ever played is kept when "Persist Files" is on; with it off it makes room once the seeding
+   * limit is reached, as it always has.
+   */
+  keepsFiles (torrent) {
+    return !!this.settings.torrentPersist || !torrent?._streamOnly
+  }
+
+  /**
+   * How far a download is, as the lists show it: over the files it is wanted for, so a pack taken for one episode reads as
+   * done when that episode is. And whether the viewer paused it.
+   */
+  downloadState (torrent) {
+    if (!torrent || torrent.destroyed) return {}
+    const paused = !!torrent._userPaused
+    if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused }
+    // `stopped`: finished and past the seeding limit, so it is on disk and not shared.
+    if (torrent.done) return { paused, stopped: !!torrent._seedStopped, progress: 1, eta: 0 }
+    const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
+    const speed = torrent.downloadSpeed
+    return { paused, stopped: !!torrent._seedStopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
+  }
+
+  /**
+   * A saved download's line in the finished list, read from its saved entry and the files on disk: how far it is over the files
+   * it was wanted for, and whether those files are there at their full size.
+   */
+  async savedStats (cache) {
+    const files = savedFiles(cache)
+    const { wanted } = wantedFiles(files, {
+      intents: normalizeCachedDeliveryIntents(cache.seasonalDeliveryIntents),
+      played: cache.playedFileIndexes,
+      dropped: cache.seasonalDroppedFileIndexes,
+      streamOnly: !!cache.streamOnly,
+      streamedDownload: !!this.settings.torrentStreamedDownload
+    })
+    const { progress, done } = wantedProgress(files, wanted)
+    const verified = await filesOnDisk(this.folderOf(cache), files, wanted)
+    const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified }
+    return { stats, done, verified }
+  }
+
+  /** Free bytes in a folder; while it does not exist yet, in the nearest folder above it that does. Null when it cannot be told. */
+  async freeSpace (folder) {
+    let dir = String(folder || '')
+    while (dir) {
+      try {
+        const free = Number(await this.storageQuota(dir))
+        return Number.isFinite(free) ? free : null
+      } catch (_) {}
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    return null
+  }
+
+  /** What a torrent still has to fetch of the files it is wanted for, in bytes. */
+  bytesLeft (torrent) {
+    if (!torrent?.ready || torrent.destroyed || !(torrent._wantedFileIndexes instanceof Set)) return 0
+    const { size, downloaded } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
+    return Math.max(0, size - downloaded)
+  }
+
+  /**
+   * A download whose wanted files do not fit in its folder is not started: it is paused, and the viewer is told why and what
+   * to do. What the other downloads in the same folder still have to fetch counts against the free space.
+   * @returns {Promise<boolean>} true when it was paused for lack of space
+   */
+  async pauseIfNoSpace (torrent) {
+    if (this.destroyed || !torrent || torrent.destroyed || !torrent.ready || torrent._userPaused) return false
+    this.resolveWanted(torrent)
+    const need = this.bytesLeft(torrent)
+    if (!need) return false
+    const free = await this.freeSpace(torrent.path)
+    if (free == null || this.destroyed || torrent.destroyed) return false
+    const others = this.torrents.reduce((sum, other) =>
+      other === torrent || other.destroyed || other._userPaused || other.path !== torrent.path ? sum : sum + this.bytesLeft(other), 0)
+    if (need + others <= free) return false
+    await this.setPaused(torrent, true)
+    this.dispatchError(`Not enough free space for ${torrent.name}: it needs ${fastPrettyBytes(need)} and ${fastPrettyBytes(Math.max(0, free - others))} is free. It is paused. Free up space, then resume it.`)
+    return true
+  }
+
+  /**
+   * Pause or resume a torrent where it is. Paused, it keeps its place in the list, fetches and shares nothing, and stays paused
+   * across restarts until the viewer resumes it.
+   */
+  async setPaused (torrent, paused) {
+    if (!torrent || torrent.destroyed) return
+    torrent._userPaused = !!paused
+    if (paused && torrent.current) {
+      // Nothing plays from a paused torrent: it leaves the player and waits in the lists.
+      const done = this.wantedDone(torrent)
+      this.currentFile = null
+      torrent.current = false
+      torrent.staging = !done
+      torrent.seeding = done
+      this.bumpTorrent(torrent)
+      this.dispatch('loaded', {})
+      this.dispatch(done ? 'seeding' : 'staging', torrent.infoHash)
+    }
+    this.applySelectionAll()
+    await this.saveTorrent(torrent)
+    if (!paused) await this.settle(torrent)
+    this.reportActivity()
+  }
+
+  /**
+   * Keep a torrent's place in the lists true to what it still has to fetch: finished once everything it is wanted for is here,
+   * downloading again when more is asked of a finished one.
+   */
+  async settle (torrent) {
+    if (this.destroyed || !torrent || torrent.destroyed || !torrent._downloadReady || torrent.current) return
+    const done = this.wantedDone(torrent)
+    if (done && torrent.staging) await torrent._finish?.()
+    else if (!done && torrent.seeding) {
+      torrent.seeding = false
+      torrent.staging = true
+      this.bumpTorrent(torrent)
+      this.dispatch('staging', torrent.infoHash)
+      this.applySelectionAll()
+      this.reportActivity()
+    }
+  }
+
+  /** Take a torrent out of the engine; resolves once its files are closed. */
+  unloadTorrent (torrent) {
+    torrent._removal = true
+    return new Promise(resolve => {
+      this.remove(torrent, { destroyStore: false }, () => resolve()).catch(() => resolve())
+    })
+  }
+
+  /** Write a loaded torrent's saved entry now, so a restart finds it as it is: a narrow request stays narrow. */
+  async saveTorrent (torrent) {
+    if (!torrent?.infoHash || torrent.destroyed || !torrent.info) return
+    torrent._cachedAt ||= Date.now()
+    await (torrent._torrentCache || this.torrentCache).set(torrent.infoHash, {
+      info: torrent.info,
+      'url-list': torrent.urlList ?? [],
+      'announce-list': (torrent.announce ?? []).map(url => [text2arr(url)]),
+      _bitfield: torrent.bitfield?.buffer,
+      ...this.savedRecord(torrent),
+      cachedAt: torrent._cachedAt,
       updatedAt: Date.now()
     })
   }
 
   /**
-   * Marks a torrent for seeding, respecting seeding limits.
-   * Removes oldest seeding torrent if limit exceeded.
+   * A finished torrent joins the seeding list. With a seeding limit of N, the N most recently added share; older ones stop
+   * (no upload, no connections) and keep their files and their place in the list (`applySelectionAll`). No limit: all share.
+   *
+   * "Persist Files" off, for a release that was only ever played: it is deleted once it is past the limit, and without a
+   * limit above 1 as soon as it leaves the player, as it always was.
    *
    * @param {import('webtorrent').Torrent} torrent - Torrent to seed.
-   * @param {boolean} [swapping=false] - True when switching from the current torrent to an existing torrent.
    */
-  async seedTorrent(torrent, swapping = false) {
+  async seedTorrent(torrent) {
     if (!torrent || torrent.destroyed) return
-    let seedingOffset = 1
-    const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
-    const seedingTorrents = this.torrents.filter(_torrent => _torrent.seeding && !_torrent.destroyed)
-    if (!torrent.seeding && !torrent.destroyed) {
-      if (seedingLimit > 1) {
-        torrent.current = false
-        torrent.staging = false
-        torrent.seeding = true
-        if (!swapping) seedingOffset++
-        this.bumpTorrent(torrent)
-        this.dispatch('seeding', torrent.infoHash)
-        debug(`Seeding torrent: ${torrent.infoHash}`, torrent.magnetURI)
-      } else seedingTorrents.push(torrent)
+    if (!this.keepsFiles(torrent) && !(this.settings.seedingLimit > 1)) return this.completeTorrent(torrent)
+    if (!torrent.seeding) {
+      torrent.current = false
+      torrent.staging = false
+      torrent.seeding = true
+      this.bumpTorrent(torrent)
+      this.dispatch('seeding', torrent.infoHash)
+      debug(`Seeding torrent: ${torrent.infoHash}`, torrent.magnetURI)
     }
-
-    const offloadSeeds = (seedingTorrents.length + seedingOffset) - seedingLimit
-    if (offloadSeeds > 0) {
-      for (const completed of seedingTorrents.sort((a, b) => (b.ratio || 0) - (a.ratio || 0)).slice(0, offloadSeeds)) {
-        await this.completeTorrent(completed)
-      }
+    this.applySelectionAll()
+    for (const stale of this.torrents.filter(_torrent => _torrent.seeding && _torrent._seedStopped && !_torrent.destroyed && !this.keepsFiles(_torrent))) {
+      await this.completeTorrent(stale)
     }
   }
 
@@ -818,161 +995,137 @@ export default class TorrentClient extends WebTorrent {
     if (this.destroyed || torrent.destroyed) return
     if (torrent.current) {
       const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
-      if (torrent.progress < 1) {
-        if (this.settings.torrentPersist || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + (!swapping ? 1 : 0) < seedingLimit))) {
+      if (!this.wantedDone(torrent)) {
+        if (this.keepsFiles(torrent) || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + (!swapping ? 1 : 0) < seedingLimit))) {
           torrent.current = false
           torrent.staging = true
           this.bumpTorrent(torrent)
           this.dispatch('staging', torrent.infoHash)
           debug(`Loaded torrent did not finish downloading, moving to staging: ${torrent.infoHash}`, torrent.magnetURI)
         } else this.completeTorrent(torrent)
-      } else if (loaded) await this.seedTorrent(torrent, swapping)
-      this.torrents.filter(_torrent => Array.isArray(_torrent.files)).forEach(_torrent => {
-        this.selectWantedFiles(_torrent)
-      })
-    } else await this.seedTorrent(torrent, swapping)
-    this.applyDownloadPriorities()
+      } else if (loaded) await this.seedTorrent(torrent)
+    } else await this.seedTorrent(torrent)
+    this.applySelectionAll()
   }
 
   /**
-   * Select the files this torrent was staged for, and deselect the rest.
-   *
-   * A batch ranks the same as a single episode, so AutoGrab picks whichever release is
-   * actually better — but it must not then pull a 12-episode season to watch one. When
-   * the stage carried a provider file index or wanted episodes and they resolve, only those
-   * files download. Provider indexes use the original torrent.files coordinate system.
-   *
-   * Falls back to selecting everything whenever the answer is unclear: no wanted list,
-   * unreadable names, or nothing matched. Downloading too much is a waste; downloading
-   * nothing is a stuck torrent that never completes.
-   *
+   * The video files this torrent is wanted for (torrentSelection.js `wantedFiles`), kept on the torrent as the intent the
+   * download list reports and the delivery proof reads. Never read back off the live piece selection: that is emptied while
+   * a torrent waits and narrowed to one file while something is watched.
    * @param {import('webtorrent').Torrent} torrent
-   * @returns {boolean} true when a subset was applied
    */
-  selectWantedFiles(torrent) {
-    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return false
-    const indexedFiles = torrent.files
-      .map((file, index) => ({ file, index }))
-      .filter(({ file }) => !file._destroyed)
-    if (!indexedFiles.length) return false
-
-    const names = torrent.files.map((file) => file?.path || file?.name || '')
-    const liveIndexes = new Set(indexedFiles.map(({ index }) => index))
-    const videoIndexes = indexedFiles.flatMap(({ file, index }) => videoRx.test(file.path || file.name || '') ? [index] : [])
-    const intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
-    if (!intents.length) {
-      torrent._wholePackFallback = false
-      torrent._seasonalSelectionVetoed = false
-      torrent._seasonalSelectionVetoedTargets = []
-      torrent._seasonalSelectionVetoReason = null
-      torrent._usedFileIndexHint = false
-      torrent._fileIndexHintStatuses = []
-      torrent._wantedFileIndexes = null
-      for (const { file } of indexedFiles) file.select()
-      this.publishSeasonalFileMappings(torrent)
-      return false
+  resolveWanted (torrent) {
+    // What a play asked to watch becomes played files once the file list is known; an episode no file matches adds nothing.
+    for (const request of torrent._playRequests?.splice(0) || []) {
+      for (const index of intentFileSelection(torrent.files, request).selectedFileIndexes) this.markPlayed(torrent, index)
     }
+    const result = wantedFiles(torrent.files, {
+      intents: normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents),
+      played: torrent._playedFileIndexes,
+      dropped: serializedDroppedFileIndexes(torrent),
+      streamOnly: !!torrent._streamOnly,
+      streamedDownload: !!this.settings.torrentStreamedDownload
+    })
+    torrent._wholePackFallback = result.wholePackFallback
+    torrent._wantedFileIndexes = result.wanted
+  }
 
-    const dropped = new Set(serializedDroppedFileIndexes(torrent))
-    const keep = new Set()
-    const hintStatuses = []
-    let usedFileIndexHint = false
-    let wholePackFallback = false
-    let fallbackToVideoSet = false
-    for (const intent of intents) {
-      // The server's proven files when the stage carries them (still at their index and path), else the wanted episodes by name.
-      const selection = intentFileSelection(torrent.files, intent)
-      if (selection.fileIndexHintStatus !== 'absent') hintStatuses.push(selection.fileIndexHintStatus)
-      if (selection.usedFileIndexHint) usedFileIndexHint = true
-      const matches = selection.selectedFileIndexes
-      const liveMatches = matches.filter((index) => liveIndexes.has(index) && videoRx.test(names[index]))
-      if (!liveMatches.length) {
-        // Nothing in this *one* intent resolved. Do not let another request's provider hint
-        // stand in for it; this is exactly the cross-target bug the intent list prevents.
-        // This also covers a path-only provider request whose literal path disappeared from
-        // the manifest. Selecting no video leaves an apparently queued torrent permanently
-        // stuck; one video is still the safe fallback even though it is not a multi-file
-        // "whole pack" for reporting purposes.
-        if ((intent.wantedEpisodes.length || intent.fileIndexHints?.length) && videoIndexes.length) {
-          fallbackToVideoSet = true
-          if (videoIndexes.length > 1) wholePackFallback = true
+  /** A file the viewer plays is wanted from then on, even one dropped earlier. */
+  markPlayed (torrent, index) {
+    if (!Number.isInteger(index) || index < 0 || !videoRx.test(torrent.files?.[index]?.path || '')) return
+    if (!(torrent._playedFileIndexes instanceof Set)) torrent._playedFileIndexes = new Set()
+    torrent._playedFileIndexes.add(index)
+    if (torrent._seasonalDroppedFileIndexes instanceof Set) torrent._seasonalDroppedFileIndexes.delete(index)
+  }
+
+  /** The file being watched, while its torrent is the one loaded in the player. */
+  watchedFile () {
+    const file = this.currentFile
+    if (!file || file._destroyed) return null
+    return this.torrents.some(torrent => torrent.current && !torrent.destroyed && torrent.files?.includes(file)) ? file : null
+  }
+
+  /** Whether everything this torrent is wanted for is here: a pack taken for one episode is done when that episode is. */
+  wantedDone (torrent) {
+    if (!torrent || torrent.destroyed || !torrent.ready) return false
+    if (torrent.done) return true
+    return torrent._wantedFileIndexes instanceof Set && wantedProgress(torrent.files, torrent._wantedFileIndexes).done
+  }
+
+  /**
+   * Select exactly the files this torrent should be downloading now (torrentSelection.js `selectedFiles`). The only place a
+   * file is selected or deselected; `applySelectionAll` is its only caller.
+   * @param {import('webtorrent').Torrent} torrent
+   * @param {any} watched the file being watched, of any torrent
+   */
+  applySelection (torrent, watched) {
+    if (torrent.destroyed || !torrent._downloadReady || !torrent.files?.length || !torrent.pieces?.length) return
+    const selected = selectedFiles(torrent.files, torrent._wantedFileIndexes, {
+      paused: !!torrent._userPaused,
+      held: !!torrent._priorityPaused,
+      current: !!torrent.current,
+      streamedDownload: !!this.settings.torrentStreamedDownload,
+      watchedIndex: watched ? torrent.files.indexOf(watched) : -1,
+      watching: !!watched && !watched.done
+    })
+    // Everything off, then the chosen files whole. Files share boundary pieces: deselecting a neighbour after selecting a
+    // file takes that file's last piece with it, and the file never finishes.
+    torrent.deselect(0, torrent.pieces.length - 1)
+    for (const index of selected) torrent.files[index].select()
+    this.bindSeasonalFileMappingEvents(torrent)
+    this.publishSeasonalFileMappings(torrent)
+  }
+
+  /**
+   * Decide every torrent's selection again. Called whenever something it depends on changed: a request, a dropped file, a
+   * priority, the torrent in the player, the file being watched, a file finishing.
+   *
+   * Priorities: high > normal > low, and only the highest tier that still has something to fetch downloads at once.
+   */
+  applySelectionAll () {
+    if (this.destroyed) return
+    const torrents = this.torrents.filter(torrent => !torrent.destroyed && !torrent._removal)
+    for (const torrent of torrents) if (torrent._downloadReady) this.resolveWanted(torrent)
+    const rank = { high: 3, normal: 2, low: 1 }
+    const tier = torrent => rank[torrent._downloadPriority || 'normal'] || 2
+    const fetching = torrents.filter(torrent => torrent.staging && !torrent._userPaused && !this.wantedDone(torrent))
+    const top = Math.max(0, ...fetching.map(tier))
+    // A seeding limit of N: the N most recently added finished downloads share. Older ones stop and stay as they are.
+    const limit = Number(this.settings.seedingLimit) > 0 ? Number(this.settings.seedingLimit) : Infinity
+    const seeding = torrents.filter(torrent => torrent.seeding).sort((a, b) => (b._cachedAt || 0) - (a._cachedAt || 0))
+    const watched = this.watchedFile()
+    for (const torrent of torrents) {
+      torrent._priorityPaused = fetching.includes(torrent) && tier(torrent) < top
+      torrent._seedStopped = seeding.indexOf(torrent) >= limit
+      this.applySelection(torrent, watched)
+      try {
+        if (torrent._userPaused || torrent._seedStopped) {
+          // Paused by the viewer, or past the seeding limit: no new connections, and the open ones go, so nothing is shared.
+          torrent.pause()
+          for (const wire of [...(torrent.wires || [])]) wire.destroy()
+        } else if (torrent._priorityPaused) torrent.pause()
+        else if (torrent.paused) {
+          torrent.resume()
+          // Peers that came by while it was stopped were turned away: ask for them again.
+          torrent.discovery?.tracker?.start?.()
+          torrent.discovery?._dhtAnnounce?.()
         }
-        continue
-      }
-      for (const index of liveMatches) {
-        // A removed row is a user decision about this concrete file, not an episode-number
-        // heuristic. Keeping the raw index prevents a Torrentio S00E02 mapping from being
-        // reselected as target episode 1 after pause/resume.
-        if (!dropped.has(index)) keep.add(index)
-      }
+      } catch (_) {}
     }
-
-    if (fallbackToVideoSet) {
-      // A fallback remains visible in activity/reporting. It is a liveness choice, never
-      // evidence that every selected video matches the target.
-      keep.clear()
-      for (const index of videoIndexes) if (!dropped.has(index)) keep.add(index)
-    }
-    torrent._wholePackFallback = wholePackFallback
-    torrent._seasonalSelectionVetoed = false
-    torrent._seasonalSelectionVetoedTargets = []
-    torrent._seasonalSelectionVetoReason = null
-    torrent._usedFileIndexHint = usedFileIndexHint
-    torrent._fileIndexHintStatuses = [...new Set(hintStatuses)]
-    /**
-     * The intent, kept for the download list to report — deliberately not read back off
-     * `torrent._selections` later.
-     *
-     * Piece selection is not a record of what the user asked for. It is emptied wholesale
-     * while a torrent is paused for priority, narrowed to one file during streamed playback,
-     * and files share boundary pieces, so deselecting a neighbour truncates the selection of
-     * a file nobody deselected. A list built from it would show episodes dropping out of
-     * their own download every time something else took the bandwidth.
-     */
-    torrent._wantedFileIndexes = keep
-    indexedFiles.forEach(({ file, index }) => {
-      // Only video files are ever dropped. Fonts and external subtitle tracks carry no
-      // episode number and are kilobytes — deselecting them saves nothing and renders
-      // the episode we did download without its styling.
-      if (keep.has(index) || !videoRx.test(file.path || file.name || '')) file.select()
-      else file.deselect()
-    })
-    this.bindSeasonalFileMappingEvents(torrent)
-    this.publishSeasonalFileMappings(torrent)
-    debug(`Selected ${keep.size}/${indexedFiles.length} ${usedFileIndexHint ? 'served' : 'episode'} file(s) for ${intents.map((intent) => intent.wantedEpisodes.join(',')).join(';')}: ${torrent.infoHash}`)
-    return true
   }
 
   /**
-   * Background mode does not deselect the rest of a pack, but AutoGrab still needs a
-   * completion listener for the exact files it requested.  Treat all video files as live
-   * candidates here; the target-file helper and independent oracle remain responsible for
-   * rejecting anything other than one explicit, selected target file.
-   *
-   * @param {import('webtorrent').Torrent} torrent
+   * A file finished: whatever waited on it may start (the next priority tier, everything held while it was watched), and a
+   * torrent with everything it is wanted for is finished.
    */
-  observeSeasonalFileMappings (torrent) {
-    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return
-    const proofBinding = normalizedSeasonalProofBinding({
-      sessionId: torrent._seasonalProofSessionId,
-      runId: torrent._seasonalProofRunId
+  onFileDone (torrent) {
+    // After WebTorrent's own bookkeeping for this piece, so `done` flags are final.
+    queueMicrotask(async () => {
+      if (this.destroyed || torrent.destroyed) return
+      this.applySelectionAll()
+      // Every file done is the torrent's own 'done', handled where the torrent was added.
+      if (!torrent.done) await this.settle(torrent).catch(error => debug('Failed to settle a finished download', error))
     })
-    if (!proofBinding || proofBinding.sessionId !== this.seasonalProofSessionId) return
-    const intents = normalizeStoredDeliveryIntents(torrent._seasonalDeliveryIntents)
-    const hasProofBearingTarget = intents.some((intent) =>
-      normalizedSeasonalProofBinding(intent?._seasonalProofBinding)?.sessionId === proofBinding.sessionId &&
-      normalizedSeasonalProofBinding(intent?._seasonalProofBinding)?.runId === proofBinding.runId &&
-      normalizeSeasonalTargetReference(intent) &&
-      normalizeFileIndexHints(intent?.fileIndexHints).length > 0
-    )
-    if (!hasProofBearingTarget) return
-    if (!(torrent._wantedFileIndexes instanceof Set)) {
-      torrent._wantedFileIndexes = new Set(torrent.files.flatMap((file, index) =>
-        file && !file._destroyed && videoRx.test(file.path || file.name || '') ? [index] : []
-      ))
-    }
-    this.bindSeasonalFileMappingEvents(torrent)
-    this.publishSeasonalFileMappings(torrent)
   }
 
   /**
@@ -1073,8 +1226,7 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
-   * What is being downloaded out of this torrent, one row per video file. `selectWantedFiles` already narrows the
-   * selection to the wanted files, so this mostly reports what it did.
+   * What is being downloaded out of this torrent, one row per video file, marked wanted as `resolveWanted` decided.
    *
    * `done` comes from the client, never from the percentage. WebTorrent sets `File.done` from the file's own `done` event.
    * Piece boundaries straddle files, so a file's byte range can read 100% while its last piece is still in flight.
@@ -1102,46 +1254,21 @@ export default class TorrentClient extends WebTorrent {
    *  @param torrent the torrent to complete
    */
   async completeTorrent(torrent) {
+    const keep = this.keepsFiles(torrent)
     torrent.current = false
     torrent.staging = false
     torrent.seeding = false
-    if (!this.settings.torrentPersist) await this.torrentCache.delete(torrent.infoHash)
+    if (!keep) await this.torrentCache.delete(torrent.infoHash)
     else {
-      const stats = { infoHash: torrent.infoHash, name: torrent.name, size: torrent.length, progress: torrent.progress, magnetURI: torrent.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: torrent.progress < 1 }
+      await this.saveTorrent(torrent)
+      const done = this.wantedDone(torrent)
+      const stats = { infoHash: torrent.infoHash, name: torrent.name, size: torrent.length, progress: done ? 1 : (this.downloadState(torrent).progress ?? torrent.progress), magnetURI: torrent.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done }
       this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
       this.dispatch('completed', stats)
     }
-    debug(`Completed torrent: ${torrent.infoHash}:${this.settings.torrentPersist}`)
+    debug(`Completed torrent: ${torrent.infoHash}:${keep}`)
     torrent._removal = true
-    await this.remove(torrent, { destroyStore: !this.settings.torrentPersist })
-  }
-
-  /**
-   * Pause lower-priority staging downloads so higher-priority ones get bandwidth.
-   * high > normal > low; only the highest present tier downloads at once.
-   */
-  applyDownloadPriorities () {
-    if (this.destroyed) return
-    const rank = { high: 3, normal: 2, low: 1 }
-    const downloading = this.torrents.filter(t => !t.destroyed && t.staging && (t.progress ?? 0) < 1)
-    if (!downloading.length) return
-    const maxRank = Math.max(...downloading.map(t => rank[t._downloadPriority || 'normal'] || 2))
-    for (const torrent of downloading) {
-      const p = torrent._downloadPriority || 'normal'
-      const active = (rank[p] || 2) === maxRank
-      torrent._priorityPaused = !active
-      if (!Array.isArray(torrent.files)) continue
-      // Resuming must not re-select the whole pack — go back through the same episode
-      // filter, so a deprioritised batch returns to its wanted files and nothing more.
-      if (active) this.selectWantedFiles(torrent)
-      else for (const file of torrent.files) {
-        if (!file._destroyed) file.deselect()
-      }
-      try {
-        if (active) torrent.resume()
-        else torrent.pause()
-      } catch (_) {}
-    }
+    await this.remove(torrent, { destroyStore: !keep })
   }
 
   /**
@@ -1172,15 +1299,14 @@ export default class TorrentClient extends WebTorrent {
         let missingCount = 0
         let removedCount = 0
         for (const torrent of torrents) {
-          if ((await getProgressAndSize(torrent))?.progress < 1 && this.settings.torrentPersist) {
+          const saved = await this.savedStats(torrent)
+          if (!saved.done && this.settings.torrentPersist) {
             missingCount++
             this.addTorrent(torrent, torrent, false, true)
           }
-          else if (await this.torrentCache.exists(torrent.name, this.torrentPath)) {
+          else if (await this.torrentCache.exists(torrent.name, this.folderOf(torrent))) {
             missingCount++
-            const torrentStats = await getProgressAndSize(torrent)
-            const verified = await hasIntegrity(torrent, this.torrentPath)
-            const stats = { infoHash: torrent.infoHash, name: torrent.name, size: torrentStats.size, progress: torrentStats.progress, magnetURI: torrent.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: torrentStats.progress < 1 || !verified, missing_pieces: !verified }
+            const stats = { ...saved.stats, missing_pieces: !saved.verified }
             this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
             this.dispatch('completed', stats)
           } else {
@@ -1199,6 +1325,8 @@ export default class TorrentClient extends WebTorrent {
         this.player = this.settings.playerPath
         this.torrentPath = this.settings.torrentPathNew || (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
         this.torrentCache = new Cache(this.torrentPath)
+        // "Streamed Download" decides what a played torrent wants.
+        this.applySelectionAll()
         break
       } case 'current': {
         if (data.data) {
@@ -1213,39 +1341,9 @@ export default class TorrentClient extends WebTorrent {
           if (this.currentFile) {
             this.currentFile.removeAllListeners('stream')
             this.currentFile.removeAllListeners('iterator')
-            if (this.settings.torrentStreamedDownload && !this.currentFile._destroyed && found.progress < 1) this.currentFile.deselect()
-          }
-          if (this.settings.torrentStreamedDownload && found.progress < 1) {
-            this.torrents.filter(_torrent => (_torrent.staging || _torrent.seeding) && Array.isArray(_torrent.files)).forEach(_torrent => {
-              _torrent.files.forEach(file => {
-                if (!file._destroyed) file.deselect()
-              })
-            })
           }
           this.metadata?.destroy?.()
           this.metadata = null
-          found.select()
-          if (this.settings.torrentStreamedDownload && (found.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
-
-          if (this.settings.torrentStreamedDownload) {
-            if (this._checkProgress) {
-              const lastTorrent = this.torrents.find(torrent => torrent.current)
-              if (lastTorrent) lastTorrent.off('download', this._checkProgress)
-            }
-            this._checkProgress = () => {
-              if (this.currentFile !== found || this.destroyed) torrent.off('download', this._checkProgress)
-              else if (this.currentFile.progress === 1) {
-                debug('Current file has completed its streamed download... resuming queued torrents.', found.path)
-                this.torrents.filter(_torrent => Array.isArray(_torrent.files) && _torrent.infoHash !== torrent.infoHash).forEach(_torrent => {
-                  _torrent.files.forEach(file => {
-                    if (!file._destroyed) file.select()
-                  })
-                })
-                torrent.off('download', this._checkProgress)
-              }
-            }
-            torrent.on('download', this._checkProgress)
-          }
           this.currentFile = found
 
           const currentTorrent = this.torrents.find(_torrent => _torrent.current)
@@ -1255,6 +1353,13 @@ export default class TorrentClient extends WebTorrent {
           }
           torrent.current = true
           this.bumpTorrent(torrent)
+          // The file being watched is wanted from now on, and with "Streamed Download" on nothing else downloads until it is
+          // whole (`applySelection`).
+          this.markPlayed(torrent, torrent.files.indexOf(found))
+          // An episode that does not fit on disk cannot play to its end: it is paused and the viewer is told.
+          if (await this.pauseIfNoSpace(torrent)) break
+          this.applySelectionAll()
+          this.saveTorrent(torrent)
           if (!(data.data.external && (SUPPORTS.isAndroid || this.player))) {
             this.metadata = new Metadata(this, found)
             this.findSubtitleFiles(found)
@@ -1289,7 +1394,10 @@ export default class TorrentClient extends WebTorrent {
         const torrentID = data.data.base64 ? new Uint8Array(Buffer.from(dataID, 'base64')) : dataID
         const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
         if (!cache?.infoHash && data.data.magnet) this.dispatch('info', 'A Magnet Link has been detected and is being processed. Files will be loaded shortly...')
-        this.addTorrent(torrentID, cache, true)
+        // What the play is for (its episode, the server's proven file): the files this torrent is wanted for, so moving on
+        // never turns a watched episode into a download of the whole release.
+        const asked = data.data.wanted
+        this.addTorrent(torrentID, cache, true, false, undefined, asked?.episodes, asked)
         break
       } case 'stage': {
         const hash = data.data && data.data.hash
@@ -1336,22 +1444,8 @@ export default class TorrentClient extends WebTorrent {
         }
         break
       } case 'complete': {
-        const cache = await this.torrentCache.get(data.data)
-        if (cache?.infoHash) {
-          if (!this.settings.torrentPersist) await this.torrentCache.delete(data.data)
-          else {
-            const torrentStats = await getProgressAndSize(cache)
-            const stats = { infoHash: cache.infoHash, name: cache.name, size: torrentStats.size, progress: torrentStats.progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: torrentStats.progress < 1 }
-            this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
-            this.dispatch('completed', stats)
-          }
-          const completed = this.torrents.find(torrent => torrent.infoHash === cache.infoHash)
-          debug(`Completed torrent: ${completed?.infoHash}`)
-          if (completed) {
-            completed._removal = true
-            await this.remove(completed, { destroyStore: !this.settings.torrentPersist })
-          }
-        }
+        const completed = this.torrents.find(torrent => torrent.infoHash === data.data)
+        if (completed) await this.completeTorrent(completed)
         break
       } case 'stage_all': {
         for (const hash of data.data) {
@@ -1364,7 +1458,7 @@ export default class TorrentClient extends WebTorrent {
       } case 'seed_all': {
         for (const hash of data.data) {
           const cache = await this.torrentCache.get(hash)
-          if (cache && await this.torrentCache.exists(cache.name, this.torrentPath)) this.addTorrent(cache, cache)
+          if (cache && await this.torrentCache.exists(cache.name, this.folderOf(cache))) this.addTorrent(cache, cache)
           else this.dispatch('untrack', hash)
         }
         debug('Loaded seeding torrents:', JSON.stringify(data.data))
@@ -1372,13 +1466,12 @@ export default class TorrentClient extends WebTorrent {
       } case 'complete_all': {
         const stats = await Promise.all(data.data.map(async (hash) => {
           const cache = await this.torrentCache.get(hash)
-          if (!cache?.infoHash || !(await this.torrentCache.exists(cache.name, this.torrentPath))) {
+          if (!cache?.infoHash || !(await this.torrentCache.exists(cache.name, this.folderOf(cache)))) {
             this.dispatch('untrack', hash)
             return null
           }
-          const torrentStats = await getProgressAndSize(cache)
-          const verified = await hasIntegrity(cache, this.torrentPath)
-          return { infoHash: cache.infoHash, name: cache.name, size: torrentStats.size, progress: torrentStats.progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: torrentStats.progress < 1 || !verified, missing: !verified }
+          const saved = await this.savedStats(cache)
+          return { ...saved.stats, missing: !saved.verified }
         }))
         this.completed = Array.from(new Map([...(this.completed || []), ...(stats.filter(Boolean) || [])].map(item => [item.infoHash, item])).values())
         this.dispatch('completedStats', this.completed.reverse())
@@ -1388,9 +1481,10 @@ export default class TorrentClient extends WebTorrent {
         if (!data.data && this.torrents.find(torrent => torrent.current)) {
           this.currentFile = null
           const current = this.torrents.find(torrent => torrent.current)
+          await this.saveTorrent(current)
           const cache = await this.torrentCache.get(current.infoHash)
           const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
-          if (this.settings.torrentPersist || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + 1 < seedingLimit))) {
+          if (this.keepsFiles(current) || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + 1 < seedingLimit))) {
             current._removal = true
             await this.remove(current, { destroyStore: false })
             if (cache) {
@@ -1406,55 +1500,38 @@ export default class TorrentClient extends WebTorrent {
         } else if (data.data) {
           const cache = await this.torrentCache.get(data.data?.infoHash || (data.data?.hash && data.data?.torrent) || (await getInfoHash(data.data?.torrent || data.data)))
           if (cache?.infoHash) {
-            const torrentStats = await getProgressAndSize(cache)
-            const stats = { infoHash: cache.infoHash, name: cache.name, size: torrentStats.size, progress: torrentStats.progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: torrentStats.progress < 1 }
+            const { stats } = await this.savedStats(cache)
             this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
             if (data.data?.hash) {
               const unload = this.torrents.find(torrent => torrent.infoHash === data.data.torrent)
               if (unload) {
                 unload._removal = true
-                await this.remove(unload, { destroyStore: !this.settings.torrentPersist })
+                await this.remove(unload, { destroyStore: !this.keepsFiles(unload) })
               }
             }
             this.dispatch('completed', stats)
           }
         }
+        this.applySelectionAll()
         break
       } case 'pause': {
-        // Soft-stop: keep files + cache, move into completed (incomplete if unfinished).
+        // The torrent stays where it is, paused (`setPaused`). One that is not loaded is already stopped.
+        const torrent = this.torrents.find(t => t.infoHash === data.data)
+        if (torrent && !torrent.destroyed) await this.setPaused(torrent, true)
+        break
+      } case 'resume': {
         const hash = data.data
         const torrent = this.torrents.find(t => t.infoHash === hash)
-        const cache = await this.torrentCache.get(hash)
-        if (!torrent && !cache?.infoHash) break
-        const infoHash = torrent?.infoHash || cache.infoHash
-        const torrentStats = torrent
-          ? { progress: torrent.progress, size: torrent.length }
-          : await getProgressAndSize(cache)
-        const progress = torrent?.progress ?? torrentStats.progress ?? 0
-        const stats = {
-          infoHash,
-          name: torrent?.name || cache.name,
-          size: torrent?.length || torrentStats.size,
-          progress,
-          magnetURI: torrent?.magnetURI || cache.magnetURI,
-          date: new Date(Date.now() - 1_000).toUTCString(),
-          incomplete: progress < 1,
-          paused: true
+        if (torrent && !torrent.destroyed) {
+          torrent._userPaused = false
+          if (!(await this.pauseIfNoSpace(torrent))) await this.setPaused(torrent, false)
+        } else {
+          // Not loaded (stopped at the seeding limit, or the app started without loading its downloads): load it again.
+          const cache = await this.torrentCache.get(hash)
+          // It counts as added now, so a seeding limit lets it share.
+          if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
+          else this.dispatch('untrack', hash)
         }
-        this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
-        this.dispatch('completed', stats)
-        if (torrent) {
-          if (torrent.current) {
-            this.currentFile = null
-            this.dispatch('loaded', {})
-          }
-          torrent.current = false
-          torrent.staging = false
-          torrent.seeding = false
-          torrent._removal = true
-          await this.remove(torrent, { destroyStore: false })
-        }
-        this.applyDownloadPriorities()
         break
       } case 'set_priority': {
         const hash = data.data?.hash
@@ -1463,7 +1540,8 @@ export default class TorrentClient extends WebTorrent {
         const torrent = this.torrents.find(t => t.infoHash === hash)
         if (!torrent || torrent.destroyed) break
         torrent._downloadPriority = priority
-        this.applyDownloadPriorities()
+        this.applySelectionAll()
+        this.reportActivity()
         break
       } case 'drop_episode': {
         /**
@@ -1489,10 +1567,9 @@ export default class TorrentClient extends WebTorrent {
         const dropped = new Set(serializedDroppedFileIndexes(torrent))
         dropped.add(index)
         torrent._seasonalDroppedFileIndexes = dropped
-        // Re-derive from per-target intents. Do not infer an episode number from the file:
-        // provider numbering may call the first OVA S00E02, and removing "episode 2" would
-        // leave the target-1 request alive to reselect this exact file on resume.
-        this.selectWantedFiles(torrent)
+        // The file itself is dropped, not an episode number read off it: provider numbering may call the first OVA S00E02, and
+        // removing "episode 2" would leave the request for target 1 alive to select this exact file again.
+        this.applySelectionAll()
         const keep = torrent._wantedFileIndexes instanceof Set
           ? torrent._wantedFileIndexes
           : new Set(torrent.files.map((f, i) => videoRx.test(f.path || f.name || '') && i !== index ? i : -1).filter(i => i >= 0))
@@ -1503,7 +1580,8 @@ export default class TorrentClient extends WebTorrent {
           await this.remove(torrent, { destroyStore: false })
           this.dispatch('untrack', hash)
         } else {
-          await this.persistSeasonalDeliveryState(torrent)
+          await this.saveTorrent(torrent)
+          await this.settle(torrent)
         }
         break
       } case 'untrack': {
@@ -1513,22 +1591,28 @@ export default class TorrentClient extends WebTorrent {
         const destroyStore = typeof payload === 'object' && payload != null ? payload.destroyStore !== false : true
         if (!hash) break
         const active = this.torrents.find(torrent => torrent.infoHash === hash)
+        const cache = await this.torrentCache.get(hash)
+        // The torrent's own file list in the folder it was saved to: loaded, finished or paused, the same files go.
+        const files = active?.files?.length ? active.files.map(file => ({ path: file.path })) : cache?.files
+        const folder = active?.path || this.folderOf(cache)
+        const name = active?.name || cache?.name
+        const listed = !active && !!this.completed?.find(torrent => torrent.infoHash === hash)
         if (active) {
-          active._removal = true
           if (active.current) {
             this.currentFile = null
             this.dispatch('loaded', {})
           }
           await this.torrentCache.delete(active.infoHash)
-          await this.remove(active, { destroyStore })
-        } else if (this.completed?.find(torrent => torrent.infoHash === hash)) {
-          const completed = this.completed.find(torrent => torrent.infoHash === hash)
+          await this.unloadTorrent(active)
+        } else if (listed) {
           await this.torrentCache.delete(hash)
-          if (destroyStore && completed?.name) {
-            await this.torrentCache.delete(completed.name, this.torrentPath)
-          }
           this.completed = (this.completed || []).filter(torrent => torrent.infoHash !== hash)
         }
+        if (destroyStore && (active || listed)) {
+          const { failed } = await removeTorrentFiles(folder, files)
+          if (failed.length) this.dispatchError(`Some files of ${name || 'this download'} could not be deleted. Close anything that has them open, then delete them from the download folder.`)
+        }
+        this.applySelectionAll()
         this.dispatch('untrack', hash)
         break
       } case 'reannounce': {
@@ -1779,11 +1863,6 @@ export default class TorrentClient extends WebTorrent {
     this.saveDHT() // best effort — the periodic save is what we actually rely on
     this.intervals.forEach(clearInterval)
     this.timeouts.forEach(clearTimeout)
-    if (this._checkProgress) {
-      const currentTorrent = this.torrents.find(t => t.current)
-      if (currentTorrent) currentTorrent.off('download', this._checkProgress)
-      this._checkProgress = null
-    }
     if (this.playerProcess) {
       this.playerProcess.removeAllListeners()
       this.playerProcess.kill()

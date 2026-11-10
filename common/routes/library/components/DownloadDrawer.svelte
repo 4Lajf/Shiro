@@ -48,7 +48,7 @@
 
   /** True while a torrent is still pulling data (not finished / seeding). */
   function isDownloadingTorrent (t) {
-    if (!t?.infoHash) return false
+    if (!t?.infoHash || t.paused) return false
     if (t.done === true || t.seeding === true) return false
     if (t.incomplete === false && (t.progress ?? 0) >= 1) return false
     if ((t.progress ?? 0) >= 1) return false
@@ -121,7 +121,7 @@
     prevStagingCount = count
   }
 
-  $: disableRescan = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
+  $: disableRescan = settings.value.seedingLimit > 0 && ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
   $: hasLoaded = !!$loadedTorrent?.infoHash
   $: filteredLoaded = hasLoaded && matchPhrase(searchText, $loadedTorrent?.name, 0.4, false, true)
   $: filteredStaging = sortByPriority(filterResults($stagingTorrents, searchText) || [])

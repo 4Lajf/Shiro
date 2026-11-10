@@ -113,7 +113,7 @@ for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', '.
   // The modal hands them to add/stage, and keeps the row's delivery.
   const results = readFileSync(new URL('../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
   assert.match(results, /stage\(result\.link, \{ media: search\?\.media, episode: search\?\.episode \}, result\.hash, undefined, served\?\.episodes, served\?\.opts\)/)
-  assert.match(results, /add\(result\.link, \{ media: search\?\.media, episode: search\?\.episode, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\) \}, result\.hash\)/)
+  assert.match(results, /add\(result\.link, \{ media: search\?\.media, episode: search\?\.episode, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\), \.\.\.\(served \? \{ delivery: served \} : \{\}\) \}, result\.hash\)/)
   assert.match(readFileSync(new URL('./seasonal/grab/rankedModal.js', import.meta.url), 'utf8'), /delivery: row\?\.delivery && typeof row\.delivery === 'object' \? row\.delivery : null/)
   assert.match(readFileSync(new URL('../components/MediaHandler.svelte', import.meta.url), 'utf8'), /servedPlaybackFile\(videoFiles, servedPin\)/)
 }

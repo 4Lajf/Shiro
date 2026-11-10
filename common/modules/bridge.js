@@ -15,6 +15,7 @@ const torrentDefaults = {
   unload: noopVoid,
   untrack: noopVoid,
   pause: noopVoid,
+  resume: noopVoid,
   setPriority: noopVoid,
   dropEpisode: noopVoid,
   reannounce: noopVoid,

@@ -6,7 +6,6 @@ export const defaultSettings = {
   adult: 'none',
   usenet: { enabled: false },
   torrentSpeed: 10,
-  torrentPersist: false,
   enableExternal: false
 }
 

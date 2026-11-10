@@ -315,7 +315,12 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
       : { torrent: true }
     if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
     if (SUPPORTS.isAndroid && !settings.value.enableExternal) document.querySelector('.content-wrapper').requestFullscreen() // this WILL not work with auto-select torrents due to permissions check.
-    TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64)
+    // What this play is for, so the worker fetches that episode's file and never the whole release (torrentSelection.js): the
+    // release list's proven file when it has one, else the episode with the hints a hand-queued download gets. A row played
+    // from the download list names its file itself (`fileHash`); its episode label can be wrong.
+    const asked = search?.delivery?.opts || (search?.media?.format ? manualDeliveryOpts(search) : undefined)
+    const episodes = stagedEpisodeList(search?.delivery?.episodes, search?.fileHash ? undefined : search?.episode)
+    TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64, search ? { ...(asked || {}), episodes } : undefined)
   }
 }
 /**
@@ -376,16 +381,18 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
       wanted.length ? wanted : undefined,
       stageOpts
     )
-    if (hash) {
-      const existingTorrent = seedingTorrents.value.find(torrent => torrent.infoHash === hash) || completedTorrents.value.find(torrent => torrent.infoHash === hash)
-      if (existingTorrent) {
-        resumedAt.set(hash, Date.now())
-        stagingTorrents.update(list => [...list, existingTorrent])
-        seedingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
-        completedTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
-      }
-    }
+    if (hash) showAsDownloading(hash)
   }
+}
+
+/** A finished or seeding card joins the downloading list at once, before the worker lists it there (`resumedAt`, `onStats`). */
+function showAsDownloading (hash) {
+  const existingTorrent = seedingTorrents.value.find(torrent => torrent.infoHash === hash) || completedTorrents.value.find(torrent => torrent.infoHash === hash)
+  if (!existingTorrent) return
+  resumedAt.set(hash, Date.now())
+  stagingTorrents.update(list => [...list, existingTorrent])
+  seedingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
+  completedTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
 }
 export async function unload(torrent, hash, force = false) {
   if (torrent) {
@@ -417,12 +424,24 @@ export async function untrack(hash, opts = {}) {
   }
 }
 
-/** Soft-stop download/seed while keeping files; torrent moves to the completed list. */
+/** Pause a download where it is: it keeps its place in its list, and fetches and shares nothing until it is resumed. */
 export async function pause(hash) {
   if (hash) {
     debug('Pausing torrent', hash)
     TORRENT.pause(hash)
   }
+}
+
+/**
+ * Resume a paused download, or load one from the finished list again (to finish it, or to share it).
+ * @param {string} hash
+ */
+export function resume (hash) {
+  if (!hash) return
+  debug('Resuming torrent', hash)
+  TORRENT.resume(hash)
+  // A paused download is already in its list; one from the finished list is loaded again by the worker.
+  if (completedTorrents.value.some(torrent => torrent.infoHash === hash)) showAsDownloading(hash)
 }
 
 /**
