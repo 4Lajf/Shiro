@@ -34,6 +34,19 @@ export function downloadCounts ({ loaded, staging, seeding } = {}) {
   return counts
 }
 
+/**
+ * Whether the seeding limit is reached: as many downloads are in the engine (downloading, paused or sharing) as the limit allows.
+ * A finished download the limit stopped ("completed") is not counted: counting every finished row kept the notice up for good on a
+ * profile with more finished downloads than its limit (engine walk 2026-11-10). No limit (0), or files kept, never reaches it.
+ * @param {{ downloading: number, paused: number, seeding: number, completed: number }} counts
+ * @param {{ seedingLimit?: unknown, torrentPersist?: unknown }} settings
+ */
+export function seedingLimitReached (counts, settings) {
+  const limit = Number(settings?.seedingLimit)
+  if (!(limit > 0) || settings?.torrentPersist) return false
+  return ((counts?.downloading || 0) + (counts?.paused || 0) + (counts?.seeding || 0)) >= limit
+}
+
 /** @param {{ downloading: number, paused: number, seeding: number, completed: number }} counts */
 export function downloadsHeading (counts) {
   const parts = ['downloading', 'paused', 'seeding', 'completed'].filter((state) => counts?.[state] > 0).map((state) => `${counts[state]} ${state}`)

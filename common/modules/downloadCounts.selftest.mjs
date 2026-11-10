@@ -1,7 +1,7 @@
 // The Downloads bar's heading says what its rows say. Walk in the app, 2026-11-10: "1 seeding" stood above a single row reading
 // "26% Paused", and "4 seeding" above two rows the seeding limit had stopped.
 import assert from 'node:assert/strict'
-import { rowState, downloadCounts, downloadsHeading } from './downloadCounts.js'
+import { rowState, downloadCounts, downloadsHeading, seedingLimitReached } from './downloadCounts.js'
 
 const row = (infoHash, fields) => ({ infoHash, ...fields })
 const heading = (lists) => downloadsHeading(downloadCounts(lists))
@@ -32,5 +32,23 @@ assert.equal(heading({ seeding: [row('a', { seeding: true, progress: 1, paused: 
 
 // A pack taken for one episode: finished at 100% of what was wanted.
 assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'seeding')
+
+// The "Seeding limit reached" notice counts what is in the engine, not finished rows the limit stopped.
+{
+  const row = (n, extra) => ({ infoHash: String(n).padStart(40, '0'), ...extra })
+  const sharing = [1, 2, 3].map((n) => row(n, { seeding: true }))
+  const stoppedByLimit = [4, 5, 6, 7, 8, 9].map((n) => row(n, { seeding: true, stopped: true }))
+  const oldProfile = { seedingLimit: 5, torrentPersist: false }
+  // Three sharing and six finished-and-stopped on a limit of 5: not reached (it read "reached" for good before).
+  assert.equal(seedingLimitReached(downloadCounts({ seeding: [...sharing, ...stoppedByLimit] }), oldProfile), false)
+  // Three sharing, one downloading and one paused: five in the engine, reached.
+  assert.equal(seedingLimitReached(downloadCounts({ seeding: sharing, staging: [row(10, { progress: 0.2 }), row(11, { paused: true, progress: 0.5 })] }), oldProfile), true)
+  // The torrent in the player counts once, also when a list holds it too.
+  assert.equal(seedingLimitReached(downloadCounts({ loaded: sharing[0], seeding: sharing }), { seedingLimit: 3, torrentPersist: false }), true)
+  assert.equal(seedingLimitReached(downloadCounts({ loaded: sharing[0], seeding: sharing }), { seedingLimit: 4, torrentPersist: false }), false)
+  // No limit, or files kept: never.
+  assert.equal(seedingLimitReached(downloadCounts({ seeding: sharing }), { seedingLimit: 0, torrentPersist: false }), false)
+  assert.equal(seedingLimitReached(downloadCounts({ seeding: sharing }), { seedingLimit: 2, torrentPersist: true }), false)
+}
 
 console.log('downloadCounts selftest: all checks passed')

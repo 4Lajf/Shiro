@@ -7,7 +7,7 @@
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
-  import { downloadCounts, downloadsHeading } from '@/modules/downloadCounts.js'
+  import { downloadCounts, downloadsHeading, seedingLimitReached } from '@/modules/downloadCounts.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
@@ -107,7 +107,8 @@
     barPressTimer.unref?.()
   }
 
-  $: disableRescan = settings.value.seedingLimit > 0 && ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
+  // Reached when as many downloads are in the engine as the limit allows; finished rows the limit stopped do not count.
+  $: disableRescan = seedingLimitReached(counts, $settings)
   $: hasLoaded = !!$loadedTorrent?.infoHash
   $: filteredLoaded = hasLoaded && matchPhrase(searchText, $loadedTorrent?.name, 0.4, false, true)
   $: filteredStaging = bySize(sortByPriority(filterResults($stagingTorrents, searchText) || []), sortBySize)
