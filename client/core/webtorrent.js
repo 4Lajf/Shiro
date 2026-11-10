@@ -1919,7 +1919,9 @@ export default class TorrentClient extends WebTorrent {
   dispatchError(e) {
     const error = errorToString(e)
     console.error('Error: ' + error, e)
-    for (const exclude of ['WebSocket', 'User-Initiated Abort, reason=', 'Connection failed.']) {
+    // The last one: WebTorrent cleaning up after a WebRTC peer that was dropped before it connected. Guarded in
+    // patches/webtorrent@3.0.21.patch; it says nothing about the download and is not for the viewer.
+    for (const exclude of ['WebSocket', 'User-Initiated Abort, reason=', 'Connection failed.', "Cannot read properties of null (reading 'removeListener')"]) {
       if (error.startsWith(exclude)) return
     }
     this.dispatch('error', error)

@@ -863,6 +863,21 @@ const scenarios = {
     await pause(1_000)
     assert.ok(!startedAgain(removed), 'a tracker taken out of Settings is not asked again')
     await second.destroy()
+  },
+
+  // A WebRTC peer dropped before its connection answered made WebTorrent throw while cleaning up after it; nothing was wrong
+  // with the download, and the viewer still got "Torrent Error: Cannot read properties of null (reading 'removeListener')".
+  // The cause is guarded in patches/webtorrent@3.0.21.patch (scripts/webtorrent-patch-selftest.mjs); the message is no toast.
+  async 'dropped-peer-error-is-not-shown' () {
+    const { worker, messages, destroy } = makeWorker({ dir: path.join(root, 'dropped-peer') })
+    const shown = () => messages.filter(message => message.type === 'error').map(message => message.data)
+    worker.dispatchError(new TypeError("Cannot read properties of null (reading 'removeListener')"))
+    await pause(100)
+    assert.deepEqual(shown(), [], 'the clean-up error of a dropped peer is not shown to the viewer')
+    worker.dispatchError(new Error('The disk is full'))
+    await pause(100)
+    assert.deepEqual(shown(), ['The disk is full'], 'any other error still is')
+    await destroy()
   }
 }
 

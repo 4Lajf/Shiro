@@ -14,6 +14,19 @@ index 09c43b55c4b355e5c9a695b11feb7e39710ac9b1..abd5f73c21d12ae4ea45d0084ff4b889
        }
      }
  
+diff --git a/lib/peer.js b/lib/peer.js
+index 212f038d9ef74198ff063841351e6d141423ffe6..84704f0cda047253b5a3399996ab82f61bc15802 100644
+--- a/lib/peer.js
++++ b/lib/peer.js
+@@ -288,6 +288,8 @@ Peer.createWebRTCPeer = (conn, swarm, throttleGroups, source = null) => {
+     peer.onConnect()
+   } else {
+     const cleanup = () => {
++      // A peer destroyed before its connection answers has no connection left to clean up.
++      if (!peer.conn) return
+       peer.conn.removeListener('connect', onConnect)
+       peer.conn.removeListener('error', onError)
+     }
 diff --git a/lib/torrent.js b/lib/torrent.js
 index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..07d0395366123c4c461cedebd84ab4f02c873dba 100644
 --- a/lib/torrent.js
