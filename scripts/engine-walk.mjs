@@ -12,6 +12,8 @@
 //   .torrent files, so every play and download starts from the release list like a viewer's;
 // - in the throwaway profile the app's DHT and peer exchange are off and its tracker list (Settings -> Client -> Custom Trackers) is
 //   the local tracker alone, so nothing leaves this machine. A download loaded again after a restart asks only that list.
+//   µTP is off as well: the local seeder speaks TCP only, and with µTP on the app dials a peer over µTP for most of a minute
+//   before it tries TCP (on this walk a release then sat without a connection for minutes, four times; cause not found).
 // Nothing of the owner's profile, download folders or accounts is used: every folder is under --work (default: the OS temp dir).
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -397,7 +399,9 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
       const closer = { kill: () => { closing = false } }
       const t0 = Date.now()
       const exitButton = '[...document.querySelectorAll("button")].some((b) => b.getBoundingClientRect().width > 0 && b.textContent.trim() === "Exit")'
-      const asked = await app.waitFor(exitButton, 90_000).catch(() => null)
+      // After a question box answered through the debug port ("Remove from disk") Windows keeps the window disabled and the close
+      // message is refused for good: a harness effect, so the wait is short then.
+      const asked = await app.waitFor(exitButton, dialogs.length ? 12_000 : 90_000).catch(() => null)
       const refused = (said.match(/refused/g) || []).length
       let presses = 0
       if (asked != null) {
@@ -471,7 +475,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
 
 /** The settings every walk profile starts from: the local release list, AutoGrab off, no public network, no Discord presence. */
 export const walkSettings = (swarm, downloads, extra = {}) => ({
-  releaseIndexUrl: swarm.stubUrl, rssAutoplay: false, torrentPathNew: downloads.replace(/\\/g, '/'), torrentDHT: true, torrentPeX: true, trackers: [swarm.announce], enableRPC: 'disabled',
+  releaseIndexUrl: swarm.stubUrl, rssAutoplay: false, torrentPathNew: downloads.replace(/\\/g, '/'), torrentDHT: true, torrentPeX: true, torrentUTP: true, trackers: [swarm.announce], enableRPC: 'disabled',
   seasonal: { enabled: true, autoGrab: false, homeMode: 'seasonal', scheduleView: 'week' }, ...extra
 })
 
@@ -552,7 +556,7 @@ async function setup (name, { settings = {}, upload = -1, huge = 0, only = null,
   const swarm = await startSwarm({ uploadLimit: upload, hugeBytes: huge, only, sintel })
   const seed = walkSettings(swarm, downloads, settings)
   // The public swarm needs the app's own way of finding peers: its default trackers, DHT and peer exchange.
-  if (publicNetwork) { delete seed.trackers; delete seed.torrentDHT; delete seed.torrentPeX }
+  if (publicNetwork) { delete seed.trackers; delete seed.torrentDHT; delete seed.torrentPeX; delete seed.torrentUTP }
   const app = await startApp({ buildDir, profileDir: dir, settings: seed })
   setup.swarm = swarm
   return { dir, downloads, swarm, app }
